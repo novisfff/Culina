@@ -778,6 +778,18 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
         SearchIndexJob.started_at.is_(None),
         SearchIndexJob.updated_at <= failed_vector_retry_cutoff,
     )
+    is_qdrant_retry_state = or_(
+        and_(
+            SearchIndexJob.vector_status == "pending",
+            SearchIndexJob.usage_attempt_key.is_not(None),
+        ),
+        SearchIndexJob.vector_status.in_(
+            (
+                SEARCH_PROFILE_POINT_DELETE_PENDING,
+                SEARCH_DOCUMENT_DELETE_PENDING,
+            )
+        ),
+    )
     priority_order = case(
         (and_(SearchIndexJob.status == "queued", SearchIndexJob.search_profile_id.is_(None)), 0),
         (SearchIndexJob.status == "queued", 1),
@@ -804,32 +816,18 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
                 ),
                 or_(
                     SearchIndexJob.status == "queued",
-                    # A failed job whose provider output is already durable
-                    # gets Qdrant-only retries with backoff so outages cannot
-                    # starve canonical MySQL keyword indexing.
+                    # Failed Qdrant-only retries (durable embedding handoff or vector point/doc
+                    # deletion) are partitioned cleanly from general retryable failures so every
+                    # Qdrant failure enforces the backoff window and cannot starve canonical MySQL indexing.
                     and_(
                         SearchIndexJob.status == "failed",
-                        SearchIndexJob.vector_status == "pending",
-                        SearchIndexJob.usage_attempt_key.is_not(None),
+                        is_qdrant_retry_state,
                         retry_not_cooling_down,
                     ),
                     and_(
                         SearchIndexJob.status == "failed",
-                        SearchIndexJob.vector_status.in_(
-                            (
-                                SEARCH_PROFILE_POINT_DELETE_PENDING,
-                                SEARCH_DOCUMENT_DELETE_PENDING,
-                            )
-                        ),
-                        retry_not_cooling_down,
-                    ),
-                    and_(
-                        SearchIndexJob.status == "failed",
+                        ~is_qdrant_retry_state,
                         SearchIndexJob.attempt_count < MAX_ATTEMPTS,
-                        or_(
-                            SearchIndexJob.vector_status != SEARCH_DOCUMENT_DELETE_PENDING,
-                            retry_not_cooling_down,
-                        ),
                     ),
                     and_(SearchIndexJob.status == "running", SearchIndexJob.locked_at < stale_lock_cutoff),
                 )

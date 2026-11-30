@@ -11,6 +11,14 @@ import type {
 import { addCalendarDaysToDateKey } from '../../lib/date';
 import { parseFoodStockQuantity } from '../../lib/foodStockQuantity';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
+import { getIngredientUnitOptions } from '../../lib/ingredientUnits';
+
+export const FREE_TEXT_PLACEHOLDER_UNIT = '份';
+
+export function isFreeTextPlaceholderUnit(unit?: string | null): boolean {
+  const normalized = (unit ?? '').trim();
+  return !normalized || normalized === FREE_TEXT_PLACEHOLDER_UNIT;
+}
 
 export type ShoppingIntakeStep = 'select' | 'review' | 'result';
 
@@ -34,6 +42,8 @@ export interface ExactIngredientDraft extends ShoppingIntakeDraftBase {
   /** Planned shopping quantity preserved for difference summaries. */
   plannedQuantity: number;
   plannedUnit: string;
+  /** Supported units of the bound ingredient for intake unit selection. */
+  supportedUnits?: string[];
   /** Ingredient default expiry mode used for validation. */
   requiresManualExpiry: boolean;
 }
@@ -266,15 +276,18 @@ export function filterFreeTextLinkOptions(
   return matching.slice(0, Math.max(0, limit));
 }
 
-/** Food has no unit-conversion table, so an explicit free-text Food link may only
- * proceed when its existing purchase unit can be used as the Food stock unit. */
+/** Food has no unit-conversion table, so an explicit non-placeholder free-text
+ * purchase unit must match the Food stock unit; system placeholder "份" adopts
+ * the target Food stock unit. */
 export function isFreeTextLinkCandidateUnitCompatible(
   candidate: FreeTextLinkCandidate,
   plannedUnit: string,
 ): boolean {
   if (candidate.kind !== 'food') return true;
-  const normalizedPlannedUnit = normalizeName(plannedUnit);
-  return !normalizedPlannedUnit || normalizedPlannedUnit === normalizeName(candidate.stockUnit);
+  if (isFreeTextPlaceholderUnit(plannedUnit)) return true;
+  const normalizedStockUnit = normalizeName(candidate.stockUnit);
+  if (!normalizedStockUnit) return true;
+  return normalizeName(plannedUnit) === normalizedStockUnit;
 }
 
 function buildExactIngredientDraft(args: {
@@ -282,13 +295,24 @@ function buildExactIngredientDraft(args: {
   ingredient: Ingredient;
   selected: boolean;
   purchaseDate: string;
+  fromFreeTextLink?: boolean;
 }): ExactIngredientDraft {
   const storageLocation = args.ingredient.default_storage?.trim() || '常温';
   const { expiryDate, requiresManualExpiry } = resolveDefaultExpiryDate({
     ingredient: args.ingredient,
     purchaseDate: args.purchaseDate,
   });
-  const unit = args.shoppingItem.unit?.trim() || args.ingredient.default_unit || '个';
+  const supportedUnits = getIngredientUnitOptions(args.ingredient).map((option) => option.unit);
+  const rawShoppingUnit = args.shoppingItem.unit?.trim() || '';
+  const defaultUnit = args.ingredient.default_unit?.trim() || supportedUnits[0] || '个';
+  const shouldAdoptDefaultUnit =
+    Boolean(args.fromFreeTextLink)
+    && isFreeTextPlaceholderUnit(rawShoppingUnit)
+    && !supportedUnits.includes(rawShoppingUnit);
+  const unit = shouldAdoptDefaultUnit ? defaultUnit : (rawShoppingUnit || defaultUnit);
+  const unitChoices = supportedUnits.includes(unit)
+    ? supportedUnits
+    : [unit, ...supportedUnits].filter(Boolean);
   return {
     kind: 'exact_ingredient',
     shoppingItemId: args.shoppingItem.id,
@@ -305,6 +329,7 @@ function buildExactIngredientDraft(args: {
     notes: '',
     plannedQuantity: args.shoppingItem.quantity,
     plannedUnit: unit,
+    supportedUnits: unitChoices,
     requiresManualExpiry,
   };
 }
@@ -347,9 +372,14 @@ function buildFoodDraft(args: {
   shoppingItem: ShoppingListItem;
   food: Food;
   selected: boolean;
+  fromFreeTextLink?: boolean;
 }): FoodDraft {
-  const unit = args.food.stock_unit?.trim() || args.shoppingItem.unit?.trim() || '份';
-  const plannedUnit = args.shoppingItem.unit?.trim() || unit;
+  const rawShoppingUnit = args.shoppingItem.unit?.trim() || '';
+  const unit = args.food.stock_unit?.trim() || rawShoppingUnit || FREE_TEXT_PLACEHOLDER_UNIT;
+  const plannedUnit =
+    args.fromFreeTextLink && isFreeTextPlaceholderUnit(rawShoppingUnit)
+      ? unit
+      : (rawShoppingUnit || unit);
   return {
     kind: 'food',
     shoppingItemId: args.shoppingItem.id,
@@ -592,6 +622,7 @@ export function linkFreeTextDraft(
             },
             food: target.food,
             selected: true,
+            fromFreeTextLink: true,
           }),
         };
       }
@@ -621,6 +652,7 @@ export function linkFreeTextDraft(
           ingredient: target.ingredient,
           selected: true,
           purchaseDate,
+          fromFreeTextLink: true,
         });
       }
 

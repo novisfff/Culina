@@ -296,6 +296,128 @@ class M0CoreDomainFixesTestCase(RecipeApiTestCase):
         self.assertEqual(intake.status_code, 200, intake.text)
         self.assertEqual(len(intake.json()["items"]), 2)
 
+        # Explicit non-placeholder unit (e.g. "箱") must NOT be silently rewritten to "盒".
+        explicit_box = self.client.post(
+            "/api/shopping-list",
+            json={"title": "盒装牛奶", "quantity": 2, "unit": "箱", "reason": "手写整箱"},
+        ).json()
+        foods = self.client.get("/api/foods").json()
+        refreshed_milk = next(item for item in foods if item["id"] == milk["id"])
+        bad_intake = self.client.post(
+            "/api/shopping-list/intakes",
+            json={
+                "client_request_id": "m0-free-text-explicit-unit-mismatch",
+                "purchase_date": "2026-11-09",
+                "items": [
+                    {
+                        "shopping_item_id": explicit_box["id"],
+                        "expected_shopping_item_row_version": explicit_box["row_version"],
+                        "action": "stock_and_fulfill",
+                        "target_kind": "food",
+                        "target_id": milk["id"],
+                        "expected_food_row_version": refreshed_milk["row_version"],
+                        "actual_quantity": 2,
+                        "unit": "盒",
+                        "storage_location": "冷藏",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(bad_intake.status_code, 422, bad_intake.text)
+        self.assertEqual(bad_intake.json()["detail"]["code"], "incompatible_unit")
+        shopping_items = self.client.get("/api/shopping-list").json()
+        preserved = next(item for item in shopping_items if item["id"] == explicit_box["id"])
+        self.assertEqual(preserved["unit"], "箱")
+        self.assertFalse(preserved["done"])
+
+    def test_recipe_unit_conversion_rejects_underflow_to_zero_without_poisoning_list(self) -> None:
+        flour = self._create_ingredient(
+            name="高筋面粉",
+            default_unit="千克",
+            unit_conversions=[{"unit": "克", "ratio_to_default": 0.001}],
+        )
+        underflow = self.client.post(
+            "/api/recipes",
+            json={
+                "title": "极微量测试",
+                "servings": 1,
+                "prep_minutes": 10,
+                "difficulty": "easy",
+                "tips": "",
+                "scene_tags": [],
+                "ingredient_items": [
+                    {
+                        "ingredient_id": flour["id"],
+                        "ingredient_name": flour["name"],
+                        "quantity": 1,
+                        "unit": "克",
+                        "note": "",
+                    }
+                ],
+                "steps": [{"text": "搅拌"}],
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(underflow.status_code, 422, underflow.text)
+        self.assertEqual(underflow.json()["detail"]["items"][0]["reason"], "quantity_below_precision")
+
+        # Recipe list must remain healthy (HTTP 200) and contain no poisoned zero-quantity row.
+        listing = self.client.get("/api/recipes")
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(listing.json(), [])
+
+    def test_editing_notes_on_presence_ingredient_with_fen_shopping_item_succeeds(self) -> None:
+        salt_res = self.client.post(
+            "/api/ingredients",
+            json={
+                "name": "食用盐",
+                "category": "调料",
+                "default_unit": "袋",
+                "unit_conversions": [],
+                "quantity_tracking_mode": "not_track_quantity",
+                "default_storage": "常温",
+                "default_expiry_mode": "none",
+                "default_expiry_days": None,
+                "default_low_stock_threshold": None,
+                "notes": "原备注",
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(salt_res.status_code, 201, salt_res.text)
+        salt = salt_res.json()
+
+        shop_res = self.client.post(
+            "/api/shopping-list",
+            json={
+                "title": "食用盐",
+                "ingredient_id": salt["id"],
+                "quantity": 1,
+                "unit": "份",
+                "reason": "快用完了",
+            },
+        )
+        self.assertEqual(shop_res.status_code, 201, shop_res.text)
+
+        updated = self.client.patch(
+            f"/api/ingredients/{salt['id']}",
+            json={
+                "name": salt["name"],
+                "category": salt["category"],
+                "default_unit": salt["default_unit"],
+                "unit_conversions": salt["unit_conversions"],
+                "quantity_tracking_mode": "not_track_quantity",
+                "default_storage": salt["default_storage"],
+                "default_expiry_mode": salt["default_expiry_mode"],
+                "default_expiry_days": salt["default_expiry_days"],
+                "default_low_stock_threshold": salt["default_low_stock_threshold"],
+                "notes": "更新后的备注",
+                "media_ids": [],
+                "expected_row_version": salt["row_version"],
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["notes"], "更新后的备注")
+
     def test_complete_food_plan_rejects_recipe_backed_food_and_meal_log_rejects_non_positive_servings(self) -> None:
         pork = self._create_ingredient()
         recipe = self.client.post(

@@ -128,6 +128,36 @@ def _field_error(
     return payload
 
 
+FREE_TEXT_PLACEHOLDER_UNIT = "份"
+
+
+def _is_free_text_placeholder_unit(unit: str | None) -> bool:
+    normalized = normalize_unit_label(unit)
+    return not normalized or normalized == FREE_TEXT_PLACEHOLDER_UNIT
+
+
+def _resolve_exact_ingredient_planned_unit(
+    *,
+    ingredient: Ingredient,
+    shopping: ShoppingListItem | None,
+    is_free_text_shopping: bool,
+    actual_unit: str | None,
+) -> str:
+    if shopping is None:
+        return ingredient.default_unit
+    shopping_unit = normalize_unit_label(shopping.unit)
+    supported_units = set(
+        get_supported_units(ingredient.default_unit, ingredient.unit_conversions)
+    )
+    if (
+        is_free_text_shopping
+        and _is_free_text_placeholder_unit(shopping_unit)
+        and shopping_unit not in supported_units
+    ):
+        return normalize_unit_label(actual_unit) or ingredient.default_unit
+    return shopping_unit or ingredient.default_unit
+
+
 def _raise_validation(
     message: str,
     *,
@@ -569,19 +599,12 @@ def apply_inventory_intake(
                     shopping_item_id=item.shopping_item_id,
                     field="expiry_date",
                 )
-            planned_unit = ingredient.default_unit
-            if shopping is not None:
-                shopping_unit = normalize_unit_label(shopping.unit)
-                supported_units = set(
-                    get_supported_units(ingredient.default_unit, ingredient.unit_conversions)
-                )
-                if prepared_item.is_free_text_shopping and shopping_unit not in supported_units:
-                    # Free-text shopping items default to generic unit "份"; when binding
-                    # to a tracked ingredient whose units do not include it, fall back to
-                    # the actual intake unit / ingredient default unit instead of deadlocking.
-                    planned_unit = normalize_unit_label(item.unit) or ingredient.default_unit
-                else:
-                    planned_unit = shopping_unit or ingredient.default_unit
+            planned_unit = _resolve_exact_ingredient_planned_unit(
+                ingredient=ingredient,
+                shopping=shopping,
+                is_free_text_shopping=prepared_item.is_free_text_shopping,
+                actual_unit=item.unit,
+            )
             try:
                 convert_actual_to_planned_unit(
                     ingredient=ingredient,
@@ -765,13 +788,18 @@ def apply_inventory_intake(
                     shopping_item_id=item.shopping_item_id,
                     field="expiry_date",
                 )
-            actual_unit = normalize_unit_label(item.unit) or normalize_unit_label(food.stock_unit) or "份"
+            actual_unit = normalize_unit_label(item.unit) or normalize_unit_label(food.stock_unit) or FREE_TEXT_PLACEHOLDER_UNIT
+            is_free_text_placeholder = (
+                prepared_item.is_free_text_shopping
+                and shopping is not None
+                and _is_free_text_placeholder_unit(shopping.unit)
+            )
             if (
                 item.source_kind == "shopping_item"
                 and shopping is not None
-                and not prepared_item.is_free_text_shopping
+                and not is_free_text_placeholder
             ):
-                planned_unit = normalize_unit_label(shopping.unit) or normalize_unit_label(food.stock_unit) or "份"
+                planned_unit = normalize_unit_label(shopping.unit) or normalize_unit_label(food.stock_unit) or FREE_TEXT_PLACEHOLDER_UNIT
                 if actual_unit != planned_unit:
                     _raise_validation(
                         "采购计划单位与实际入库单位不一致",
@@ -835,18 +863,13 @@ def apply_inventory_intake(
             assert item.unit is not None
             assert item.inventory_status is not None
 
-            planned_unit = ingredient.default_unit
-            planned_quantity = Decimal("0")
-            if shopping is not None:
-                shopping_unit = normalize_unit_label(shopping.unit)
-                supported_units = set(
-                    get_supported_units(ingredient.default_unit, ingredient.unit_conversions)
-                )
-                if prepared_item.is_free_text_shopping and shopping_unit not in supported_units:
-                    planned_unit = normalize_unit_label(item.unit) or ingredient.default_unit
-                else:
-                    planned_unit = shopping_unit or ingredient.default_unit
-                planned_quantity = Decimal(str(shopping.quantity or 0))
+            planned_unit = _resolve_exact_ingredient_planned_unit(
+                ingredient=ingredient,
+                shopping=shopping,
+                is_free_text_shopping=prepared_item.is_free_text_shopping,
+                actual_unit=item.unit,
+            )
+            planned_quantity = Decimal(str(shopping.quantity or 0)) if shopping is not None else Decimal("0")
 
             inventory_item = create_inventory_batch(
                 db,
@@ -1009,7 +1032,8 @@ def apply_inventory_intake(
                 planned_quantity = Decimal(str(shopping.quantity or 0))
                 if prepared_item.is_free_text_shopping:
                     _bind_free_text_to_food(shopping, food)
-                    shopping.unit = normalize_unit_label(item.unit) or normalize_unit_label(food.stock_unit) or shopping.unit
+                    if _is_free_text_placeholder_unit(shopping.unit):
+                        shopping.unit = normalize_unit_label(item.unit) or normalize_unit_label(food.stock_unit) or shopping.unit
 
             apply_food_stock_intake(
                 db,

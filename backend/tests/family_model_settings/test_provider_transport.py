@@ -286,18 +286,31 @@ def test_ipv4_mapped_ipv6_addresses_are_blocked_by_network_policy(mapped_ip: str
 def test_pinned_websocket_dialer_pins_authorized_ip_through_egress_proxy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from websockets.client import ClientProtocol
+    from websockets.uri import parse_uri
+
     from app.services.family_model_settings import transport as transport_module
 
-    captured: dict[str, object] = {}
+    proxy_captured: dict[str, object] = {}
+    connect_captured: dict[str, object] = {}
+    tunnel_socket = object()
+
+    def fake_connect_http_proxy(proxy, ws_uri, deadline, *, ssl=None, **kwargs):
+        proxy_captured["proxy"] = proxy
+        proxy_captured["ws_uri"] = ws_uri
+        proxy_captured["deadline"] = deadline
+        proxy_captured["ssl"] = ssl
+        return tunnel_socket
 
     def fake_connect(uri: str, **kwargs: object) -> object:
-        captured["uri"] = uri
-        captured["kwargs"] = kwargs
+        connect_captured["uri"] = uri
+        connect_captured["kwargs"] = kwargs
         return object()
 
+    monkeypatch.setattr(transport_module, "connect_http_proxy", fake_connect_http_proxy)
     monkeypatch.setattr(transport_module, "connect_websocket", fake_connect)
     dialer = transport_module.PinnedWebSocketDialer(
-        ProviderTransportSettings(1, 2, 65536, 65536, 0, "http://egress.example:8080")
+        ProviderTransportSettings(1, 2, 65536, 65536, 0, "https://egress.example:8443")
     )
     endpoint = ResolvedProviderEndpoint(
         normalized_url="wss://provider.example/realtime?model=gpt-realtime",
@@ -308,9 +321,32 @@ def test_pinned_websocket_dialer_pins_authorized_ip_through_egress_proxy(
         resolved_addresses=("93.184.216.34",),
         private_target=False,
     )
-    dialer.connect(endpoint=endpoint, headers={"Authorization": "Bearer k"}, connect_timeout_seconds=1.0)
-    assert captured["uri"] == "wss://93.184.216.34:443/realtime?model=gpt-realtime"
-    kwargs = captured["kwargs"]
+    dialer.connect(
+        endpoint=endpoint,
+        headers={"Authorization": "Bearer k", "Host": "spoof.example"},
+        connect_timeout_seconds=1.0,
+    )
+
+    # Proxy CONNECT targets the authorized IP (no second DNS lookup at proxy).
+    assert proxy_captured["ws_uri"].host == "93.184.216.34"
+    assert proxy_captured["ws_uri"].port == 443
+    assert proxy_captured["ssl"] is not None
+
+    # WebSocket handshake runs over the pre-opened tunnel socket using the origin URI.
+    assert connect_captured["uri"] == "wss://provider.example/realtime?model=gpt-realtime"
+    kwargs = connect_captured["kwargs"]
     assert isinstance(kwargs, dict)
+    assert kwargs["sock"] is tunnel_socket
+    assert kwargs["proxy"] is None
+    assert kwargs["proxy_ssl"] is proxy_captured["ssl"]
     assert kwargs["server_hostname"] == "provider.example"
-    assert kwargs["additional_headers"]["Host"] == "provider.example"
+    assert kwargs["ssl"] is not None
+    assert "Host" not in kwargs["additional_headers"]
+
+    # Verify real websockets.ClientProtocol handshake produces a single canonical Host header.
+    protocol = ClientProtocol(parse_uri(str(connect_captured["uri"])))
+    request = protocol.connect()
+    request.headers.update(kwargs["additional_headers"])
+    wire = request.serialize().decode("utf-8")
+    host_lines = [line for line in wire.split("\r\n") if line.lower().startswith("host:")]
+    assert host_lines == ["Host: provider.example"]

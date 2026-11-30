@@ -530,12 +530,14 @@ async def cooking_realtime_session_ws(
     )
     active_turn_id = ""
     current_turn_task: asyncio.Task[None] | None = None
+    socket_closed = False
+    session_torn_down = False
 
-    async def finish_realtime_audio_once(*, completion_reason: str) -> None:
+    async def finish_realtime_audio_once(*, completion_reason: str, notify_client: bool = True) -> None:
         outcome = await scope.finish_current_lease_once(
             completion_reason=completion_reason,
         )
-        if outcome.decision in {"blocked", "settlement_pending"}:
+        if notify_client and not socket_closed and outcome.decision in {"blocked", "settlement_pending"}:
             await send_json(
                 {
                     "type": "usage_limit",
@@ -544,7 +546,12 @@ async def cooking_realtime_session_ws(
                 }
             )
 
-    async def cancel_current_turn(*, reason: str) -> None:
+    async def cancel_current_turn(
+        *,
+        reason: str,
+        finalize_lease: bool = False,
+        notify_client: bool = True,
+    ) -> None:
         nonlocal active_turn_id, current_turn_task
         run_id = active_turn_id
         if run_id:
@@ -560,8 +567,25 @@ async def cooking_realtime_session_ws(
             except asyncio.CancelledError:
                 pass
         current_turn_task = None
-        if reason in {"hangup", "disconnect"}:
-            await finish_realtime_audio_once(completion_reason=reason)
+        if finalize_lease:
+            await finish_realtime_audio_once(
+                completion_reason=reason,
+                notify_client=notify_client,
+            )
+
+    async def teardown_session(*, reason: str, notify_client: bool) -> None:
+        nonlocal session_torn_down
+        if session_torn_down:
+            return
+        session_torn_down = True
+        try:
+            await cancel_current_turn(
+                reason=reason,
+                finalize_lease=True,
+                notify_client=notify_client,
+            )
+        finally:
+            realtime_voice_session_store.close(session_id)
 
     async def run_agent_turn(
         *,
@@ -692,9 +716,9 @@ async def cooking_realtime_session_ws(
                 await send_json({"type": "pong"})
             elif event_type == "hangup":
                 disconnect_reason = "hangup"
-                await cancel_current_turn(reason="hangup")
-                realtime_voice_session_store.close(session_id)
+                await teardown_session(reason="hangup", notify_client=True)
                 await send_json({"type": "status", "status": "closed"})
+                socket_closed = True
                 await websocket.close(code=1000)
                 return
             elif event_type == "cancel_turn":
@@ -703,14 +727,16 @@ async def cooking_realtime_session_ws(
             elif event_type in {"audio_chunk_done", "user_transcript_done"}:
                 if utcnow() >= session.expires_at:
                     disconnect_reason = "session_expired"
+                    await teardown_session(reason="session_expired", notify_client=True)
                     await send_json({"type": "error", "message": "实时语音会话已到期，请重新连接"})
+                    socket_closed = True
                     await websocket.close(code=1000)
                     return
                 await start_turn(event)
             else:
                 await send_json({"type": "error", "message": "Unsupported voice event"})
     except WebSocketDisconnect:
+        socket_closed = True
         disconnect_reason = "disconnect"
     finally:
-        await cancel_current_turn(reason=disconnect_reason)
-        realtime_voice_session_store.close(session_id)
+        await teardown_session(reason=disconnect_reason, notify_client=False)

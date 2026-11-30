@@ -60,8 +60,8 @@ def shared_plan_database():
 
 def test_shared_plan_migration_preserves_legacy_data_and_creator_deletion(shared_plan_database) -> None:
     database, sessions, engine = shared_plan_database
-    database.upgrade("head")
-    database.upgrade("head")
+    database.upgrade("d6e7f8a9b0c1")
+    database.upgrade("d6e7f8a9b0c1")
     assert database.current_revision() == "d6e7f8a9b0c1"
     creator_column = next(column for column in inspect(engine).get_columns("food_plan_items") if column["name"] == "user_id")
     assert creator_column["nullable"]

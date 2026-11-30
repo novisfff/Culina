@@ -213,6 +213,7 @@ export function EatFoodTaskBody(props: {
     props.inventoryItems,
     props.mealLogs,
     props.foods,
+    props.inventoryStates,
   );
   const linkedRecipeCard = relation.linkedRecipeCard;
   const recipe =

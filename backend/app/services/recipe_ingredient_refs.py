@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from sqlalchemy import select
@@ -12,6 +13,8 @@ from app.services.ingredient_units import (
     convert_quantity_to_default_unit,
     normalize_unit_label,
 )
+
+RECIPE_QUANTITY_QUANT = Decimal("0.01")
 
 
 class RecipeIngredientReferenceError(ValueError):
@@ -65,19 +68,25 @@ def normalize_recipe_ingredient_items(
             continue
         submitted_unit = normalize_unit_label(item.get("unit"))
         default_unit = normalize_unit_label(ingredient.default_unit)
-        if _tracks_quantity(ingredient) and submitted_unit and submitted_unit != default_unit:
-            try:
-                quantity = float(
-                    convert_quantity_to_default_unit(
+        if _tracks_quantity(ingredient):
+            if submitted_unit and submitted_unit != default_unit:
+                try:
+                    converted = convert_quantity_to_default_unit(
                         quantity,
                         ingredient.default_unit,
                         ingredient.unit_conversions,
                         submitted_unit,
                     )
-                )
-            except UnitConversionError:
-                unresolved.append(_unresolved_item(index, item, reason="unsupported_unit"))
+                except UnitConversionError:
+                    unresolved.append(_unresolved_item(index, item, reason="unsupported_unit"))
+                    continue
+            else:
+                converted = Decimal(str(quantity))
+            quantized = converted.quantize(RECIPE_QUANTITY_QUANT, rounding=ROUND_HALF_UP)
+            if quantized <= 0:
+                unresolved.append(_unresolved_item(index, item, reason="quantity_below_precision"))
                 continue
+            quantity = float(quantized)
         normalized.append(
             {
                 **item,

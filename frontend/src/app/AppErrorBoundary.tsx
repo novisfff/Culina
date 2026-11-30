@@ -4,6 +4,7 @@ import { StateBlock } from '../components/ui-kit';
 type AppErrorBoundaryProps = {
   children: ReactNode;
   scope?: 'root' | 'route';
+  resetKey?: string;
 };
 
 type AppErrorBoundaryState = {
@@ -30,6 +31,12 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 
   componentDidCatch(_error: Error, _info: ErrorInfo) {
     // Error UI provides explicit reload / retry recovery without white-screening.
+  }
+
+  componentDidUpdate(prevProps: AppErrorBoundaryProps) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
   }
 
   private handleReset = () => {

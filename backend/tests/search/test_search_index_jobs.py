@@ -529,24 +529,53 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
                         target_name="旧食物1",
                         status="failed",
                         vector_status="delete_pending",
-                        attempt_count=0,
+                        attempt_count=1,
                         started_at=now - timedelta(seconds=5),
                         created_at=old_created,
                         updated_at=now - timedelta(seconds=2),
                     ),
                     SearchIndexJob(
-                        id="job-qdrant-delete-fail-2",
+                        id="job-qdrant-point-delete-fail",
                         family_id=self.family.id,
                         user_id=self.user.id,
                         entity_type="food",
                         entity_id="food-del-2",
                         target_name="旧食物2",
                         status="failed",
-                        vector_status="delete_pending",
-                        attempt_count=0,
+                        vector_status="point_delete_pending",
+                        attempt_count=1,
                         started_at=now - timedelta(seconds=5),
                         created_at=old_created + timedelta(seconds=1),
                         updated_at=now - timedelta(seconds=1),
+                    ),
+                    SearchIndexJob(
+                        id="job-qdrant-handoff-fail",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        entity_type="food",
+                        entity_id="food-handoff",
+                        target_name="向量写入失败食物",
+                        status="failed",
+                        vector_status="pending",
+                        usage_attempt_key="usage-attempt-1",
+                        attempt_count=1,
+                        started_at=now - timedelta(seconds=5),
+                        created_at=old_created + timedelta(seconds=2),
+                        updated_at=now - timedelta(seconds=1),
+                    ),
+                    SearchIndexJob(
+                        id="job-qdrant-cooled-down",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        entity_type="food",
+                        entity_id="food-cooled",
+                        target_name="已冷却重试食物",
+                        status="failed",
+                        vector_status="point_delete_pending",
+                        attempt_count=1,
+                        started_at=now - timedelta(seconds=60),
+                        created_at=old_created + timedelta(seconds=3),
+                        updated_at=now - timedelta(seconds=40),
                     ),
                     SearchIndexJob(
                         id="job-canonical-fresh",
@@ -566,6 +595,9 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
             db.commit()
 
         with self.SessionLocal() as db:
-            claimed = claim_pending_search_index_jobs(db, limit=2)
+            claimed = claim_pending_search_index_jobs(db, limit=5)
 
-        self.assertEqual(claimed, ["job-canonical-fresh"])
+        # Cooling-down delete_pending / point_delete_pending / durable-handoff jobs
+        # must ALL respect the 30s backoff even with attempt_count=1; fresh canonical
+        # jobs claim ahead of cooled-down retries.
+        self.assertEqual(claimed, ["job-canonical-fresh", "job-qdrant-cooled-down"])

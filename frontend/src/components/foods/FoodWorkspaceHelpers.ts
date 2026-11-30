@@ -1,4 +1,5 @@
 import type { Food, FoodType, Ingredient, InventoryItem, MealType, Recipe } from '../../api/types/food';
+import type { IngredientInventoryState } from '../../api/types/inventory';
 import type { MealLog } from '../../api/types/meal';
 import { todayKey } from '../../lib/date';
 import { formatFoodStockAmount } from '../../lib/foodStockQuantity';
@@ -346,11 +347,12 @@ export function buildFoodRelationViewModel(
   ingredients: Ingredient[],
   inventoryItems: InventoryItem[],
   mealLogs: MealLog[],
-  foods: Food[]
+  foods: Food[],
+  inventoryStates: IngredientInventoryState[] = []
 ): FoodRelationViewModel {
   return buildFoodRelationViewModelFromRecipeCards(
     food,
-    buildRecipeCards(recipes, ingredients, inventoryItems, mealLogs, foods),
+    buildRecipeCards(recipes, ingredients, inventoryItems, mealLogs, foods, inventoryStates),
     mealLogs
   );
 }

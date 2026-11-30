@@ -828,12 +828,23 @@ function ExceptionEditor(props: {
   });
   const summaryCopy = formatPurchaseQuantitySummary(summary);
 
+  const rawUnitChoices =
+    item.kind === 'exact_ingredient' && item.supportedUnits?.length
+      ? item.supportedUnits
+      : [item.unit];
+  const unitOptions = Array.from(new Set([item.unit, ...rawUnitChoices].filter(Boolean))).map(
+    (unitValue) => ({ value: unitValue, label: unitValue }),
+  );
+  if (unitOptions.length === 0) {
+    unitOptions.push({ value: item.unit, label: item.unit || '单位' });
+  }
+
   return (
     <div className="inventory-maintenance-editor">
       <QuantityUnitField
         quantity={item.actualQuantity}
         unit={item.unit}
-        unitOptions={[{ value: item.unit, label: item.unit || '单位' }]}
+        unitOptions={unitOptions}
         quantityDisabled={props.busy}
         quantityStep="1"
         quantityFieldKey={`${item.shoppingItemId}:actualQuantity`}

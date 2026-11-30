@@ -17,7 +17,13 @@ import certifi
 import httpcore
 import httpx
 from websockets.exceptions import WebSocketException
-from websockets.sync.client import connect as connect_websocket
+from websockets.sync.client import (
+    Deadline,
+    connect as connect_websocket,
+    connect_http_proxy,
+    parse_proxy,
+    parse_uri as parse_websocket_uri,
+)
 
 from app.services.family_model_settings.errors import (
     FamilyModelEndpointBlocked,
@@ -597,33 +603,51 @@ class PinnedWebSocketDialer:
         connect_timeout_seconds: float,
     ) -> object:
         raw_socket: socket.socket | None = None
+        origin_headers = {
+            key: value
+            for key, value in headers.items()
+            if key.lower() != "host"
+        }
+        origin_ssl = (
+            ssl.create_default_context(cafile=certifi.where())
+            if endpoint.scheme == "wss"
+            else None
+        )
+        proxy_ssl: ssl.SSLContext | None = None
+        deadline = Deadline(connect_timeout_seconds)
         try:
             if self._settings.egress_proxy_url:
+                proxy_url = _validated_proxy_url(self._settings.egress_proxy_url)
+                proxy = parse_proxy(proxy_url)
+                if proxy.scheme == "https":
+                    proxy_ssl = ssl.create_default_context(cafile=certifi.where())
                 address = endpoint.resolved_addresses[0]
                 authority = f"[{address}]" if ":" in address else address
-                pinned_uri = f"{endpoint.scheme}://{authority}:{endpoint.port}{endpoint.base_path}"
-                proxy_headers = dict(headers)
-                proxy_headers["Host"] = _host_header(endpoint)
-                return connect_websocket(
-                    pinned_uri,
-                    server_hostname=endpoint.host if endpoint.scheme == "wss" else None,
-                    additional_headers=proxy_headers,
-                    proxy=_validated_proxy_url(self._settings.egress_proxy_url),
-                    open_timeout=connect_timeout_seconds,
+                pinned_ws_uri = parse_websocket_uri(
+                    f"{endpoint.scheme}://{authority}:{endpoint.port}{endpoint.base_path}"
                 )
-            raw_socket = socket.create_connection(
-                (endpoint.resolved_addresses[0], endpoint.port),
-                timeout=connect_timeout_seconds,
-            )
+                raw_socket = connect_http_proxy(
+                    proxy,
+                    pinned_ws_uri,
+                    deadline,
+                    ssl=proxy_ssl,
+                )
+            else:
+                raw_socket = socket.create_connection(
+                    (endpoint.resolved_addresses[0], endpoint.port),
+                    timeout=deadline.timeout(),
+                )
             return connect_websocket(
                 endpoint.normalized_url,
                 sock=raw_socket,
+                ssl=origin_ssl,
                 server_hostname=endpoint.host if endpoint.scheme == "wss" else None,
-                additional_headers=dict(headers),
+                additional_headers=origin_headers,
                 proxy=None,
-                open_timeout=connect_timeout_seconds,
+                proxy_ssl=proxy_ssl,
+                open_timeout=deadline.timeout(),
             )
-        except (OSError, ssl.SSLError, WebSocketException) as exc:
+        except (OSError, ssl.SSLError, TimeoutError, WebSocketException) as exc:
             if raw_socket is not None:
                 raw_socket.close()
             raise FamilyModelProviderTransportError() from exc

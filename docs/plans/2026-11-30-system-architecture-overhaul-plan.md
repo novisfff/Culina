@@ -79,13 +79,13 @@ flowchart TD
 - **验收**：用干净 `deploy/.env.example` 启动后，Owner 配置好 Provider 即可直接完成对话、生图、能力测试；运行 `npm run backend:test:service` 相关用例。
 
 ### M0-02｜修补安全边界与部署暴露面（P1）
-- **对应审计问题**：SSRF `ipv4_mapped`（`[::ffff:100.100.100.200]` / `100.64.0.0/10`）绕过；出口代理模式下非流式 HTTP 与 WebSocket 未做 IP Pinning；Compose 暴露 `3306/9000/9001` 到 `0.0.0.0`；生产环境未校验 `QDRANT_API_KEY` 与 `JWT_SECRET` 强度；WS 票据未绑定 `sid` 且异常未关闭会话；Nginx HTTP 端口下发 HSTS 与不可达 Google Fonts CSP。
+- **对应审计问题**：SSRF `ipv4_mapped`（`[::ffff:100.100.100.200]` / `100.64.0.0/10`）绕过；出口代理模式下非流式 HTTP 与 WebSocket 未做 IP Pinning；Compose 暴露 `3306/9000/9001` 到 `0.0.0.0`；生产环境未校验 `QDRANT_API_KEY` 与 `JWT_SECRET` 强度；WS 票据未绑定 `sid` 且异常未关闭会话。
 - **整改方案**：
   1. 在 [network_policy.py](../../backend/app/services/family_model_settings/network_policy.py#L172-L187) 的 `classify_ip()` 首行解包 `if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None: address = address.ipv4_mapped`。
   2. 在 [transport.py](../../backend/app/services/family_model_settings/transport.py#L426-L440) 与 L554-L560，让 `EgressProxyHttpDialer.request()/download()` 和 `PinnedWebSocketDialer.connect()` 复用 `PinnedProxyBackend` 固定已授权 IP，消除代理侧二次 DNS 解析；移除 redirect 拦截前多余的 `Location` DNS 解析（L663/L680）。
   3. 修改 [docker-compose.yml](../../deploy/docker-compose.yml#L19-L41)：将 MySQL `3306`、MinIO `9000/9001` 绑定改为 `127.0.0.1`（与 Qdrant 一致）。
   4. 在 [config.py](../../backend/app/core/config.py#L203-L263) 生产校验中增加 `JWT_SECRET` 最小长度（≥32）与启用 Qdrant 时的 `QDRANT_API_KEY` 非空校验。
-  5. 在 [access_tickets.py](../../backend/app/services/access_tickets.py#L136-L164) 为实时语音 WS 票据绑定 `sid` 并在建连时校验 `AuthSession` 有效；在 [api/ai_audio.py](../../backend/app/api/ai_audio.py#L660-L680) 用 `try ... finally` 包裹循环，捕获 malformed JSON、检查 `session.expires_at` 并确保释放会话和取消进行中轮次；清理 [nginx.conf](../../frontend/nginx.conf#L85-L86) 在纯 HTTP 80 端口发送的 HSTS 与无效外链 CSP。
+  5. 在 [access_tickets.py](../../backend/app/services/access_tickets.py#L136-L164) 为实时语音 WS 票据绑定 `sid` 并在建连时校验 `AuthSession` 有效；在 [api/ai_audio.py](../../backend/app/api/ai_audio.py#L660-L680) 用幂等 `teardown_session` 与 `try ... finally` 包裹循环，捕获 malformed JSON、检查 `session.expires_at` 并确保统一释放会话、取消进行中轮次并收口 lease；[nginx.conf](../../frontend/nginx.conf#L85-L86) 现有的 HSTS 与 CSP 策略属于 `test_nginx_security.py` 锁定的生产反代 TLS 安全契约，本阶段保持不动。
 - **验收**：新增单测覆盖 `[::ffff:100.100.100.200]`、`[::ffff:100.64.0.1]`、`[::ffff:127.0.0.1]` 全部被拦截；覆盖代理 IP pinning 与 WS 畸形帧清理。
 
 ### M0-03｜修复后端 4 处核心业务静默算错账与崩溃 Bug（P1）
@@ -95,19 +95,19 @@ flowchart TD
   - (c) 自由文本采购项默认 `unit="份"` 导致入库时触发数学死锁。
   - (d) `POST /api/food-plan/{id}/complete` 未拦截菜谱型食物；`POST /api/meal-logs` 允许 `servings <= 0`；`GET /api/activity-logs` 日期筛选未走 `clock.py` 差 8 小时。
 - **整改方案**：
-  1. 修改 [recipe_ingredient_refs.py](../../backend/app/services/recipe_ingredient_refs.py#L61-L70)：若提交了 `unit` 且不同于 `ingredient.default_unit`，调用 `ingredient_units` 换算并校验支持性，不支持则明确返回结构化 422 错误，绝不静默篡改单位。
-  2. 修改 [api/ingredients.py](../../backend/app/api/ingredients.py#L179-L200) 与 [ai_operations/ingredients.py](../../backend/app/services/ai_operations/ingredients.py#L80-L92)：修改 `default_unit` 或删除 `unit_conversions` 键前，必须检查所有关联 `InventoryItem`、`RecipeIngredient`、`ShoppingListItem` 是否仍引用该单位，引用中则拒绝变更并列出冲突项。
+  1. 修改 [recipe_ingredient_refs.py](../../backend/app/services/recipe_ingredient_refs.py#L61-L70)：若提交了 `unit` 且不同于 `ingredient.default_unit`，调用 `ingredient_units` 换算并按库表精度（`Numeric(10, 2)`）量化校验，不支持的单位或换算后低于存储精度（`<= 0.00`）均在入库前返回结构化 422 错误，绝不静默篡改单位或写入 `0.00` 坏行。
+  2. 修改 [api/ingredients.py](../../backend/app/api/ingredients.py#L179-L200) 与 [ai_operations/ingredients.py](../../backend/app/services/ai_operations/ingredients.py#L80-L92)：仅当实际变更 `default_unit` 或移除受支持单位时，检查计量型 `InventoryItem`、`RecipeIngredient`、`ShoppingListItem` 是否引用了**被移除的单位**（排除 `not_track_quantity` 食材/待买项，也不阻塞备注修改或新增换算）；引用被移除单位则拒绝变更并列出冲突项。
   3. 修改 [food_stock.py](../../backend/app/services/food_stock.py#L187-L255)：库存归零时清空 `food.expiry_date = None`；修改 [inventory_overview.py](../../backend/app/services/inventory_overview.py#L327-L331) 统计 `expiring_count` 排除 `tone == "empty"`；修改 [ai/tools/catalog/inventory.py](../../backend/app/ai/tools/catalog/inventory.py#L202-L203) 及 `read_available/expiring/expired/summary` 排除空库存成品。
-  4. 修改 [inventory_intake.py](../../backend/app/services/inventory_intake.py#L571-L580) 与 L760-L772：自由文本待买项绑定到目标食材/成品时，若待买项本身无实体绑定（原为自由文本），以其绑定目标的合法单位（`ingredient.default_unit` 或 `food.stock_unit`）覆盖 `planned_unit`，打破 `"份"` 死锁。
+  4. 修改 [inventory_intake.py](../../backend/app/services/inventory_intake.py#L571-L580) 与前端 `shoppingIntakeModel.ts`：当自由文本待买项携带系统占位单位（空或 `"份"`）并关联到目标食材/成品时，自动切换为目标默认单位（食材支持全量受支持单位选择，成品切为 `food.stock_unit`）打破 `"份"` 死锁；若用户显式输入了其它业务单位（如 `"箱"`），仍严格按单位兼容性校验。
   5. 修改 [food_plan_completion.py](../../backend/app/services/food_plan_completion.py#L115-L225) 显式拒绝 `food.recipe_id is not None`；修改 [schemas/meal_logs.py](../../backend/app/schemas/meal_logs.py#L13) 增加 `servings: Decimal = Field(..., gt=0)`；修改 [api/activity_logs.py](../../backend/app/api/activity_logs.py#L33-L36) 使用 `clock.py` 家庭时区日界转换为 UTC 范围。
 - **验收**：逐项补齐定向回归测试（`backend/tests/recipes/`、`inventory/`、`shopping/`、`meal_logs/`、`activity/`、`ai_infra/`）。
 
 ### M0-04｜修复 AI 运行时崩溃、竞态与搜索队头饿死（P1）
-- **对应审计问题**：`intent_evidence.py` `"一半"` 触发 `KeyError: '半'`；同轮第 2 份草稿在草稿 1 自动执行后抛 `LookupError("确认请求不存在")`；删除/改可见性 AI 会话漏拦 `"cancelling"` 状态；`generate_recipe_draft` 绕过 `ExecutionFence`；Qdrant 宕机导致 `SearchIndexWorker` 无退避重试饿死 MySQL 规范建索引。
+- **对应审计问题**：`intent_evidence.py` `"一半"` 触发 `KeyError: '半'`；同轮第 2 份草稿在草稿 1 自动执行后抛 `LookupError("确认请求不存在")`；删除/改可见性 AI 会话漏拦 `"cancelling"` 状态；Qdrant 宕机导致 `SearchIndexWorker` 无退避重试饿死 MySQL 规范建索引（另核验 `generate_recipe_draft` 隔离围栏状态）。
 - **整改方案**：
   1. 在 [intent_evidence.py](../../backend/app/services/ai_auto_execution/intent_evidence.py#L1224-L1238) 修复含 `'半'` 复合数词解析（如 `"一半"=0.5`、`"一斤半"`/`"两半"` 或安全返回 `None` 不抛 `KeyError`）。
   2. 修复 [draft_capture.py](../../backend/app/ai/workflows/orchestrator/draft_capture.py#L142-L180)、[tools.py](../../backend/app/ai/workflows/orchestrator/tools.py#L245-L251)、[results.py](../../backend/app/ai/workflows/orchestrator/results.py#L76-L95)：仅当存在**待人工确认草稿**时才触发 `enforce_single_draft_per_call` 阻断；草稿 1 已 `auto_executed` 后，草稿 2 正常走完校验并因 `auto_execution_attempted=True` 降级为人工确认审批单，彻底兑现规范契约。
-  3. 在 [api/ai.py](../../backend/app/api/ai.py#L268-L305) 将活动运行状态检查扩展为 `{"pending", "running", "cancelling"}`；在 [workspace_service.py](../../backend/app/ai/workspace_service.py#L247-L358) 为 `generate_recipe_draft` 接入 `ExecutionFence` 与 `provider_started=True` 落库。
+  3. 在 [api/ai.py](../../backend/app/api/ai.py#L268-L305) 将活动运行状态检查扩展为 `{"pending", "running", "cancelling"}`；并复核 [workspace_service.py](../../backend/app/ai/workspace_service.py#L247-L358) 的 `generate_recipe_draft`（已确认在 `main` 上接入 `RunExecutionScope` + `ExecutionFence` + `GuardedChatProvider`，`provider_started=True` 已落库，无需改动）。
   4. 修改 [search/jobs.py](../../backend/app/services/search/jobs.py#L792-L814)：为失败任务增加指数退避（按 `updated_at + backoff` 过滤或新增 `next_retry_at`），并将 **MySQL 规范文档任务（`search_profile_id IS NULL`）** 与 **Qdrant 向量/删除任务** 拆分独立领取配额（至少保留 1 个槽位永远专供 MySQL 规范建索引），彻底杜绝 Qdrant 宕机拖垮常规搜索。
 - **验收**：运行 `npm run backend:test:ai` 和 `npm run backend:test:search`，补充双草稿、`"买一半盒牛奶"`、Qdrant 故障下新实体仍能被 MySQL 关键字搜到的集成测试。
 

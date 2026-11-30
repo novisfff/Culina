@@ -146,19 +146,30 @@ def assert_ingredient_units_change_safe(
     new_default_unit: str,
     new_unit_conversions: Iterable[Mapping[str, Any]] | None,
 ) -> None:
-    """Reject unit edits that would orphan referenced Inventory, Recipe, or open Shopping units."""
+    """Reject unit edits that remove units still referenced by Inventory, Recipe, or tracked Shopping items."""
     from sqlalchemy import select
+    from app.core.enums import IngredientQuantityTrackingMode
     from app.models.domain import InventoryItem, Recipe, RecipeIngredient, ShoppingListItem
 
-    normalized_new_default = normalize_unit_label(new_default_unit)
-    if normalized_new_default != normalize_unit_label(ingredient.default_unit) and ingredient.inventory_items:
+    old_default = normalize_unit_label(ingredient.default_unit)
+    new_default = normalize_unit_label(new_default_unit)
+    old_supported = set(get_supported_units(old_default, ingredient.unit_conversions))
+    new_supported = set(get_supported_units(new_default, new_unit_conversions))
+    removed_units = old_supported - new_supported
+
+    if new_default == old_default and not removed_units:
+        return
+
+    if new_default != old_default and ingredient.inventory_items:
         raise UnitConversionError(
             "已有库存记录时暂不支持直接修改主单位，请保留当前主单位或新建食材。"
         )
 
-    supported = set(get_supported_units(normalized_new_default, new_unit_conversions))
-    referenced_units: list[str] = []
-    referenced_units.extend(
+    if not removed_units:
+        return
+
+    referenced_units: set[str] = set()
+    referenced_units.update(
         normalize_unit_label(unit)
         for unit in db.scalars(
             select(InventoryItem.unit).where(
@@ -167,28 +178,30 @@ def assert_ingredient_units_change_safe(
             )
         )
     )
-    referenced_units.extend(
-        normalize_unit_label(unit)
-        for unit in db.scalars(
-            select(RecipeIngredient.unit)
-            .join(Recipe, Recipe.id == RecipeIngredient.recipe_id)
-            .where(
-                Recipe.family_id == family_id,
-                RecipeIngredient.ingredient_id == ingredient.id,
+    if getattr(ingredient, "quantity_tracking_mode", None) != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
+        referenced_units.update(
+            normalize_unit_label(unit)
+            for unit in db.scalars(
+                select(RecipeIngredient.unit)
+                .join(Recipe, Recipe.id == RecipeIngredient.recipe_id)
+                .where(
+                    Recipe.family_id == family_id,
+                    RecipeIngredient.ingredient_id == ingredient.id,
+                )
             )
         )
-    )
-    referenced_units.extend(
+    referenced_units.update(
         normalize_unit_label(unit)
         for unit in db.scalars(
             select(ShoppingListItem.unit).where(
                 ShoppingListItem.family_id == family_id,
                 ShoppingListItem.ingredient_id == ingredient.id,
                 ShoppingListItem.done.is_(False),
+                ShoppingListItem.quantity_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
             )
         )
     )
-    orphaned = sorted({unit for unit in referenced_units if unit and unit not in supported})
+    orphaned = sorted(unit for unit in (referenced_units & removed_units) if unit)
     if orphaned:
         joined = "、".join(orphaned)
         raise UnitConversionError(
