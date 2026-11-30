@@ -79,3 +79,9 @@ def test_selected_checks_publish_evidence_and_do_not_ignore_failures():
     audit = workflow["production-dependency-audit"]
     assert "npm run audit:prod" in commands(audit)
     assert "exit 0" not in commands(audit)
+
+
+def test_playwright_jobs_pin_supported_ubuntu_runner():
+    workflow = jobs()
+    for name in ("frontend-e2e-p0", "deployment-compose-smokes"):
+        assert workflow[name]["runs-on"] == "ubuntu-24.04"
