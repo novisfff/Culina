@@ -7,6 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import IngredientQuantityTrackingMode
 from app.models.domain import Ingredient
+from app.services.ingredient_units import (
+    UnitConversionError,
+    convert_quantity_to_default_unit,
+    normalize_unit_label,
+)
 
 
 class RecipeIngredientReferenceError(ValueError):
@@ -58,6 +63,21 @@ def normalize_recipe_ingredient_items(
         if quantity is None:
             unresolved.append(_unresolved_item(index, item, reason="quantity_required"))
             continue
+        submitted_unit = normalize_unit_label(item.get("unit"))
+        default_unit = normalize_unit_label(ingredient.default_unit)
+        if _tracks_quantity(ingredient) and submitted_unit and submitted_unit != default_unit:
+            try:
+                quantity = float(
+                    convert_quantity_to_default_unit(
+                        quantity,
+                        ingredient.default_unit,
+                        ingredient.unit_conversions,
+                        submitted_unit,
+                    )
+                )
+            except UnitConversionError:
+                unresolved.append(_unresolved_item(index, item, reason="unsupported_unit"))
+                continue
         normalized.append(
             {
                 **item,

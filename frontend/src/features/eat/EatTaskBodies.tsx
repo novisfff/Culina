@@ -152,6 +152,7 @@ export function buildEatTaskBodies(args: {
   foods: Food[];
   ingredients: Ingredient[];
   inventoryItems: InventoryItem[];
+  inventoryStates?: import('../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   foodPlanItems: FoodPlanItem[];
   members: Member[];
@@ -219,6 +220,7 @@ export function buildEatTaskBodies(args: {
           recipes={args.recipes}
           ingredients={args.ingredients}
           inventoryItems={args.inventoryItems}
+          inventoryStates={args.inventoryStates}
           mealLogs={args.mealLogs}
           foods={args.foods}
           isQuickAdding={args.isRecordingMeal}
@@ -249,6 +251,7 @@ export function buildEatTaskBodies(args: {
           foods={args.foods}
           ingredients={args.ingredients}
           inventoryItems={args.inventoryItems}
+          inventoryStates={args.inventoryStates}
           mealLogs={args.mealLogs}
           isUpdatingRecipe={args.isUpdatingRecipe}
           updateRecipe={args.updateRecipe}
@@ -307,6 +310,7 @@ export function buildEatTaskBodies(args: {
           foods={args.foods}
           ingredients={args.ingredients}
           inventoryItems={args.inventoryItems}
+          inventoryStates={args.inventoryStates}
           mealLogs={args.mealLogs}
           isCookingRecipe={args.isCookingRecipe}
           isCreatingShopping={args.isCreatingShopping}

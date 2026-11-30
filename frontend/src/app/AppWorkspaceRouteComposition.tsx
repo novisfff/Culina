@@ -25,7 +25,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
     updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
     updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport,
-    inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
+    logout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
     dashboardPlanDays, previewCookRecipeMutation, businessDateKey, updateShoppingMutation,
     createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation,
     openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
@@ -167,6 +167,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 foods,
                 ingredients,
                 inventoryItems,
+                inventoryStates,
                 mealLogs,
                 foodPlanItems,
                 members,
@@ -238,6 +239,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   ingredients={ingredients}
                   foods={foods}
                   inventoryItems={inventoryItems}
+                  inventoryStates={inventoryStates}
                   mealLogs={mealLogs}
                   members={members}
                   foodScenes={foodScenes}
@@ -476,6 +478,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onMemberEditSubmit={submitMemberEdit}
             onPasswordSubmit={submitPassword}
             onFamilySubmit={submitFamily}
+            onLogout={logout}
           />
         ),
 

@@ -16,7 +16,11 @@ from app.schemas.ingredients import CreateIngredientRequest, IngredientPayloadRe
 from app.services.activity import log_activity
 from app.services.ai_operations.image_jobs import build_ingredient_image_request, enqueue_ai_entity_image_generation
 from app.services.ingredient_inventory_state import TRACKING_TRANSITION_REQUIRED_MESSAGE, transition_ingredient_tracking_mode
-from app.services.ingredient_units import UnitConversionError, validate_unit_conversions
+from app.services.ingredient_units import (
+    UnitConversionError,
+    assert_ingredient_units_change_safe,
+    validate_unit_conversions,
+)
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
 
@@ -82,10 +86,15 @@ def execute_ingredient_profile_draft(
             ingredient_in.default_unit,
             [item.model_dump() for item in ingredient_in.unit_conversions],
         )
+        assert_ingredient_units_change_safe(
+            db,
+            family_id=family_id,
+            ingredient=ingredient,
+            new_default_unit=ingredient_in.default_unit,
+            new_unit_conversions=unit_conversions,
+        )
     except UnitConversionError as exc:
         raise ValueError(str(exc)) from exc
-    if ingredient_in.default_unit != ingredient.default_unit and ingredient.inventory_items:
-        raise ValueError("已有库存记录时暂不支持直接修改主单位，请保留当前主单位或新建食材。")
     ingredient.name = ingredient_in.name
     ingredient.category = ingredient_in.category
     ingredient.default_unit = ingredient_in.default_unit

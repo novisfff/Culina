@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Food, Ingredient, InventoryItem, MealLog, Recipe, FoodPlanItem } from '../../api/types';
+import type { Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, Recipe } from '../../api/types';
 import { buildRecipeCards, buildRecipeHomeViewModel, filterRecipeCards } from './workspaceModel';
 
 const tomato: Ingredient = {
@@ -280,6 +280,40 @@ describe('recipe workspace model', () => {
       ingredientName: '盐',
       shortageType: 'presence',
     });
+
+    const saltStateBase: IngredientInventoryState = {
+      id: 'state-salt',
+      family_id: 'family-1',
+      ingredient_id: salt.id,
+      availability_level: 'sufficient',
+      inventory_status: 'fresh',
+      purchase_date: '2026-05-01',
+      expiry_date: null,
+      storage_location: '常温',
+      notes: '',
+      expiry_alert_snoozed_until: null,
+      expiry_reviewed_at: null,
+      expiry_reviewed_by: null,
+      last_confirmed_at: null,
+      last_confirmed_by: null,
+      last_confirmation_source: null,
+      row_version: 1,
+      created_at: '2026-05-01T10:00:00Z',
+      updated_at: '2026-05-01T10:00:00Z',
+    };
+    const readyFromState = buildRecipeCards([saltRecipe], [salt], [], [], [], [saltStateBase]);
+    expect(readyFromState[0]?.availability).toBe('ready');
+    expect(readyFromState[0]?.shortages).toEqual([]);
+
+    const absentFromState = buildRecipeCards([saltRecipe], [salt], [], [], [], [
+      { ...saltStateBase, availability_level: 'absent' },
+    ]);
+    expect(absentFromState[0]?.availability).toBe('missing');
+
+    const expiredFromState = buildRecipeCards([saltRecipe], [salt], [], [], [], [
+      { ...saltStateBase, expiry_date: '2026-05-01' },
+    ]);
+    expect(expiredFromState[0]?.availability).toBe('missing');
   });
 
   it('filters by search, common recipes, quick recipes, and availability sorting', () => {

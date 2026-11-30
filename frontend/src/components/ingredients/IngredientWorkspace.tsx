@@ -165,6 +165,19 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
   const [editingIngredientId, setEditingIngredientId] = useState<string | null>(
     persistedWorkspaceState.editingIngredientId ?? null
   );
+  const [isPhoneDetailViewport, setIsPhoneDetailViewport] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia('(max-width: 767px)');
+    const handleChange = () => setIsPhoneDetailViewport(mediaQuery.matches);
+    handleChange();
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
   const [ingredientForm, setIngredientForm] = useState<IngredientCreateFormState>(
     () => persistedWorkspaceState.ingredientForm ?? defaultIngredientForm()
   );
@@ -785,28 +798,31 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
 
     return (
       <>
-        <div className="ingredients-detail-desktop-only">
-          <IngredientDetailPage
-            noticeToast={noticeToast}
-            overlays={overlayLayerProps}
-            onOpenCreateView={openCreateView}
-            {...detailViewProps}
-          />
-        </div>
-        <div className="ingredients-detail-mobile-only">
-          <IngredientWorkspaceHubRoute
-            inventoryPanelContext={inventoryPanelContext}
-            pageProps={{
-              ...hubPageProps,
-              mobileDetailPopover: (
-                <IngredientWorkspaceMobileDetailPopover
-                  detailViewProps={detailViewProps}
-                  onClose={goBackToWorkspace}
-                />
-              ),
-            }}
-          />
-        </div>
+        {!isPhoneDetailViewport ? (
+          <div className="ingredients-detail-desktop-only">
+            <IngredientDetailPage
+              noticeToast={noticeToast}
+              overlays={overlayLayerProps}
+              onOpenCreateView={openCreateView}
+              {...detailViewProps}
+            />
+          </div>
+        ) : (
+          <div className="ingredients-detail-mobile-only">
+            <IngredientWorkspaceHubRoute
+              inventoryPanelContext={inventoryPanelContext}
+              pageProps={{
+                ...hubPageProps,
+                mobileDetailPopover: (
+                  <IngredientWorkspaceMobileDetailPopover
+                    detailViewProps={detailViewProps}
+                    onClose={goBackToWorkspace}
+                  />
+                ),
+              }}
+            />
+          </div>
+        )}
       </>
     );
   }

@@ -113,6 +113,15 @@ def test_qdrant_is_loopback_only_and_shares_auth_configuration_with_backend() ->
     assert qdrant["environment"]["QDRANT__SERVICE__API_KEY"] == compose["services"]["backend"]["environment"]["QDRANT_API_KEY"]
 
 
+def test_mysql_and_minio_ports_are_loopback_only() -> None:
+    compose = yaml.safe_load((REPOSITORY_ROOT / "deploy" / "docker-compose.yml").read_text())
+    assert compose["services"]["mysql"]["ports"] == ["127.0.0.1:${MYSQL_PORT:-3306}:3306"]
+    assert compose["services"]["minio"]["ports"] == [
+        "127.0.0.1:${MINIO_API_PORT:-9000}:9000",
+        "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001",
+    ]
+
+
 @pytest.mark.parametrize("api_key", ["", "local-test-key"])
 def test_qdrant_startup_unsets_only_empty_api_keys(tmp_path: Path, api_key: str) -> None:
     compose = yaml.safe_load((REPOSITORY_ROOT / "deploy" / "docker-compose.yml").read_text())

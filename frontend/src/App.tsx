@@ -12,14 +12,6 @@ import { useAppNavigationEffects } from './app/useAppNavigationEffects';
 import { useAppHomeShoppingState } from './app/useAppHomeController';
 import { useAppInventoryOperationHistory } from './app/useAppInventoryOperations';
 import { useAppInventoryRevert } from './app/useAppInventoryRevert';
-import { AppWorkspaceRouter, WorkspaceRouteBoundary } from './app/AppWorkspaceRouter';
-import { AppAiWorkspaceRoute } from './app/AppAiWorkspaceRoute';
-import { AppFoodWorkspaceRoute } from './app/AppFoodWorkspaceRoute';
-import { AppIngredientWorkspaceRoute } from './app/AppIngredientWorkspaceRoute';
-import { AppHomeWorkspaceRoute } from './app/AppHomeWorkspaceRoute';
-import { AppEatWorkspaceRoute } from './app/AppEatWorkspaceRoute';
-import { AppMealLogWorkspaceRoute } from './app/AppMealLogWorkspaceRoute';
-import { AppFamilyWorkspaceRoute } from './app/AppFamilyWorkspaceRoute';
 import type { InventoryOperationResult, MealLog, UpdateMealLogPayload } from './api/types';
 import { useAuth } from './auth/AuthContext';
 import { AuthRecoveryNotice } from './auth/AuthRecoveryNotice';
@@ -41,7 +33,6 @@ import { useHomeDashboardState } from './features/home/useHomeDashboardState';
 import { useHomeDashboardActions } from './features/home/useHomeDashboardActions';
 import type { HomeMealEnrichmentOpenRequest } from './features/home/useHomeDashboardActions';
 import {
-  InventoryOperationBanner,
   selectRecentBannerOperationWithOverride,
 } from './features/inventory/InventoryOperationBanner';
 import { useReconciliationController } from './features/inventory/useReconciliationController';
@@ -63,8 +54,6 @@ import { useAppFoodPlanWeekNavigation } from './app/useAppFoodPlanWeekNavigation
 import { useAppInventoryMaintenanceDialogProps } from './app/useAppInventoryMaintenanceDialogProps';
 import { useAppHomeDashboardDialogProps } from './app/useAppHomeDashboardDialogProps';
 import { useAppOverlayComposition } from './app/useAppOverlayComposition';
-import { useAppEatTaskBodyArgs } from './app/useAppEatTaskBodyArgs';
-import { useAppEatTaskResolutionArgs } from './app/useAppEatTaskResolutionArgs';
 const AppWorkspaceRouteComposition = lazy(() => import('./app/AppWorkspaceRouteComposition').then((module) => ({ default: module.AppWorkspaceRouteComposition })));
 const AppOverlayHost = lazy(() => import('./app/AppOverlayHost').then((module) => ({ default: module.AppOverlayHost })));
 function App() {
@@ -796,7 +785,7 @@ function App() {
   }
 
   const routeContext = { navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members, foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching: mealLogsQuery.isFetching, mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation, updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation, updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport, mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations, dashboardRecommendationItems, homeInventoryActionGroups, hasLaterInventoryActionGroups, hasFullListInventoryActionGroups, homeRequiredActions, hasMoreHomeActions, activeFoodPlanItems, foodRecommendations, pendingShoppingCount, pendingShoppingPreview, homeHighlightsViewModel, selectedDashboardPlanDay, selectedDashboardPlanDateLabel, selectedPlanSummary, homeBusinessDateKey, recordMeal: (payload: any) => recordMealMutation.mutateAsync(payload), loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation, startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog, openHomePlanAddEmptyDialog, openHomePlanDetail, openHomeRestock, handleOpenActionGroup, openIngredientShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake, openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, openReconciliation, foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen, user, membership, family, familyQuery, familyQueryError: familyQuery.error, currentUser, familyHeroImageUrl, familyStatCards, currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner, editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm, isCreatingMember, isUpdatingProfile, isUpdatingMember, isUpdatingPassword, isUpdatingFamily, familyFormError, profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation, sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode, setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit, submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect };
-  Object.assign(routeContext, { inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery, dashboardPlanDays, previewCookRecipeMutation, businessDateKey, updateShoppingMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation, openOperationHistory, recentBannerOperation, handleRevertInventoryOperation, ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation, updateIngredientMutation, transitionIngredientTrackingModeMutation, createInventoryMutation, upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation });
+  Object.assign(routeContext, { logout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery, dashboardPlanDays, previewCookRecipeMutation, businessDateKey, updateShoppingMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation, openOperationHistory, recentBannerOperation, handleRevertInventoryOperation, ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation, updateIngredientMutation, transitionIngredientTrackingModeMutation, createInventoryMutation, upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation });
   return (
     <AppShell
       activeTab={navigation.state.primaryTab}

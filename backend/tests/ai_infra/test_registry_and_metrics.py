@@ -426,7 +426,6 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                 "food_profile",
                 "ingredient_profile",
                 "inventory_operation",
-                "composite_operation",
             }
             self.assertEqual(set(draft_operation_registry.keys()), expected)
             self.assertTrue(draft_operation_registry.supports("recipe"))

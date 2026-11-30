@@ -9,22 +9,20 @@ from app.ai.tools.draft_validation import (
 )
 from app.core.enums import ActivityHighlightKind
 from app.services.activity import ActivityHighlight
-from app.services.ai_auto_execution.policy_types import AICacheScope, DraftExecutionReceipt
-from app.services.ai_operations.meal_logs import execute_meal_log_draft
-from app.services.ai_operations.meal_plans import execute_meal_plan_draft
+from app.services.ai_operations.meal_logs import execute_meal_log_draft_receipt
+from app.services.ai_operations.meal_plans import execute_meal_plan_draft_receipt
 from app.services.ai_operations.recovery_loaders import (
     load_meal_log_current_value,
     load_meal_plan_current_value,
     load_shopping_list_current_value,
 )
 from app.services.ai_operations.registry_types import (
-    DraftExecuteContext,
     DraftHighlightContext,
     DraftNormalizeContext,
     DraftOperationSpec,
     DraftResultMetadata,
 )
-from app.services.ai_operations.shopping import execute_shopping_list_draft
+from app.services.ai_operations.shopping import execute_shopping_list_draft_receipt
 from app.services.ai_operations.draft_specs.common import (
     _base_config,
     _build_operation_copy,
@@ -180,72 +178,6 @@ def _normalize_meal_log(context: DraftNormalizeContext) -> dict[str, Any]:
     )
 
 
-def _execute_shopping_list(context: DraftExecuteContext) -> DraftExecutionReceipt:
-    business_entity, entity_ids = execute_shopping_list_draft(
-        context.db,
-        family_id=context.family_id,
-        user_id=context.user_id,
-        payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
-    )
-    return DraftExecutionReceipt(
-        business_entity=business_entity,
-        entity_ids=tuple(entity_ids),
-        cache_scopes=("shopping_list", "ai_conversation"),
-        revert_adapter_key=None,
-        revert_context=None,
-    )
-
-
-def _execute_meal_plan(context: DraftExecuteContext) -> DraftExecutionReceipt:
-    business_entity, entity_ids = execute_meal_plan_draft(
-        context.db,
-        family_id=context.family_id,
-        user_id=context.user_id,
-        payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
-    )
-    return DraftExecutionReceipt(
-        business_entity=business_entity,
-        entity_ids=tuple(entity_ids),
-        cache_scopes=("meal_plan", "ai_conversation"),
-        revert_adapter_key=None,
-        revert_context=None,
-    )
-
-
-def _execute_meal_log(context: DraftExecuteContext) -> DraftExecutionReceipt:
-    business_entity, entity_ids = execute_meal_log_draft(
-        context.db,
-        family_id=context.family_id,
-        user_id=context.user_id,
-        payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
-    )
-    scopes: list[AICacheScope] = ["meal_log"]
-    payload = context.payload
-    effective_payload = (
-        payload.get("payload")
-        if payload.get("action") == "create" and isinstance(payload.get("payload"), dict)
-        else payload
-    )
-    if any(
-        isinstance(item, dict) and item.get("deductStock") is True
-        for item in effective_payload.get("foods") or []
-    ):
-        scopes.append("food")
-    if effective_payload.get("planItemId"):
-        scopes.append("meal_plan")
-    scopes.append("ai_conversation")
-    return DraftExecutionReceipt(
-        business_entity=business_entity,
-        entity_ids=tuple(entity_ids),
-        cache_scopes=tuple(scopes),
-        revert_adapter_key=None,
-        revert_context=None,
-    )
-
-
 def _preview_shopping_list(payload: dict[str, Any]) -> str:
     if payload.get("operations"):
         return f"{len(payload.get('operations') or [])} 个购物清单操作"
@@ -366,7 +298,7 @@ def planning_operation_specs() -> list[DraftOperationSpec]:
         _spec(
             "shopping_list",
             normalize=_normalize_shopping_list,
-            execute=_execute_shopping_list,
+            execute=execute_shopping_list_draft_receipt,
             approval_config=_approval_config_for_shopping_list,
             preview_summary=_preview_shopping_list,
             validate_approval_value=_validate_operation_list_value,
@@ -381,7 +313,7 @@ def planning_operation_specs() -> list[DraftOperationSpec]:
         _spec(
             "meal_plan",
             normalize=_normalize_meal_plan,
-            execute=_execute_meal_plan,
+            execute=execute_meal_plan_draft_receipt,
             approval_config=_approval_config_for_meal_plan,
             preview_summary=_preview_meal_plan,
             validate_approval_value=_validate_operation_list_value,
@@ -397,7 +329,7 @@ def planning_operation_specs() -> list[DraftOperationSpec]:
         _spec(
             "meal_log",
             normalize=_normalize_meal_log,
-            execute=_execute_meal_log,
+            execute=execute_meal_log_draft_receipt,
             approval_config=_approval_config_for_meal_log,
             preview_summary=_preview_meal_log,
             validate_approval_value=_validate_meal_log_approval_value,

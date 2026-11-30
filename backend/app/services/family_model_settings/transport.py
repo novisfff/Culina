@@ -422,39 +422,86 @@ class EgressProxyHttpDialer:
     ) -> ProviderResponse:
         if json is not None and body is not None:
             raise FamilyModelProviderTransportError("family_model_provider_request_invalid")
+        # Pin target authority to the already-authorized IP so the proxy cannot
+        # perform a second DNS lookup or rebind to an internal target.
+        address = endpoint.resolved_addresses[0]
+        authority = f"[{address}]" if ":" in address else address
+        url = httpcore.URL(
+            scheme=endpoint.scheme,
+            host=authority,
+            port=endpoint.port,
+            target=endpoint.base_path,
+        )
+        request_headers = _identity_headers(headers) | {"Host": _host_header(endpoint)}
         try:
-            with httpx.Client(
-                proxy=self._proxy_url,
-                follow_redirects=False,
-                timeout=httpx.Timeout(
-                    timeout=self._settings.request_timeout_seconds,
-                    connect=self._settings.connect_timeout_seconds,
+            payload = json_module_bytes(json) if json is not None else body
+        except (TypeError, ValueError) as exc:
+            raise FamilyModelProviderTransportError("family_model_provider_request_invalid") from exc
+        if json is not None:
+            request_headers.setdefault("Content-Type", "application/json")
+        try:
+            with httpcore.HTTPProxy(
+                proxy_url=self._proxy_url,
+                ssl_context=ssl.create_default_context(cafile=certifi.where()),
+                proxy_ssl_context=(
+                    ssl.create_default_context(cafile=certifi.where())
+                    if urlsplit(self._proxy_url).scheme == "https"
+                    else None
+                ),
+                retries=0,
+                network_backend=PinnedProxyBackend(
+                    hostname=endpoint.host,
+                    proxy_tls=urlsplit(self._proxy_url).scheme == "https",
                 ),
             ) as client, client.stream(
                 method,
-                endpoint.normalized_url,
-                headers=dict(headers),
-                json=json,
-                content=body,
+                url,
+                headers=request_headers,
+                content=payload,
+                extensions={
+                    "timeout": {
+                        "connect": self._settings.connect_timeout_seconds,
+                        "read": self._settings.request_timeout_seconds,
+                        "write": self._settings.request_timeout_seconds,
+                        "pool": self._settings.connect_timeout_seconds,
+                    }
+                },
             ) as response:
-                content_length = response.headers.get("content-length")
+                decoded_headers = {
+                    key.decode("ascii"): value.decode("latin-1")
+                    for key, value in response.headers
+                }
+                content_length = next(
+                    (value for key, value in decoded_headers.items() if key.lower() == "content-length"),
+                    None,
+                )
                 if content_length is not None and int(content_length) > max_response_bytes:
                     raise FamilyModelProviderResponseTooLarge()
                 chunks: list[bytes] = []
                 total = 0
-                for chunk in response.iter_bytes():
+                for chunk in response.iter_stream():
                     total += len(chunk)
                     if total > max_response_bytes:
                         raise FamilyModelProviderResponseTooLarge()
                     chunks.append(chunk)
                 content = b"".join(chunks)
-        except httpx.HTTPError as exc:
+                status_code = response.status
+        except FamilyModelProviderResponseTooLarge:
+            raise
+        except (
+            httpcore.NetworkError,
+            httpcore.TimeoutException,
+            httpcore.ProtocolError,
+            httpcore.ProxyError,
+            OSError,
+            ssl.SSLError,
+        ) as exc:
             raise FamilyModelProviderTransportError() from exc
         except ValueError as exc:
             raise FamilyModelProviderTransportError("family_model_provider_response_invalid") from exc
         return ProviderResponse(
-            status_code=response.status_code,
-            headers=dict(response.headers),
+            status_code=status_code,
+            headers=decoded_headers,
             content=content,
         )
 
@@ -552,9 +599,15 @@ class PinnedWebSocketDialer:
         raw_socket: socket.socket | None = None
         try:
             if self._settings.egress_proxy_url:
+                address = endpoint.resolved_addresses[0]
+                authority = f"[{address}]" if ":" in address else address
+                pinned_uri = f"{endpoint.scheme}://{authority}:{endpoint.port}{endpoint.base_path}"
+                proxy_headers = dict(headers)
+                proxy_headers["Host"] = _host_header(endpoint)
                 return connect_websocket(
-                    endpoint.normalized_url,
-                    additional_headers=dict(headers),
+                    pinned_uri,
+                    server_hostname=endpoint.host if endpoint.scheme == "wss" else None,
+                    additional_headers=proxy_headers,
                     proxy=_validated_proxy_url(self._settings.egress_proxy_url),
                     open_timeout=connect_timeout_seconds,
                 )
@@ -659,8 +712,6 @@ class ProviderTransport:
         if len(response.content) > self.settings.response_max_bytes:
             raise FamilyModelProviderResponseTooLarge()
         if 300 <= response.status_code < 400 and response.header("location"):
-            location = urljoin(endpoint.normalized_url, response.header("location") or "")
-            self.policy.authorize(location, protocol="http")
             raise FamilyModelEndpointBlocked()
         return response
 
@@ -677,7 +728,6 @@ class ProviderTransport:
             json=json, body=body, max_response_bytes=self.settings.response_max_bytes,
         ) as response:
             if 300 <= response.status_code < 400 and response.header("location"):
-                self.policy.authorize(urljoin(endpoint.normalized_url, response.header("location") or ""), protocol="http")
                 raise FamilyModelEndpointBlocked()
             response.validate_headers()
             yield response

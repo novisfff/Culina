@@ -595,7 +595,7 @@ describe('appNavigationModel', () => {
     {
       name: 'ingredients',
       state: { primaryTab: 'ingredients' as const, eat: initialNavigationState.eat, ai: initialNavigationState.ai, family: initialNavigationState.family },
-      expected: ['needsIngredients', 'needsInventory', 'needsShopping', 'needsRecipes'],
+      expected: ['needsIngredients', 'needsInventory', 'needsShopping', 'needsRecipes', 'needsFoods'],
     },
     {
       name: 'ai',

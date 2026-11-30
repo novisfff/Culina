@@ -526,6 +526,26 @@
     background: rgba(147, 96, 63, 0.05);
   }
 
+  .mobile-family-logout-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--danger);
+    font-size: 0.88rem;
+    font-weight: 700;
+  }
+
+  .mobile-family-logout-button svg {
+    width: 16px;
+    height: 16px;
+  }
+
   .mobile-family-member-list,
   .mobile-family-activity-list,
   .mobile-family-action-list {

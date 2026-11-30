@@ -45,6 +45,7 @@ class RealtimeTicketClaims:
     user_id: str
     ticket_id: str
     expires_at: datetime
+    auth_session_id: str | None = None
 
 
 def _required_string(payload: dict, key: str) -> str:
@@ -138,6 +139,7 @@ def create_realtime_websocket_ticket(
     session_id: str,
     family_id: str,
     user_id: str,
+    auth_session_id: str | None = None,
 ) -> EncodedTicket:
     if not session_id or not family_id or not user_id:
         raise ValueError("Realtime ticket scope is invalid")
@@ -147,17 +149,20 @@ def create_realtime_websocket_ticket(
         seconds=settings.realtime_websocket_ticket_ttl_seconds
     )
     ticket_id = f"voice_ticket-{uuid4().hex}"
+    claims_payload: dict[str, object] = {
+        "aud": REALTIME_WEBSOCKET_AUDIENCE,
+        "typ": "realtime_websocket",
+        "sub": user_id,
+        "family_id": family_id,
+        "session_id": session_id,
+        "jti": ticket_id,
+        "iat": issued_at,
+        "exp": expires_at,
+    }
+    if auth_session_id:
+        claims_payload["sid"] = auth_session_id
     token = jwt.encode(
-        {
-            "aud": REALTIME_WEBSOCKET_AUDIENCE,
-            "typ": "realtime_websocket",
-            "sub": user_id,
-            "family_id": family_id,
-            "session_id": session_id,
-            "jti": ticket_id,
-            "iat": issued_at,
-            "exp": expires_at,
-        },
+        claims_payload,
         settings.jwt_secret,
         algorithm=ALGORITHM,
     )
@@ -170,10 +175,17 @@ def decode_realtime_websocket_ticket(token: str) -> RealtimeTicketClaims:
         audience=REALTIME_WEBSOCKET_AUDIENCE,
         ticket_type="realtime_websocket",
     )
+    raw_sid = payload.get("sid")
+    auth_session_id: str | None = None
+    if raw_sid is not None:
+        if not isinstance(raw_sid, str) or not raw_sid.strip():
+            raise AccessTicketInvalid("Access ticket claim is invalid")
+        auth_session_id = raw_sid
     return RealtimeTicketClaims(
         session_id=_required_string(payload, "session_id"),
         family_id=_required_string(payload, "family_id"),
         user_id=_required_string(payload, "sub"),
         ticket_id=_required_string(payload, "jti"),
         expires_at=_expires_at(payload),
+        auth_session_id=auth_session_id,
     )

@@ -6,7 +6,6 @@ from typing import Mapping
 
 
 CATALOG_VERSION = "auto-execution.v1"
-CONSENT_NOTICE_VERSION = "auto-execution-consent.v1"
 
 
 @dataclass(frozen=True, slots=True)

@@ -433,4 +433,26 @@ describe('FamilySettings activity overlay control', () => {
     expect(view.querySelector('.family-ai-services-entry')).toBeNull();
     expect(view.querySelector('.mobile-family-ai-services-entry')).toBeNull();
   });
+
+  it('renders and triggers mobile logout in phone family settings', () => {
+    const onLogout = vi.fn();
+    const view = renderSettings({
+      overlayMode: null,
+      isPhoneViewport: true,
+      currentUser: {
+        id: 'user-1',
+        username: 'linran',
+        display_name: '林然',
+        email: 'linran@example.com',
+        phone: null,
+        avatar_seed: 'linran',
+        avatar_image: null,
+      },
+      onLogout,
+    });
+
+    const logoutButton = buttonByText(view, '退出登录');
+    act(() => logoutButton.click());
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
 });

@@ -24,7 +24,11 @@ from app.services.ingredient_inventory_state import (
     tracking_transition_required_detail,
     transition_ingredient_tracking_mode,
 )
-from app.services.ingredient_units import UnitConversionError, validate_unit_conversions
+from app.services.ingredient_units import (
+    UnitConversionError,
+    assert_ingredient_units_change_safe,
+    validate_unit_conversions,
+)
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
 from app.services.inventory_versions import InventoryConflictError, conflict_detail, require_expected_version
 from app.services.media import bind_media_assets, replace_media_assets
@@ -181,13 +185,15 @@ def update_ingredient(
             payload.default_unit,
             [item.model_dump() for item in payload.unit_conversions],
         )
+        assert_ingredient_units_change_safe(
+            db,
+            family_id=membership.family_id,
+            ingredient=ingredient,
+            new_default_unit=payload.default_unit,
+            new_unit_conversions=unit_conversions,
+        )
     except UnitConversionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    if payload.default_unit != ingredient.default_unit and ingredient.inventory_items:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="已有库存记录时暂不支持直接修改主单位，请保留当前主单位或新建食材。",
-        )
     if payload.quantity_tracking_mode != ingredient.quantity_tracking_mode:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

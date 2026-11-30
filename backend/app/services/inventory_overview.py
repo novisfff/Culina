@@ -327,7 +327,9 @@ def build_inventory_overview(
         "expiring_count": sum(
             1
             for row in rows
-            if row["days_until_expiry"] is not None and 0 <= row["days_until_expiry"] <= 7
+            if row["tone"] != "empty"
+            and row["days_until_expiry"] is not None
+            and 0 <= row["days_until_expiry"] <= 7
         ),
         "empty_count": sum(1 for row in rows if row["tone"] == "empty"),
     }

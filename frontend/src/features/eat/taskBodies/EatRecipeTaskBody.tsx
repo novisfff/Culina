@@ -259,6 +259,7 @@ export function EatRecipeTaskBody(props: {
   foods: Food[];
   ingredients: Ingredient[];
   inventoryItems: InventoryItem[];
+  inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   isUpdatingRecipe?: boolean;
   updateRecipe: (recipeId: string, payload: RecipePayload) => Promise<unknown>;
@@ -267,8 +268,8 @@ export function EatRecipeTaskBody(props: {
   onEdit: (recipeId: string) => void;
 }) {
   const cards = useMemo(
-    () => buildRecipeCards(props.recipes, props.ingredients, props.inventoryItems, props.mealLogs, props.foods),
-    [props.foods, props.ingredients, props.inventoryItems, props.mealLogs, props.recipes],
+    () => buildRecipeCards(props.recipes, props.ingredients, props.inventoryItems, props.mealLogs, props.foods, props.inventoryStates ?? []),
+    [props.foods, props.ingredients, props.inventoryItems, props.inventoryStates, props.mealLogs, props.recipes],
   );
   const selectedCard = cards.find((card) => card.recipe.id === props.recipeId) ?? null;
   const editor = useRecipeEditorState({ ingredients: props.ingredients });

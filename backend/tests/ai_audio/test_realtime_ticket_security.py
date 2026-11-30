@@ -175,3 +175,42 @@ def test_connection_ticket_store_is_family_bound_and_single_use() -> None:
             ticket_id="ticket-a",
         )
     assert replay.value.status_code == 401
+
+
+def test_realtime_ticket_with_revoked_auth_session_is_rejected_and_malformed_json_does_not_leak(
+    realtime_client: TestClient,
+) -> None:
+    revoked_ticket = create_realtime_websocket_ticket(
+        session_id="voice-a",
+        family_id="family-a",
+        user_id="user-a",
+        auth_session_id="non-existent-auth-session",
+    )
+    realtime_voice_session_store.put(_state(ticket_id=revoked_ticket.ticket_id))
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with realtime_client.websocket_connect(
+            "/api/ai/realtime/cooking/sessions/voice-a/ws",
+            subprotocols=["culina-realtime", f"culina-ticket.{revoked_ticket.token}"],
+        ) as ws:
+            ws.receive_json()
+    assert exc_info.value.code == 4401
+
+    valid_ticket = create_realtime_websocket_ticket(
+        session_id="voice-a",
+        family_id="family-a",
+        user_id="user-a",
+    )
+    realtime_voice_session_store.put(_state(ticket_id=valid_ticket.ticket_id))
+    with realtime_client.websocket_connect(
+        "/api/ai/realtime/cooking/sessions/voice-a/ws",
+        subprotocols=["culina-realtime", f"culina-ticket.{valid_ticket.token}"],
+    ) as ws:
+        assert ws.receive_json()["status"] == "listening"
+        ws.send_text("not-valid-json")
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json(["not-an-object"])
+        assert ws.receive_json()["type"] == "error"
+    # Disconnecting after malformed frames must still close and evict the session.
+    with pytest.raises(HTTPException) as missing:
+        realtime_voice_session_store.get("voice-a")
+    assert missing.value.status_code == 404

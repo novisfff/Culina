@@ -8,9 +8,6 @@ import {
 } from './request';
 import type {
   AiApprovalDecisionResponse,
-  AiAutoExecutionActionKey,
-  AiAutoExecutionSettings,
-  AiAutoExecutionUpdate,
   AiApprovalRequest,
   AiChatAttachment,
   AiChatResponse,
@@ -372,17 +369,6 @@ async function streamCookingAssistantVoiceAi(payload: AiChatPayload, handlers: A
 
 export const aiApi = {
   getAiStatus: () => aiRequest<AiStatus>('/api/ai/status'),
-  getAiAutoExecutionSettings: () => aiRequest<AiAutoExecutionSettings>('/api/ai/auto-execution/settings'),
-  updateAiAutoExecutionPreference: (actionKey: AiAutoExecutionActionKey, payload: AiAutoExecutionUpdate) =>
-    aiRequest<AiAutoExecutionSettings>(
-      `/api/ai/auto-execution/preferences/${encodeURIComponent(actionKey)}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-    ),
-  updateAiAutoExecutionFamilyPolicy: (actionKey: AiAutoExecutionActionKey, payload: AiAutoExecutionUpdate) =>
-    aiRequest<AiAutoExecutionSettings>(
-      `/api/ai/auto-execution/family-policies/${encodeURIComponent(actionKey)}`,
-      { method: 'PUT', body: JSON.stringify(payload) },
-    ),
   revertAiOperation: (operationId: string, payload: { client_request_id: string }) =>
     aiRequest<AiOperationRevertResponse>(
       `/api/ai/operations/${encodeURIComponent(operationId)}/revert`,

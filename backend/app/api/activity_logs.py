@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -11,6 +11,7 @@ from app.core.enums import ActivityAction
 from app.db.session import get_db
 from app.models.domain import ActivityLog, Membership
 from app.schemas.activity import ActivityLogOut
+from app.services.clock import family_timezone
 from app.services.serializers import serialize_activity
 
 router = APIRouter(tags=["activity-logs"])
@@ -30,10 +31,13 @@ def list_activity_logs(
 ) -> list[dict]:
     _, membership = auth
     query = select(ActivityLog).where(ActivityLog.family_id == membership.family_id)
+    tz = family_timezone()
     if start_date is not None:
-        query = query.where(ActivityLog.created_at >= datetime.combine(start_date, time.min))
+        start_utc = datetime.combine(start_date, time.min, tzinfo=tz).astimezone(UTC).replace(tzinfo=None)
+        query = query.where(ActivityLog.created_at >= start_utc)
     if end_date is not None:
-        query = query.where(ActivityLog.created_at <= datetime.combine(end_date, time.max))
+        end_utc = datetime.combine(end_date, time.max, tzinfo=tz).astimezone(UTC).replace(tzinfo=None)
+        query = query.where(ActivityLog.created_at <= end_utc)
     if actor_id:
         query = query.where(ActivityLog.actor_id == actor_id)
     if action is not None:

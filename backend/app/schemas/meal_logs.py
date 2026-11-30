@@ -10,14 +10,18 @@ from app.schemas.media import MediaAssetOut
 
 class MealLogFoodIn(BaseModel):
     food_id: str
-    servings: float
+    servings: float = Field(..., gt=0)
     note: str = ""
     rating: float | None = Field(default=None, ge=0.5, le=5)
 
 
-class MealLogFoodOut(MealLogFoodIn):
+class MealLogFoodOut(BaseModel):
     id: str
+    food_id: str
     food_name: str
+    servings: float
+    note: str = ""
+    rating: float | None = Field(default=None, ge=0.5, le=5)
 
 
 class MealLogFoodRatingIn(BaseModel):

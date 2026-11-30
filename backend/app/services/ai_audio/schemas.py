@@ -59,6 +59,7 @@ class CookingRealtimeSessionRequest:
     cook_session_id: str
     session_revision: int
     subject: dict
+    auth_session_id: str | None = None
 
 
 @dataclass(frozen=True)

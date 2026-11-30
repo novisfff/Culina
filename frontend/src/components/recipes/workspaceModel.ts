@@ -6,6 +6,7 @@ import type {
   Recipe,
   RecipeIngredient,
 } from '../../api/types/recipe';
+import type { IngredientInventoryState } from '../../api/types/inventory';
 import type {
   Food,
   FoodPlanItem,
@@ -150,7 +151,8 @@ function getRecipeMealUsage(recipe: Recipe, foods: Food[], mealLogs: MealLog[]) 
 function buildIngredientAvailability(
   recipe: Recipe,
   ingredients: Ingredient[],
-  inventoryItems: InventoryItem[]
+  inventoryItems: InventoryItem[],
+  inventoryStates: IngredientInventoryState[] = []
 ): RecipeIngredientAvailability[] {
   return recipe.ingredient_items.map((item) => {
     const ingredient = item.ingredient_id ? ingredients.find((entry) => entry.id === item.ingredient_id) ?? null : null;
@@ -168,15 +170,18 @@ function buildIngredientAvailability(
 
     if (!tracksIngredientQuantity(ingredient)) {
       const today = todayKey();
-      const hasPresence = inventoryItems.some((inventory) => {
-        if (inventory.ingredient_id !== ingredient.id) {
-          return false;
-        }
-        if (inventory.expiry_date && inventory.expiry_date < today) {
-          return false;
-        }
-        return inventory.quantity - (inventory.disposed_quantity ?? 0) > 0;
-      });
+      const presenceState = inventoryStates.find((state) => state.ingredient_id === ingredient.id);
+      const hasPresence = presenceState
+        ? presenceState.availability_level !== 'absent' && (!presenceState.expiry_date || presenceState.expiry_date >= today)
+        : inventoryItems.some((inventory) => {
+            if (inventory.ingredient_id !== ingredient.id) {
+              return false;
+            }
+            if (inventory.expiry_date && inventory.expiry_date < today) {
+              return false;
+            }
+            return inventory.quantity - (inventory.disposed_quantity ?? 0) > 0;
+          });
       return {
         item,
         ingredient,
@@ -227,10 +232,11 @@ export function buildRecipeCards(
   ingredients: Ingredient[],
   inventoryItems: InventoryItem[],
   mealLogs: MealLog[],
-  foods: Food[]
+  foods: Food[],
+  inventoryStates: IngredientInventoryState[] = []
 ): RecipeCardViewModel[] {
   return recipes.map((recipe) => {
-    const ingredientAvailability = buildIngredientAvailability(recipe, ingredients, inventoryItems);
+    const ingredientAvailability = buildIngredientAvailability(recipe, ingredients, inventoryItems, inventoryStates);
     const shortages = ingredientAvailability
       .filter((item) => !item.ready)
       .map((item) => ({

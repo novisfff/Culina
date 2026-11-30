@@ -513,3 +513,59 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
 
         self.assertEqual(active_response.status_code, 200)
         self.assertNotIn("job-cancelled-recent", {item["job_id"] for item in active_response.json()})
+
+    def test_failed_qdrant_retries_back_off_and_never_starve_fresh_canonical_jobs(self) -> None:
+        now = utcnow()
+        old_created = now - timedelta(minutes=10)
+        with self.SessionLocal() as db:
+            db.add_all(
+                [
+                    SearchIndexJob(
+                        id="job-qdrant-delete-fail-1",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        entity_type="food",
+                        entity_id="food-del-1",
+                        target_name="旧食物1",
+                        status="failed",
+                        vector_status="delete_pending",
+                        attempt_count=0,
+                        started_at=now - timedelta(seconds=5),
+                        created_at=old_created,
+                        updated_at=now - timedelta(seconds=2),
+                    ),
+                    SearchIndexJob(
+                        id="job-qdrant-delete-fail-2",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        entity_type="food",
+                        entity_id="food-del-2",
+                        target_name="旧食物2",
+                        status="failed",
+                        vector_status="delete_pending",
+                        attempt_count=0,
+                        started_at=now - timedelta(seconds=5),
+                        created_at=old_created + timedelta(seconds=1),
+                        updated_at=now - timedelta(seconds=1),
+                    ),
+                    SearchIndexJob(
+                        id="job-canonical-fresh",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        entity_type="food",
+                        entity_id="food-new",
+                        target_name="新食物",
+                        status="queued",
+                        vector_status="pending",
+                        attempt_count=0,
+                        created_at=now,
+                        updated_at=now,
+                    ),
+                ]
+            )
+            db.commit()
+
+        with self.SessionLocal() as db:
+            claimed = claim_pending_search_index_jobs(db, limit=2)
+
+        self.assertEqual(claimed, ["job-canonical-fresh"])

@@ -535,6 +535,7 @@ export function deriveAppQueryScope(state: AppNavigationState): AppQueryScope {
         'needsInventory',
         'needsShopping',
         'needsRecipes',
+        'needsFoods',
       ]);
     case 'ai':
       return enable(EMPTY_QUERY_SCOPE, ['needsAiConversations']);

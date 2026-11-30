@@ -120,17 +120,6 @@ DRAFT_APPROVAL_BASE_CONFIGS: dict[str, dict[str, str]] = {
         "approve_label": "确认处理库存",
         "reject_label": "暂不处理",
     },
-    "composite_operation": {
-        "value_key": "draft",
-        "widget": "textarea",
-        "approval_type": "composite_operation.apply",
-        "operation_type": "composite_operation.apply",
-        "business_entity_type": "CompositeOperation",
-        "title": "确认执行复合操作",
-        "instruction": "请核对每一步影响。确认后会按顺序执行，并在任一步失败时回滚已完成步骤。",
-        "approve_label": "执行复合操作",
-        "reject_label": "暂不执行",
-    },
 }
 
 

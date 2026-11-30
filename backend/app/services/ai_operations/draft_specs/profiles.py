@@ -8,7 +8,7 @@ from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
 from app.ai.workflows.runner_support.attachments import validate_submitted_attachment_subset
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.ai_auto_execution.policy_types import DraftExecutionReceipt
-from app.services.ai_operations.foods import execute_food_profile_draft
+from app.services.ai_operations.foods import execute_food_profile_draft_receipt
 from app.services.ai_operations.ingredients import execute_ingredient_profile_draft
 from app.services.ai_operations.recovery_loaders import (
     load_food_profile_current_value,
@@ -20,7 +20,7 @@ from app.services.ai_operations.registry_types import (
     DraftOperationSpec,
     DraftResultMetadata,
 )
-from app.services.serializers import serialize_food, serialize_ingredient
+from app.services.serializers import serialize_ingredient
 from app.services.ai_operations.draft_specs.common import (
     _base_config,
     _spec,
@@ -185,26 +185,6 @@ def _normalize_ingredient_profile(context: DraftNormalizeContext) -> dict[str, A
         raise ValueError("食材档案草稿字段不完整或格式不正确") from exc
 
 
-def _execute_food_profile(context: DraftExecuteContext) -> DraftExecutionReceipt:
-    food = execute_food_profile_draft(
-        context.db,
-        family_id=context.family_id,
-        user_id=context.user_id,
-        payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
-    )
-    media_map = build_media_map(
-        get_media_assets_for_entities(context.db, family_id=context.family_id, entity_type="food", entity_ids=[food.id])
-    )
-    return DraftExecutionReceipt(
-        business_entity=serialize_food(food, media_map),
-        entity_ids=(food.id,),
-        cache_scopes=("food", "ai_conversation"),
-        revert_adapter_key=None,
-        revert_context=None,
-    )
-
-
 def _execute_ingredient_profile(context: DraftExecuteContext) -> DraftExecutionReceipt:
     ingredient_result = execute_ingredient_profile_draft(
         context.db,
@@ -272,7 +252,7 @@ def profile_operation_specs() -> list[DraftOperationSpec]:
         _spec(
             "food_profile",
             normalize=_normalize_food_profile,
-            execute=_execute_food_profile,
+            execute=execute_food_profile_draft_receipt,
             approval_config=_approval_config_for_food_profile,
             preview_summary=_preview_food_profile,
             validate_approval_value=_validate_food_profile_approval_value,

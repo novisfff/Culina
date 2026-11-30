@@ -199,7 +199,15 @@ def overview_inventory_record(row: dict[str, Any]) -> dict[str, Any]:
         "unit": row["unit"],
         "quantityTrackingMode": row["quantity_tracking_mode"],
         "status": row.get("status") or "food_stock",
-        "displayStatus": "expired" if row["tone"] == "danger" else "expiring" if row["tone"] == "warning" else "available",
+        "displayStatus": (
+            "empty"
+            if row["tone"] == "empty"
+            else "expired"
+            if row["tone"] == "danger"
+            else "expiring"
+            if row["tone"] == "warning"
+            else "available"
+        ),
         "expiryDate": row["expiry_date"].isoformat() if hasattr(row.get("expiry_date"), "isoformat") else row.get("expiry_date"),
         "daysUntilExpiry": row.get("days_until_expiry"),
         "lowStockThreshold": None,
@@ -291,7 +299,7 @@ def _food_contextual_records(
         query="",
         today=today,
     )
-    rows = [row for row in overview["items"] if predicate(row)]
+    rows = [row for row in overview["items"] if row.get("tone") != "empty" and predicate(row)]
     rows.sort(
         key=lambda row: (
             row.get("expiry_date") is None,
@@ -697,7 +705,7 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
         query="",
         today=today,
     )
-    rows = overview["items"]
+    rows = [row for row in overview["items"] if row.get("tone") != "empty"]
     expiring = [
         row
         for row in rows
@@ -751,14 +759,14 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
         seen.add(key)
     data = {
         "queryFocus": "overview",
-        "availableCount": overview["summary"]["total_count"],
+        "availableCount": len(rows),
         "expiringCount": len(expiring),
         "expiredCount": sum(
             row.get("days_until_expiry") is not None and row["days_until_expiry"] < 0
             for row in rows
         ),
         "lowStockCount": len(low_stock_items) + len(presence_low_records),
-        "foodStockCount": overview["summary"]["food_count"],
+        "foodStockCount": sum(1 for row in rows if row.get("source_type") == "food"),
         "items": records,
     }
     return {**data, "card": _inventory_summary_card(data, title="库存概览")}

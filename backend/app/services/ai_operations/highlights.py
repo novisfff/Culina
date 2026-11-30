@@ -31,40 +31,6 @@ def reduce_activity_highlights(
     return ActivityHighlight(kind=kind, summary=f"完成 {len(candidates)} {noun}")
 
 
-def _composite_candidates(
-    registry: DraftOperationRegistry,
-    *,
-    submitted_payload: dict[str, Any],
-    business_entity: dict[str, Any],
-) -> list[ActivityHighlight]:
-    from app.services.ai_operations.composite import COMPOSITE_DOMAIN_DRAFT_TYPES
-
-    submitted_steps = {
-        str(step.get("stepId")): step
-        for step in submitted_payload.get("steps") or []
-        if isinstance(step, dict)
-    }
-    candidates: list[ActivityHighlight] = []
-    for result in business_entity.get("steps") or []:
-        if not isinstance(result, dict):
-            continue
-        step = submitted_steps.get(str(result.get("stepId")))
-        domain = str(result.get("domain") or "")
-        draft_type = COMPOSITE_DOMAIN_DRAFT_TYPES.get(domain)
-        if step is None or draft_type is None:
-            continue
-        candidate = registry.classify_highlight(
-            DraftHighlightContext(
-                draft_type=draft_type,
-                submitted_payload=step.get("operation") or {},
-                business_entity=result.get("payload") or {},
-            )
-        )
-        if candidate is not None:
-            candidates.append(candidate)
-    return candidates
-
-
 def classify_approval_highlight(
     registry: DraftOperationRegistry,
     *,
@@ -72,14 +38,6 @@ def classify_approval_highlight(
     submitted_payload: dict[str, Any],
     business_entity: dict[str, Any],
 ) -> ActivityHighlight | None:
-    if draft_type == "composite_operation":
-        return reduce_activity_highlights(
-            _composite_candidates(
-                registry,
-                submitted_payload=submitted_payload,
-                business_entity=business_entity,
-            )
-        )
     return registry.classify_highlight(
         DraftHighlightContext(
             draft_type=draft_type,

@@ -245,3 +245,20 @@ def test_first_launch_preflight_blocks_database_not_at_current_head(
     assert report.database_at_head is False
     assert report.ready is False
     assert "database_not_at_current_alembic_head" in report.blockers
+
+
+def test_local_default_settings_derive_receipt_integrity_keyring_when_usage_optional() -> None:
+    local_settings = Settings(
+        _env_file=None,
+        environment="local",
+        model_usage_required=False,
+        model_usage_receipt_integrity_active_key_id="",
+        model_usage_receipt_integrity_keys_json=SecretStr(""),
+    )
+    keyring = preflight.decode_receipt_integrity_keyring(local_settings, now=AT)
+    assert keyring.active_key_id == "local-dev-receipt-v1"
+    assert keyring.signer() is not None
+
+    strict_settings = local_settings.model_copy(update={"model_usage_required": True})
+    with pytest.raises(preflight.ModelUsagePreflightError, match="receipt_integrity_keyring_required"):
+        preflight.decode_receipt_integrity_keyring(strict_settings, now=AT)

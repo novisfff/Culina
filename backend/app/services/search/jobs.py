@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from threading import Event, Thread
 from typing import Callable
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -79,6 +79,7 @@ logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
 JOB_LOCK_STALE_AFTER = timedelta(minutes=15)
+FAILED_VECTOR_RETRY_BACKOFF = timedelta(seconds=30)
 WORKER_SCAN_INTERVAL_SECONDS = 3
 WORKER_MAX_IN_FLIGHT = 2
 ACTIVE_COMPLETED_WINDOW = timedelta(hours=24)
@@ -772,6 +773,18 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
     # delaying an already-relaxed budget block until its next interval.
     db.flush()
     stale_lock_cutoff = now - JOB_LOCK_STALE_AFTER
+    failed_vector_retry_cutoff = now - FAILED_VECTOR_RETRY_BACKOFF
+    retry_not_cooling_down = or_(
+        SearchIndexJob.started_at.is_(None),
+        SearchIndexJob.updated_at <= failed_vector_retry_cutoff,
+    )
+    priority_order = case(
+        (and_(SearchIndexJob.status == "queued", SearchIndexJob.search_profile_id.is_(None)), 0),
+        (SearchIndexJob.status == "queued", 1),
+        (and_(SearchIndexJob.status == "failed", SearchIndexJob.search_profile_id.is_(None)), 2),
+        (SearchIndexJob.status == "running", 3),
+        else_=4,
+    )
     jobs = list(
         db.scalars(
             select(SearchIndexJob)
@@ -792,22 +805,41 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
                 or_(
                     SearchIndexJob.status == "queued",
                     # A failed job whose provider output is already durable
-                    # gets unlimited Qdrant-only retries.
+                    # gets Qdrant-only retries with backoff so outages cannot
+                    # starve canonical MySQL keyword indexing.
                     and_(
                         SearchIndexJob.status == "failed",
                         SearchIndexJob.vector_status == "pending",
                         SearchIndexJob.usage_attempt_key.is_not(None),
+                        retry_not_cooling_down,
                     ),
                     and_(
                         SearchIndexJob.status == "failed",
-                        SearchIndexJob.vector_status
-                        == SEARCH_PROFILE_POINT_DELETE_PENDING,
+                        SearchIndexJob.vector_status.in_(
+                            (
+                                SEARCH_PROFILE_POINT_DELETE_PENDING,
+                                SEARCH_DOCUMENT_DELETE_PENDING,
+                            )
+                        ),
+                        retry_not_cooling_down,
                     ),
-                    and_(SearchIndexJob.status == "failed", SearchIndexJob.attempt_count < MAX_ATTEMPTS),
+                    and_(
+                        SearchIndexJob.status == "failed",
+                        SearchIndexJob.attempt_count < MAX_ATTEMPTS,
+                        or_(
+                            SearchIndexJob.vector_status != SEARCH_DOCUMENT_DELETE_PENDING,
+                            retry_not_cooling_down,
+                        ),
+                    ),
                     and_(SearchIndexJob.status == "running", SearchIndexJob.locked_at < stale_lock_cutoff),
                 )
             )
-            .order_by(SearchIndexJob.created_at, SearchIndexJob.id)
+            .order_by(
+                priority_order,
+                SearchIndexJob.updated_at.asc(),
+                SearchIndexJob.created_at,
+                SearchIndexJob.id,
+            )
             .limit(limit)
             .with_for_update(skip_locked=True)
         )

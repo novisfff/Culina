@@ -18,7 +18,7 @@ def test_ai_standards_document_policy_commit_gate_and_revert_contract() -> None:
     assert "1 小时" in text
     assert "原执行人或当前 Owner" in text
     assert "inventory.operation_ref.v1" in text
-    assert "Composite 与 Continuation 始终人工确认" in text
+    assert "Continuation 始终人工确认" in text
 
     for path in (
         REPO_ROOT / "docs" / "backend-code-standards.md",

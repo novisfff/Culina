@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { Food, FoodType, Ingredient, InventoryItem, MealType, Recipe } from '../../api/types/food';
+import type { IngredientInventoryState } from '../../api/types/inventory';
 import type { MealLog } from '../../api/types/meal';
 import { buildRecipeCards } from '../recipes/workspaceModel';
 import {
@@ -18,6 +19,7 @@ export type FoodWorkspaceDataArgs = {
   recipes: Recipe[];
   ingredients: Ingredient[];
   inventoryItems: InventoryItem[];
+  inventoryStates?: IngredientInventoryState[];
   mealLogs: MealLog[];
   appliedFoodSearch: string;
   matchedFoodIds: readonly string[];
@@ -30,7 +32,14 @@ export type FoodWorkspaceDataArgs = {
 
 export function buildFoodWorkspaceData(args: FoodWorkspaceDataArgs) {
   const foodUsageCards = args.foods.map((food) => ({ food, usage: getMealUsage(food, args.mealLogs) }));
-  const recipeCards = buildRecipeCards(args.recipes, args.ingredients, args.inventoryItems, args.mealLogs, args.foods);
+  const recipeCards = buildRecipeCards(
+    args.recipes,
+    args.ingredients,
+    args.inventoryItems,
+    args.mealLogs,
+    args.foods,
+    args.inventoryStates ?? [],
+  );
   const repeatFoods = foodUsageCards
     .filter(({ food, usage }) => food.favorite || usage.count >= 2)
     .sort((left, right) => Number(right.food.favorite) - Number(left.food.favorite) || right.usage.count - left.usage.count)

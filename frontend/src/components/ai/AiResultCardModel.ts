@@ -264,7 +264,6 @@ const OPERATION_RESULT_ENTITY_FALLBACK_LABELS: Record<string, string> = {
   food_profile: '食物',
   ingredient_profile: '食材',
   inventory_operation: '库存变更',
-  composite_operation: '一组变更',
 };
 
 function mealTypeDisplayText(value: string) {

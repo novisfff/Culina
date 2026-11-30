@@ -28,12 +28,15 @@ cp deploy/.env.example deploy/.env
 本地体验可以直接使用默认值。生产环境请至少修改：
 
 - `ENVIRONMENT`
-- `JWT_SECRET`
+- `JWT_SECRET`（建议至少 32 字符强随机值）
 - `MYSQL_PASSWORD`
 - `MYSQL_ROOT_PASSWORD`
 - `MINIO_ROOT_PASSWORD`
-- `QDRANT_API_KEY`
-- `FRONTEND_ORIGIN`
+- `QDRANT_API_KEY`（启用 Qdrant 时必填强随机值）
+- `FRONTEND_ORIGIN`（必须为 `https://` 源）
+- `MODEL_USAGE_REQUIRED=true`
+- `MODEL_USAGE_RECEIPT_INTEGRITY_ACTIVE_KEY_ID` 与 `MODEL_USAGE_RECEIPT_INTEGRITY_KEYS_JSON`
+- `FAMILY_MODEL_CREDENTIAL_ACTIVE_KEY_ID` 与 `FAMILY_MODEL_CREDENTIAL_KEYS_JSON`
 - `INITIAL_ADMIN_USERNAME`
 - `INITIAL_ADMIN_PASSWORD`
 - `INITIAL_ADMIN_DISPLAY_NAME`
@@ -108,7 +111,7 @@ npm run deploy:down
 npm run backend:migrate-media
 ```
 
-脚本会读取 `media_assets.file_path` 中仍指向本地文件的记录，把文件上传到 MinIO，并把 `file_path` 更新为 MinIO object key、把 `url` 更新为 `/media/...`。迁移成功后，前端图片访问会统一经过 nginx 的 `/media/...` 代理。
+脚本会读取 `media_assets.file_path` 中仍指向本地文件的记录，把文件上传到 MinIO，并把 `file_path` 更新为 MinIO object key。迁移成功后，前端图片访问统一走后端签发的短时 `/api/media/{media_id}/content` capability URL，不经 nginx 直接暴露 MinIO。
 
 
 ## AI Run 租约版本的首次升级

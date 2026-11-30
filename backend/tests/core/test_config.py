@@ -14,8 +14,9 @@ def production_settings(**overrides: object) -> Settings:
         "environment": "production",
         "frontend_origin": "https://culina.example.com",
         "mysql_password": "safe-password",
-        "jwt_secret": "safe-production-secret",
+        "jwt_secret": "safe-production-secret-with-32-plus-bytes",
         "minio_secret_key": "safe-minio-secret",
+        "qdrant_api_key": "safe-production-qdrant-api-key",
         "model_usage_required": True,
         "family_model_credential_active_key_id": "test-key",
         "family_model_credential_keys_json": SecretStr(
@@ -93,3 +94,13 @@ def test_production_frontend_origin_must_be_an_origin(frontend_origin: str) -> N
 def test_production_rejects_known_default_initial_admin_password() -> None:
     with pytest.raises(ValueError, match="INITIAL_ADMIN_PASSWORD"):
         production_settings(initial_admin_password="CulinaAdmin123!")
+
+
+def test_production_rejects_short_jwt_secret_and_missing_qdrant_api_key() -> None:
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        production_settings(jwt_secret="too-short-secret")
+    with pytest.raises(ValueError, match="QDRANT_API_KEY"):
+        production_settings(qdrant_api_key="")
+    # Disabling vector search does not require a Qdrant API key.
+    disabled = production_settings(search_vector_backend="disabled", qdrant_api_key="")
+    assert disabled.search_vector_backend == "disabled"

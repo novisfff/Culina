@@ -71,7 +71,6 @@ describe('AiDraftRenderer', () => {
       { draftType: 'food_profile', structuredDraft: { draftType: 'food_profile', name: '蓝莓酸奶', type: 'readyMade', category: '饮品' } },
       { draftType: 'ingredient_profile', structuredDraft: { draftType: 'ingredient_profile', action: 'create', payload: { name: '鸡蛋', default_unit: '盒', default_storage: '冷藏', default_expiry_mode: 'none', unit_conversions: [] } } },
       { draftType: 'inventory_operation', structuredDraft: { draftType: 'inventory_operation', operations: [{ action: 'consume', ingredientName: '番茄', quantity: 1, unit: '个' }] } },
-      { draftType: 'composite_operation', structuredDraft: { draftType: 'composite_operation', stepPreviews: [] } },
     ] as const;
 
     let view: HTMLDivElement | null = null;

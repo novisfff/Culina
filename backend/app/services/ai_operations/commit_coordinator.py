@@ -127,15 +127,8 @@ def derive_draft_payload_hash(payload: dict[str, Any]) -> str:
 
 
 def _payload_contains_recipe_cook(draft_type: str, payload: dict[str, Any] | None) -> bool:
-    if draft_type == "recipe_cook":
-        return True
-    if draft_type != "composite_operation" or not isinstance(payload, dict):
-        return False
-    steps = payload.get("steps")
-    return isinstance(steps, list) and any(
-        isinstance(step, dict) and str(step.get("domain") or "") == "recipe_cook"
-        for step in steps
-    )
+    _ = payload
+    return draft_type == "recipe_cook"
 
 
 def _empty_receipt() -> DraftExecutionReceipt:
@@ -1078,7 +1071,7 @@ class DraftCommitCoordinator:
                 authorization=authorization,
                 auto_execution_attempted=False,
                 has_continuation=bool((draft.ai_metadata or {}).get("continuation")),
-                is_composite=draft.draft_type == "composite_operation",
+                is_composite=False,
                 has_external_side_effect=False,
                 registered_revert_adapters=frozenset({policy.revert_adapter_key}),
             )

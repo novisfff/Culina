@@ -28,6 +28,7 @@ export function FamilyMobileView(props: {
   onNavigate: (target: AppNavigationTarget) => void;
   onActivityViewerOpen: () => void;
   onMemberEdit: (member: Member) => void;
+  onLogout?: () => void;
 }) {
   return (
     <section className="mobile-family-page" aria-label="家庭">
@@ -180,6 +181,16 @@ export function FamilyMobileView(props: {
             <button type="button" onClick={() => props.onOverlayChange('profile')}>编辑个人信息</button>
             <button type="button" onClick={() => props.onOverlayChange('password')}>修改密码</button>
           </div>
+          {props.onLogout ? (
+            <button
+              className="mobile-family-logout-button"
+              type="button"
+              onClick={props.onLogout}
+            >
+              <ShellIcon name="logout" />
+              退出登录
+            </button>
+          ) : null}
         </section>
       )}
 

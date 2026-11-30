@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
+import { AppErrorBoundary } from './app/AppErrorBoundary';
 import { AuthProvider } from './auth/AuthContext';
 const initialStyles = import.meta.env.VITE_LEGACY_GLOBAL_STYLES === '1'
   ? import('./styles.css')
@@ -39,9 +40,11 @@ async function bootstrap() {
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
+        <AppErrorBoundary scope="root">
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </AppErrorBoundary>
       </QueryClientProvider>
     </React.StrictMode>,
   );

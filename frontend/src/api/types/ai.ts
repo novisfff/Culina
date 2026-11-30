@@ -108,7 +108,7 @@ export interface AiMealIdeaIngredient {
   unit: string | null;
   available: boolean;
 }
-export type AiTaskDraftType = 'recipe' | 'recipe_cook' | 'ingredient_profile' | 'shopping_list' | 'inventory_intake' | 'meal_plan' | 'meal_log' | 'food_profile' | 'inventory_operation' | 'composite_operation';
+export type AiTaskDraftType = 'recipe' | 'recipe_cook' | 'ingredient_profile' | 'shopping_list' | 'inventory_intake' | 'meal_plan' | 'meal_log' | 'food_profile' | 'inventory_operation';
 export type AiRecipeCookSchemaVersion = 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2';
 export type AiApprovalDecision = 'approved' | 'rejected';
 
@@ -290,13 +290,6 @@ export interface AiOperationResultEntity {
   updatedAt?: string | null;
 }
 
-export type AiAutoExecutionActionKey =
-  | 'food.set_favorite'
-  | 'meal_log.rate_food'
-  | 'shopping_list.safe_write'
-  | 'meal_log.simple_create'
-  | 'meal_plan.simple_create';
-
 export type AiCacheScope =
   | 'food'
   | 'meal_log'
@@ -304,33 +297,6 @@ export type AiCacheScope =
   | 'shopping_list'
   | 'inventory'
   | 'ai_conversation';
-
-export interface AiAutoExecutionSettingRow {
-  action_key: AiAutoExecutionActionKey;
-  enabled: boolean;
-  effective_enabled: boolean;
-  row_version: number;
-  consent_notice_version: string | null;
-  requires_reconsent: boolean;
-}
-
-export interface AiAutoExecutionSettings {
-  catalog_version: string;
-  consent_notice: {
-    version: string;
-    acknowledged: boolean;
-  };
-  member_preferences: AiAutoExecutionSettingRow[];
-  family_policies: AiAutoExecutionSettingRow[];
-  limits: Record<string, Record<string, number>>;
-  server_now: string;
-}
-
-export interface AiAutoExecutionUpdate {
-  enabled: boolean;
-  expected_row_version: number;
-  consent_notice_version?: string;
-}
 
 export interface AiOperationResultProjection {
   draft_id: string;

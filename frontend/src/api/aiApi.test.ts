@@ -107,31 +107,6 @@ function jsonResponse(body: unknown = {}) {
   });
 }
 
-function autoExecutionSettingsResponse() {
-  const preference = {
-    action_key: 'food.set_favorite',
-    enabled: false,
-    effective_enabled: false,
-    row_version: 0,
-    consent_notice_version: null,
-    requires_reconsent: false,
-  };
-  return {
-    catalog_version: 'auto-execution.v1',
-    consent_notice: { version: 'auto-execution-consent.v1', acknowledged: true },
-    member_preferences: [
-      preference,
-      { ...preference, action_key: 'meal_log.rate_food' },
-      { ...preference, action_key: 'shopping_list.safe_write' },
-      { ...preference, action_key: 'meal_log.simple_create' },
-      { ...preference, action_key: 'meal_plan.simple_create' },
-    ],
-    family_policies: [{ ...preference, action_key: 'shopping_list.safe_write' }],
-    limits: { 'shopping_list.safe_write': { add_or_restore_items: 5, update_items: 1 } },
-    server_now: '2026-08-24T10:00:00Z',
-  };
-}
-
 function operationProjection(overrides: Record<string, unknown> = {}) {
   return {
     draft_id: 'draft-1',
@@ -388,46 +363,6 @@ describe('aiApi', () => {
 
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/api/ai/runs/run-1/cancellation');
     expect((fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
-  });
-
-  it('sends current row version and receives the complete auto-execution settings envelope', async () => {
-    const settings = autoExecutionSettingsResponse();
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(settings));
-
-    await expect(aiApi.updateAiAutoExecutionPreference('food.set_favorite', {
-      enabled: true,
-      expected_row_version: 2,
-      consent_notice_version: 'auto-execution-consent.v1',
-    })).resolves.toEqual(settings);
-
-    expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringContaining('/api/ai/auto-execution/preferences/food.set_favorite'),
-      expect.objectContaining({
-        method: 'PUT',
-        body: JSON.stringify({
-          enabled: true,
-          expected_row_version: 2,
-          consent_notice_version: 'auto-execution-consent.v1',
-        }),
-      }),
-    );
-  });
-
-  it('encodes auto-execution action keys for family policy updates', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(autoExecutionSettingsResponse()));
-
-    await aiApi.updateAiAutoExecutionFamilyPolicy('shopping_list.safe_write', {
-      enabled: false,
-      expected_row_version: 3,
-    });
-
-    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
-      '/api/ai/auto-execution/family-policies/shopping_list.safe_write',
-    );
-    expect((fetchSpy.mock.calls[0]?.[1] as RequestInit).body).toBe(JSON.stringify({
-      enabled: false,
-      expected_row_version: 3,
-    }));
   });
 
   it('posts an idempotent operation revert request', async () => {

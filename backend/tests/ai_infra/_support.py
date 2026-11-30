@@ -93,13 +93,6 @@ from app.ai.images.generation import ImageGenerationRequest, build_ai_image_prom
 from app.services.inventory_operations import dispose_inventory_quantity
 from app.services.inventory_usage import remaining_quantity
 from app.services.clock import today_for_family
-from app.services.ai_operations.composite import (
-    build_composite_operation_step_previews,
-    composite_execution_order,
-    execute_composite_operation_plan,
-    resolve_composite_step_operation,
-    validate_composite_operation_plan,
-)
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.family_model_settings.credentials import (
     FamilyModelCredentialCipher,

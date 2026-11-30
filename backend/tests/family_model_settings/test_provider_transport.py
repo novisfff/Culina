@@ -260,3 +260,57 @@ def test_pinned_https_connection_uses_certifi_ca_bundle(monkeypatch: pytest.Monk
     )
 
     assert captured == {"cafile": certifi.where()}
+
+
+@pytest.mark.parametrize(
+    "mapped_ip",
+    [
+        "::ffff:100.100.100.200",
+        "::ffff:100.64.0.1",
+        "::ffff:127.0.0.1",
+        "::ffff:169.254.169.254",
+        "::ffff:10.0.0.1",
+    ],
+)
+def test_ipv4_mapped_ipv6_addresses_are_blocked_by_network_policy(mapped_ip: str) -> None:
+    policy = ProviderNetworkPolicy(
+        resolver=FakeResolver(answers=(mapped_ip,)),
+        private_target_allowlist=decode_private_target_allowlist(
+            SecretStr('{"http": [], "websocket": []}')
+        ),
+    )
+    with pytest.raises(FamilyModelEndpointBlocked):
+        policy.authorize("https://provider.example/v1/chat", protocol="http")
+
+
+def test_pinned_websocket_dialer_pins_authorized_ip_through_egress_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.family_model_settings import transport as transport_module
+
+    captured: dict[str, object] = {}
+
+    def fake_connect(uri: str, **kwargs: object) -> object:
+        captured["uri"] = uri
+        captured["kwargs"] = kwargs
+        return object()
+
+    monkeypatch.setattr(transport_module, "connect_websocket", fake_connect)
+    dialer = transport_module.PinnedWebSocketDialer(
+        ProviderTransportSettings(1, 2, 65536, 65536, 0, "http://egress.example:8080")
+    )
+    endpoint = ResolvedProviderEndpoint(
+        normalized_url="wss://provider.example/realtime?model=gpt-realtime",
+        scheme="wss",
+        host="provider.example",
+        port=443,
+        base_path="/realtime?model=gpt-realtime",
+        resolved_addresses=("93.184.216.34",),
+        private_target=False,
+    )
+    dialer.connect(endpoint=endpoint, headers={"Authorization": "Bearer k"}, connect_timeout_seconds=1.0)
+    assert captured["uri"] == "wss://93.184.216.34:443/realtime?model=gpt-realtime"
+    kwargs = captured["kwargs"]
+    assert isinstance(kwargs, dict)
+    assert kwargs["server_hostname"] == "provider.example"
+    assert kwargs["additional_headers"]["Host"] == "provider.example"

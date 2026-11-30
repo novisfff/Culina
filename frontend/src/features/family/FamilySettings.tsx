@@ -85,6 +85,7 @@ export type FamilySettingsProps = {
   onMemberEditSubmit: FormEventHandler<HTMLFormElement>;
   onPasswordSubmit: FormEventHandler<HTMLFormElement>;
   onFamilySubmit: FormEventHandler<HTMLFormElement>;
+  onLogout?: () => void;
 };
 
 function FamilyActivityPreview(props: {
@@ -209,6 +210,7 @@ export function FamilySettings(props: FamilySettingsProps) {
         onNavigate={props.onNavigate}
         onActivityViewerOpen={() => props.onOverlayChange('activity')}
         onMemberEdit={props.onMemberEdit}
+        onLogout={props.onLogout}
       />
 
       <div className="family-desktop-view">

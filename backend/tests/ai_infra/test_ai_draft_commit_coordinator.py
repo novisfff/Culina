@@ -23,7 +23,6 @@ from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
-    AIAutoExecutionPreference,
     AIMessage,
     AIOperation,
     AIRunCancelRequest,
@@ -87,27 +86,6 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
 
     def _seed_policy_draft(self, db, *, suffix: str) -> tuple[AIAgentRun, AITaskDraft, DraftCommitRequest]:
         now = utcnow()
-        preference = db.scalar(
-            select(AIAutoExecutionPreference).where(
-                AIAutoExecutionPreference.family_id == self.family.id,
-                AIAutoExecutionPreference.user_id == self.user.id,
-                AIAutoExecutionPreference.action_key == "food.set_favorite",
-            )
-        )
-        if preference is None:
-            preference = AIAutoExecutionPreference(
-                id=f"auto-pref-{suffix}",
-                family_id=self.family.id,
-                user_id=self.user.id,
-                action_key="food.set_favorite",
-                enabled=True,
-                consent_notice_version="auto-execution-consent.v1",
-                consented_at=now,
-                created_by=self.user.id,
-                updated_by=self.user.id,
-            )
-            db.add(preference)
-            db.flush()
         service = AIApplicationService(db, provider=FakeChatProvider())
         conversation = service._get_or_create_conversation(
             family_id=self.family.id,
@@ -1069,18 +1047,7 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
                     created_by=actor.id,
                     updated_by=actor.id,
                 )
-                preference = AIAutoExecutionPreference(
-                    id="preference-concurrent-retry",
-                    family_id=family.id,
-                    user_id=actor.id,
-                    action_key="food.set_favorite",
-                    enabled=True,
-                    consent_notice_version="auto-execution-consent.v1",
-                    consented_at=now,
-                    created_by=actor.id,
-                    updated_by=actor.id,
-                )
-                db.add_all((family, actor, membership, conversation, message, run, food, preference))
+                db.add_all((family, actor, membership, conversation, message, run, food))
                 db.flush()
                 payload = {
                     "draftType": "food_profile",

@@ -105,16 +105,16 @@ def route_draft(
     policy_key = policy.key if policy is not None else ""
     policy_version = policy.version if policy is not None else ""
     if request.skill_approval_policy == "draft_then_policy" and policy is not None:
-        preflight_authorization = authorization_resolver(
+        final_authorization = authorization_resolver(
             db,
             family_id=request.family_id,
             actor_user_id=request.actor_user_id,
             action_key=policy_key,
             policy_version=policy_version,
-            for_update=False,
+            for_update=True,
         )
     else:
-        preflight_authorization = _disabled_authorization(
+        final_authorization = _disabled_authorization(
             policy_version=policy_version,
             reason_code=(
                 "skill_requires_confirmation"
@@ -122,53 +122,6 @@ def route_draft(
                 else "action_not_allowed"
             ),
         )
-    evidence, preflight = policy_registry.evaluate_draft(
-        db=db,
-        family_id=request.family_id,
-        actor_user_id=request.actor_user_id,
-        draft_type=request.draft_type,
-        payload=request.payload,
-        evidence_input=request.intent_evidence_input,
-        current_message=request.current_message,
-        trusted_resolution_sources=request.trusted_resolution_sources,
-        authorization=preflight_authorization,
-        auto_execution_attempted=bool(run.auto_execution_attempted),
-        has_continuation=bool(request.continuation),
-        is_composite=request.draft_type == "composite_operation",
-        has_external_side_effect=False,
-        registered_revert_adapters=registered_revert_adapters,
-    )
-    if request.skill_approval_policy != "draft_then_policy" and "skill_requires_confirmation" not in preflight.reason_codes:
-        preflight = _manual_decision_with_reason(preflight, "skill_requires_confirmation")
-
-    evidence_record = intent_evidence_validation_record(evidence)
-    if draft is None:
-        draft = _create_draft(
-            db,
-            request=request,
-            evidence_record=evidence_record,
-        )
-    else:
-        draft.intent_clarity = str(evidence_record.get("clarity") or "inferred")
-        draft.intent_evidence_json = dict(evidence_record)
-        draft.updated_by = request.actor_user_id
-
-    if request.skill_approval_policy != "draft_then_policy" or preflight.route == "manual_confirmation":
-        return _route_manual(db, request=request, draft=draft, decision=preflight)
-
-    # Run and Draft are already locked. The resolver locks family policy then
-    # member preference; no-change routing next locks its supported domain
-    # target, while auto execution delegates Operation/domain locks to the Coordinator.
-    final_authorization = authorization_resolver(
-        db,
-        family_id=request.family_id,
-        actor_user_id=request.actor_user_id,
-        action_key=policy_key,
-        policy_version=policy_version,
-        for_update=True,
-    )
-    _validate_run_owner(run, request=request)
-    _raise_if_cancelled(db, run=run)
     final_evidence, final_decision = policy_registry.evaluate_draft(
         db=db,
         family_id=request.family_id,
@@ -181,13 +134,30 @@ def route_draft(
         authorization=final_authorization,
         auto_execution_attempted=bool(run.auto_execution_attempted),
         has_continuation=bool(request.continuation),
-        is_composite=request.draft_type == "composite_operation",
+        is_composite=False,
         has_external_side_effect=False,
         registered_revert_adapters=registered_revert_adapters,
     )
-    draft.intent_clarity = final_evidence.clarity
-    draft.intent_evidence_json = intent_evidence_validation_record(final_evidence)
-    if final_decision.route == "manual_confirmation" or final_authorization.source is None:
+    if request.skill_approval_policy != "draft_then_policy" and "skill_requires_confirmation" not in final_decision.reason_codes:
+        final_decision = _manual_decision_with_reason(final_decision, "skill_requires_confirmation")
+
+    evidence_record = intent_evidence_validation_record(final_evidence)
+    if draft is None:
+        draft = _create_draft(
+            db,
+            request=request,
+            evidence_record=evidence_record,
+        )
+    else:
+        draft.intent_clarity = str(evidence_record.get("clarity") or "inferred")
+        draft.intent_evidence_json = dict(evidence_record)
+        draft.updated_by = request.actor_user_id
+
+    if (
+        request.skill_approval_policy != "draft_then_policy"
+        or final_decision.route == "manual_confirmation"
+        or final_authorization.source is None
+    ):
         return _route_manual(db, request=request, draft=draft, decision=final_decision)
 
     if final_decision.route == "no_change":
@@ -371,7 +341,7 @@ def _recheck_no_change_under_target_lock(
         authorization=authorization,
         auto_execution_attempted=False,
         has_continuation=bool(request.continuation),
-        is_composite=request.draft_type == "composite_operation",
+        is_composite=False,
         has_external_side_effect=False,
         registered_revert_adapters=registered_revert_adapters,
     )

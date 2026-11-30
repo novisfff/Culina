@@ -325,6 +325,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     recipes: props.recipes,
     ingredients: props.ingredients,
     inventoryItems: props.inventoryItems,
+    inventoryStates: props.inventoryStates,
     mealLogs: props.mealLogs,
     appliedFoodSearch,
     matchedFoodIds,

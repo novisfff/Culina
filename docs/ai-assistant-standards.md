@@ -301,7 +301,7 @@ Script 约束：
 
 > 模型始终只生成 Draft，并且模型不获得正式 Write Tool。`requires_confirmation=True` 表示 Draft 必须进入服务端 commit gate：`draft_then_confirm` 始终等待真实用户决定；`draft_then_policy` 只有在离散意图证据、有效 membership、服务端默认开放的动作白名单、版本、限制和已注册撤销适配器全部通过时，才由服务端策略直接提交。其他情况降级人工确认。
 
-`draft_then_confirm` 与 `draft_then_policy` 在模型侧拥有完全相同的最小权限；两者都不能看见或调用正式 Write Tool。`draft_then_policy` 不是模型自批，也不能由 Skill 文案、模型置信度或前端开关直接绕过 gate。`Composite 与 Continuation 始终人工确认`：`composite_operation`、带 continuation 的 Draft、做菜、删除、媒体或其他外部副作用均不得走免确认路径。
+`draft_then_confirm` 与 `draft_then_policy` 在模型侧拥有完全相同的最小权限；两者都不能看见或调用正式 Write Tool。`draft_then_policy` 不是模型自批，也不能由 Skill 文案、模型置信度或前端开关直接绕过 gate。`Continuation 始终人工确认`：带 continuation 的 Draft、做菜、删除、媒体或其他外部副作用均不得走免确认路径。
 
 服务端执行顺序固定为：
 
@@ -447,13 +447,11 @@ continuation 只恢复能力和上下文，Runtime 不得自动生成或提交�
 - `workspace_orchestrator` run agent key；`meal_plan`、`multi_skill`、`general_chat` 等 run intent
 - `today_recommendation`、`inventory_summary` 等结果卡片类型
 - `operation_result` 的安全投影、Draft-keyed 卡片/part/artifact ID、fresh `server_now`、`cache_scopes` 和审批失败恢复信息中的 `currentValue`、`recoveryHint`
-- `recipe`、`ingredient_profile`、`shopping_list`、`shopping_intake`、`meal_plan`、`meal_log`、`food_profile`、`recipe_cook`、`inventory_operation`、`composite_operation` 草稿类型
+- `recipe`、`ingredient_profile`、`shopping_list`、`shopping_intake`、`meal_plan`、`meal_log`、`food_profile`、`recipe_cook`、`inventory_operation` 草稿类型
 - `AIChatResponse`、消息 parts、`human_input_request`、SSE `message_delta` 和 progress 事件格式
 - `approval_policy` 的 `none`、`draft_then_confirm`、`draft_then_policy` 语义，以及 `catalog_default` 与五个 action key
 - `POST /api/ai/operations/{operation_id}/revert` 的幂等请求、HTTP 结果替换、稳定错误和一小时 inclusive 边界
 - 人工审批、服务端策略提交、`pending_retry`、拒绝和正式写入行为
-
-`composite_operation` 属于正式 draft / approval 合同，但当前不属于任何 Skill 的 `draft_types`，也不开放给模型直接生成。后续如需开放，必须先新增专用组合 draft tool，由 tool 负责把已校验的基础草稿组合为复合审批。
 
 ### 主 AI 会话所有权与公开协作
 

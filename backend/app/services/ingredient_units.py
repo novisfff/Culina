@@ -136,3 +136,61 @@ def convert_quantity_from_default_unit(
     numeric_quantity = _parse_decimal(quantity)
     ratio = resolve_ratio_to_default(default_unit, unit_conversions, unit)
     return quantize_quantity(numeric_quantity / ratio)
+
+
+def assert_ingredient_units_change_safe(
+    db: Any,
+    *,
+    family_id: str,
+    ingredient: Any,
+    new_default_unit: str,
+    new_unit_conversions: Iterable[Mapping[str, Any]] | None,
+) -> None:
+    """Reject unit edits that would orphan referenced Inventory, Recipe, or open Shopping units."""
+    from sqlalchemy import select
+    from app.models.domain import InventoryItem, Recipe, RecipeIngredient, ShoppingListItem
+
+    normalized_new_default = normalize_unit_label(new_default_unit)
+    if normalized_new_default != normalize_unit_label(ingredient.default_unit) and ingredient.inventory_items:
+        raise UnitConversionError(
+            "已有库存记录时暂不支持直接修改主单位，请保留当前主单位或新建食材。"
+        )
+
+    supported = set(get_supported_units(normalized_new_default, new_unit_conversions))
+    referenced_units: list[str] = []
+    referenced_units.extend(
+        normalize_unit_label(unit)
+        for unit in db.scalars(
+            select(InventoryItem.unit).where(
+                InventoryItem.family_id == family_id,
+                InventoryItem.ingredient_id == ingredient.id,
+            )
+        )
+    )
+    referenced_units.extend(
+        normalize_unit_label(unit)
+        for unit in db.scalars(
+            select(RecipeIngredient.unit)
+            .join(Recipe, Recipe.id == RecipeIngredient.recipe_id)
+            .where(
+                Recipe.family_id == family_id,
+                RecipeIngredient.ingredient_id == ingredient.id,
+            )
+        )
+    )
+    referenced_units.extend(
+        normalize_unit_label(unit)
+        for unit in db.scalars(
+            select(ShoppingListItem.unit).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.ingredient_id == ingredient.id,
+                ShoppingListItem.done.is_(False),
+            )
+        )
+    )
+    orphaned = sorted({unit for unit in referenced_units if unit and unit not in supported})
+    if orphaned:
+        joined = "、".join(orphaned)
+        raise UnitConversionError(
+            f"仍有库存、菜谱或待买项使用单位「{joined}」，请先调整相关记录后再修改单位换算。"
+        )
