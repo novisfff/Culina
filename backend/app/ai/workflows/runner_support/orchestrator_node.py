@@ -41,48 +41,66 @@ class OrchestratorNode:
 
         execution_context = self.context_builder.build(state, trace_context=trace_context)
         started_at = perf_counter()
+        stream_writer = execution_context.stream_writer
         try:
-            result = WorkspaceOrchestratorAgent(
-                provider=runner.provider,
-                skill_registry=runner.skill_registry,
-            ).run(
-                SkillContext(
-                    db=runner.db,
-                    family_id=state["family_id"],
-                    user_id=state["user_id"],
-                    conversation_id=state["conversation_id"],
-                    run_id=state["run_id"],
-                    assistant_message_id=state["assistant_message_id"],
-                    conversation=execution_context.timeline,
-                    current_message=state["message"],
-                    subject=state.get("subject") or {},
-                    orchestrator_profile=state.get("orchestrator_profile") or {},
-                    current_message_attachments=execution_context.current_message_attachments,
-                    current_message_images=execution_context.current_message_images,
-                    quick_task=state.get("quick_task"),
-                    tool_executor=execution_context.tool_executor,
+            try:
+                result = WorkspaceOrchestratorAgent(
                     provider=runner.provider,
-                    current_run_artifacts=execution_context.current_run_artifacts,
-                    stream_writer=execution_context.stream_writer,
-                    progressive_draft_publisher=runner.progressive_draft_publisher.create_publisher(
-                        state,
+                    skill_registry=runner.skill_registry,
+                ).run(
+                    SkillContext(
+                        db=runner.db,
+                        family_id=state["family_id"],
+                        user_id=state["user_id"],
+                        conversation_id=state["conversation_id"],
+                        run_id=state["run_id"],
+                        assistant_message_id=state["assistant_message_id"],
+                        conversation=execution_context.timeline,
+                        current_message=state["message"],
+                        subject=state.get("subject") or {},
+                        orchestrator_profile=state.get("orchestrator_profile") or {},
+                        current_message_attachments=execution_context.current_message_attachments,
+                        current_message_images=execution_context.current_message_images,
+                        quick_task=state.get("quick_task"),
+                        tool_executor=execution_context.tool_executor,
+                        provider=runner.provider,
+                        current_run_artifacts=execution_context.current_run_artifacts,
+                        stream_writer=stream_writer,
+                        progressive_draft_publisher=runner.progressive_draft_publisher.create_publisher(
+                            state,
+                            tracer=execution_context.tracer,
+                            parent_span_id=execution_context.graph_span.span_id,
+                            round_index=execution_context.round_index,
+                        ),
+                        cancel_check=lambda: runner._cancel_requested_throttled(state["run_id"]),
                         tracer=execution_context.tracer,
-                        parent_span_id=execution_context.graph_span.span_id,
-                        round_index=execution_context.round_index,
+                        trace_parent_span_id=execution_context.graph_span.span_id,
+                        trace_round_index=execution_context.round_index,
                     ),
-                    cancel_check=lambda: runner._cancel_requested(state["run_id"]),
-                    tracer=execution_context.tracer,
-                    trace_parent_span_id=execution_context.graph_span.span_id,
-                    trace_round_index=execution_context.round_index,
-                ),
-                injected_skill_keys=list(state.get("injected_skill_keys") or []),
-            )
-        except AIExecutionCancelled:
-            result = SkillResult(
-                text="已取消这次任务。",
-                status="cancelled",
-                model=getattr(runner.provider, "model_name", ""),
-            )
+                    injected_skill_keys=list(state.get("injected_skill_keys") or []),
+                )
+            except AIExecutionCancelled:
+                discard = getattr(stream_writer, "discard", None)
+                if callable(discard):
+                    discard()
+                result = SkillResult(
+                    text="已取消这次任务。",
+                    status="cancelled",
+                    model=getattr(runner.provider, "model_name", ""),
+                )
+            except BaseException:
+                discard = getattr(stream_writer, "discard", None)
+                if callable(discard):
+                    discard()
+                raise
+            else:
+                flush = getattr(stream_writer, "flush", None)
+                if callable(flush):
+                    flush()
+        finally:
+            close_writer = getattr(stream_writer, "close", None)
+            if callable(close_writer):
+                close_writer()
         if execution_context.last_human_input_result is not None:
             result.context_summary = {
                 **(result.context_summary or {}),

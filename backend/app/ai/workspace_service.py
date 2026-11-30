@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.pool import StaticPool
 
 from app.ai.kitchen.context import load_agent_context
 from app.ai.kitchen.recipe_drafts import (
@@ -228,10 +229,11 @@ class AIApplicationService:
         )
         self.db.add(run)
         self.db.flush()
+        run_id = run.id
         tracer = AIRunTracer(
             db=self.db,
             family_id=family_id,
-            run_id=run.id,
+            run_id=run_id,
             conversation_id=None,
             user_id=user_id,
         )
@@ -240,6 +242,15 @@ class AIApplicationService:
             "recipe_draft.initialize",
             payload={"subjectKeys": sorted(subject.keys()), "generateImage": generate_image},
         )
+        # Commit the initial running record before entering multi-round LLM
+        # network I/O so no DB transaction or pooled connection stays pinned
+        # while waiting on upstream providers.
+        self.db.commit()
+        db_bind = self.db.get_bind()
+        release_read_tx_after_tool = not (
+            getattr(getattr(db_bind, "dialect", None), "name", None) == "sqlite"
+            and isinstance(getattr(db_bind, "pool", None), StaticPool)
+        )
         tool_executor = ToolExecutor(
             build_workspace_tool_registry(),
             ToolContext(
@@ -247,7 +258,7 @@ class AIApplicationService:
                 family_id=family_id,
                 user_id=user_id,
                 conversation_id="recipe-draft",
-                run_id=run.id,
+                run_id=run_id,
                 generation_contracts=frozenset(generation_contracts or ()),
             ),
             allowed_tools={"ingredient.search", "recipe.create_draft"},
@@ -261,10 +272,20 @@ class AIApplicationService:
             nonlocal draft_output
             if name not in {"ingredient.search", "recipe.create_draft"}:
                 return {"error": f"独立菜谱生成不允许调用 {name}", "code": "unavailable_tool"}
-            output = tool_executor.call(name, payload)
-            if name == "recipe.create_draft":
-                draft_output = output.get("draft") if isinstance(output.get("draft"), dict) else None
-            return output
+            try:
+                output = tool_executor.call(name, payload)
+                if name == "recipe.create_draft":
+                    draft_output = output.get("draft") if isinstance(output.get("draft"), dict) else None
+                return output
+            finally:
+                if (
+                    release_read_tx_after_tool
+                    and self.db.in_transaction()
+                    and not self.db.new
+                    and not self.db.dirty
+                    and not self.db.deleted
+                ):
+                    self.db.rollback()
 
         try:
             provider_kwargs: dict[str, Any] = {
@@ -278,7 +299,7 @@ class AIApplicationService:
                 provider_kwargs["trace_recorder"] = LLMExchangeRecorder(
                     db=self.db,
                     family_id=family_id,
-                    run_id=run.id,
+                    run_id=run_id,
                     conversation_id=None,
                     trace_id=tracer.trace_id,
                     user_id=user_id,
@@ -290,7 +311,7 @@ class AIApplicationService:
                     attribution_kind=ModelUsageAttributionKind.USER,
                     actor_user_id=user_id,
                     operation_source=ModelUsageOperationSource.INTERACTIVE,
-                    logical_operation_id=run.id,
+                    logical_operation_id=run_id,
                 )
             result = provider.generate_with_tools(**provider_kwargs)
         except Exception as exc:
@@ -311,6 +332,7 @@ class AIApplicationService:
         else:
             error = error or "AI recipe draft provider is unavailable"
 
+        run = self.db.get(AIAgentRun, run_id) or run
         run.output_summary = "已生成可编辑的菜谱草稿。" if status == "completed" else "AI 菜谱生成失败，请稍后重试。"
         run.status = status
         run.model = (result.model if result is not None else None) or getattr(provider, "model_name", "")

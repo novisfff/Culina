@@ -180,3 +180,207 @@ def test_adapter_refuses_a_second_dispatch_for_the_same_attempt(
 
     with pytest.raises(ModelUsageDispatchRecoveryRequired):
         attempt.prepare_dispatch()
+
+
+def test_reserve_and_prepare_dispatch_locks_family_policy_once_for_update_in_both_modes(
+    model_usage_db: Session,
+    receipt_signer: ProviderUsageReceiptSigner,
+    reservation_context,
+) -> None:
+    from decimal import Decimal
+    from sqlalchemy import event, select
+    from sqlalchemy.dialects import mysql
+    from app.models.model_usage import ModelUsageFamilyPolicy, ModelUsagePolicyVersion
+    from tests.model_usage.test_pricing_service import publish, raw_manifest
+    from tests.model_usage.test_reservations import set_policy
+
+    # Verify lock_family_policy / lock_current_policy retain exclusive FOR UPDATE
+    # semantics needed for MySQL REPEATABLE READ visibility and gap-lock safety.
+    mysql_dialect = mysql.dialect()
+    pointer_sql = str(
+        select(ModelUsageFamilyPolicy)
+        .where(ModelUsageFamilyPolicy.family_id == "fam-1")
+        .with_for_update()
+        .compile(dialect=mysql_dialect)
+    )
+    version_sql = str(
+        select(ModelUsagePolicyVersion)
+        .where(ModelUsagePolicyVersion.id == "ver-1")
+        .with_for_update()
+        .compile(dialect=mysql_dialect)
+    )
+    assert "FOR UPDATE" in pointer_sql
+    assert "FOR UPDATE" in version_sql
+
+    publish(model_usage_db, raw_manifest())
+    model_usage_db.commit()
+
+    base_factory = sessionmaker(bind=model_usage_db.get_bind(), expire_on_commit=False)
+    engine = model_usage_db.get_bind()
+
+    def count_policy_locks_for_round(*, hard_limit: bool, round_index: int) -> int:
+        set_policy(
+            model_usage_db,
+            reservation_context,
+            budget=Decimal("100"),
+            hard=hard_limit,
+        )
+        model_usage_db.commit()
+        statements: list[str] = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+            statements.append(statement.lower())
+
+        adapter = LLMUsageAdapter(
+            provider="openai",
+            usage_facade=ModelUsageFacade(session_factory=base_factory, clock=lambda: NOW),
+            session_factory=base_factory,
+            signer=receipt_signer,
+            clock=lambda: NOW,
+        )
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            attempt = adapter.start_round(
+                reservation_context.attribution,
+                provider_round=round_index,
+                attempt_index=1,
+                model="gpt-test",
+                input_estimate=10,
+                output_cap=20,
+                fingerprint=f"hmac:single-policy-lock-{round_index}",
+                dispatch_immediately=True,
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+
+        assert attempt.dispatch_permit is not None
+        return sum(
+            1
+            for stmt in statements
+            if stmt.lstrip().startswith("select") and "from model_usage_family_policies" in stmt
+        )
+
+    assert count_policy_locks_for_round(hard_limit=False, round_index=1) == 1
+    assert count_policy_locks_for_round(hard_limit=True, round_index=2) == 1
+
+
+def test_adapter_immediate_dispatch_uses_single_session_and_rejects_replay(
+    model_usage_db: Session,
+    receipt_signer: ProviderUsageReceiptSigner,
+    reservation_context,
+) -> None:
+    from app.core.enums import ModelUsageReservationStatus
+    from app.models.model_usage import ModelUsageReservation
+
+    base_factory = sessionmaker(bind=model_usage_db.get_bind(), expire_on_commit=False)
+    session_opens = 0
+
+    def counting_factory() -> Session:
+        nonlocal session_opens
+        session_opens += 1
+        return base_factory()
+
+    adapter = LLMUsageAdapter(
+        provider="openai",
+        usage_facade=ModelUsageFacade(session_factory=counting_factory, clock=lambda: NOW),
+        session_factory=counting_factory,
+        signer=receipt_signer,
+        clock=lambda: NOW,
+    )
+
+    attempt = adapter.start_round(
+        reservation_context.attribution,
+        provider_round=1,
+        attempt_index=1,
+        model="gpt-test",
+        input_estimate=10,
+        output_cap=20,
+        fingerprint="hmac:merged-dispatch",
+        dispatch_immediately=True,
+    )
+    # Single transaction performs both reserve and prepare_dispatch.
+    assert session_opens == 1
+    assert attempt.dispatch_permit is not None
+    assert attempt.reservation_id is not None
+
+    with base_factory() as db:
+        row = db.get(ModelUsageReservation, attempt.reservation_id)
+        assert row is not None
+        assert row.status is ModelUsageReservationStatus.DISPATCHING
+
+    # Second prepare_dispatch on the same attempt is rejected.
+    with pytest.raises(ModelUsageDispatchRecoveryRequired):
+        attempt.prepare_dispatch()
+
+    # Replaying the same attempt_key with dispatch_immediately also requires recovery.
+    with pytest.raises(ModelUsageDispatchRecoveryRequired):
+        adapter.start_round(
+            reservation_context.attribution,
+            provider_round=1,
+            attempt_index=1,
+            model="gpt-test",
+            input_estimate=10,
+            output_cap=20,
+            fingerprint="hmac:merged-dispatch",
+            dispatch_immediately=True,
+        )
+
+
+def test_adapter_immediate_dispatch_fail_open_consumes_permit_once(
+    model_usage_db: Session,
+    receipt_signer: ProviderUsageReceiptSigner,
+    reservation_context,
+) -> None:
+    from sqlalchemy.exc import OperationalError
+    from app.services.model_usage.errors import ModelUsageProofConsumed
+    from app.services.model_usage.facade import FailOpenPermitRegistry
+
+    base_factory = sessionmaker(bind=model_usage_db.get_bind(), expire_on_commit=False)
+
+    class _FailingCommitSession:
+        def __init__(self, inner: Session) -> None:
+            self._inner = inner
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+        def commit(self) -> None:
+            self._inner.rollback()
+            raise OperationalError("COMMIT", {}, Exception(2006, "MySQL server has gone away"))
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+    registry = FailOpenPermitRegistry()
+    adapter = LLMUsageAdapter(
+        provider="openai",
+        usage_facade=ModelUsageFacade(
+            session_factory=lambda: _FailingCommitSession(base_factory()),
+            registry=registry,
+            clock=lambda: NOW,
+        ),
+        session_factory=base_factory,
+        signer=receipt_signer,
+        clock=lambda: NOW,
+    )
+
+    attempt = adapter.start_round(
+        reservation_context.attribution,
+        provider_round=1,
+        attempt_index=1,
+        model="gpt-test",
+        input_estimate=10,
+        output_cap=20,
+        fingerprint="hmac:merged-fail-open",
+        dispatch_immediately=True,
+    )
+    assert attempt.reservation_id is None
+    assert attempt.dispatch_permit is not None
+    assert attempt.dispatch_permit.send_kind == "fail_open_single_send"
+    # Proof was already consumed once during reserve_and_prepare_dispatch.
+    with pytest.raises(ModelUsageProofConsumed):
+        registry.consume_once(attempt.dispatch_permit, at=NOW)

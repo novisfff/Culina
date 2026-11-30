@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from uuid import uuid4
 
 from sqlalchemy import event, func, literal_column, select, update
@@ -116,11 +117,54 @@ def claim_execution(db: Session, *, family_id: str, run_id: str, resume_token: s
     return ExecutionLease(family_id, run_id, row.worker_id, row.fencing_token)
 
 
+_FENCE_COMMIT_RECHECK_AFTER_SECONDS = 1.0
+_FENCE_SAFETY_MARGIN_SECONDS = 5.0
+
+
+def _select_owned_lease_with_now(
+    db: Session,
+    lease: ExecutionLease,
+    *,
+    nowait: bool = False,
+) -> tuple[datetime | None, datetime] | None:
+    table = AIRunExecutionLease.__table__
+    mysql = db.get_bind().dialect.name in {"mysql", "mariadb"}
+    if mysql:
+        row = (
+            db.connection()
+            .execute(
+                select(table.c.lease_until, func.utc_timestamp(6).label("db_now"))
+                .where(*_owned(lease))
+                .with_for_update(nowait=nowait)
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return None
+        return row["lease_until"], as_utc(row["db_now"])
+    row = (
+        db.connection()
+        .execute(
+            select(table.c.lease_until)
+            .where(*_owned(lease))
+            .with_for_update(nowait=nowait)
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    return row["lease_until"], database_now(db)
+
+
 def renew_execution(db: Session, lease: ExecutionLease) -> bool:
     # NOWAIT avoids a heartbeat waiting behind its own business transaction.
-    row = db.scalar(select(AIRunExecutionLease).where(*_owned(lease)).with_for_update(nowait=True).execution_options(populate_existing=True))
-    now = database_now(db)
-    if row is None or row.lease_until is None or as_utc(row.lease_until) <= now:
+    locked = _select_owned_lease_with_now(db, lease, nowait=True)
+    if locked is None:
+        return False
+    lease_until, now = locked
+    if lease_until is None or as_utc(lease_until) <= now:
         return False
     mysql = db.get_bind().dialect.name in {"mysql", "mariadb"}
     current = func.utc_timestamp(6) if mysql else utcnow()
@@ -132,7 +176,6 @@ def renew_execution(db: Session, lease: ExecutionLease) -> bool:
         .values(heartbeat_at=current, lease_until=deadline)
         .execution_options(synchronize_session=False)
     )
-    db.expire(row)
     return result.rowcount == 1
 
 
@@ -145,44 +188,79 @@ class ExecutionFence:
 
     Hooks are Session-local, not global: API cancellation/approval and the reaper
     remain independent. The lease is always locked before a business row lock.
-    A pre-commit recheck prevents an overlong transaction committing after expiry.
+    Once locked FOR UPDATE in the active transaction, InnoDB holds the X-lock
+    until commit/rollback, so subsequent writes in the same short transaction
+    reuse that lock without redundant round-trips. A pre-commit recheck still
+    guards long transactions or leases nearing expiry.
     """
     def __init__(self, db: Session, lease: ExecutionLease):
         self.db, self.lease = db, lease
         self._installed = False
         self._sqlite_lock = shared_sqlite_lock(db)
         self._sqlite_lock_held = False
+        self._tx_remaining_seconds: float | None = None
+        self._tx_checked_monotonic: float = 0.0
+        self._tx_acquired_in_nested: bool = False
 
-    def check(self) -> None:
+    def _reset_tx_latch(self) -> None:
+        self._tx_remaining_seconds = None
+        self._tx_checked_monotonic = 0.0
+        self._tx_acquired_in_nested = False
+
+    def _tx_latch_valid(self, *, max_elapsed_seconds: float | None = None) -> bool:
+        if self._tx_remaining_seconds is None:
+            return False
+        elapsed = perf_counter() - self._tx_checked_monotonic
+        if max_elapsed_seconds is not None and elapsed >= max_elapsed_seconds:
+            return False
+        return (self._tx_remaining_seconds - elapsed) > _FENCE_SAFETY_MARGIN_SECONDS
+
+    def check(self, *, force: bool = True) -> None:
+        if not force and self._tx_latch_valid():
+            return
         if self._sqlite_lock is not None and not self._sqlite_lock_held:
             self._sqlite_lock.acquire()
             self._sqlite_lock_held = True
-        table = AIRunExecutionLease.__table__
-        # Connection-level SQL bypasses Session hooks and identity-map snapshots.
-        row = self.db.connection().execute(select(table).where(*_owned(self.lease)).with_for_update()).mappings().first()
-        if row is None or row["lease_until"] is None or as_utc(row["lease_until"]) <= database_now(self.db):
+        locked = _select_owned_lease_with_now(self.db, self.lease)
+        if locked is None:
+            self._reset_tx_latch()
             raise ExecutionLeaseLost("执行租约已失效，禁止旧执行者继续写入")
+        lease_until, db_now = locked
+        if lease_until is None or as_utc(lease_until) <= db_now:
+            self._reset_tx_latch()
+            raise ExecutionLeaseLost("执行租约已失效，禁止旧执行者继续写入")
+        self._tx_remaining_seconds = (as_utc(lease_until) - db_now).total_seconds()
+        self._tx_checked_monotonic = perf_counter()
+        self._tx_acquired_in_nested = self.db.in_nested_transaction()
 
     def _before_flush(self, *_args) -> None:
-        self.check()
+        self.check(force=False)
 
     def _before_commit(self, *_args) -> None:
-        self.check()
+        if self._tx_latch_valid(max_elapsed_seconds=_FENCE_COMMIT_RECHECK_AFTER_SECONDS):
+            return
+        self.check(force=True)
 
     def _before_execute(self, state) -> None:
         if not state.is_select or getattr(state.statement, "_for_update_arg", None) is not None:
-            self.check()
+            self.check(force=False)
 
     def _transaction_ended(self, session, transaction) -> None:
-        if transaction.parent is None and self._sqlite_lock_held:
-            self._sqlite_lock_held = False
-            self._sqlite_lock.release()
+        _ = session
+        if transaction.parent is None:
+            self._reset_tx_latch()
+            if self._sqlite_lock_held:
+                self._sqlite_lock_held = False
+                self._sqlite_lock.release()
+        elif transaction.nested and self._tx_acquired_in_nested:
+            # A nested SAVEPOINT may have rolled back and released locks
+            # acquired inside it; require a fresh DB lock on the next write.
+            self._reset_tx_latch()
 
     def install(self) -> None:
         if not self._installed:
             event.listen(self.db, "before_flush", self._before_flush)
             event.listen(self.db, "before_commit", self._before_commit)
-            event.listen(self.db, "after_flush_postexec", self._before_flush)
             event.listen(self.db, "do_orm_execute", self._before_execute)
             event.listen(self.db, "after_transaction_end", self._transaction_ended)
             self.db.info["ai_execution_lease"] = self.lease
@@ -192,9 +270,9 @@ class ExecutionFence:
         if self._installed:
             event.remove(self.db, "before_flush", self._before_flush)
             event.remove(self.db, "before_commit", self._before_commit)
-            event.remove(self.db, "after_flush_postexec", self._before_flush)
             event.remove(self.db, "do_orm_execute", self._before_execute)
             event.remove(self.db, "after_transaction_end", self._transaction_ended)
+            self._reset_tx_latch()
             if self._sqlite_lock_held:
                 self._sqlite_lock_held = False
                 self._sqlite_lock.release()

@@ -2,30 +2,178 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import dataclass
 import logging
-from threading import Event, Thread
+from threading import Event, Lock, Thread
+from time import monotonic
 
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
 from app.models.domain import AIRunExecutionLease
-from app.services.ai_operations.execution_lease import ExecutionFence, ExecutionLeaseLost, claim_execution, release_execution, renew_execution, is_lock_contention, shared_sqlite_lock
+from app.services.ai_operations.execution_lease import (
+    ExecutionFence,
+    ExecutionLease,
+    ExecutionLeaseLost,
+    claim_execution,
+    is_lock_contention,
+    release_execution,
+    renew_execution,
+    shared_sqlite_lock,
+)
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _HeartbeatEntry:
+    lease: ExecutionLease
+    bind: object
+    interval_seconds: float
+    lease_seconds: float
+    next_due: float
+    last_renewed_at: float
+
+
+class RunHeartbeatManager:
+    """Process-wide single daemon thread renewing all active AI run leases.
+
+    Replaces one OS thread per active stream with a single scheduler that groups
+    due leases by Engine/bind and reuses one short-lived Session per tick.
+    """
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._wakeup = Event()
+        self._entries: dict[tuple[str, str], _HeartbeatEntry] = {}
+        self._thread: Thread | None = None
+
+    def register(
+        self,
+        *,
+        lease: ExecutionLease,
+        bind: object,
+        interval_seconds: float | None = None,
+        lease_seconds: float | None = None,
+    ) -> None:
+        settings = get_settings()
+        interval = max(1.0, float(interval_seconds if interval_seconds is not None else settings.ai_run_heartbeat_seconds))
+        ttl = max(1.0, float(lease_seconds if lease_seconds is not None else settings.ai_run_lease_seconds))
+        now = monotonic()
+        key = (lease.family_id, lease.run_id)
+        entry = _HeartbeatEntry(
+            lease=lease,
+            bind=bind,
+            interval_seconds=interval,
+            lease_seconds=ttl,
+            next_due=now + interval,
+            last_renewed_at=now,
+        )
+        with self._lock:
+            self._entries[key] = entry
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = Thread(
+                    target=self._loop,
+                    name="ai-run-heartbeat-manager",
+                    daemon=True,
+                )
+                self._thread.start()
+        self._wakeup.set()
+
+    def unregister(self, lease: ExecutionLease) -> None:
+        key = (lease.family_id, lease.run_id)
+        with self._lock:
+            current = self._entries.get(key)
+            if current is not None and current.lease == lease:
+                self._entries.pop(key, None)
+
+    def _unregister_if_expired(self, entry: _HeartbeatEntry) -> None:
+        if (monotonic() - entry.last_renewed_at) >= entry.lease_seconds:
+            self.unregister(entry.lease)
+
+    def active_count(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    def _next_wait_seconds(self) -> float:
+        with self._lock:
+            if not self._entries:
+                return 5.0
+            now = monotonic()
+            soonest = min(entry.next_due - now for entry in self._entries.values())
+            return max(0.05, min(soonest, 5.0))
+
+    def _collect_due(self) -> list[_HeartbeatEntry]:
+        now = monotonic()
+        due: list[_HeartbeatEntry] = []
+        with self._lock:
+            for entry in self._entries.values():
+                if entry.next_due <= now:
+                    entry.next_due = now + entry.interval_seconds
+                    due.append(entry)
+        return due
+
+    def _renew_due_entries(self, due: list[_HeartbeatEntry]) -> None:
+        by_bind: dict[int, tuple[object, list[_HeartbeatEntry]]] = {}
+        for entry in due:
+            bind_key = id(entry.bind)
+            if bind_key not in by_bind:
+                by_bind[bind_key] = (entry.bind, [])
+            by_bind[bind_key][1].append(entry)
+
+        for bind, entries in by_bind.values():
+            try:
+                with Session(bind=bind, expire_on_commit=False) as db:
+                    for entry in entries:
+                        try:
+                            renewed = renew_execution(db, entry.lease)
+                            if renewed:
+                                db.commit()
+                                entry.last_renewed_at = monotonic()
+                            else:
+                                db.rollback()
+                                self.unregister(entry.lease)
+                        except OperationalError as exc:
+                            db.rollback()
+                            self._unregister_if_expired(entry)
+                            if not is_lock_contention(exc):
+                                logger.warning("AI Run heartbeat unavailable run_id=%s", entry.lease.run_id)
+                        except Exception:
+                            db.rollback()
+                            self._unregister_if_expired(entry)
+                            logger.exception("AI Run heartbeat failed run_id=%s", entry.lease.run_id)
+            except Exception:
+                for entry in entries:
+                    self._unregister_if_expired(entry)
+                logger.exception("AI Run heartbeat session failed count=%s", len(entries))
+
+    def _loop(self) -> None:
+        while True:
+            wait_seconds = self._next_wait_seconds()
+            self._wakeup.wait(wait_seconds)
+            self._wakeup.clear()
+            due = self._collect_due()
+            if due:
+                self._renew_due_entries(due)
+
+
+_process_heartbeat_manager = RunHeartbeatManager()
+
+
+def get_run_heartbeat_manager() -> RunHeartbeatManager:
+    return _process_heartbeat_manager
 
 
 class RunExecutionScope:
     def __init__(self, db: Session, *, family_id: str, run_id: str, resume_token: str | None = None):
         self.db = db
         self.family_id, self.run_id, self.resume_token = family_id, run_id, resume_token
-        self.lease = None
-        self.fence = None
-        self._stop = Event()
-        self._heartbeat: Thread | None = None
-        self._sessions = sessionmaker(bind=db.get_bind(), expire_on_commit=False)
+        self.lease: ExecutionLease | None = None
+        self.fence: ExecutionFence | None = None
+        self._heartbeat_registered = False
 
     def start(self) -> None:
         try:
@@ -41,29 +189,15 @@ class RunExecutionScope:
         # Never let a background heartbeat commit another Session's transaction.
         bind = self.db.get_bind()
         if not (bind.dialect.name == "sqlite" and isinstance(bind.pool, StaticPool)):
-            self._heartbeat = Thread(target=self._renew_loop, name=f"ai-run-heartbeat-{self.run_id}", daemon=True)
-            self._heartbeat.start()
-
-    def _renew_loop(self) -> None:
-        while not self._stop.wait(get_settings().ai_run_heartbeat_seconds):
-            try:
-                with self._sessions() as db:
-                    if not renew_execution(db, self.lease):
-                        return
-                    db.commit()
-            except OperationalError as exc:
-                if not is_lock_contention(exc):
-                    logger.warning("AI Run heartbeat unavailable run_id=%s", self.run_id)
-            except Exception:
-                logger.exception("AI Run heartbeat failed run_id=%s", self.run_id)
-            # Failed heartbeat grants no authority; every write checks DB expiry.
+            _process_heartbeat_manager.register(lease=self.lease, bind=bind)
+            self._heartbeat_registered = True
 
     def before_dispatch(self) -> None:
         if self.fence is None or self.lease is None:
             raise ExecutionLeaseLost("执行者未领取任务")
         # Called only at provider boundaries, never within a domain commit.
         # Finish the preceding trace/tool phase before waiting on the network.
-        self.fence.check()
+        self.fence.check(force=True)
         self.db.execute(update(AIRunExecutionLease).where(
             AIRunExecutionLease.run_id == self.run_id,
             AIRunExecutionLease.family_id == self.family_id,
@@ -73,9 +207,9 @@ class RunExecutionScope:
         self.db.commit()
 
     def close(self, *, failed: bool = False) -> None:
-        self._stop.set()
-        if self._heartbeat is not None:
-            self._heartbeat.join(timeout=2)
+        if self._heartbeat_registered and self.lease is not None:
+            _process_heartbeat_manager.unregister(self.lease)
+            self._heartbeat_registered = False
         try:
             if not failed and self.fence is not None:
                 self.db.commit()

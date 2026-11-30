@@ -87,7 +87,10 @@ from app.services.ai_quality import build_ai_quality_metrics
 from app.services.ai_operations.conversation_cleanup import purge_ai_conversation_user_data
 from app.services.ai_operations.result_projection import hydrate_operation_result_server_now
 from app.services.family_model_settings.status import project_member_safe_ai_status
-from app.services.media_access_projection import rehydrate_media_access
+from app.services.media_access_projection import (
+    rehydrate_media_access,
+    rehydrate_media_access_ephemeral,
+)
 
 router = APIRouter(tags=["ai"])
 logger = logging.getLogger(__name__)
@@ -399,6 +402,8 @@ def stream_chat_ai(
     capabilities: DraftContractCapabilities = Depends(get_ai_draft_contract_capabilities),
 ) -> StreamingResponse:
     user, membership = auth
+    family_id = membership.family_id
+    user_id = user.id
 
     def encode(event: str, data: dict) -> str:
         encoded = jsonable_encoder(data)
@@ -409,12 +414,14 @@ def stream_chat_ai(
         prefix = f"id: {event_id}\n" if isinstance(event_id, str) and event_id else ""
         return f"{prefix}event: {event}\ndata: {json.dumps(encoded, ensure_ascii=False)}\n\n"
 
+    db_bind = db.get_bind()
+
     def generate():
         try:
             service = AIApplicationService(db)
             for event, data in service.stream_chat(
-                family_id=membership.family_id,
-                user_id=user.id,
+                family_id=family_id,
+                user_id=user_id,
                 message=payload.message,
                 conversation_id=payload.conversation_id,
                 client_message_id=payload.client_message_id,
@@ -426,7 +433,7 @@ def stream_chat_ai(
                 discard_history_on_terminal=not payload.persist_history,
                 emit_timeline_prelude=True,
             ):
-                if event == "response":
+                if event == "response" and db.in_transaction():
                     commit_session(db)
                 projected_event, projected_data = project_ai_sse_event(
                     event,
@@ -435,7 +442,7 @@ def stream_chat_ai(
                 )
                 yield encode(
                     projected_event,
-                    rehydrate_media_access(db, family_id=membership.family_id, payload=projected_data),
+                    rehydrate_media_access_ephemeral(db_bind, family_id=family_id, payload=projected_data),
                 )
         except ClientContractUpgradeRequired as exc:
             yield encode("error", {"detail": exc.to_detail(), "status": 409})
@@ -443,8 +450,8 @@ def stream_chat_ai(
         except AIConflictError as exc:
             logger.warning(
                 "AI stream chat request rejected status=409 family_id=%s user_id=%s conversation_id=%s client_message_id=%s client_run_id=%s message_length=%s error=%s",
-                membership.family_id,
-                user.id,
+                family_id,
+                user_id,
                 payload.conversation_id,
                 payload.client_message_id,
                 payload.client_run_id,
@@ -456,8 +463,8 @@ def stream_chat_ai(
         except ValueError as exc:
             logger.warning(
                 "AI stream chat request rejected status=400 family_id=%s user_id=%s conversation_id=%s client_message_id=%s client_run_id=%s message_length=%s error=%s",
-                membership.family_id,
-                user.id,
+                family_id,
+                user_id,
                 payload.conversation_id,
                 payload.client_message_id,
                 payload.client_run_id,
@@ -469,8 +476,8 @@ def stream_chat_ai(
         except LookupError as exc:
             logger.warning(
                 "AI stream chat request rejected status=404 family_id=%s user_id=%s conversation_id=%s client_message_id=%s client_run_id=%s message_length=%s error=%s",
-                membership.family_id,
-                user.id,
+                family_id,
+                user_id,
                 payload.conversation_id,
                 payload.client_message_id,
                 payload.client_run_id,
@@ -482,8 +489,8 @@ def stream_chat_ai(
         except Exception:
             logger.exception(
                 "AI stream chat request failed family_id=%s user_id=%s conversation_id=%s client_message_id=%s client_run_id=%s message_length=%s",
-                membership.family_id,
-                user.id,
+                family_id,
+                user_id,
                 payload.conversation_id,
                 payload.client_message_id,
                 payload.client_run_id,
@@ -1227,23 +1234,27 @@ def stream_ai_human_input_response(
     capabilities: DraftContractCapabilities = Depends(get_ai_draft_contract_capabilities),
 ) -> StreamingResponse:
     user, membership = auth
+    family_id = membership.family_id
+    user_id = user.id
 
     def encode(event: str, data: dict) -> str:
         return f"event: {event}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
+
+    db_bind = db.get_bind()
 
     def generate():
         try:
             service = AIApplicationService(db)
             for event, data in service.stream_human_input_response(
-                family_id=membership.family_id,
-                user_id=user.id,
+                family_id=family_id,
+                user_id=user_id,
                 conversation_id=conversation_id,
                 request_id=request_id,
                 selected_option_ids=payload.selected_option_ids,
                 text=payload.text,
                 generation_contracts=capabilities.values,
             ):
-                if event == "response":
+                if event == "response" and db.in_transaction():
                     commit_session(db)
                 projected_event, projected_data = project_ai_sse_event(
                     event,
@@ -1252,7 +1263,7 @@ def stream_ai_human_input_response(
                 )
                 yield encode(
                     projected_event,
-                    rehydrate_media_access(db, family_id=membership.family_id, payload=projected_data),
+                    rehydrate_media_access_ephemeral(db_bind, family_id=family_id, payload=projected_data),
                 )
         except ClientContractUpgradeRequired as exc:
             yield encode("error", {"detail": exc.to_detail(), "status": 409})
@@ -1269,8 +1280,8 @@ def stream_ai_human_input_response(
         except Exception:
             logger.exception(
                 "AI human input stream failed family_id=%s user_id=%s conversation_id=%s request_id=%s",
-                membership.family_id,
-                user.id,
+                family_id,
+                user_id,
                 conversation_id,
                 request_id,
             )
@@ -1299,16 +1310,20 @@ def stream_ai_approval_decision(
     capabilities: DraftContractCapabilities = Depends(get_ai_draft_contract_capabilities),
 ) -> StreamingResponse:
     user, membership = auth
+    family_id = membership.family_id
+    user_id = user.id
 
     def encode(event: str, data: dict) -> str:
         return f"event: {event}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
+
+    db_bind = db.get_bind()
 
     def generate():
         try:
             service = AIApplicationService(db)
             for event, data in service.stream_approval_decision(
-                family_id=membership.family_id,
-                user_id=user.id,
+                family_id=family_id,
+                user_id=user_id,
                 conversation_id=conversation_id,
                 approval_id=approval_id,
                 decision=payload.decision,
@@ -1318,7 +1333,7 @@ def stream_ai_approval_decision(
                 generation_contracts=capabilities.values,
                 viewer_capabilities=capabilities,
             ):
-                if event == "response":
+                if event == "response" and db.in_transaction():
                     commit_session(db)
                 projected_event, projected_data = project_ai_sse_event(
                     event,
@@ -1327,7 +1342,7 @@ def stream_ai_approval_decision(
                 )
                 yield encode(
                     projected_event,
-                    rehydrate_media_access(db, family_id=membership.family_id, payload=projected_data),
+                    rehydrate_media_access_ephemeral(db_bind, family_id=family_id, payload=projected_data),
                 )
         except ClientContractUpgradeRequired as exc:
             yield encode("error", {"detail": exc.to_detail(), "status": 409})
@@ -1344,8 +1359,8 @@ def stream_ai_approval_decision(
         except Exception:
             logger.exception(
                 "AI approval decision stream failed family_id=%s user_id=%s conversation_id=%s approval_id=%s",
-                membership.family_id,
-                user.id,
+                family_id,
+                user_id,
                 conversation_id,
                 approval_id,
             )

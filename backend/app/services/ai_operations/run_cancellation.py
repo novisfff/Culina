@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from threading import Lock
+from time import monotonic
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -40,6 +42,77 @@ RunCancellationOutcome = Literal[
     "already_cancelled",
     "run_not_cancellable",
 ]
+
+_CANCEL_SIGNAL_TTL_SECONDS = 300.0
+_CANCEL_SIGNAL_MAX_ENTRIES = 4096
+_cancel_signal_lock = Lock()
+_cancel_signals: dict[str, float] = {}
+
+
+def signal_run_cancellation(run_id: str, *, ttl_seconds: float = _CANCEL_SIGNAL_TTL_SECONDS) -> None:
+    """Broadcast an in-process hint after a cancel request commits to DB.
+
+    Streaming loops still verify against the database; this hint only bypasses
+    the DB polling throttle immediately so single-process cancellations take
+    effect with zero polling delay.
+    """
+    normalized = str(run_id or "").strip()
+    if not normalized:
+        return
+    now = monotonic()
+    expires_at = now + max(1.0, float(ttl_seconds))
+    with _cancel_signal_lock:
+        if len(_cancel_signals) >= _CANCEL_SIGNAL_MAX_ENTRIES:
+            expired = [key for key, deadline in _cancel_signals.items() if deadline <= now]
+            for key in expired:
+                _cancel_signals.pop(key, None)
+            if len(_cancel_signals) >= _CANCEL_SIGNAL_MAX_ENTRIES:
+                oldest = next(iter(_cancel_signals))
+                _cancel_signals.pop(oldest, None)
+        _cancel_signals[normalized] = expires_at
+
+
+def is_run_cancellation_signaled(run_id: str) -> bool:
+    normalized = str(run_id or "").strip()
+    if not normalized:
+        return False
+    now = monotonic()
+    with _cancel_signal_lock:
+        expires_at = _cancel_signals.get(normalized)
+        if expires_at is None:
+            return False
+        if expires_at <= now:
+            _cancel_signals.pop(normalized, None)
+            return False
+        return True
+
+
+def clear_run_cancellation_signal(run_id: str) -> None:
+    normalized = str(run_id or "").strip()
+    if not normalized:
+        return
+    with _cancel_signal_lock:
+        _cancel_signals.pop(normalized, None)
+
+
+def _schedule_cancel_signal_on_commit(db: Session, run_id: str) -> None:
+    pending = db.info.setdefault("_pending_cancel_signals", set())
+    pending.add(run_id)
+    if db.info.get("_pending_cancel_signal_hooks_installed"):
+        return
+
+    def _on_after_commit(session: Session) -> None:
+        run_ids = session.info.pop("_pending_cancel_signals", None)
+        if run_ids:
+            for item in run_ids:
+                signal_run_cancellation(item)
+
+    def _on_after_rollback(session: Session) -> None:
+        session.info.pop("_pending_cancel_signals", None)
+
+    event.listen(db, "after_commit", _on_after_commit)
+    event.listen(db, "after_rollback", _on_after_rollback)
+    db.info["_pending_cancel_signal_hooks_installed"] = True
 
 
 @dataclass(frozen=True)
@@ -97,6 +170,8 @@ def record_run_cancellation_request(
         )
     existing = _cancel_request(db, family_id=family_id, run_id=run_id)
     if existing is not None:
+        if existing.status in {"requested", "applied"}:
+            _schedule_cancel_signal_on_commit(db, run_id)
         return existing
     request = AIRunCancelRequest(
         id=create_id("run_cancel"),
@@ -110,11 +185,14 @@ def record_run_cancellation_request(
         with db.begin_nested():
             db.add(request)
             db.flush()
+        _schedule_cancel_signal_on_commit(db, run_id)
         return request
     except IntegrityError:
         existing = _cancel_request(db, family_id=family_id, run_id=run_id)
         if existing is None:
             raise
+        if existing.status in {"requested", "applied"}:
+            _schedule_cancel_signal_on_commit(db, run_id)
         return existing
 
 

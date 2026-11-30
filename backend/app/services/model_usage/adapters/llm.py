@@ -172,6 +172,7 @@ class LLMUsageAdapter(MeteredProviderAdapter):
         output_cap: int,
         fingerprint: str,
         billing_model: str | None = None,
+        dispatch_immediately: bool = False,
     ) -> MeteredProviderAttempt:
         if provider_round <= 0 or attempt_index <= 0:
             raise ModelUsageContractError("provider_round_and_attempt_index_must_be_positive")
@@ -214,7 +215,12 @@ class LLMUsageAdapter(MeteredProviderAdapter):
             cached_input_tokens=0,
             max_output_tokens=output_cap,
         )
-        return self.start_attempt(context, estimate, fingerprint=fingerprint)
+        return self.start_attempt(
+            context,
+            estimate,
+            fingerprint=fingerprint,
+            dispatch_immediately=dispatch_immediately,
+        )
 
     def receipt_from_openai_usage(
         self,

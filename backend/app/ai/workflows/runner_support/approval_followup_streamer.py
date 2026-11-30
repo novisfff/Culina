@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.errors import AIExecutionCancelled
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.workflows.runner_support.approval_followup import (
@@ -53,11 +54,13 @@ class ApprovalFollowupStreamer:
         tracer_for_state: Callable[[WorkspaceGraphState], AIRunTracer],
         optional_stream_writer: Callable[[], Any],
         persistent_progress_writer: Callable[[Any, WorkspaceGraphState], Any],
+        cancel_requested_throttled: Callable[[str], bool] | None = None,
     ) -> None:
         self.db = db
         self.provider = provider
         self.json_record = json_record
         self.cancel_requested = cancel_requested
+        self.cancel_requested_throttled = cancel_requested_throttled or cancel_requested
         self.tracer_for_state = tracer_for_state
         self.optional_stream_writer = optional_stream_writer
         self.persistent_progress_writer = persistent_progress_writer
@@ -119,7 +122,7 @@ class ApprovalFollowupStreamer:
             for chunk in self.provider.stream_generate(
                 **self._provider_kwargs(state, decision_result, terminal_status, tracer, followup_span.span_id)
             ):
-                if self.cancel_requested(state["run_id"]):
+                if self.cancel_requested_throttled(state["run_id"]):
                     raise AIExecutionCancelled("AI run was cancelled")
                 if not chunk:
                     continue
@@ -131,7 +134,13 @@ class ApprovalFollowupStreamer:
                     part_id=part_id,
                     chunk=chunk,
                 )
+            flush = getattr(writer, "flush", None)
+            if callable(flush):
+                flush()
         except AIExecutionCancelled:
+            discard = getattr(writer, "discard", None)
+            if callable(discard):
+                discard()
             followup_span.finish(
                 status="failed",
                 error_code="cancelled",
@@ -139,7 +148,15 @@ class ApprovalFollowupStreamer:
                 exception_type="AIExecutionCancelled",
             )
             raise
+        except ExecutionLeaseLost:
+            discard = getattr(writer, "discard", None)
+            if callable(discard):
+                discard()
+            raise
         except Exception as exc:
+            flush = getattr(writer, "flush", None)
+            if callable(flush):
+                flush()
             logger.warning(
                 "AI graph approval follow-up model failed run_id=%s conversation_id=%s family_id=%s duration_ms=%s error=%s",
                 state["run_id"],
@@ -165,6 +182,10 @@ class ApprovalFollowupStreamer:
                 reason="provider_stream_failed",
             )
             return
+        finally:
+            close_writer = getattr(writer, "close", None)
+            if callable(close_writer):
+                close_writer()
 
         text = "".join(chunks).strip()
         if not text:

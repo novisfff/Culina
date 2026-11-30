@@ -365,6 +365,7 @@ def prepare_usage_dispatch_in_session(
     fingerprint: str,
     recovery_policy: ProviderRecoveryPolicy,
     at: datetime | None = None,
+    preloaded_policy: ModelUsagePolicyVersion | None = None,
 ) -> DispatchGateOutcome:
     _validate_recovery_policy(recovery_policy)
     # All currently configured production adapters explicitly use recovery_mode=none.
@@ -374,10 +375,13 @@ def prepare_usage_dispatch_in_session(
     identity = db.get(ModelUsageReservation, reservation_id)
     if identity is None:
         raise ModelUsageStateError("reservation_not_found")
-    try:
-        _, policy = lock_current_policy(db, family_id=identity.family_id)
-    except ValueError as exc:
-        raise ModelUsageStateError("dispatch_identity_missing") from exc
+    if preloaded_policy is not None and preloaded_policy.family_id == identity.family_id:
+        policy = preloaded_policy
+    else:
+        try:
+            _, policy = lock_current_policy(db, family_id=identity.family_id)
+        except ValueError as exc:
+            raise ModelUsageStateError("dispatch_identity_missing") from exc
     reservation = db.scalar(
         select(ModelUsageReservation)
         .where(
