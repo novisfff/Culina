@@ -384,3 +384,75 @@ def test_adapter_immediate_dispatch_fail_open_consumes_permit_once(
     # Proof was already consumed once during reserve_and_prepare_dispatch.
     with pytest.raises(ModelUsageProofConsumed):
         registry.consume_once(attempt.dispatch_permit, at=NOW)
+
+
+def test_immediate_dispatch_replay_of_dispatching_never_fail_opens_on_commit_error(
+    model_usage_db: Session,
+    receipt_signer: ProviderUsageReceiptSigner,
+    reservation_context,
+) -> None:
+    from sqlalchemy.exc import OperationalError
+    from app.services.model_usage.facade import FailOpenPermitRegistry
+
+    base_factory = sessionmaker(bind=model_usage_db.get_bind(), expire_on_commit=False)
+    healthy_adapter = LLMUsageAdapter(
+        provider="openai",
+        usage_facade=ModelUsageFacade(session_factory=base_factory, clock=lambda: NOW),
+        session_factory=base_factory,
+        signer=receipt_signer,
+        clock=lambda: NOW,
+    )
+    first = healthy_adapter.start_round(
+        reservation_context.attribution,
+        provider_round=1,
+        attempt_index=1,
+        model="gpt-test",
+        input_estimate=10,
+        output_cap=20,
+        fingerprint="hmac:replay-dispatching-commit-drop",
+        dispatch_immediately=True,
+    )
+    assert first.reservation_id is not None
+
+    class _FailingCommitSession:
+        def __init__(self, inner: Session) -> None:
+            self._inner = inner
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+        def commit(self) -> None:
+            self._inner.rollback()
+            raise OperationalError("COMMIT", {}, Exception(2006, "MySQL server has gone away"))
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+    registry = FailOpenPermitRegistry()
+    flaky_adapter = LLMUsageAdapter(
+        provider="openai",
+        usage_facade=ModelUsageFacade(
+            session_factory=lambda: _FailingCommitSession(base_factory()),
+            registry=registry,
+            clock=lambda: NOW,
+        ),
+        session_factory=base_factory,
+        signer=receipt_signer,
+        clock=lambda: NOW,
+    )
+
+    with pytest.raises(ModelUsageDispatchRecoveryRequired):
+        flaky_adapter.start_round(
+            reservation_context.attribution,
+            provider_round=1,
+            attempt_index=1,
+            model="gpt-test",
+            input_estimate=10,
+            output_cap=20,
+            fingerprint="hmac:replay-dispatching-commit-drop",
+            dispatch_immediately=True,
+        )

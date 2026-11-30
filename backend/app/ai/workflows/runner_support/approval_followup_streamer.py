@@ -154,9 +154,9 @@ class ApprovalFollowupStreamer:
                 discard()
             raise
         except Exception as exc:
-            flush = getattr(writer, "flush", None)
-            if callable(flush):
-                flush()
+            discard = getattr(writer, "discard", None)
+            if callable(discard):
+                discard()
             logger.warning(
                 "AI graph approval follow-up model failed run_id=%s conversation_id=%s family_id=%s duration_ms=%s error=%s",
                 state["run_id"],
@@ -391,6 +391,9 @@ class ApprovalFollowupStreamer:
                     delta=text,
                 )
             )
+            flush = getattr(writer, "flush", None)
+            if callable(flush):
+                flush()
         self.append_text_to_assistant_message(
             state,
             message,

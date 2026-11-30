@@ -270,6 +270,147 @@ class AIStreamingDbOptimizationTestCase(AIAgentInfraTestCase):
             )
             assert len(persisted_turn2_delta_events) == len(streamed_deltas)
 
+        # Replaying Turn 1's client_run_id after Turn 2 exists must stay scoped to Turn 1 only.
+        with self.SessionLocal() as db:
+            replay_events = list(
+                AIApplicationService(db, provider=turn1_provider).stream_chat(
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id=conversation_id,
+                    message="第一轮问题",
+                    client_run_id="agent_run-opt-turn-1",
+                )
+            )
+        replay_response = next(data for name, data in replay_events if name == "response")
+        replay_sequences = [item["sequence"] for item in replay_response["timeline_events"]]
+        assert replay_sequences
+        assert max(replay_sequences) <= turn1_max_seq
+        assert set(replay_sequences).isdisjoint(set(turn2_sequences))
+
+    def test_provider_failure_discards_buffered_tail_deltas_while_keeping_first_chunk(self) -> None:
+        class _MidStreamFailingProvider(BaseChatProvider):
+            model_name = "mid-stream-fail-model"
+
+            def generate(self, *, system: str, user: str) -> ChatProviderResult:
+                del system, user
+                return ChatProviderResult(text=None, status="failed", model=self.model_name, error="boom")
+
+            def generate_with_tools(
+                self,
+                *,
+                system: str,
+                user: str,
+                tools,
+                tool_handler,
+                message_handler=None,
+                max_rounds: int = 8,
+            ) -> ChatProviderResult:
+                del system, user, tools, tool_handler, max_rounds
+                if message_handler is not None:
+                    message_handler("首块")
+                    message_handler("未落库残片")
+                raise RuntimeError("upstream stream interrupted")
+
+        with self.SessionLocal() as db:
+            events = list(
+                AIApplicationService(db, provider=_MidStreamFailingProvider()).stream_chat(
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    message="测试流中断",
+                    client_run_id="agent_run-opt-midstream-fail",
+                )
+            )
+
+        response = next(data for name, data in events if name == "response")
+        streamed_deltas = [data["delta"] for name, data in events if name == "message_delta"]
+        assert response["run"]["status"] == "failed"
+        assert streamed_deltas == ["首块"]
+        assert "未落库残片" not in "".join(streamed_deltas)
+        with self.SessionLocal() as db:
+            persisted_deltas = [
+                str((ev.payload or {}).get("delta") or (ev.payload or {}).get("part", {}).get("text") or "")
+                for ev in db.scalars(
+                    select(AIConversationEvent).where(
+                        AIConversationEvent.family_id == self.family.id,
+                        AIConversationEvent.run_id == "agent_run-opt-midstream-fail",
+                        AIConversationEvent.event_type.in_(["part.appended", "part.delta"]),
+                    )
+                )
+            ]
+            assert all("未落库残片" not in text for text in persisted_deltas)
+
+
+def test_approval_followup_failure_discards_buffered_tail_and_flushes_fallback() -> None:
+    from types import SimpleNamespace
+    from app.ai.workflows.runner_support.approval_followup_streamer import ApprovalFollowupStreamer
+
+    class _FailingFollowupProvider:
+        model_name = "followup-fail"
+
+        def stream_generate(self, **_kwargs):
+            yield "首块"
+            yield "残缺尾段"
+            raise RuntimeError("followup stream dropped")
+
+    emitted: list[str] = []
+    coalescer = TextDeltaCoalescer(
+        persist_and_emit=lambda payload: emitted.append(str(payload["delta"])),
+        flush_interval_seconds=60.0,
+        max_buffered_chars=128,
+    )
+
+    def fake_writer(update):
+        data = update["data"]
+        coalescer.push(data)
+
+    fake_writer.flush = coalescer.flush  # type: ignore[attr-defined]
+    fake_writer.discard = coalescer.discard  # type: ignore[attr-defined]
+    fake_writer.close = lambda: None  # type: ignore[attr-defined]
+
+    appended: list[str] = []
+
+    class _Span:
+        span_id = "span-1"
+
+        def finish(self, **_kwargs):
+            return None
+
+    class _Tracer:
+        trace_id = "trace-1"
+
+        def start_span(self, *_args, **_kwargs):
+            return _Span()
+
+    streamer = ApprovalFollowupStreamer(
+        db=None,  # type: ignore[arg-type]
+        provider=_FailingFollowupProvider(),
+        json_record=lambda value: value,
+        cancel_requested=lambda _run_id: False,
+        tracer_for_state=lambda _state: _Tracer(),  # type: ignore[return-value]
+        optional_stream_writer=lambda: None,
+        persistent_progress_writer=lambda _w, _s: fake_writer,
+    )
+    fake_message = SimpleNamespace(id="msg-1", parts=[])
+    streamer._find_assistant_message = lambda _state, _approval: fake_message  # type: ignore[method-assign]
+    streamer._provider_kwargs = lambda *_args, **_kwargs: {"system": "s", "user": "u"}  # type: ignore[method-assign]
+    streamer.append_text_to_assistant_message = lambda _state, _msg, *, part_id, text, status: appended.append(text)  # type: ignore[method-assign]
+
+    streamer.stream_followup(
+        {
+            "run_id": "run-followup-1",
+            "conversation_id": "conv-1",
+            "family_id": "fam-1",
+            "user_id": "usr-1",
+        },  # type: ignore[arg-type]
+        {"approval": {"id": "appr-1", "status": "approved"}},
+        terminal_status="completed",
+    )
+
+    assert "首块" in emitted
+    assert "残缺尾段" not in emitted
+    assert appended and appended[0] in emitted
+    assert coalescer.has_pending is False
+
 
 def test_sse_stream_chat_on_non_static_pool_does_not_detach_auth_or_fail(tmp_path, monkeypatch) -> None:
     import asyncio

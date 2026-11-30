@@ -371,6 +371,11 @@ class ModelUsageFacade:
                     prepared_admission=prepared_admission,
                     preloaded_policy=locked_policy,
                 )
+                if decision.decision != "allowed":
+                    # A definitive non-send decision (already_accounted or blocked)
+                    # was already observed from the ledger; never fall back to
+                    # fail-open if the trailing commit disconnects.
+                    proof = None
                 db.commit()
                 return decision
         except ModelUsageLedgerUnavailable:
@@ -450,6 +455,10 @@ class ModelUsageFacade:
                     preloaded_policy=locked_policy,
                 )
                 if decision.decision != "allowed" or decision.reservation_id is None:
+                    # Never exchange the monitoring proof for a fail-open permit
+                    # once the ledger has already returned a definitive replay
+                    # (already_accounted) or policy denial.
+                    proof = None
                     db.commit()
                     return decision, None
                 dispatch_outcome = prepare_usage_dispatch_in_session(
@@ -461,6 +470,7 @@ class ModelUsageFacade:
                     preloaded_policy=locked_policy,
                 )
                 if dispatch_outcome.decision == "blocked":
+                    proof = None
                     db.commit()
                     return (
                         ReservationDecision.blocked(
@@ -471,7 +481,11 @@ class ModelUsageFacade:
                         None,
                     )
                 if dispatch_outcome.decision == "recovery_required":
-                    db.commit()
+                    # The attempt is already DISPATCHING in the ledger and this
+                    # branch wrote nothing; clear proof and fail closed without
+                    # an unnecessary commit so a connection drop can never issue
+                    # a second send permit.
+                    proof = None
                     raise ModelUsageDispatchRecoveryRequired(
                         dispatch_outcome.error_code
                         or "model_usage_dispatch_recovery_required"

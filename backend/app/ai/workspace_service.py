@@ -53,6 +53,8 @@ from app.models.domain import (
     AITaskDraft,
 )
 from app.services.ai_operations.approval_decisions import apply_ai_approval_decision
+from app.services.ai_operations.execution_lease import claim_execution, release_execution
+from app.services.ai_operations.execution_scope import get_run_heartbeat_manager
 from app.services.ai_operations.approval_requests import create_ai_draft_approval
 from app.services.ai_operations.drafts import draft_preview_summary, normalize_ai_draft_payload
 from app.services.ai_operations.experience import create_inventory_quick_draft_from_card, record_recommendation_selection_for_card
@@ -242,15 +244,23 @@ class AIApplicationService:
             "recipe_draft.initialize",
             payload={"subjectKeys": sorted(subject.keys()), "generateImage": generate_image},
         )
-        # Commit the initial running record before entering multi-round LLM
-        # network I/O so no DB transaction or pooled connection stays pinned
-        # while waiting on upstream providers.
+        lease = claim_execution(self.db, family_id=family_id, run_id=run_id)
+        # Commit the initial running record + lease before entering multi-round
+        # LLM network I/O so no DB transaction or pooled connection stays pinned
+        # while waiting on upstream providers, while keeping abandoned runs
+        # recoverable by recover_expired_runs().
         self.db.commit()
         db_bind = self.db.get_bind()
-        release_read_tx_after_tool = not (
-            getattr(getattr(db_bind, "dialect", None), "name", None) == "sqlite"
+        bind_dialect = getattr(getattr(db_bind, "dialect", None), "name", None)
+        is_sqlite_static_pool = (
+            bind_dialect == "sqlite"
             and isinstance(getattr(db_bind, "pool", None), StaticPool)
         )
+        release_read_tx_after_tool = not is_sqlite_static_pool
+        heartbeat_registered = False
+        if not is_sqlite_static_pool and bind_dialect is not None:
+            get_run_heartbeat_manager().register(lease=lease, bind=db_bind)
+            heartbeat_registered = True
         tool_executor = ToolExecutor(
             build_workspace_tool_registry(),
             ToolContext(
@@ -288,37 +298,42 @@ class AIApplicationService:
                     self.db.rollback()
 
         try:
-            provider_kwargs: dict[str, Any] = {
-                "system": system,
-                "user": user_prompt,
-                "tools": lambda: [ingredient_search_tool, recipe_tool],
-                "tool_handler": call_recipe_tool,
-                "max_rounds": 4,
-            }
-            if "trace_recorder" in inspect.signature(provider.generate_with_tools).parameters:
-                provider_kwargs["trace_recorder"] = LLMExchangeRecorder(
-                    db=self.db,
-                    family_id=family_id,
-                    run_id=run_id,
-                    conversation_id=None,
-                    trace_id=tracer.trace_id,
-                    user_id=user_id,
-                    binding=getattr(provider, "binding", None),
-                )
-            if "usage_attribution" in inspect.signature(provider.generate_with_tools).parameters:
-                provider_kwargs["usage_attribution"] = UsageAttribution(
-                    family_id=family_id,
-                    attribution_kind=ModelUsageAttributionKind.USER,
-                    actor_user_id=user_id,
-                    operation_source=ModelUsageOperationSource.INTERACTIVE,
-                    logical_operation_id=run_id,
-                )
-            result = provider.generate_with_tools(**provider_kwargs)
-        except Exception as exc:
-            result = None
-            error = str(exc)
-        else:
-            error = result.error
+            try:
+                provider_kwargs: dict[str, Any] = {
+                    "system": system,
+                    "user": user_prompt,
+                    "tools": lambda: [ingredient_search_tool, recipe_tool],
+                    "tool_handler": call_recipe_tool,
+                    "max_rounds": 4,
+                }
+                if "trace_recorder" in inspect.signature(provider.generate_with_tools).parameters:
+                    provider_kwargs["trace_recorder"] = LLMExchangeRecorder(
+                        db=self.db,
+                        family_id=family_id,
+                        run_id=run_id,
+                        conversation_id=None,
+                        trace_id=tracer.trace_id,
+                        user_id=user_id,
+                        binding=getattr(provider, "binding", None),
+                    )
+                if "usage_attribution" in inspect.signature(provider.generate_with_tools).parameters:
+                    provider_kwargs["usage_attribution"] = UsageAttribution(
+                        family_id=family_id,
+                        attribution_kind=ModelUsageAttributionKind.USER,
+                        actor_user_id=user_id,
+                        operation_source=ModelUsageOperationSource.INTERACTIVE,
+                        logical_operation_id=run_id,
+                    )
+                result = provider.generate_with_tools(**provider_kwargs)
+            except Exception as exc:
+                result = None
+                error = str(exc)
+            else:
+                error = result.error
+        finally:
+            if heartbeat_registered:
+                get_run_heartbeat_manager().unregister(lease)
+                heartbeat_registered = False
         draft = None
         image_render_payload = None
         status = "failed"
@@ -339,6 +354,7 @@ class AIApplicationService:
         run.output = {"recipeDraft": draft, "imageRenderPayload": image_render_payload}
         run.tool_calls = tool_executor.records()
         run.error = error
+        release_execution(self.db, lease)
         self.db.flush()
         return {
             "draft": draft,

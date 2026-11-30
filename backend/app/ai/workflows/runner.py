@@ -14,7 +14,7 @@ from langgraph.errors import GraphInterrupt
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -1822,11 +1822,7 @@ class WorkspaceGraphRunner:
             for part in (message.parts or [])
             if isinstance(part, dict) and part.get("type") == "result_card" and isinstance(part.get("card"), dict)
         ]
-        timeline_after_sequence = self._run_timeline_after_sequence(
-            family_id=run.family_id,
-            conversation_id=conversation_id,
-            run=run,
-        )
+        run_message_ids = [mid for mid in (run.message_id, message.id) if mid]
         return {
             "conversation_id": conversation_id,
             "message": serialize_ai_message(message),
@@ -1834,10 +1830,11 @@ class WorkspaceGraphRunner:
             "events": [serialize_ai_run_event(event) for event in events],
             "timeline_events": [
                 event.to_dict()
-                for event in self.timeline_service.replay(
+                for event in self.timeline_service.replay_for_run(
                     family_id=run.family_id,
                     conversation_id=conversation_id,
-                    after_sequence=timeline_after_sequence,
+                    run_id=run.id,
+                    message_ids=run_message_ids,
                 )
             ],
             "included": {
@@ -1846,37 +1843,6 @@ class WorkspaceGraphRunner:
                 "approvals": [serialize_ai_approval_request(approval) for approval in approvals],
             },
         }
-
-    def _run_timeline_after_sequence(
-        self,
-        *,
-        family_id: str,
-        conversation_id: str,
-        run: AIAgentRun,
-    ) -> int:
-        candidates: list[int] = []
-        if run.message_id:
-            user_position = self.db.scalar(
-                select(AIMessage.timeline_position).where(
-                    AIMessage.id == run.message_id,
-                    AIMessage.family_id == family_id,
-                    AIMessage.conversation_id == conversation_id,
-                )
-            )
-            if user_position is not None and int(user_position) > 0:
-                candidates.append(int(user_position))
-        min_run_seq = self.db.scalar(
-            select(func.min(AIConversationEvent.sequence)).where(
-                AIConversationEvent.family_id == family_id,
-                AIConversationEvent.conversation_id == conversation_id,
-                AIConversationEvent.run_id == run.id,
-            )
-        )
-        if min_run_seq is not None and int(min_run_seq) > 0:
-            candidates.append(int(min_run_seq))
-        if not candidates:
-            return 0
-        return max(min(candidates) - 1, 0)
 
     def _new_progress_events(self, run_id: str, seen_event_ids: set[str]) -> Iterator[tuple[str, dict[str, Any]]]:
         events = list(

@@ -119,6 +119,7 @@ def claim_execution(db: Session, *, family_id: str, run_id: str, resume_token: s
 
 _FENCE_COMMIT_RECHECK_AFTER_SECONDS = 1.0
 _FENCE_SAFETY_MARGIN_SECONDS = 5.0
+_FENCE_SLOW_LOCK_RECHECK_SECONDS = 0.25
 
 
 def _select_owned_lease_with_now(
@@ -221,20 +222,44 @@ class ExecutionFence:
         if self._sqlite_lock is not None and not self._sqlite_lock_held:
             self._sqlite_lock.acquire()
             self._sqlite_lock_held = True
+        started_at = perf_counter()
         locked = _select_owned_lease_with_now(self.db, self.lease)
         if locked is None:
             self._reset_tx_latch()
             raise ExecutionLeaseLost("执行租约已失效，禁止旧执行者继续写入")
         lease_until, db_now = locked
-        if lease_until is None or as_utc(lease_until) <= db_now:
+        query_elapsed = max(0.0, perf_counter() - started_at)
+        if lease_until is None:
+            self._reset_tx_latch()
+            raise ExecutionLeaseLost("执行租约已失效，禁止旧执行者继续写入")
+        effective_remaining = (as_utc(lease_until) - db_now).total_seconds() - query_elapsed
+        if (
+            query_elapsed >= _FENCE_SLOW_LOCK_RECHECK_SECONDS
+            or effective_remaining <= _FENCE_SAFETY_MARGIN_SECONDS
+        ):
+            # MySQL UTC_TIMESTAMP(6) evaluates at statement start, before any
+            # FOR UPDATE row-lock wait. Re-read the authoritative DB clock now
+            # that the lock is held so lock-wait time is never credited to TTL.
+            db_now = database_now(self.db)
+            started_at = perf_counter()
+            effective_remaining = (as_utc(lease_until) - db_now).total_seconds()
+        if as_utc(lease_until) <= db_now or effective_remaining <= 0:
             self._reset_tx_latch()
             raise ExecutionLeaseLost("执行租约已失效，禁止旧执行者继续写入")
         self._tx_remaining_seconds = (as_utc(lease_until) - db_now).total_seconds()
-        self._tx_checked_monotonic = perf_counter()
+        self._tx_checked_monotonic = started_at
         self._tx_acquired_in_nested = self.db.in_nested_transaction()
 
     def _before_flush(self, *_args) -> None:
         self.check(force=False)
+
+    def _after_flush_postexec(self, *_args) -> None:
+        # Session.commit() fires before_commit BEFORE its implicit final flush.
+        # Recheck here whenever a flush waited long enough or nears lease expiry
+        # so a slow lock wait on the final ORM UPDATE cannot commit after expiry.
+        if self._tx_latch_valid(max_elapsed_seconds=_FENCE_COMMIT_RECHECK_AFTER_SECONDS):
+            return
+        self.check(force=True)
 
     def _before_commit(self, *_args) -> None:
         if self._tx_latch_valid(max_elapsed_seconds=_FENCE_COMMIT_RECHECK_AFTER_SECONDS):
@@ -260,6 +285,7 @@ class ExecutionFence:
     def install(self) -> None:
         if not self._installed:
             event.listen(self.db, "before_flush", self._before_flush)
+            event.listen(self.db, "after_flush_postexec", self._after_flush_postexec)
             event.listen(self.db, "before_commit", self._before_commit)
             event.listen(self.db, "do_orm_execute", self._before_execute)
             event.listen(self.db, "after_transaction_end", self._transaction_ended)
@@ -269,6 +295,7 @@ class ExecutionFence:
     def remove(self) -> None:
         if self._installed:
             event.remove(self.db, "before_flush", self._before_flush)
+            event.remove(self.db, "after_flush_postexec", self._after_flush_postexec)
             event.remove(self.db, "before_commit", self._before_commit)
             event.remove(self.db, "do_orm_execute", self._before_execute)
             event.remove(self.db, "after_transaction_end", self._transaction_ended)

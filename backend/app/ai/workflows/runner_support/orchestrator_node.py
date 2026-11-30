@@ -94,9 +94,14 @@ class OrchestratorNode:
                     discard()
                 raise
             else:
-                flush = getattr(stream_writer, "flush", None)
-                if callable(flush):
-                    flush()
+                if result.status in {"failed", "cancelled"}:
+                    discard = getattr(stream_writer, "discard", None)
+                    if callable(discard):
+                        discard()
+                else:
+                    flush = getattr(stream_writer, "flush", None)
+                    if callable(flush):
+                        flush()
         finally:
             close_writer = getattr(stream_writer, "close", None)
             if callable(close_writer):

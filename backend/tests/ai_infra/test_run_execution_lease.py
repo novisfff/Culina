@@ -414,6 +414,67 @@ def test_execution_fence_forces_recheck_before_commit_on_long_transaction(db):
         fence.remove()
 
 
+def test_execution_fence_rechecks_after_slow_final_implicit_flush_before_commit(db):
+    from sqlalchemy import event
+    from app.models.domain import AIRunExecutionLease, Family
+
+    lease = claim(db)
+    db.commit()
+    fence = api().ExecutionFence(db, lease)
+    fence.install()
+
+    def simulate_slow_final_flush(session, _flush_context):
+        # Simulate the implicit flush inside Session.commit() waiting on a lock
+        # until after lease expiry / takeover (after before_commit already ran).
+        session.connection().execute(
+            update(AIRunExecutionLease)
+            .where(AIRunExecutionLease.run_id == lease.run_id)
+            .values(fencing_token=lease.fencing_token + 1)
+        )
+        fence._tx_checked_monotonic -= api()._FENCE_COMMIT_RECHECK_AFTER_SECONDS + 1.0
+
+    try:
+        # Acquire a fresh, valid latch before commit() so before_commit skips DB recheck.
+        fence.check(force=True)
+        family = db.get(Family, "family-service")
+        family.name = "slow-final-flush"
+        event.listen(db, "after_flush", simulate_slow_final_flush)
+        try:
+            with pytest.raises(api().ExecutionLeaseLost):
+                db.commit()
+        finally:
+            event.remove(db, "after_flush", simulate_slow_final_flush)
+        db.rollback()
+    finally:
+        fence.remove()
+
+
+def test_execution_fence_does_not_credit_lock_wait_time_to_remaining_lease(db, monkeypatch):
+    lease_mod = api()
+    lease = claim(db)
+    db.commit()
+    fence = lease_mod.ExecutionFence(db, lease)
+    fence.install()
+    base_now = utcnow()
+    stale_statement_start = base_now
+    expired_after_wait = base_now + timedelta(seconds=3)
+    lease_until = base_now + timedelta(seconds=2)
+
+    clock_ticks = iter([100.0, 103.0, 103.0])
+    monkeypatch.setattr(lease_mod, "perf_counter", lambda: next(clock_ticks))
+    monkeypatch.setattr(
+        lease_mod,
+        "_select_owned_lease_with_now",
+        lambda _db, _lease, nowait=False: (lease_until, stale_statement_start),
+    )
+    monkeypatch.setattr(lease_mod, "database_now", lambda _db: expired_after_wait)
+    try:
+        with pytest.raises(lease_mod.ExecutionLeaseLost):
+            fence.check(force=True)
+    finally:
+        fence.remove()
+
+
 def test_shared_heartbeat_manager_renews_multiple_leases_in_single_thread(tmp_path):
     from sqlalchemy import create_engine
     from app.core.enums import AiMode
