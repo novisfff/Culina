@@ -12,7 +12,10 @@ from app.ai.runtime.dashscope_chat import DashScopeChatProvider
 from app.ai.runtime.types import BaseChatProvider
 from app.core.config import get_settings
 from app.db.session import SessionLocal
-from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
+from app.services.family_model_settings.resolver import (
+    FamilyModelConfigurationResolver,
+    build_dispatch_credential_resolver,
+)
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import ResolvedCapabilityBinding
 from app.services.model_usage.adapters.llm import LLMUsageAdapter
@@ -238,6 +241,12 @@ class FamilyChatProviderFactory:
             signer=decode_receipt_integrity_keyring(settings).signer(),
             binding=binding,
         )
+        resolve_dispatch_credential = build_dispatch_credential_resolver(
+            resolver,
+            session_factory=self.session_factory,
+            resolver_factory=self._resolver_factory,
+            default_session_factory=SessionLocal,
+        )
         constructor: type[OpenAICompatibleChatProvider] | type[OpenAIResponsesChatProvider] | type[DashScopeChatProvider]
         # Adapter-owned profile options are immutable. The public schema does
         # not expose this protocol knob yet, but keeping the choice bound to the
@@ -245,7 +254,7 @@ class FamilyChatProviderFactory:
         if binding.adapter_kind == "dashscope":
             return DashScopeChatProvider(
                 binding=binding,
-                resolve_dispatch_credential=resolver.resolve_dispatch_credential,
+                resolve_dispatch_credential=resolve_dispatch_credential,
                 usage_adapter=usage_adapter,
                 model_usage_required=True,
             )
@@ -256,7 +265,7 @@ class FamilyChatProviderFactory:
         return constructor(
             binding=binding,
             transport=transport,
-            resolve_dispatch_credential=resolver.resolve_dispatch_credential,
+            resolve_dispatch_credential=resolve_dispatch_credential,
             usage_adapter=usage_adapter,
             model_usage_required=True,
         )

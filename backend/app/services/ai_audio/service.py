@@ -47,7 +47,10 @@ from app.services.ai_audio.speech import sanitize_speech_text
 from app.services.ai_audio.transcription import AudioDurationError, measure_audio_duration_seconds
 from app.services.access_tickets import create_realtime_websocket_ticket
 from app.services.family_model_settings.errors import FamilyModelSettingsError
-from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
+from app.services.family_model_settings.resolver import (
+    FamilyModelConfigurationResolver,
+    build_dispatch_credential_resolver,
+)
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import ResolvedCapabilityBinding
 from app.services.model_usage.adapters.audio import AudioUsageAdapter
@@ -375,7 +378,12 @@ class AIAudioService:
     ) -> AudioProviderDependencies:
         return AudioProviderDependencies(
             transport=self.dependencies.transport_factory(resolver),
-            resolve_dispatch_credential=resolver.resolve_dispatch_credential,
+            resolve_dispatch_credential=build_dispatch_credential_resolver(
+                resolver,
+                session_factory=self.dependencies.session_factory,
+                resolver_factory=self.dependencies.resolver_factory,
+                default_session_factory=SessionLocal,
+            ),
         )
 
     def _http_provider(

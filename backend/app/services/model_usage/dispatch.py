@@ -365,30 +365,45 @@ def prepare_usage_dispatch_in_session(
     fingerprint: str,
     recovery_policy: ProviderRecoveryPolicy,
     at: datetime | None = None,
+    preloaded_policy: ModelUsagePolicyVersion | None = None,
+    preloaded_reservation: ModelUsageReservation | None = None,
 ) -> DispatchGateOutcome:
     _validate_recovery_policy(recovery_policy)
     # All currently configured production adapters explicitly use recovery_mode=none.
     # A caller may not upgrade that trusted contract by supplying wider windows.
     if recovery_policy != ProviderRecoveryPolicy.none():
         raise ModelUsageContractError("untrusted_recovery_policy")
-    identity = db.get(ModelUsageReservation, reservation_id)
-    if identity is None:
-        raise ModelUsageStateError("reservation_not_found")
-    try:
-        _, policy = lock_current_policy(db, family_id=identity.family_id)
-    except ValueError as exc:
-        raise ModelUsageStateError("dispatch_identity_missing") from exc
-    reservation = db.scalar(
-        select(ModelUsageReservation)
-        .where(
-            ModelUsageReservation.id == reservation_id,
-            ModelUsageReservation.family_id == identity.family_id,
+    if preloaded_reservation is not None and preloaded_reservation.id != reservation_id:
+        raise ModelUsageContractError("preloaded_reservation_mismatch")
+    if (
+        preloaded_reservation is not None
+        and preloaded_policy is not None
+        and preloaded_policy.family_id == preloaded_reservation.family_id
+    ):
+        policy = preloaded_policy
+        reservation = preloaded_reservation
+    else:
+        identity = db.get(ModelUsageReservation, reservation_id)
+        if identity is None:
+            raise ModelUsageStateError("reservation_not_found")
+        if preloaded_policy is not None and preloaded_policy.family_id == identity.family_id:
+            policy = preloaded_policy
+        else:
+            try:
+                _, policy = lock_current_policy(db, family_id=identity.family_id)
+            except ValueError as exc:
+                raise ModelUsageStateError("dispatch_identity_missing") from exc
+        reservation = db.scalar(
+            select(ModelUsageReservation)
+            .where(
+                ModelUsageReservation.id == reservation_id,
+                ModelUsageReservation.family_id == identity.family_id,
+            )
+            .execution_options(populate_existing=True)
+            .with_for_update()
         )
-        .execution_options(populate_existing=True)
-        .with_for_update()
-    )
-    if reservation is None:
-        raise ModelUsageStateError("dispatch_identity_missing")
+        if reservation is None:
+            raise ModelUsageStateError("dispatch_identity_missing")
     if reservation.fingerprint != fingerprint:
         raise ModelUsageAttemptConflict()
     if reservation.status is ModelUsageReservationStatus.DISPATCHING:

@@ -16,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.ai.errors import AIExecutionCancelled
 from app.ai.runtime.execution_guard import GuardedChatProvider
@@ -38,6 +39,7 @@ from app.ai.workflows.runner_support.approval_resume import (
     continuation_from_metadata,
 )
 from app.ai.workflows.runner_support.approval_followup_streamer import ApprovalFollowupStreamer
+from app.ai.workflows.runner_support.delta_coalescer import TextDeltaCoalescer
 from app.ai.workflows.runner_support.human_input_resume_handler import HumanInputResumeHandler
 from app.ai.workflows.runner_support.human_input_resume_preparer import HumanInputResumePreparer
 from app.ai.workflows.runner_support.graph_state_builder import GraphStateBuilder
@@ -89,6 +91,7 @@ from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
     finalize_run_cancellation,
     is_run_cancellation_requested,
+    is_run_cancellation_signaled,
     lock_run_for_transition,
 )
 from app.services.ai_operations.conversation_cleanup import purge_ai_conversation_user_data
@@ -167,6 +170,8 @@ class WorkspaceGraphRunner:
             config_for_conversation=self._config,
             build_resume_payload=self.graph_state_builder.build_human_input_resume_payload,
         )
+        self._active_delta_coalescers: list[TextDeltaCoalescer] = []
+        self._cancel_check_timestamps: dict[str, float] = {}
         self.progressive_draft_publisher = ProgressiveDraftPublisher(
             db=self.db,
             service=self.service,
@@ -175,12 +180,14 @@ class WorkspaceGraphRunner:
             commit_stream_checkpoint=self._commit_stream_checkpoint,
             optional_stream_writer=self._optional_stream_writer,
             persistent_progress_writer=self._persistent_progress_writer,
+            flush_stream_deltas=self.flush_pending_stream_deltas,
         )
         self.approval_followup_streamer = ApprovalFollowupStreamer(
             db=self.db,
             provider=self.provider,
             json_record=self._json_record,
             cancel_requested=self._cancel_requested,
+            cancel_requested_throttled=self._cancel_requested_throttled,
             tracer_for_state=self._tracer_for_state,
             optional_stream_writer=self._optional_stream_writer,
             persistent_progress_writer=self._persistent_progress_writer,
@@ -756,15 +763,10 @@ class WorkspaceGraphRunner:
                 raise FamilyModelSettingsError("family_model_run_revision_mismatch")
         # Poll only user cancellation here. The dispatch guard mutates the
         # lease/commits a transaction and must never run on every network chunk.
-        last_cancel_check = 0.0
-
         def check_stream_cancelled() -> None:
-            nonlocal last_cancel_check
-            now = perf_counter()
-            if now - last_cancel_check >= 0.25:
-                last_cancel_check = now
-                if self._cancel_requested(run_id):
-                    raise AIExecutionCancelled("AI run was cancelled")
+            if self._cancel_requested_throttled(run_id):
+                raise AIExecutionCancelled("AI run was cancelled")
+            self.flush_pending_stream_deltas(only_if_due=True)
 
         self.provider = (
             GuardedChatProvider(selection.primary, self._execution.before_dispatch,
@@ -773,6 +775,41 @@ class WorkspaceGraphRunner:
         )
         self.approval_followup_streamer.provider = self.provider
         self.runtime_failure_persister.provider = self.provider
+
+    def flush_pending_stream_deltas(self, *, only_if_due: bool = False) -> None:
+        for coalescer in list(self._active_delta_coalescers):
+            try:
+                if only_if_due:
+                    coalescer.flush_if_due()
+                else:
+                    coalescer.flush()
+            finally:
+                if not coalescer.has_pending:
+                    try:
+                        self._active_delta_coalescers.remove(coalescer)
+                    except ValueError:
+                        pass
+
+    def discard_pending_stream_deltas(self) -> None:
+        for coalescer in list(self._active_delta_coalescers):
+            coalescer.discard()
+        self._active_delta_coalescers.clear()
+
+    def _cancel_requested_throttled(
+        self,
+        run_id: str,
+        *,
+        min_interval_seconds: float = 0.5,
+    ) -> bool:
+        if is_run_cancellation_signaled(run_id):
+            self._cancel_check_timestamps[run_id] = perf_counter()
+            return self._cancel_requested(run_id)
+        now = perf_counter()
+        last_checked = self._cancel_check_timestamps.get(run_id, 0.0)
+        if now - last_checked < min_interval_seconds:
+            return False
+        self._cancel_check_timestamps[run_id] = now
+        return self._cancel_requested(run_id)
 
     def _cancel_requested(self, run_id: str) -> bool:
         bind = self.db.get_bind()
@@ -1625,6 +1662,17 @@ class WorkspaceGraphRunner:
         event_queue: Queue[Any] = Queue()
         disconnected = False
         db_bind = None if runner_factory is not None else self.db.get_bind()
+        bind_dialect = getattr(getattr(db_bind, "dialect", None), "name", None)
+        bind_pool = getattr(db_bind, "pool", None)
+        if (
+            db_bind is not None
+            and bind_dialect is not None
+            and not (bind_dialect == "sqlite" and isinstance(bind_pool, StaticPool))
+            and callable(getattr(self.db, "close", None))
+        ):
+            # Preparation has already committed; release the request-thread
+            # pooled connection before blocking on the stream worker.
+            self.db.close()
 
         def is_disconnected() -> bool:
             return disconnected
@@ -1774,6 +1822,7 @@ class WorkspaceGraphRunner:
             for part in (message.parts or [])
             if isinstance(part, dict) and part.get("type") == "result_card" and isinstance(part.get("card"), dict)
         ]
+        run_message_ids = [mid for mid in (run.message_id, message.id) if mid]
         return {
             "conversation_id": conversation_id,
             "message": serialize_ai_message(message),
@@ -1781,10 +1830,11 @@ class WorkspaceGraphRunner:
             "events": [serialize_ai_run_event(event) for event in events],
             "timeline_events": [
                 event.to_dict()
-                for event in self.timeline_service.replay(
+                for event in self.timeline_service.replay_for_run(
                     family_id=run.family_id,
                     conversation_id=conversation_id,
-                    after_sequence=0,
+                    run_id=run.id,
+                    message_ids=run_message_ids,
                 )
             ],
             "included": {
@@ -1809,22 +1859,58 @@ class WorkspaceGraphRunner:
             yield ("progress", serialize_ai_run_event(event))
 
     def _persistent_progress_writer(self, writer: Any, state: WorkspaceGraphState) -> Any:
+        def emit(event: str, payload: dict[str, Any]) -> None:
+            direct_sink = self._direct_stream_sink
+            if direct_sink is not None:
+                direct_sink(event, payload)
+                return
+            if writer is not None:
+                writer({"event": event, "data": payload})
+
+        def persist_and_emit_delta(delta_data: dict[str, Any]) -> None:
+            persisted = self._persist_message_delta(state, delta_data)
+            self._commit_visible_event(state, persisted, run_status="running")
+            emit("message_delta", self._stream_payload(delta_data, persisted))
+
+        coalescer = TextDeltaCoalescer(persist_and_emit=persist_and_emit_delta)
+
+        def close_coalescer() -> None:
+            try:
+                self._active_delta_coalescers.remove(coalescer)
+            except ValueError:
+                pass
+
+        def flush_coalescer() -> bool:
+            try:
+                return coalescer.flush()
+            finally:
+                if not coalescer.has_pending:
+                    close_coalescer()
+
+        def flush_coalescer_if_due() -> bool:
+            try:
+                return coalescer.flush_if_due()
+            finally:
+                if not coalescer.has_pending:
+                    close_coalescer()
+
+        def discard_coalescer() -> None:
+            coalescer.discard()
+            close_coalescer()
+
         def write(update: dict[str, Any]) -> None:
             event_name, data = self._custom_stream_event(update)
-            direct_sink = self._direct_stream_sink
-
-            def emit(event: str, payload: dict[str, Any]) -> None:
-                if direct_sink is not None:
-                    direct_sink(event, payload)
-                    return
-                if writer is not None:
-                    writer({"event": event, "data": payload})
 
             if event_name == "message_delta":
-                persisted = self._persist_message_delta(state, data)
-                self._commit_visible_event(state, persisted, run_status="running")
-                emit("message_delta", self._stream_payload(data, persisted))
+                coalescer.push(data)
+                if coalescer.has_pending and coalescer not in self._active_delta_coalescers:
+                    self._active_delta_coalescers.append(coalescer)
+                elif not coalescer.has_pending:
+                    close_coalescer()
                 return
+            # Order barrier: flush buffered text deltas before persisting or
+            # emitting any non-delta event so timeline sequence stays strict.
+            flush_coalescer()
             if event_name == "message_part":
                 persisted = self._persist_message_part(state, data)
                 self._commit_visible_event(state, persisted, run_status="running")
@@ -1892,6 +1978,10 @@ class WorkspaceGraphRunner:
             )
             emit("progress", serialized_event)
 
+        write.flush = flush_coalescer  # type: ignore[attr-defined]
+        write.flush_if_due = flush_coalescer_if_due  # type: ignore[attr-defined]
+        write.discard = discard_coalescer  # type: ignore[attr-defined]
+        write.close = close_coalescer  # type: ignore[attr-defined]
         return write
 
     def _persist_message_delta(self, state: WorkspaceGraphState, data: dict[str, Any]) -> TimelineMutation:

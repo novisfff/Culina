@@ -586,7 +586,8 @@ jobs:
     name: Frontend E2E P0
     needs: [classify, frontend-build]
     if: ${{ always() && needs.classify.outputs.frontend_e2e == 'true' && needs.frontend-build.result == 'success' }}
-    runs-on: ubuntu-latest
+    # Playwright 1.60.0 does not yet support Ubuntu 26.04 (current ubuntu-latest).
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -621,7 +622,8 @@ jobs:
     name: Compose Media and WebSocket Smokes
     needs: classify
     if: needs.classify.outputs.deployment_smokes == 'true'
-    runs-on: ubuntu-latest
+    # Playwright 1.60.0 does not yet support Ubuntu 26.04 (current ubuntu-latest).
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       CULINA_SMOKE_PREBUILT: '1'
@@ -652,6 +654,7 @@ jobs:
           cache-from: type=gha,scope=smoke-minio
           cache-to: type=gha,mode=max,scope=smoke-minio
       - name: Build cached backend smoke image
+        id: build-backend-smoke
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -662,6 +665,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=smoke-backend
           build-args: PIP_INDEX_URL=https://pypi.org/simple
       - name: Build cached frontend smoke image
+        id: build-frontend-smoke
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -677,7 +681,7 @@ jobs:
           mkdir -p .artifacts
           npm run deploy:smoke:media 2>&1 | tee .artifacts/media-permission-smoke.log
       - name: Run WebSocket proxy deployment smoke
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build-backend-smoke.outcome == 'success' && steps.build-frontend-smoke.outcome == 'success' }}
         run: |
           set -o pipefail
           mkdir -p .artifacts

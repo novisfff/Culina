@@ -143,6 +143,7 @@ def _replay_reservation(
         provider_profile_version_id=reservation.provider_profile_version_id,
         credential_secret_version_id=reservation.credential_secret_version_id,
         search_profile_id=reservation.search_profile_id,
+        reservation_status=reservation.status,
     )
 
 
@@ -239,6 +240,7 @@ def reserve_usage_in_session(
     at: datetime,
     expected_policy_version_id: str | None = None,
     prepared_admission: PreparedReservationAdmission | None = None,
+    preloaded_policy: ModelUsagePolicyVersion | None = None,
 ) -> ReservationDecision:
     if not fingerprint:
         raise ModelUsageContractError("reservation_fingerprint_required")
@@ -259,6 +261,11 @@ def reserve_usage_in_session(
             raise ModelUsageContractError("prepared_reservation_admission_mismatch")
         period = prepared_admission.period
         policy = prepared_admission.policy
+    elif preloaded_policy is not None:
+        if preloaded_policy.family_id != family_id:
+            raise ModelUsageContractError("prepared_reservation_admission_mismatch")
+        period = shanghai_billing_period(at)
+        policy = preloaded_policy
     else:
         period = shanghai_billing_period(at)
         try:

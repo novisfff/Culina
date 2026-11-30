@@ -304,3 +304,247 @@ def test_execution_modules_import_without_prior_ai_initialization(module):
         capture_output=True, text=True, timeout=15,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_execution_fence_reuses_lock_within_short_transaction_and_rechecks_after_commit(db):
+    from sqlalchemy import event
+
+    service = AITimelineService(db)
+    message_id = create_message(service, db)
+    lease = claim(db)
+    db.commit()
+    fence = api().ExecutionFence(db, lease)
+    fence.install()
+
+    lease_queries: list[str] = []
+
+    def count_lease_queries(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if "ai_run_execution_leases" in statement:
+            lease_queries.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count_lease_queries)
+    try:
+        # One transaction performing two FOR UPDATE locks, two flushes, and commit
+        # should execute only ONE fence lease check rather than 7-8.
+        service.append_text_delta(
+            family_id="family-service",
+            conversation_id="conversation-service",
+            message_id=message_id,
+            run_id=lease.run_id,
+            part_id="part-1",
+            delta="hello",
+            created_by="user-service",
+        )
+        db.commit()
+        assert len(lease_queries) == 1
+
+        # Next transaction must acquire a fresh DB fence check.
+        service.append_text_delta(
+            family_id="family-service",
+            conversation_id="conversation-service",
+            message_id=message_id,
+            run_id=lease.run_id,
+            part_id="part-1",
+            delta=" world",
+            created_by="user-service",
+        )
+        db.commit()
+        assert len(lease_queries) == 2
+    finally:
+        event.remove(engine, "before_cursor_execute", count_lease_queries)
+        fence.remove()
+
+
+def test_execution_fence_rechecks_after_savepoint_end(db):
+    from sqlalchemy import event
+    from app.models.domain import Family
+
+    lease = claim(db)
+    db.commit()
+    fence = api().ExecutionFence(db, lease)
+    fence.install()
+
+    lease_queries: list[str] = []
+
+    def count_lease_queries(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if "ai_run_execution_leases" in statement:
+            lease_queries.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count_lease_queries)
+    try:
+        with db.begin_nested():
+            family = db.get(Family, "family-service")
+            family.name = "inside-savepoint"
+            db.flush()
+        assert len(lease_queries) == 1
+        # After nested SAVEPOINT ends, outer write must re-lock lease row.
+        family = db.get(Family, "family-service")
+        family.name = "after-savepoint"
+        db.commit()
+        assert len(lease_queries) == 2
+    finally:
+        event.remove(engine, "before_cursor_execute", count_lease_queries)
+        fence.remove()
+
+
+def test_execution_fence_forces_recheck_before_commit_on_long_transaction(db):
+    from app.models.domain import AIRunExecutionLease, Family
+
+    lease = claim(db)
+    db.commit()
+    fence = api().ExecutionFence(db, lease)
+    fence.install()
+    try:
+        family = db.get(Family, "family-service")
+        family.name = "overlong-tx"
+        db.flush()
+        # Simulate lease stolen/expired while transaction lingered beyond recheck threshold.
+        db.connection().execute(
+            update(AIRunExecutionLease)
+            .where(AIRunExecutionLease.run_id == lease.run_id)
+            .values(fencing_token=lease.fencing_token + 1)
+        )
+        fence._tx_checked_monotonic -= api()._FENCE_COMMIT_RECHECK_AFTER_SECONDS + 1.0
+        with pytest.raises(api().ExecutionLeaseLost):
+            db.commit()
+        db.rollback()
+    finally:
+        fence.remove()
+
+
+def test_execution_fence_rechecks_after_slow_final_implicit_flush_before_commit(db):
+    from sqlalchemy import event
+    from app.models.domain import AIRunExecutionLease, Family
+
+    lease = claim(db)
+    db.commit()
+    fence = api().ExecutionFence(db, lease)
+    fence.install()
+
+    def simulate_slow_final_flush(session, _flush_context):
+        # Simulate the implicit flush inside Session.commit() waiting on a lock
+        # until after lease expiry / takeover (after before_commit already ran).
+        session.connection().execute(
+            update(AIRunExecutionLease)
+            .where(AIRunExecutionLease.run_id == lease.run_id)
+            .values(fencing_token=lease.fencing_token + 1)
+        )
+        fence._tx_checked_monotonic -= api()._FENCE_COMMIT_RECHECK_AFTER_SECONDS + 1.0
+
+    try:
+        # Acquire a fresh, valid latch before commit() so before_commit skips DB recheck.
+        fence.check(force=True)
+        family = db.get(Family, "family-service")
+        family.name = "slow-final-flush"
+        event.listen(db, "after_flush", simulate_slow_final_flush)
+        try:
+            with pytest.raises(api().ExecutionLeaseLost):
+                db.commit()
+        finally:
+            event.remove(db, "after_flush", simulate_slow_final_flush)
+        db.rollback()
+    finally:
+        fence.remove()
+
+
+def test_execution_fence_does_not_credit_lock_wait_time_to_remaining_lease(db, monkeypatch):
+    lease_mod = api()
+    lease = claim(db)
+    db.commit()
+    fence = lease_mod.ExecutionFence(db, lease)
+    fence.install()
+    base_now = utcnow()
+    stale_statement_start = base_now
+    expired_after_wait = base_now + timedelta(seconds=3)
+    lease_until = base_now + timedelta(seconds=2)
+
+    clock_ticks = iter([100.0, 103.0, 103.0])
+    monkeypatch.setattr(lease_mod, "perf_counter", lambda: next(clock_ticks))
+    monkeypatch.setattr(
+        lease_mod,
+        "_select_owned_lease_with_now",
+        lambda _db, _lease, nowait=False: (lease_until, stale_statement_start),
+    )
+    monkeypatch.setattr(lease_mod, "database_now", lambda _db: expired_after_wait)
+    try:
+        with pytest.raises(lease_mod.ExecutionLeaseLost):
+            fence.check(force=True)
+    finally:
+        fence.remove()
+
+
+def test_shared_heartbeat_manager_renews_multiple_leases_in_single_thread(tmp_path):
+    from sqlalchemy import create_engine
+    from app.core.enums import AiMode
+    from app.db.base import Base
+    from app.models.domain import AIConversation, AIRunExecutionLease, Family, Membership, User
+    from app.services.ai_operations.execution_scope import RunHeartbeatManager
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'heartbeat.db'}", future=True)
+    Base.metadata.create_all(engine)
+    manager = RunHeartbeatManager()
+    try:
+        with Session(bind=engine) as session:
+            session.add(User(id="u-hb", username="u-hb", display_name="HB"))
+            session.add(Family(id="f-hb", name="HB Family"))
+            session.add(Membership(id="m-hb", user_id="u-hb", family_id="f-hb", role="owner", status="active"))
+            session.add(AIConversation(id="c-hb", family_id="f-hb", owner_user_id="u-hb", mode=AiMode.FOOD_QA, title="HB", prompt="hi", response="", summary=""))
+            session.add(AIAgentRun(id="r-hb-1", family_id="f-hb", conversation_id="c-hb", agent_key="workspace_orchestrator", feature_key="ai_chat", intent="general_chat", status="running", created_by="u-hb"))
+            session.add(AIAgentRun(id="r-hb-2", family_id="f-hb", conversation_id="c-hb", agent_key="workspace_orchestrator", feature_key="ai_chat", intent="general_chat", status="running", created_by="u-hb"))
+            session.commit()
+
+            lease_1 = api().claim_execution(session, family_id="f-hb", run_id="r-hb-1")
+            lease_2 = api().claim_execution(session, family_id="f-hb", run_id="r-hb-2")
+            session.commit()
+
+            # Backdate lease_until slightly so renewal visibly extends it.
+            past_base = utcnow() + timedelta(seconds=30)
+            session.execute(
+                update(AIRunExecutionLease)
+                .where(AIRunExecutionLease.run_id.in_(["r-hb-1", "r-hb-2"]))
+                .values(lease_until=past_base)
+            )
+            session.commit()
+
+        manager.register(lease=lease_1, bind=engine, interval_seconds=60.0)
+        manager.register(lease=lease_2, bind=engine, interval_seconds=60.0)
+        assert manager.active_count() == 2
+
+        due = list(manager._entries.values())
+        manager._renew_due_entries(due)
+
+        with Session(bind=engine) as session:
+            row_1 = session.get(AIRunExecutionLease, "r-hb-1")
+            row_2 = session.get(AIRunExecutionLease, "r-hb-2")
+            assert row_1 is not None and api().as_utc(row_1.lease_until) > past_base
+            assert row_2 is not None and api().as_utc(row_2.lease_until) > past_base
+
+        manager.unregister(lease_1)
+        manager.unregister(lease_2)
+        assert manager.active_count() == 0
+    finally:
+        engine.dispose()
+
+
+def test_shared_heartbeat_manager_unregisters_expired_entry_on_permanent_bind_failure():
+    from app.services.ai_operations.execution_scope import RunHeartbeatManager
+
+    class _BrokenBind:
+        pass
+
+    manager = RunHeartbeatManager()
+    lease = api().ExecutionLease(
+        family_id="f-broken",
+        run_id="r-broken",
+        worker_id="w-broken",
+        fencing_token=1,
+    )
+    manager.register(lease=lease, bind=_BrokenBind(), interval_seconds=60.0, lease_seconds=5.0)
+    assert manager.active_count() == 1
+    with manager._lock:
+        entry = manager._entries[("f-broken", "r-broken")]
+        entry.last_renewed_at -= 10.0
+    manager._renew_due_entries([entry])
+    assert manager.active_count() == 0

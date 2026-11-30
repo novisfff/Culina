@@ -20,7 +20,8 @@ from fastapi import (
 )
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.ai.runtime.factory import (
     FamilyChatProviderFactory,
@@ -148,18 +149,37 @@ def _with_turn_id(payload: dict, *, turn_id: str, expose_turn_id: bool) -> dict:
     return {**payload, "turn_id": turn_id} if expose_turn_id and turn_id else payload
 
 
+def _is_sqlite_static_pool(bind: object) -> bool:
+    return (
+        getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
+        and isinstance(getattr(bind, "pool", None), StaticPool)
+    )
+
+
+def _session_factory_for_db(db: Session) -> tuple[Callable[[], Session], bool]:
+    get_bind = getattr(db, "get_bind", None)
+    if not callable(get_bind):
+        return SessionLocal, False
+    bind = get_bind()
+    return (
+        sessionmaker(bind=bind, autoflush=False, autocommit=False, future=True, class_=Session),
+        _is_sqlite_static_pool(bind),
+    )
+
+
 async def _transcribe_voice_event(
     event: dict,
     *,
     session: RealtimeVoiceSessionState,
-    service: AIAudioService,
+    audio_upload_max_bytes: int,
+    resolve_realtime_provider: Callable[[], Awaitable[object]],
     send_json: Callable[[dict], Awaitable[None]],
     turn_id: str,
     expose_turn_id: bool,
     realtime_turn_id: str,
 ) -> str:
     audio_bytes, content_type, filename = _decode_audio_event(event)
-    if len(audio_bytes) > service.audio_upload_max_bytes:
+    if len(audio_bytes) > audio_upload_max_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail={"code": "audio_upload_too_large", "message": "音频文件过大"},
@@ -170,7 +190,7 @@ async def _transcribe_voice_event(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "realtime_usage_unavailable", "message": "当前实时语音服务不可用，请改用文字。"},
         )
-    provider = service.realtime_runtime_for_session(session)
+    provider = await resolve_realtime_provider()
 
     async def send_delta(delta: str) -> None:
         if not delta:
@@ -317,6 +337,13 @@ async def stream_cooking_assistant_voice(
     provider_factory = RevisionBoundFamilyChatProviderFactory(
         FamilyChatProviderFactory(), runtime.session.config_revision_id
     )
+    family_id = service.family_id
+    user_id = service.user_id
+    stream_session_factory, is_sqlite_static_pool = _session_factory_for_db(service.db)
+    if not is_sqlite_static_pool and hasattr(service.db, "close"):
+        # Handshake preparation finished; release the request-thread DB
+        # connection before entering the long-running SSE generator.
+        service.db.close()
 
     async def event_stream():
         yield _sse_event(
@@ -325,8 +352,8 @@ async def stream_cooking_assistant_voice(
         )
         async for event in stream_cooking_assistant_voice_events(
             service.db,
-            family_id=service.family_id,
-            user_id=service.user_id,
+            family_id=family_id,
+            user_id=user_id,
             message=request.message,
             subject=request.subject,
             realtime_provider=runtime.provider,
@@ -335,7 +362,7 @@ async def stream_cooking_assistant_voice(
             provider_factory=provider_factory,
             client_message_id=request.client_message_id,
             client_run_id=request.client_run_id,
-            db_session_factory=SessionLocal,
+            db_session_factory=stream_session_factory,
         ):
             event_type = str(event.get("type") or "message")
             if event_type in {"progress", "message_delta", "message_part", "response"}:
@@ -418,7 +445,10 @@ async def cooking_realtime_session_ws(
         close_code = 4401 if exc.status_code == status.HTTP_401_UNAUTHORIZED else 4404
         await websocket.close(code=close_code)
         return
-    service = AIAudioService(db, family_id=membership.family_id, user_id=user.id)
+    family_id = membership.family_id
+    user_id = user.id
+    service = AIAudioService(db, family_id=family_id, user_id=user_id)
+    audio_upload_max_bytes = service.audio_upload_max_bytes
     try:
         provider = service.realtime_runtime_for_session(session)
     except FamilyModelSettingsError as exc:
@@ -431,6 +461,35 @@ async def cooking_realtime_session_ws(
     if scope is None:
         await websocket.close(code=1011)
         return
+    ws_session_factory, is_sqlite_static_pool = _session_factory_for_db(db)
+    if not is_sqlite_static_pool:
+        # Release the handshake DB connection back to the pool so an idle or
+        # long-lived WebSocket never pins a pooled SQLAlchemy connection.
+        db.close()
+
+    def _resolve_realtime_provider_sync():
+        with ws_session_factory() as stt_db:
+            return AIAudioService(
+                stt_db,
+                family_id=family_id,
+                user_id=user_id,
+            ).realtime_runtime_for_session(session)
+
+    async def _resolve_realtime_provider():
+        if is_sqlite_static_pool:
+            return _resolve_realtime_provider_sync()
+        return await asyncio.to_thread(_resolve_realtime_provider_sync)
+
+    def _record_cancellation_sync(run_id: str) -> None:
+        with ws_session_factory() as cancel_db:
+            cancellation = AIApplicationService(cancel_db)
+            cancellation.record_run_cancellation(
+                family_id=session.family_id,
+                user_id=session.user_id,
+                run_id=run_id,
+            )
+            commit_session(cancel_db)
+
     provider_factory = RevisionBoundFamilyChatProviderFactory(
         FamilyChatProviderFactory(), session.config_revision_id
     )
@@ -469,13 +528,10 @@ async def cooking_realtime_session_ws(
         nonlocal active_turn_id, current_turn_task
         run_id = active_turn_id
         if run_id:
-            cancellation = AIApplicationService(db)
-            cancellation.record_run_cancellation(
-                family_id=session.family_id,
-                user_id=session.user_id,
-                run_id=run_id,
-            )
-            commit_session(db)
+            if is_sqlite_static_pool:
+                _record_cancellation_sync(run_id)
+            else:
+                await asyncio.to_thread(_record_cancellation_sync, run_id)
         active_turn_id = ""
         if current_turn_task is not None and not current_turn_task.done():
             current_turn_task.cancel()
@@ -514,7 +570,7 @@ async def cooking_realtime_session_ws(
                 realtime_turn_id=metering_turn_id,
                 provider_factory=provider_factory,
                 client_run_id=turn_id,
-                db_session_factory=SessionLocal,
+                db_session_factory=ws_session_factory,
             ):
                 if active_turn_id != turn_id:
                     break
@@ -549,7 +605,8 @@ async def cooking_realtime_session_ws(
             text = await _transcribe_voice_event(
                 event,
                 session=session,
-                service=service,
+                audio_upload_max_bytes=audio_upload_max_bytes,
+                resolve_realtime_provider=_resolve_realtime_provider,
                 send_json=send_json,
                 turn_id=turn_id,
                 expose_turn_id=expose_turn_id,

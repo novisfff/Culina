@@ -40,6 +40,7 @@ class ProgressiveDraftPublisher:
         optional_stream_writer: Callable[[], Any],
         persistent_progress_writer: Callable[[Any, WorkspaceGraphState], Any],
         registered_revert_adapters: frozenset[str] = frozenset(),
+        flush_stream_deltas: Callable[[], None] | None = None,
     ) -> None:
         self.db = db
         self.service = service
@@ -48,6 +49,7 @@ class ProgressiveDraftPublisher:
         self.optional_stream_writer = optional_stream_writer
         self.persistent_progress_writer = persistent_progress_writer
         self.registered_revert_adapters = registered_revert_adapters
+        self.flush_stream_deltas = flush_stream_deltas
         self.timeline = AITimelineService(db)
 
     def create_publisher(
@@ -59,6 +61,8 @@ class ProgressiveDraftPublisher:
         round_index: int | None = None,
     ) -> Callable[[dict[str, Any]], dict[str, Any]]:
         def publish(draft_payload: dict[str, Any]) -> dict[str, Any]:
+            if self.flush_stream_deltas is not None:
+                self.flush_stream_deltas()
             run = lock_run_for_transition(
                 self.db,
                 family_id=state["family_id"],

@@ -156,7 +156,11 @@ def _policy_checksum(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def lock_family_policy(db: Session, *, family_id: str) -> ModelUsageFamilyPolicy:
+def lock_family_policy(
+    db: Session,
+    *,
+    family_id: str,
+) -> ModelUsageFamilyPolicy:
     pointer = db.scalar(
         select(ModelUsageFamilyPolicy)
         .where(ModelUsageFamilyPolicy.family_id == family_id)
@@ -195,6 +199,9 @@ def lock_current_policy(
     family_id: str,
 ) -> tuple[ModelUsageFamilyPolicy, ModelUsagePolicyVersion]:
     pointer = lock_family_policy(db, family_id=family_id)
+    # Keep a locking read on the version row as well: under MySQL REPEATABLE
+    # READ, a non-locking SELECT would consult an earlier consistent-read
+    # snapshot and miss a policy version inserted after this transaction began.
     policy = _require_current_policy(db, pointer, for_update=True)
     return pointer, policy
 

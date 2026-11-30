@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
 from app.core.enums import FamilyModelProviderStatus, FamilyModelSecretStatus
@@ -331,3 +332,58 @@ class FamilyModelConfigurationResolver:
             secret_version_id=version.id,
             api_key=credential,
         )
+
+
+def build_dispatch_credential_resolver(
+    resolver: FamilyModelConfigurationResolver,
+    *,
+    session_factory: Callable[[], Session],
+    resolver_factory: Callable[[Session], FamilyModelConfigurationResolver],
+    default_session_factory: Callable[[], Session] | None = None,
+) -> Callable[
+    [ResolvedCapabilityBinding | ResolvedSearchProfile, str | None],
+    DispatchCredential,
+]:
+    """Build a dispatch-credential callback decoupled from request-scoped sessions.
+
+    Long-lived HTTP/WebSocket providers can outlive the request or handshake
+    session that resolved their binding. On pooled engines (e.g. MySQL or
+    file-backed SQLite QueuePool), resolve credentials in a short-lived Session
+    and immediately release the connection before dialing the provider. On
+    in-memory SQLite StaticPool fixtures, delegate directly to ``resolver``.
+    """
+
+    db = getattr(resolver, "db", None)
+    get_bind = getattr(db, "get_bind", None)
+    bind = get_bind() if callable(get_bind) else None
+    bind_dialect = getattr(getattr(bind, "dialect", None), "name", None)
+    bind_pool = getattr(bind, "pool", None)
+    if (
+        bind is None
+        or bind_dialect is None
+        or (bind_dialect == "sqlite" and isinstance(bind_pool, StaticPool))
+    ):
+        return resolver.resolve_dispatch_credential
+
+    if default_session_factory is not None and session_factory is default_session_factory:
+        credential_session_factory: Callable[[], Session] = sessionmaker(
+            bind=bind,
+            autoflush=False,
+            autocommit=False,
+            future=True,
+            class_=Session,
+        )
+    else:
+        credential_session_factory = session_factory
+
+    def resolve_ephemeral(
+        binding: ResolvedCapabilityBinding | ResolvedSearchProfile,
+        credential_secret_version_id: str | None,
+    ) -> DispatchCredential:
+        with credential_session_factory() as credential_db:
+            return resolver_factory(credential_db).resolve_dispatch_credential(
+                binding,
+                credential_secret_version_id,
+            )
+
+    return resolve_ephemeral

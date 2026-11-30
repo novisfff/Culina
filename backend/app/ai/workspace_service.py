@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.pool import StaticPool
 
 from app.ai.kitchen.context import load_agent_context
 from app.ai.kitchen.recipe_drafts import (
@@ -17,6 +18,7 @@ from app.ai.kitchen.recipe_drafts import (
 )
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.observability.tracer import AIRunTracer
+from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.runtime.provider import (
     BaseChatProvider,
     FamilyChatProviderFactory,
@@ -52,6 +54,8 @@ from app.models.domain import (
     AITaskDraft,
 )
 from app.services.ai_operations.approval_decisions import apply_ai_approval_decision
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+from app.services.ai_operations.execution_scope import RunExecutionScope
 from app.services.ai_operations.approval_requests import create_ai_draft_approval
 from app.services.ai_operations.drafts import draft_preview_summary, normalize_ai_draft_payload
 from app.services.ai_operations.experience import create_inventory_quick_draft_from_card, record_recommendation_selection_for_card
@@ -228,10 +232,11 @@ class AIApplicationService:
         )
         self.db.add(run)
         self.db.flush()
+        run_id = run.id
         tracer = AIRunTracer(
             db=self.db,
             family_id=family_id,
-            run_id=run.id,
+            run_id=run_id,
             conversation_id=None,
             user_id=user_id,
         )
@@ -240,6 +245,20 @@ class AIApplicationService:
             "recipe_draft.initialize",
             payload={"subjectKeys": sorted(subject.keys()), "generateImage": generate_image},
         )
+        # Claim lease, install ExecutionFence, commit the initial running record
+        # + lease (releasing the DB connection before LLM network I/O), and
+        # register with the shared RunHeartbeatManager via the same
+        # RunExecutionScope lifecycle used by workspace chat runs.
+        scope = RunExecutionScope(self.db, family_id=family_id, run_id=run_id)
+        scope.start()
+        guarded_provider = GuardedChatProvider(provider, scope.before_dispatch)
+        db_bind = self.db.get_bind()
+        bind_dialect = getattr(getattr(db_bind, "dialect", None), "name", None)
+        is_sqlite_static_pool = (
+            bind_dialect == "sqlite"
+            and isinstance(getattr(db_bind, "pool", None), StaticPool)
+        )
+        release_read_tx_after_tool = not is_sqlite_static_pool
         tool_executor = ToolExecutor(
             build_workspace_tool_registry(),
             ToolContext(
@@ -247,7 +266,7 @@ class AIApplicationService:
                 family_id=family_id,
                 user_id=user_id,
                 conversation_id="recipe-draft",
-                run_id=run.id,
+                run_id=run_id,
                 generation_contracts=frozenset(generation_contracts or ()),
             ),
             allowed_tools={"ingredient.search", "recipe.create_draft"},
@@ -261,66 +280,130 @@ class AIApplicationService:
             nonlocal draft_output
             if name not in {"ingredient.search", "recipe.create_draft"}:
                 return {"error": f"独立菜谱生成不允许调用 {name}", "code": "unavailable_tool"}
-            output = tool_executor.call(name, payload)
-            if name == "recipe.create_draft":
-                draft_output = output.get("draft") if isinstance(output.get("draft"), dict) else None
-            return output
+            try:
+                output = tool_executor.call(name, payload)
+                if name == "recipe.create_draft":
+                    draft_output = output.get("draft") if isinstance(output.get("draft"), dict) else None
+                return output
+            finally:
+                if (
+                    release_read_tx_after_tool
+                    and self.db.in_transaction()
+                    and not self.db.new
+                    and not self.db.dirty
+                    and not self.db.deleted
+                ):
+                    self.db.rollback()
 
-        try:
-            provider_kwargs: dict[str, Any] = {
-                "system": system,
-                "user": user_prompt,
-                "tools": lambda: [ingredient_search_tool, recipe_tool],
-                "tool_handler": call_recipe_tool,
-                "max_rounds": 4,
-            }
-            if "trace_recorder" in inspect.signature(provider.generate_with_tools).parameters:
-                provider_kwargs["trace_recorder"] = LLMExchangeRecorder(
-                    db=self.db,
-                    family_id=family_id,
-                    run_id=run.id,
-                    conversation_id=None,
-                    trace_id=tracer.trace_id,
-                    user_id=user_id,
-                    binding=getattr(provider, "binding", None),
-                )
-            if "usage_attribution" in inspect.signature(provider.generate_with_tools).parameters:
-                provider_kwargs["usage_attribution"] = UsageAttribution(
-                    family_id=family_id,
-                    attribution_kind=ModelUsageAttributionKind.USER,
-                    actor_user_id=user_id,
-                    operation_source=ModelUsageOperationSource.INTERACTIVE,
-                    logical_operation_id=run.id,
-                )
-            result = provider.generate_with_tools(**provider_kwargs)
-        except Exception as exc:
-            result = None
-            error = str(exc)
-        else:
-            error = result.error
-        draft = None
-        image_render_payload = None
+        draft: dict[str, Any] | None = None
+        image_render_payload: dict[str, Any] | None = None
         status = "failed"
-        if result is not None and result.status == "completed" and draft_output:
-            draft = draft_output
-            status = "completed"
-            error = None
-            image_render_payload = build_recipe_image_render_payload(draft) if generate_image else None
-        elif result is not None and result.status == "completed":
-            error = error or "model did not call recipe.create_draft"
-        else:
-            error = error or "AI recipe draft provider is unavailable"
+        error: str | None = None
+        scope_failed = True
+        lease_lost = False
+        try:
+            try:
+                provider_kwargs: dict[str, Any] = {
+                    "system": system,
+                    "user": user_prompt,
+                    "tools": lambda: [ingredient_search_tool, recipe_tool],
+                    "tool_handler": call_recipe_tool,
+                    "max_rounds": 4,
+                }
+                if "trace_recorder" in inspect.signature(provider.generate_with_tools).parameters:
+                    provider_kwargs["trace_recorder"] = LLMExchangeRecorder(
+                        db=self.db,
+                        family_id=family_id,
+                        run_id=run_id,
+                        conversation_id=None,
+                        trace_id=tracer.trace_id,
+                        user_id=user_id,
+                        binding=getattr(provider, "binding", None),
+                    )
+                if "usage_attribution" in inspect.signature(provider.generate_with_tools).parameters:
+                    provider_kwargs["usage_attribution"] = UsageAttribution(
+                        family_id=family_id,
+                        attribution_kind=ModelUsageAttributionKind.USER,
+                        actor_user_id=user_id,
+                        operation_source=ModelUsageOperationSource.INTERACTIVE,
+                        logical_operation_id=run_id,
+                    )
+                result = guarded_provider.generate_with_tools(**provider_kwargs)
+            except ExecutionLeaseLost:
+                raise
+            except Exception as exc:
+                result = None
+                error = str(exc)
+            else:
+                error = result.error
 
-        run.output_summary = "已生成可编辑的菜谱草稿。" if status == "completed" else "AI 菜谱生成失败，请稍后重试。"
-        run.status = status
-        run.model = (result.model if result is not None else None) or getattr(provider, "model_name", "")
-        run.output = {"recipeDraft": draft, "imageRenderPayload": image_render_payload}
-        run.tool_calls = tool_executor.records()
-        run.error = error
-        self.db.flush()
+            if result is not None and result.status == "completed" and draft_output:
+                draft = draft_output
+                status = "completed"
+                error = None
+                image_render_payload = build_recipe_image_render_payload(draft) if generate_image else None
+            elif result is not None and result.status == "completed":
+                error = error or "model did not call recipe.create_draft"
+            else:
+                error = error or "AI recipe draft provider is unavailable"
+
+            assert scope.fence is not None
+            scope.fence.check(force=True)
+            persisted = self.db.scalar(
+                select(AIAgentRun)
+                .where(AIAgentRun.id == run_id, AIAgentRun.family_id == family_id)
+                .execution_options(populate_existing=True)
+            )
+            if persisted is not None:
+                run = persisted
+            run.output_summary = "已生成可编辑的菜谱草稿。" if status == "completed" else "AI 菜谱生成失败，请稍后重试。"
+            run.status = status
+            run.model = (result.model if result is not None else None) or getattr(provider, "model_name", "")
+            run.output = {"recipeDraft": draft, "imageRenderPayload": image_render_payload}
+            run.tool_calls = tool_executor.records()
+            run.error = error
+            self.db.flush()
+            scope_failed = False
+        except ExecutionLeaseLost:
+            lease_lost = True
+        finally:
+            try:
+                scope.close(failed=scope_failed)
+            except ExecutionLeaseLost:
+                lease_lost = True
+
+        if lease_lost:
+            try:
+                persisted = self.db.scalar(
+                    select(AIAgentRun)
+                    .where(AIAgentRun.id == run_id, AIAgentRun.family_id == family_id)
+                    .execution_options(populate_existing=True)
+                )
+                recovered_error = (
+                    persisted.error
+                    if persisted is not None and persisted.error
+                    else "处理因执行租约失效而中止，模型调用结果未确认。未自动重发；手动重试可能再次计费。"
+                )
+            finally:
+                if (
+                    release_read_tx_after_tool
+                    and self.db.in_transaction()
+                    and not self.db.new
+                    and not self.db.dirty
+                    and not self.db.deleted
+                ):
+                    self.db.rollback()
+            return {
+                "draft": None,
+                "agent_run_id": run_id,
+                "status": "failed",
+                "error": recovered_error,
+                "image_render_payload": None,
+            }
+
         return {
             "draft": draft,
-            "agent_run_id": run.id,
+            "agent_run_id": run_id,
             "status": status,
             "error": error,
             "image_render_payload": image_render_payload,

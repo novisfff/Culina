@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     mysql_database: str = "culina"
     mysql_user: str = "culina"
     mysql_password: str = ""
+    db_pool_size: int = 20
+    db_max_overflow: int = 30
+    db_pool_timeout_seconds: int = 15
+    db_pool_recycle_seconds: int = 1800
     jwt_secret: str = LOCAL_DEVELOPMENT_JWT_SECRET
     access_token_expire_minutes: int = 15
     refresh_session_expire_days: int = 30
@@ -108,6 +112,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_safe_runtime_settings(self) -> "Settings":
+        if self.db_pool_size <= 0:
+            raise ValueError("DB_POOL_SIZE must be positive")
+        if self.db_max_overflow < 0:
+            raise ValueError("DB_MAX_OVERFLOW must be non-negative")
+        if self.db_pool_timeout_seconds <= 0:
+            raise ValueError("DB_POOL_TIMEOUT_SECONDS must be positive")
+        if self.db_pool_recycle_seconds <= 0:
+            raise ValueError("DB_POOL_RECYCLE_SECONDS must be positive")
         if self.access_token_expire_minutes <= 0:
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be positive")
         if not 1 <= self.refresh_session_expire_days <= 30:

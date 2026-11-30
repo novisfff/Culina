@@ -19,6 +19,7 @@ from app.services.ai_operations.status import normalize_operation_statuses
 
 logger = logging.getLogger(__name__)
 WAITING = {"waiting_approval", "waiting_input"}
+RECOVERABLE_FEATURE_KEYS = ("ai_workspace_chat", "aiRecipeDraft")
 
 
 def _abandoned(run: AIAgentRun, lease: AIRunExecutionLease | None, now: datetime) -> bool:
@@ -131,7 +132,7 @@ def recover_expired_runs(db: Session, limit: int = 50, family_id: str | None = N
     claim = AIAgentRun.context_summary["_streamResumeClaim"].as_string()
     idle = AIRunExecutionLease.worker_id.is_(None)
     query = select(AIAgentRun.id, AIAgentRun.family_id).outerjoin(AIRunExecutionLease, AIRunExecutionLease.run_id == AIAgentRun.id).where(
-        AIAgentRun.feature_key == "ai_workspace_chat",
+        AIAgentRun.feature_key.in_(RECOVERABLE_FEATURE_KEYS),
         or_(
             and_(AIRunExecutionLease.worker_id.is_not(None), or_(AIRunExecutionLease.lease_until <= now, AIRunExecutionLease.lease_until.is_(None))),
             and_(idle, AIAgentRun.status.in_(["pending", "running", "cancelling"]), func.coalesce(AIRunExecutionLease.heartbeat_at, AIAgentRun.created_at) <= cutoff),

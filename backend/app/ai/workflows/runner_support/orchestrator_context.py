@@ -87,7 +87,7 @@ class OrchestratorContextBuilder:
                 current_message_attachments=list(state.get("current_message_attachments") or []),
                 generation_contracts=frozenset(state.get("generation_contracts") or []),
                 stream_writer=stream_writer,
-                cancel_check=lambda: runner._cancel_requested(state["run_id"]),
+                cancel_check=lambda: runner._cancel_requested_throttled(state["run_id"]),
                 tracer=trace_context.tracer,
                 trace_parent_span_id=trace_context.graph_span.span_id,
                 trace_round_index=trace_context.round_index,

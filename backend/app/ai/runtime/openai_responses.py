@@ -615,15 +615,17 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         else:
             fingerprint = hashlib.sha256(canonical_json(fingerprint_payload).encode("utf-8")).hexdigest()
         input_estimate = max(1, (len(canonical_json(request_input)) + 3) // 4)
-        return adapter.start_round(
-            usage_attribution,
-            provider_round=provider_round,
-            attempt_index=attempt_index,
-            model=selected_model or self.model_name,
-            input_estimate=input_estimate,
-            output_cap=output_cap or self._output_cap(),
-            fingerprint=fingerprint,
-        )
+        round_kwargs: dict[str, Any] = {
+            "provider_round": provider_round,
+            "attempt_index": attempt_index,
+            "model": selected_model or self.model_name,
+            "input_estimate": input_estimate,
+            "output_cap": output_cap or self._output_cap(),
+            "fingerprint": fingerprint,
+        }
+        if isinstance(adapter, LLMUsageAdapter):
+            round_kwargs["dispatch_immediately"] = True
+        return adapter.start_round(usage_attribution, **round_kwargs)
 
     def _send_responses_request(
         self,
@@ -669,7 +671,10 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
                     None,
                     None,
                 )
-            permit = metered_attempt.prepare_dispatch()
+            permit = (
+                getattr(metered_attempt, "dispatch_permit", None)
+                or metered_attempt.prepare_dispatch()
+            )
             try:
                 stream = create_stream_once(
                     lambda **payload: self._dispatch_responses_request(payload, permit=permit),

@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, Mapping
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.utils import create_id, utcnow
@@ -553,6 +553,43 @@ class AITimelineService:
         )
         if limit is not None:
             query = query.limit(max(0, int(limit)))
+        return [self._event_value(item) for item in self.db.scalars(query)]
+
+    def replay_for_run(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        run_id: str,
+        message_ids: Iterable[str] = (),
+    ) -> list[TimelineEvent]:
+        """Replay only timeline events belonging to one run and its anchor messages.
+
+        Unlike ``replay(after_sequence=...)``, this remains bounded to the target
+        run even when an older ``client_run_id`` is replayed after newer turns
+        have already appended events to the same conversation.
+        """
+        self._load_conversation(family_id=family_id, conversation_id=conversation_id)
+        normalized_message_ids = tuple(
+            dict.fromkeys(str(item).strip() for item in message_ids if str(item or "").strip())
+        )
+        run_filter = (
+            or_(
+                AIConversationEvent.run_id == run_id,
+                AIConversationEvent.message_id.in_(normalized_message_ids),
+            )
+            if normalized_message_ids
+            else (AIConversationEvent.run_id == run_id)
+        )
+        query = (
+            select(AIConversationEvent)
+            .where(
+                AIConversationEvent.family_id == family_id,
+                AIConversationEvent.conversation_id == conversation_id,
+                run_filter,
+            )
+            .order_by(AIConversationEvent.sequence.asc())
+        )
         return [self._event_value(item) for item in self.db.scalars(query)]
 
     def has_terminal(self, *, conversation_id: str, message_id: str) -> bool:

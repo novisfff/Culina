@@ -6,16 +6,26 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from threading import Lock
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError, TimeoutError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.util import identity_key
 
 from app.core.config import get_settings
-from app.core.enums import ModelUsageCapability, ModelUsagePricingStatus
+from app.core.enums import (
+    ModelUsageCapability,
+    ModelUsagePricingStatus,
+    ModelUsageReservationStatus,
+)
 from app.core.utils import utcnow
 from app.db.session import SessionLocal
+from app.models.model_usage import ModelUsagePolicyVersion, ModelUsageReservation
+from app.services.model_usage.dispatch import prepare_usage_dispatch_in_session
 from app.services.model_usage.errors import (
+    ModelUsageDispatchRecoveryRequired,
     ModelUsageLedgerUnavailable,
     ModelUsageProofConsumed,
+    ModelUsageStateError,
 )
 from app.services.model_usage.periods import BillingPeriod, shanghai_billing_period
 from app.services.model_usage.outage_latch import ModelUsageOutageLatch
@@ -104,7 +114,7 @@ process_fail_open_permit_registry = FailOpenPermitRegistry()
 process_model_usage_outage_latch = ModelUsageOutageLatch()
 
 
-def _prepare_monitoring_dispatch_eligibility(
+def _prepare_locked_policy_and_monitoring_proof(
     db: Session,
     *,
     context: UsageContext,
@@ -112,7 +122,11 @@ def _prepare_monitoring_dispatch_eligibility(
     fingerprint: str,
     at: datetime,
     proof_ttl: timedelta = PROOF_TTL,
-) -> tuple[DispatchEligibilityProof | None, PreparedReservationAdmission | None]:
+) -> tuple[
+    ModelUsagePolicyVersion,
+    DispatchEligibilityProof | None,
+    PreparedReservationAdmission | None,
+]:
     try:
         _, policy = lock_current_policy(
             db,
@@ -121,7 +135,7 @@ def _prepare_monitoring_dispatch_eligibility(
     except ValueError:
         raise ModelUsageLedgerUnavailable()
     if policy.hard_limit_enabled:
-        return None, None
+        return policy, None, None
     subject = resolve_subject(db, context.attribution)
     price = select_price_snapshot(db, context, estimate, at=at)
     period = shanghai_billing_period(at)
@@ -161,6 +175,26 @@ def _prepare_monitoring_dispatch_eligibility(
         policy=policy,
         subject=subject,
         price=price,
+    )
+    return policy, proof, admission
+
+
+def _prepare_monitoring_dispatch_eligibility(
+    db: Session,
+    *,
+    context: UsageContext,
+    estimate: UsageEstimate,
+    fingerprint: str,
+    at: datetime,
+    proof_ttl: timedelta = PROOF_TTL,
+) -> tuple[DispatchEligibilityProof | None, PreparedReservationAdmission | None]:
+    _policy, proof, admission = _prepare_locked_policy_and_monitoring_proof(
+        db,
+        context=context,
+        estimate=estimate,
+        fingerprint=fingerprint,
+        at=at,
+        proof_ttl=proof_ttl,
     )
     return proof, admission
 
@@ -322,13 +356,15 @@ class ModelUsageFacade:
         reservation_at = at or self._clock()
         try:
             with self._session_factory() as db:
-                proof, prepared_admission = _prepare_monitoring_dispatch_eligibility(
-                    db,
-                    context=context,
-                    estimate=estimate,
-                    fingerprint=fingerprint,
-                    at=reservation_at,
-                    proof_ttl=self._proof_ttl,
+                locked_policy, proof, prepared_admission = (
+                    _prepare_locked_policy_and_monitoring_proof(
+                        db,
+                        context=context,
+                        estimate=estimate,
+                        fingerprint=fingerprint,
+                        at=reservation_at,
+                        proof_ttl=self._proof_ttl,
+                    )
                 )
                 decision = reserve_usage_in_session(
                     db,
@@ -340,7 +376,17 @@ class ModelUsageFacade:
                         proof.policy_version_id if proof is not None else None
                     ),
                     prepared_admission=prepared_admission,
+                    preloaded_policy=locked_policy,
                 )
+                if decision.decision != "allowed" or (
+                    decision.reservation_status is not None
+                    and decision.reservation_status is not ModelUsageReservationStatus.RESERVED
+                ):
+                    # A definitive non-send decision (already_accounted or blocked)
+                    # or an existing reservation past RESERVED (e.g. DISPATCHING)
+                    # was already observed from the ledger; never fall back to
+                    # fail-open if the trailing commit disconnects.
+                    proof = None
                 db.commit()
                 return decision
         except ModelUsageLedgerUnavailable:
@@ -374,4 +420,152 @@ class ModelUsageFacade:
                 price_version_id=proof.price_version_id,
                 pricing_status=proof.pricing_status,
                 fail_open_permit=permit,
+            )
+
+    def reserve_and_prepare_dispatch(
+        self,
+        context: UsageContext,
+        estimate: UsageEstimate,
+        *,
+        fingerprint: str,
+        recovery_policy: ProviderRecoveryPolicy | None = None,
+        at: datetime | None = None,
+    ) -> tuple[ReservationDecision, DispatchPermit | None]:
+        """Combine reserve + prepare_dispatch into one DB transaction for immediate sends.
+
+        Preserves identical admission, credential authorization, replay, and
+        monitoring fail-open invariants while saving one DB transaction and
+        redundant policy/reservation queries on every LLM provider round.
+        """
+        effective_recovery_policy = recovery_policy or ProviderRecoveryPolicy.none()
+        proof: DispatchEligibilityProof | None = None
+        prepared_admission: PreparedReservationAdmission | None = None
+        reservation_at = at or self._clock()
+        try:
+            with self._session_factory() as db:
+                locked_policy, proof, prepared_admission = (
+                    _prepare_locked_policy_and_monitoring_proof(
+                        db,
+                        context=context,
+                        estimate=estimate,
+                        fingerprint=fingerprint,
+                        at=reservation_at,
+                        proof_ttl=self._proof_ttl,
+                    )
+                )
+                decision = reserve_usage_in_session(
+                    db,
+                    context,
+                    estimate,
+                    fingerprint=fingerprint,
+                    at=reservation_at,
+                    expected_policy_version_id=(
+                        proof.policy_version_id if proof is not None else None
+                    ),
+                    prepared_admission=prepared_admission,
+                    preloaded_policy=locked_policy,
+                )
+                if decision.decision != "allowed" or decision.reservation_id is None:
+                    # Never exchange the monitoring proof for a fail-open permit
+                    # once the ledger has already returned a definitive replay
+                    # (already_accounted) or policy denial.
+                    proof = None
+                    db.commit()
+                    return decision, None
+                if decision.reservation_status is ModelUsageReservationStatus.DISPATCHING:
+                    # reserve_usage_in_session already locked this attempt's
+                    # reservation FOR UPDATE and observed DISPATCHING. Clear the
+                    # monitoring proof and fail closed immediately without a
+                    # second DB lookup or commit so a disconnect can never issue
+                    # a duplicate fail-open send permit.
+                    proof = None
+                    raise ModelUsageDispatchRecoveryRequired(
+                        "model_usage_dispatch_recovery_required"
+                    )
+                if (
+                    decision.reservation_status is not None
+                    and decision.reservation_status is not ModelUsageReservationStatus.RESERVED
+                ):
+                    proof = None
+                    raise ModelUsageStateError("reservation_not_dispatchable")
+                cached_reservation = db.identity_map.get(
+                    identity_key(ModelUsageReservation, (decision.reservation_id,))
+                )
+                preloaded_reservation = (
+                    cached_reservation
+                    if isinstance(cached_reservation, ModelUsageReservation)
+                    and not sa_inspect(cached_reservation).expired
+                    else None
+                )
+                dispatch_outcome = prepare_usage_dispatch_in_session(
+                    db,
+                    reservation_id=decision.reservation_id,
+                    fingerprint=fingerprint,
+                    recovery_policy=effective_recovery_policy,
+                    at=reservation_at,
+                    preloaded_policy=locked_policy,
+                    preloaded_reservation=preloaded_reservation,
+                )
+                if dispatch_outcome.decision == "blocked":
+                    proof = None
+                    db.commit()
+                    return (
+                        ReservationDecision.blocked(
+                            dispatch_outcome.error_code or "model_usage_blocked",
+                            period_start=dispatch_outcome.period_start,
+                            policy_version_id=dispatch_outcome.policy_version_id,
+                        ),
+                        None,
+                    )
+                if dispatch_outcome.decision == "recovery_required":
+                    # The attempt is already DISPATCHING in the ledger and this
+                    # branch wrote nothing; clear proof and fail closed without
+                    # an unnecessary commit so a connection drop can never issue
+                    # a second send permit.
+                    proof = None
+                    raise ModelUsageDispatchRecoveryRequired(
+                        dispatch_outcome.error_code
+                        or "model_usage_dispatch_recovery_required"
+                    )
+                permit = dispatch_outcome.require_first_send_permit()
+                db.commit()
+                return decision, permit
+        except ModelUsageLedgerUnavailable:
+            return ReservationDecision.blocked("model_usage_ledger_unavailable"), None
+        except SQLAlchemyError as exc:
+            if proof is None or not is_model_usage_ledger_unavailable(exc):
+                return ReservationDecision.blocked("model_usage_ledger_unavailable"), None
+            dispatch_at = self._clock()
+            if shanghai_billing_period(dispatch_at) != proof.period:
+                return ReservationDecision.blocked("model_usage_ledger_unavailable"), None
+            try:
+                permit = exchange_proof_for_permit(
+                    proof,
+                    registry=self._registry,
+                    at=dispatch_at,
+                )
+                consumed_permit = self.consume_fail_open_dispatch_permit(
+                    permit,
+                    at=dispatch_at,
+                )
+            except ModelUsageProofConsumed:
+                return ReservationDecision.blocked("model_usage_ledger_unavailable"), None
+            self._outage_latch.record_exact_attempt(
+                family_id=proof.family_id,
+                subject_key=proof.subject_key,
+                capability=proof.capability,
+                client_attempt_id=proof.client_attempt_id,
+                occurred_at=dispatch_at,
+                source_instance=self._source_instance,
+            )
+            return (
+                ReservationDecision(
+                    decision="fail_open",
+                    subject_key=proof.subject_key,
+                    policy_version_id=proof.policy_version_id,
+                    price_version_id=proof.price_version_id,
+                    pricing_status=proof.pricing_status,
+                    fail_open_permit=consumed_permit,
+                ),
+                consumed_permit,
             )

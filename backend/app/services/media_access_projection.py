@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.models.domain import MediaAsset
 from app.services.media_references import media_reference_id
@@ -70,4 +72,38 @@ def rehydrate_media_access(db: Session, *, family_id: str, payload: Any) -> Any:
         )
     )
     projected = _project_media_references(payload, {asset.id: serialize_media(asset) for asset in assets})
+    return None if projected is _OMIT else projected
+
+
+def rehydrate_media_access_ephemeral(bind: Any, *, family_id: str, payload: Any) -> Any:
+    """Rehydrate media references with a short-lived Session only when needed.
+
+    Safe for long-running SSE streams: events with no media references never
+    borrow a pooled connection or start a database transaction.
+    """
+    media_ids: set[str] = set()
+    _collect_media_reference_ids(payload, media_ids)
+    if not media_ids:
+        return payload
+    sqlite_lock = None
+    if getattr(getattr(bind, "dialect", None), "name", None) == "sqlite" and isinstance(
+        getattr(bind, "pool", None), StaticPool
+    ):
+        from app.ai.workflows.checkpoint import _SQLITE_CHECKPOINT_LOCK
+
+        sqlite_lock = _SQLITE_CHECKPOINT_LOCK
+    with sqlite_lock or nullcontext():
+        with Session(bind=bind) as db:
+            assets = list(
+                db.scalars(
+                    select(MediaAsset).where(
+                        MediaAsset.family_id == family_id,
+                        MediaAsset.id.in_(media_ids),
+                    )
+                )
+            )
+            projected = _project_media_references(
+                payload,
+                {asset.id: serialize_media(asset) for asset in assets},
+            )
     return None if projected is _OMIT else projected

@@ -147,3 +147,35 @@ def test_orphan_cancellation_also_cancels_pending_interaction(db):
     assert recover(db) == 1
     part = next(p for p in db.get(AIMessage, mid).parts if p['id'] == 'input')
     assert part['status'] == 'cancelled'
+
+
+def test_abandoned_recipe_draft_run_is_recovered_while_active_lease_is_preserved(db):
+    from app.services.ai_operations.execution_lease import claim_execution
+
+    draft_run = AIAgentRun(
+        id='run-recipe-draft-orphan',
+        family_id='family-service',
+        conversation_id=None,
+        agent_key='recipe_draft_agent',
+        feature_key='aiRecipeDraft',
+        intent='recipe_draft',
+        status='running',
+        created_by='user-service',
+    )
+    db.add(draft_run)
+    db.flush()
+    lease = claim_execution(db, family_id='family-service', run_id=draft_run.id)
+    db.commit()
+
+    # Live lease prevents premature recovery while generation is still running.
+    assert recover(db) == 0
+    assert db.get(AIAgentRun, draft_run.id).status == 'running'
+
+    # Once the worker dies and its lease expires, the reaper transitions it to failed.
+    row = db.get(AIRunExecutionLease, lease.run_id)
+    row.lease_until = utcnow() - timedelta(seconds=1)
+    db.commit()
+    assert recover(db) == 1
+    recovered_run = db.get(AIAgentRun, draft_run.id)
+    assert recovered_run.status == 'failed'
+    assert recover(db) == 0

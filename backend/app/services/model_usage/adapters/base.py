@@ -155,13 +155,23 @@ class MeteredProviderAdapter:
         *,
         fingerprint: str,
         at: datetime | None = None,
+        dispatch_immediately: bool = False,
     ) -> MeteredProviderAttempt:
-        decision = self.usage_facade.reserve(
-            context,
-            estimate,
-            fingerprint=fingerprint,
-            at=at,
-        )
+        pre_dispatched_permit: DispatchPermit | None = None
+        if dispatch_immediately and hasattr(self.usage_facade, "reserve_and_prepare_dispatch"):
+            decision, pre_dispatched_permit = self.usage_facade.reserve_and_prepare_dispatch(
+                context,
+                estimate,
+                fingerprint=fingerprint,
+                at=at,
+            )
+        else:
+            decision = self.usage_facade.reserve(
+                context,
+                estimate,
+                fingerprint=fingerprint,
+                at=at,
+            )
         if decision.decision == "blocked":
             raise ModelUsageBlocked(
                 decision.error_code or "model_usage_blocked",
@@ -176,7 +186,7 @@ class MeteredProviderAdapter:
             raise ModelUsageContractError("provider_attempt_reservation_missing")
         if decision.decision == "fail_open" and decision.fail_open_permit is None:
             raise ModelUsageContractError("provider_attempt_fail_open_permit_missing")
-        return MeteredProviderAttempt(
+        attempt = MeteredProviderAttempt(
             usage_facade=self.usage_facade,
             session_factory=self.session_factory,
             signer=self.signer,
@@ -187,3 +197,9 @@ class MeteredProviderAdapter:
             fail_open_permit=decision.fail_open_permit,
             clock=self.clock,
         )
+        if pre_dispatched_permit is not None:
+            attempt._permit = pre_dispatched_permit
+            attempt._dispatched = True
+        elif dispatch_immediately:
+            attempt.prepare_dispatch(at=at)
+        return attempt
