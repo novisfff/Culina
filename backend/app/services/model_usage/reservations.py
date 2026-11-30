@@ -143,6 +143,7 @@ def _replay_reservation(
         provider_profile_version_id=reservation.provider_profile_version_id,
         credential_secret_version_id=reservation.credential_secret_version_id,
         search_profile_id=reservation.search_profile_id,
+        reservation_status=reservation.status,
     )
 
 

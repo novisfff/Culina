@@ -6,19 +6,26 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from threading import Lock
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError, TimeoutError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.util import identity_key
 
 from app.core.config import get_settings
-from app.core.enums import ModelUsageCapability, ModelUsagePricingStatus
+from app.core.enums import (
+    ModelUsageCapability,
+    ModelUsagePricingStatus,
+    ModelUsageReservationStatus,
+)
 from app.core.utils import utcnow
 from app.db.session import SessionLocal
-from app.models.model_usage import ModelUsagePolicyVersion
+from app.models.model_usage import ModelUsagePolicyVersion, ModelUsageReservation
 from app.services.model_usage.dispatch import prepare_usage_dispatch_in_session
 from app.services.model_usage.errors import (
     ModelUsageDispatchRecoveryRequired,
     ModelUsageLedgerUnavailable,
     ModelUsageProofConsumed,
+    ModelUsageStateError,
 )
 from app.services.model_usage.periods import BillingPeriod, shanghai_billing_period
 from app.services.model_usage.outage_latch import ModelUsageOutageLatch
@@ -371,8 +378,12 @@ class ModelUsageFacade:
                     prepared_admission=prepared_admission,
                     preloaded_policy=locked_policy,
                 )
-                if decision.decision != "allowed":
+                if decision.decision != "allowed" or (
+                    decision.reservation_status is not None
+                    and decision.reservation_status is not ModelUsageReservationStatus.RESERVED
+                ):
                     # A definitive non-send decision (already_accounted or blocked)
+                    # or an existing reservation past RESERVED (e.g. DISPATCHING)
                     # was already observed from the ledger; never fall back to
                     # fail-open if the trailing commit disconnects.
                     proof = None
@@ -461,6 +472,31 @@ class ModelUsageFacade:
                     proof = None
                     db.commit()
                     return decision, None
+                if decision.reservation_status is ModelUsageReservationStatus.DISPATCHING:
+                    # reserve_usage_in_session already locked this attempt's
+                    # reservation FOR UPDATE and observed DISPATCHING. Clear the
+                    # monitoring proof and fail closed immediately without a
+                    # second DB lookup or commit so a disconnect can never issue
+                    # a duplicate fail-open send permit.
+                    proof = None
+                    raise ModelUsageDispatchRecoveryRequired(
+                        "model_usage_dispatch_recovery_required"
+                    )
+                if (
+                    decision.reservation_status is not None
+                    and decision.reservation_status is not ModelUsageReservationStatus.RESERVED
+                ):
+                    proof = None
+                    raise ModelUsageStateError("reservation_not_dispatchable")
+                cached_reservation = db.identity_map.get(
+                    identity_key(ModelUsageReservation, (decision.reservation_id,))
+                )
+                preloaded_reservation = (
+                    cached_reservation
+                    if isinstance(cached_reservation, ModelUsageReservation)
+                    and not sa_inspect(cached_reservation).expired
+                    else None
+                )
                 dispatch_outcome = prepare_usage_dispatch_in_session(
                     db,
                     reservation_id=decision.reservation_id,
@@ -468,6 +504,7 @@ class ModelUsageFacade:
                     recovery_policy=effective_recovery_policy,
                     at=reservation_at,
                     preloaded_policy=locked_policy,
+                    preloaded_reservation=preloaded_reservation,
                 )
                 if dispatch_outcome.decision == "blocked":
                     proof = None

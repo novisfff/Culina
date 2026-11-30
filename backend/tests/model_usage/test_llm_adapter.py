@@ -456,3 +456,160 @@ def test_immediate_dispatch_replay_of_dispatching_never_fail_opens_on_commit_err
             fingerprint="hmac:replay-dispatching-commit-drop",
             dispatch_immediately=True,
         )
+
+
+def test_immediate_dispatch_replay_of_dispatching_never_re_reads_or_fail_opens_on_disconnect(
+    model_usage_db: Session,
+    receipt_signer: ProviderUsageReceiptSigner,
+    reservation_context,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.exc import OperationalError
+    from app.services.model_usage.facade import FailOpenPermitRegistry, ModelUsageOutageLatch
+
+    base_factory = sessionmaker(bind=model_usage_db.get_bind(), expire_on_commit=False)
+    healthy_adapter = LLMUsageAdapter(
+        provider="openai",
+        usage_facade=ModelUsageFacade(session_factory=base_factory, clock=lambda: NOW),
+        session_factory=base_factory,
+        signer=receipt_signer,
+        clock=lambda: NOW,
+    )
+    first = healthy_adapter.start_round(
+        reservation_context.attribution,
+        provider_round=1,
+        attempt_index=1,
+        model="gpt-test",
+        input_estimate=10,
+        output_cap=20,
+        fingerprint="hmac:replay-dispatching-second-read-drop",
+        dispatch_immediately=True,
+    )
+    assert first.reservation_id is not None
+    assert first.dispatch_permit is not None
+    assert first.dispatch_permit.send_kind == "first_send"
+
+    dispatch_calls: list[str] = []
+
+    def fail_on_second_lookup(*args, **kwargs):
+        dispatch_calls.append("called")
+        raise OperationalError(
+            "SELECT model_usage_reservations FOR UPDATE",
+            {},
+            Exception(2006, "MySQL server has gone away"),
+        )
+
+    monkeypatch.setattr(
+        "app.services.model_usage.facade.prepare_usage_dispatch_in_session",
+        fail_on_second_lookup,
+    )
+    latch = ModelUsageOutageLatch()
+    retry_adapter = LLMUsageAdapter(
+        provider="openai",
+        usage_facade=ModelUsageFacade(
+            session_factory=base_factory,
+            registry=FailOpenPermitRegistry(),
+            outage_latch=latch,
+            clock=lambda: NOW,
+        ),
+        session_factory=base_factory,
+        signer=receipt_signer,
+        clock=lambda: NOW,
+    )
+
+    with pytest.raises(ModelUsageDispatchRecoveryRequired):
+        retry_adapter.start_round(
+            reservation_context.attribution,
+            provider_round=1,
+            attempt_index=1,
+            model="gpt-test",
+            input_estimate=10,
+            output_cap=20,
+            fingerprint="hmac:replay-dispatching-second-read-drop",
+            dispatch_immediately=True,
+        )
+    # Must fail closed directly from the first locked reservation read without
+    # re-reading in prepare_usage_dispatch_in_session or issuing fail-open.
+    assert dispatch_calls == []
+    assert latch.pending_scoped_count == 0
+
+
+def test_replay_of_non_reserved_reservation_never_fail_opens_in_reserve_or_dispatch(
+    model_usage_db: Session,
+    receipt_signer: ProviderUsageReceiptSigner,
+    reservation_context,
+) -> None:
+    from sqlalchemy.exc import OperationalError
+    from app.core.enums import ModelUsageReservationStatus
+    from app.models.model_usage import ModelUsageReservation
+    from app.services.model_usage.errors import ModelUsageStateError
+    from app.services.model_usage.estimators import estimate_llm
+    from app.services.model_usage.facade import FailOpenPermitRegistry, ModelUsageOutageLatch
+
+    base_factory = sessionmaker(bind=model_usage_db.get_bind(), expire_on_commit=False)
+    facade = ModelUsageFacade(session_factory=base_factory, clock=lambda: NOW)
+    estimate = estimate_llm(input_tokens=10, cached_input_tokens=0, max_output_tokens=20)
+    decision, permit = facade.reserve_and_prepare_dispatch(
+        reservation_context,
+        estimate,
+        fingerprint="hmac:non-reserved-replay",
+        at=NOW,
+    )
+    assert decision.decision == "allowed"
+    assert decision.reservation_id is not None
+    assert permit is not None
+
+    class _FailingCommitSession:
+        def __init__(self, inner: Session) -> None:
+            self._inner = inner
+
+        def __enter__(self):
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+        def commit(self) -> None:
+            self._inner.rollback()
+            raise OperationalError("COMMIT", {}, Exception(2006, "MySQL server has gone away"))
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+    # Even standalone facade.reserve() must never exchange proof for fail_open
+    # when replaying an already-DISPATCHING attempt and trailing commit drops.
+    flaky_latch = ModelUsageOutageLatch()
+    flaky_facade = ModelUsageFacade(
+        session_factory=lambda: _FailingCommitSession(base_factory()),
+        registry=FailOpenPermitRegistry(),
+        outage_latch=flaky_latch,
+        clock=lambda: NOW,
+    )
+    reserve_retry = flaky_facade.reserve(
+        reservation_context,
+        estimate,
+        fingerprint="hmac:non-reserved-replay",
+        at=NOW,
+    )
+    assert reserve_retry.decision == "blocked"
+    assert reserve_retry.error_code == "model_usage_ledger_unavailable"
+    assert reserve_retry.fail_open_permit is None
+    assert flaky_latch.pending_scoped_count == 0
+
+    # Transition to RELEASED and confirm reserve_and_prepare_dispatch fails
+    # closed with ModelUsageStateError rather than fail-opening.
+    with base_factory() as db:
+        row = db.get(ModelUsageReservation, decision.reservation_id)
+        assert row is not None
+        row.status = ModelUsageReservationStatus.RELEASED
+        db.commit()
+
+    with pytest.raises(ModelUsageStateError, match="reservation_not_dispatchable"):
+        flaky_facade.reserve_and_prepare_dispatch(
+            reservation_context,
+            estimate,
+            fingerprint="hmac:non-reserved-replay",
+            at=NOW,
+        )
+    assert flaky_latch.pending_scoped_count == 0

@@ -19,6 +19,7 @@ from app.core.enums import (
     ModelUsageProviderOutcome,
     ModelUsageQuantitySource,
     ModelUsageRecoveryMode,
+    ModelUsageReservationStatus,
 )
 from app.services.model_usage.errors import (
     ModelUsageBlocked,
@@ -356,6 +357,7 @@ class ReservationDecision:
     provider_profile_version_id: str | None = None
     credential_secret_version_id: str | None = None
     search_profile_id: str | None = None
+    reservation_status: ModelUsageReservationStatus | None = None
 
     @classmethod
     def blocked(

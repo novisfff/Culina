@@ -561,6 +561,201 @@ def test_generate_recipe_draft_releases_connection_before_provider_call_on_expir
         engine.dispose()
 
 
+def test_generate_recipe_draft_marks_provider_started_and_blocks_stale_overwrite_after_recovery(
+    tmp_path,
+) -> None:
+    from datetime import timedelta
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import QueuePool
+
+    from app.core.enums import MembershipStatus, UserRole
+    from app.core.utils import utcnow
+    from app.db.base import Base
+    from app.models.domain import (
+        AIAgentRun,
+        AIRunExecutionLease,
+        Family,
+        Ingredient,
+        Membership,
+        User,
+    )
+    from app.services.ai_operations.run_recovery import recover_expired_runs
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'recipe_draft_fencing.db'}",
+        poolclass=QueuePool,
+        pool_size=4,
+        max_overflow=0,
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+    Base.metadata.create_all(engine)
+    SessionFactory = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True, class_=Session)
+    try:
+        with SessionFactory() as seed_db:
+            seed_db.add(Family(id="fam-rdf", name="菜谱围栏家庭", motto="", location=""))
+            seed_db.add(User(id="usr-rdf", username="usr-rdf", display_name="RDF", avatar_seed="R", is_active=True))
+            seed_db.add(
+                Membership(
+                    id="mem-rdf",
+                    family_id="fam-rdf",
+                    user_id="usr-rdf",
+                    role=UserRole.OWNER,
+                    status=MembershipStatus.ACTIVE,
+                )
+            )
+            seed_db.add(
+                Ingredient(
+                    id="ing-tomato-rdf",
+                    family_id="fam-rdf",
+                    name="番茄",
+                    category="蔬菜",
+                    default_unit="个",
+                    created_by="usr-rdf",
+                )
+            )
+            seed_db.commit()
+
+        observed: dict[str, object] = {}
+
+        class _SlowRecoverableRecipeProvider(BaseChatProvider):
+            model_name = "slow-recipe-model"
+
+            def generate(self, *, system: str, user: str) -> ChatProviderResult:
+                del system, user
+                return ChatProviderResult(text="", status="completed", model=self.model_name)
+
+            def generate_with_tools(
+                self,
+                *,
+                system: str,
+                user: str,
+                tools,
+                tool_handler,
+                trace_recorder=None,
+                usage_attribution=None,
+                max_rounds: int = 4,
+            ) -> ChatProviderResult:
+                del system, user, tools, trace_recorder, usage_attribution, max_rounds
+                # 1. Right upon entering the provider, provider_started must already
+                # be durably persisted as True and req_db must hold no active tx.
+                observed["in_transaction_at_entry"] = req_db.in_transaction()
+                with SessionFactory() as observer_db:
+                    lease_row = observer_db.scalar(
+                        select(AIRunExecutionLease).where(AIRunExecutionLease.family_id == "fam-rdf")
+                    )
+                    assert lease_row is not None
+                    observed["run_id"] = lease_row.run_id
+                    observed["provider_started_at_entry"] = lease_row.provider_started
+
+                # 2. Produce a valid recipe draft tool output.
+                draft = {
+                    "title": "番茄炒蛋",
+                    "servings": 2,
+                    "prep_minutes": 15,
+                    "difficulty": "easy",
+                    "ingredient_items": [
+                        {
+                            "ingredient_id": "ing-tomato-rdf",
+                            "ingredient_name": "番茄",
+                            "quantity": 2,
+                            "unit": "个",
+                            "note": "切块",
+                        }
+                    ],
+                    "steps": [
+                        {
+                            "title": "备菜",
+                            "text": "番茄洗净切块备用，大小尽量均匀，方便后续受热一致。",
+                            "icon": "tomato",
+                            "summary": "番茄切块",
+                            "estimated_minutes": 5,
+                            "tip": "切块均匀。",
+                            "key_points": ["切块"],
+                        },
+                        {
+                            "title": "翻炒",
+                            "text": "热锅少油中火翻炒番茄 3 分钟至出汁变软，保持火候稳定。",
+                            "icon": "pan",
+                            "summary": "炒出汤汁",
+                            "estimated_minutes": 7,
+                            "tip": "中火翻炒。",
+                            "key_points": ["出汁"],
+                        },
+                        {
+                            "title": "出锅",
+                            "text": "确认汤汁微浓后按口味调味，关火装盘趁热上桌。",
+                            "icon": "plate",
+                            "summary": "调味装盘",
+                            "estimated_minutes": 3,
+                            "tip": "出锅前尝味。",
+                            "key_points": ["尝味"],
+                        },
+                    ],
+                    "tips": "少油少盐。",
+                    "scene_tags": ["家常菜"],
+                }
+                tool_output = tool_handler("recipe.create_draft", {"draft": draft})
+                assert isinstance(tool_output.get("draft"), dict)
+
+                # 3. Simulate lease expiry and background reaper recovery in an
+                # independent session while this worker is still in flight.
+                with SessionFactory() as reaper_db:
+                    lease_row = reaper_db.get(AIRunExecutionLease, observed["run_id"])
+                    assert lease_row is not None
+                    lease_row.lease_until = utcnow() - timedelta(seconds=10)
+                    reaper_db.commit()
+                    observed["recovered_count"] = recover_expired_runs(reaper_db, family_id="fam-rdf")
+                    recovered_run = reaper_db.get(AIAgentRun, observed["run_id"])
+                    assert recovered_run is not None
+                    observed["recovered_status"] = recovered_run.status
+                    observed["recovered_error_code"] = recovered_run.error_code
+                    observed["recovered_error"] = recovered_run.error
+
+                # 4. Stale worker returns a completed result after recovery.
+                return ChatProviderResult(
+                    text=None,
+                    status="completed",
+                    model=self.model_name,
+                    tool_calls=[{"name": "recipe.create_draft", "args": {"draft": draft}, "output": tool_output}],
+                )
+
+        with SessionFactory() as req_db:
+            result = AIApplicationService(req_db, provider=_SlowRecoverableRecipeProvider()).generate_recipe_draft(
+                family_id="fam-rdf",
+                user_id="usr-rdf",
+                prompt="做个番茄炒蛋",
+                subject={"title": "番茄炒蛋", "ingredientIds": ["ing-tomato-rdf"]},
+                generate_image=True,
+            )
+            req_db.commit()
+
+        assert observed["in_transaction_at_entry"] is False
+        assert observed["provider_started_at_entry"] is True
+        assert observed["recovered_count"] == 1
+        assert observed["recovered_status"] == "failed"
+        assert observed["recovered_error_code"] == "execution_outcome_unknown"
+        assert "再次计费" in str(observed["recovered_error"])
+
+        # Stale worker must return failed (never completed) and never clobber DB.
+        assert result["status"] == "failed"
+        assert result["draft"] is None
+        assert result["image_render_payload"] is None
+        assert result["error"] == observed["recovered_error"]
+
+        with SessionFactory() as verify_db:
+            final_run = verify_db.get(AIAgentRun, result["agent_run_id"])
+            assert final_run is not None
+            assert final_run.status == "failed"
+            assert final_run.error_code == "execution_outcome_unknown"
+            assert final_run.error == observed["recovered_error"]
+            assert final_run.output == {}
+        assert engine.pool.checkedout() == 0
+    finally:
+        engine.dispose()
+
+
 def test_build_dispatch_credential_resolver_uses_ephemeral_session_without_pool_leak(tmp_path) -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker

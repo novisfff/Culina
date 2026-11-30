@@ -18,6 +18,7 @@ from app.ai.kitchen.recipe_drafts import (
 )
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.observability.tracer import AIRunTracer
+from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.runtime.provider import (
     BaseChatProvider,
     FamilyChatProviderFactory,
@@ -53,8 +54,8 @@ from app.models.domain import (
     AITaskDraft,
 )
 from app.services.ai_operations.approval_decisions import apply_ai_approval_decision
-from app.services.ai_operations.execution_lease import claim_execution, release_execution
-from app.services.ai_operations.execution_scope import get_run_heartbeat_manager
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+from app.services.ai_operations.execution_scope import RunExecutionScope
 from app.services.ai_operations.approval_requests import create_ai_draft_approval
 from app.services.ai_operations.drafts import draft_preview_summary, normalize_ai_draft_payload
 from app.services.ai_operations.experience import create_inventory_quick_draft_from_card, record_recommendation_selection_for_card
@@ -244,12 +245,13 @@ class AIApplicationService:
             "recipe_draft.initialize",
             payload={"subjectKeys": sorted(subject.keys()), "generateImage": generate_image},
         )
-        lease = claim_execution(self.db, family_id=family_id, run_id=run_id)
-        # Commit the initial running record + lease before entering multi-round
-        # LLM network I/O so no DB transaction or pooled connection stays pinned
-        # while waiting on upstream providers, while keeping abandoned runs
-        # recoverable by recover_expired_runs().
-        self.db.commit()
+        # Claim lease, install ExecutionFence, commit the initial running record
+        # + lease (releasing the DB connection before LLM network I/O), and
+        # register with the shared RunHeartbeatManager via the same
+        # RunExecutionScope lifecycle used by workspace chat runs.
+        scope = RunExecutionScope(self.db, family_id=family_id, run_id=run_id)
+        scope.start()
+        guarded_provider = GuardedChatProvider(provider, scope.before_dispatch)
         db_bind = self.db.get_bind()
         bind_dialect = getattr(getattr(db_bind, "dialect", None), "name", None)
         is_sqlite_static_pool = (
@@ -257,10 +259,6 @@ class AIApplicationService:
             and isinstance(getattr(db_bind, "pool", None), StaticPool)
         )
         release_read_tx_after_tool = not is_sqlite_static_pool
-        heartbeat_registered = False
-        if not is_sqlite_static_pool and bind_dialect is not None:
-            get_run_heartbeat_manager().register(lease=lease, bind=db_bind)
-            heartbeat_registered = True
         tool_executor = ToolExecutor(
             build_workspace_tool_registry(),
             ToolContext(
@@ -297,6 +295,12 @@ class AIApplicationService:
                 ):
                     self.db.rollback()
 
+        draft: dict[str, Any] | None = None
+        image_render_payload: dict[str, Any] | None = None
+        status = "failed"
+        error: str | None = None
+        scope_failed = True
+        lease_lost = False
         try:
             try:
                 provider_kwargs: dict[str, Any] = {
@@ -324,41 +328,82 @@ class AIApplicationService:
                         operation_source=ModelUsageOperationSource.INTERACTIVE,
                         logical_operation_id=run_id,
                     )
-                result = provider.generate_with_tools(**provider_kwargs)
+                result = guarded_provider.generate_with_tools(**provider_kwargs)
+            except ExecutionLeaseLost:
+                raise
             except Exception as exc:
                 result = None
                 error = str(exc)
             else:
                 error = result.error
-        finally:
-            if heartbeat_registered:
-                get_run_heartbeat_manager().unregister(lease)
-                heartbeat_registered = False
-        draft = None
-        image_render_payload = None
-        status = "failed"
-        if result is not None and result.status == "completed" and draft_output:
-            draft = draft_output
-            status = "completed"
-            error = None
-            image_render_payload = build_recipe_image_render_payload(draft) if generate_image else None
-        elif result is not None and result.status == "completed":
-            error = error or "model did not call recipe.create_draft"
-        else:
-            error = error or "AI recipe draft provider is unavailable"
 
-        run = self.db.get(AIAgentRun, run_id) or run
-        run.output_summary = "已生成可编辑的菜谱草稿。" if status == "completed" else "AI 菜谱生成失败，请稍后重试。"
-        run.status = status
-        run.model = (result.model if result is not None else None) or getattr(provider, "model_name", "")
-        run.output = {"recipeDraft": draft, "imageRenderPayload": image_render_payload}
-        run.tool_calls = tool_executor.records()
-        run.error = error
-        release_execution(self.db, lease)
-        self.db.flush()
+            if result is not None and result.status == "completed" and draft_output:
+                draft = draft_output
+                status = "completed"
+                error = None
+                image_render_payload = build_recipe_image_render_payload(draft) if generate_image else None
+            elif result is not None and result.status == "completed":
+                error = error or "model did not call recipe.create_draft"
+            else:
+                error = error or "AI recipe draft provider is unavailable"
+
+            assert scope.fence is not None
+            scope.fence.check(force=True)
+            persisted = self.db.scalar(
+                select(AIAgentRun)
+                .where(AIAgentRun.id == run_id, AIAgentRun.family_id == family_id)
+                .execution_options(populate_existing=True)
+            )
+            if persisted is not None:
+                run = persisted
+            run.output_summary = "已生成可编辑的菜谱草稿。" if status == "completed" else "AI 菜谱生成失败，请稍后重试。"
+            run.status = status
+            run.model = (result.model if result is not None else None) or getattr(provider, "model_name", "")
+            run.output = {"recipeDraft": draft, "imageRenderPayload": image_render_payload}
+            run.tool_calls = tool_executor.records()
+            run.error = error
+            self.db.flush()
+            scope_failed = False
+        except ExecutionLeaseLost:
+            lease_lost = True
+        finally:
+            try:
+                scope.close(failed=scope_failed)
+            except ExecutionLeaseLost:
+                lease_lost = True
+
+        if lease_lost:
+            try:
+                persisted = self.db.scalar(
+                    select(AIAgentRun)
+                    .where(AIAgentRun.id == run_id, AIAgentRun.family_id == family_id)
+                    .execution_options(populate_existing=True)
+                )
+                recovered_error = (
+                    persisted.error
+                    if persisted is not None and persisted.error
+                    else "处理因执行租约失效而中止，模型调用结果未确认。未自动重发；手动重试可能再次计费。"
+                )
+            finally:
+                if (
+                    release_read_tx_after_tool
+                    and self.db.in_transaction()
+                    and not self.db.new
+                    and not self.db.dirty
+                    and not self.db.deleted
+                ):
+                    self.db.rollback()
+            return {
+                "draft": None,
+                "agent_run_id": run_id,
+                "status": "failed",
+                "error": recovered_error,
+                "image_render_payload": None,
+            }
+
         return {
             "draft": draft,
-            "agent_run_id": run.id,
+            "agent_run_id": run_id,
             "status": status,
             "error": error,
             "image_render_payload": image_render_payload,
