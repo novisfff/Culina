@@ -129,7 +129,7 @@ class RecordMealPlanCompletionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     food_plan_item_id: str
-    food_plan_item_base_updated_at: datetime
+    expected_food_plan_item_row_version: int = Field(ge=1)
 
     @field_validator("food_plan_item_id")
     @classmethod

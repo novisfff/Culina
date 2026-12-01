@@ -14,8 +14,8 @@ from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.food_plan_locking import (
     FoodPlanConflict,
-    assert_food_plan_base_updated_at_matches,
     normalize_food_plan_datetime,
+    require_expected_food_plan_item_version,
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
@@ -48,7 +48,7 @@ class CompleteFoodPlanItemCommand:
     family_id: str
     actor_user_id: str
     item_id: str
-    food_plan_item_base_updated_at: datetime
+    expected_food_plan_item_row_version: int
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = None
     participant_user_ids: tuple[str, ...] | None = None
@@ -126,7 +126,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
 
     Does not create a record operation or another completion table. Route owns commit.
     Lock order: sorted Food → optional target MealLog → plan item, then revalidate.
-    Completed replay is checked before base-timestamp staleness.
+    Completed replay is checked before row_version staleness.
     """
     was_in_tx = db.in_transaction()
     discovered = _load_plan_item_unlocked(
@@ -209,7 +209,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     if plan_item.food_id not in foods_by_id:
         raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
 
-    # Completed replay BEFORE base timestamp staleness.
+    # Completed replay BEFORE row_version staleness.
     if plan_item.meal_log_id:
         stored_meal_log_id = plan_item.meal_log_id
         if requested_target_id is not None and requested_target_id != stored_meal_log_id:
@@ -247,11 +247,10 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
                 )
         return replayed_payload
 
-    # Only uncompleted items validate base timestamp / status / date / type.
-    assert_food_plan_base_updated_at_matches(
-        actual=plan_item.updated_at,
-        expected=command.food_plan_item_base_updated_at,
-        label="菜单计划",
+    # Only uncompleted items validate row_version / status / date / type.
+    require_expected_food_plan_item_version(
+        plan_item,
+        command.expected_food_plan_item_row_version,
     )
     if plan_item.status not in {"planned", "cooked"}:
         raise FoodPlanConflict(

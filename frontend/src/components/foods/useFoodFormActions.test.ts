@@ -47,6 +47,7 @@ describe('submitFoodFormAction', () => {
       scene_tags: ['工作日晚餐', '快手菜'],
       images: [],
       cook_logs: [],
+      row_version: 4,
       created_at: '2026-05-01T00:00:00Z',
       updated_at: '2026-05-01T00:00:00Z',
     };
@@ -107,6 +108,7 @@ describe('submitFoodFormAction', () => {
       expect.objectContaining({
         title: '番茄炒蛋',
         scene_tags: ['工作日晚餐', '快手菜'],
+        expected_row_version: 4,
       }),
     );
     expect(submitFood).toHaveBeenCalledWith(

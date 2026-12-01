@@ -577,7 +577,7 @@ class M0CoreDomainFixesTestCase(RecipeApiTestCase):
         ).json()
         complete = self.client.post(
             f"/api/food-plan/{plan['id']}/complete",
-            json={"food_plan_item_base_updated_at": plan["updated_at"]},
+            json={"expected_food_plan_item_row_version": plan["row_version"]},
         )
         self.assertEqual(complete.status_code, 400, complete.text)
         self.assertEqual(complete.json()["detail"]["code"], "food_plan_recipe_requires_cook")

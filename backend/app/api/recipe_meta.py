@@ -425,7 +425,7 @@ def complete_food_plan_item_route(
         family_id=family_id,
         actor_user_id=user_id,
         item_id=item_id,
-        food_plan_item_base_updated_at=payload.food_plan_item_base_updated_at,
+        expected_food_plan_item_row_version=payload.expected_food_plan_item_row_version,
         target_meal_log_id=payload.target_meal_log_id,
         expected_meal_log_row_version=payload.expected_meal_log_row_version,
         participant_user_ids=(

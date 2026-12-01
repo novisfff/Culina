@@ -273,7 +273,7 @@ describe('useFoodPlanState completion', () => {
     });
 
     expect(completeFoodPlanItem).toHaveBeenCalledWith(planItem.id, {
-      food_plan_item_base_updated_at: planItem.updated_at,
+      expected_food_plan_item_row_version: planItem.row_version,
     });
     expect(onMealRecorded).toHaveBeenCalledWith(createdMeal, planItem);
     expect(publishRecordResult).not.toHaveBeenCalled();
@@ -298,7 +298,7 @@ describe('useFoodPlanState completion', () => {
     });
 
     expect(completeFoodPlanItem).toHaveBeenCalledWith(planItem.id, {
-      food_plan_item_base_updated_at: planItem.updated_at,
+      expected_food_plan_item_row_version: planItem.row_version,
       target_meal_log_id: 'meal-existing',
       expected_meal_log_row_version: 3,
     });

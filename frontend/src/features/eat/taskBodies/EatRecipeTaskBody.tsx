@@ -14,6 +14,7 @@ import type {
   CookRecipePreviewRequest,
   CookRecipePreviewResponse,
   CookRecipeResponse,
+  UpdateRecipePayload,
 } from '../../../api/types/recipe';
 import type {
   Food,
@@ -143,7 +144,7 @@ function EatRecipeEditTaskBody(props: {
   editor: ReturnType<typeof useRecipeEditorState>;
   ingredients: Ingredient[];
   isUpdatingRecipe?: boolean;
-  updateRecipe: (recipeId: string, payload: RecipePayload) => Promise<unknown>;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
   saveError: string | null;
   setSaveError: (value: string | null) => void;
   onClose: () => void;
@@ -210,6 +211,11 @@ function EatRecipeEditTaskBody(props: {
         onBack={props.onClose}
         onSubmit={(event) => {
           event.preventDefault();
+          const expectedRowVersion = editor.selectedRecipeRowVersion ?? selectedCard.recipe.row_version;
+          if (!Number.isInteger(expectedRowVersion) || expectedRowVersion < 1) {
+            props.setSaveError('菜谱版本信息缺失，请刷新后重试');
+            return;
+          }
           const payload = buildRecipePayload(
             editor.form,
             editor.ingredientRows,
@@ -217,7 +223,10 @@ function EatRecipeEditTaskBody(props: {
             getPendingImageJobId(editor.form.images),
           );
           void props
-            .updateRecipe(props.recipeId, payload)
+            .updateRecipe(props.recipeId, {
+              ...payload,
+              expected_row_version: expectedRowVersion,
+            })
             .then(() => props.onClose())
             .catch((reason) => {
               props.setSaveError(resolveErrorMessage(reason, '保存做法失败'));
@@ -262,7 +271,7 @@ export function EatRecipeTaskBody(props: {
   inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   isUpdatingRecipe?: boolean;
-  updateRecipe: (recipeId: string, payload: RecipePayload) => Promise<unknown>;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
   onClose: () => void;
   onCook: (foodId: string, recipeId: string) => void;
   onEdit: (recipeId: string) => void;

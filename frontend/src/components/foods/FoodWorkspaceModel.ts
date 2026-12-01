@@ -86,7 +86,7 @@ export function buildDirectCookTarget(args: {
 
 /** Plan Cook launch context from a loaded plan-item detail + recipe servings. */
 export function buildPlanCookLaunchContext(
-  item: Pick<FoodPlanItem, 'id' | 'plan_date' | 'meal_type' | 'updated_at'>,
+  item: Pick<FoodPlanItem, 'id' | 'plan_date' | 'meal_type' | 'row_version'>,
   recipe: Pick<Recipe, 'servings'>,
 ): CookLaunchContext {
   return {
@@ -96,7 +96,7 @@ export function buildPlanCookLaunchContext(
     source: {
       kind: 'plan',
       foodPlanItemId: item.id,
-      planItemBaseUpdatedAt: item.updated_at,
+      planItemRowVersion: item.row_version,
     },
   };
 }

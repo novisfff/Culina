@@ -9,7 +9,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.models.domain import Recipe
-from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
+from app.schemas.recipes import CreateRecipeRequest
 from app.services.ai_operations.image_jobs import (
     build_recipe_image_request,
     enqueue_ai_entity_image_generation,
@@ -123,7 +123,7 @@ def execute_recipe_draft(
             updated_by=user_id,
         )
 
-    recipe_in = UpdateRecipeRequest.model_validate(payload.get("payload") or {})
+    recipe_in = CreateRecipeRequest.model_validate(payload.get("payload") or {})
     expected_updated_at = str(payload.get("baseUpdatedAt"))
 
     def _verify_recipe_updated_at(current_recipe: Recipe) -> None:

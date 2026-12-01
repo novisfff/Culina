@@ -17,7 +17,7 @@ export type ExistingComposerFood = {
   name: string;
   servings: number;
   cover?: MediaAsset | null;
-  planItems?: Array<{ id: string; baseUpdatedAt: string }>;
+  planItems?: Array<{ id: string; rowVersion: number }>;
   manuallySelected?: boolean;
 };
 
@@ -35,7 +35,7 @@ export type PlannedMealFoodSeed = {
   id: string;
   foodId: string;
   foodName: string;
-  baseUpdatedAt: string;
+  rowVersion: number;
   cover?: MediaAsset | null;
 };
 
@@ -43,11 +43,11 @@ export function reconcilePlannedMealFoods(
   current: MealComposerFood[],
   planned: PlannedMealFoodSeed[],
 ): MealComposerFood[] {
-  const refsByFoodId = new Map<string, Array<{ id: string; baseUpdatedAt: string }>>();
+  const refsByFoodId = new Map<string, Array<{ id: string; rowVersion: number }>>();
   const seedByFoodId = new Map<string, PlannedMealFoodSeed>();
   for (const item of planned) {
     const refs = refsByFoodId.get(item.foodId) ?? [];
-    refs.push({ id: item.id, baseUpdatedAt: item.baseUpdatedAt });
+    refs.push({ id: item.id, rowVersion: item.rowVersion });
     refsByFoodId.set(item.foodId, refs);
     if (!seedByFoodId.has(item.foodId)) seedByFoodId.set(item.foodId, item);
   }
@@ -305,7 +305,7 @@ export function buildRecordMealPayload(args: {
           item.id,
           {
             food_plan_item_id: item.id,
-            food_plan_item_base_updated_at: item.baseUpdatedAt,
+            expected_food_plan_item_row_version: item.rowVersion,
           },
         ]),
     ).values(),

@@ -135,7 +135,7 @@ export function useHomeDashboardActions(input: {
     planDate: string;
     mealType: FoodPlanItem['meal_type'];
     servings?: number;
-    planItemBaseUpdatedAt: string;
+    planItemRowVersion: number;
   }) => void;
   openMealLogEnrichment: (request: HomeMealEnrichmentOpenRequest) => void;
   /**
@@ -161,13 +161,13 @@ export function useHomeDashboardActions(input: {
         planDate: item.plan_date,
         mealType: item.meal_type,
         servings: 1,
-        planItemBaseUpdatedAt: item.updated_at,
+        planItemRowVersion: item.row_version,
       });
       return;
     }
     try {
       const payload: CompleteFoodPlanItemPayload = {
-        food_plan_item_base_updated_at: item.updated_at,
+        expected_food_plan_item_row_version: item.row_version,
         ...(target?.target_meal_log_id
           ? {
               target_meal_log_id: target.target_meal_log_id,

@@ -18,7 +18,7 @@ from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.recipe_food_sync import ensure_food_for_recipe
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
-from app.services.recipe_versions import bump_recipe_collection
+from app.services.recipe_versions import bump_recipe_collection, require_expected_recipe_version
 from app.services.search.jobs import enqueue_search_index_job
 
 
@@ -292,7 +292,8 @@ def update_recipe(
     family_id: str,
     user_id: str,
     recipe_id: str,
-    payload: UpdateRecipeRequest,
+    payload: CreateRecipeRequest | UpdateRecipeRequest,
+    expected_row_version: int | None = None,
     before_update_check: Callable[[Recipe], None] | None = None,
     activity_summary: str | Callable[[Recipe], str] | None = None,
     synced_food_activity_summary: str | Callable[[Food, bool], str] | None = None,
@@ -320,6 +321,8 @@ def update_recipe(
     )
     if recipe is None:
         raise RecipeNotFoundError("菜谱不存在或已被删除")
+    if expected_row_version is not None:
+        require_expected_recipe_version(recipe, expected_row_version)
     if before_update_check is not None:
         before_update_check(recipe)
 

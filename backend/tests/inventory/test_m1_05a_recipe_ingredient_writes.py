@@ -482,6 +482,7 @@ def test_recipe_write_kernel_locks_validates_before_mutating_and_supports_ai_pen
                     )
                 ],
                 steps=[RecipeStepIn(text="新步骤")],
+                expected_row_version=created.recipe.row_version,
             ),
         )
     db.rollback()
@@ -815,6 +816,7 @@ def test_recipe_child_only_update_advances_updated_at_and_blocks_stale_ai_draft(
             steps=[RecipeStepIn(text="先煸出猪油再下蒜苔")],
             tips="",
             scene_tags=["快手菜"],
+            expected_row_version=created.recipe.row_version,
         ),
     )
     db.commit()

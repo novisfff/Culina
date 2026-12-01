@@ -344,12 +344,12 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             db.add(plan)
             db.commit()
             db.refresh(plan)
-            plan_updated_at = plan.updated_at.isoformat()
+            plan_version = plan.row_version
 
         res = self.client.post(
             "/api/food-plan/plan-dup/complete",
             json={
-                "food_plan_item_base_updated_at": plan_updated_at,
+                "expected_food_plan_item_row_version": plan_version,
                 "target_meal_log_id": meal_body["id"],
                 "expected_meal_log_row_version": meal_body["row_version"],
             },
@@ -864,13 +864,13 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             db.commit()
             db.refresh(plan_ok)
             db.refresh(plan_bad)
-            ok_ts = plan_ok.updated_at.isoformat()
-            bad_ts = plan_bad.updated_at.isoformat()
+            ok_version = plan_ok.row_version
+            bad_version = plan_bad.row_version
 
         comp_ok = self.client.post(
             "/api/food-plan/plan-part-ok/complete",
             json={
-                "food_plan_item_base_updated_at": ok_ts,
+                "expected_food_plan_item_row_version": ok_version,
                 "participant_user_ids": [self.member.id, self.user.id],
             },
         )
@@ -884,7 +884,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
         comp_bad = self.client.post(
             "/api/food-plan/plan-part-bad/complete",
             json={
-                "food_plan_item_base_updated_at": bad_ts,
+                "expected_food_plan_item_row_version": bad_version,
                 "participant_user_ids": [self.other_user.id],
             },
         )
@@ -894,7 +894,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
         comp_existing_err = self.client.post(
             "/api/food-plan/plan-part-bad/complete",
             json={
-                "food_plan_item_base_updated_at": bad_ts,
+                "expected_food_plan_item_row_version": bad_version,
                 "target_meal_log_id": meal_body["id"],
                 "expected_meal_log_row_version": meal_body["row_version"],
                 "participant_user_ids": [self.user.id],
@@ -946,12 +946,12 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             db.add(append_plan)
             db.commit()
             db.refresh(append_plan)
-            append_plan_ts = append_plan.updated_at.isoformat()
+            append_plan_version = append_plan.row_version
 
         appended_res = self.client.post(
             "/api/food-plan/plan-append-fresh/complete",
             json={
-                "food_plan_item_base_updated_at": append_plan_ts,
+                "expected_food_plan_item_row_version": append_plan_version,
                 "target_meal_log_id": base_meal["id"],
                 "expected_meal_log_row_version": base_meal["row_version"],
             },
@@ -1174,12 +1174,12 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             db.add(replay_plan)
             db.commit()
             db.refresh(replay_plan)
-            replay_ts = replay_plan.updated_at.isoformat()
+            replay_version = replay_plan.row_version
 
         first_comp = self.client.post(
             "/api/food-plan/plan-replay-part/complete",
             json={
-                "food_plan_item_base_updated_at": replay_ts,
+                "expected_food_plan_item_row_version": replay_version,
                 "target_meal_log_id": "   ",
                 "participant_user_ids": [self.user.id, self.member.id],
             },
@@ -1189,7 +1189,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
         same_replay = self.client.post(
             "/api/food-plan/plan-replay-part/complete",
             json={
-                "food_plan_item_base_updated_at": replay_ts,
+                "expected_food_plan_item_row_version": replay_version,
                 "participant_user_ids": [self.member.id, self.user.id],
             },
         )
@@ -1198,7 +1198,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
         diff_replay = self.client.post(
             "/api/food-plan/plan-replay-part/complete",
             json={
-                "food_plan_item_base_updated_at": replay_ts,
+                "expected_food_plan_item_row_version": replay_version,
                 "participant_user_ids": [self.user.id],
             },
         )
@@ -1207,7 +1207,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
         cross_replay = self.client.post(
             "/api/food-plan/plan-replay-part/complete",
             json={
-                "food_plan_item_base_updated_at": replay_ts,
+                "expected_food_plan_item_row_version": replay_version,
                 "participant_user_ids": [self.other_user.id],
             },
         )

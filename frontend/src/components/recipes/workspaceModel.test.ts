@@ -50,6 +50,7 @@ const recipes: Recipe[] = [
     scene_tags: ['晚餐'],
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-05-01T10:00:00Z',
     updated_at: '2026-05-04T10:00:00Z',
   },
@@ -66,6 +67,7 @@ const recipes: Recipe[] = [
     scene_tags: ['早餐'],
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-05-01T10:00:00Z',
     updated_at: '2026-05-03T10:00:00Z',
   },
@@ -244,6 +246,7 @@ describe('recipe workspace model', () => {
       scene_tags: ['凉菜'],
       images: [],
       cook_logs: [],
+      row_version: 1,
       created_at: '2026-05-01T10:00:00Z',
       updated_at: '2026-05-04T10:00:00Z',
     };

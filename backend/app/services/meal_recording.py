@@ -28,7 +28,7 @@ from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import (
     FoodPlanConflict,
-    assert_food_plan_base_updated_at_matches,
+    require_expected_food_plan_item_version,
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.meal_log_foods import create_minimal_meal_food
@@ -318,9 +318,9 @@ def _complete_requested_plan_items(
     for item_id in ordered_ids:
         plan_item = items_by_id[item_id]
         reference = refs_by_id[item_id]
-        assert_food_plan_base_updated_at_matches(
-            actual=plan_item.updated_at,
-            expected=reference.food_plan_item_base_updated_at,
+        require_expected_food_plan_item_version(
+            plan_item,
+            reference.expected_food_plan_item_row_version,
         )
         if plan_item.status not in {"planned", "cooked"} or plan_item.meal_log_id:
             raise FoodPlanConflict(

@@ -86,6 +86,7 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     tips: '',
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -296,7 +297,7 @@ describe('buildEatTaskBodies plan complete', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     expect(recordMeal).not.toHaveBeenCalled();
@@ -645,7 +646,7 @@ describe('EatMealCreateTaskBody', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     expect(recordMeal).not.toHaveBeenCalled();
@@ -864,7 +865,7 @@ describe('EatMealCreateTaskBody', () => {
         plan_item_completions: [
           {
             food_plan_item_id: plannedItem.id,
-            food_plan_item_base_updated_at: plannedItem.updated_at,
+            expected_food_plan_item_row_version: plannedItem.row_version,
           },
         ],
       }),
@@ -959,7 +960,7 @@ describe('EatMealCreateTaskBody', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     // completeFoodPlanItem never receives UI date/mealType — backend uses plan slot.

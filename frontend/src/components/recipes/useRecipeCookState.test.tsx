@@ -31,6 +31,7 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     tips: '',
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -300,7 +301,7 @@ describe('useRecipeCookState scoped v3', () => {
       source: 'plan',
       planItemId: 'plan-1',
       completionRequestId: 'cook-request-1',
-      planItemBaseUpdatedAt: '2026-07-12T10:00:00Z',
+      planItemRowVersion: 3,
       date: '2026-07-12',
       mealType: 'dinner',
       servings: 2,
@@ -335,7 +336,7 @@ describe('useRecipeCookState scoped v3', () => {
           date: '2026-07-12',
           mealType: 'dinner',
           servings: 2,
-          source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemBaseUpdatedAt: '2026-07-12T10:00:00Z' },
+          source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemRowVersion: 3 },
         },
       }),
       { wrapper: createWrapper() },
@@ -360,7 +361,7 @@ describe('useRecipeCookState scoped v3', () => {
       expect.objectContaining({
         completion_request_id: 'cook-request-1',
         food_plan_item_id: 'plan-1',
-        food_plan_item_base_updated_at: '2026-07-12T10:00:00Z',
+        expected_food_plan_item_row_version: 3,
       }),
     );
     const submittedCall = cookRecipe.mock.calls.at(0) as unknown as [string, Record<string, unknown>] | undefined;

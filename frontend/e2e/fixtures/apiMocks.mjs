@@ -340,6 +340,7 @@ const recipe = {
     },
   ],
   cook_logs: [],
+  row_version: 1,
   created_at: now,
   updated_at: now,
   created_by: user.id,

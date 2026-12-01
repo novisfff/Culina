@@ -42,7 +42,13 @@ from app.services.recipe_cook_completion import (
 )
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard, recipe_has_history_detail
 from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError, recipe_ingredient_reference_error_detail
-from app.services.recipe_versions import RECIPE_STALE_CODE, RECIPE_STALE_MESSAGE, RECIPE_STALE_RECOVERY_HINT
+from app.services.recipe_versions import (
+    RECIPE_STALE_CODE,
+    RECIPE_STALE_MESSAGE,
+    RECIPE_STALE_RECOVERY_HINT,
+    RecipeConflictError,
+    recipe_conflict_detail,
+)
 from app.services.recipe_writes import (
     RecipeMediaJobNotFoundError,
     RecipeNotFoundError,
@@ -345,10 +351,17 @@ def update_recipe(
             user_id=user_id,
             recipe_id=recipe_id,
             payload=payload,
+            expected_row_version=payload.expected_row_version,
         )
     except RecipeNotFoundError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found") from exc
+    except RecipeConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=recipe_conflict_detail(exc),
+        ) from exc
     except RecipeIngredientReferenceError as exc:
         db.rollback()
         raise HTTPException(
@@ -381,6 +394,7 @@ def update_recipe(
 @router.delete("/api/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def delete_recipe(
     recipe_id: str,
+    expected_row_version: int = Query(..., ge=1),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> None:
@@ -395,10 +409,17 @@ def delete_recipe(
             family_id=family_id,
             actor_id=user_id,
             recipe_id=recipe_id,
+            expected_row_version=expected_row_version,
         )
     except LookupError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found") from exc
+    except RecipeConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=recipe_conflict_detail(exc),
+        ) from exc
     except RecipeHasHistoryError as exc:
         db.rollback()
         raise HTTPException(
@@ -498,7 +519,8 @@ def cook_recipe(
         participant_user_ids=tuple(payload.participant_user_ids),
         notes=payload.notes,
         food_plan_item_id=payload.food_plan_item_id,
-        food_plan_item_base_updated_at=payload.food_plan_item_base_updated_at,
+        food_plan_item_base_updated_at=None,
+        expected_food_plan_item_row_version=payload.expected_food_plan_item_row_version,
         result_note=payload.result_note.strip(),
         adjustments=payload.adjustments.strip(),
         rating=payload.rating,

@@ -482,6 +482,8 @@ def mysql_concurrency_context() -> Iterator[dict]:
         db.refresh(rebind_plan)
         plan_base_updated_at = plan.updated_at
         rebind_plan_base_updated_at = rebind_plan.updated_at
+        plan_row_version = int(plan.row_version)
+        rebind_plan_row_version = int(rebind_plan.row_version)
 
     def override_db() -> Iterator[Session]:
         db = SessionLocal()
@@ -504,6 +506,7 @@ def mysql_concurrency_context() -> Iterator[dict]:
         recipe_id: str = "recipe-mysql-cook",
         food_plan_item_id: str | None = None,
         food_plan_item_base_updated_at=None,
+        expected_food_plan_item_row_version: int | None = None,
         cook_date: date | None = None,
         servings: Decimal | None = None,
     ) -> RecipeCookCompletionCommand:
@@ -519,6 +522,7 @@ def mysql_concurrency_context() -> Iterator[dict]:
             notes="mysql concurrency cook",
             food_plan_item_id=food_plan_item_id,
             food_plan_item_base_updated_at=food_plan_item_base_updated_at,
+            expected_food_plan_item_row_version=expected_food_plan_item_row_version,
             result_note="",
             adjustments="",
             rating=None,
@@ -536,7 +540,7 @@ def mysql_concurrency_context() -> Iterator[dict]:
         command = completion_command(
             request_id,
             food_plan_item_id="plan-mysql-cook",
-            food_plan_item_base_updated_at=plan_base_updated_at,
+            expected_food_plan_item_row_version=plan_row_version,
         )
         with SessionLocal() as db:
             try:
@@ -805,6 +809,8 @@ def mysql_concurrency_context() -> Iterator[dict]:
             "rebind_plan_id": "plan-mysql-rebind",
             "plan_base_updated_at": plan_base_updated_at,
             "rebind_plan_base_updated_at": rebind_plan_base_updated_at,
+            "plan_row_version": plan_row_version,
+            "rebind_plan_row_version": rebind_plan_row_version,
             "completion_command": completion_command,
             "complete_in_new_session": complete_in_new_session,
             "complete_plan_in_new_session": complete_plan_in_new_session,
@@ -2061,7 +2067,7 @@ def test_cook_completion_versus_ai_plan_rebind_no_deadlock(mysql_concurrency_con
     command = ctx["completion_command"](
         "cook-vs-rebind",
         food_plan_item_id=ctx["rebind_plan_id"],
-        food_plan_item_base_updated_at=ctx["rebind_plan_base_updated_at"],
+        expected_food_plan_item_row_version=ctx["rebind_plan_row_version"],
     )
 
     def cook() -> tuple[str, Any]:

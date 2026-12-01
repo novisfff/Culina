@@ -69,6 +69,7 @@ function buildRecipe(overrides: Partial<Recipe> = {}): Recipe {
     scene_tags: [],
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-07-07T00:00:00Z',
     updated_at: '2026-07-07T00:00:00Z',
     ...overrides,
@@ -315,13 +316,13 @@ describe('FoodQuickMealDialog', () => {
       id: 'plan-1',
       plan_date: '2026-07-15',
       meal_type: 'dinner' as const,
-      updated_at: '2026-07-12T10:00:00Z',
+      row_version: 2,
     };
     expect(buildPlanCookLaunchContext(item, buildRecipe({ servings: 4 }))).toEqual({
       date: item.plan_date,
       mealType: item.meal_type,
       servings: 4,
-      source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemBaseUpdatedAt: item.updated_at },
+      source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemRowVersion: 2 },
     });
   });
 });

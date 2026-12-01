@@ -553,6 +553,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       ingredients: props.ingredients,
       recipes: props.recipes,
       selectedRecipeId: recipeEditor.selectedRecipeId,
+      selectedRecipeRowVersion: recipeEditor.selectedRecipeRowVersion,
       submitFood,
       updateRecipe: props.updateRecipe,
       createRecipe: props.createRecipe,
@@ -569,7 +570,13 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       recipeForm: recipeEditor.form,
       ingredientRows: recipeEditor.ingredientRows,
       ingredients: props.ingredients,
+      recipes: props.recipes,
       selectedRecipeId: recipeEditor.selectedRecipeId,
+      selectedRecipeRowVersion: recipeEditor.selectedRecipeRowVersion,
+      onRecipeSaved: (saved) => {
+        recipeEditor.setSelectedRecipeId(saved.id);
+        recipeEditor.setSelectedRecipeRowVersion(saved.row_version);
+      },
       updateRecipe: props.updateRecipe,
       createRecipe: props.createRecipe,
       showNotice,

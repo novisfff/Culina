@@ -375,7 +375,7 @@ describe('useHomeDashboardActions plan completion', () => {
     });
 
     expect(completeFoodPlanItem).toHaveBeenCalledWith(item.id, {
-      food_plan_item_base_updated_at: item.updated_at,
+      expected_food_plan_item_row_version: item.row_version,
       target_meal_log_id: 'meal-candidate-1',
       expected_meal_log_row_version: 4,
     });
@@ -402,7 +402,7 @@ describe('useHomeDashboardActions plan completion', () => {
     });
 
     expect(completeFoodPlanItem).toHaveBeenCalledWith(item.id, {
-      food_plan_item_base_updated_at: item.updated_at,
+      expected_food_plan_item_row_version: item.row_version,
       target_meal_log_id: 'meal-stored-1',
       expected_meal_log_row_version: 5,
     });
@@ -423,7 +423,7 @@ describe('useHomeDashboardActions plan completion', () => {
     await actions.startHomePlanDetailCook(item);
 
     expect(completeFoodPlanItem).toHaveBeenCalledWith(item.id, {
-      food_plan_item_base_updated_at: item.updated_at,
+      expected_food_plan_item_row_version: item.row_version,
     });
     expect(publishRecordResult).not.toHaveBeenCalled();
   });
@@ -478,7 +478,7 @@ describe('useHomeDashboardActions plan completion', () => {
       planDate: item.plan_date,
       mealType: item.meal_type,
       servings: 1,
-      planItemBaseUpdatedAt: item.updated_at,
+      planItemRowVersion: item.row_version,
     });
     expect(completeFoodPlanItem).not.toHaveBeenCalled();
     expect(publishRecordResult).not.toHaveBeenCalled();
@@ -496,7 +496,7 @@ describe('useHomeDashboardActions plan completion', () => {
 
     expect(startPlanRecipe).not.toHaveBeenCalled();
     expect(completeFoodPlanItem).toHaveBeenCalledWith(item.id, {
-      food_plan_item_base_updated_at: item.updated_at,
+      expected_food_plan_item_row_version: item.row_version,
     });
     expect(openMealLogEnrichment).toHaveBeenCalledWith({ mealLog: createdMeal, planItem: item });
   });

@@ -213,7 +213,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
 
         completed = self.client.post(
             f"/api/food-plan/{plan['id']}/complete",
-            json={"food_plan_item_base_updated_at": plan["updated_at"]},
+            json={"expected_food_plan_item_row_version": plan["row_version"]},
         )
         self.assertEqual(completed.status_code, 200, completed.text)
         meal_log_id = completed.json()["id"]
@@ -373,7 +373,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
         self._process_pending_jobs(entity_type="meal_plan", entity_id=plan_1["id"])
         complete_res = self.client.post(
             f"/api/food-plan/{plan_1['id']}/complete",
-            json={"food_plan_item_base_updated_at": plan_1["updated_at"]},
+            json={"expected_food_plan_item_row_version": plan_1["row_version"]},
         )
         self.assertEqual(complete_res.status_code, 200, complete_res.text)
         self.assertGreaterEqual(self._process_pending_jobs(entity_type="meal_plan", entity_id=plan_1["id"]), 1)
@@ -403,7 +403,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": plan_2["id"],
-                        "food_plan_item_base_updated_at": plan_2["updated_at"],
+                        "expected_food_plan_item_row_version": plan_2["row_version"],
                     }
                 ],
             },
@@ -510,7 +510,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "participant_user_ids": [self.user.id],
                 "allow_partial_inventory_deduction": True,
                 "food_plan_item_id": plan_4["id"],
-                "food_plan_item_base_updated_at": plan_4["updated_at"],
+                "expected_food_plan_item_row_version": plan_4["row_version"],
             },
         )
         self.assertEqual(cook_with_plan.status_code, 200, cook_with_plan.text)
@@ -583,6 +583,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "tips": "",
                 "scene_tags": [],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(recipe_rename.status_code, 200, recipe_rename.text)
@@ -617,7 +618,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": plan_a["id"],
-                        "food_plan_item_base_updated_at": plan_a["updated_at"],
+                        "expected_food_plan_item_row_version": plan_a["row_version"],
                     }
                 ],
             },

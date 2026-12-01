@@ -10,6 +10,7 @@ function buildCard(): RecipeCardViewModel {
   const recipe: Recipe = {
     id: 'recipe-1', family_id: 'family-1', title: '番茄炒蛋', servings: 2,
     prep_minutes: 10, difficulty: 'easy', tips: '', images: [], cook_logs: [], steps: [],
+    row_version: 1,
     created_at: '2026-11-09T00:00:00Z', updated_at: '2026-11-09T00:00:00Z',
     ingredient_items: ['番茄', '鸡蛋', '葱'].map((name, index) => ({
       id: `recipe-ingredient-${index}`, ingredient_id: `ingredient-${index}`,

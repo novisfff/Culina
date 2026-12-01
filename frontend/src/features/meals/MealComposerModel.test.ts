@@ -167,9 +167,9 @@ describe('buildRecordMealPayload', () => {
         {
           ...existingFood,
           planItems: [
-            { id: 'plan-1', baseUpdatedAt: '2026-07-14T08:00:00Z' },
-            { id: 'plan-2', baseUpdatedAt: '2026-07-14T09:00:00Z' },
-            { id: 'plan-1', baseUpdatedAt: '2026-07-14T08:00:00Z' },
+            { id: 'plan-1', rowVersion: 2 },
+            { id: 'plan-2', rowVersion: 5 },
+            { id: 'plan-1', rowVersion: 2 },
           ],
         },
       ],
@@ -178,11 +178,11 @@ describe('buildRecordMealPayload', () => {
     expect(payload.plan_item_completions).toEqual([
       {
         food_plan_item_id: 'plan-1',
-        food_plan_item_base_updated_at: '2026-07-14T08:00:00Z',
+        expected_food_plan_item_row_version: 2,
       },
       {
         food_plan_item_id: 'plan-2',
-        food_plan_item_base_updated_at: '2026-07-14T09:00:00Z',
+        expected_food_plan_item_row_version: 5,
       },
     ]);
   });
@@ -287,7 +287,7 @@ describe('reconcilePlannedMealFoods', () => {
         food_id: 'food-old-plan',
         name: '旧计划菜',
         servings: 1,
-        planItems: [{ id: 'plan-old', baseUpdatedAt: '2026-07-14T08:00:00Z' }],
+        planItems: [{ id: 'plan-old', rowVersion: 1 }],
       },
       {
         kind: 'existing',
@@ -303,13 +303,13 @@ describe('reconcilePlannedMealFoods', () => {
         id: 'plan-manual',
         foodId: 'food-manual',
         foodName: '手动添加菜',
-        baseUpdatedAt: '2026-07-15T08:00:00Z',
+        rowVersion: 2,
       },
       {
         id: 'plan-new',
         foodId: 'food-new-plan',
         foodName: '新计划菜',
-        baseUpdatedAt: '2026-07-15T09:00:00Z',
+        rowVersion: 3,
       },
     ]);
 
@@ -320,7 +320,7 @@ describe('reconcilePlannedMealFoods', () => {
         name: '手动添加菜',
         servings: 1.5,
         manuallySelected: true,
-        planItems: [{ id: 'plan-manual', baseUpdatedAt: '2026-07-15T08:00:00Z' }],
+        planItems: [{ id: 'plan-manual', rowVersion: 2 }],
       },
       {
         kind: 'existing',
@@ -329,7 +329,7 @@ describe('reconcilePlannedMealFoods', () => {
         servings: 1,
         cover: null,
         manuallySelected: false,
-        planItems: [{ id: 'plan-new', baseUpdatedAt: '2026-07-15T09:00:00Z' }],
+        planItems: [{ id: 'plan-new', rowVersion: 3 }],
       },
     ]);
   });

@@ -376,7 +376,7 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
             complete = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
                 json={
-                    "food_plan_item_base_updated_at": plan["updated_at"],
+                    "expected_food_plan_item_row_version": plan["row_version"],
                 },
             )
             self.assertEqual(complete.status_code, 200, complete.text)
@@ -395,7 +395,7 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
             replay = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
                 json={
-                    "food_plan_item_base_updated_at": plan_items[0]["updated_at"],
+                    "expected_food_plan_item_row_version": plan_items[0]["row_version"],
                 },
             )
             # Idempotent complete returns the same meal without creating another.

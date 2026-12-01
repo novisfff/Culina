@@ -889,7 +889,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                     "notes": "测试做菜",
                     "completion_request_id": "req-rest-cook-plan",
                     "food_plan_item_id": plan_id,
-                    "food_plan_item_base_updated_at": plan_payload["updated_at"],
+                    "expected_food_plan_item_row_version": plan_payload["row_version"],
                 },
             )
             self.assertEqual(cook_response.status_code, 200, cook_response.text)
@@ -1666,7 +1666,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             )
             self.assertEqual(plan_response.status_code, 201, plan_response.text)
             plan_id = plan_response.json()["id"]
-            base_updated_at = plan_response.json()["updated_at"]
+            plan_version = plan_response.json()["row_version"]
             self._seed_full_inventory(
                 tomato_id="inventory-tomato-rest-plan",
                 egg_id="inventory-egg-rest-plan",
@@ -1676,7 +1676,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 json=self._rest_cook_payload(
                     completion_request_id="req-rest-plan",
                     food_plan_item_id=plan_id,
-                    food_plan_item_base_updated_at=base_updated_at,
+                    expected_food_plan_item_row_version=plan_version,
                 ),
             )
             self.assertEqual(response.status_code, 200, response.text)
@@ -1700,12 +1700,13 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 plan = db.get(FoodPlanItem, plan_id)
                 plan.status = "cooked"
                 db.commit()
-                base_updated_at = plan.updated_at.isoformat()
+                db.refresh(plan)
+                plan_version = plan.row_version
             self._seed_full_inventory(tomato_id="legacy-tomato", egg_id="legacy-egg")
             payload = self._rest_cook_payload(
                 completion_request_id="recover-legacy-plan",
                 food_plan_item_id=plan_id,
-                food_plan_item_base_updated_at=base_updated_at,
+                expected_food_plan_item_row_version=plan_version,
             )
 
             first = self.client.post(f"/api/recipes/{recipe['id']}/cook", json=payload)
@@ -1719,7 +1720,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 self.assertEqual(len(list(db.scalars(select(RecipeCookLog)))), 1)
                 self.assertEqual(db.get(InventoryItem, "legacy-tomato").consumed_quantity, Decimal("2"))
 
-        def test_rest_cook_plan_base_timestamp_stale_maps_to_409(self) -> None:
+        def test_rest_cook_plan_row_version_stale_maps_to_409(self) -> None:
             recipe = self.create_recipe(auto_create_food=True)
             recipe_id = recipe["id"]
             food_id = self._linked_food_id(recipe_id)
@@ -1738,7 +1739,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 json=self._rest_cook_payload(
                     completion_request_id="req-rest-stale-plan",
                     food_plan_item_id=plan_id,
-                    food_plan_item_base_updated_at="2020-01-01T00:00:00+00:00",
+                    expected_food_plan_item_row_version=99,
                 ),
             )
             self.assertEqual(response.status_code, 409, response.text)
@@ -1766,20 +1767,20 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 json=self._rest_cook_payload(
                     completion_request_id="req-rest-completed-plan-1",
                     food_plan_item_id=plan_id,
-                    food_plan_item_base_updated_at=plan_payload["updated_at"],
+                    expected_food_plan_item_row_version=plan_payload["row_version"],
                 ),
             )
             self.assertEqual(first.status_code, 200, first.text)
             with self.SessionLocal() as db:
                 plan_item = db.get(FoodPlanItem, plan_id)
                 assert plan_item is not None
-                base_updated_at = plan_item.updated_at.isoformat()
+                next_plan_version = plan_item.row_version
             second = self.client.post(
                 f"/api/recipes/{recipe_id}/cook",
                 json=self._rest_cook_payload(
                     completion_request_id="req-rest-completed-plan-2",
                     food_plan_item_id=plan_id,
-                    food_plan_item_base_updated_at=base_updated_at,
+                    expected_food_plan_item_row_version=next_plan_version,
                 ),
             )
             self.assertEqual(second.status_code, 409, second.text)
@@ -1804,7 +1805,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 json=self._rest_cook_payload(
                     completion_request_id="req-rest-mismatch",
                     food_plan_item_id=plan_id,
-                    food_plan_item_base_updated_at=plan_response.json()["updated_at"],
+                    expected_food_plan_item_row_version=plan_response.json()["row_version"],
                 ),
             )
             self.assertEqual(response.status_code, 404, response.text)
@@ -2164,13 +2165,13 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             plan = plan_response.json()
             first = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
-                json={"food_plan_item_base_updated_at": plan["updated_at"]},
+                json={"expected_food_plan_item_row_version": plan["row_version"]},
             )
             self.assertEqual(first.status_code, 200, first.text)
             meal_id = first.json()["id"]
             second = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
-                json={"food_plan_item_base_updated_at": plan["updated_at"]},
+                json={"expected_food_plan_item_row_version": plan["row_version"]},
             )
             self.assertEqual(second.status_code, 200, second.text)
             self.assertEqual(second.json()["id"], meal_id)
@@ -2234,7 +2235,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             response = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
                 json={
-                    "food_plan_item_base_updated_at": plan["updated_at"],
+                    "expected_food_plan_item_row_version": plan["row_version"],
                     "target_meal_log_id": target["id"],
                     "expected_meal_log_row_version": target["row_version"],
                 },
@@ -2269,7 +2270,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             plan = plan_response.json()
             first = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
-                json={"food_plan_item_base_updated_at": plan["updated_at"]},
+                json={"expected_food_plan_item_row_version": plan["row_version"]},
             )
             self.assertEqual(first.status_code, 200, first.text)
             other = self.client.post(
@@ -2287,7 +2288,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             second = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
                 json={
-                    "food_plan_item_base_updated_at": plan["updated_at"],
+                    "expected_food_plan_item_row_version": plan["row_version"],
                     "target_meal_log_id": other.json()["id"],
                     "expected_meal_log_row_version": other.json()["row_version"],
                 },
@@ -2331,7 +2332,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             response = self.client.post(
                 f"/api/food-plan/{plan['id']}/complete",
                 json={
-                    "food_plan_item_base_updated_at": plan["updated_at"],
+                    "expected_food_plan_item_row_version": plan["row_version"],
                     "target_meal_log_id": target["id"],
                     "expected_meal_log_row_version": target["row_version"],
                 },

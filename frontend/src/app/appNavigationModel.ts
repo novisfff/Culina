@@ -16,12 +16,12 @@ export type CookLaunchContext = {
   servings: number;
   source:
     | { kind: 'direct' }
-    | { kind: 'plan'; foodPlanItemId: string; planItemBaseUpdatedAt: string };
+    | { kind: 'plan'; foodPlanItemId: string; planItemRowVersion: number };
 };
 
 export type MealCreateSource =
   | { kind: 'direct' }
-  | { kind: 'plan'; foodPlanItemId: string; planItemBaseUpdatedAt: string };
+  | { kind: 'plan'; foodPlanItemId: string; planItemRowVersion: number };
 
 export type EatTask =
   | { kind: 'food-detail'; foodId: string; returnTo: EatBaseView }
