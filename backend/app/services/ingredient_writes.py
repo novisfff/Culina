@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Literal, Protocol
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.core.enums import ActivityAction
-from app.core.utils import create_id
-from app.models.domain import Ingredient
+from app.core.utils import create_id, utcnow
+from app.models.domain import Ingredient, MediaAsset
 from app.schemas.ingredients import (
     CreateIngredientRequest,
     IngredientPayloadRequest,
@@ -27,15 +27,9 @@ from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     lock_inventory_targets,
 )
-from app.services.inventory_versions import require_expected_version
+from app.services.inventory_versions import bump_ingredient_collection, require_expected_version
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
-
-IngredientWriteSource = Literal["rest", "ai"]
-
-
-class UpdatedAtValidator(Protocol):
-    def __call__(self, *, actual: datetime | None, expected: str, label: str) -> None: ...
 
 
 class IngredientNotFoundError(LookupError):
@@ -50,13 +44,67 @@ class IngredientTrackingModeMismatchError(ValueError):
     """Raised when an Ingredient update attempts to change quantity_tracking_mode directly."""
 
 
+def _attach_ingredient_image_job(
+    db: Session,
+    *,
+    family_id: str,
+    job_id: str,
+    ingredient_id: str,
+) -> None:
+    # Local import breaks the services -> ai.images -> ai -> ai_operations -> services cycle.
+    from app.ai.images.jobs import attach_image_generation_job_to_entity
+
+    try:
+        attach_image_generation_job_to_entity(
+            db,
+            family_id=family_id,
+            job_id=job_id,
+            entity_type="ingredient",
+            entity_id=ingredient_id,
+        )
+    except ValueError as exc:
+        raise IngredientMediaJobNotFoundError(str(exc)) from exc
+
+
+def _resolve_activity_summary(
+    activity_summary: str | Callable[[Ingredient], str] | None,
+    ingredient: Ingredient,
+    default: str,
+) -> str:
+    if activity_summary is None:
+        return default
+    return activity_summary(ingredient) if callable(activity_summary) else activity_summary
+
+
+def _next_updated_at(previous: datetime | None) -> datetime:
+    now = utcnow()
+    if previous is None:
+        return now
+    current = previous if previous.tzinfo is not None else previous.replace(tzinfo=timezone.utc)
+    if now <= current:
+        return current + timedelta(microseconds=1)
+    return now
+
+
+def _bound_ingredient_media_ids(db: Session, *, family_id: str, ingredient_id: str) -> set[str]:
+    return set(
+        db.scalars(
+            select(MediaAsset.id).where(
+                MediaAsset.family_id == family_id,
+                MediaAsset.entity_type == "ingredient",
+                MediaAsset.entity_id == ingredient_id,
+            )
+        )
+    )
+
+
 def create_ingredient(
     db: Session,
     *,
     family_id: str,
     user_id: str,
     payload: CreateIngredientRequest,
-    source: IngredientWriteSource = "rest",
+    activity_summary: str | Callable[[Ingredient], str] | None = None,
 ) -> Ingredient:
     """Create an Ingredient with unit validation, media/image binding, activity, and search job.
 
@@ -92,18 +140,13 @@ def create_ingredient(
         entity_id=ingredient.id,
     )
     if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="ingredient",
-                entity_id=ingredient.id,
-            )
-        except ValueError as exc:
-            raise IngredientMediaJobNotFoundError(str(exc)) from exc
+        _attach_ingredient_image_job(
+            db,
+            family_id=family_id,
+            job_id=payload.pending_image_job_id,
+            ingredient_id=ingredient.id,
+        )
 
-    summary = f"AI 创建食材 {ingredient.name}" if source == "ai" else f"新增食材 {ingredient.name}"
     log_activity(
         db,
         family_id=family_id,
@@ -111,7 +154,7 @@ def create_ingredient(
         action=ActivityAction.CREATE,
         entity_type="Ingredient",
         entity_id=ingredient.id,
-        summary=summary,
+        summary=_resolve_activity_summary(activity_summary, ingredient, f"新增食材 {ingredient.name}"),
     )
     enqueue_search_index_job(
         db,
@@ -131,10 +174,9 @@ def update_ingredient(
     user_id: str,
     ingredient_id: str,
     payload: IngredientPayloadRequest,
-    source: IngredientWriteSource = "rest",
     expected_row_version: int | None = None,
-    base_updated_at: str | None = None,
-    assert_updated_at_matches: UpdatedAtValidator | None = None,
+    before_update_check: Callable[[Ingredient], None] | None = None,
+    activity_summary: str | Callable[[Ingredient], str] | None = None,
 ) -> Ingredient:
     """Lock Ingredient via lock_inventory_targets, check OCC/units/mode, update, and reindex.
 
@@ -156,12 +198,8 @@ def update_ingredient(
             entity_type="ingredient",
             entity_id=ingredient.id,
         )
-    elif assert_updated_at_matches is not None:
-        assert_updated_at_matches(
-            actual=ingredient.updated_at,
-            expected=str(base_updated_at),
-            label=f"食材 {ingredient.name}",
-        )
+    if before_update_check is not None:
+        before_update_check(ingredient)
 
     if payload.quantity_tracking_mode != ingredient.quantity_tracking_mode:
         raise IngredientTrackingModeMismatchError(TRACKING_TRANSITION_REQUIRED_MESSAGE)
@@ -178,6 +216,13 @@ def update_ingredient(
         new_unit_conversions=unit_conversions,
     )
 
+    before_media_ids = _bound_ingredient_media_ids(
+        db,
+        family_id=family_id,
+        ingredient_id=ingredient.id,
+    )
+    initial_row_version = ingredient.row_version
+
     ingredient.name = payload.name
     ingredient.category = payload.category
     ingredient.default_unit = payload.default_unit
@@ -189,26 +234,41 @@ def update_ingredient(
     ingredient.notes = payload.notes
     ingredient.updated_by = user_id
 
-    replace_media_assets(
+    replaced_assets = replace_media_assets(
         db,
         family_id=family_id,
         media_ids=payload.media_ids,
         entity_type="ingredient",
         entity_id=ingredient.id,
     )
-    if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="ingredient",
-                entity_id=ingredient.id,
-            )
-        except ValueError as exc:
-            raise IngredientMediaJobNotFoundError(str(exc)) from exc
+    after_media_ids = {asset.id for asset in replaced_assets}
+    media_changed = before_media_ids != after_media_ids
 
-    summary = f"AI 更新食材 {ingredient.name}" if source == "ai" else f"更新食材 {ingredient.name}"
+    if payload.pending_image_job_id:
+        # Flush detached media assets (and any scalar edits) before late-bind inspection
+        # under autoflush=False so replacing an uploaded image with an AI image job does
+        # not skip late-binding.
+        if db.is_modified(ingredient, include_collections=False):
+            ingredient.updated_at = _next_updated_at(ingredient.updated_at)
+        db.flush()
+        _attach_ingredient_image_job(
+            db,
+            family_id=family_id,
+            job_id=payload.pending_image_job_id,
+            ingredient_id=ingredient.id,
+        )
+        media_changed = True
+
+    if (
+        media_changed
+        and ingredient.row_version == initial_row_version
+        and not db.is_modified(ingredient, include_collections=False)
+    ):
+        ingredient.updated_at = _next_updated_at(ingredient.updated_at)
+        bump_ingredient_collection(ingredient, user_id=user_id)
+    elif db.is_modified(ingredient, include_collections=False):
+        ingredient.updated_at = _next_updated_at(ingredient.updated_at)
+
     log_activity(
         db,
         family_id=family_id,
@@ -216,7 +276,7 @@ def update_ingredient(
         action=ActivityAction.UPDATE,
         entity_type="Ingredient",
         entity_id=ingredient.id,
-        summary=summary,
+        summary=_resolve_activity_summary(activity_summary, ingredient, f"更新食材 {ingredient.name}"),
     )
     db.flush()
     enqueue_search_index_job(

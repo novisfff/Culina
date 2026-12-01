@@ -260,6 +260,31 @@ def shopping_critical_requirements(
             item = operation.get("payload")
             _require(isinstance(item, dict) and set(item) == {"done", "reason"})
             _require(item.get("done") is False and item.get("reason") == "")
+            if target.ingredient_id:
+                target_ingredient = server_targets.ingredients.get(str(target.ingredient_id))
+                _require(target_ingredient is not None)
+                _require(
+                    enum_value(target.quantity_mode)
+                    == enum_value(target_ingredient.quantity_tracking_mode)
+                )
+                if (
+                    enum_value(target_ingredient.quantity_tracking_mode)
+                    == IngredientQuantityTrackingMode.TRACK_QUANTITY.value
+                ):
+                    _require(target.display_label is None)
+                    try:
+                        validate_shopping_quantity_and_unit(
+                            ingredient=target_ingredient,
+                            food=None,
+                            quantity=target.quantity,
+                            unit=target.unit,
+                            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                        )
+                    except ShoppingWriteValidationError as exc:
+                        raise ShoppingPolicyViolation() from exc
+                else:
+                    _require(decimal_equal(target.quantity, 1))
+                    _require(bool((target.display_label or "").strip()))
             requirements.extend((
                 CriticalEvidenceRequirement(f"operations[{index}].action", "set_done:false", "explicit_action"),
                 CriticalEvidenceRequirement(f"operations[{index}].targetId", target.id, "entity_id"),
@@ -293,6 +318,15 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
             ingredient_ids.add(ingredient_id)
         if food_id:
             food_ids.add(food_id)
+    shopping_items = list(db.scalars(select(ShoppingListItem).where(
+        ShoppingListItem.family_id == family_id,
+        ShoppingListItem.id.in_(shopping_item_ids),
+    ))) if shopping_item_ids else []
+    for shopping_item in shopping_items:
+        if shopping_item.ingredient_id:
+            ingredient_ids.add(shopping_item.ingredient_id)
+        if shopping_item.food_id:
+            food_ids.add(shopping_item.food_id)
     ingredients = list(db.scalars(select(Ingredient).where(
         Ingredient.family_id == family_id,
         Ingredient.id.in_(ingredient_ids),
@@ -301,10 +335,6 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
         Food.family_id == family_id,
         Food.id.in_(food_ids),
     ))) if food_ids else []
-    shopping_items = list(db.scalars(select(ShoppingListItem).where(
-        ShoppingListItem.family_id == family_id,
-        ShoppingListItem.id.in_(shopping_item_ids),
-    ))) if shopping_item_ids else []
     return ShoppingServerTargets(
         ingredients={item.id: item for item in ingredients},
         foods={item.id: item for item in foods},

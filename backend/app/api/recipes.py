@@ -272,13 +272,16 @@ def create_recipe(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
         result = create_recipe_record(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             payload=payload,
-            source="rest",
         )
     except RecipeIngredientReferenceError as exc:
         db.rollback()
@@ -296,7 +299,7 @@ def create_recipe(
     media_map = build_media_map(
         get_media_assets_for_entities(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             entity_type="recipe",
             entity_ids=[recipe.id],
         )
@@ -323,7 +326,6 @@ def update_recipe(
             user_id=user_id,
             recipe_id=recipe_id,
             payload=payload,
-            source="rest",
         )
     except RecipeNotFoundError as exc:
         db.rollback()

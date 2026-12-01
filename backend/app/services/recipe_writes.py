@@ -1,16 +1,16 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Literal, Protocol
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.core.enums import ActivityAction
-from app.core.utils import create_id
+from app.core.utils import create_id, utcnow
 from app.models.domain import Food, Recipe, RecipeIngredient, RecipeStep
 from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.activity import log_activity
@@ -19,12 +19,6 @@ from app.services.media import bind_media_assets, replace_media_assets
 from app.services.recipe_food_sync import ensure_food_for_recipe
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
 from app.services.search.jobs import enqueue_search_index_job
-
-RecipeWriteSource = Literal["rest", "ai"]
-
-
-class UpdatedAtValidator(Protocol):
-    def __call__(self, *, actual: datetime | None, expected: str, label: str) -> None: ...
 
 
 class RecipeNotFoundError(LookupError):
@@ -47,17 +41,74 @@ def _normalize_scene_tags(tags: list[str]) -> list[str]:
     return list(dict.fromkeys(tag.strip() for tag in tags if tag.strip()))
 
 
+def _attach_recipe_image_job(
+    db: Session,
+    *,
+    family_id: str,
+    job_id: str,
+    recipe_id: str,
+) -> None:
+    # Local import breaks the services -> ai.images -> ai -> ai_operations -> services cycle.
+    from app.ai.images.jobs import attach_image_generation_job_to_entity
+
+    try:
+        attach_image_generation_job_to_entity(
+            db,
+            family_id=family_id,
+            job_id=job_id,
+            entity_type="recipe",
+            entity_id=recipe_id,
+        )
+    except ValueError as exc:
+        raise RecipeMediaJobNotFoundError(str(exc)) from exc
+
+
+def _resolve_recipe_summary(
+    activity_summary: str | Callable[[Recipe], str] | None,
+    recipe: Recipe,
+    default: str,
+) -> str:
+    if activity_summary is None:
+        return default
+    return activity_summary(recipe) if callable(activity_summary) else activity_summary
+
+
+def _resolve_food_summary(
+    activity_summary: str | Callable[[Food, bool], str] | None,
+    food: Food,
+    created: bool,
+    default: str,
+) -> str:
+    if activity_summary is None:
+        return default
+    return activity_summary(food, created) if callable(activity_summary) else activity_summary
+
+
+def _next_updated_at(previous: datetime | None) -> datetime:
+    now = utcnow()
+    if previous is None:
+        return now
+    current = previous if previous.tzinfo is not None else previous.replace(tzinfo=timezone.utc)
+    if now <= current:
+        return current + timedelta(microseconds=1)
+    return now
+
+
 def _write_recipe_children(
     db: Session,
     *,
     recipe: Recipe,
-    normalized_ingredients: list[dict],
+    normalized_ingredients: list[dict[str, Any]],
     payload: CreateRecipeRequest | UpdateRecipeRequest,
     clear_existing: bool,
 ) -> None:
     if clear_existing:
-        recipe.ingredient_items.clear()
-        recipe.steps.clear()
+        # Use set-based locking DELETEs instead of ORM collection.clear() so an
+        # already-open REPEATABLE READ snapshot cannot miss or collide with
+        # recently committed child rows.
+        db.execute(delete(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe.id))
+        db.execute(delete(RecipeStep).where(RecipeStep.recipe_id == recipe.id))
+        db.expire(recipe, ["ingredient_items", "steps"])
         db.flush()
 
     for index, item in enumerate(normalized_ingredients):
@@ -116,7 +167,8 @@ def create_recipe(
     family_id: str,
     user_id: str,
     payload: CreateRecipeRequest,
-    source: RecipeWriteSource = "rest",
+    activity_summary: str | Callable[[Recipe], str] | None = None,
+    synced_food_activity_summary: str | Callable[[Food, bool], str] | None = None,
 ) -> RecipeWriteResult:
     """Create a Recipe, its children, synced Food, media/image bindings, activity, and search jobs.
 
@@ -165,23 +217,23 @@ def create_recipe(
         sync_media=True,
     )
     if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="recipe",
-                entity_id=recipe.id,
-            )
-        except ValueError as exc:
-            raise RecipeMediaJobNotFoundError(str(exc)) from exc
+        _attach_recipe_image_job(
+            db,
+            family_id=family_id,
+            job_id=payload.pending_image_job_id,
+            recipe_id=recipe.id,
+        )
 
-    if source == "ai":
-        recipe_summary = f"AI 创建菜谱 {recipe.title}"
-        food_summary = f"AI {'自动创建' if synced_food_created else '关联'}家常菜 {synced_food.name}"
-    else:
-        recipe_summary = f"新增菜谱 {recipe.title}"
-        food_summary = f"{'自动创建' if synced_food_created else '关联'}家常菜 {synced_food.name}"
+    recipe_summary = _resolve_recipe_summary(activity_summary, recipe, f"新增菜谱 {recipe.title}")
+    default_food_summary = (
+        f"{'自动创建' if synced_food_created else '关联'}家常菜 {synced_food.name}"
+    )
+    food_summary = _resolve_food_summary(
+        synced_food_activity_summary,
+        synced_food,
+        synced_food_created,
+        default_food_summary,
+    )
 
     log_activity(
         db,
@@ -234,9 +286,9 @@ def update_recipe(
     user_id: str,
     recipe_id: str,
     payload: UpdateRecipeRequest,
-    source: RecipeWriteSource = "rest",
-    base_updated_at: str | None = None,
-    assert_updated_at_matches: UpdatedAtValidator | None = None,
+    before_update_check: Callable[[Recipe], None] | None = None,
+    activity_summary: str | Callable[[Recipe], str] | None = None,
+    synced_food_activity_summary: str | Callable[[Food, bool], str] | None = None,
 ) -> RecipeWriteResult:
     """Lock Recipe FOR UPDATE (Recipe -> Food order), update fields/children/media/food, and reindex.
 
@@ -245,25 +297,15 @@ def update_recipe(
     recipe = db.scalar(
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == recipe_id)
-        .options(
-            selectinload(Recipe.ingredient_items),
-            selectinload(Recipe.steps),
-            selectinload(Recipe.foods),
-            selectinload(Recipe.cook_logs),
-        )
         .execution_options(populate_existing=True)
         .with_for_update()
     )
     if recipe is None:
         raise RecipeNotFoundError("菜谱不存在或已被删除")
-    if assert_updated_at_matches is not None:
-        assert_updated_at_matches(
-            actual=recipe.updated_at,
-            expected=str(base_updated_at),
-            label=f"菜谱 {recipe.title}",
-        )
+    if before_update_check is not None:
+        before_update_check(recipe)
 
-    # Validate ingredient references before clearing existing children.
+    # Validate ingredient references before deleting existing children.
     normalized_ingredients = normalize_recipe_ingredient_items(
         db,
         family_id=family_id,
@@ -279,6 +321,8 @@ def update_recipe(
     recipe.tips = payload.tips
     recipe.scene_tags = _normalize_scene_tags(payload.scene_tags)
     recipe.updated_by = user_id
+    # Advance updated_at explicitly so child-only or media-only edits always invalidate stale tokens.
+    recipe.updated_at = _next_updated_at(recipe.updated_at)
 
     _write_recipe_children(
         db,
@@ -304,23 +348,25 @@ def update_recipe(
         previous_recipe_scene_tags=previous_recipe_scene_tags,
     )
     if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="recipe",
-                entity_id=recipe.id,
-            )
-        except ValueError as exc:
-            raise RecipeMediaJobNotFoundError(str(exc)) from exc
+        # Flush detached media assets before late-bind inspection under autoflush=False.
+        db.flush()
+        _attach_recipe_image_job(
+            db,
+            family_id=family_id,
+            job_id=payload.pending_image_job_id,
+            recipe_id=recipe.id,
+        )
 
-    if source == "ai":
-        recipe_summary = f"AI 更新菜谱 {recipe.title}"
-        food_summary = f"{'AI 补建' if synced_food_created else 'AI 同步更新'}家常菜 {synced_food.name}"
-    else:
-        recipe_summary = f"更新菜谱 {recipe.title}"
-        food_summary = f"{'补建' if synced_food_created else '同步更新'}家常菜 {synced_food.name}"
+    recipe_summary = _resolve_recipe_summary(activity_summary, recipe, f"更新菜谱 {recipe.title}")
+    default_food_summary = (
+        f"{'补建' if synced_food_created else '同步更新'}家常菜 {synced_food.name}"
+    )
+    food_summary = _resolve_food_summary(
+        synced_food_activity_summary,
+        synced_food,
+        synced_food_created,
+        default_food_summary,
+    )
 
     log_activity(
         db,
@@ -370,4 +416,5 @@ def update_recipe(
         recipe=reloaded,
         synced_food=synced_food,
         synced_food_created=synced_food_created,
+        normalized_ingredients=tuple(normalized_ingredients),
     )

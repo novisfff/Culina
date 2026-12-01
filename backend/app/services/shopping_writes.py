@@ -18,6 +18,7 @@ from app.services.food_stock_quantity import (
     normalize_food_stock_quantity,
     validate_food_stock_quantity_precision,
 )
+from app.services.ingredient_inventory_state import sync_shopping_item_for_tracking_mode
 from app.services.ingredient_units import (
     get_supported_units,
     normalize_unit_label,
@@ -758,7 +759,16 @@ def update_shopping_item(
             item.display_label = None
     else:
         if "done" in fields_set and payload.done is not None:
+            before_done = bool(item.done)
             item.done = payload.done
+            _sync_reopened_ingredient_shopping_item(
+                db,
+                family_id=family_id,
+                item=item,
+                before_done=before_done,
+                locked_targets=effective_locked,
+                user_id=user_id,
+            )
 
     item.updated_by = user_id
     mutation_fields = fields_set - {"expected_row_version"}
@@ -784,6 +794,41 @@ def update_shopping_item(
     return item
 
 
+def _sync_reopened_ingredient_shopping_item(
+    db: Session,
+    *,
+    family_id: str,
+    item: ShoppingListItem,
+    before_done: bool,
+    locked_targets: LockedInventoryTargets | None,
+    user_id: str,
+) -> None:
+    if not (before_done and not item.done):
+        return
+    if not item.ingredient_id or item.food_id is not None:
+        return
+    ingredient = (
+        locked_targets.ingredients.get(item.ingredient_id)
+        if locked_targets is not None
+        else None
+    )
+    if ingredient is None:
+        ingredient = db.scalar(
+            select(Ingredient).where(
+                Ingredient.family_id == family_id,
+                Ingredient.id == item.ingredient_id,
+            )
+        )
+    if ingredient is None:
+        return
+    sync_shopping_item_for_tracking_mode(
+        item,
+        ingredient=ingredient,
+        target_mode=ingredient.quantity_tracking_mode,
+        user_id=user_id,
+    )
+
+
 def set_shopping_item_done(
     db: Session,
     *,
@@ -797,7 +842,7 @@ def set_shopping_item_done(
     activity_summary: str | Callable[[ShoppingListItem], str] | None = None,
 ) -> tuple[ShoppingListItem, bool]:
     """Lock, validate, update ShoppingListItem.done, flush, and log activity. Never commits."""
-    item, _ = _lock_shopping_item_with_parents(
+    item, effective_locked = _lock_shopping_item_with_parents(
         db,
         family_id=family_id,
         item_id=item_id,
@@ -815,6 +860,14 @@ def set_shopping_item_done(
 
     before_done = bool(item.done)
     item.done = bool(done)
+    _sync_reopened_ingredient_shopping_item(
+        db,
+        family_id=family_id,
+        item=item,
+        before_done=before_done,
+        locked_targets=effective_locked,
+        user_id=user_id,
+    )
     item.updated_by = user_id
     db.flush()
     default_summary = f"{item.title}已标记为{'完成' if item.done else '待办'}"

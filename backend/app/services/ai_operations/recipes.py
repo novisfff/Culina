@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from typing import Any
+from datetime import datetime
+from typing import Any, Protocol
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.ai.errors import AIConflictError
-from app.models.domain import Recipe
+from app.models.domain import Food, Recipe
 from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.ai_operations.image_jobs import (
     build_recipe_image_request,
@@ -17,10 +18,13 @@ from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError
 from app.services.recipe_writes import (
     RecipeMediaJobNotFoundError,
     RecipeNotFoundError,
-    UpdatedAtValidator,
     create_recipe,
     update_recipe,
 )
+
+
+class UpdatedAtValidator(Protocol):
+    def __call__(self, *, actual: datetime | None, expected: str, label: str) -> None: ...
 
 
 def execute_recipe_draft(
@@ -41,7 +45,10 @@ def execute_recipe_draft(
                 family_id=family_id,
                 user_id=user_id,
                 payload=recipe_in,
-                source="ai",
+                activity_summary=lambda created: f"AI 创建菜谱 {created.title}",
+                synced_food_activity_summary=lambda food, created: (
+                    f"AI {'自动创建' if created else '关联'}家常菜 {food.name}"
+                ),
             )
         except (RecipeIngredientReferenceError, RecipeMediaJobNotFoundError) as exc:
             raise ValueError(str(exc)) from exc
@@ -67,7 +74,6 @@ def execute_recipe_draft(
         recipe = db.scalar(
             select(Recipe)
             .where(Recipe.family_id == family_id, Recipe.id == target_id)
-            .options(selectinload(Recipe.foods))
             .execution_options(populate_existing=True)
             .with_for_update()
         )
@@ -107,6 +113,15 @@ def execute_recipe_draft(
         )
 
     recipe_in = UpdateRecipeRequest.model_validate(payload.get("payload") or {})
+    expected_updated_at = str(payload.get("baseUpdatedAt"))
+
+    def _verify_recipe_updated_at(current_recipe: Recipe) -> None:
+        assert_updated_at_matches(
+            actual=current_recipe.updated_at,
+            expected=expected_updated_at,
+            label=f"菜谱 {current_recipe.title}",
+        )
+
     try:
         return update_recipe(
             db,
@@ -114,9 +129,11 @@ def execute_recipe_draft(
             user_id=user_id,
             recipe_id=target_id,
             payload=recipe_in,
-            source="ai",
-            base_updated_at=str(payload.get("baseUpdatedAt")),
-            assert_updated_at_matches=assert_updated_at_matches,
+            before_update_check=_verify_recipe_updated_at,
+            activity_summary=lambda updated: f"AI 更新菜谱 {updated.title}",
+            synced_food_activity_summary=lambda food, created: (
+                f"{'AI 补建' if created else 'AI 同步更新'}家常菜 {food.name}"
+            ),
         ).recipe
     except RecipeNotFoundError as exc:
         raise AIConflictError("菜谱不存在或已被删除") from exc

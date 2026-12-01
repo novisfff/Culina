@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import Any
+from datetime import datetime
+from typing import Any, Protocol
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.models.domain import Ingredient
@@ -20,12 +22,15 @@ from app.services.ingredient_writes import (
     IngredientMediaJobNotFoundError,
     IngredientNotFoundError,
     IngredientTrackingModeMismatchError,
-    UpdatedAtValidator,
     create_ingredient,
     transition_ingredient_tracking_mode_and_reindex,
     update_ingredient,
 )
-from app.services.inventory_versions import InventoryConflictError
+from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError
+
+
+class UpdatedAtValidator(Protocol):
+    def __call__(self, *, actual: datetime | None, expected: str, label: str) -> None: ...
 
 
 def _create_ai_ingredient(
@@ -41,7 +46,7 @@ def _create_ai_ingredient(
             family_id=family_id,
             user_id=user_id,
             payload=ingredient_in,
-            source="ai",
+            activity_summary=lambda created: f"AI 创建食材 {created.name}",
         )
     except (UnitConversionError, IngredientMediaJobNotFoundError) as exc:
         raise ValueError(str(exc)) from exc
@@ -95,15 +100,27 @@ def execute_ingredient_profile_draft(
 
     if action == "transition_tracking_mode":
         request = IngredientTrackingModeTransitionRequest.model_validate(payload.get("payload") or {})
-        return transition_ingredient_tracking_mode_and_reindex(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            ingredient_id=str(payload.get("targetId") or ""),
-            request=request,
-        )
+        try:
+            return transition_ingredient_tracking_mode_and_reindex(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                ingredient_id=str(payload.get("targetId") or ""),
+                request=request,
+            )
+        except StaleDataError as exc:
+            raise AIConflictError(STALE_INVENTORY_DETAIL) from exc
 
     ingredient_in = IngredientPayloadRequest.model_validate(payload.get("payload") or {})
+    expected_updated_at = str(payload.get("baseUpdatedAt"))
+
+    def _verify_ingredient_updated_at(current_ingredient: Ingredient) -> None:
+        assert_updated_at_matches(
+            actual=current_ingredient.updated_at,
+            expected=expected_updated_at,
+            label=f"食材 {current_ingredient.name}",
+        )
+
     try:
         return update_ingredient(
             db,
@@ -111,14 +128,13 @@ def execute_ingredient_profile_draft(
             user_id=user_id,
             ingredient_id=str(payload.get("targetId") or ""),
             payload=ingredient_in,
-            source="ai",
-            base_updated_at=str(payload.get("baseUpdatedAt")),
-            assert_updated_at_matches=assert_updated_at_matches,
+            before_update_check=_verify_ingredient_updated_at,
+            activity_summary=lambda updated: f"AI 更新食材 {updated.name}",
         )
     except IngredientNotFoundError as exc:
         raise AIConflictError("食材不存在或已被删除") from exc
-    except InventoryConflictError as exc:
-        raise AIConflictError(str(exc)) from exc
+    except (InventoryConflictError, StaleDataError) as exc:
+        raise AIConflictError(str(exc) if isinstance(exc, InventoryConflictError) else STALE_INVENTORY_DETAIL) from exc
     except (
         UnitConversionError,
         IngredientTrackingModeMismatchError,

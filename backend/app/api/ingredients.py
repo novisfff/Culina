@@ -98,13 +98,16 @@ def create_ingredient(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
         ingredient = create_ingredient_record(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             payload=payload,
-            source="rest",
         )
     except UnitConversionError as exc:
         db.rollback()
@@ -116,7 +119,7 @@ def create_ingredient(
     media_map = build_media_map(
         get_media_assets_for_entities(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             entity_type="ingredient",
             entity_ids=[ingredient.id],
         )
@@ -143,7 +146,6 @@ def update_ingredient(
             user_id=user_id,
             ingredient_id=ingredient_id,
             payload=payload,
-            source="rest",
             expected_row_version=payload.expected_row_version,
         )
         commit_session(db)

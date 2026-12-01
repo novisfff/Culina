@@ -3,12 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction
 from app.models.domain import Food, FoodPlanItem, MealLogFood, Recipe, RecipeCookLog
 from app.services.activity import log_activity
-from app.services.inventory_operation_locking import lock_inventory_targets
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.media import replace_media_assets
 from app.services.search.indexing import delete_search_document
 
@@ -73,17 +73,41 @@ def lock_recipe_deletion_target(
     recipe = db.scalar(
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == recipe_id)
-        .options(selectinload(Recipe.foods))
         .execution_options(populate_existing=True)
         .with_for_update()
     )
     if recipe is None:
         raise LookupError("Recipe not found")
 
-    food_ids = sorted(food.id for food in recipe.foods)
-    foods_by_id = (
-        lock_inventory_targets(db, family_id=family_id, food_ids=food_ids).foods if food_ids else {}
+    # Recipe PK is locked FOR UPDATE, serializing ensure_food_for_recipe writers for
+    # this recipe. Discover linked Food IDs across both the session and committed MySQL
+    # state (avoiding stale selectinload snapshots and gap locks on uq_foods_recipe_id),
+    # then lock those Food rows strictly by primary key.
+    linked_food_ids_stmt = select(Food.id).where(
+        Food.family_id == family_id,
+        Food.recipe_id == recipe.id,
     )
+    candidate_food_ids = sorted(
+        {
+            *(str(food_id) for food_id in db.scalars(linked_food_ids_stmt) if food_id),
+            *probe_committed_mysql_ids(db, linked_food_ids_stmt),
+        }
+    )
+    locked_foods = (
+        list(
+            db.scalars(
+                select(Food)
+                .where(Food.family_id == family_id, Food.id.in_(candidate_food_ids))
+                .order_by(Food.id.asc())
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+        )
+        if candidate_food_ids
+        else []
+    )
+    foods_by_id = {food.id: food for food in locked_foods if food.recipe_id == recipe.id}
+    food_ids = sorted(foods_by_id.keys())
 
     # The caller may already have a REPEATABLE READ snapshot from before a
     # competing writer committed. After parent locks, use current locking reads
