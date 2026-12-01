@@ -314,6 +314,7 @@ def serialize_recipe(recipe: Recipe, media_map: dict[tuple[str, str], list[Media
         "scene_tags": list(recipe.scene_tags or []),
         "images": [serialize_media(asset) for asset in media_map.get(("recipe", recipe.id), [])],
         "cook_logs": [serialize_recipe_cook_log(item) for item in list(recipe.cook_logs)[:5]],
+        "row_version": 1 if recipe.row_version is None else int(recipe.row_version),
         "created_at": _utc_datetime(recipe.created_at),
         "updated_at": _utc_datetime(recipe.updated_at),
         "created_by": recipe.created_by,

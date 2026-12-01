@@ -6,7 +6,7 @@ from typing import Any, Literal
 from sqlalchemy import func, select
 
 from app.ai.tools.base import ToolContext
-from app.ai.tools.catalog.common import register_tool
+from app.ai.tools.catalog.common import register_tool, row_version_int
 from app.ai.tools.registry import ToolRegistry
 from app.core.enums import FoodType
 from app.models.domain import Food, Ingredient
@@ -39,13 +39,14 @@ RESOLVE_CANDIDATES_INPUT = {
 
 RESOLUTION_CANDIDATE_OUTPUT = {
     "type": "object",
-    "required": ["id", "name", "targetType", "matchType", "matchReason"],
+    "required": ["id", "name", "targetType", "matchType", "matchReason", "rowVersion"],
     "properties": {
         "id": {"type": "string"},
         "name": {"type": "string"},
         "targetType": {"type": "string", "enum": ["ingredient", "food"]},
         "matchType": {"type": "string", "enum": ["exact", "semantic"]},
         "matchReason": {"type": "array", "items": {"type": "string"}},
+        "rowVersion": {"type": "integer", "minimum": 1},
         "defaultUnit": {"type": ["string", "null"]},
         "supportedUnits": {"type": "array", "items": {"type": "string"}},
         "quantityTrackingMode": {"type": ["string", "null"]},
@@ -110,6 +111,7 @@ def _ingredient_candidate(
         "targetType": "ingredient",
         "matchType": match_type,
         "matchReason": reasons,
+        "rowVersion": row_version_int(ingredient.row_version),
         "defaultUnit": ingredient.default_unit,
         "supportedUnits": get_supported_units(ingredient.default_unit, ingredient.unit_conversions),
         "quantityTrackingMode": (
@@ -132,6 +134,7 @@ def _food_candidate(
         "targetType": "food",
         "matchType": match_type,
         "matchReason": reasons,
+        "rowVersion": row_version_int(food.row_version),
         "foodType": food.type.value if hasattr(food.type, "value") else str(food.type),
         "stockUnit": food.stock_unit,
         "storageLocation": food.storage_location,

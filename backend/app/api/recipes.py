@@ -41,6 +41,7 @@ from app.services.recipe_cook_completion import (
 )
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard, recipe_has_history_detail
 from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError, recipe_ingredient_reference_error_detail
+from app.services.recipe_versions import RECIPE_STALE_CODE, RECIPE_STALE_MESSAGE, RECIPE_STALE_RECOVERY_HINT
 from app.services.recipe_writes import (
     RecipeMediaJobNotFoundError,
     RecipeNotFoundError,
@@ -292,9 +293,30 @@ def create_recipe(
     except RecipeMediaJobNotFoundError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
 
     recipe = result.recipe
-    commit_session(db)
+    try:
+        commit_session(db)
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
     db.refresh(recipe)
     media_map = build_media_map(
         get_media_assets_for_entities(
@@ -339,9 +361,30 @@ def update_recipe(
     except RecipeMediaJobNotFoundError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
 
     recipe = result.recipe
-    commit_session(db)
+    try:
+        commit_session(db)
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
     db.refresh(recipe)
     media_map = build_media_map(
         get_media_assets_for_entities(
@@ -381,7 +424,28 @@ def delete_recipe(
             status_code=status.HTTP_409_CONFLICT,
             detail=recipe_has_history_detail(exc),
         ) from exc
-    commit_session(db)
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
+    try:
+        commit_session(db)
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
     return None
 
 

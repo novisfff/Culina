@@ -36,6 +36,7 @@ export interface Recipe {
   scene_tags?: string[];
   images: MediaAsset[];
   cook_logs: RecipeCookLog[];
+  row_version?: number;
   created_at: string;
   updated_at: string;
   created_by?: string | null;

@@ -18,6 +18,7 @@ from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.recipe_food_sync import ensure_food_for_recipe
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
+from app.services.recipe_versions import bump_recipe_collection
 from app.services.search.jobs import enqueue_search_index_job
 
 
@@ -47,6 +48,7 @@ def _attach_recipe_image_job(
     family_id: str,
     job_id: str,
     recipe_id: str,
+    bump_parent: bool = False,
 ) -> None:
     # Local import breaks the services -> ai.images -> ai -> ai_operations -> services cycle.
     from app.ai.images.jobs import attach_image_generation_job_to_entity
@@ -58,6 +60,7 @@ def _attach_recipe_image_job(
             job_id=job_id,
             entity_type="recipe",
             entity_id=recipe_id,
+            bump_parent=bump_parent,
         )
     except ValueError as exc:
         raise RecipeMediaJobNotFoundError(str(exc)) from exc
@@ -217,11 +220,15 @@ def create_recipe(
         sync_media=True,
     )
     if payload.pending_image_job_id:
+        # Flush bound media assets before late-bind inspection under autoflush=False.
+        # Keep bump_parent=False so a newly created recipe stays at row_version=1.
+        db.flush()
         _attach_recipe_image_job(
             db,
             family_id=family_id,
             job_id=payload.pending_image_job_id,
             recipe_id=recipe.id,
+            bump_parent=False,
         )
 
     recipe_summary = _resolve_recipe_summary(activity_summary, recipe, f"新增菜谱 {recipe.title}")
@@ -314,6 +321,7 @@ def update_recipe(
 
     previous_title = recipe.title
     previous_recipe_scene_tags = list(recipe.scene_tags or [])
+    initial_row_version = int(recipe.row_version)
     recipe.title = payload.title
     recipe.servings = payload.servings
     recipe.prep_minutes = payload.prep_minutes
@@ -349,13 +357,18 @@ def update_recipe(
     )
     if payload.pending_image_job_id:
         # Flush detached media assets before late-bind inspection under autoflush=False.
+        # Outer writer owns the single logical row_version bump.
         db.flush()
         _attach_recipe_image_job(
             db,
             family_id=family_id,
             job_id=payload.pending_image_job_id,
             recipe_id=recipe.id,
+            bump_parent=False,
         )
+
+    if int(recipe.row_version) == initial_row_version and not db.is_modified(recipe, include_collections=False):
+        bump_recipe_collection(recipe, user_id=user_id)
 
     recipe_summary = _resolve_recipe_summary(activity_summary, recipe, f"更新菜谱 {recipe.title}")
     default_food_summary = (

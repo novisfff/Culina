@@ -53,6 +53,7 @@ from app.services.meal_log_versions import (
     bump_meal_log_collection,
     lock_meal_log_write_targets,
 )
+from app.services.recipe_versions import bump_recipe_collection
 from app.services.media import (
     MediaQuotaExceededError,
     active_media_asset_condition,
@@ -543,6 +544,7 @@ def _bind_generated_asset_to_target(
         return "skipped"
 
     locked_meal_log = None
+    locked_recipe = None
     if job.target_entity_type == "meal_log":
         try:
             locked_meal_log = lock_meal_log_write_targets(
@@ -568,9 +570,34 @@ def _bind_generated_asset_to_target(
         ):
             job.bind_status = "skipped"
             return "skipped"
+    elif job.target_entity_type == "recipe":
+        locked_recipe = db.scalar(
+            select(Recipe)
+            .where(Recipe.family_id == job.family_id, Recipe.id == job.target_entity_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked_recipe is None:
+            job.bind_status = "skipped"
+            return "skipped"
+        # Revalidate under the Recipe lock so concurrent non-AI attaches / anchor changes
+        # cannot be bypassed by a stale pre-lock asset list.
+        current_assets = _list_target_assets(
+            db,
+            family_id=job.family_id,
+            entity_type=job.target_entity_type,
+            entity_id=job.target_entity_id,
+        )
+        if _should_skip_late_bind(
+            current_assets=current_assets,
+            append_to_existing=append_to_existing,
+            replace_anchor_media_id=job.replace_anchor_media_id,
+        ):
+            job.bind_status = "skipped"
+            return "skipped"
 
-    # Lock the generated asset AFTER any MealLog target locks (preserving the
-    # strict lock order AIImageGenerationJob -> MealLog -> MediaAsset) and
+    # Lock the generated asset AFTER any MealLog/Recipe target locks (preserving the
+    # strict lock order AIImageGenerationJob -> MealLog/Recipe -> MediaAsset) and
     # atomically require active_media_asset_condition() so a concurrent GC
     # tombstone can never be overwritten back to a live entity binding.
     generated = get_media_asset(
@@ -625,6 +652,10 @@ def _bind_generated_asset_to_target(
         # When called from a versioned writer (create/update meal log), bump_parent=False
         # so the outer writer performs the single logical row_version bump.
         bump_meal_log_collection(locked_meal_log, user_id=job.user_id)
+    if locked_recipe is not None and bump_parent:
+        # Standalone/background image bind advances Recipe.row_version once;
+        # create_recipe / update_recipe pass bump_parent=False so they own the bump.
+        bump_recipe_collection(locked_recipe, user_id=job.user_id)
     job.bind_status = "bound"
     return "bound"
 

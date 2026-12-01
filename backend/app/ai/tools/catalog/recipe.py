@@ -15,7 +15,7 @@ from app.ai.errors import ToolExecutionError
 from app.ai.kitchen.recipe_drafts import RECIPE_DRAFT_JSON_SCHEMA
 from app.ai.skills.registry import build_workspace_skill_registry
 from app.ai.tools.base import ToolContext
-from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool
+from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_recipe_cook_draft, normalize_recipe_draft_for_tools
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import READ_BY_ID_INPUT, RECIPE_COOK_DRAFT_INPUT_SCHEMA, RECIPE_COOK_DRAFT_SCHEMA, SEARCH_INPUT, draft_input_schema, draft_output_schema
@@ -112,7 +112,7 @@ RECIPE_TOOL_DRAFT_SCHEMA = {
 
 RECIPE_ITEM_OUTPUT = {
     "type": "object",
-    "required": ["id", "title", "servings", "prepMinutes", "difficulty", "foodIds", "favorite", "updatedAt"],
+    "required": ["id", "title", "servings", "prepMinutes", "difficulty", "foodIds", "favorite", "rowVersion", "updatedAt"],
     "properties": {
         "id": {"type": "string"},
         "title": {"type": "string"},
@@ -123,6 +123,7 @@ RECIPE_ITEM_OUTPUT = {
         "sceneTags": {"type": "array", "items": {"type": "string"}},
         "foodIds": {"type": "array", "items": {"type": "string"}},
         "favorite": {"type": "boolean"},
+        "rowVersion": {"type": "integer", "minimum": 1},
         "updatedAt": {"type": ["string", "null"]},
         "ingredients": {
             "type": "array",
@@ -154,7 +155,15 @@ RECIPE_SEARCH_OUTPUT = {
 RECIPE_READ_OUTPUT = {
     "type": "object",
     "required": ["item"],
-    "properties": {"item": {"type": "object"}},
+    "properties": {
+        "item": {
+            "type": "object",
+            "required": ["id", "title", "rowVersion"],
+            "properties": {
+                "rowVersion": {"type": "integer", "minimum": 1},
+            },
+        }
+    },
 }
 
 
@@ -228,6 +237,7 @@ def _recipe_search_response(context: ToolContext, recipes: list[Recipe], *, limi
                 "sceneTags": item.scene_tags or [],
                 "foodIds": [food.id for food in item.foods],
                 "favorite": item.id in favorite_ids,
+                "rowVersion": row_version_int(item.row_version),
                 "updatedAt": item.updated_at.isoformat() if item.updated_at is not None else None,
                 "ingredients": [
                     {
@@ -272,12 +282,14 @@ def recipe_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str
     return {
         "item": {
             **serialize_recipe(recipe, media_map),
+            "rowVersion": row_version_int(recipe.row_version),
             "favorite": favorite is not None,
             "linkedFoods": [
                 {
                     "id": food.id,
                     "name": food.name,
                     "favorite": bool(getattr(food, "favorite", False)),
+                    "rowVersion": row_version_int(food.row_version),
                 }
                 for food in recipe.foods
             ],
@@ -347,6 +359,7 @@ def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[s
             "id": recipe.id,
             "title": recipe.title,
             "servings": recipe.servings,
+            "rowVersion": row_version_int(recipe.row_version),
             "updatedAt": recipe.updated_at.isoformat(),
         },
         "preview": {
@@ -357,6 +370,7 @@ def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[s
         "planItem": {
             "id": plan_item.id,
             "status": plan_item.status,
+            "rowVersion": row_version_int(plan_item.row_version),
             "updatedAt": plan_item.updated_at.isoformat(),
         }
         if plan_item is not None
@@ -475,9 +489,29 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
             "type": "object",
             "required": ["recipe", "preview"],
             "properties": {
-                "recipe": {"type": "object"},
+                "recipe": {
+                    "type": "object",
+                    "required": ["id", "title", "servings", "rowVersion"],
+                    "properties": {
+                        "id": {"type": "string"},
+                        "title": {"type": "string"},
+                        "servings": {"type": "integer", "minimum": 1},
+                        "rowVersion": {"type": "integer", "minimum": 1},
+                        "updatedAt": {"type": ["string", "null"]},
+                    },
+                },
                 "preview": {"type": "object"},
-                "planItem": {"type": ["object", "null"]},
+                "planItem": {
+                    "type": ["object", "null"],
+                    "required": ["id", "status", "rowVersion"],
+                    "properties": {
+                        "id": {"type": "string"},
+                        "status": {"type": "string"},
+                        "rowVersion": {"type": "integer", "minimum": 1},
+                        "updatedAt": {"type": ["string", "null"]},
+                    },
+                },
+                "planItemWarning": {"type": ["object", "null"]},
                 "card": {
                     "type": "object",
                     "required": ["id", "type", "title", "data"],

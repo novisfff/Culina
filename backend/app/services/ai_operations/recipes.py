@@ -5,6 +5,7 @@ from typing import Any, Protocol
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.models.domain import Recipe
@@ -15,6 +16,7 @@ from app.services.ai_operations.image_jobs import (
 )
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard
 from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError
+from app.services.recipe_versions import RECIPE_STALE_MESSAGE
 from app.services.recipe_writes import (
     RecipeMediaJobNotFoundError,
     RecipeNotFoundError,
@@ -87,6 +89,7 @@ def execute_recipe_draft(
         title = recipe.title
         recipe_id = recipe.id
         difficulty = recipe.difficulty
+        row_version = int(recipe.row_version)
         try:
             delete_recipe_with_guard(
                 db,
@@ -99,6 +102,8 @@ def execute_recipe_draft(
             raise AIConflictError("菜谱不存在或已被删除") from exc
         except RecipeHasHistoryError as exc:
             raise AIConflictError(str(exc)) from exc
+        except StaleDataError as exc:
+            raise AIConflictError(RECIPE_STALE_MESSAGE) from exc
         return Recipe(
             id=recipe_id,
             family_id=family_id,
@@ -108,6 +113,7 @@ def execute_recipe_draft(
             difficulty=difficulty,
             tips="",
             scene_tags=[],
+            row_version=row_version,
             created_by=user_id,
             updated_by=user_id,
         )
@@ -137,5 +143,7 @@ def execute_recipe_draft(
         ).recipe
     except RecipeNotFoundError as exc:
         raise AIConflictError("菜谱不存在或已被删除") from exc
+    except StaleDataError as exc:
+        raise AIConflictError(RECIPE_STALE_MESSAGE) from exc
     except (RecipeIngredientReferenceError, RecipeMediaJobNotFoundError) as exc:
         raise ValueError(str(exc)) from exc
