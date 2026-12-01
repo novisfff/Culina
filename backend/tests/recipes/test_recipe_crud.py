@@ -210,7 +210,7 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
             linked_food = next(item for item in foods_response.json() if item["recipe_id"] == recipe_id)
             self.assertEqual(linked_food["name"], "少油番茄炒蛋")
             self.assertEqual(linked_food["flavor_tags"], [])
-            self.assertEqual(linked_food["scene_tags"], [])
+            self.assertEqual(linked_food["scene_tags"], ["孩子也能吃"])
             self.assertEqual(linked_food["scene"], "日常")
             self.assertEqual(linked_food["notes"], "少油版")
 
@@ -343,7 +343,7 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
             restaurant = next(item for item in foods if item["id"] == "food-linked-restaurant")
             self.assertEqual(self_made["name"], "新版番茄炒蛋")
             self.assertEqual(self_made["flavor_tags"], [])
-            self.assertEqual(self_made["scene_tags"], [])
+            self.assertEqual(self_made["scene_tags"], ["周末午餐"])
             self.assertEqual(restaurant["name"], "餐厅版番茄炒蛋")
             self.assertEqual(restaurant["flavor_tags"], ["原始标签"])
             self.assertEqual(restaurant["notes"], "不要被菜谱覆盖")

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from app.core.enums import ActivityAction
-from app.services.activity import log_activity
+from app.models.domain import Food
 from app.services.ai_revert.errors import AIRevertAdapterVersionUnsupported, AIRevertTargetChanged
 from app.services.ai_revert.types import AIRevertContext, AIRevertResult
-from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.food_writes import FoodNotFoundError, set_food_favorite
 
 
 class FoodFavoriteRevertAdapter:
@@ -31,31 +30,26 @@ class FoodFavoriteRevertAdapter:
             or type(payload.get("after_row_version")) is not int
         ):
             raise AIRevertAdapterVersionUnsupported()
+
+        def _check_revert_target(food: Food) -> None:
+            if (
+                int(food.row_version) != payload["after_row_version"]
+                or bool(food.favorite) is not payload["after_favorite"]
+            ):
+                raise AIRevertTargetChanged()
+
         try:
-            food = lock_inventory_targets(
+            food, _ = set_food_favorite(
                 context.db,
                 family_id=context.family_id,
-                food_ids=(payload["food_id"],),
-            ).foods[payload["food_id"]]
-        except (InventoryTargetNotFoundError, KeyError) as exc:
+                user_id=context.actor_user_id,
+                food_id=payload["food_id"],
+                favorite=payload["before_favorite"],
+                before_update_check=_check_revert_target,
+                activity_summary=lambda food: f"撤销收藏状态变更 {food.name}",
+            )
+        except FoodNotFoundError as exc:
             raise AIRevertTargetChanged() from exc
-        if (
-            int(food.row_version) != payload["after_row_version"]
-            or bool(food.favorite) is not payload["after_favorite"]
-        ):
-            raise AIRevertTargetChanged()
-        food.favorite = payload["before_favorite"]
-        food.updated_by = context.actor_user_id
-        log_activity(
-            context.db,
-            family_id=context.family_id,
-            actor_id=context.actor_user_id,
-            action=ActivityAction.UPDATE,
-            entity_type="Food",
-            entity_id=food.id,
-            summary=f"撤销收藏状态变更 {food.name}",
-        )
-        context.db.flush()
         return AIRevertResult(
             result_json={"restored": True},
             entities=({"id": food.id, "label": food.name, "operation": "update"},),

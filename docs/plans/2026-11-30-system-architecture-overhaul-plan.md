@@ -1,6 +1,6 @@
 # Culina 系统架构与业务逻辑全面整改方案
 
-> **状态**：`M0`（`M0-01` ~ `M0-06`）已实现并随本方案落地；`M1` ~ `M5` 为后续按序推进的里程碑。
+> **状态**：`M0`（`M0-01` ~ `M0-06`）已于 PR #153（`1ea5c5da`）合入 `main`；`M1` 已拆解为 12 个单域可控小 PR（`PR-M1-01` ~ `PR-M1-06C`）逐步推进，当前正在落地 **`PR-M1-01`**；`M2` ~ `M5` 同步按小 PR 地图分步实施。
 > **背景与范围**：基于全仓后端领域、AI 运行时、安全/检索/部署和前端交互审计形成 6 个递进里程碑（28 个原子任务），聚焦收口双写、统一库存模型、精简过度设计与改善移动端/离线体验；不在单次 PR 中跨里程碑混改。
 > **方案目标**：不是继续往系统里叠新层，而是通过 **6 个递进里程碑（M0 → M5）、28 个按依赖排序的原子任务**，一次性解决审计暴露的 P0/P1 故障、三套库存本体分裂、REST/AI 双写漂移、AI 高摩擦审批、企业级计费倒挂和前端双树/伪离线问题，实现**业务逻辑收口、系统净复杂度显著下降**。
 
@@ -43,8 +43,18 @@ flowchart TD
 > 1. **每个任务必须带“删除清单”**：只新增抽象而不删除旧路径的 PR 视为未完成。
 > 2. **Schema 变更严格走 `Expand → Backfill → Switch → Contract`**：第 4 步 `Contract`（删旧列/旧分支）必须在同一里程碑内紧接着合入，不留长期兼容开关。
 > 3. **唯一写内核红线**：M1 完成后，任何 `backend/app/api/*.py` 和 `backend/app/services/ai_operations/*.py` 禁止直接修改核心业务表 ORM。
-> 4. **单 PR 单域小步合入**：绝不把 2 个里程碑混进同一个巨型分支；每个迁移在真实本地 MySQL 验证 `upgrade` + 核心读写。
+> 4. **单 PR 单域小步合入**：绝不把 2 个里程碑混进同一个巨型分支；常规 PR 控制在 8–20 个文件（机械式跨端改名/删夹具单独拆出），先扩后切、零破坏过渡，每个迁移在真实本地 MySQL 验证 `upgrade` + 核心读写。
 > 5. **端到端家庭闭环验收**：每次里程碑结束，必须验证真实场景闭环（**买菜入库 → 做菜扣减 → 临期处理与撤销**），不能只看单测全绿。
+
+### 后续里程碑小 PR 拆解总览（M1 ～ M5）
+
+| 里程碑 | 建议小 PR 拆解 | 推进时机 |
+| --- | --- | --- |
+| **M1（当前推进）** | `PR-M1-01` ～ `PR-M1-06C`（共 **12 个小 PR**，跟踪清单见第四节） | **立即开始**（解锁 M2 & M3 主干） |
+| **M4（独立减重）** | `M4-01a` 轻量计费模式 `MODEL_USAGE_MODE=simple/off` + 删死队列 → `M4-01b` 前端简版用量页 → `M4-02a` MinIO 单例/分块流式读/防像素炸弹/浏览器缓存 → `M4-02b` 菜谱食物共享图去重 + 孤儿对象 GC → `M4-03` 去掉 `include_all_running=True` + 轻量 `docker-compose.lite.yml` | **可与 M1 穿插或 M1 后立刻做**（互不阻塞） |
+| **M2（领域重构）** | `M2-01` `inventory_items` 扩展与成品回填迁移 → `M2-02a` 读路径统一 → `M2-02b` 写路径统一 + 记餐扣成品库存 → `M2-02c` 首页临期纳入成品 → `M2-03` 删除 `foods` 7 个旧库存列与 `food_stock.py` → `M2-04a` 直接扣库存补台账 + 统一 1h 撤销窗 + 修复撤销锁序/权限 → `M2-04b` 新增 `RecipeCookLog` 整单撤销 → `M2-05` 强约束 + 软归档 + 成员完整生命周期 + 忌口生效 → `M2-06` 全核心接口分页与 90 天窗口下推 | M1 完成后 |
+| **M3（AI 瘦身）** | `M3-01a` 结构化明确性校验替代正则 + 降级可编辑审批单 → `M3-01b` 删除 `intent_evidence.py` 千行正则与位置垫片 → `M3-02` 开放批量建档 + 修补 Skill 契约冲突 → `M3-03a` 解除 `ai/` ↔ `ai_operations/` 双向循环 + AST 守卫 → `M3-03b` 拆分 `runner.py` & `workspace_service.py` → `M3-04` 有界 SSE 线程池 + Trace 自动清理 + Checkpoint 批量写 | M1 + M2 完成后 |
+| **M5（前端减负）** | `M5-01` 按 6 个工作台拆 6 个小 PR 消灭双树挂载并删对应死 CSS → `M5-02a` 首屏分层加载 + 停空转轮询 → `M5-02b` `queryKeys` 家庭隔离 + 缓存失效补全 + 清单/计划 15s 轻量协同 → `M5-03` 消灭 `context: any` + 合并食物/快记弹层 + URL/返回栈 → `M5-04` 真离线厨房 PWA (`sw.js`) | M2/M3 稳定后 |
 
 ---
 
@@ -132,7 +142,24 @@ flowchart TD
 
 ## 四、Milestone 1（M1）：立起唯一 Domain Write Service 内核，彻底消除 REST/AI 双写
 
-> **核心原则**：一次只迁 1 个业务域，每域 1 个独立 PR。Domain Write Service 负责**锁定目标 → 校验 `row_version` 与业务不变量 → 写 ORM → 写 `ActivityLog` → 入队 `SearchIndexJob`**，**不负责 `commit()`**（事务边界留在 REST Route 或 `DraftCommitCoordinator`）。
+> **核心原则**：一次只迁 1 个业务域，每域/每切面 1 个独立可控小 PR（共拆为 **12 个小 PR：`PR-M1-01` ～ `PR-M1-06C`**）。Domain Write Service 负责**按全局锁序锁定目标 → 校验归属/`row_version` 与业务不变量 → 写 ORM → 写 `ActivityLog`（及必要 `ActivityHighlight`）→ 入队 `SearchIndexJob`**，**不负责 `commit()`**（事务边界留在 REST Route 或 `DraftCommitCoordinator`）。
+
+### M1 小 PR 执行进度表（12 个小 PR）
+
+| 编号 | 对应任务 | 核心主题 | 范围 | 依赖 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| **PR-M1-01** | M1-01 | `Food` 唯一写内核（`food_writes.py`）+ `Recipe ↔ Food` 同步与 `pending_image_job_id` 时序修复 + 删 `_load_food_for_recipe` | 纯后端 | M0 (#153) | `[x] 本 PR 落地` |
+| **PR-M1-02A** | M1-02 | `ShoppingListItem` 唯一写内核（`shopping_writes.py`）+ `OPEN-002` 同目标同单位合并 + 精度/单位校验 + 动态高亮 + 撤销保护 | 纯后端 | PR-M1-01 | `[ ] 待开始` |
+| **PR-M1-02B** | M1-02 | 放开 AI 购物清单自由文本待买项 + Skill 文档与前端 `AiShoppingListDraftView` 适配 | 前后端 | PR-M1-02A | `[ ] 待开始` |
+| **PR-M1-03A** | M1-03 | `FoodPlanItem` 唯一写内核（`food_plan_writes.py`）+ `OPEN-001` 防重 + 保护已关联餐食计划 + 补齐 6 处搜索索引 + 暴露 `row_version`（Expand） | 纯后端 | PR-M1-01 | `[ ] 待开始` |
+| **PR-M1-03B** | M1-03 | 前端接入 `FoodPlanItem.row_version` + 后端 `PATCH/DELETE /api/food-plan/{id}` 强制 OCC（Switch） | 前后端 | PR-M1-03A | `[ ] 待开始` |
+| **PR-M1-04A** | M1-04 | `MealLog` 写内核收口 + 多菜/参与人修复 + 可选 `participant_user_ids` + 做菜/餐食评分语义统一 | 后端为主 | PR-M1-03A | `[ ] 待开始` |
+| **PR-M1-04B** | M1-04 | 彻底删除坏掉的 `InventoryDeductionSuggestion` 死表、阻塞查询与前后端契约（纯减法 + Alembic 迁移） | 迁移+前后端 | PR-M1-04A | `[ ] 待开始` |
+| **PR-M1-05A** | M1-05 | `Recipe` & `Ingredient` 写内核（`recipe_writes.py` / `ingredient_writes.py`）+ 追踪模式切换联动未完成待买项 | 纯后端 | PR-M1-01, 02A | `[ ] 待开始` |
+| **PR-M1-05B** | M1-05 | 统一 `AICacheScope` 单一事实源 + 补齐 `"recipe"` 与撤销作用域动态推导（前后端锁步） | 前后端 | PR-M1-05A | `[ ] 待开始` |
+| **PR-M1-06A** | M1-06 | OCC 基础层：`recipes.row_version` 迁移 + `bump_recipe_collection` + 全量 AI 读工具暴露 `rowVersion`（Expand） | 迁移+前后端 | PR-M1-05A | `[ ] 待开始` |
+| **PR-M1-06B** | M1-06 | REST 餐食计划完成、做菜完成与菜谱更新切换整数 `expected_row_version`（含旧 `localStorage` 会话兼容） | 前后端 | PR-M1-03B, 06A | `[ ] 待开始` |
+| **PR-M1-06C** | M1-06 | AI 全链路切换 `expectedRowVersion` + 升级 `commit_coordinator` 重试校验 + 删旧时间戳 OCC 代码（Contract） | 后端 AI+测试 | PR-M1-06A, 06B | `[ ] 待开始` |
 
 ### M1-01｜收口 `Food` 写入内核与 `Recipe ↔ Food` 同步契约
 - **新建**：`backend/app/services/food_writes.py`（提供 `create_food`、`update_food`、`set_food_favorite`）。
@@ -387,4 +414,4 @@ flowchart TD
 
 ### 后续推进节奏
 
-`M0`（`M0-01` ~ `M0-06`）已作为首期止血与第一波纯减法落地。进入 `M2`–`M4` 前确认第二节的 4 项架构决策（`D1–D4`），后续严格按 **`M1` → `M2` → `M3` / `M4` → `M5`** 单里程碑独立 PR 推进。
+`M0`（`M0-01` ~ `M0-06`）已于 PR #153 合入 `main`。`M1` 已拆解为 `PR-M1-01` ~ `PR-M1-06C` 共 12 个单域可控小 PR，当前已率先落地 `PR-M1-01`（Food 写内核与菜谱同步/生图时序修复）。进入 `M2`–`M4` 前确认第二节的 4 项架构决策（`D1–D4`），后续持续按小 PR 地图逐步推进。

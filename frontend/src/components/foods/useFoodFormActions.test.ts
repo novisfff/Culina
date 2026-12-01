@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { Food, Recipe } from '../../api/types';
+import { foodToForm } from './FoodWorkspaceModel';
 import { submitFoodFormAction } from './useFoodFormActions';
-import { defaultIngredientRows, defaultRecipeForm } from '../recipes/RecipeWorkspaceModel';
+import { buildFormFromRecipe, defaultIngredientRows, defaultRecipeForm } from '../recipes/RecipeWorkspaceModel';
 
 describe('submitFoodFormAction', () => {
   it('blocks an invalid ready-food stock quantity before calling the food mutation', async () => {
@@ -20,5 +22,101 @@ describe('submitFoodFormAction', () => {
     });
     expect(submitFood).not.toHaveBeenCalled();
     expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ title: '库存数量格式不对' }));
+  });
+
+  it('preserves recipe scene_tags from buildFormFromRecipe when editing a self-made food note', async () => {
+    const recipe: Recipe = {
+      id: 'recipe-1',
+      family_id: 'family-1',
+      title: '番茄炒蛋',
+      servings: 2,
+      prep_minutes: 15,
+      difficulty: 'easy',
+      ingredient_items: [
+        {
+          id: 'ri-1',
+          ingredient_id: 'ing-tomato',
+          ingredient_name: '番茄',
+          quantity: 2,
+          unit: '个',
+          note: '',
+        },
+      ],
+      steps: [{ id: 'step-1', title: '炒蛋', text: '先炒鸡蛋' }],
+      tips: '少油',
+      scene_tags: ['工作日晚餐', '快手菜'],
+      images: [],
+      cook_logs: [],
+      created_at: '2026-05-01T00:00:00Z',
+      updated_at: '2026-05-01T00:00:00Z',
+    };
+    const food: Food = {
+      id: 'food-1',
+      family_id: 'family-1',
+      name: '番茄炒蛋',
+      type: 'selfMade',
+      category: '家常菜',
+      flavor_tags: [],
+      scene_tags: ['工作日晚餐', '快手菜'],
+      suitable_meal_types: ['dinner'],
+      source_name: '家庭厨房',
+      purchase_source: '家庭厨房',
+      scene: '日常',
+      images: [],
+      notes: '原备注',
+      routine_note: '',
+      favorite: false,
+      recipe_id: recipe.id,
+      stock_unit: '',
+      storage_location: '',
+      row_version: 1,
+      created_at: '2026-05-01T00:00:00Z',
+      updated_at: '2026-05-01T00:00:00Z',
+    };
+
+    const { form: recipeForm, ingredients: ingredientRows } = buildFormFromRecipe(recipe);
+    expect(recipeForm.sceneTags).toBe('工作日晚餐、快手菜');
+
+    const foodForm = { ...foodToForm(food), notes: '只改食物备注' };
+    const updateRecipe = vi.fn().mockResolvedValue(recipe);
+    const submitFood = vi.fn().mockResolvedValue(undefined);
+    const showNotice = vi.fn();
+
+    await submitFoodFormAction({
+      event: { preventDefault: vi.fn() } as never,
+      canSubmit: true,
+      form: foodForm,
+      isReadyLike: false,
+      isSelfMade: true,
+      recipeForm,
+      ingredientRows,
+      ingredients: [],
+      recipes: [recipe],
+      selectedRecipeId: recipe.id,
+      submitFood,
+      updateRecipe,
+      createRecipe: vi.fn(),
+      setView: vi.fn(),
+      resetFoodImage: vi.fn(),
+      resetRecipeImage: vi.fn(),
+      showNotice,
+    });
+
+    expect(updateRecipe).toHaveBeenCalledWith(
+      recipe.id,
+      expect.objectContaining({
+        title: '番茄炒蛋',
+        scene_tags: ['工作日晚餐', '快手菜'],
+      }),
+    );
+    expect(submitFood).toHaveBeenCalledWith(
+      expect.anything(),
+      true,
+      expect.objectContaining({
+        recipe_id: recipe.id,
+        notes: '只改食物备注',
+        scene_tags: ['工作日晚餐', '快手菜'],
+      }),
+    );
   });
 });

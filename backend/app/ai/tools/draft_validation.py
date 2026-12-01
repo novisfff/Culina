@@ -22,6 +22,11 @@ from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import validate_food_plan_status_update
 from app.services.food_stock_quantity import normalize_food_stock_quantity, validate_food_stock_quantity_precision
+from app.services.food_writes import (
+    is_synced_self_made_food,
+    validate_non_synced_food_payload,
+    validate_synced_food_update_payload,
+)
 from app.services.ingredient_units import (
     UnitConversionError,
     convert_quantity_from_default_unit,
@@ -895,16 +900,38 @@ def _build_recipe_cook_preview(
     )
 
 
-def normalize_food_profile_draft_for_tools(db: Session, *, family_id: str, payload: Any, phase: str = "proposal") -> dict[str, Any]:
+def normalize_food_profile_draft_for_tools(
+    db: Session,
+    *,
+    family_id: str,
+    payload: Any,
+    phase: str = "proposal",
+    existing_food: Food | None = None,
+) -> dict[str, Any]:
     if isinstance(payload, dict) and payload.get("action"):
         return _normalize_food_profile_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
     if not isinstance(payload, dict):
         raise ValueError("食物资料草稿格式不正确")
-    food = _strip_transport_fields(CreateFoodRequest.model_validate(payload).model_dump(mode="json"))
-    recipe_id = food.get("recipe_id")
-    if recipe_id:
-        recipe = _load_by_id(db, Recipe, family_id=family_id, ids=[recipe_id], label="菜谱")[str(recipe_id)]
-        food["name"] = recipe.title
+
+    raw_payload = dict(payload)
+    if "recipe_id" not in raw_payload and "recipeId" in raw_payload:
+        raw_payload["recipe_id"] = raw_payload["recipeId"]
+    if (
+        existing_food is not None
+        and is_synced_self_made_food(existing_food)
+        and "recipe_id" not in raw_payload
+    ):
+        raw_payload["recipe_id"] = existing_food.recipe_id
+
+    food = _strip_transport_fields(CreateFoodRequest.model_validate(raw_payload).model_dump(mode="json"))
+    if existing_food is not None and is_synced_self_made_food(existing_food):
+        validate_synced_food_update_payload(existing_food, food["type"], food.get("recipe_id"))
+        recipe_id = food.get("recipe_id")
+        if recipe_id:
+            recipe = _load_by_id(db, Recipe, family_id=family_id, ids=[recipe_id], label="菜谱")[str(recipe_id)]
+            food["name"] = recipe.title
+    else:
+        validate_non_synced_food_payload(food["type"], food.get("recipe_id"))
     return {"draftType": "food_profile", "schemaVersion": payload.get("schemaVersion") or "food_profile.v1", **food}
 
 
@@ -945,7 +972,12 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
     base_updated_at = _normalize_base_updated_at(payload.get("baseUpdatedAt") or payload.get("base_updated_at"))
     incoming_payload = payload.get("payload") or {}
     before = _serialize_food_before(food)
-    normalized = normalize_food_profile_draft_for_tools(db, family_id=family_id, payload=incoming_payload)
+    normalized = normalize_food_profile_draft_for_tools(
+        db,
+        family_id=family_id,
+        payload=incoming_payload,
+        existing_food=food,
+    )
     if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
         normalized["media_ids"] = _bound_media_ids(
             db,

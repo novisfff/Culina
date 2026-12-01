@@ -36,7 +36,6 @@ from app.services.food_plan_locking import (
 )
 from app.services.meal_log_versions import MealLogConflictError, build_meal_log_conflict_detail
 from app.services.media import replace_media_assets
-from app.services.recipe_food_sync import ensure_food_for_recipe
 from app.services.search.hybrid import hybrid_search
 from app.services.search.indexing import delete_search_document
 from app.services.search.jobs import enqueue_search_index_job
@@ -63,13 +62,6 @@ def _load_food(db: Session, *, family_id: str, food_id: str) -> Food:
     food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id).options(selectinload(Food.recipe)))
     if food is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found")
-    return food
-
-
-def _load_food_for_recipe(db: Session, *, family_id: str, user_id: str, recipe_id: str) -> Food:
-    recipe = _load_recipe(db, family_id=family_id, recipe_id=recipe_id)
-    food, _ = ensure_food_for_recipe(db, family_id=family_id, user_id=user_id, recipe=recipe, sync_media=False)
-    food.recipe = recipe
     return food
 
 

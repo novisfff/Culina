@@ -56,12 +56,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["recipes"])
 
 
-def _load_recipe(db: Session, *, family_id: str, recipe_id: str) -> Recipe:
-    recipe = db.scalar(
+def _load_recipe(db: Session, *, family_id: str, recipe_id: str, for_update: bool = False) -> Recipe:
+    statement = (
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == recipe_id)
         .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.steps), selectinload(Recipe.foods), selectinload(Recipe.cook_logs))
     )
+    if for_update:
+        statement = statement.execution_options(populate_existing=True).with_for_update()
+    recipe = db.scalar(statement)
     if recipe is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
     return recipe
@@ -331,6 +334,14 @@ def create_recipe(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=recipe_ingredient_reference_error_detail(exc)) from exc
 
     bind_media_assets(db, family_id=membership.family_id, media_ids=payload.media_ids, entity_type="recipe", entity_id=recipe.id)
+    food, food_created = ensure_food_for_recipe(
+        db,
+        family_id=membership.family_id,
+        user_id=user.id,
+        recipe=recipe,
+        recipe_media_ids=payload.media_ids,
+        sync_media=True,
+    )
     if payload.pending_image_job_id:
         try:
             attach_image_generation_job_to_entity(
@@ -352,23 +363,14 @@ def create_recipe(
         entity_id=recipe.id,
         summary=f"新增菜谱 {recipe.title}",
     )
-
-    food, _ = ensure_food_for_recipe(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        recipe=recipe,
-        recipe_media_ids=payload.media_ids,
-        sync_media=True,
-    )
     log_activity(
         db,
         family_id=membership.family_id,
         actor_id=user.id,
-        action=ActivityAction.CREATE,
+        action=ActivityAction.CREATE if food_created else ActivityAction.UPDATE,
         entity_type="Food",
         entity_id=food.id,
-        summary=f"自动创建家常菜 {food.name}",
+        summary=f"{'自动创建' if food_created else '关联'}家常菜 {food.name}",
     )
     enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)
     enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="food", entity_id=food.id, target_name=food.name)
@@ -387,7 +389,8 @@ def update_recipe(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    recipe = _load_recipe(db, family_id=membership.family_id, recipe_id=recipe_id)
+    recipe = _load_recipe(db, family_id=membership.family_id, recipe_id=recipe_id, for_update=True)
+    previous_recipe_scene_tags = list(recipe.scene_tags or [])
     recipe.title = payload.title
     recipe.servings = payload.servings
     recipe.prep_minutes = payload.prep_minutes
@@ -406,6 +409,15 @@ def update_recipe(
         entity_type="recipe",
         entity_id=recipe.id,
     )
+    synced_food, synced_food_created = ensure_food_for_recipe(
+        db,
+        family_id=membership.family_id,
+        user_id=user.id,
+        recipe=recipe,
+        recipe_media_ids=payload.media_ids,
+        sync_media=True,
+        previous_recipe_scene_tags=previous_recipe_scene_tags,
+    )
     if payload.pending_image_job_id:
         try:
             attach_image_generation_job_to_entity(
@@ -417,14 +429,6 @@ def update_recipe(
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    synced_food, synced_food_created = ensure_food_for_recipe(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        recipe=recipe,
-        recipe_media_ids=payload.media_ids,
-        sync_media=True,
-    )
     log_activity(
         db,
         family_id=membership.family_id,
