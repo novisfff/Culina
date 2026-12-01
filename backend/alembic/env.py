@@ -6,7 +6,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_settings
-from app.db.advisory_lock import mysql_advisory_lock
+from app.db.advisory_lock import mysql_advisory_lock_on_connection
 from app.db.base import Base
 from app import models  # noqa: F401
 
@@ -45,12 +45,12 @@ def run_migrations_online() -> None:
     )
 
     try:
-        with mysql_advisory_lock(
-            connectable,
-            lock_name=ALEMBIC_MYSQL_LOCK_NAME,
-            timeout_seconds=ALEMBIC_MYSQL_LOCK_TIMEOUT_SECONDS,
-        ):
-            with connectable.connect() as connection:
+        with connectable.connect() as connection:
+            with mysql_advisory_lock_on_connection(
+                connection,
+                lock_name=ALEMBIC_MYSQL_LOCK_NAME,
+                timeout_seconds=ALEMBIC_MYSQL_LOCK_TIMEOUT_SECONDS,
+            ):
                 context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
 
                 with context.begin_transaction():

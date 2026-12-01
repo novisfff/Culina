@@ -10,7 +10,7 @@ from app.core.config import get_settings
 from app.core.enums import MembershipStatus, UserRole
 from app.core.security import get_password_hash
 from app.core.utils import create_id
-from app.db.advisory_lock import mysql_advisory_lock
+from app.db.advisory_lock import mysql_advisory_lock_for_session
 from app.db.transactions import commit_session
 from app.models.domain import Family, Membership, User, UserCredential
 from app.models.family_model_settings import FamilyModelSettings
@@ -21,8 +21,19 @@ BOOTSTRAP_MYSQL_LOCK_NAME = "culina:bootstrap_admin"
 BOOTSTRAP_MYSQL_LOCK_TIMEOUT_SECONDS = 30
 
 
-def _has_existing_user(db: Session) -> bool:
-    return db.scalar(select(User.id).limit(1)) is not None
+def _has_existing_user(
+    db: Session,
+    *,
+    username: str | None = None,
+    current_read: bool = False,
+) -> bool:
+    statement = select(User.id)
+    if username is not None:
+        statement = statement.where(User.username == username)
+    statement = statement.limit(1)
+    if current_read:
+        statement = statement.with_for_update(read=True)
+    return db.scalar(statement) is not None
 
 
 def _supports_savepoint(db: Session) -> bool:
@@ -35,11 +46,12 @@ def _supports_savepoint(db: Session) -> bool:
 
 
 def initialize_configured_admin(db: Session, *, commit: bool = True) -> bool:
-    with mysql_advisory_lock(
+    with mysql_advisory_lock_for_session(
         db,
         lock_name=BOOTSTRAP_MYSQL_LOCK_NAME,
         timeout_seconds=BOOTSTRAP_MYSQL_LOCK_TIMEOUT_SECONDS,
-    ):
+        will_commit=commit,
+    ) as db:
         if _has_existing_user(db):
             return False
 
@@ -54,6 +66,7 @@ def initialize_configured_admin(db: Session, *, commit: bool = True) -> bool:
         if missing:
             raise RuntimeError(f"Missing initial admin settings: {', '.join(missing)}")
 
+        admin_username = settings.initial_admin_username.strip()
         system_actor = "system"
         use_savepoint = _supports_savepoint(db)
         nested_scope = db.begin_nested() if use_savepoint else nullcontext()
@@ -79,7 +92,7 @@ def initialize_configured_admin(db: Session, *, commit: bool = True) -> bool:
 
                 user = User(
                     id=create_id("user"),
-                    username=settings.initial_admin_username.strip(),
+                    username=admin_username,
                     display_name=settings.initial_admin_display_name.strip(),
                     email=settings.initial_admin_email.strip() or None,
                     phone=settings.initial_admin_phone.strip() or None,
@@ -121,7 +134,9 @@ def initialize_configured_admin(db: Session, *, commit: bool = True) -> bool:
             if not use_savepoint:
                 db.rollback()
             # Another worker may have committed the initial admin concurrently.
-            if _has_existing_user(db):
+            # Use a locking current read so InnoDB REPEATABLE READ sees rows
+            # committed after this transaction's initial snapshot.
+            if _has_existing_user(db, username=admin_username, current_read=True):
                 return False
             raise
         if commit:

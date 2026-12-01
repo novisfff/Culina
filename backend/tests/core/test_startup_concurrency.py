@@ -10,9 +10,13 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.db.advisory_lock import mysql_advisory_lock
+from app.db.advisory_lock import (
+    mysql_advisory_lock_for_session,
+    mysql_advisory_lock_on_connection,
+    mysql_advisory_locked_session,
+)
 from app.models.domain import Base, Family, User
-from app.services.bootstrap import initialize_configured_admin
+from app.services.bootstrap import _has_existing_user, initialize_configured_admin
 from app.services.media import ensure_media_bucket
 
 
@@ -24,74 +28,167 @@ class _FakeScalarResult:
         return self._value
 
 
+class _FakeMySqlConnection:
+    def __init__(self, *, lock_result: object = 1, in_tx: bool = False) -> None:
+        self.dialect = SimpleNamespace(name="mysql")
+        self.lock_result = lock_result
+        self._in_tx = in_tx
+        self.events: list[tuple[str, dict[str, object]]] = []
+
+    def in_transaction(self) -> bool:
+        return self._in_tx
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.events.append((sql, dict(params or {})))
+        self._in_tx = True
+        if "GET_LOCK" in sql:
+            return _FakeScalarResult(self.lock_result)
+        return _FakeScalarResult(1)
+
+    def commit(self) -> None:
+        self.events.append(("COMMIT", {}))
+        self._in_tx = False
+
+
 class _FakeMySqlEngine:
     def __init__(self, *, lock_result: object = 1) -> None:
         self.dialect = SimpleNamespace(name="mysql")
         self.lock_result = lock_result
         self.connections_opened = 0
-        self.executed: list[tuple[str, dict[str, object]]] = []
+        self.connections: list[_FakeMySqlConnection] = []
 
     @contextmanager
     def connect(self):
         self.connections_opened += 1
-        engine = self
-
-        class _Conn:
-            def execute(self, statement, params=None):
-                sql = str(statement)
-                engine.executed.append((sql, dict(params or {})))
-                if "GET_LOCK" in sql:
-                    return _FakeScalarResult(engine.lock_result)
-                return _FakeScalarResult(1)
-
-        yield _Conn()
+        conn = _FakeMySqlConnection(lock_result=self.lock_result)
+        self.connections.append(conn)
+        yield conn
 
 
-def test_mysql_advisory_lock_acquires_reenters_and_releases_on_exception() -> None:
-    engine = _FakeMySqlEngine(lock_result=1)
-    session = SimpleNamespace(get_bind=lambda: engine)
+def test_mysql_advisory_lock_on_connection_uses_same_connection_commits_autobegin_and_reenters() -> None:
+    conn = _FakeMySqlConnection(lock_result=1, in_tx=False)
 
     with pytest.raises(ValueError, match="boom"):
-        with mysql_advisory_lock(session, lock_name="culina:test_lock", timeout_seconds=12):
-            # Re-entering the same lock in the same execution context must not open
-            # a second connection or self-deadlock.
-            with mysql_advisory_lock(session, lock_name="culina:test_lock", timeout_seconds=12):
+        with mysql_advisory_lock_on_connection(conn, lock_name="culina:test_lock", timeout_seconds=12):
+            assert conn.in_transaction() is False
+            # Re-entering the same lock in the same execution context is a safe no-op.
+            with mysql_advisory_lock_on_connection(conn, lock_name="culina:test_lock", timeout_seconds=12):
                 raise ValueError("boom")
 
-    assert engine.connections_opened == 1
-    assert len(engine.executed) == 2
-    assert "GET_LOCK" in engine.executed[0][0]
-    assert engine.executed[0][1] == {"lock_name": "culina:test_lock", "timeout_seconds": 12}
-    assert "RELEASE_LOCK" in engine.executed[1][0]
-    assert engine.executed[1][1] == {"lock_name": "culina:test_lock"}
+    assert conn.in_transaction() is False
+    assert [sql for sql, _ in conn.events] == [
+        "SELECT GET_LOCK(:lock_name, :timeout_seconds)",
+        "COMMIT",
+        "SELECT RELEASE_LOCK(:lock_name)",
+        "COMMIT",
+    ]
+    assert conn.events[0][1] == {"lock_name": "culina:test_lock", "timeout_seconds": 12}
+    assert conn.events[2][1] == {"lock_name": "culina:test_lock"}
 
 
-def test_mysql_advisory_lock_raises_when_lock_times_out() -> None:
-    engine = _FakeMySqlEngine(lock_result=0)
+def test_mysql_advisory_lock_on_connection_preserves_existing_transaction_boundary() -> None:
+    conn = _FakeMySqlConnection(lock_result=1, in_tx=True)
+
+    with mysql_advisory_lock_on_connection(conn, lock_name="culina:in_tx_lock", timeout_seconds=5):
+        assert conn.in_transaction() is True
+
+    # Neither acquire nor release should prematurely commit a caller-managed tx.
+    assert conn.in_transaction() is True
+    assert [sql for sql, _ in conn.events] == [
+        "SELECT GET_LOCK(:lock_name, :timeout_seconds)",
+        "SELECT RELEASE_LOCK(:lock_name)",
+    ]
+
+
+def test_mysql_advisory_lock_on_connection_raises_and_ends_autobegin_on_timeout() -> None:
+    conn = _FakeMySqlConnection(lock_result=0, in_tx=False)
 
     with pytest.raises(RuntimeError, match="culina:busy_lock"):
-        with mysql_advisory_lock(engine, lock_name="culina:busy_lock", timeout_seconds=5):
+        with mysql_advisory_lock_on_connection(conn, lock_name="culina:busy_lock", timeout_seconds=5):
             raise AssertionError("body must not run when lock acquisition fails")
 
+    assert conn.in_transaction() is False
+    assert [sql for sql, _ in conn.events] == [
+        "SELECT GET_LOCK(:lock_name, :timeout_seconds)",
+        "COMMIT",
+    ]
+
+
+def test_mysql_advisory_locked_session_pins_single_connection_and_unlocks_after_close() -> None:
+    engine = _FakeMySqlEngine(lock_result=1)
+    timeline: list[str] = []
+
+    class _FakeSession:
+        def __init__(self, *, bind=None) -> None:
+            self.bind = bind
+
+        def __enter__(self):
+            timeline.append("session:enter")
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            timeline.append("session:exit")
+
+    class _FakeSessionFactory:
+        kw = {"bind": engine}
+
+        def __call__(self, *, bind=None):
+            return _FakeSession(bind=bind)
+
+    with mysql_advisory_locked_session(
+        _FakeSessionFactory(),
+        lock_name="culina:bootstrap_admin",
+        timeout_seconds=10,
+    ) as db:
+        assert engine.connections_opened == 1
+        assert db.bind is engine.connections[0]
+        # Re-entering inside the pinned session must not check out a second connection.
+        with mysql_advisory_lock_for_session(
+            db,
+            lock_name="culina:bootstrap_admin",
+            timeout_seconds=10,
+            will_commit=False,
+        ) as inner_db:
+            assert inner_db is db
+            assert engine.connections_opened == 1
+        assert [sql for sql, _ in engine.connections[0].events] == [
+            "SELECT GET_LOCK(:lock_name, :timeout_seconds)",
+            "COMMIT",
+        ]
+        timeline.append("work:done")
+
+    assert timeline == ["session:enter", "work:done", "session:exit"]
     assert engine.connections_opened == 1
-    assert len(engine.executed) == 1
-    assert "GET_LOCK" in engine.executed[0][0]
+    assert [sql for sql, _ in engine.connections[0].events] == [
+        "SELECT GET_LOCK(:lock_name, :timeout_seconds)",
+        "COMMIT",
+        "SELECT RELEASE_LOCK(:lock_name)",
+        "COMMIT",
+    ]
 
 
 def test_mysql_advisory_lock_is_noop_for_non_mysql_and_mock_sessions() -> None:
     sqlite_engine = create_engine("sqlite:///:memory:", future=True)
     try:
-        entered = False
-        with mysql_advisory_lock(sqlite_engine, lock_name="culina:noop"):
-            entered = True
-        assert entered is True
+        with sqlite_engine.connect() as conn:
+            entered = False
+            with mysql_advisory_lock_on_connection(conn, lock_name="culina:noop"):
+                entered = True
+            assert entered is True
     finally:
         sqlite_engine.dispose()
 
-    mock_entered = False
-    with mysql_advisory_lock(SimpleNamespace(), lock_name="culina:noop"):
-        mock_entered = True
-    assert mock_entered is True
+    fake_db = SimpleNamespace(name="fake")
+
+    @contextmanager
+    def _mock_factory():
+        yield fake_db
+
+    with mysql_advisory_locked_session(_mock_factory, lock_name="culina:noop") as db:
+        assert db is fake_db
+    with mysql_advisory_lock_for_session(fake_db, lock_name="culina:noop") as inner_db:
+        assert inner_db is fake_db
 
 
 def _admin_settings() -> SimpleNamespace:
@@ -119,12 +216,11 @@ def test_initialize_configured_admin_handles_concurrent_integrity_race_with_comm
 
     try:
         with SessionLocal() as db:
-            calls = {"count": 0}
-            real_has_user = lambda session: session.scalar(select(User.id).limit(1)) is not None
+            calls: list[tuple[str | None, bool]] = []
 
-            def fake_has_existing_user(session) -> bool:
-                calls["count"] += 1
-                if calls["count"] == 1:
+            def fake_has_existing_user(session, *, username=None, current_read=False) -> bool:
+                calls.append((username, current_read))
+                if len(calls) == 1:
                     with SessionLocal() as concurrent_db:
                         concurrent_db.add(
                             Family(id="fam-winner", name="先到家庭", motto="", location="")
@@ -140,7 +236,7 @@ def test_initialize_configured_admin_handles_concurrent_integrity_race_with_comm
                         )
                         concurrent_db.commit()
                     return False
-                return real_has_user(session)
+                return _has_existing_user(session, username=username, current_read=current_read)
 
             with (
                 patch("app.services.bootstrap.get_settings", return_value=_admin_settings()),
@@ -148,6 +244,8 @@ def test_initialize_configured_admin_handles_concurrent_integrity_race_with_comm
             ):
                 created = initialize_configured_admin(db, commit=True)
                 assert created is False
+
+            assert calls == [(None, False), ("admin", True)]
 
         with SessionLocal() as verify_db:
             assert verify_db.query(Family).count() == 1
@@ -157,7 +255,7 @@ def test_initialize_configured_admin_handles_concurrent_integrity_race_with_comm
         engine.dispose()
 
 
-def test_initialize_configured_admin_savepoint_preserves_outer_tx_on_integrity_race() -> None:
+def test_initialize_configured_admin_savepoint_uses_current_read_and_preserves_outer_tx() -> None:
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -178,16 +276,15 @@ def test_initialize_configured_admin_savepoint_preserves_outer_tx_on_integrity_r
 
     try:
         with SessionLocal() as db:
-            calls = {"count": 0}
-            real_has_user = lambda session: session.scalar(select(User.id).limit(1)) is not None
+            calls: list[tuple[str | None, bool]] = []
 
-            def fake_has_existing_user(session) -> bool:
-                calls["count"] += 1
-                if calls["count"] == 1:
+            def fake_has_existing_user(session, *, username=None, current_read=False) -> bool:
+                calls.append((username, current_read))
+                if len(calls) == 1:
                     # Hide the pre-seeded row on the first check to simulate a
                     # concurrent worker committing right before our flush.
                     return False
-                return real_has_user(session)
+                return _has_existing_user(session, username=username, current_read=current_read)
 
             with SessionLocal() as seed_db:
                 seed_db.add(Family(id="fam-winner", name="先到家庭", motto="", location=""))
@@ -212,6 +309,8 @@ def test_initialize_configured_admin_savepoint_preserves_outer_tx_on_integrity_r
                     assert created is False
                     # Outer transaction remains active and readable after savepoint rollback.
                     assert db.scalar(select(User.username).where(User.id == "user-winner")) == "admin"
+
+            assert calls == [(None, False), ("admin", True)]
 
         with SessionLocal() as verify_db:
             assert verify_db.query(Family).count() == 1
