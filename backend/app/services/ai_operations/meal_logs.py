@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any
 
 from pydantic import ValidationError
@@ -29,7 +29,14 @@ from app.services.meal_log_versions import (
     bump_meal_log_collection,
     lock_meal_log_write_targets,
 )
-from app.services.meal_log_writes import MealEntryWrite, create_meal_log_with_entries
+from app.services.meal_log_writes import (
+    MEAL_LOG_ENTRY_NOT_FOUND_CODE,
+    MealEntryRatingUpdate,
+    MealEntryWrite,
+    apply_meal_log_entry_ratings,
+    canonicalize_meal_rating,
+    create_meal_log_with_entries,
+)
 from app.services.meal_recording import record_meal
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.serializers import serialize_meal_log
@@ -46,7 +53,6 @@ _RATING_FIELDS = {
     "before",
     "payload",
 }
-_RATING_QUANTUM = Decimal("0.1")
 _SIMPLE_MEAL_FIELDS = {
     "draftType",
     "schemaVersion",
@@ -73,12 +79,6 @@ _SIMPLE_MEAL_FOOD_ALLOWED_FIELDS = _SIMPLE_MEAL_FOOD_REQUIRED_FIELDS | {
     "stockCurrentQuantity",
     "stockUnit",
 }
-
-
-def _canonical_rating(value: float | Decimal | None) -> Decimal | None:
-    if value is None:
-        return None
-    return Decimal(str(value)).quantize(_RATING_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _rating_revert_eligible(items: object) -> bool:
@@ -307,26 +307,41 @@ def execute_meal_log_draft(
             )
         if action == "update_details":
             draft = payload.get("payload") or {}
-            participant_user_ids = draft.get("participantUserIds")
+            raw_participants = draft.get("participantUserIds")
+            explicit_participants: list[str] = []
+            if isinstance(raw_participants, list):
+                for value in raw_participants:
+                    cleaned = str(value or "").strip()
+                    if not cleaned:
+                        raise ValueError("参与成员 ID 不能为空")
+                    explicit_participants.append(cleaned)
             notes = draft.get("notes")
             mood = draft.get("mood")
             media_ids = draft.get("mediaIds")
             try:
-                references = lock_and_validate_meal_log_references(
-                    db,
-                    family_id=family_id,
-                    actor_user_id=user_id,
-                    food_ids=[entry.food_id for entry in meal_log.food_entries],
-                    participant_user_ids=(
-                        participant_user_ids
-                        if participant_user_ids is not None
-                        else meal_log.participant_user_ids
-                    ),
-                    prelocked_foods=locked.foods_by_id,
-                )
+                if explicit_participants:
+                    references = lock_and_validate_meal_log_references(
+                        db,
+                        family_id=family_id,
+                        actor_user_id=user_id,
+                        food_ids=[entry.food_id for entry in meal_log.food_entries],
+                        participant_user_ids=explicit_participants,
+                        prelocked_foods=locked.foods_by_id,
+                    )
+                    meal_log.participant_user_ids = list(references.participant_user_ids)
+                else:
+                    # Non-participant updates preserve historical participants (including departed
+                    # members) while still validating foods against the current family.
+                    lock_and_validate_meal_log_references(
+                        db,
+                        family_id=family_id,
+                        actor_user_id=user_id,
+                        food_ids=[entry.food_id for entry in meal_log.food_entries],
+                        participant_user_ids=[user_id],
+                        prelocked_foods=locked.foods_by_id,
+                    )
             except MealLogReferenceError as exc:
                 raise ValueError(exc.message) from exc
-            meal_log.participant_user_ids = list(references.participant_user_ids)
             meal_log.notes = notes or ""
             meal_log.mood = mood or ""
             replace_media_assets(
@@ -361,17 +376,22 @@ def execute_meal_log_draft(
                 )
             except MealLogReferenceError as exc:
                 raise ValueError(exc.message) from exc
-            entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
-            changed_entries: list[tuple[MealLogFood, Decimal | None]] = []
-            for item in ratings:
-                entry = entries_by_id.get(item.id)
-                if entry is None:
-                    raise ValueError("评分草稿引用了不属于该餐食记录的食物项")
-                next_rating = _canonical_rating(item.rating)
-                before_rating = Decimal(str(entry.rating)) if entry.rating is not None else None
-                if before_rating != next_rating:
-                    changed_entries.append((entry, before_rating))
-                entry.rating = next_rating
+            try:
+                rating_result = apply_meal_log_entry_ratings(
+                    db,
+                    meal_log=meal_log,
+                    ratings=[
+                        MealEntryRatingUpdate(entry_id=item.id, rating=item.rating)
+                        for item in ratings
+                    ],
+                    actor_user_id=user_id,
+                )
+            except MealLogReferenceError as exc:
+                if exc.code == MEAL_LOG_ENTRY_NOT_FOUND_CODE:
+                    raise ValueError("评分草稿引用了不属于该餐食记录的食物项") from exc
+                raise ValueError(exc.message) from exc
+            changed_entries = rating_result.changed_entries
+            cleared_cook_logs = rating_result.cleared_cook_logs
             log_activity(
                 db,
                 family_id=family_id,
@@ -384,21 +404,28 @@ def execute_meal_log_draft(
         bump_meal_log_collection(meal_log, user_id=user_id)
         db.flush()
         if action == "rate_food" and revert_capture is not None and changed_entries:
-            revert_capture.update(
-                {
-                    "schema_version": 1,
-                    "meal_log_id": meal_log.id,
-                    "after_meal_log_row_version": int(meal_log.row_version),
-                    "entries": [
-                        {
-                            "meal_log_food_id": entry.id,
-                            "before_rating": float(before_rating) if before_rating is not None else None,
-                            "after_rating": float(entry.rating) if entry.rating is not None else None,
-                        }
-                        for entry, before_rating in sorted(changed_entries, key=lambda pair: pair[0].id)
-                    ],
-                }
-            )
+            capture_payload: dict[str, Any] = {
+                "schema_version": 1,
+                "meal_log_id": meal_log.id,
+                "after_meal_log_row_version": int(meal_log.row_version),
+                "entries": [
+                    {
+                        "meal_log_food_id": entry.id,
+                        "before_rating": float(before_rating) if before_rating is not None else None,
+                        "after_rating": float(entry.rating) if entry.rating is not None else None,
+                    }
+                    for entry, before_rating in sorted(changed_entries, key=lambda pair: pair[0].id)
+                ],
+            }
+            if cleared_cook_logs:
+                capture_payload["cleared_cook_logs"] = [
+                    {
+                        "cook_log_id": cook_log.id,
+                        "before_rating": before_rating,
+                    }
+                    for cook_log, before_rating in sorted(cleared_cook_logs, key=lambda pair: pair[0].id)
+                ]
+            revert_capture.update(capture_payload)
         return _serialize_meal_log(db, family_id=family_id, meal_log_id=meal_log.id), [meal_log.id]
 
     effective_payload = (
@@ -466,7 +493,7 @@ def execute_meal_log_draft(
                 food_id=entry_payload.food_id,
                 servings=Decimal(str(entry_payload.servings)),
                 note=entry_payload.note,
-                rating=Decimal(str(entry_payload.rating)) if entry_payload.rating is not None else None,
+                rating=canonicalize_meal_rating(entry_payload.rating),
             )
             for entry_payload in request.food_entries
         ],
@@ -496,11 +523,11 @@ def execute_meal_log_draft(
         )
     plan_item_id = effective_payload.get("planItemId")
     if plan_item_id:
-        # Prefer the first food entry as the expected plan target; create path
-        # already validated foods and locked them via meal-log references.
+        # Match plan_item against any food included in this meal; create path
+        # already validated all foods and locked them via meal-log references.
         if not food_entries:
             raise AIConflictError("关联计划项需要至少一个食物")
-        expected_food_id = food_entries[0][0].id
+        expected_food_ids = [food.id for food, _ in food_entries]
         base_updated_raw = effective_payload.get("planItemBaseUpdatedAt")
         base_updated_at = None
         if base_updated_raw:
@@ -517,7 +544,7 @@ def execute_meal_log_draft(
                 family_id=family_id,
                 user_id=user_id,
                 item_id=str(plan_item_id),
-                expected_food_id=expected_food_id,
+                expected_food_ids=expected_food_ids,
                 base_updated_at=base_updated_at,
                 require_planned=True,
             )

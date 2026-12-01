@@ -148,10 +148,15 @@ def update_meal_composition(
             )
 
     # Omitted existing IDs are deleted in place (no full rebuild).
+    deleted_any = False
     for entry_id, entry in list(existing_by_id.items()):
         if entry_id not in keep_ids:
             db.delete(entry)
             meal_log.food_entries.remove(entry)
+            deleted_any = True
+
+    if deleted_any:
+        db.flush()
 
     if to_create:
         created = append_meal_log_entries(db, meal_log=meal_log, entries=to_create)

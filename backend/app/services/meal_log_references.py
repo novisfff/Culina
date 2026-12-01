@@ -69,9 +69,15 @@ def lock_and_validate_meal_log_references(
     participant_user_ids: Sequence[str],
     prelocked_foods: Mapping[str, Food] | None = None,
 ) -> ValidatedMealLogReferences:
-    requested_food_ids = [str(value).strip() for value in food_ids if str(value).strip()]
-    if not requested_food_ids:
+    raw_food_ids = list(food_ids)
+    if not raw_food_ids:
         raise MealLogReferenceError("meal_log_food_required", "餐食记录至少需要一个食物")
+    requested_food_ids: list[str] = []
+    for value in raw_food_ids:
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            raise MealLogReferenceError("meal_log_food_not_found", "食物不存在或不属于当前家庭")
+        requested_food_ids.append(cleaned)
     if len(requested_food_ids) != len(set(requested_food_ids)):
         raise MealLogReferenceError("duplicate_meal_log_food", "同一食物不能重复加入一餐")
 

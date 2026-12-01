@@ -32,7 +32,10 @@ from app.services.food_plan_locking import (
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.meal_log_foods import create_minimal_meal_food
-from app.services.meal_log_references import MealLogReferenceError
+from app.services.meal_log_references import (
+    MealLogReferenceError,
+    normalize_and_validate_participant_user_ids,
+)
 from app.services.meal_log_versions import (
     MEAL_LOG_DATE_MISMATCH_CODE,
     MEAL_LOG_DATE_MISMATCH_MESSAGE,
@@ -98,7 +101,7 @@ def _normalize_for_hash(value: Any) -> Any:
 
 def canonical_record_request_hash(request: RecordMealRequest) -> str:
     """SHA-256 of normalized business payload excluding client_request_id."""
-    payload = {
+    payload: dict[str, Any] = {
         "date": request.date,
         "meal_type": request.meal_type,
         "target": request.target,
@@ -108,6 +111,13 @@ def canonical_record_request_hash(request: RecordMealRequest) -> str:
         "notes": request.notes,
         "mood": request.mood,
     }
+    # Preserve the legacy hash layout when participant_user_ids is omitted (None) or
+    # empty ([], which also defaults to [actor_user_id]) so in-flight idempotency
+    # replays never falsely fail with idempotency_key_reused.
+    if request.participant_user_ids:
+        payload["participant_user_ids"] = sorted(
+            {str(value).strip() for value in request.participant_user_ids if str(value).strip()}
+        )
     normalized = _normalize_for_hash(payload)
     canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -254,15 +264,6 @@ def _resolve_entry_writes(
     return writes
 
 
-def _ensure_no_duplicate_existing_foods(meal_log: MealLog, final_food_ids: list[str]) -> None:
-    existing = {entry.food_id for entry in meal_log.food_entries}
-    if existing.intersection(final_food_ids):
-        raise MealRecordValidationError(
-            MEAL_LOG_DUPLICATE_FOOD_CODE,
-            MEAL_LOG_DUPLICATE_FOOD_MESSAGE,
-        )
-
-
 def _validate_existing_target(
     meal_log: MealLog,
     *,
@@ -390,6 +391,11 @@ def record_meal(
 
     try:
         if isinstance(request.target, RecordMealTargetExisting):
+            if request.participant_user_ids is not None:
+                raise MealRecordValidationError(
+                    "meal_log_participant_not_allowed",
+                    "追加到已有餐食时不能通过此接口修改参与人，请留空并单独更新餐食详情",
+                )
             try:
                 locked = lock_meal_log_write_targets(
                     db,
@@ -424,16 +430,24 @@ def record_meal(
                 request=request,
             )
             entry_writes = _resolve_entry_writes(request, client_to_food_id=client_to_food_id)
-            _ensure_no_duplicate_existing_foods(
-                meal_log,
-                [item.food_id for item in entry_writes],
-            )
             created_entries = append_meal_log_entries(db, meal_log=meal_log, entries=entry_writes)
             bump_meal_log_collection(meal_log, user_id=actor_user_id)
             outcome = "appended"
             action = ActivityAction.UPDATE
             summary = f"追加了{_meal_type_label(request.meal_type)}"
         else:
+            if request.participant_user_ids is not None:
+                resolved_participants = list(
+                    normalize_and_validate_participant_user_ids(
+                        db,
+                        family_id=family_id,
+                        actor_user_id=actor_user_id,
+                        participant_user_ids=request.participant_user_ids,
+                    )
+                )
+            else:
+                resolved_participants = [actor_user_id]
+
             if existing_food_ids:
                 try:
                     locked_foods = lock_inventory_targets(
@@ -466,7 +480,7 @@ def record_meal(
                 date=request.date,
                 meal_type=request.meal_type,
                 entries=entry_writes,
-                participant_user_ids=[actor_user_id],
+                participant_user_ids=resolved_participants,
                 notes=request.notes,
                 mood=request.mood,
                 meal_log_id=operation.meal_log_id,

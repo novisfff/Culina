@@ -21,7 +21,9 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
+from app.services.meal_log_references import MealLogReferenceError
 from app.services.meal_log_versions import lock_meal_log_write_targets
+from app.services.meal_log_writes import canonicalize_meal_rating
 
 
 class MealRatingPolicy:
@@ -108,7 +110,10 @@ class MealRatingPolicy:
                 normalized_rating = decimal_value(rating)
                 if normalized_rating is None or normalized_rating < Decimal("0.5") or normalized_rating > Decimal("5"):
                     return denied()
-                rating = normalized_rating
+                try:
+                    rating = canonicalize_meal_rating(normalized_rating)
+                except MealLogReferenceError:
+                    return denied()
             requested[entry_id] = rating
 
         meal_log = context.db.scalar(
@@ -135,12 +140,7 @@ class MealRatingPolicy:
         if not requirements_verified(context, requirements):
             return denied("intent_evidence_missing")
         satisfied = [
-            (entries[entry_id].rating is None and rating is None)
-            or (
-                entries[entry_id].rating is not None
-                and rating is not None
-                and Decimal(str(entries[entry_id].rating)) == Decimal(str(rating))
-            )
+            canonicalize_meal_rating(entries[entry_id].rating) == rating
             for entry_id, rating in requested.items()
         ]
         if any(satisfied) and not all(satisfied):

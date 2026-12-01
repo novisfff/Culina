@@ -38,6 +38,7 @@ from app.services.food_plan_writes import (
     delete_plan_item,
     update_plan_item,
 )
+from app.services.meal_log_references import MealLogReferenceError, meal_log_reference_error_detail
 from app.services.meal_log_versions import MealLogConflictError, build_meal_log_conflict_detail
 from app.services.media import replace_media_assets
 from app.services.search.hybrid import hybrid_search
@@ -416,13 +417,22 @@ def complete_food_plan_item_route(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     command = CompleteFoodPlanItemCommand(
-        family_id=membership.family_id,
-        actor_user_id=user.id,
+        family_id=family_id,
+        actor_user_id=user_id,
         item_id=item_id,
         food_plan_item_base_updated_at=payload.food_plan_item_base_updated_at,
         target_meal_log_id=payload.target_meal_log_id,
         expected_meal_log_row_version=payload.expected_meal_log_row_version,
+        participant_user_ids=(
+            tuple(payload.participant_user_ids)
+            if payload.participant_user_ids is not None
+            else None
+        ),
     )
     try:
         result = complete_food_plan_item(db, command)
@@ -430,11 +440,22 @@ def complete_food_plan_item_route(
     except FoodPlanConflict as exc:
         db.rollback()
         _raise_food_plan_conflict(exc)
+    except MealLogReferenceError as exc:
+        db.rollback()
+        status_code = (
+            status.HTTP_404_NOT_FOUND
+            if exc.code in {"meal_log_food_not_found", "meal_log_participant_not_found"}
+            else status.HTTP_422_UNPROCESSABLE_ENTITY
+        )
+        raise HTTPException(
+            status_code=status_code,
+            detail=meal_log_reference_error_detail(exc),
+        ) from exc
     except MealLogConflictError as exc:
         db.rollback()
         _raise_meal_log_conflict(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             meal_log_id=payload.target_meal_log_id,
             exc=exc,
         )

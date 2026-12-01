@@ -1140,7 +1140,18 @@ class MealLogReferencesTestCase(unittest.TestCase):
         from app.services.inventory_operation_locking import lock_inventory_targets as real_inventory_lock
 
         target = self._create_seeded_meal()
-        plan = self._create_plan_item(food_id=self.food.id, plan_date=date.fromisoformat(target["date"]))
+        with self.SessionLocal() as db:
+            plan_food = Food(
+                id="food-plan-append-lock",
+                family_id=self.family.id,
+                name="清炒时蔬",
+                type=FoodType.READY_MADE.value,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(plan_food)
+            db.commit()
+        plan = self._create_plan_item(food_id="food-plan-append-lock", plan_date=date.fromisoformat(target["date"]))
         lock_calls: list[str] = []
         original_scalar = Session.scalar
 

@@ -522,7 +522,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 self.assertEqual(len(meal.food_entries), 1)
                 self.assertEqual(meal.food_entries[0].note, "")
                 self.assertEqual(meal.food_entries[0].servings, command.servings)
-                self.assertIsNone(meal.food_entries[0].rating)
+                self.assertEqual(meal.food_entries[0].rating, Decimal("4.0"))
 
                 tomato = db.get(InventoryItem, "inventory-tomato-service")
                 egg = db.get(InventoryItem, "inventory-egg-service")
@@ -1938,13 +1938,25 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
         def test_recipe_cook_appends_to_explicit_target_and_replay_does_not_append_twice(self) -> None:
             recipe = self.create_recipe(auto_create_food=True, title="目标餐追加")
             recipe_id = recipe["id"]
-            food_id = self._linked_food_id(recipe_id)
+            existing_food_response = self.client.post(
+                "/api/foods",
+                json={
+                    "name": "先有的米饭",
+                    "type": "readyMade",
+                    "category": "主食",
+                    "flavor_tags": [],
+                    "scene_tags": [],
+                    "suitable_meal_types": ["dinner"],
+                },
+            )
+            self.assertEqual(existing_food_response.status_code, 201, existing_food_response.text)
+            existing_food_id = existing_food_response.json()["id"]
             target_response = self.client.post(
                 "/api/meal-logs",
                 json={
                     "date": "2026-05-14",
                     "meal_type": "dinner",
-                    "food_entries": [{"food_id": food_id, "servings": 1, "note": "先有的菜"}],
+                    "food_entries": [{"food_id": existing_food_id, "servings": 1, "note": "先有的菜"}],
                     "participant_user_ids": [self.user.id],
                     "notes": "已有晚餐",
                     "mood": "",
@@ -2187,12 +2199,25 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             )
             self.assertEqual(food_response.status_code, 201, food_response.text)
             food_id = food_response.json()["id"]
+            existing_food_response = self.client.post(
+                "/api/foods",
+                json={
+                    "name": "杂粮饭",
+                    "type": "readyMade",
+                    "category": "主食",
+                    "flavor_tags": [],
+                    "scene_tags": [],
+                    "suitable_meal_types": ["dinner"],
+                },
+            )
+            self.assertEqual(existing_food_response.status_code, 201, existing_food_response.text)
+            existing_food_id = existing_food_response.json()["id"]
             target_response = self.client.post(
                 "/api/meal-logs",
                 json={
                     "date": "2026-05-14",
                     "meal_type": "dinner",
-                    "food_entries": [{"food_id": food_id, "servings": 1, "note": "先记"}],
+                    "food_entries": [{"food_id": existing_food_id, "servings": 1, "note": "先记"}],
                     "participant_user_ids": [self.user.id],
                     "notes": "",
                     "mood": "",

@@ -150,6 +150,7 @@ class RecordMealRequest(BaseModel):
     new_foods: list[RecordMealNewFoodIn] = Field(default_factory=list)
     entries: list[RecordMealEntryIn] = Field(min_length=1)
     plan_item_completions: list[RecordMealPlanCompletionIn] = Field(default_factory=list)
+    participant_user_ids: list[str] | None = None
     notes: str = Field(default="", max_length=2000)
     mood: str = Field(default="", max_length=120)
 
@@ -162,6 +163,19 @@ class RecordMealRequest(BaseModel):
         if len(cleaned) > 120:
             raise ValueError("client_request_id 不能超过 120 个字符")
         return cleaned
+
+    @field_validator("participant_user_ids")
+    @classmethod
+    def _normalize_participant_user_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned_list: list[str] = []
+        for item in value:
+            cleaned = str(item or "").strip()
+            if not cleaned:
+                raise ValueError("参与成员 ID 不能为空")
+            cleaned_list.append(cleaned)
+        return cleaned_list
 
     @model_validator(mode="after")
     def _validate_references(self) -> "RecordMealRequest":
@@ -188,6 +202,9 @@ class RecordMealRequest(BaseModel):
         plan_item_ids = [item.food_plan_item_id for item in self.plan_item_completions]
         if len(plan_item_ids) != len(set(plan_item_ids)):
             raise ValueError("plan_item_completions 中 food_plan_item_id 必须唯一")
+
+        if isinstance(self.target, RecordMealTargetExisting) and self.participant_user_ids is not None:
+            raise ValueError("追加到已有餐食时不能通过此接口修改参与人，请留空并单独更新餐食详情")
 
         return self
 
