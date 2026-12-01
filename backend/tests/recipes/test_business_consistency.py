@@ -126,7 +126,7 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
             item.status = "cooked"
             db.commit()
         current = self.client.get(f"/api/food-plan/{plan['id']}").json()
-        payload = {"food_plan_item_base_updated_at": current["updated_at"]}
+        payload = {"expected_food_plan_item_row_version": current["row_version"]}
         first = self.client.post(f"/api/food-plan/{plan['id']}/complete", json=payload)
         self.assertEqual(first.status_code, 200, first.text)
         replay = self.client.post(f"/api/food-plan/{plan['id']}/complete", json=payload)
@@ -150,7 +150,7 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
             "entries": [{"food_id": food["id"], "servings": 1}],
             "plan_item_completions": [{
                 "food_plan_item_id": plan["id"],
-                "food_plan_item_base_updated_at": current["updated_at"],
+                "expected_food_plan_item_row_version": current["row_version"],
             }],
         }
         first = self.client.post("/api/meal-logs/record", json=payload)

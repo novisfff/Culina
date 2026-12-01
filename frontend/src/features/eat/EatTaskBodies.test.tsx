@@ -86,6 +86,7 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     tips: '',
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -296,7 +297,7 @@ describe('buildEatTaskBodies plan complete', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     expect(recordMeal).not.toHaveBeenCalled();
@@ -645,7 +646,7 @@ describe('EatMealCreateTaskBody', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     expect(recordMeal).not.toHaveBeenCalled();
@@ -864,7 +865,7 @@ describe('EatMealCreateTaskBody', () => {
         plan_item_completions: [
           {
             food_plan_item_id: plannedItem.id,
-            food_plan_item_base_updated_at: plannedItem.updated_at,
+            expected_food_plan_item_row_version: plannedItem.row_version,
           },
         ],
       }),
@@ -959,7 +960,7 @@ describe('EatMealCreateTaskBody', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     // completeFoodPlanItem never receives UI date/mealType — backend uses plan slot.
@@ -1181,5 +1182,64 @@ describe('EatRecipeTaskBody mode edit', () => {
     await waitFor(() => {
       expect(imageComposerSpies.upload).toHaveBeenCalled();
     });
+  });
+
+  it('submits expected_row_version captured at openEdit even after recipes prop refreshes in background', async () => {
+    const initialRecipe = makeRecipe({
+      row_version: 3,
+      ingredient_items: [
+        { id: 'ri-1', ingredient_id: 'ing-1', ingredient_name: '鸡蛋', quantity: 2, unit: '个', note: '' },
+      ],
+    });
+    const refreshedRecipe = { ...initialRecipe, row_version: 4, updated_at: '2026-07-02T00:00:00.000Z' };
+    const food = makeFood();
+    const updateRecipe = vi.fn(async () => refreshedRecipe);
+    const onClose = vi.fn();
+
+    const { rerender } = renderWithQuery(
+      <EatRecipeTaskBody
+        foodId={food.id}
+        recipeId={initialRecipe.id}
+        mode="edit"
+        recipes={[initialRecipe]}
+        foods={[food]}
+        ingredients={[]}
+        inventoryItems={[]}
+        mealLogs={[]}
+        updateRecipe={updateRecipe}
+        onClose={onClose}
+        onCook={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('eat-recipe-task-body')).toHaveAttribute('data-mode', 'edit');
+    });
+
+    // Simulate background React Query refresh bumping row_version to 4 while user is editing.
+    rerender(
+      <EatRecipeTaskBody
+        foodId={food.id}
+        recipeId={initialRecipe.id}
+        mode="edit"
+        recipes={[refreshedRecipe]}
+        foods={[food]}
+        ingredients={[]}
+        inventoryItems={[]}
+        mealLogs={[]}
+        updateRecipe={updateRecipe}
+        onClose={onClose}
+        onCook={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '保存做法' }));
+    await waitFor(() => expect(updateRecipe).toHaveBeenCalledTimes(1));
+    expect(updateRecipe).toHaveBeenCalledWith(
+      initialRecipe.id,
+      expect.objectContaining({ expected_row_version: 3 }),
+    );
   });
 });

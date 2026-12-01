@@ -36,7 +36,7 @@ export interface Recipe {
   scene_tags?: string[];
   images: MediaAsset[];
   cook_logs: RecipeCookLog[];
-  row_version?: number;
+  row_version: number;
   created_at: string;
   updated_at: string;
   created_by?: string | null;
@@ -107,6 +107,10 @@ export interface RecipePayload {
 
 export type CreateRecipePayload = RecipePayload;
 
+export interface UpdateRecipePayload extends RecipePayload {
+  expected_row_version: number;
+}
+
 export interface CookRecipeRequest {
   servings: number;
   date?: string;
@@ -115,7 +119,7 @@ export interface CookRecipeRequest {
   notes?: string;
   completion_request_id: string;
   food_plan_item_id?: string;
-  food_plan_item_base_updated_at?: string;
+  expected_food_plan_item_row_version?: number;
   target_meal_log_id?: string | null;
   expected_meal_log_row_version?: number | null;
   result_note?: string;

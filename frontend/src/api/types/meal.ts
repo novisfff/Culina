@@ -55,7 +55,7 @@ export type RecordMealNewFoodPayload = {
 
 export type RecordMealPlanCompletionPayload = {
   food_plan_item_id: string;
-  food_plan_item_base_updated_at: string;
+  expected_food_plan_item_row_version: number;
 };
 
 export type RecordMealPayload = {
@@ -142,7 +142,7 @@ export type UpdateMealCompositionPayload = {
 };
 
 export type CompleteFoodPlanItemPayload = {
-  food_plan_item_base_updated_at: string;
+  expected_food_plan_item_row_version: number;
   target_meal_log_id?: string | null;
   expected_meal_log_row_version?: number | null;
   participant_user_ids?: string[];

@@ -312,18 +312,32 @@ def lock_food_plan_write_intents(
             expected=intent.base_updated_at,
             label="菜单计划",
         )
-        if intent.expected_row_version is not None and int(item.row_version) != int(intent.expected_row_version):
-            raise FoodPlanConflict(
-                "food_plan_item_stale",
-                "菜单计划已被其他修改更新，请刷新后重试",
-                expected_row_version=int(intent.expected_row_version),
-                current_row_version=int(item.row_version),
-            )
+        if intent.expected_row_version is not None:
+            require_expected_food_plan_item_version(item, intent.expected_row_version)
         if intent.action == "set_status":
             # Status validation stays at the caller; lock only ensures ownership and freshness.
             pass
 
     return LockedFoodPlanTargets(foods_by_id=foods_by_id, items_by_id=items_by_id)
+
+
+def require_expected_food_plan_item_version(
+    item: FoodPlanItem,
+    expected_row_version: int,
+) -> None:
+    """Compare integer FoodPlanItem.row_version and raise structured conflict on mismatch."""
+    current = getattr(item, "row_version", None)
+    if current is None:
+        raise ValueError("food_plan_item missing row_version")
+    current_version = int(current)
+    expected_version = int(expected_row_version)
+    if current_version != expected_version:
+        raise FoodPlanConflict(
+            "food_plan_item_stale",
+            "菜单计划已被其他修改更新，请刷新后重试",
+            expected_row_version=expected_version,
+            current_row_version=current_version,
+        )
 
 
 def assert_food_plan_base_updated_at_matches(
@@ -349,6 +363,7 @@ def lock_plan_item_after_food(
     item_id: str,
     expected_food_id: str | None = None,
     expected_food_ids: Collection[str] | None = None,
+    expected_row_version: int | None = None,
     base_updated_at: datetime | None = None,
     require_planned: bool = False,
 ) -> FoodPlanItem:
@@ -375,6 +390,8 @@ def lock_plan_item_after_food(
         raise FoodPlanConflict("food_plan_item_not_found", "餐食计划不存在或已被删除")
     if plan_item.food_id not in allowed_food_ids:
         raise FoodPlanConflict("food_plan_food_mismatch", "菜单计划关联的食物已变化，请刷新后重试")
+    if expected_row_version is not None:
+        require_expected_food_plan_item_version(plan_item, expected_row_version)
     _assert_base_updated_at_matches(
         actual=plan_item.updated_at,
         expected=base_updated_at,

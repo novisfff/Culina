@@ -1,6 +1,6 @@
 import type { Food, FoodPlanItem, Recipe } from '../api/types';
 import type { AppNavigationTarget } from './appNavigationModel';
-import { buildCookLaunchContext, relatedSelfMadeFoods } from '../features/eat/eatCookLaunchModel';
+import { buildCookLaunchContext, isCompletableCookLaunch, relatedSelfMadeFoods } from '../features/eat/eatCookLaunchModel';
 import { businessDateKey } from '../lib/date';
 
 type Args = {
@@ -20,7 +20,8 @@ export function useAppCookNavigation(args: Args) {
         ?? args.foodPlanItems.find((item) => item.id === foodPlanItemId)
         ?? null)
       : null;
-    if (foodPlanItemId && !planItem?.updated_at) {
+    const launchContext = buildCookLaunchContext({ foodPlanItemId, planItem, servings: recipe?.servings });
+    if (foodPlanItemId && !isCompletableCookLaunch(launchContext)) {
       args.navigate({ workspace: 'eat', view: 'plan', foodPlanItemId });
       return;
     }
@@ -30,7 +31,7 @@ export function useAppCookNavigation(args: Args) {
     }
     args.navigate({
       workspace: 'eat', view: 'cook', foodId: related[0].id, recipeId,
-      launchContext: buildCookLaunchContext({ foodPlanItemId, planItem, servings: recipe?.servings }),
+      launchContext,
     });
   }
 

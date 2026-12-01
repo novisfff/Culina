@@ -10,6 +10,7 @@ from app.models.domain import Food, FoodPlanItem, MealLogFood, Recipe, RecipeCoo
 from app.services.activity import log_activity
 from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.media import replace_media_assets
+from app.services.recipe_versions import require_expected_recipe_version
 from app.services.search.indexing import delete_search_document
 
 
@@ -69,6 +70,7 @@ def lock_recipe_deletion_target(
     *,
     family_id: str,
     recipe_id: str,
+    expected_row_version: int | None = None,
 ) -> LockedRecipeDeletionTarget:
     recipe = db.scalar(
         select(Recipe)
@@ -78,6 +80,8 @@ def lock_recipe_deletion_target(
     )
     if recipe is None:
         raise LookupError("Recipe not found")
+    if expected_row_version is not None:
+        require_expected_recipe_version(recipe, expected_row_version)
 
     # Recipe PK is locked FOR UPDATE, serializing ensure_food_for_recipe writers for
     # this recipe. Discover linked Food IDs across both the session and committed MySQL
@@ -147,13 +151,19 @@ def delete_recipe_with_guard(
     family_id: str,
     actor_id: str,
     recipe_id: str,
+    expected_row_version: int | None = None,
     activity_summary: str | None = None,
 ) -> LockedRecipeDeletionTarget:
-    """Lock Recipe→Food parents, recheck history refs, then delete media/search/entities.
+    """Lock Recipe→Food parents, recheck version/history refs, then delete media/search/entities.
 
     Commit ownership stays with the REST/AI transaction boundary.
     """
-    locked = lock_recipe_deletion_target(db, family_id=family_id, recipe_id=recipe_id)
+    locked = lock_recipe_deletion_target(
+        db,
+        family_id=family_id,
+        recipe_id=recipe_id,
+        expected_row_version=expected_row_version,
+    )
     recipe = locked.recipe
     title = recipe.title
     food_ids = list(locked.foods_by_id.keys())

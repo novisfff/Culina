@@ -231,7 +231,7 @@ class RecipeFoodStockOperationsTestCase(RecipeApiTestCase):
 
         first_response = self.client.post(
             f"/api/food-plan/{plan['id']}/complete",
-            json={"food_plan_item_base_updated_at": plan["updated_at"]},
+            json={"expected_food_plan_item_row_version": plan["row_version"]},
         )
         self.assertEqual(first_response.status_code, 200, first_response.text)
 
@@ -252,7 +252,7 @@ class RecipeFoodStockOperationsTestCase(RecipeApiTestCase):
 
         second_response = self.client.post(
             f"/api/food-plan/{plan['id']}/complete",
-            json={"food_plan_item_base_updated_at": plan["updated_at"]},
+            json={"expected_food_plan_item_row_version": plan["row_version"]},
         )
         # Idempotent complete returns stored meal; stock remains from the independent consume.
         self.assertEqual(second_response.status_code, 200, second_response.text)

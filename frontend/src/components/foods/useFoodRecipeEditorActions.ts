@@ -1,5 +1,5 @@
 import type { Dispatch, FormEvent, SetStateAction } from 'react';
-import type { Ingredient, Recipe } from '../../api/types';
+import type { Ingredient, Recipe, UpdateRecipePayload } from '../../api/types';
 import { getPendingImageJobId } from '../../lib/aiImages';
 import { buildRecipePayload, type RecipeDraftIngredient, type RecipeFormState } from '../recipes/RecipeWorkspaceModel';
 import { resolveErrorMessage } from '../recipes/RecipeWorkspaceModel';
@@ -10,8 +10,11 @@ type Args = {
   recipeForm: RecipeFormState;
   ingredientRows: RecipeDraftIngredient[];
   ingredients: Ingredient[];
+  recipes?: Recipe[];
   selectedRecipeId: string | null;
-  updateRecipe: (recipeId: string, payload: ReturnType<typeof buildRecipePayload>) => Promise<unknown>;
+  selectedRecipeRowVersion?: number | null;
+  onRecipeSaved?: (recipe: Recipe) => void;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<Recipe | unknown>;
   createRecipe: (payload: ReturnType<typeof buildRecipePayload>) => Promise<Recipe>;
   showNotice: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   setForm: Dispatch<SetStateAction<FoodFormState>>;
@@ -32,10 +35,25 @@ export async function submitFoodRecipeEditorAction(event: FormEvent<HTMLFormElem
   try {
     const recipeId = args.selectedRecipeId || args.form.recipeId;
     if (recipeId) {
-      await args.updateRecipe(recipeId, payload);
+      const matchedEditorVersion =
+        args.selectedRecipeId === recipeId ? args.selectedRecipeRowVersion : null;
+      const expectedRowVersion =
+        matchedEditorVersion ?? args.recipes?.find((entry) => entry.id === recipeId)?.row_version ?? null;
+      if (expectedRowVersion == null || !Number.isInteger(expectedRowVersion) || expectedRowVersion < 1) {
+        args.showNotice({ tone: 'warning', title: '保存菜谱失败', message: '菜谱版本信息缺失，请刷新后重试。' });
+        return;
+      }
+      const updated = await args.updateRecipe(recipeId, {
+        ...payload,
+        expected_row_version: expectedRowVersion,
+      });
+      if (updated && typeof updated === 'object' && 'row_version' in updated) {
+        args.onRecipeSaved?.(updated as Recipe);
+      }
       args.setForm((current) => ({ ...current, recipeId, name: current.name || payload.title }));
     } else {
       const created = await args.createRecipe(payload);
+      args.onRecipeSaved?.(created);
       args.setForm((current) => ({ ...current, recipeId: created.id, name: current.name || created.title }));
       if (args.view === 'create' && args.isSelfMade) args.setView('list');
     }

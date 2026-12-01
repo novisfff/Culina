@@ -43,7 +43,7 @@ export type MealComposerProps = {
   submitDisabled?: boolean;
   candidateSelectionDisabled?: boolean;
   error?: string | null;
-  plannedFoodRefsByFoodId?: Record<string, Array<{ id: string; baseUpdatedAt: string }>>;
+  plannedFoodRefsByFoodId?: Record<string, Array<{ id: string; rowVersion: number }>>;
   overlayRootClassName?: string;
   onClose: () => void;
   onDateChange: (date: string) => void;

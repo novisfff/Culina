@@ -320,6 +320,7 @@ class SearchWritePathIndexingTestCase(RecipeApiTestCase):
                 "tips": "少油少盐",
                 "scene_tags": ["孩子也能吃"],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(update_response.status_code, 200, update_response.text)
@@ -343,7 +344,10 @@ class SearchWritePathIndexingTestCase(RecipeApiTestCase):
             self.assertEqual(food_document.title_text, "少油番茄炒蛋")
             food_id = food.id
 
-        delete_response = self.client.delete(f"/api/recipes/{recipe_id}")
+        delete_response = self.client.delete(
+            f"/api/recipes/{recipe_id}",
+            params={"expected_row_version": update_response.json()["row_version"]},
+        )
         self.assertEqual(delete_response.status_code, 204, delete_response.text)
         with self.SessionLocal() as db:
             recipe_document = db.scalar(select(SearchDocument).where(SearchDocument.entity_type == "recipe", SearchDocument.entity_id == recipe_id))

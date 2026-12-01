@@ -113,10 +113,10 @@ def test_two_family_members_completing_one_plan_never_create_two_meals(shared_pl
     database, sessions, _ = shared_plan_database
     database.upgrade("head")
     with sessions() as db:
-        base_updated_at = db.get(FoodPlanItem, "shared-plan").updated_at
+        plan_row_version = db.get(FoodPlanItem, "shared-plan").row_version
     command = CompleteFoodPlanItemCommand(
         family_id="shared-family", actor_user_id="creator", item_id="shared-plan",
-        food_plan_item_base_updated_at=base_updated_at,
+        expected_food_plan_item_row_version=plan_row_version,
     )
     barrier = Barrier(2, timeout=15)
     original_discover = food_plan_completion._load_plan_item_unlocked

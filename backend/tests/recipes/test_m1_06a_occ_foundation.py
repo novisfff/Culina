@@ -412,11 +412,13 @@ def test_recipe_writes_advance_row_version_exactly_once_across_all_mutation_mode
         user_id="user-06a",
         recipe_id=recipe.id,
         payload=UpdateRecipeRequest(
+            expected_row_version=1,
             **_base_recipe_payload(
                 title="嫩滑番茄炒蛋",
                 ingredient_id=egg.id,
-            )
+            ),
         ),
+        expected_row_version=1,
     )
     db.commit()
     assert updated_scalar.recipe.row_version == 2
@@ -428,13 +430,15 @@ def test_recipe_writes_advance_row_version_exactly_once_across_all_mutation_mode
         user_id="user-06a",
         recipe_id=recipe.id,
         payload=UpdateRecipeRequest(
+            expected_row_version=2,
             **_base_recipe_payload(
                 title="嫩滑番茄炒蛋",
                 ingredient_id=egg.id,
                 quantity=3,
                 step_text="先炒蛋盛出再炒番茄",
-            )
+            ),
         ),
+        expected_row_version=2,
     )
     db.commit()
     assert updated_child.recipe.row_version == 3
@@ -446,14 +450,16 @@ def test_recipe_writes_advance_row_version_exactly_once_across_all_mutation_mode
         user_id="user-06a",
         recipe_id=recipe.id,
         payload=UpdateRecipeRequest(
+            expected_row_version=3,
             **_base_recipe_payload(
                 title="嫩滑番茄炒蛋",
                 ingredient_id=egg.id,
                 quantity=3,
                 step_text="先炒蛋盛出再炒番茄",
                 media_ids=[upload_1.id],
-            )
+            ),
         ),
+        expected_row_version=3,
     )
     db.commit()
     assert updated_media.recipe.row_version == 4
@@ -471,6 +477,7 @@ def test_recipe_writes_advance_row_version_exactly_once_across_all_mutation_mode
         user_id="user-06a",
         recipe_id=recipe.id,
         payload=UpdateRecipeRequest(
+            expected_row_version=4,
             **_base_recipe_payload(
                 title="嫩滑番茄炒蛋",
                 ingredient_id=egg.id,
@@ -478,8 +485,9 @@ def test_recipe_writes_advance_row_version_exactly_once_across_all_mutation_mode
                 step_text="先炒蛋盛出再炒番茄",
                 media_ids=[],
                 pending_image_job_id=ai_update_job.id,
-            )
+            ),
         ),
+        expected_row_version=4,
     )
     db.commit()
     assert updated_with_job.recipe.row_version == 5
@@ -644,6 +652,7 @@ def test_rest_recipe_endpoints_and_serializer_expose_row_version(
                 "tips": "",
                 "scene_tags": ["快手"],
                 "media_ids": [],
+                "expected_row_version": 1,
             },
         )
         assert patch_resp.status_code == 200, patch_resp.text
@@ -1320,6 +1329,7 @@ def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(
                     "tips": "",
                     "scene_tags": [],
                     "media_ids": [],
+                    "expected_row_version": 1,
                 },
             )
             assert patch_resp.status_code == 409
@@ -1329,7 +1339,10 @@ def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(
             "app.api.recipes.delete_recipe_with_guard",
             side_effect=StaleDataError("stale delete"),
         ):
-            delete_resp = client.delete(f"/api/recipes/{recipe_id}")
+            delete_resp = client.delete(
+                f"/api/recipes/{recipe_id}",
+                params={"expected_row_version": 1},
+            )
             assert delete_resp.status_code == 409
             assert delete_resp.json()["detail"]["code"] == RECIPE_STALE_CODE
     finally:

@@ -23,6 +23,7 @@ import type {
   UpdateFoodPayload,
   UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
+import type { UpdateRecipePayload } from '../../api/types/recipe';
 import type { UpdateShoppingItemPayload } from '../../api/ingredientsApi';
 import type { MealRecordResult } from '../../features/meals/useMealRecordResultState';
 
@@ -45,7 +46,7 @@ export type FoodWorkspaceProps = {
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<Food>;
   updateFoodFavorite: (foodId: string, favorite: boolean, expectedRowVersion: number) => Promise<Food>;
   createRecipe: (payload: RecipePayload) => Promise<Recipe>;
-  updateRecipe: (recipeId: string, payload: RecipePayload) => Promise<Recipe>;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<Recipe>;
   recordMeal: (payload: RecordMealPayload) => Promise<RecordMealResponse>;
   loadMealCandidates?: (date: string, mealType: MealType) => Promise<MealLogCandidate[]>;
   onRecordSuccess?: (response: RecordMealResponse) => void;

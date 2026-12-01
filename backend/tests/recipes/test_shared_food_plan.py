@@ -79,7 +79,7 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
     def test_family_member_completion_replays_one_shared_meal(self) -> None:
         plan = self.create_plan()
         actor_id = self.switch_member()
-        payload = {"food_plan_item_base_updated_at": plan["updated_at"]}
+        payload = {"expected_food_plan_item_row_version": plan["row_version"]}
         first = self.client.post(f"/api/food-plan/{plan['id']}/complete", json=payload)
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(first.json()["participant_user_ids"], [actor_id])
@@ -108,7 +108,10 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
                 f"/api/food-plan/{plan['id']}",
                 params={"expected_row_version": plan["row_version"]},
             ),
-            self.client.post(f"/api/food-plan/{plan['id']}/complete", json={"food_plan_item_base_updated_at": plan["updated_at"]}),
+            self.client.post(
+                f"/api/food-plan/{plan['id']}/complete",
+                json={"expected_food_plan_item_row_version": plan["row_version"]},
+            ),
         ):
             self.assertEqual(response.status_code, 404, response.text)
         with self.SessionLocal() as db:
@@ -147,7 +150,7 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
         response = self.client.post(f"/api/recipes/{recipe['id']}/cook", json={
             "completion_request_id": "shared-cook", "date": plan["plan_date"], "meal_type": "dinner",
             "servings": 2, "participant_user_ids": [actor_id], "allow_partial_inventory_deduction": True,
-            "food_plan_item_id": plan["id"], "food_plan_item_base_updated_at": plan["updated_at"],
+            "food_plan_item_id": plan["id"], "expected_food_plan_item_row_version": plan["row_version"],
         })
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsNotNone(response.json()["meal_log_id"])
@@ -169,7 +172,7 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
             "client_request_id": "shared-record", "date": plan["plan_date"], "meal_type": "dinner",
             "target": {"kind": "new"}, "entries": [{"food_id": plan["food_id"], "servings": 1}],
             "plan_item_completions": [{
-                "food_plan_item_id": plan["id"], "food_plan_item_base_updated_at": plan["updated_at"],
+                "food_plan_item_id": plan["id"], "expected_food_plan_item_row_version": plan["row_version"],
             }],
         })
         self.assertEqual(response.status_code, 200, response.text)
@@ -232,12 +235,18 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
             json={"note": "新安排", "expected_row_version": plan["row_version"]},
         )
         self.assertEqual(updated.status_code, 200, updated.text)
-        stale = self.client.post(f"/api/food-plan/{plan['id']}/complete", json={"food_plan_item_base_updated_at": plan["updated_at"]})
+        stale = self.client.post(
+            f"/api/food-plan/{plan['id']}/complete",
+            json={"expected_food_plan_item_row_version": plan["row_version"]},
+        )
         self.assertEqual(stale.status_code, 409, stale.text)
         self.assertEqual(stale.json()["detail"]["code"], "food_plan_item_stale")
         with fail_next_commit("shared completion failed"):
             with self.assertRaisesRegex(RuntimeError, "shared completion failed"):
-                self.client.post(f"/api/food-plan/{plan['id']}/complete", json={"food_plan_item_base_updated_at": updated.json()["updated_at"]})
+                self.client.post(
+                    f"/api/food-plan/{plan['id']}/complete",
+                    json={"expected_food_plan_item_row_version": updated.json()["row_version"]},
+                )
         with self.SessionLocal() as db:
             item = db.get(FoodPlanItem, plan["id"])
             self.assertEqual(item.status, "planned")

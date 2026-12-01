@@ -109,14 +109,14 @@ describe('mealLogsApi transport', () => {
   it('completes a food plan item with optional meal target lock', async () => {
     mockRequest.mockResolvedValueOnce({ id: 'meal-1' });
     await mealLogsApi.completeFoodPlanItem('plan-1', {
-      food_plan_item_base_updated_at: '2026-07-15T08:00:00.000Z',
+      expected_food_plan_item_row_version: 2,
       target_meal_log_id: 'meal-1',
       expected_meal_log_row_version: 4,
     });
     expect(mockRequest).toHaveBeenCalledWith('/api/food-plan/plan-1/complete', {
       method: 'POST',
       body: JSON.stringify({
-        food_plan_item_base_updated_at: '2026-07-15T08:00:00.000Z',
+        expected_food_plan_item_row_version: 2,
         target_meal_log_id: 'meal-1',
         expected_meal_log_row_version: 4,
       }),

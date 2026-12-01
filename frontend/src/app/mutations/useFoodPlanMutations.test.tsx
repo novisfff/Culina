@@ -11,11 +11,13 @@ const {
   mockCreateFoodPlanItem,
   mockUpdateFoodPlanItem,
   mockDeleteFoodPlanItem,
+  mockCompleteFoodPlanItem,
   mockInvalidateAfterFoodPlanChanged,
 } = vi.hoisted(() => ({
   mockCreateFoodPlanItem: vi.fn(),
   mockUpdateFoodPlanItem: vi.fn(),
   mockDeleteFoodPlanItem: vi.fn(),
+  mockCompleteFoodPlanItem: vi.fn(),
   mockInvalidateAfterFoodPlanChanged: vi.fn(async () => undefined),
 }));
 
@@ -27,7 +29,7 @@ vi.mock('../../api/client', () => ({
     createFoodScene: vi.fn(),
     updateFoodScene: vi.fn(),
     deleteFoodScene: vi.fn(),
-    completeFoodPlanItem: vi.fn(),
+    completeFoodPlanItem: mockCompleteFoodPlanItem,
   },
 }));
 
@@ -52,6 +54,7 @@ beforeEach(() => {
   mockCreateFoodPlanItem.mockReset();
   mockUpdateFoodPlanItem.mockReset();
   mockDeleteFoodPlanItem.mockReset();
+  mockCompleteFoodPlanItem.mockReset();
   mockInvalidateAfterFoodPlanChanged.mockReset();
   mutations = null;
   container = document.createElement('div');
@@ -113,6 +116,17 @@ describe('useFoodPlanMutations', () => {
       ).rejects.toThrow('菜单计划已被其他修改更新，请刷新后重试');
     });
     expect(mockInvalidateAfterFoodPlanChanged).toHaveBeenCalledTimes(2);
+
+    mockCompleteFoodPlanItem.mockRejectedValueOnce(conflict);
+    await act(async () => {
+      await expect(
+        mutations!.completeFoodPlanItemMutation.mutateAsync({
+          itemId: 'plan-1',
+          payload: { expected_food_plan_item_row_version: 1 },
+        }),
+      ).rejects.toThrow('菜单计划已被其他修改更新，请刷新后重试');
+    });
+    expect(mockInvalidateAfterFoodPlanChanged).toHaveBeenCalledTimes(3);
   });
 
   it('does not invalidate food plan queries on non-409 errors', async () => {

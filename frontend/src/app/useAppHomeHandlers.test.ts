@@ -26,7 +26,7 @@ describe('useAppHomeHandlers semantic targets', () => {
     });
   });
 
-  it('maps a Home plan Cook action with plan item base updated_at', () => {
+  it('maps a Home plan Cook action with plan item row_version', () => {
     const navigate = vi.fn();
     const handlers = buildHomeHandlers({ navigate });
     handlers.startPlanRecipe({
@@ -36,7 +36,7 @@ describe('useAppHomeHandlers semantic targets', () => {
       planDate: '2026-07-15',
       mealType: 'dinner',
       servings: 2,
-      planItemBaseUpdatedAt: '2026-07-12T10:00:00.000Z',
+      planItemRowVersion: 4,
     });
     expect(navigate).toHaveBeenCalledWith({
       workspace: 'eat',
@@ -50,7 +50,7 @@ describe('useAppHomeHandlers semantic targets', () => {
         source: {
           kind: 'plan',
           foodPlanItemId: 'plan-9',
-          planItemBaseUpdatedAt: '2026-07-12T10:00:00.000Z',
+          planItemRowVersion: 4,
         },
       },
     });

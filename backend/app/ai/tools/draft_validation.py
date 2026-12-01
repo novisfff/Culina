@@ -16,7 +16,7 @@ from app.models.domain import AITaskDraft, Food, FoodPlanItem, Ingredient, Ingre
 from app.schemas.foods import CreateFoodRequest
 from app.schemas.ingredients import CreateIngredientRequest, IngredientPayloadRequest, IngredientTrackingModeTransitionRequest
 from app.schemas.meal_logs import CreateMealLogRequest, UpdateMealCompositionRequest, UpdateMealLogRequest
-from app.schemas.recipes import CookRecipeDraftFields, CreateRecipeRequest, UpdateRecipeRequest
+from app.schemas.recipes import CookRecipeDraftFields, CreateRecipeRequest
 from app.schemas.shopping import CreateShoppingListItemRequest
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.clock import today_for_family
@@ -911,7 +911,7 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
             "payload": {"reason": str((payload.get("payload") or {}).get("reason") or "")},
         }
     incoming_payload = payload.get("payload") or {}
-    normalized = _strip_transport_fields(UpdateRecipeRequest.model_validate(incoming_payload).model_dump(mode="json"))
+    normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(incoming_payload).model_dump(mode="json"))
     normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=normalized)
     if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
         normalized["media_ids"] = _bound_media_ids(

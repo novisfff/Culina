@@ -1,12 +1,50 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { invalidateAfterRecipeChanged, invalidateAfterRecipeCooked, invalidateAfterRecipeDeleted } from '../../api/cacheInvalidation';
+import { isApiError } from '../../api/request';
+import {
+  invalidateAfterFoodPlanChanged,
+  invalidateAfterRecipeChanged,
+  invalidateAfterRecipeCooked,
+  invalidateAfterRecipeDeleted,
+} from '../../api/cacheInvalidation';
+
 export function useRecipeMutations() {
   const queryClient = useQueryClient();
+  const refreshRecipeOnConflict = async (reason: unknown) => {
+    if (isApiError(reason) && reason.status === 409) {
+      await invalidateAfterRecipeChanged(queryClient);
+    }
+  };
+  const refreshCookOnConflict = async (reason: unknown) => {
+    if (isApiError(reason) && reason.status === 409) {
+      await Promise.all([
+        invalidateAfterRecipeChanged(queryClient),
+        invalidateAfterFoodPlanChanged(queryClient),
+      ]);
+    }
+  };
   const createRecipeMutation = useMutation({ mutationFn: api.createRecipe, onSuccess: async () => invalidateAfterRecipeChanged(queryClient) });
-  const updateRecipeMutation = useMutation({ mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.updateRecipe>[1] }) => api.updateRecipe(recipeId, payload), onSuccess: async () => invalidateAfterRecipeChanged(queryClient) });
-  const deleteRecipeMutation = useMutation({ mutationFn: api.deleteRecipe, onSuccess: async () => invalidateAfterRecipeDeleted(queryClient) });
-  const cookRecipeMutation = useMutation({ mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.cookRecipe>[1] }) => api.cookRecipe(recipeId, payload), onSuccess: async () => invalidateAfterRecipeCooked(queryClient) });
+  const updateRecipeMutation = useMutation({
+    mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.updateRecipe>[1] }) =>
+      api.updateRecipe(recipeId, payload),
+    retry: false,
+    onSuccess: async () => invalidateAfterRecipeChanged(queryClient),
+    onError: refreshRecipeOnConflict,
+  });
+  const deleteRecipeMutation = useMutation({
+    mutationFn: ({ recipeId, expectedRowVersion }: { recipeId: string; expectedRowVersion: number }) =>
+      api.deleteRecipe(recipeId, expectedRowVersion),
+    retry: false,
+    onSuccess: async () => invalidateAfterRecipeDeleted(queryClient),
+    onError: refreshRecipeOnConflict,
+  });
+  const cookRecipeMutation = useMutation({
+    mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.cookRecipe>[1] }) =>
+      api.cookRecipe(recipeId, payload),
+    retry: false,
+    onSuccess: async () => invalidateAfterRecipeCooked(queryClient),
+    onError: refreshCookOnConflict,
+  });
   const previewCookRecipeMutation = useMutation({ mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.previewCookRecipe>[1] }) => api.previewCookRecipe(recipeId, payload) });
   return { createRecipeMutation, updateRecipeMutation, deleteRecipeMutation, cookRecipeMutation, previewCookRecipeMutation };
 }

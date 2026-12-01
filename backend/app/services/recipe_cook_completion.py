@@ -102,13 +102,15 @@ class RecipeCookCompletionCommand:
     participant_user_ids: tuple[str, ...]
     notes: str
     food_plan_item_id: str | None
-    food_plan_item_base_updated_at: datetime | None
-    result_note: str
-    adjustments: str
-    rating: int | None
-    allow_partial_inventory_deduction: bool
+    food_plan_item_base_updated_at: datetime | None = None
+    expected_food_plan_item_row_version: int | None = None
+    result_note: str = ""
+    adjustments: str = ""
+    rating: int | None = None
+    allow_partial_inventory_deduction: bool = False
     inventory_expectation: RecipeCookInventoryExpectation | None = None
     recipe_base_updated_at: datetime | None = None
+    expected_recipe_row_version: int | None = None
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = None
 
@@ -157,8 +159,10 @@ def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dic
 
     Intentionally excludes completion_request_id, replayed, and other
     transport-only fields so retries with the same business intent hash equal.
+    Preserves pre-PR-M1-06B hash layout when expected_food_plan_item_row_version
+    is None so in-flight direct cooks and AI approvals replay cleanly.
     """
-    return {
+    payload: dict[str, Any] = {
         "family_id": command.family_id,
         "actor_user_id": command.actor_user_id,
         "recipe_id": command.recipe_id,
@@ -177,6 +181,9 @@ def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dic
         "target_meal_log_id": command.target_meal_log_id,
         "expected_meal_log_row_version": command.expected_meal_log_row_version,
     }
+    if command.expected_food_plan_item_row_version is not None:
+        payload["expected_food_plan_item_row_version"] = command.expected_food_plan_item_row_version
+    return payload
 
 
 def hash_completion_command(command: RecipeCookCompletionCommand) -> str:
@@ -309,9 +316,13 @@ def lock_recipe_for_completion(db: Session, command: RecipeCookCompletionCommand
             selectinload(Recipe.cook_logs),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if recipe is None:
         raise CompletionConflict("recipe_not_found", "菜谱不存在或不属于当前家庭")
+    if command.expected_recipe_row_version is not None:
+        if int(recipe.row_version) != int(command.expected_recipe_row_version):
+            raise CompletionConflict("recipe_stale", "菜谱已被其他成员更新，请刷新后重试")
     if command.recipe_base_updated_at is not None:
         actual = recipe.updated_at
         expected = command.recipe_base_updated_at
@@ -615,7 +626,10 @@ def lock_optional_completion_plan_item(
     locked_foods: Mapping[str, Food],
 ) -> FoodPlanItem | None:
     if command.food_plan_item_id is None:
-        if command.food_plan_item_base_updated_at is not None:
+        if (
+            command.expected_food_plan_item_row_version is not None
+            or command.food_plan_item_base_updated_at is not None
+        ):
             raise CompletionConflict("food_plan_source_invalid", "菜单版本不能脱离菜单项使用")
         return None
     if candidate_plan_food_id is None or candidate_plan_food_id not in locked_foods:
@@ -626,6 +640,7 @@ def lock_optional_completion_plan_item(
         user_id=command.actor_user_id,
         item_id=command.food_plan_item_id,
         expected_food_id=candidate_plan_food_id,
+        expected_row_version=command.expected_food_plan_item_row_version,
         base_updated_at=command.food_plan_item_base_updated_at,
         require_planned=True,
     )

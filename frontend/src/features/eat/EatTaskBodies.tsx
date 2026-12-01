@@ -14,6 +14,7 @@ import type {
   CookRecipePreviewRequest,
   CookRecipePreviewResponse,
   CookRecipeResponse,
+  UpdateRecipePayload,
 } from '../../api/types/recipe';
 import type {
   Food,
@@ -179,7 +180,7 @@ export function buildEatTaskBodies(args: {
     note: string;
   }) => Promise<unknown>;
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<unknown>;
-  updateRecipe: (recipeId: string, payload: RecipePayload) => Promise<unknown>;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
   updateMealLog: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;
   createShoppingItem: (payload: {
     title: string;
@@ -291,7 +292,7 @@ export function buildEatTaskBodies(args: {
             // Recipe plan opens cook; non-recipe uses completeFoodPlanItem.
             // Never publishes ordinary record undo (caller may open enrichment).
             const payload: CompleteFoodPlanItemPayload = {
-              food_plan_item_base_updated_at: item.updated_at,
+              expected_food_plan_item_row_version: item.row_version,
               ...(target?.target_meal_log_id
                 ? {
                     target_meal_log_id: target.target_meal_log_id,

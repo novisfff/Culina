@@ -8,8 +8,8 @@ import type {
   Recipe,
   RecipeAvailabilitySummary,
   RecipeDiscovery,
-  RecipePayload,
   RecipeStats,
+  UpdateRecipePayload,
 } from './types';
 
 export const recipesApi = {
@@ -48,15 +48,18 @@ export const recipesApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateRecipe: (recipeId: string, payload: RecipePayload) =>
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) =>
     request<Recipe>(`/api/recipes/${recipeId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  deleteRecipe: (recipeId: string) =>
-    request<void>(`/api/recipes/${recipeId}`, {
-      method: 'DELETE',
-    }),
+  deleteRecipe: (recipeId: string, expectedRowVersion: number) =>
+    request<void>(
+      `/api/recipes/${recipeId}?expected_row_version=${encodeURIComponent(String(expectedRowVersion))}`,
+      {
+        method: 'DELETE',
+      },
+    ),
   cookRecipe: (recipeId: string, payload: CookRecipeRequest) =>
     request<CookRecipeResponse>(`/api/recipes/${recipeId}/cook`, {
       method: 'POST',

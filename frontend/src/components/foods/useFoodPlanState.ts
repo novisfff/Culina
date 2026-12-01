@@ -262,7 +262,7 @@ export function useFoodPlanState(input: {
     }
     try {
       const payload: CompleteFoodPlanItemPayload = {
-        food_plan_item_base_updated_at: item.updated_at,
+        expected_food_plan_item_row_version: item.row_version,
         ...(target?.target_meal_log_id
           ? {
               target_meal_log_id: target.target_meal_log_id,

@@ -446,6 +446,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "更新小贴士",
                 "scene_tags": ["周日家宴"],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(update_response.status_code, 200, update_response.text)
@@ -585,6 +586,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "scene_tags": ["周末"],
                 "media_ids": [],
                 "pending_image_job_id": update_job.id,
+                "expected_row_version": create_resp.json()["row_version"],
             },
         )
         self.assertEqual(update_resp.status_code, 200, update_resp.text)
@@ -700,6 +702,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "只改小贴士",
                 "scene_tags": ["工作日晚餐"],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(tips_only_resp.status_code, 200, tips_only_resp.text)
@@ -734,6 +737,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "换场景标签",
                 "scene_tags": ["周末午餐"],
                 "media_ids": [],
+                "expected_row_version": tips_only_resp.json()["row_version"],
             },
         )
         self.assertEqual(change_tags_resp.status_code, 200, change_tags_resp.text)
@@ -1005,6 +1009,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "追加场景标签",
                 "scene_tags": ["工作日晚餐", "周末"],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(append_resp.status_code, 200, append_resp.text)
@@ -1030,6 +1035,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "再次追加场景标签",
                 "scene_tags": ["工作日晚餐", "周末", "快手"],
                 "media_ids": [],
+                "expected_row_version": append_resp.json()["row_version"],
             },
         )
         self.assertEqual(append_again.status_code, 200, append_again.text)

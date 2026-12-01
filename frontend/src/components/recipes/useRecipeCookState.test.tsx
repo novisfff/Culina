@@ -31,6 +31,7 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     tips: '',
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -300,7 +301,7 @@ describe('useRecipeCookState scoped v3', () => {
       source: 'plan',
       planItemId: 'plan-1',
       completionRequestId: 'cook-request-1',
-      planItemBaseUpdatedAt: '2026-07-12T10:00:00Z',
+      planItemRowVersion: 3,
       date: '2026-07-12',
       mealType: 'dinner',
       servings: 2,
@@ -335,7 +336,7 @@ describe('useRecipeCookState scoped v3', () => {
           date: '2026-07-12',
           mealType: 'dinner',
           servings: 2,
-          source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemBaseUpdatedAt: '2026-07-12T10:00:00Z' },
+          source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemRowVersion: 3 },
         },
       }),
       { wrapper: createWrapper() },
@@ -360,7 +361,7 @@ describe('useRecipeCookState scoped v3', () => {
       expect.objectContaining({
         completion_request_id: 'cook-request-1',
         food_plan_item_id: 'plan-1',
-        food_plan_item_base_updated_at: '2026-07-12T10:00:00Z',
+        expected_food_plan_item_row_version: 3,
       }),
     );
     const submittedCall = cookRecipe.mock.calls.at(0) as unknown as [string, Record<string, unknown>] | undefined;
@@ -602,6 +603,90 @@ describe('useRecipeCookState scoped v3', () => {
     );
     // Recipe cook never publishes ordinary record undo result bar state.
     expect(result.current.cookCompletionResult?.mealLogId).toBe('meal-existing-1');
+  });
+
+  it('resumes a pre-upgrade legacy planItemBaseUpdatedAt V3 session and submits hydrated expected_food_plan_item_row_version', async () => {
+    const recipe = makeRecipe();
+    const card = makeCard(recipe);
+    const planKey = buildCookSessionV3Key(SCOPE, recipe.id, { kind: 'plan', foodPlanItemId: 'plan-legacy' });
+    const legacySession = {
+      ...buildDefaultCookSessionV3(recipe, {
+        source: 'plan',
+        planItemId: 'plan-legacy',
+        completionRequestId: 'cook-legacy-hook-1',
+        date: '2026-07-12',
+        mealType: 'dinner',
+        servings: 2,
+      }),
+      planItemBaseUpdatedAt: '2026-07-12T08:00:00Z',
+    } as Record<string, unknown>;
+    delete legacySession.planItemRowVersion;
+    localStorage.setItem(
+      planKey,
+      JSON.stringify({
+        version: 3,
+        savedAt: new Date().toISOString(),
+        source: 'plan',
+        planItemId: 'plan-legacy',
+        session: legacySession,
+      }),
+    );
+
+    const cookRecipe = vi.fn(async () => ({
+      recipe_id: recipe.id,
+      consumed_items: [],
+      shortages: [],
+      meal_log_id: 'meal-legacy-1',
+      cook_log_id: 'cook-legacy-1',
+    }));
+
+    const { result } = renderHook(
+      () =>
+        useRecipeCookState({
+          cards: [card],
+          selectedCard: card,
+          view: 'library',
+          setView: vi.fn(),
+          setSelectedRecipeId: vi.fn(),
+          previewCookRecipe: vi.fn(async () => ({ recipe_id: recipe.id, preview_items: [], shortages: [] })),
+          cookRecipe,
+          showRecipeNotice: vi.fn(),
+          sessionScope: SCOPE,
+          foodId: 'food-1',
+          ownershipVerified: true,
+          launchContext: {
+            date: '2026-07-12',
+            mealType: 'dinner',
+            servings: 2,
+            source: { kind: 'plan', foodPlanItemId: 'plan-legacy', planItemRowVersion: 6 },
+          },
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.openCook(card, 'plan-legacy');
+    });
+    act(() => {
+      result.current.continueSavedCook();
+    });
+    await waitFor(() => expect(result.current.cookSession).not.toBeNull());
+    act(() => {
+      result.current.setIsCookFinishOpen(true);
+    });
+    await waitFor(() => expect(result.current.cookSubmitDisabled).toBe(false));
+    await act(async () => {
+      await result.current.submitCookRecipe({ preventDefault() {} } as never);
+    });
+
+    expect(cookRecipe).toHaveBeenCalledWith(
+      recipe.id,
+      expect.objectContaining({
+        completion_request_id: 'cook-legacy-hook-1',
+        food_plan_item_id: 'plan-legacy',
+        expected_food_plan_item_row_version: 6,
+      }),
+    );
   });
 
 });

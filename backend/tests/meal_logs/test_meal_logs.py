@@ -454,7 +454,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
         response = self.client.post(
             f"/api/food-plan/{planned.id}/complete",
             json={
-                "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                "expected_food_plan_item_row_version": planned.row_version,
             },
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -478,7 +478,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": planned.id,
-                        "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                        "expected_food_plan_item_row_version": planned.row_version,
                     }
                 ],
             },
@@ -506,7 +506,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": planned.id,
-                        "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                        "expected_food_plan_item_row_version": planned.row_version,
                     }
                 ],
             },
@@ -537,7 +537,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": planned.id,
-                        "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                        "expected_food_plan_item_row_version": planned.row_version,
                     }
                 ],
             },
@@ -564,7 +564,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
             "plan_item_completions": [
                 {
                     "food_plan_item_id": planned.id,
-                    "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                    "expected_food_plan_item_row_version": planned.row_version,
                 }
             ],
         }
@@ -600,7 +600,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
         response = self.client.post(
             f"/api/food-plan/{cooked.id}/complete",
             json={
-                "food_plan_item_base_updated_at": cooked.updated_at.isoformat(),
+                "expected_food_plan_item_row_version": cooked.row_version,
             },
         )
         # completeFoodPlanItem is idempotent: already-cooked plan returns the stored MealLog.
@@ -1189,7 +1189,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         family_id=self.family.id,
                         actor_user_id=self.user.id,
                         item_id=plan.id,
-                        food_plan_item_base_updated_at=item.updated_at,
+                        expected_food_plan_item_row_version=item.row_version,
                         target_meal_log_id=target["id"],
                         expected_meal_log_row_version=target["row_version"],
                     ),

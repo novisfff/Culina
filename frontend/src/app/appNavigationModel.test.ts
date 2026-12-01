@@ -286,7 +286,7 @@ describe('appNavigationModel', () => {
           source: {
             kind: 'plan',
             foodPlanItemId: 'plan-9',
-            planItemBaseUpdatedAt: '2026-07-13T01:00:00.000Z',
+            planItemRowVersion: 2,
           },
         },
       },
@@ -300,7 +300,7 @@ describe('appNavigationModel', () => {
           source: {
             kind: 'plan',
             foodPlanItemId: 'plan-9',
-            planItemBaseUpdatedAt: '2026-07-13T01:00:00.000Z',
+            planItemRowVersion: 2,
           },
         },
       },
@@ -314,7 +314,7 @@ describe('appNavigationModel', () => {
         source: {
           kind: 'plan',
           foodPlanItemId: 'plan-3',
-          planItemBaseUpdatedAt: '2026-07-13T02:00:00.000Z',
+          planItemRowVersion: 3,
         },
         foodId: 'food-3',
         date: '2026-07-15',
@@ -330,7 +330,7 @@ describe('appNavigationModel', () => {
       source: {
         kind: 'plan',
         foodPlanItemId: 'plan-3',
-        planItemBaseUpdatedAt: '2026-07-13T02:00:00.000Z',
+        planItemRowVersion: 3,
       },
     });
     expect(mealCreate.eat.baseView).toBe('discover');
@@ -528,7 +528,7 @@ describe('appNavigationModel', () => {
             source: {
               kind: 'plan',
               foodPlanItemId: 'plan-1',
-              planItemBaseUpdatedAt: '2026-07-13T00:00:00.000Z',
+              planItemRowVersion: 1,
             },
           },
         },
@@ -555,7 +555,7 @@ describe('appNavigationModel', () => {
           source: {
             kind: 'plan',
             foodPlanItemId: 'plan-1',
-            planItemBaseUpdatedAt: '2026-07-01T00:00:00.000Z',
+            planItemRowVersion: 1,
           },
           foodId: 'food-1',
           returnTo: 'plan',
