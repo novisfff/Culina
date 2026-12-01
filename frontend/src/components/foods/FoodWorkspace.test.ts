@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   Food,
   Ingredient,
+  IngredientInventoryState,
   InventoryItem,
   MealLog,
   MediaAsset,
@@ -849,6 +850,55 @@ describe('food workspace helpers', () => {
     expect(relation.linkedRecipeCard?.availabilityLabel).toBe('缺少 1 项');
     expect(relation.relationFacts).toContainEqual({ label: '可做情况', value: '缺少 1 项' });
     expect(relation.shortagePreview).toEqual(['鸡蛋 2 个']);
+  });
+
+  it('uses inventoryStates for presence-only ingredients in home-cooked food availability', () => {
+    const salt: Ingredient = {
+      ...tomato,
+      id: 'ingredient-salt',
+      name: '食盐',
+      quantity_tracking_mode: 'not_track_quantity',
+      default_unit: '克',
+      unit_conversions: [],
+    };
+    const linkedRecipe: Recipe = {
+      ...recipe,
+      id: 'recipe-linked-presence',
+      title: '清炒番茄',
+      ingredient_items: [
+        { id: 'recipe-ingredient-tomato', ingredient_id: tomato.id, ingredient_name: tomato.name, quantity: 1, unit: '个', note: '' },
+        { id: 'recipe-ingredient-salt', ingredient_id: salt.id, ingredient_name: salt.name, quantity: 1, unit: '克', note: '适量' },
+      ],
+    };
+    const food: Food = { ...baseFood, id: 'food-home-presence', name: '清炒番茄', type: 'selfMade', recipe_id: linkedRecipe.id, stock_quantity: null, stock_unit: '' };
+    const saltState: IngredientInventoryState = {
+      id: 'state-salt',
+      family_id: 'family-1',
+      ingredient_id: salt.id,
+      availability_level: 'sufficient',
+      inventory_status: 'fresh',
+      purchase_date: null,
+      expiry_date: null,
+      storage_location: 'pantry',
+      notes: '',
+      expiry_alert_snoozed_until: null,
+      expiry_reviewed_at: null,
+      expiry_reviewed_by: null,
+      last_confirmed_at: '2026-05-01T10:00:00Z',
+      last_confirmed_by: 'user-1',
+      last_confirmation_source: 'manual_entry',
+      row_version: 1,
+      created_at: '2026-05-01T10:00:00Z',
+      updated_at: '2026-05-01T10:00:00Z',
+    };
+
+    const withoutStates = buildFoodRelationViewModel(food, [linkedRecipe], [tomato, salt], [tomatoInventory], [], [food]);
+    expect(withoutStates.linkedRecipeCard?.availabilityLabel).toBe('缺少 1 项');
+
+    const withStates = buildFoodRelationViewModel(food, [linkedRecipe], [tomato, salt], [tomatoInventory], [], [food], [saltState]);
+    expect(withStates.linkedRecipeCard?.availabilityLabel).toBe('可直接做');
+    expect(withStates.relationFacts).toContainEqual({ label: '可做情况', value: '可直接做' });
+    expect(withStates.shortagePreview).toEqual([]);
   });
 
   it('summarizes home-cooked food cooking state for mobile food cards', () => {

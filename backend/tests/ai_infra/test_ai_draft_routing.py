@@ -27,8 +27,6 @@ from app.core.enums import IngredientQuantityTrackingMode, MealType
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
-    AIAutoExecutionPreference,
-    AIFamilyAutoExecutionPolicy,
     AIConversation,
     AIConversationEvent,
     AIMessage,
@@ -42,7 +40,6 @@ from app.models.domain import (
     MealLogFood,
     ShoppingListItem,
 )
-from app.services.ai_auto_execution.catalog import CONSENT_NOTICE_VERSION
 from app.services.ai_timeline import AITimelineService
 from app.services.ai_revert.registry import ai_revert_adapter_registry
 from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
@@ -188,23 +185,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                 created_by=self.user.id,
             )
             message.run_id = run.id
-            db.add_all(
-                [
-                    message,
-                    run,
-                    AIAutoExecutionPreference(
-                        id=f"route-pref-{suffix}",
-                        family_id=self.family.id,
-                        user_id=self.user.id,
-                        action_key="food.set_favorite",
-                        enabled=True,
-                        consent_notice_version=CONSENT_NOTICE_VERSION,
-                        consented_at=utcnow(),
-                        created_by=self.user.id,
-                        updated_by=self.user.id,
-                    ),
-                ]
-            )
+            db.add_all([message, run])
             db.flush()
             payload = {
                 "draftType": "food_profile",
@@ -297,33 +278,6 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                 payload=payload,
             )
             assert policy is not None
-            db.add(
-                AIAutoExecutionPreference(
-                    id=f"route-policy-pref-{suffix}",
-                    family_id=self.family.id,
-                    user_id=self.user.id,
-                    action_key=action_key,
-                    enabled=True,
-                    consent_notice_version=CONSENT_NOTICE_VERSION,
-                    consented_at=utcnow(),
-                    created_by=self.user.id,
-                    updated_by=self.user.id,
-                )
-            )
-            if action_key == "shopping_list.safe_write":
-                db.add(
-                    AIFamilyAutoExecutionPolicy(
-                        id=f"route-family-policy-{suffix}",
-                        family_id=self.family.id,
-                        action_key=action_key,
-                        enabled=True,
-                        consent_notice_version=CONSENT_NOTICE_VERSION,
-                        consented_at=utcnow(),
-                        consented_by=self.user.id,
-                        created_by=self.user.id,
-                        updated_by=self.user.id,
-                    )
-                )
             requirements = policy.evidence_requirements(
                 db=db,
                 family_id=self.family.id,
@@ -526,7 +480,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             def evaluate_draft(self, **kwargs):
                 self.evaluation_count += 1
                 result = auto_execution_policy_registry.evaluate_draft(**kwargs)
-                if self.evaluation_count == 2:
+                if self.evaluation_count == 1:
                     mutate(kwargs["db"])
                     kwargs["db"].flush()
                 return result
@@ -659,7 +613,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             def evaluate_draft(self, **kwargs):
                 self.evaluation_count += 1
                 result = auto_execution_policy_registry.evaluate_draft(**kwargs)
-                if self.evaluation_count == 2:
+                if self.evaluation_count == 1:
                     food = kwargs["db"].get(Food, request.payload["targetId"])
                     assert food is not None
                     food.favorite = False
@@ -730,23 +684,13 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
 
     def test_final_authorization_failure_downgrades_before_business_write(self) -> None:
         request, _run_id = self._seed_route(suffix="downgrade")
-        calls = 0
 
         def authorization_resolver(*args, **kwargs):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                return EffectiveAuthorization(
-                    enabled=True,
-                    source="member_preference",
-                    snapshot={"member_preference_version": 1},
-                    reason_codes=(),
-                )
             return EffectiveAuthorization(
                 enabled=False,
                 source=None,
-                snapshot={"member_preference_version": 2},
-                reason_codes=("member_authorization_missing",),
+                snapshot={"source": None},
+                reason_codes=("action_not_allowed",),
             )
 
         outcome = self._route(request, authorization_resolver=authorization_resolver)
@@ -1129,20 +1073,6 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             food = db.get(Food, "food-tomato")
             assert food is not None
-            db.add(
-                AIAutoExecutionPreference(
-                    id="route-pref-full-runner",
-                    family_id=self.family.id,
-                    user_id=self.user.id,
-                    action_key="food.set_favorite",
-                    enabled=True,
-                    consent_notice_version=CONSENT_NOTICE_VERSION,
-                    consented_at=utcnow(),
-                    created_by=self.user.id,
-                    updated_by=self.user.id,
-                )
-            )
-            db.commit()
             provider = PolicyFavoriteProvider()
             runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"
@@ -1360,20 +1290,6 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             food = db.get(Food, "food-tomato")
             assert food is not None
             base_updated_at = food.updated_at.isoformat()
-            db.add(
-                AIAutoExecutionPreference(
-                    id="route-pref-full-terminalization-fallback",
-                    family_id=self.family.id,
-                    user_id=self.user.id,
-                    action_key="food.set_favorite",
-                    enabled=True,
-                    consent_notice_version=CONSENT_NOTICE_VERSION,
-                    consented_at=utcnow(),
-                    created_by=self.user.id,
-                    updated_by=self.user.id,
-                )
-            )
-            db.commit()
             provider = PolicyFavoriteProvider(base_updated_at=base_updated_at)
             runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"
@@ -1477,20 +1393,6 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             food = db.get(Food, "food-tomato")
             assert food is not None
             base_updated_at = food.updated_at.isoformat()
-            db.add(
-                AIAutoExecutionPreference(
-                    id="route-pref-full-terminalization-fallback-rollback",
-                    family_id=self.family.id,
-                    user_id=self.user.id,
-                    action_key="food.set_favorite",
-                    enabled=True,
-                    consent_notice_version=CONSENT_NOTICE_VERSION,
-                    consented_at=utcnow(),
-                    created_by=self.user.id,
-                    updated_by=self.user.id,
-                )
-            )
-            db.commit()
             provider = PolicyFavoriteProvider(base_updated_at=base_updated_at)
             runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"

@@ -226,7 +226,7 @@ class Settings(BaseSettings):
             missing.append("MODEL_USAGE_REQUIRED=true")
         if not self.mysql_password:
             missing.append("MYSQL_PASSWORD")
-        if not self.jwt_secret:
+        if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:
             missing.append("JWT_SECRET")
         if self.jwt_secret in {
             "change-me",
@@ -236,6 +236,12 @@ class Settings(BaseSettings):
             missing.append("JWT_SECRET")
         if not self.minio_secret_key or self.minio_secret_key == "culina_local_minio_secret":
             missing.append("MINIO_SECRET_KEY")
+        if (
+            self.search_hybrid_enabled
+            and search_vector_backend == "qdrant"
+            and not self.qdrant_api_key.strip()
+        ):
+            missing.append("QDRANT_API_KEY")
         try:
             from app.services.family_model_settings.credentials import (
                 decode_family_model_credential_keyring,

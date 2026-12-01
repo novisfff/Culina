@@ -34,8 +34,9 @@ def _production_settings(**overrides: object) -> Settings:
         "frontend_origin": "https://culina.example.com",
         "model_usage_required": True,
         "mysql_password": "test-mysql-password",
-        "jwt_secret": "test-jwt-secret",
+        "jwt_secret": "test-jwt-secret-with-at-least-32-bytes",
         "minio_secret_key": "test-minio-secret",
+        "qdrant_api_key": "test-qdrant-api-key",
         "family_model_credential_active_key_id": "",
         "family_model_credential_keys_json": SecretStr(""),
     }

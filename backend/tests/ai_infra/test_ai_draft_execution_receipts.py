@@ -79,21 +79,6 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
         }
         fixtures = [
             RegisteredDraftExecutionFixture(
-                "composite_operation",
-                {
-                    "draftType": "composite_operation",
-                    "schemaVersion": "composite_operation.v1",
-                    "steps": [
-                        {
-                            "stepId": "create-ingredient",
-                            "domain": "ingredient",
-                            "operation": ingredient_create,
-                        }
-                    ],
-                },
-                ("inventory", "ai_conversation"),
-            ),
-            RegisteredDraftExecutionFixture(
                 "food_profile",
                 {
                     "draftType": "food_profile",

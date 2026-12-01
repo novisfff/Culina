@@ -16,7 +16,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-culina_local_password}
       MYSQL_INITDB_SKIP_TZINFO: "1"
     ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:
       - culina_mysql_data:/var/lib/mysql
     healthcheck:
@@ -37,8 +37,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-culina}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-culina_local_minio_secret}
     ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - culina_minio_data:/data
     healthcheck:

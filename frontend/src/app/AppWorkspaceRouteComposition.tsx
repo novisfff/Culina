@@ -1,4 +1,4 @@
-import { AppWorkspaceRouter, WorkspaceRouteBoundary } from './AppWorkspaceRouter';
+import { AppWorkspaceRouter } from './AppWorkspaceRouter';
 import { AppAiWorkspaceRoute } from './AppAiWorkspaceRoute';
 import { AppFoodWorkspaceRoute } from './AppFoodWorkspaceRoute';
 import { AppIngredientWorkspaceRoute } from './AppIngredientWorkspaceRoute';
@@ -25,7 +25,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
     updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
     updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport,
-    inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
+    handleLogout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
     dashboardPlanDays, previewCookRecipeMutation, businessDateKey, updateShoppingMutation,
     createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation,
     openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
@@ -58,7 +58,6 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
         <AppWorkspaceRouter navigationState={navigation.state} routes={{
 
           home: (
-          <WorkspaceRouteBoundary>
           <AppHomeWorkspaceRoute
             inventoryFeedback={homeInventoryReadState.canSuggest ? undefined : <HomeInventoryFeedback state={homeInventoryReadState} onRetry={onRetryHomeInventory} />}
             sidebarFamilyName={sidebarFamilyName}
@@ -94,6 +93,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             ingredients={ingredients}
             mealLogs={mealLogs}
             inventoryItems={inventoryItems}
+            inventoryStates={inventoryStates}
             isQuickAdding={recordMealMutation.isPending}
             isCreatingFoodPlanItem={createFoodPlanItemMutation.isPending}
             resolveAssetUrl={resolveDashboardAssetUrl}
@@ -134,11 +134,9 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onFoodPlanCurrentWeek={foodPlanWeekNavigation.currentWeek}
             onFoodPlanNextWeek={foodPlanWeekNavigation.nextWeek}
           />
-          </WorkspaceRouteBoundary>
         ),
 
         eat: (
-          <WorkspaceRouteBoundary>
             <AppEatWorkspaceRoute
               navigation={navigation}
               taskResolutionArgs={useAppEatTaskResolutionArgs({
@@ -167,6 +165,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 foods,
                 ingredients,
                 inventoryItems,
+                inventoryStates,
                 mealLogs,
                 foodPlanItems,
                 members,
@@ -238,6 +237,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   ingredients={ingredients}
                   foods={foods}
                   inventoryItems={inventoryItems}
+                  inventoryStates={inventoryStates}
                   mealLogs={mealLogs}
                   members={members}
                   foodScenes={foodScenes}
@@ -343,11 +343,9 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 />
               }
             />
-          </WorkspaceRouteBoundary>
         ),
 
         ingredients: (
-          <WorkspaceRouteBoundary>
             <AppIngredientWorkspaceRoute
               ingredients={ingredients}
               foods={foods}
@@ -412,11 +410,9 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               isCreatingShopping={createShoppingMutation.isPending}
               isUpdatingShopping={updateShoppingMutation.isPending || deleteShoppingMutation.isPending}
             />
-          </WorkspaceRouteBoundary>
         ),
 
         ai: (
-          <WorkspaceRouteBoundary>
             <AppAiWorkspaceRoute
               familyId={family?.id ?? ''}
               conversations={aiConversations}
@@ -427,7 +423,6 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               onBackHome={() => navigation.navigate({ workspace: 'home' })}
               onNavigate={navigation.navigate}
             />
-          </WorkspaceRouteBoundary>
         ),
 
         family: (
@@ -476,6 +471,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onMemberEditSubmit={submitMemberEdit}
             onPasswordSubmit={submitPassword}
             onFamilySubmit={submitFamily}
+            onLogout={handleLogout}
           />
         ),
 

@@ -300,6 +300,21 @@ def test_qdrant_retry_reuses_profile_pending_vector_without_another_embedding_se
         assert profile_document is not None and profile_document.vector_json == [0.1, 0.2]
         assert failed_job is not None and failed_job.status == "failed"
 
+        during_cooldown = index_pending_search_documents(
+            db,
+            embedding_client=embedding,
+            vector_store=vector_store,  # type: ignore[arg-type]
+            session_factory=SessionLocal,
+        )
+        assert during_cooldown == {"indexed": 0, "failed": 0, "skipped": 0}
+
+        from datetime import timedelta
+        from app.core.utils import utcnow
+        from app.services.search.jobs import FAILED_VECTOR_RETRY_BACKOFF
+
+        failed_job.updated_at = utcnow() - FAILED_VECTOR_RETRY_BACKOFF - timedelta(seconds=1)
+        db.commit()
+
         second = index_pending_search_documents(
             db,
             embedding_client=embedding,

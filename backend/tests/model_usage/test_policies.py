@@ -109,6 +109,43 @@ def test_defaults_create_immutable_version_one(
     assert policy_limits(model_usage_db, policy_version_id=initial.id) == ()
 
 
+def test_defaults_never_enable_hard_limit_without_monthly_budget(
+    model_usage_db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from app.services.model_usage import policies as policies_module
+
+    monkeypatch.setattr(
+        policies_module,
+        "get_settings",
+        lambda: SimpleNamespace(model_usage_default_hard_limit=True),
+    )
+    family = Family(id="family-hard-limit-default", name="默认预算家庭", motto="", location="")
+    owner = User(
+        id="owner-hard-limit-default",
+        username="owner-hard-limit-default",
+        display_name="Owner",
+        avatar_seed="Owner",
+        is_active=True,
+    )
+    model_usage_db.add_all([family, owner])
+    model_usage_db.flush()
+    subject = ensure_user_subject(
+        model_usage_db,
+        family_id=family.id,
+        user_id=owner.id,
+    )
+    ensure_family_model_usage_defaults(
+        model_usage_db,
+        family_id=family.id,
+        creator_subject_id=subject.id,
+    )
+    initial = current_policy(model_usage_db, family_id=family.id)
+    assert initial.monthly_budget_cny is None
+    assert initial.hard_limit_enabled is False
+
+
 def test_runtime_default_policy_checksum_matches_migration(
     model_usage_db: Session,
     family_defaults: tuple[str, str],

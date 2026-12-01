@@ -1,6 +1,5 @@
 import type { AiApprovalRequest, AiGeneratedRecipeDraft, Ingredient } from '../../../api/types';
 import type { AiResourceOption, AiResourceOptionLoader } from '../AiApprovalFields';
-import { AiCompositeOperationPreview } from '../AiCompositeOperationPreview';
 import { AiInventoryIntakeApproval } from '../AiInventoryIntakeApproval';
 import { AiInventoryOperationEditor } from '../AiInventoryOperationEditor';
 import { inventoryOperationDraftFromRecord } from '../aiInventoryOperationDraftModel';
@@ -184,14 +183,6 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
         />
       );
     }
-    case 'composite_operation':
-      return (
-        <AiCompositeOperationPreview
-          draft={props.structuredDraft}
-          status={props.approval.status}
-          readonly={props.readonly}
-        />
-      );
     default:
       return null;
   }

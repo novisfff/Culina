@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from ._support import AIAgentInfraTestCase
 
-from app.models.domain import AIAutoExecutionPreference, AIFamilyAutoExecutionPolicy
 from app.services.ai_auto_execution.policy_registry import AutoExecutionPolicyRegistry
 from app.services.ai_auto_execution.policy_types import (
     ActionPolicyEvaluation,
@@ -304,7 +303,7 @@ def test_resolve_then_validate_uses_policy_requirements_before_global_gates(
 
 
 class AIAutoExecutionAuthorizationResolverTestCase(AIAgentInfraTestCase):
-    def test_catalog_action_is_enabled_by_default_without_creating_setting_rows(self) -> None:
+    def test_catalog_action_is_enabled_by_default(self) -> None:
         with self.SessionLocal() as db:
             authorization = resolve_effective_authorization(
                 db,
@@ -314,51 +313,6 @@ class AIAutoExecutionAuthorizationResolverTestCase(AIAgentInfraTestCase):
                 policy_version="shopping_list.safe_write.v1",
                 for_update=False,
             )
-            self.assertTrue(authorization.enabled)
-            self.assertEqual(authorization.source, "catalog_default")
-            self.assertEqual(authorization.reason_codes, ())
-            self.assertEqual(authorization.snapshot, {
-                "source": "catalog_default",
-                "action_key": "shopping_list.safe_write",
-                "catalog_version": "auto-execution.v1",
-                "policy_version": "shopping_list.safe_write.v1",
-            })
-            self.assertEqual(db.scalar(select(func.count(AIAutoExecutionPreference.id))), 0)
-            self.assertEqual(db.scalar(select(func.count(AIFamilyAutoExecutionPolicy.id))), 0)
-
-    def test_legacy_disabled_rows_do_not_override_catalog_default(self) -> None:
-        with self.SessionLocal() as db:
-            db.add_all([
-                AIAutoExecutionPreference(
-                    family_id=self.family.id,
-                    user_id=self.user.id,
-                    action_key="shopping_list.safe_write",
-                    enabled=False,
-                    consent_notice_version="auto-execution-consent.v0",
-                    created_by=self.user.id,
-                    updated_by=self.user.id,
-                ),
-                AIFamilyAutoExecutionPolicy(
-                    family_id=self.family.id,
-                    action_key="shopping_list.safe_write",
-                    enabled=False,
-                    consent_notice_version="auto-execution-consent.v0",
-                    consented_by=self.user.id,
-                    created_by=self.user.id,
-                    updated_by=self.user.id,
-                ),
-            ])
-            db.flush()
-
-            authorization = resolve_effective_authorization(
-                db,
-                family_id=self.family.id,
-                actor_user_id=self.user.id,
-                action_key="shopping_list.safe_write",
-                policy_version="shopping_list.safe_write.v1",
-                for_update=True,
-            )
-
             self.assertTrue(authorization.enabled)
             self.assertEqual(authorization.source, "catalog_default")
             self.assertEqual(authorization.reason_codes, ())

@@ -56,6 +56,7 @@ export type AppFamilyWorkspaceProps = {
   onMemberEditSubmit: FamilySettingsProps['onMemberEditSubmit'];
   onPasswordSubmit: FamilySettingsProps['onPasswordSubmit'];
   onFamilySubmit: FamilySettingsProps['onFamilySubmit'];
+  onLogout?: FamilySettingsProps['onLogout'];
 };
 
 export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
@@ -154,6 +155,7 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
         onMemberEditSubmit={props.onMemberEditSubmit}
         onPasswordSubmit={props.onPasswordSubmit}
         onFamilySubmit={props.onFamilySubmit}
+        onLogout={props.onLogout}
       />
     </Suspense>
   );

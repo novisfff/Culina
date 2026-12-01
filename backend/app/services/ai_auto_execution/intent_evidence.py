@@ -533,8 +533,9 @@ def _canonical_from_quote(
         return _meal_type_value(quote)
     if matcher_key == "servings":
         matches = {
-            _number_value(value)
+            parsed
             for value in re.findall(r"([0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+)\s*(?:人?份)", quote)
+            if (parsed := _number_value(value)) is not None
         }
         return next(iter(matches)) if len(matches) == 1 else _UNVERIFIABLE
     if matcher_key == "text":
@@ -619,9 +620,12 @@ def _item_tuples_for_name(quote: str, *, name: str) -> list[tuple[Decimal, str]]
     matches: dict[tuple[int, int], tuple[Decimal, str]] = {}
     for pattern in patterns:
         for match in pattern.finditer(quote):
+            parsed = _number_value(match.group("number"))
+            if parsed is None:
+                continue
             unit = match.group("unit").strip().lower()
             matches[match.span()] = (
-                _number_value(match.group("number")),
+                parsed,
                 _UNIT_ALIASES.get(unit, unit),
             )
     return list(matches.values())
@@ -1210,31 +1214,43 @@ def _quantity_value(text: str) -> Decimal | None:
     number_pattern = r"([0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+)"
     unit_pattern = r"(?:公斤|千克|毫升|kg|ml|盒|个|袋|瓶|包|斤|克|升|份|碗|罐|条|棵|颗|块|片)"
     matches = {
-        _number_value(value)
+        parsed
         for value in re.findall(rf"{number_pattern}\s*{unit_pattern}", text, re.IGNORECASE)
+        if (parsed := _number_value(value)) is not None
     }
     if not matches:
         matches = {
-            _number_value(value)
+            parsed
             for value in re.findall(rf"(?:数量|买|改成|调整为)\s*{number_pattern}(?![\d-])", text)
+            if (parsed := _number_value(value)) is not None
         }
     return next(iter(matches)) if len(matches) == 1 else None
 
 
-def _number_value(text: str) -> Decimal:
+def _number_value(text: str) -> Decimal | None:
     if re.fullmatch(r"[0-9]+(?:\.\d+)?", text):
         return Decimal(text)
-    if text == "半":
+    if text in {"半", "一半"}:
         return Decimal("0.5")
     digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    if text.endswith("半") and "半" not in text[:-1]:
+        prefix = _number_value(text[:-1])
+        return prefix + Decimal("0.5") if prefix is not None else None
+    if "半" in text:
+        return None
     if text == "十":
         return Decimal(10)
     if "十" in text:
         left, right = text.split("十", 1)
+        if (left and left not in digits) or (right and right not in digits):
+            return None
         return Decimal((digits.get(left, 1) * 10) + digits.get(right, 0))
     value = 0
     for character in text:
-        value = value * 10 + digits[character]
+        digit = digits.get(character)
+        if digit is None:
+            return None
+        value = value * 10 + digit
     return Decimal(value)
 
 

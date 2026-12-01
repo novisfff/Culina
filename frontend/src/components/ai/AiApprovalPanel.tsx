@@ -3,7 +3,6 @@ import type { AiApprovalRequest, AiGeneratedRecipeDraft, Food, Ingredient } from
 import { resolveMediaUrl } from '../../lib/assets';
 import { parseFoodStockQuantity } from '../../lib/foodStockQuantity';
 import type { AiResourceKind, AiResourceOption, AiResourceOptionLoader } from './AiApprovalFields';
-import { validateCompositeOperationDraftForSubmit } from './AiCompositeOperationPreview';
 import { inventoryOperationDraftFromRecord, validateInventoryOperationDraftForSubmit } from './aiInventoryOperationDraftModel';
 import { asDraftArray, asNumber, asText, draftNumberFromInput, draftNumberInputValue, nullableDraftNumberFromInput } from './aiDraftValueUtils';
 import { validateInventoryIntakeDraftForSubmit } from './AiInventoryIntakeApproval';
@@ -103,7 +102,6 @@ function cloneDraftRecord(value: Record<string, unknown>): Record<string, unknow
 function getDraftType(approval: AiApprovalRequest, draft: Record<string, unknown>) {
   const explicit = typeof draft.draftType === 'string' ? draft.draftType : '';
   if (explicit) return explicit;
-  if (approval.approval_type.startsWith('composite_operation.')) return 'composite_operation';
   if (approval.approval_type.startsWith('meal_plan.')) return 'meal_plan';
   if (approval.approval_type.startsWith('shopping_list.')) return 'shopping_list';
   if (approval.approval_type.startsWith('inventory_intake.')) return 'inventory_intake';
@@ -749,7 +747,7 @@ export function ApprovalPanel({
   const draftType = getDraftType(currentApproval, structuredDraft);
   const recipeCookSchemaVersion = draftType === 'recipe_cook' ? resolveRecipeCookSchemaVersion(currentApproval, structuredDraft) : 'unknown';
   const recipeCookRequiresRegeneration = draftType === 'recipe_cook' && recipeCookSchemaVersion !== 'recipe_cook_operation.v2';
-  const usesStructuredDraftEditor = ['recipe', 'recipe_cook', 'meal_plan', 'shopping_list', 'inventory_intake', 'meal_log', 'food_profile', 'ingredient_profile', 'inventory_operation', 'composite_operation'].includes(draftType);
+  const usesStructuredDraftEditor = ['recipe', 'recipe_cook', 'meal_plan', 'shopping_list', 'inventory_intake', 'meal_log', 'food_profile', 'ingredient_profile', 'inventory_operation'].includes(draftType);
   const inventoryOperationDraft = useMemo(() => inventoryOperationDraftFromRecord(structuredDraft), [structuredDraft]);
   const isDestructiveConfirmation = !readonly && usesStructuredDraftEditor && draftContainsDestructiveAction(structuredDraft);
   const staticFoodOptions = useMemo<AiResourceOption[]>(
@@ -827,13 +825,6 @@ export function ApprovalPanel({
         const inventoryError = validateInventoryOperationDraftForSubmit(inventoryOperationDraft);
         if (inventoryError) {
           setError(inventoryError);
-          return;
-        }
-      }
-      if (draftType === 'composite_operation') {
-        const compositeError = validateCompositeOperationDraftForSubmit(structuredDraft);
-        if (compositeError) {
-          setError(compositeError);
           return;
         }
       }

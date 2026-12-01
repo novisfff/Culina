@@ -30,6 +30,7 @@ export type FoodWorkspaceProps = {
   recipes: Recipe[];
   ingredients: Ingredient[];
   inventoryItems: import('../../api/types/food').InventoryItem[];
+  inventoryStates?: import('../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   members: Member[];
   foodScenes: FoodScene[];

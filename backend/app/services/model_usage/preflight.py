@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -9,7 +11,7 @@ from pathlib import Path
 from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import LOCAL_ENVIRONMENTS, Settings
 from app.core.enums import (
     ModelUsageCapability,
     ModelUsageRecoveryMode,
@@ -264,6 +266,28 @@ def decode_receipt_integrity_keyring(
 
     active_key_id = settings.model_usage_receipt_integrity_active_key_id.strip()
     secret = settings.model_usage_receipt_integrity_keys_json.get_secret_value()
+    if not active_key_id and not secret.strip():
+        if (
+            not settings.model_usage_required
+            and settings.environment.strip().lower() in LOCAL_ENVIRONMENTS
+        ):
+            local_key_id = "local-dev-receipt-v1"
+            derived = hmac.new(
+                settings.jwt_secret.encode("utf-8"),
+                b"culina-local-model-usage-receipt-v1",
+                hashlib.sha256,
+            ).digest()
+            return ReceiptIntegrityKeyring(
+                active_key_id=local_key_id,
+                keys={
+                    local_key_id: ReceiptIntegrityKey(
+                        key_id=local_key_id,
+                        material=derived,
+                        retire_after=None,
+                    )
+                },
+            )
+        raise ModelUsagePreflightError("receipt_integrity_keyring_required")
     if not active_key_id or not secret.strip():
         raise ModelUsagePreflightError("receipt_integrity_keyring_required")
     try:

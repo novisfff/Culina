@@ -4,6 +4,7 @@ import type {
   FoodPlanItem,
   FoodRecommendations,
   Ingredient,
+  IngredientInventoryState,
   InventoryItem,
   MealLog,
   MealLogCandidate,
@@ -113,6 +114,7 @@ export type HomeDashboardProps = {
   ingredients: Ingredient[];
   mealLogs: MealLog[];
   inventoryItems: InventoryItem[];
+  inventoryStates?: IngredientInventoryState[];
   isQuickAdding: boolean;
   isCreatingFoodPlanItem: boolean;
   resolveAssetUrl: (url?: string) => string | undefined;
@@ -221,6 +223,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
     ingredients,
     mealLogs,
     inventoryItems,
+    inventoryStates = [],
     homeHighlights,
     isQuickAdding,
     isCreatingFoodPlanItem,
@@ -747,7 +750,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
         const status = getFoodStatus(detailFood, usage, expiry, recipes);
         const factRows = getFoodFactRows(detailFood, usage, expiry);
         const history = getFoodMealHistory(detailFood, mealLogs);
-        const relation = buildFoodRelationViewModel(detailFood, recipes, ingredients, inventoryItems, mealLogs, foods);
+        const relation = buildFoodRelationViewModel(detailFood, recipes, ingredients, inventoryItems, mealLogs, foods, inventoryStates);
         const linkedRecipeCard = relation.linkedRecipeCard;
         const recipe = linkedRecipeCard?.recipe ?? (detailFood.recipe_id ? recipes.find((item) => item.id === detailFood.recipe_id) ?? null : null);
         const coverAsset = getFoodCoverAsset(detailFood, recipes);

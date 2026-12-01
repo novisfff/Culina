@@ -298,13 +298,19 @@ def ensure_family_model_usage_defaults(
     ensure_system_subject(db, family_id=family_id)
     db.flush()
     now = utcnow()
+    default_monthly_budget_cny = None
     version = _insert_policy_version(
         db,
         family_id=family_id,
         version_number=1,
-        monthly_budget_cny=None,
+        monthly_budget_cny=default_monthly_budget_cny,
         alerts_enabled=True,
-        hard_limit_enabled=get_settings().model_usage_default_hard_limit,
+        # Hard limits require a positive monthly budget (validate_policy_command);
+        # never initialize a new family into an unspendable deadlocked policy state.
+        hard_limit_enabled=bool(
+            get_settings().model_usage_default_hard_limit
+            and default_monthly_budget_cny is not None
+        ),
         budget_alert_revision=1,
         limits=(),
         created_by_subject_id=creator_subject.id,

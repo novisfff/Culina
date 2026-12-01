@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from sqlalchemy import select
@@ -7,6 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import IngredientQuantityTrackingMode
 from app.models.domain import Ingredient
+from app.services.ingredient_units import (
+    UnitConversionError,
+    convert_quantity_to_default_unit,
+    normalize_unit_label,
+)
+
+RECIPE_QUANTITY_QUANT = Decimal("0.01")
 
 
 class RecipeIngredientReferenceError(ValueError):
@@ -58,6 +67,32 @@ def normalize_recipe_ingredient_items(
         if quantity is None:
             unresolved.append(_unresolved_item(index, item, reason="quantity_required"))
             continue
+        submitted_unit = normalize_unit_label(item.get("unit"))
+        default_unit = normalize_unit_label(ingredient.default_unit)
+        if _tracks_quantity(ingredient):
+            if submitted_unit and submitted_unit != default_unit:
+                try:
+                    converted = convert_quantity_to_default_unit(
+                        quantity,
+                        ingredient.default_unit,
+                        ingredient.unit_conversions,
+                        submitted_unit,
+                    )
+                except UnitConversionError:
+                    unresolved.append(_unresolved_item(index, item, reason="unsupported_unit"))
+                    continue
+            else:
+                converted = Decimal(str(quantity))
+            quantized = converted.quantize(RECIPE_QUANTITY_QUANT, rounding=ROUND_HALF_UP)
+            if quantized <= 0:
+                unresolved.append(_unresolved_item(index, item, reason="quantity_below_precision"))
+                continue
+            quantity = float(quantized)
+        else:
+            # Presence-only ingredients do not track recipe quantities; canonicalize
+            # to placeholder 1.0 (matching RecipeWorkspaceModel) so sub-0.01 inputs
+            # never underflow to Numeric(10, 2) 0.00 and break RecipeIngredientOut.
+            quantity = 1.0
         normalized.append(
             {
                 **item,
@@ -106,7 +141,7 @@ def _normalized_quantity(item: dict[str, Any], ingredient: Ingredient) -> float 
         quantity = float(raw_quantity)
     except (TypeError, ValueError):
         quantity = 0
-    if quantity > 0:
+    if math.isfinite(quantity) and quantity > 0:
         return quantity
     if not _tracks_quantity(ingredient):
         return 1

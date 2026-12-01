@@ -268,6 +268,7 @@ class AIAudioService:
             session_id=runtime.session.session_id,
             family_id=runtime.session.family_id,
             user_id=runtime.session.user_id,
+            auth_session_id=request.auth_session_id,
         )
         runtime.session.connection_ticket_id = connection_ticket.ticket_id
         return CookingRealtimeSession(

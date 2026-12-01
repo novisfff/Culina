@@ -95,7 +95,7 @@ class AIRecipeDraftsAndImagesTestCase(AIAgentInfraTestCase):
                   "prep_minutes": 18,
                   "difficulty": "easy",
                   "ingredient_items": [
-                    {"ingredient_id": "ingredient-tomato", "ingredient_name": "错名", "quantity": 2, "unit": "斤", "note": "切块"}
+                    {"ingredient_id": "ingredient-tomato", "ingredient_name": "错名", "quantity": 2, "unit": "个", "note": "切块"}
                   ],
                   "steps": [
                     {"title": "备菜", "text": "番茄洗净切成 2 厘米块，鸡蛋或蛋液提前备好。保持食材大小接近，后面中火炖煮 8 分钟时更容易均匀熟透。", "icon": "tomato", "summary": "处理食材", "estimated_minutes": 5, "tip": "番茄切均匀。", "key_points": ["切块一致"]},
@@ -338,6 +338,10 @@ class AIRecipeDraftsAndImagesTestCase(AIAgentInfraTestCase):
                 """
             )
             with self.SessionLocal() as db:
+                tomato = db.get(Ingredient, "ingredient-tomato")
+                assert tomato is not None
+                tomato.unit_conversions = [{"unit": "斤", "ratio_to_default": 4}]
+                db.commit()
                 result = self._generate_recipe_draft(
                     db,
                     provider,
@@ -348,6 +352,7 @@ class AIRecipeDraftsAndImagesTestCase(AIAgentInfraTestCase):
             draft = result["draft"]
             self.assertEqual(draft["ingredient_items"][0]["ingredient_id"], "ingredient-tomato")
             self.assertEqual(draft["ingredient_items"][0]["unit"], "个")
+            self.assertEqual(draft["ingredient_items"][0]["quantity"], 4)
             self.assertNotIn("ingredient-secret", [item["ingredient_id"] for item in draft["ingredient_items"]])
 
         def test_recipe_draft_runner_allows_presence_only_ingredients_without_quantity(self) -> None:

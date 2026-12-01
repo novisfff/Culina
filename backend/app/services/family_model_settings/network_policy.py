@@ -170,6 +170,8 @@ def parse_and_normalize_provider_url(
 
 
 def classify_ip(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
     if address.is_loopback:
         return "loopback"
     if address.is_link_local:

@@ -1266,44 +1266,6 @@ class AIOperation(Base):
     family: Mapped["Family"] = relationship(back_populates="ai_operations")
 
 
-class AIAutoExecutionPreference(AuditMixin, Base):
-    __tablename__ = "ai_auto_execution_preferences"
-    __table_args__ = (
-        UniqueConstraint(
-            "family_id", "user_id", "action_key", name="uq_ai_auto_execution_preference_actor_action"
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("ai-auto-pref"))
-    family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    action_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false(), nullable=False)
-    row_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
-    consent_notice_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-    __mapper_args__ = {"version_id_col": row_version}
-
-
-class AIFamilyAutoExecutionPolicy(AuditMixin, Base):
-    __tablename__ = "ai_family_auto_execution_policies"
-    __table_args__ = (
-        UniqueConstraint("family_id", "action_key", name="uq_ai_family_auto_execution_policy_action"),
-    )
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("ai-family-policy"))
-    family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
-    action_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false(), nullable=False)
-    row_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
-    consent_notice_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    consented_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-
-    __mapper_args__ = {"version_id_col": row_version}
-
-
 class AIGraphCheckpoint(Base):
     __tablename__ = "ai_graph_checkpoints"
     __table_args__ = (

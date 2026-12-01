@@ -139,7 +139,6 @@ AITaskDraftType = Literal[
     "meal_log",
     "food_profile",
     "inventory_operation",
-    "composite_operation",
 ]
 AITaskDraftStatus = Literal[
     "pending_confirmation",

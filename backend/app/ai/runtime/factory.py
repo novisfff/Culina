@@ -256,7 +256,7 @@ class FamilyChatProviderFactory:
                 binding=binding,
                 resolve_dispatch_credential=resolve_dispatch_credential,
                 usage_adapter=usage_adapter,
-                model_usage_required=True,
+                model_usage_required=settings.model_usage_required,
             )
         if binding.options.get("runtime_protocol") == "responses":
             constructor = OpenAIResponsesChatProvider
@@ -267,7 +267,7 @@ class FamilyChatProviderFactory:
             transport=transport,
             resolve_dispatch_credential=resolve_dispatch_credential,
             usage_adapter=usage_adapter,
-            model_usage_required=True,
+            model_usage_required=settings.model_usage_required,
         )
 
 

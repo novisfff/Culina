@@ -228,8 +228,6 @@ describe('AI legacy style cleanup', () => {
 
     expect(aiStyles).toContain('.ai-recipe-editor');
     expect(aiStyles).toContain('.ai-approval-failure-summary');
-    expect(aiStyles).toContain('.ai-composite-operation-editor');
-    expect(aiStyles).toContain('.ai-composite-operation-summary-card');
     expect(aiStyles).toContain('.ai-meal-log-summary-card');
     expect(aiStyles).toContain('.ai-meal-log-reference-grid');
     expect(aiStyles).toContain('.ai-ingredient-profile-intent');

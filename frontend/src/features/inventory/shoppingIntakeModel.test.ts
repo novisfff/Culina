@@ -497,6 +497,136 @@ describe('shoppingIntakeModel', () => {
     expect(linkedFood.plannedUnit).toBe('个');
   });
 
+  it('adopts target units when linking free-text placeholder unit 份 while guarding explicit units', () => {
+    const boxedMilk: Food = {
+      ...braisedBeef,
+      id: 'food-boxed-milk',
+      name: '盒装牛奶',
+      stock_unit: '盒',
+    };
+    const pork = makeIngredient({
+      id: 'ing-pork',
+      name: '五花肉',
+      default_unit: '克',
+      unit_conversions: [{ unit: '斤', ratio_to_default: 500 }],
+    });
+    const options = buildFreeTextLinkOptions({ ingredients: [pork], foods: [boxedMilk] });
+    const foodOption = options.find((option) => option.id === boxedMilk.id)!;
+
+    expect(isFreeTextLinkCandidateUnitCompatible(foodOption, '份')).toBe(true);
+    expect(isFreeTextLinkCandidateUnitCompatible(foodOption, '盒')).toBe(true);
+    expect(isFreeTextLinkCandidateUnitCompatible(foodOption, '箱')).toBe(false);
+
+    const draft = buildShoppingIntakeDraft({
+      shoppingItems: [
+        makeShoppingItem({
+          id: 's-pork-placeholder',
+          title: '五花肉',
+          target_type: 'free_text',
+          quantity: 1,
+          unit: '份',
+        }),
+        makeShoppingItem({
+          id: 's-milk-placeholder',
+          title: '盒装牛奶',
+          target_type: 'free_text',
+          quantity: 2,
+          unit: '份',
+        }),
+      ],
+      ingredients: [pork],
+      foods: [boxedMilk],
+      selectedItemId: 's-pork-placeholder',
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+      clientRequestId: 'client-placeholder-link',
+    });
+
+    const linkedIngredient = linkFreeTextDraft(
+      draft,
+      's-pork-placeholder',
+      { kind: 'exact_ingredient', ingredient: pork },
+      REFERENCE_DATE,
+    ).items[0] as ExactIngredientDraft;
+    expect(linkedIngredient.unit).toBe('克');
+    expect(linkedIngredient.plannedUnit).toBe('克');
+    expect(linkedIngredient.supportedUnits).toEqual(['克', '斤']);
+
+    const linkedFood = linkFreeTextDraft(
+      draft,
+      's-milk-placeholder',
+      { kind: 'food', food: boxedMilk },
+      REFERENCE_DATE,
+    ).items[1] as FoodDraft;
+    expect(linkedFood.unit).toBe('盒');
+    expect(linkedFood.plannedUnit).toBe('盒');
+  });
+
+  it('converts actual quantity into plannedUnit before computing purchase difference summaries', () => {
+    const flour = makeIngredient({
+      id: 'ing-flour',
+      name: '高筋面粉',
+      default_unit: '千克',
+      unit_conversions: [{ unit: '克', ratio_to_default: 0.001 }],
+    });
+    const draft = buildShoppingIntakeDraft({
+      shoppingItems: [
+        makeShoppingItem({
+          id: 's-flour',
+          title: '高筋面粉',
+          target_type: 'ingredient',
+          ingredient_id: flour.id,
+          quantity: 2,
+          unit: '千克',
+        }),
+      ],
+      ingredients: [flour],
+      foods: [],
+      selectedItemId: 's-flour',
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+      clientRequestId: 'client-cross-unit-summary',
+    });
+    const flourItem = draft.items[0] as ExactIngredientDraft;
+
+    const partial = summarizePurchaseQuantity({
+      actualQuantity: '500',
+      plannedQuantity: flourItem.plannedQuantity,
+      unit: '克',
+      plannedUnit: flourItem.plannedUnit,
+      unitConversionBase: flourItem.unitConversionBase,
+    });
+    expect(partial).toEqual({
+      kind: 'partial',
+      actual: 500,
+      planned: 2,
+      remaining: 1.5,
+      unit: '克',
+      plannedUnit: '千克',
+    });
+    expect(formatPurchaseQuantitySummary(partial)).toBe('加入库存 500 克，还差 1.5 千克');
+
+    const full = summarizePurchaseQuantity({
+      actualQuantity: '2000',
+      plannedQuantity: flourItem.plannedQuantity,
+      unit: '克',
+      plannedUnit: flourItem.plannedUnit,
+      unitConversionBase: flourItem.unitConversionBase,
+    });
+    expect(full.kind).toBe('full');
+    expect(formatPurchaseQuantitySummary(full)).toBeNull();
+
+    const over = summarizePurchaseQuantity({
+      actualQuantity: '2500',
+      plannedQuantity: flourItem.plannedQuantity,
+      unit: '克',
+      plannedUnit: flourItem.plannedUnit,
+      unitConversionBase: flourItem.unitConversionBase,
+    });
+    expect(over.kind).toBe('over');
+    expect(formatPurchaseQuantitySummary(over)).toBe('按实际 2500 克 全部加入库存（计划 2 千克）');
+  });
+
   it('legacy rows without stable target bind by exact title only', () => {
     const draft = buildShoppingIntakeDraft({
       shoppingItems: [

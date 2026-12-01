@@ -207,6 +207,8 @@ def apply_food_stock_consume(
         raise ValueError(f"当前最多只能处理 {_format_quantity(current, food.stock_unit or normalized_unit)}")
     food.stock_unit = normalized_unit
     food.stock_quantity = normalize_food_stock_quantity(current - quantity)
+    if food.stock_quantity <= 0:
+        food.expiry_date = None
     detail = f"记录食用 {food.name} {_format_quantity(quantity, normalized_unit)}"
     if note.strip():
         detail = f"{detail}：{note.strip()}"
@@ -245,6 +247,8 @@ def apply_food_stock_dispose(
         raise ValueError(f"当前最多只能处理 {_format_quantity(current, food.stock_unit or normalized_unit)}")
     food.stock_unit = normalized_unit
     food.stock_quantity = normalize_food_stock_quantity(current - quantity)
+    if food.stock_quantity <= 0:
+        food.expiry_date = None
     return _touch_food_stock(
         db,
         family_id=family_id,

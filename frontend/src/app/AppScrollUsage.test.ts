@@ -10,4 +10,14 @@ describe('App workspace scroll reset', () => {
     expect(source).toContain("document.querySelector<HTMLElement>('.app-content')");
     expect(source).toContain("?.scrollTo({ top: 0, left: 0, behavior: 'auto' })");
   });
+
+  it('keeps all React hooks in App above its conditional auth/boot early returns', () => {
+    const appSource = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
+    const firstEarlyReturnIndex = appSource.indexOf('if (authInitializing)');
+    expect(firstEarlyReturnIndex).toBeGreaterThan(0);
+
+    const afterEarlyReturn = appSource.slice(firstEarlyReturnIndex);
+    const hooksAfterReturn = afterEarlyReturn.match(/\buse[A-Z]\w*\s*\(/g) ?? [];
+    expect(hooksAfterReturn).toEqual([]);
+  });
 });

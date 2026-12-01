@@ -177,7 +177,6 @@ def capture_draft_output(
     family_id: str = "",
     trusted_resolution_sources: dict[str, TrustedResolutionSource] | None = None,
 ) -> dict[str, Any] | None:
-    state.draft_created_this_call = True
     input_draft = tool_payload.get("draft") if isinstance(tool_payload.get("draft"), dict) else {}
     raw_intent_evidence = input_draft.get("intentEvidence") if isinstance(input_draft.get("intentEvidence"), dict) else None
     draft = output.get("draft")
@@ -255,5 +254,8 @@ def capture_draft_output(
             # Return the committed result as an ordinary tool result.  The
             # provider must see it and decide how to explain the outcome; the
             # runtime must not terminate the model turn with a canned sentence.
+            # Keep draft_created_this_call=False so a second draft in this same
+            # message can be validated and cleanly degraded to manual approval.
             return {"operation_result": operation_result}
+    state.draft_created_this_call = True
     raise ApprovalRequired("approval required")

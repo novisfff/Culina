@@ -175,3 +175,95 @@ def test_connection_ticket_store_is_family_bound_and_single_use() -> None:
             ticket_id="ticket-a",
         )
     assert replay.value.status_code == 401
+
+
+def test_realtime_ticket_with_revoked_auth_session_is_rejected_and_malformed_json_does_not_leak(
+    realtime_client: TestClient,
+) -> None:
+    revoked_ticket = create_realtime_websocket_ticket(
+        session_id="voice-a",
+        family_id="family-a",
+        user_id="user-a",
+        auth_session_id="non-existent-auth-session",
+    )
+    realtime_voice_session_store.put(_state(ticket_id=revoked_ticket.ticket_id))
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with realtime_client.websocket_connect(
+            "/api/ai/realtime/cooking/sessions/voice-a/ws",
+            subprotocols=["culina-realtime", f"culina-ticket.{revoked_ticket.token}"],
+        ) as ws:
+            ws.receive_json()
+    assert exc_info.value.code == 4401
+
+    valid_ticket = create_realtime_websocket_ticket(
+        session_id="voice-a",
+        family_id="family-a",
+        user_id="user-a",
+    )
+    realtime_voice_session_store.put(_state(ticket_id=valid_ticket.ticket_id))
+    with realtime_client.websocket_connect(
+        "/api/ai/realtime/cooking/sessions/voice-a/ws",
+        subprotocols=["culina-realtime", f"culina-ticket.{valid_ticket.token}"],
+    ) as ws:
+        assert ws.receive_json()["status"] == "listening"
+        ws.send_text("not-valid-json")
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json(["not-an-object"])
+        assert ws.receive_json()["type"] == "error"
+    # Disconnecting after malformed frames must still close and evict the session.
+    with pytest.raises(HTTPException) as missing:
+        realtime_voice_session_store.get("voice-a")
+    assert missing.value.status_code == 404
+
+
+def test_realtime_ws_session_expired_finalizes_lease_and_hangup_teardown_runs_once(
+    realtime_client: TestClient,
+) -> None:
+    finish_calls: list[str] = []
+
+    class _RecordingPendingScope:
+        async def finish_current_lease_once(self, *, completion_reason: str, **_kwargs):
+            finish_calls.append(completion_reason)
+            return SimpleNamespace(decision="settlement_pending", error_code="settlement_pending")
+
+    # 1. Hangup with settlement_pending must finalize lease once and not send on closed socket.
+    hangup_ticket = create_realtime_websocket_ticket(
+        session_id="voice-a",
+        family_id="family-a",
+        user_id="user-a",
+    )
+    hangup_state = _state(ticket_id=hangup_ticket.ticket_id)
+    hangup_state.realtime_usage_scope = _RecordingPendingScope()  # type: ignore[assignment]
+    realtime_voice_session_store.put(hangup_state)
+    with realtime_client.websocket_connect(
+        "/api/ai/realtime/cooking/sessions/voice-a/ws",
+        subprotocols=["culina-realtime", f"culina-ticket.{hangup_ticket.token}"],
+    ) as ws:
+        assert ws.receive_json()["status"] == "listening"
+        ws.send_json({"type": "hangup"})
+        assert ws.receive_json()["type"] == "usage_limit"
+        assert ws.receive_json()["status"] == "closed"
+    assert finish_calls == ["hangup"]
+
+    # 2. Expired session on next turn must finalize active lease once before closing.
+    finish_calls.clear()
+    expired_ticket = create_realtime_websocket_ticket(
+        session_id="voice-a",
+        family_id="family-a",
+        user_id="user-a",
+    )
+    expired_state = _state(ticket_id=expired_ticket.ticket_id)
+    expired_state.realtime_usage_scope = _RecordingPendingScope()  # type: ignore[assignment]
+    realtime_voice_session_store.put(expired_state)
+    with realtime_client.websocket_connect(
+        "/api/ai/realtime/cooking/sessions/voice-a/ws",
+        subprotocols=["culina-realtime", f"culina-ticket.{expired_ticket.token}"],
+    ) as ws:
+        assert ws.receive_json()["status"] == "listening"
+        expired_state.expires_at = utcnow() - timedelta(seconds=1)
+        ws.send_json({"type": "user_transcript_done", "text": "继续"})
+        assert ws.receive_json()["type"] == "usage_limit"
+        expired_err = ws.receive_json()
+        assert expired_err["type"] == "error"
+        assert "到期" in expired_err["message"]
+    assert finish_calls == ["session_expired"]

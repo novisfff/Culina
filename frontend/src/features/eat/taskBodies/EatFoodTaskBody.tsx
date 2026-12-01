@@ -141,6 +141,7 @@ export function EatFoodTaskBody(props: {
   recipes: Recipe[];
   ingredients: Ingredient[];
   inventoryItems: InventoryItem[];
+  inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   foods: Food[];
   isQuickAdding?: boolean;
@@ -212,6 +213,7 @@ export function EatFoodTaskBody(props: {
     props.inventoryItems,
     props.mealLogs,
     props.foods,
+    props.inventoryStates,
   );
   const linkedRecipeCard = relation.linkedRecipeCard;
   const recipe =
