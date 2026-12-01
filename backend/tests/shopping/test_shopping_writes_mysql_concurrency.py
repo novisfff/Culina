@@ -8,7 +8,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -68,9 +69,41 @@ def _run_barriered(
     return results
 
 
+def _ensure_test_mysql_database(url: str) -> None:
+    parsed = make_url(url)
+    database = parsed.database
+    assert database is not None and "`" not in database
+    admin_url = URL.create(
+        drivername=parsed.drivername,
+        username=parsed.username,
+        password=parsed.password,
+        host=parsed.host,
+        port=parsed.port,
+        database=None,
+        query=parsed.query,
+    )
+    admin_engine = create_engine(
+        admin_url,
+        poolclass=NullPool,
+        isolation_level="AUTOCOMMIT",
+        future=True,
+    )
+    try:
+        with admin_engine.connect() as connection:
+            connection.execute(
+                text(
+                    f"CREATE DATABASE IF NOT EXISTS `{database}` "
+                    "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                )
+            )
+    finally:
+        admin_engine.dispose()
+
+
 @pytest.fixture()
 def mysql_shopping_context() -> Iterator[dict[str, Any]]:
     url = _require_test_mysql_url()
+    _ensure_test_mysql_database(url)
     engine = create_engine(url, poolclass=NullPool, future=True, pool_pre_ping=True)
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
