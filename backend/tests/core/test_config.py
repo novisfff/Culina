@@ -106,3 +106,20 @@ def test_production_rejects_short_jwt_secret_and_missing_qdrant_api_key() -> Non
     # Disabling vector search does not require a Qdrant API key.
     disabled = production_settings(search_vector_backend="disabled", qdrant_api_key="")
     assert disabled.search_vector_backend == "disabled"
+
+
+def test_media_storage_backend_validation_and_local_production_mode() -> None:
+    local_prod = production_settings(
+        media_storage_backend="local",
+        media_local_root="/app/storage/media",
+        minio_secret_key="",
+    )
+    assert local_prod.media_storage_backend == "local"
+    assert local_prod.media_max_image_pixels == 36_000_000
+
+    with pytest.raises(ValueError, match="MEDIA_STORAGE_BACKEND"):
+        Settings(_env_file=None, media_storage_backend="s3")
+    with pytest.raises(ValueError, match="MEDIA_LOCAL_ROOT"):
+        Settings(_env_file=None, media_storage_backend="local", media_local_root="   ")
+    with pytest.raises(ValueError, match="MEDIA_MAX_IMAGE_PIXELS"):
+        Settings(_env_file=None, media_max_image_pixels=0)

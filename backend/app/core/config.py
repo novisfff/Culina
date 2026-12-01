@@ -29,7 +29,10 @@ class Settings(BaseSettings):
     refresh_session_expire_days: int = 30
     refresh_rotation_grace_seconds: int = 10
     media_max_upload_bytes: int = 30 * 1024 * 1024
+    media_max_image_pixels: int = 36_000_000
     media_access_url_ttl_seconds: int = 300
+    media_storage_backend: str = "minio"
+    media_local_root: str = "storage/media"
     realtime_websocket_ticket_ttl_seconds: int = 45
     minio_endpoint: str = "127.0.0.1:9000"
     minio_access_key: str = "culina"
@@ -173,6 +176,14 @@ class Settings(BaseSettings):
             raise ValueError("FAMILY_MODEL_TTS_MAX_CHARACTERS must be positive")
         if self.family_model_realtime_session_max_seconds <= 0:
             raise ValueError("FAMILY_MODEL_REALTIME_SESSION_MAX_SECONDS must be positive")
+        if self.media_max_image_pixels <= 0:
+            raise ValueError("MEDIA_MAX_IMAGE_PIXELS must be positive")
+        media_storage_backend = self.media_storage_backend.strip().lower()
+        if media_storage_backend not in {"minio", "local"}:
+            raise ValueError("MEDIA_STORAGE_BACKEND must be minio or local")
+        self.media_storage_backend = media_storage_backend
+        if media_storage_backend == "local" and not self.media_local_root.strip():
+            raise ValueError("MEDIA_LOCAL_ROOT is required when MEDIA_STORAGE_BACKEND=local")
         if not 30 <= self.media_access_url_ttl_seconds <= 900:
             raise ValueError("MEDIA_ACCESS_URL_TTL_SECONDS must be between 30 and 900")
         if not 30 <= self.realtime_websocket_ticket_ttl_seconds <= 60:
@@ -234,7 +245,9 @@ class Settings(BaseSettings):
             LOCAL_DEVELOPMENT_JWT_SECRET,
         }:
             missing.append("JWT_SECRET")
-        if not self.minio_secret_key or self.minio_secret_key == "culina_local_minio_secret":
+        if media_storage_backend == "minio" and (
+            not self.minio_secret_key or self.minio_secret_key == "culina_local_minio_secret"
+        ):
             missing.append("MINIO_SECRET_KEY")
         if (
             self.search_hybrid_enabled

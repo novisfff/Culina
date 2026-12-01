@@ -859,19 +859,25 @@ class MediaSecurityTestCase(unittest.TestCase):
         self.assertIn("/api/media/photo-private/content", payload["url"])
         self.assertNotIn("family-test/private.png", payload["url"])
         self.assertIn("variant=card", payload["variants"]["card"]["url"])
+        from app.services.media_storage import MediaContentStream
+
         with patch(
-            "app.api.media.read_media_asset_content",
-            return_value=(b"png", "image/png"),
-            create=True,
-        ) as read_object:
+            "app.api.media.open_media_object_stream",
+            return_value=MediaContentStream(
+                chunks=iter((b"p", b"ng")),
+                content_type="image/png",
+                content_length=3,
+            ),
+        ) as open_stream:
             response = self.client.get(payload["url"])
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"png")
         self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertEqual(response.headers["content-length"], "3")
         self.assertEqual(response.headers["cache-control"], "private, no-store")
         self.assertEqual(response.headers["x-content-type-options"], "nosniff")
-        read_object.assert_called_once()
+        open_stream.assert_called_once_with("family-test/private.png")
 
 
 if __name__ == "__main__":

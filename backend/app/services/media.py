@@ -1,13 +1,13 @@
 from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterable
 from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile, status
 from minio import Minio
-from minio.error import S3Error
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,6 +17,19 @@ from app.core.enums import ImageGenerationMode, MediaSource
 from app.core.utils import create_id, utcnow
 from app.models.domain import MediaAsset
 from app.services.access_tickets import MediaVariantName, create_media_access_ticket
+from app.services.media_storage import (
+    LocalMediaStorage,
+    MediaContentStream,
+    MediaStorageBackend,
+    MinioMediaStorage,
+)
+
+DEFAULT_MEDIA_MAX_IMAGE_PIXELS = 36_000_000
+# Bound Pillow's global decompression bomb limit alongside per-request checks.
+Image.MAX_IMAGE_PIXELS = max(DEFAULT_MEDIA_MAX_IMAGE_PIXELS, 64_000_000)
+
+_MINIO_CLIENT_LOCK = Lock()
+_MINIO_CLIENT_CACHE: tuple[tuple[str, str, str, bool], Minio] | None = None
 
 ALLOWED_CONTENT_TYPES = {
     "image/png": ".png",
@@ -58,29 +71,45 @@ def _sanitize_basename(name: str) -> str:
 
 
 def _storage_client() -> Minio:
+    global _MINIO_CLIENT_CACHE
     settings = get_settings()
-    return Minio(
+    cache_key = (
         settings.minio_endpoint,
-        access_key=settings.minio_access_key,
-        secret_key=settings.minio_secret_key,
-        secure=settings.minio_secure,
+        settings.minio_access_key,
+        settings.minio_secret_key,
+        bool(settings.minio_secure),
+    )
+    cached = _MINIO_CLIENT_CACHE
+    if cached is not None and cached[0] == cache_key:
+        return cached[1]
+    with _MINIO_CLIENT_LOCK:
+        cached = _MINIO_CLIENT_CACHE
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
+        client = Minio(
+            settings.minio_endpoint,
+            access_key=settings.minio_access_key,
+            secret_key=settings.minio_secret_key,
+            secure=settings.minio_secure,
+        )
+        _MINIO_CLIENT_CACHE = (cache_key, client)
+        return client
+
+
+def _media_storage() -> MediaStorageBackend:
+    settings = get_settings()
+    backend = str(getattr(settings, "media_storage_backend", "minio")).strip().lower()
+    if backend == "local":
+        root_dir = str(getattr(settings, "media_local_root", "storage/media"))
+        return LocalMediaStorage(root_dir=root_dir)
+    return MinioMediaStorage(
+        bucket=settings.minio_bucket,
+        client_factory=_storage_client,
     )
 
 
 def ensure_media_bucket() -> None:
-    settings = get_settings()
-    client = _storage_client()
-    if not client.bucket_exists(settings.minio_bucket):
-        try:
-            client.make_bucket(settings.minio_bucket)
-        except S3Error as exc:
-            if exc.code not in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
-                raise
-    try:
-        client.delete_bucket_policy(settings.minio_bucket)
-    except S3Error as exc:
-        if exc.code != "NoSuchBucketPolicy":
-            raise
+    _media_storage().ensure_ready()
 
 
 def _object_key(*, family_id: str, file_name: str) -> str:
@@ -130,22 +159,15 @@ def signed_media_variants(asset: MediaAsset) -> dict[str, dict[str, Any]] | None
 
 
 def _put_media_object(*, object_key: str, payload: bytes, content_type: str) -> None:
-    settings = get_settings()
-    ensure_media_bucket()
-    _storage_client().put_object(
-        settings.minio_bucket,
-        object_key,
-        BytesIO(payload),
-        length=len(payload),
+    _media_storage().put_object(
+        object_key=object_key,
+        payload=payload,
         content_type=content_type,
     )
 
 
 def _remove_object(object_key: str) -> None:
-    try:
-        _storage_client().remove_object(get_settings().minio_bucket, object_key)
-    except S3Error:
-        pass
+    _media_storage().remove_object(object_key)
 
 
 def _object_key_from_public_url(url: str) -> str | None:
@@ -181,19 +203,62 @@ def _normalize_raster_image(image: Image.Image) -> Image.Image:
     return normalized
 
 
+def _configured_max_image_pixels() -> int:
+    settings = get_settings()
+    raw = getattr(settings, "media_max_image_pixels", DEFAULT_MEDIA_MAX_IMAGE_PIXELS)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MEDIA_MAX_IMAGE_PIXELS
+    return value if value > 0 else DEFAULT_MEDIA_MAX_IMAGE_PIXELS
+
+
+def _decode_and_normalize_raster_image(
+    payload: bytes,
+    *,
+    max_pixels: int | None = None,
+    corrupt_detail: str = "图片文件已损坏或无法解析，请重新选择",
+) -> Image.Image:
+    pixel_limit = max_pixels if max_pixels is not None else _configured_max_image_pixels()
+    try:
+        with Image.open(BytesIO(payload)) as source:
+            width, height = source.size
+            if width <= 0 or height <= 0 or (width * height) > pixel_limit:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="图片分辨率超过安全限制，请缩放后重试",
+                )
+            source.load()
+            return _normalize_raster_image(source)
+    except HTTPException:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="图片分辨率超过安全限制，请缩放后重试",
+        ) from exc
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=corrupt_detail,
+        ) from exc
+
+
 def build_media_variants(
     *,
     family_id: str,
     asset_id: str,
     payload: bytes,
+    decoded_image: Image.Image | None = None,
 ) -> dict[str, dict[str, Any]]:
     variants: dict[str, dict[str, Any]] = {}
-    try:
-        with Image.open(BytesIO(payload)) as source:
-            source.load()
-            image = _normalize_raster_image(source)
-    except (UnidentifiedImageError, OSError):
-        return variants
+    if decoded_image is not None:
+        image = decoded_image
+    else:
+        try:
+            image = _decode_and_normalize_raster_image(payload)
+        except HTTPException:
+            return variants
 
     try:
         for variant_name, max_edge in MEDIA_VARIANT_SPECS.items():
@@ -244,20 +309,13 @@ def delete_media_variants(variants: dict[str, Any] | None) -> None:
 
 
 def read_media_object(asset: MediaAsset) -> bytes:
-    settings = get_settings()
-    response = None
-    try:
-        response = _storage_client().get_object(settings.minio_bucket, asset.file_path)
-        return response.read()
-    except S3Error as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reference media file not found") from exc
-    finally:
-        if response is not None:
-            response.close()
-            response.release_conn()
+    return _media_storage().read_bytes(
+        asset.file_path,
+        not_found_detail="Reference media file not found",
+    )
 
 
-def _variant_object_key_from_asset(
+def resolve_media_asset_object_key(
     asset: MediaAsset,
     variant: MediaVariantName,
 ) -> str:
@@ -280,37 +338,38 @@ def _variant_object_key_from_asset(
     return object_key
 
 
+def open_media_object_stream(object_key: str) -> MediaContentStream:
+    return _media_storage().open_stream(
+        object_key,
+        not_found_detail="Media file not found",
+    )
+
+
+def open_media_asset_stream(
+    asset: MediaAsset,
+    variant: MediaVariantName,
+) -> MediaContentStream:
+    object_key = resolve_media_asset_object_key(asset, variant)
+    return open_media_object_stream(object_key)
+
+
 def read_media_asset_content(
     asset: MediaAsset,
     variant: MediaVariantName,
 ) -> tuple[bytes, str]:
-    object_key = _variant_object_key_from_asset(asset, variant)
-    settings = get_settings()
-    client = _storage_client()
-    response = None
+    stream = open_media_asset_stream(asset, variant)
     try:
-        stat = client.stat_object(settings.minio_bucket, object_key)
-        response = client.get_object(settings.minio_bucket, object_key)
-        return response.read(), stat.content_type or "application/octet-stream"
-    except S3Error as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Media file not found",
-        ) from exc
+        return b"".join(stream.chunks), stream.content_type
     finally:
-        if response is not None:
-            response.close()
-            response.release_conn()
+        stream.close()
 
 
 def read_media_object_for_ai(asset: MediaAsset) -> tuple[bytes, str]:
     payload = read_media_object(asset)
-    try:
-        with Image.open(BytesIO(payload)) as source:
-            source.load()
-            image = _normalize_raster_image(source)
-    except (UnidentifiedImageError, OSError) as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="AI 图片附件格式不受支持") from exc
+    image = _decode_and_normalize_raster_image(
+        payload,
+        corrupt_detail="AI 图片附件格式不受支持",
+    )
 
     image.thumbnail((AI_IMAGE_INPUT_MAX_EDGE, AI_IMAGE_INPUT_MAX_EDGE), Image.Resampling.LANCZOS)
     output = BytesIO()
@@ -324,7 +383,7 @@ def delete_media_file(asset: MediaAsset) -> None:
         _remove_object(asset.file_path)
 
 
-def _read_validated_upload(upload: UploadFile, max_bytes: int) -> tuple[bytes, str]:
+def _read_validated_upload(upload: UploadFile, max_bytes: int) -> tuple[bytes, str, Image.Image]:
     declared_type = (upload.content_type or "").split(";")[0].strip().lower()
     if declared_type == "image/jpg":
         declared_type = "image/jpeg"
@@ -333,14 +392,18 @@ def _read_validated_upload(upload: UploadFile, max_bytes: int) -> tuple[bytes, s
 
     payload = upload.file.read(max_bytes + 1)
     if len(payload) > max_bytes:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=f"图片超过上传大小限制（{max_bytes} 字节），请压缩后重试")
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"图片超过上传大小限制（{max_bytes} 字节），请压缩后重试",
+        )
 
     detected_type = _detect_image_content_type(payload)
     if detected_type is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid image file")
     if detected_type != declared_type:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image content does not match declared type")
-    return payload, detected_type
+    decoded_image = _decode_and_normalize_raster_image(payload)
+    return payload, detected_type, decoded_image
 
 
 def save_upload(
@@ -353,7 +416,7 @@ def save_upload(
     alt: str,
 ) -> MediaAsset:
     settings = get_settings()
-    payload, content_type = _read_validated_upload(upload, settings.media_max_upload_bytes)
+    payload, content_type, decoded_image = _read_validated_upload(upload, settings.media_max_upload_bytes)
     suffix = ALLOWED_CONTENT_TYPES[content_type]
 
     file_name = f"{_sanitize_basename(Path(upload.filename or 'media').stem)}_{uuid4().hex}{suffix}"
@@ -361,7 +424,15 @@ def save_upload(
     _put_media_object(object_key=object_key, payload=payload, content_type=content_type)
 
     asset_id = create_id("photo")
-    variants = build_media_variants(family_id=family_id, asset_id=asset_id, payload=payload)
+    try:
+        variants = build_media_variants(
+            family_id=family_id,
+            asset_id=asset_id,
+            payload=payload,
+            decoded_image=decoded_image,
+        )
+    finally:
+        decoded_image.close()
 
     asset = MediaAsset(
         id=asset_id,
@@ -458,6 +529,14 @@ def save_generated_asset(
         ".svg": "image/svg+xml",
     }
     content_type = content_type_by_extension.get(normalized_extension, "application/octet-stream")
+    decoded_image = (
+        _decode_and_normalize_raster_image(
+            binary_payload,
+            corrupt_detail="Generated image file is invalid or exceeds pixel limits",
+        )
+        if content_type in ALLOWED_CONTENT_TYPES
+        else None
+    )
     _put_media_object(
         object_key=object_key,
         payload=binary_payload,
@@ -465,7 +544,20 @@ def save_generated_asset(
     )
 
     asset_id = create_id("photo")
-    variants = build_media_variants(family_id=family_id, asset_id=asset_id, payload=binary_payload) if content_type in ALLOWED_CONTENT_TYPES else {}
+    try:
+        variants = (
+            build_media_variants(
+                family_id=family_id,
+                asset_id=asset_id,
+                payload=binary_payload,
+                decoded_image=decoded_image,
+            )
+            if decoded_image is not None
+            else {}
+        )
+    finally:
+        if decoded_image is not None:
+            decoded_image.close()
     asset = MediaAsset(
         id=asset_id,
         family_id=family_id,

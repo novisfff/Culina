@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.core.deps import get_current_auth
 from app.core.enums import ImageGenerationMode, MediaSource
@@ -22,8 +24,9 @@ from app.ai.images.jobs import (
 from app.services.media import (
     delete_media_file,
     get_media_asset,
-    read_media_asset_content,
+    open_media_object_stream,
     read_media_object,
+    resolve_media_asset_object_key,
     save_upload,
 )
 from app.services.access_tickets import (
@@ -264,6 +267,15 @@ def get_media_access(
     return serialize_media(asset)
 
 
+def _release_db_session_before_stream(db: Session) -> None:
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    pool = getattr(bind, "pool", None)
+    if isinstance(pool, StaticPool):
+        return
+    if hasattr(db, "close"):
+        db.close()
+
+
 @router.get("/api/media/{media_id}/content")
 def get_media_content(
     media_id: str,
@@ -293,12 +305,17 @@ def get_media_content(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Media asset not found",
         )
-    payload, content_type = read_media_asset_content(asset, variant)
-    return Response(
-        content=payload,
-        media_type=content_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
+    object_key = resolve_media_asset_object_key(asset, variant)
+    _release_db_session_before_stream(db)
+    stream = open_media_object_stream(object_key)
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if stream.content_length is not None:
+        headers["Content-Length"] = str(stream.content_length)
+    return StreamingResponse(
+        stream.chunks,
+        media_type=stream.content_type,
+        headers=headers,
     )
