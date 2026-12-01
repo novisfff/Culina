@@ -38,6 +38,12 @@ class MealEntryRatingUpdate:
     rating: Decimal | float | int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class MealEntryRatingsResult:
+    changed_entries: list[tuple[MealLogFood, Decimal | None]]
+    cleared_cook_logs: list[tuple[RecipeCookLog, int]]
+
+
 def canonicalize_meal_rating(value: Decimal | float | int | None) -> Decimal | None:
     """Validate and normalize any meal/cook rating to a 0.1-quantized Decimal in [0.5, 5.0]."""
     if value is None:
@@ -53,10 +59,9 @@ def canonicalize_meal_rating(value: Decimal | float | int | None) -> Decimal | N
         ) from exc
     if not parsed.is_finite():
         raise MealLogReferenceError(MEAL_LOG_RATING_INVALID_CODE, MEAL_LOG_RATING_INVALID_MESSAGE)
-    quantized = parsed.quantize(MEAL_RATING_QUANTUM, rounding=ROUND_HALF_UP)
-    if quantized < MEAL_RATING_MIN or quantized > MEAL_RATING_MAX:
+    if parsed < MEAL_RATING_MIN or parsed > MEAL_RATING_MAX:
         raise MealLogReferenceError(MEAL_LOG_RATING_INVALID_CODE, MEAL_LOG_RATING_INVALID_MESSAGE)
-    return quantized
+    return parsed.quantize(MEAL_RATING_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _is_attr_loaded(obj: object, attr: str) -> bool:
@@ -152,22 +157,14 @@ def _existing_meal_log_food_ids(db: Session, *, meal_log: MealLog) -> set[str]:
 
     existing = set(active_by_id.values())
     if _is_attr_loaded(meal_log, "food_entries"):
-        loaded_entries = list(meal_log.food_entries)
-        loaded_entry_ids = {entry.id for entry in loaded_entries if entry.id is not None}
-        # Entries removed from the loaded collection without db.delete are pending detach/orphan-delete.
-        removed_ids = {
-            entry_id
-            for entry_id in list(active_by_id)
-            if entry_id not in loaded_entry_ids
-            and any(
-                isinstance(obj, MealLogFood) and obj.id == entry_id
-                for obj in (*db.dirty, *db.deleted)
-            )
-        }
-        for entry_id in removed_ids:
-            active_by_id.pop(entry_id, None)
+        meal_state = sa_inspect(meal_log, raiseerr=False)
+        if meal_state is not None:
+            removed_entries = meal_state.attrs.food_entries.history.deleted or ()
+            for removed in removed_entries:
+                if isinstance(removed, MealLogFood) and removed.id is not None:
+                    active_by_id.pop(removed.id, None)
         existing = set(active_by_id.values())
-        for entry in loaded_entries:
+        for entry in list(meal_log.food_entries):
             if entry in db.deleted:
                 continue
             if entry.food_id:
@@ -255,6 +252,7 @@ def append_meal_log_entries(
             )
 
     created: list[MealLogFood] = []
+    sync_loaded_entries = _is_attr_loaded(meal_log, "food_entries")
     for food_id, item, canonical_rating in normalized_items:
         entry = MealLogFood(
             id=create_id("meal-food"),
@@ -265,6 +263,8 @@ def append_meal_log_entries(
             rating=canonical_rating,
         )
         db.add(entry)
+        if sync_loaded_entries and entry not in meal_log.food_entries:
+            meal_log.food_entries.append(entry)
         created.append(entry)
     if created:
         db.flush()
@@ -277,25 +277,28 @@ def apply_meal_log_entry_ratings(
     meal_log: MealLog,
     ratings: Sequence[MealEntryRatingUpdate],
     actor_user_id: str,
-) -> list[tuple[MealLogFood, Decimal | None]]:
+) -> MealEntryRatingsResult:
     """Apply quantized ratings to MealLogFood rows under held Food->MealLog locks.
 
-    When an entry rating is explicitly cleared to None, also clears any linked
-    RecipeCookLog.rating for the same (family_id, meal_log_id, recipe_id) so the
-    historical cook rating does not resurrect after the user clears the meal rating.
+    Duplicate entry_ids in one request collapse to their last value so cleared-rating
+    sync and revert tracking match the final state. When an entry's final rating is
+    cleared to None, also clears any linked RecipeCookLog.rating for the same
+    (family_id, meal_log_id, recipe_id) so the historical cook rating does not resurrect.
     """
     entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
-    changed_entries: list[tuple[MealLogFood, Decimal | None]] = []
-    cleared_recipe_ids: set[str] = set()
-
+    final_ratings_by_entry_id: dict[str, Decimal | None] = {}
     for item in ratings:
-        entry = entries_by_id.get(item.entry_id)
-        if entry is None:
+        if item.entry_id not in entries_by_id:
             raise MealLogReferenceError(
                 MEAL_LOG_ENTRY_NOT_FOUND_CODE,
                 MEAL_LOG_ENTRY_NOT_FOUND_MESSAGE,
             )
-        next_rating = canonicalize_meal_rating(item.rating)
+        final_ratings_by_entry_id[item.entry_id] = canonicalize_meal_rating(item.rating)
+
+    changed_entries: list[tuple[MealLogFood, Decimal | None]] = []
+    cleared_recipe_ids: set[str] = set()
+    for entry_id, next_rating in final_ratings_by_entry_id.items():
+        entry = entries_by_id[entry_id]
         before_rating = canonicalize_meal_rating(entry.rating)
         if before_rating != next_rating:
             changed_entries.append((entry, before_rating))
@@ -314,6 +317,7 @@ def apply_meal_log_entry_ratings(
             if recipe_id:
                 cleared_recipe_ids.add(recipe_id)
 
+    cleared_cook_logs: list[tuple[RecipeCookLog, int]] = []
     if cleared_recipe_ids:
         linked_cook_logs = list(
             db.scalars(
@@ -329,7 +333,12 @@ def apply_meal_log_entry_ratings(
             )
         )
         for cook_log in linked_cook_logs:
+            assert cook_log.rating is not None
+            cleared_cook_logs.append((cook_log, int(cook_log.rating)))
             cook_log.rating = None
             cook_log.updated_by = actor_user_id
 
-    return changed_entries
+    return MealEntryRatingsResult(
+        changed_entries=changed_entries,
+        cleared_cook_logs=cleared_cook_logs,
+    )

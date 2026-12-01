@@ -377,7 +377,7 @@ def execute_meal_log_draft(
             except MealLogReferenceError as exc:
                 raise ValueError(exc.message) from exc
             try:
-                changed_entries = apply_meal_log_entry_ratings(
+                rating_result = apply_meal_log_entry_ratings(
                     db,
                     meal_log=meal_log,
                     ratings=[
@@ -390,6 +390,8 @@ def execute_meal_log_draft(
                 if exc.code == MEAL_LOG_ENTRY_NOT_FOUND_CODE:
                     raise ValueError("评分草稿引用了不属于该餐食记录的食物项") from exc
                 raise ValueError(exc.message) from exc
+            changed_entries = rating_result.changed_entries
+            cleared_cook_logs = rating_result.cleared_cook_logs
             log_activity(
                 db,
                 family_id=family_id,
@@ -402,21 +404,28 @@ def execute_meal_log_draft(
         bump_meal_log_collection(meal_log, user_id=user_id)
         db.flush()
         if action == "rate_food" and revert_capture is not None and changed_entries:
-            revert_capture.update(
-                {
-                    "schema_version": 1,
-                    "meal_log_id": meal_log.id,
-                    "after_meal_log_row_version": int(meal_log.row_version),
-                    "entries": [
-                        {
-                            "meal_log_food_id": entry.id,
-                            "before_rating": float(before_rating) if before_rating is not None else None,
-                            "after_rating": float(entry.rating) if entry.rating is not None else None,
-                        }
-                        for entry, before_rating in sorted(changed_entries, key=lambda pair: pair[0].id)
-                    ],
-                }
-            )
+            capture_payload: dict[str, Any] = {
+                "schema_version": 1,
+                "meal_log_id": meal_log.id,
+                "after_meal_log_row_version": int(meal_log.row_version),
+                "entries": [
+                    {
+                        "meal_log_food_id": entry.id,
+                        "before_rating": float(before_rating) if before_rating is not None else None,
+                        "after_rating": float(entry.rating) if entry.rating is not None else None,
+                    }
+                    for entry, before_rating in sorted(changed_entries, key=lambda pair: pair[0].id)
+                ],
+            }
+            if cleared_cook_logs:
+                capture_payload["cleared_cook_logs"] = [
+                    {
+                        "cook_log_id": cook_log.id,
+                        "before_rating": before_rating,
+                    }
+                    for cook_log, before_rating in sorted(cleared_cook_logs, key=lambda pair: pair[0].id)
+                ]
+            revert_capture.update(capture_payload)
         return _serialize_meal_log(db, family_id=family_id, meal_log_id=meal_log.id), [meal_log.id]
 
     effective_payload = (

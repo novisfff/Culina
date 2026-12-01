@@ -128,6 +128,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     Lock order: sorted Food → optional target MealLog → plan item, then revalidate.
     Completed replay is checked before base-timestamp staleness.
     """
+    was_in_tx = db.in_transaction()
     discovered = _load_plan_item_unlocked(
         db,
         family_id=command.family_id,
@@ -153,6 +154,11 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
             )
         )
         additional_food_ids.extend(entry_food_ids)
+
+    # Reset the read-only discovery transaction before acquiring parent locks so
+    # MySQL REPEATABLE READ opens a fresh Read View after Food/MealLog locks.
+    if not was_in_tx and db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
 
     ordered_food_ids = _unique_sorted_ids(additional_food_ids)
     try:

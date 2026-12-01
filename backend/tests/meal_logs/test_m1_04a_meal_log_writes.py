@@ -1247,6 +1247,142 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             by_food = {entry.food_id: entry for entry in meal.food_entries}
             self.assertEqual(by_food[self.recipe_food.id].rating, Decimal("4.0"))
 
+    def test_round2_audit_regressions(self) -> None:
+        from types import SimpleNamespace
+
+        from app.services.ai_revert.adapters.meal_rating import MealRatingRevertAdapter
+        from app.services.ai_revert.types import AIRevertContext
+
+        # 1. Pre-quantize range checks reject 0.45..0.49 and 5.01..5.04
+        for boundary_val in (0.45, 0.49, 5.01, 5.04):
+            with self.assertRaises(MealLogReferenceError) as raised:
+                canonicalize_meal_rating(boundary_val)
+            self.assertEqual(raised.exception.code, "meal_log_rating_invalid")
+
+        # 2. append -> dirty note mutation -> second append of same food_id must still reject duplicate
+        with self.SessionLocal() as db:
+            meal_dup, _ = create_meal_log_with_entries(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                date=date(2026, 6, 16),
+                meal_type=MealType.LUNCH,
+                entries=[MealEntryWrite(food_id=self.takeout_food.id, servings=Decimal("1"))],
+                participant_user_ids=[self.user.id],
+            )
+            db.flush()
+            loaded_meal = db.scalar(
+                select(MealLog)
+                .where(MealLog.id == meal_dup.id)
+                .options(selectinload(MealLog.food_entries))
+            )
+            assert loaded_meal is not None
+            created1 = append_meal_log_entries(
+                db,
+                meal_log=loaded_meal,
+                entries=[MealEntryWrite(food_id=self.snack_food.id, servings=Decimal("1"))],
+            )
+            created1[0].note = "edited-note"
+            with self.assertRaises(MealLogReferenceError) as dup2:
+                append_meal_log_entries(
+                    db,
+                    meal_log=loaded_meal,
+                    entries=[MealEntryWrite(food_id=self.snack_food.id, servings=Decimal("1"))],
+                )
+            self.assertEqual(dup2.exception.code, "duplicate_meal_log_food")
+            db.rollback()
+
+        # 3. Duplicate entry_id [None, 4.0] collapses to final 4.0 without clearing RecipeCookLog.rating
+        cook_res = self.client.post(
+            f"/api/recipes/{self.recipe.id}/cook",
+            json={
+                "completion_request_id": "cook-dup-entry-rate-1",
+                "date": "2026-06-17",
+                "meal_type": "dinner",
+                "servings": 2,
+                "participant_user_ids": [self.user.id],
+                "rating": 5,
+            },
+        )
+        self.assertEqual(cook_res.status_code, 200, cook_res.text)
+        cook_meal_id = cook_res.json()["meal_log_id"]
+        cook_log_id = cook_res.json()["cook_log_id"]
+        meal_detail = self.client.get(
+            "/api/meal-logs",
+            params={"date_from": "2026-06-17", "date_to": "2026-06-17"},
+        ).json()[0]
+        entry_id = meal_detail["food_entries"][0]["id"]
+
+        patch_dup = self.client.patch(
+            f"/api/meal-logs/{cook_meal_id}",
+            json={
+                "expected_row_version": meal_detail["row_version"],
+                "food_entry_ratings": [
+                    {"id": entry_id, "rating": None},
+                    {"id": entry_id, "rating": 4.0},
+                ],
+            },
+        )
+        self.assertEqual(patch_dup.status_code, 200, patch_dup.text)
+        self.assertEqual(patch_dup.json()["food_entries"][0]["rating"], 4.0)
+        with self.SessionLocal() as db:
+            cook_log = db.get(RecipeCookLog, cook_log_id)
+            assert cook_log is not None
+            self.assertEqual(cook_log.rating, 5)
+
+        # 4. AI rate_food clearing cooked meal captures cleared_cook_logs and revert restores BOTH entry & cook_log
+        with self.SessionLocal() as db:
+            meal_row = db.get(MealLog, cook_meal_id)
+            assert meal_row is not None
+            revert_capture: dict[str, object] = {}
+            execute_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "rate_food",
+                    "targetId": meal_row.id,
+                    "baseUpdatedAt": meal_row.updated_at.isoformat(),
+                    "before": {"id": meal_row.id},
+                    "payload": {"foodEntryRatings": [{"id": entry_id, "rating": None}]},
+                },
+                assert_updated_at_matches=lambda **_kwargs: None,
+                concurrency_strategy="field_patch",
+                revert_capture=revert_capture,
+            )
+            db.commit()
+
+            cleared_entry = db.get(MealLogFood, entry_id)
+            cleared_cook = db.get(RecipeCookLog, cook_log_id)
+            assert cleared_entry is not None and cleared_cook is not None
+            self.assertIsNone(cleared_entry.rating)
+            self.assertIsNone(cleared_cook.rating)
+            self.assertEqual(
+                revert_capture.get("cleared_cook_logs"),
+                [{"cook_log_id": cook_log_id, "before_rating": 5}],
+            )
+
+            adapter = MealRatingRevertAdapter()
+            adapter.revert(
+                AIRevertContext(
+                    db=db,
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    operation=SimpleNamespace(revert_context_json=revert_capture),  # type: ignore[arg-type]
+                    now=datetime.now(timezone.utc),
+                )
+            )
+            db.commit()
+
+            restored_entry = db.get(MealLogFood, entry_id)
+            restored_cook = db.get(RecipeCookLog, cook_log_id)
+            assert restored_entry is not None and restored_cook is not None
+            self.assertEqual(restored_entry.rating, Decimal("4.0"))
+            self.assertEqual(restored_cook.rating, 5)
+
 
 if __name__ == "__main__":
     unittest.main()
