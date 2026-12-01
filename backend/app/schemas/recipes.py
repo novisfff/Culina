@@ -304,6 +304,7 @@ class CompleteFoodPlanItemRequest(BaseModel):
     food_plan_item_base_updated_at: datetime
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = Field(default=None, ge=1)
+    participant_user_ids: list[str] | None = None
 
     @model_validator(mode="after")
     def require_target_version_pair(self) -> Self:
@@ -311,5 +312,7 @@ class CompleteFoodPlanItemRequest(BaseModel):
             raise ValueError("加入已有餐时必须提供 expected_meal_log_row_version")
         if self.expected_meal_log_row_version is not None and not self.target_meal_log_id:
             raise ValueError("expected_meal_log_row_version 不能脱离 target_meal_log_id 使用")
+        if self.target_meal_log_id and self.participant_user_ids is not None:
+            raise ValueError("加入已有餐时不能通过此接口修改参与人，请留空并单独更新餐食详情")
         return self
 

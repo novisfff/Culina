@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from app.core.enums import Difficulty, IngredientQuantityTrackingMode
 from app.models.domain import Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, Recipe
 from app.services.ingredient_inventory_state import state_is_physically_present
 from app.services.inventory_usage import recipe_availability_summary, remaining_quantity, tracks_quantity
+from app.services.meal_log_writes import collect_recipe_ratings
 
 
 def recipe_search_text(recipe: Recipe) -> str:
@@ -154,8 +156,13 @@ def recipe_expiring_inventory_bonus(
     return bonus
 
 
-def recipe_rating_bonus(recipe: Recipe) -> float:
-    ratings = [cook_log.rating for cook_log in recipe.cook_logs if cook_log.rating is not None]
+def recipe_rating_bonus(
+    recipe: Recipe,
+    *,
+    meal_logs: Sequence[MealLog] | None = None,
+    foods: Sequence[Food] | None = None,
+) -> float:
+    ratings = collect_recipe_ratings(recipe, meal_logs=meal_logs, foods=foods)
     if not ratings:
         return 0
     return (sum(ratings) / len(ratings)) * 8
@@ -217,6 +224,11 @@ def build_recipe_discovery(
         )
     )
 
+    rating_bonus_by_recipe_id = {
+        recipe.id: recipe_rating_bonus(recipe, meal_logs=meal_logs, foods=foods)
+        for recipe in recipes
+    }
+
     def score(recipe: Recipe) -> float:
         availability = availability_by_recipe_id[recipe.id]
         availability_band = {"ready": 40, "partial": 15, "missing": 0}.get(availability["availability"], 0)
@@ -243,7 +255,7 @@ def build_recipe_discovery(
                 today,
                 presence_states_by_ingredient=presence_states_by_ingredient,
             )
-            + recipe_rating_bonus(recipe)
+            + rating_bonus_by_recipe_id.get(recipe.id, 0)
             - recent_penalty
             - (60 if recipe.id in planned_recipe_ids else 0)
         )

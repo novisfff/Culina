@@ -19,6 +19,10 @@ from app.services.food_plan_locking import (
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.meal_log_references import (
+    MealLogReferenceError,
+    normalize_and_validate_participant_user_ids,
+)
 from app.services.meal_log_versions import (
     MEAL_LOG_DATE_MISMATCH_CODE,
     MEAL_LOG_DATE_MISMATCH_MESSAGE,
@@ -47,6 +51,7 @@ class CompleteFoodPlanItemCommand:
     food_plan_item_base_updated_at: datetime
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = None
+    participant_user_ids: tuple[str, ...] | None = None
 
 
 def _unique_sorted_ids(ids: list[str | None]) -> list[str]:
@@ -231,6 +236,11 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     entry = MealEntryWrite(food_id=food.id, servings=Decimal("1"), note="")
 
     if locked_target_meal_log is not None:
+        if command.participant_user_ids is not None:
+            raise MealLogReferenceError(
+                "meal_log_participant_not_allowed",
+                "加入已有餐时不能通过此接口修改参与人，请留空并单独更新餐食详情",
+            )
         assert command.expected_meal_log_row_version is not None
         _validate_target_meal_log(
             locked_target_meal_log,
@@ -243,6 +253,17 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         activity_action = ActivityAction.UPDATE
         activity_summary = f"追加了{MEAL_TYPE_LABELS.get(plan_item.meal_type.value, plan_item.meal_type.value)}"
     else:
+        if command.participant_user_ids is not None:
+            resolved_participants = list(
+                normalize_and_validate_participant_user_ids(
+                    db,
+                    family_id=command.family_id,
+                    actor_user_id=command.actor_user_id,
+                    participant_user_ids=command.participant_user_ids,
+                )
+            )
+        else:
+            resolved_participants = [command.actor_user_id]
         meal_log, _ = create_meal_log_with_entries(
             db,
             family_id=command.family_id,
@@ -250,7 +271,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
             date=plan_item.plan_date,
             meal_type=plan_item.meal_type if isinstance(plan_item.meal_type, MealType) else MealType(plan_item.meal_type),
             entries=[entry],
-            participant_user_ids=[command.actor_user_id],
+            participant_user_ids=resolved_participants,
             notes="",
             mood="",
         )

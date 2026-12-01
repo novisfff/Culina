@@ -1,0 +1,906 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import unittest
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, selectinload, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.ai.errors import AIConflictError
+from app.core.deps import get_current_auth
+from app.core.enums import (
+    Difficulty,
+    FoodType,
+    IngredientQuantityTrackingMode,
+    InventoryStatus,
+    MealType,
+    MembershipStatus,
+    UserRole,
+)
+from app.db.session import get_db
+from app.main import app
+from app.models.domain import (
+    Base,
+    Family,
+    Food,
+    FoodPlanItem,
+    Ingredient,
+    InventoryItem,
+    MealLog,
+    MealLogFood,
+    Membership,
+    Recipe,
+    RecipeCookLog,
+    RecipeIngredient,
+    User,
+)
+from app.schemas.meal_recording import RecordMealRequest
+from app.services.ai_operations.meal_logs import execute_meal_log_draft
+from app.services.meal_log_references import MealLogReferenceError
+from app.services.meal_log_writes import (
+    MealEntryWrite,
+    append_meal_log_entries,
+    canonicalize_meal_rating,
+    create_meal_log_with_entries,
+)
+from app.services.meal_recording import canonical_record_request_hash
+from app.services.recipe_recommendations import recipe_rating_bonus
+
+
+class M104AMealLogWritesTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.engine = create_engine(
+            "sqlite+pysqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+            future=True,
+        )
+        Base.metadata.create_all(self.engine)
+        self.SessionLocal = sessionmaker(
+            bind=self.engine,
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+            future=True,
+            class_=Session,
+        )
+
+        with self.SessionLocal() as db:
+            self.family = Family(id="fam-m104a", name="M104A家庭", motto="", location="")
+            self.other_family = Family(id="fam-other", name="其他家庭", motto="", location="")
+            self.user = User(
+                id="user-owner",
+                username="owner",
+                display_name="Owner",
+                avatar_seed="",
+                is_active=True,
+            )
+            self.member = User(
+                id="user-member",
+                username="member",
+                display_name="Member",
+                avatar_seed="",
+                is_active=True,
+            )
+            self.departed = User(
+                id="user-departed",
+                username="departed",
+                display_name="Departed",
+                avatar_seed="",
+                is_active=False,
+            )
+            self.other_user = User(
+                id="user-other",
+                username="other",
+                display_name="Other",
+                avatar_seed="",
+                is_active=True,
+            )
+            self.membership = Membership(
+                id="mem-owner",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                role=UserRole.OWNER,
+                status=MembershipStatus.ACTIVE,
+            )
+            self.member_membership = Membership(
+                id="mem-member",
+                family_id=self.family.id,
+                user_id=self.member.id,
+                role=UserRole.MEMBER,
+                status=MembershipStatus.ACTIVE,
+            )
+            self.departed_membership = Membership(
+                id="mem-departed",
+                family_id=self.family.id,
+                user_id=self.departed.id,
+                role=UserRole.MEMBER,
+                status=MembershipStatus.ACTIVE,
+            )
+            self.other_membership = Membership(
+                id="mem-other",
+                family_id=self.other_family.id,
+                user_id=self.other_user.id,
+                role=UserRole.OWNER,
+                status=MembershipStatus.ACTIVE,
+            )
+
+            self.ingredient = Ingredient(
+                id="ing-egg",
+                family_id=self.family.id,
+                name="鸡蛋",
+                category="蛋奶",
+                default_unit="个",
+                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            self.inventory_item = InventoryItem(
+                id="inv-egg",
+                family_id=self.family.id,
+                ingredient_id=self.ingredient.id,
+                quantity=Decimal("10"),
+                consumed_quantity=Decimal("0"),
+                unit="个",
+                status=InventoryStatus.FRESH,
+                purchase_date=date(2026, 6, 1),
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            self.recipe = Recipe(
+                id="rec-omelette",
+                family_id=self.family.id,
+                title="番茄炒蛋",
+                prep_minutes=15,
+                difficulty=Difficulty.EASY,
+                servings=2,
+                tips="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            self.recipe_ing = RecipeIngredient(
+                id="ri-egg",
+                recipe_id=self.recipe.id,
+                ingredient_id=self.ingredient.id,
+                ingredient_name="鸡蛋",
+                quantity=Decimal("2"),
+                unit="个",
+                sort_order=0,
+            )
+            self.recipe_food = Food(
+                id="food-omelette",
+                family_id=self.family.id,
+                name="番茄炒蛋",
+                type=FoodType.SELF_MADE.value,
+                recipe_id=self.recipe.id,
+                suitable_meal_types=["lunch", "dinner"],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            self.takeout_food = Food(
+                id="food-noodle",
+                family_id=self.family.id,
+                name="牛肉面",
+                type=FoodType.TAKEOUT.value,
+                source_name="兰州拉面馆",
+                suitable_meal_types=["lunch", "dinner"],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            self.snack_food = Food(
+                id="food-salad",
+                family_id=self.family.id,
+                name="鸡胸沙拉",
+                type=FoodType.TAKEOUT.value,
+                suitable_meal_types=["lunch", "dinner"],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all(
+                [
+                    self.family,
+                    self.other_family,
+                    self.user,
+                    self.member,
+                    self.departed,
+                    self.other_user,
+                    self.membership,
+                    self.member_membership,
+                    self.departed_membership,
+                    self.other_membership,
+                    self.ingredient,
+                    self.inventory_item,
+                    self.recipe,
+                    self.recipe_ing,
+                    self.recipe_food,
+                    self.takeout_food,
+                    self.snack_food,
+                ]
+            )
+            db.commit()
+
+        def override_get_db():
+            with self.SessionLocal() as db:
+                yield db
+
+        def override_get_auth():
+            return (self.user, self.membership)
+
+        app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_current_auth] = override_get_auth
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        app.dependency_overrides.clear()
+        self.engine.dispose()
+
+    def test_write_kernel_enforces_unique_foods_and_rating_quantization(self) -> None:
+        with self.SessionLocal() as db:
+            with self.assertRaises(MealLogReferenceError) as dup_create:
+                create_meal_log_with_entries(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    date=date(2026, 6, 1),
+                    meal_type=MealType.LUNCH,
+                    entries=[
+                        MealEntryWrite(food_id=self.takeout_food.id, servings=Decimal("1")),
+                        MealEntryWrite(food_id=self.takeout_food.id, servings=Decimal("2")),
+                    ],
+                    participant_user_ids=[self.user.id],
+                )
+            self.assertEqual(dup_create.exception.code, "duplicate_meal_log_food")
+            db.rollback()
+
+            meal_log, created_entries = create_meal_log_with_entries(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                date=date(2026, 6, 1),
+                meal_type=MealType.LUNCH,
+                entries=[
+                    MealEntryWrite(
+                        food_id=self.takeout_food.id,
+                        servings=Decimal("1"),
+                        rating=4.25,
+                    )
+                ],
+                participant_user_ids=[self.user.id],
+            )
+            self.assertEqual(created_entries[0].rating, Decimal("4.3"))
+
+            with self.assertRaises(MealLogReferenceError) as dup_append:
+                append_meal_log_entries(
+                    db,
+                    meal_log=meal_log,
+                    entries=[MealEntryWrite(food_id=self.takeout_food.id, servings=Decimal("1"))],
+                )
+            self.assertEqual(dup_append.exception.code, "duplicate_meal_log_food")
+            db.rollback()
+
+        self.assertEqual(canonicalize_meal_rating(4.25), Decimal("4.3"))
+        self.assertEqual(canonicalize_meal_rating(5), Decimal("5.0"))
+        self.assertIsNone(canonicalize_meal_rating(None))
+
+    def test_patch_meal_log_quantizes_entry_rating_to_decimal(self) -> None:
+        created = self.client.post(
+            "/api/meal-logs",
+            json={
+                "date": "2026-06-02",
+                "meal_type": "dinner",
+                "food_entries": [{"food_id": self.takeout_food.id, "servings": 1, "rating": 4.25}],
+                "participant_user_ids": [self.user.id],
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        body = created.json()
+        entry_id = body["food_entries"][0]["id"]
+        self.assertEqual(body["food_entries"][0]["rating"], 4.3)
+
+        patched = self.client.patch(
+            f"/api/meal-logs/{body['id']}",
+            json={
+                "expected_row_version": body["row_version"],
+                "food_entry_ratings": [{"id": entry_id, "rating": 3.75}],
+            },
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        self.assertEqual(patched.json()["food_entries"][0]["rating"], 3.8)
+        with self.SessionLocal() as db:
+            row = db.get(MealLogFood, entry_id)
+            assert row is not None
+            self.assertEqual(row.rating, Decimal("3.8"))
+
+    def test_food_plan_complete_rejects_duplicate_food_in_target_meal_log(self) -> None:
+        created_meal = self.client.post(
+            "/api/meal-logs",
+            json={
+                "date": "2026-06-03",
+                "meal_type": "dinner",
+                "food_entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [self.user.id],
+            },
+        )
+        self.assertEqual(created_meal.status_code, 201, created_meal.text)
+        meal_body = created_meal.json()
+
+        with self.SessionLocal() as db:
+            plan = FoodPlanItem(
+                id="plan-dup",
+                family_id=self.family.id,
+                food_id=self.takeout_food.id,
+                plan_date=date(2026, 6, 3),
+                meal_type=MealType.DINNER,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(plan)
+            db.commit()
+            db.refresh(plan)
+            plan_updated_at = plan.updated_at.isoformat()
+
+        res = self.client.post(
+            "/api/food-plan/plan-dup/complete",
+            json={
+                "food_plan_item_base_updated_at": plan_updated_at,
+                "target_meal_log_id": meal_body["id"],
+                "expected_meal_log_row_version": meal_body["row_version"],
+            },
+        )
+        self.assertEqual(res.status_code, 422, res.text)
+        self.assertEqual(res.json()["detail"]["code"], "duplicate_meal_log_food")
+
+        with self.SessionLocal() as db:
+            refreshed_plan = db.get(FoodPlanItem, "plan-dup")
+            assert refreshed_plan is not None
+            self.assertEqual(refreshed_plan.status, "planned")
+            self.assertIsNone(refreshed_plan.meal_log_id)
+
+    def test_recipe_cook_writes_rating_to_meal_log_and_rejects_duplicate_food_on_append(self) -> None:
+        # 1. Cook creating a new meal log with rating=5 writes MealLogFood.rating=5.0
+        cook_res = self.client.post(
+            f"/api/recipes/{self.recipe.id}/cook",
+            json={
+                "completion_request_id": "cook-rating-1",
+                "date": "2026-06-04",
+                "meal_type": "dinner",
+                "servings": 2,
+                "participant_user_ids": [self.user.id],
+                "rating": 5,
+            },
+        )
+        self.assertEqual(cook_res.status_code, 200, cook_res.text)
+        cook_body = cook_res.json()
+        meal_log_id = cook_body["meal_log_id"]
+        self.assertIsNotNone(meal_log_id)
+
+        with self.SessionLocal() as db:
+            meal_log = db.scalar(
+                select(MealLog)
+                .where(MealLog.id == meal_log_id)
+                .options(selectinload(MealLog.food_entries))
+            )
+            assert meal_log is not None
+            self.assertEqual(len(meal_log.food_entries), 1)
+            self.assertEqual(meal_log.food_entries[0].rating, Decimal("5.0"))
+            inv = db.get(InventoryItem, self.inventory_item.id)
+            assert inv is not None
+            consumed_after_first = inv.consumed_quantity
+            meal_row_version = meal_log.row_version
+
+        # 2. Attempting to cook the same recipe again into the same meal_log rejects with 422 and leaves inventory untouched
+        dup_cook = self.client.post(
+            f"/api/recipes/{self.recipe.id}/cook",
+            json={
+                "completion_request_id": "cook-rating-dup-2",
+                "date": "2026-06-04",
+                "meal_type": "dinner",
+                "servings": 2,
+                "participant_user_ids": [self.user.id],
+                "rating": 4,
+                "target_meal_log_id": meal_log_id,
+                "expected_meal_log_row_version": meal_row_version,
+            },
+        )
+        self.assertEqual(dup_cook.status_code, 422, dup_cook.text)
+        self.assertEqual(dup_cook.json()["detail"]["code"], "duplicate_meal_log_food")
+
+        with self.SessionLocal() as db:
+            inv = db.get(InventoryItem, self.inventory_item.id)
+            assert inv is not None
+            self.assertEqual(inv.consumed_quantity, consumed_after_first)
+            cook_logs = list(db.scalars(select(RecipeCookLog).where(RecipeCookLog.recipe_id == self.recipe.id)))
+            self.assertEqual(len(cook_logs), 1)
+
+    def test_recipe_and_food_ratings_unify_and_deduplicate_by_meal_log_id(self) -> None:
+        with self.SessionLocal() as db:
+            # Meal 1: cook with rating 5 written to BOTH RecipeCookLog and MealLogFood
+            meal1 = MealLog(
+                id="meal-dedup-1",
+                family_id=self.family.id,
+                date=date(2026, 5, 1),
+                meal_type=MealType.DINNER,
+                participant_user_ids=[self.user.id],
+                notes="",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            entry1 = MealLogFood(
+                id="entry-dedup-1",
+                meal_log_id=meal1.id,
+                food_id=self.recipe_food.id,
+                servings=Decimal("1"),
+                note="",
+                rating=Decimal("5.0"),
+            )
+            cook1 = RecipeCookLog(
+                id="cook-dedup-1",
+                family_id=self.family.id,
+                recipe_id=self.recipe.id,
+                meal_log_id=meal1.id,
+                cook_date=date(2026, 5, 1),
+                meal_type=MealType.DINNER,
+                servings=Decimal("2"),
+                rating=5,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            # Meal 2: direct meal log rated 2.0 (no cook_log) -> combined avg should be (5.0 + 2.0)/2 = 3.5 (NOT (5+5+2)/3 = 4.0)
+            meal2 = MealLog(
+                id="meal-dedup-2",
+                family_id=self.family.id,
+                date=date(2026, 5, 5),
+                meal_type=MealType.DINNER,
+                participant_user_ids=[self.user.id],
+                notes="",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            entry2 = MealLogFood(
+                id="entry-dedup-2",
+                meal_log_id=meal2.id,
+                food_id=self.recipe_food.id,
+                servings=Decimal("1"),
+                note="",
+                rating=Decimal("2.0"),
+            )
+            # Meal 3: takeout food rated 4.5 (food.rating is None) -> should earn "评分较高" in recommendations
+            meal3 = MealLog(
+                id="meal-takeout-high",
+                family_id=self.family.id,
+                date=date(2026, 5, 2),
+                meal_type=MealType.LUNCH,
+                participant_user_ids=[self.user.id],
+                notes="",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            entry3 = MealLogFood(
+                id="entry-takeout-high",
+                meal_log_id=meal3.id,
+                food_id=self.takeout_food.id,
+                servings=Decimal("1"),
+                note="",
+                rating=Decimal("4.5"),
+            )
+            db.add_all([meal1, entry1, cook1, meal2, entry2, meal3, entry3])
+            db.commit()
+
+            recipe = db.scalar(
+                select(Recipe)
+                .where(Recipe.id == self.recipe.id)
+                .options(selectinload(Recipe.cook_logs))
+            )
+            assert recipe is not None
+            foods = list(db.scalars(select(Food).where(Food.family_id == self.family.id)))
+            meal_logs = list(
+                db.scalars(
+                    select(MealLog)
+                    .where(MealLog.family_id == self.family.id)
+                    .options(selectinload(MealLog.food_entries))
+                )
+            )
+            # Average is (5.0 + 2.0) / 2 = 3.5 -> 3.5 * 8 = 28.0 (deduped!)
+            self.assertAlmostEqual(
+                recipe_rating_bonus(recipe, meal_logs=meal_logs, foods=foods),
+                28.0,
+                places=4,
+            )
+
+            # Updating MealLogFood.rating on meal1 to 3.0 overrides cook1's rating=5 for meal1 -> (3.0 + 2.0)/2 * 8 = 20.0
+            entry1_db = db.get(MealLogFood, entry1.id)
+            assert entry1_db is not None
+            entry1_db.rating = Decimal("3.0")
+            db.commit()
+            meal_logs = list(
+                db.scalars(
+                    select(MealLog)
+                    .where(MealLog.family_id == self.family.id)
+                    .options(selectinload(MealLog.food_entries))
+                )
+            )
+            self.assertAlmostEqual(
+                recipe_rating_bonus(recipe, meal_logs=meal_logs, foods=foods),
+                20.0,
+                places=4,
+            )
+
+            # Legacy cook log without MealLogFood.rating still counts
+            legacy_cook = RecipeCookLog(
+                id="cook-legacy",
+                family_id=self.family.id,
+                recipe_id=self.recipe.id,
+                meal_log_id=None,
+                cook_date=date(2026, 4, 1),
+                meal_type=MealType.DINNER,
+                servings=Decimal("2"),
+                rating=4,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(legacy_cook)
+            db.commit()
+            db.expire_all()
+            recipe = db.scalar(
+                select(Recipe)
+                .where(Recipe.id == self.recipe.id)
+                .options(selectinload(Recipe.cook_logs))
+            )
+            assert recipe is not None
+            # Ratings: [3.0, 2.0, 4.0] -> avg 3.0 -> bonus 24.0
+            self.assertAlmostEqual(
+                recipe_rating_bonus(recipe, meal_logs=meal_logs, foods=foods),
+                24.0,
+                places=4,
+            )
+
+        # Verify /api/foods/recommendations picks up MealLogFood.rating=4.5 for takeout_food
+        # and deduplicated rating 3.0 (not >= 4!) for recipe_food
+        recs = self.client.get(
+            "/api/foods/recommendations",
+            params={"now": "2026-06-10T12:00:00", "meal_type": "lunch"},
+        )
+        self.assertEqual(recs.status_code, 200, recs.text)
+        items_by_id = {item["food"]["id"]: item for item in recs.json()["items"]}
+        self.assertIn("高评分", items_by_id[self.takeout_food.id]["reasons"])
+        self.assertNotIn("高评分", items_by_id[self.recipe_food.id]["reasons"])
+
+    def test_ai_meal_log_multi_dish_plan_item_and_departed_participant_update_details(self) -> None:
+        with self.SessionLocal() as db:
+            plan = FoodPlanItem(
+                id="plan-second-dish",
+                family_id=self.family.id,
+                food_id=self.snack_food.id,
+                plan_date=date(2026, 6, 5),
+                meal_type=MealType.DINNER,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(plan)
+            db.commit()
+            db.refresh(plan)
+
+            # Plan food is at index 1 (NOT index 0) -> must succeed!
+            result, _ = execute_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "date": "2026-06-05",
+                    "mealType": MealType.DINNER.value,
+                    "foods": [
+                        {"foodId": self.takeout_food.id, "name": self.takeout_food.name, "servings": 1, "rating": 4.25},
+                        {"foodId": self.snack_food.id, "name": self.snack_food.name, "servings": 1},
+                    ],
+                    "participantUserIds": [self.user.id],
+                    "planItemId": plan.id,
+                    "planItemBaseUpdatedAt": plan.updated_at.isoformat(),
+                },
+                assert_updated_at_matches=lambda **_kwargs: None,
+            )
+            db.commit()
+            refreshed_plan = db.get(FoodPlanItem, plan.id)
+            assert refreshed_plan is not None
+            self.assertEqual(refreshed_plan.status, "cooked")
+            self.assertEqual(refreshed_plan.meal_log_id, result["id"])
+            ratings = {entry["food_id"]: entry["rating"] for entry in result["food_entries"]}
+            self.assertEqual(ratings[self.takeout_food.id], 4.3)
+
+            # Plan food NOT in any meal entry -> must still fail with AIConflictError
+            other_plan = FoodPlanItem(
+                id="plan-unmatched",
+                family_id=self.family.id,
+                food_id=self.recipe_food.id,
+                plan_date=date(2026, 6, 5),
+                meal_type=MealType.DINNER,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(other_plan)
+            db.commit()
+            db.refresh(other_plan)
+            with self.assertRaises(AIConflictError):
+                execute_meal_log_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "date": "2026-06-05",
+                        "mealType": MealType.DINNER.value,
+                        "foods": [
+                            {"foodId": self.takeout_food.id, "name": self.takeout_food.name, "servings": 1},
+                            {"foodId": self.snack_food.id, "name": self.snack_food.name, "servings": 1},
+                        ],
+                        "participantUserIds": [self.user.id],
+                        "planItemId": other_plan.id,
+                        "planItemBaseUpdatedAt": other_plan.updated_at.isoformat(),
+                    },
+                    assert_updated_at_matches=lambda **_kwargs: None,
+                )
+            db.rollback()
+
+            # Historical meal with a departed member: update_details omitting/empty participantUserIds must succeed and keep departed member
+            historical = MealLog(
+                id="meal-historical",
+                family_id=self.family.id,
+                date=date(2026, 5, 20),
+                meal_type=MealType.DINNER,
+                participant_user_ids=[self.user.id, self.departed.id],
+                notes="旧备注",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(historical)
+            db.flush()
+            db.add(
+                MealLogFood(
+                    id="entry-historical",
+                    meal_log_id=historical.id,
+                    food_id=self.takeout_food.id,
+                    servings=Decimal("1"),
+                    note="",
+                )
+            )
+            db.commit()
+            db.refresh(historical)
+
+            updated, _ = execute_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "update_details",
+                    "targetId": historical.id,
+                    "baseUpdatedAt": historical.updated_at.isoformat(),
+                    "payload": {
+                        "participantUserIds": [],
+                        "notes": "补充后的备注",
+                        "mood": "开心",
+                        "mediaIds": [],
+                    },
+                },
+                assert_updated_at_matches=lambda **_kwargs: None,
+            )
+            db.commit()
+            self.assertEqual(updated["notes"], "补充后的备注")
+            self.assertEqual(updated["mood"], "开心")
+            self.assertEqual(sorted(updated["participant_user_ids"]), sorted([self.user.id, self.departed.id]))
+
+            # Explicit participantUserIds with departed member must still fail validation
+            with self.assertRaises(ValueError):
+                execute_meal_log_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "update_details",
+                        "targetId": historical.id,
+                        "baseUpdatedAt": historical.updated_at.isoformat(),
+                        "payload": {
+                            "participantUserIds": [self.user.id, self.departed.id],
+                            "notes": "试图提交离场成员",
+                            "mood": "",
+                            "mediaIds": [],
+                        },
+                    },
+                    assert_updated_at_matches=lambda **_kwargs: None,
+                )
+            db.rollback()
+
+    def test_optional_participant_user_ids_and_hash_compatibility_on_record_and_plan_complete(self) -> None:
+        # 1. canonical_record_request_hash backward compatibility when participant_user_ids is None
+        req_none = RecordMealRequest.model_validate(
+            {
+                "client_request_id": "req-hash-1",
+                "date": "2026-06-06",
+                "meal_type": "lunch",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "notes": "hello",
+                "mood": "good",
+            }
+        )
+        legacy_payload = {
+            "date": "2026-06-06",
+            "meal_type": "lunch",
+            "target": {"kind": "new"},
+            "new_foods": [],
+            "entries": [
+                {
+                    "food_id": self.takeout_food.id,
+                    "client_food_id": None,
+                    "servings": "1",
+                    "note": "",
+                    "rating": None,
+                }
+            ],
+            "plan_item_completions": [],
+            "notes": "hello",
+            "mood": "good",
+        }
+        expected_legacy_hash = hashlib.sha256(
+            json.dumps(legacy_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(canonical_record_request_hash(req_none), expected_legacy_hash)
+
+        req_p1 = RecordMealRequest.model_validate(
+            {
+                "client_request_id": "req-hash-2",
+                "date": "2026-06-06",
+                "meal_type": "lunch",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [self.member.id, self.user.id],
+                "notes": "hello",
+                "mood": "good",
+            }
+        )
+        req_p2 = RecordMealRequest.model_validate(
+            {
+                "client_request_id": "req-hash-3",
+                "date": "2026-06-06",
+                "meal_type": "lunch",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [self.user.id, self.member.id],
+                "notes": "hello",
+                "mood": "good",
+            }
+        )
+        self.assertEqual(canonical_record_request_hash(req_p1), canonical_record_request_hash(req_p2))
+        self.assertNotEqual(canonical_record_request_hash(req_none), canonical_record_request_hash(req_p1))
+
+        # 2. POST /api/meal-logs/record with participant_user_ids on new target
+        rec_res = self.client.post(
+            "/api/meal-logs/record",
+            json={
+                "client_request_id": "rec-part-1",
+                "date": "2026-06-06",
+                "meal_type": "lunch",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [self.member.id, self.user.id],
+            },
+        )
+        self.assertEqual(rec_res.status_code, 200, rec_res.text)
+        meal_body = rec_res.json()["meal_log"]
+        self.assertEqual(
+            sorted(meal_body["participant_user_ids"]),
+            sorted([self.user.id, self.member.id]),
+        )
+
+        # Cross-family participant -> 404
+        bad_rec = self.client.post(
+            "/api/meal-logs/record",
+            json={
+                "client_request_id": "rec-part-bad",
+                "date": "2026-06-06",
+                "meal_type": "dinner",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [self.other_user.id],
+            },
+        )
+        self.assertEqual(bad_rec.status_code, 404, bad_rec.text)
+
+        # Existing target + participant_user_ids -> 422
+        existing_rec = self.client.post(
+            "/api/meal-logs/record",
+            json={
+                "client_request_id": "rec-part-existing",
+                "date": "2026-06-06",
+                "meal_type": "lunch",
+                "target": {
+                    "kind": "existing",
+                    "meal_log_id": meal_body["id"],
+                    "expected_row_version": meal_body["row_version"],
+                },
+                "entries": [{"food_id": self.snack_food.id, "servings": 1}],
+                "participant_user_ids": [self.user.id],
+            },
+        )
+        self.assertEqual(existing_rec.status_code, 422, existing_rec.text)
+
+        # 3. POST /api/food-plan/{id}/complete with participant_user_ids
+        with self.SessionLocal() as db:
+            plan_ok = FoodPlanItem(
+                id="plan-part-ok",
+                family_id=self.family.id,
+                food_id=self.takeout_food.id,
+                plan_date=date(2026, 6, 7),
+                meal_type=MealType.LUNCH,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            plan_bad = FoodPlanItem(
+                id="plan-part-bad",
+                family_id=self.family.id,
+                food_id=self.snack_food.id,
+                plan_date=date(2026, 6, 7),
+                meal_type=MealType.DINNER,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([plan_ok, plan_bad])
+            db.commit()
+            db.refresh(plan_ok)
+            db.refresh(plan_bad)
+            ok_ts = plan_ok.updated_at.isoformat()
+            bad_ts = plan_bad.updated_at.isoformat()
+
+        comp_ok = self.client.post(
+            "/api/food-plan/plan-part-ok/complete",
+            json={
+                "food_plan_item_base_updated_at": ok_ts,
+                "participant_user_ids": [self.member.id, self.user.id],
+            },
+        )
+        self.assertEqual(comp_ok.status_code, 200, comp_ok.text)
+        self.assertEqual(
+            sorted(comp_ok.json()["participant_user_ids"]),
+            sorted([self.user.id, self.member.id]),
+        )
+
+        # Cross-family participant -> 404
+        comp_bad = self.client.post(
+            "/api/food-plan/plan-part-bad/complete",
+            json={
+                "food_plan_item_base_updated_at": bad_ts,
+                "participant_user_ids": [self.other_user.id],
+            },
+        )
+        self.assertEqual(comp_bad.status_code, 404, comp_bad.text)
+
+        # Target meal log + participant_user_ids -> 422
+        comp_existing_err = self.client.post(
+            "/api/food-plan/plan-part-bad/complete",
+            json={
+                "food_plan_item_base_updated_at": bad_ts,
+                "target_meal_log_id": meal_body["id"],
+                "expected_meal_log_row_version": meal_body["row_version"],
+                "participant_user_ids": [self.user.id],
+            },
+        )
+        self.assertEqual(comp_existing_err.status_code, 422, comp_existing_err.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

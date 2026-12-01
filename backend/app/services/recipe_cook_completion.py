@@ -50,6 +50,7 @@ from app.services.inventory_versions import (
     require_expected_version,
 )
 from app.services.meal_log_references import (
+    MealLogReferenceError,
     ValidatedMealLogReferences,
     lock_and_validate_meal_log_references,
     normalize_and_validate_participant_user_ids,
@@ -63,7 +64,14 @@ from app.services.meal_log_versions import (
     lock_meal_log_write_targets,
     require_meal_log_version,
 )
-from app.services.meal_log_writes import MealEntryWrite, append_meal_log_entries, create_meal_log_with_entries
+from app.services.meal_log_writes import (
+    DUPLICATE_MEAL_LOG_FOOD_CODE,
+    DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
+    MealEntryWrite,
+    append_meal_log_entries,
+    canonicalize_meal_rating,
+    create_meal_log_with_entries,
+)
 from app.services.recipe_food_sync import ensure_food_for_recipe
 
 COMPLETION_RESULT_VERSION = 1
@@ -705,6 +713,8 @@ def validate_target_meal_log_for_completion(
     meal_log: MealLog,
     *,
     command: RecipeCookCompletionCommand,
+    recipe: Recipe | None = None,
+    locked_foods: Mapping[str, Food] | None = None,
 ) -> None:
     """First business checks after target MealLog is locked (before inventory mutation)."""
     if meal_log.date != command.cook_date or meal_log.meal_type != command.meal_type:
@@ -716,6 +726,19 @@ def validate_target_meal_log_for_completion(
     if command.expected_meal_log_row_version is None:
         raise CompletionConflict("meal_log_target_invalid", "加入已有餐时必须提供 expected_meal_log_row_version")
     require_meal_log_version(meal_log, command.expected_meal_log_row_version)
+    if recipe is not None and locked_foods is not None:
+        for existing_food in locked_foods.values():
+            if (
+                existing_food.family_id == command.family_id
+                and existing_food.recipe_id == recipe.id
+                and existing_food.type == FoodType.SELF_MADE.value
+            ):
+                if any(entry.food_id == existing_food.id for entry in meal_log.food_entries):
+                    raise MealLogReferenceError(
+                        DUPLICATE_MEAL_LOG_FOOD_CODE,
+                        DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
+                    )
+                break
 
 
 def create_completion_meal_log(
@@ -728,7 +751,12 @@ def create_completion_meal_log(
 ) -> MealLog:
     if food.id not in references.foods_by_id:
         raise CompletionConflict("meal_log_food_not_found", "食物不存在或不属于当前家庭")
-    entry = MealEntryWrite(food_id=food.id, servings=command.servings, note="", rating=None)
+    entry = MealEntryWrite(
+        food_id=food.id,
+        servings=command.servings,
+        note="",
+        rating=canonicalize_meal_rating(command.rating),
+    )
     if target_meal_log is not None:
         # Version/date already validated immediately after locks; only append here.
         append_meal_log_entries(db, meal_log=target_meal_log, entries=[entry])
@@ -946,7 +974,12 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
         locked_foods=locked_foods,
     )
     if target_meal_log is not None:
-        validate_target_meal_log_for_completion(target_meal_log, command=normalized_command)
+        validate_target_meal_log_for_completion(
+            target_meal_log,
+            command=normalized_command,
+            recipe=recipe,
+            locked_foods=locked_foods,
+        )
     consumed_items = apply_locked_inventory_plan(
         db,
         plan=plan,

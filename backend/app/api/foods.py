@@ -39,6 +39,7 @@ from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryCon
 from app.services.ingredient_units import UnitConversionError
 from app.services.inventory_usage import load_available_inventory_by_ingredient, recipe_availability_summary
 from app.services.meal_log_foods import is_food_recommendation_eligible
+from app.services.meal_log_writes import collect_food_ratings
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_food
 
@@ -208,9 +209,15 @@ def _score_food(
         add(70, "favorite")
     if usage_count >= 3:
         add(45, "frequent")
-    if food.rating is not None and food.rating >= 4:
+    meal_ratings = collect_food_ratings(food, meal_logs)
+    effective_rating = (
+        sum(meal_ratings) / len(meal_ratings)
+        if meal_ratings
+        else (float(food.rating) if food.rating is not None else None)
+    )
+    if effective_rating is not None and effective_rating >= 4:
         add(55, "high_rating")
-    elif food.rating is not None and food.rating < 3:
+    elif effective_rating is not None and effective_rating < 3:
         add(-20)
     if food.repurchase is True:
         add(45, "repurchase")

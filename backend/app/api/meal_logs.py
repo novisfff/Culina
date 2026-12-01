@@ -47,7 +47,12 @@ from app.services.meal_log_versions import (
     lock_meal_log_write_targets,
     require_meal_log_version,
 )
-from app.services.meal_log_writes import MealEntryWrite, append_meal_log_entries, create_meal_log_with_entries
+from app.services.meal_log_writes import (
+    MealEntryWrite,
+    append_meal_log_entries,
+    canonicalize_meal_rating,
+    create_meal_log_with_entries,
+)
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
 from app.services.serializers import serialize_meal_log
@@ -201,7 +206,7 @@ def create_meal_log(
                 food_id=item.food_id,
                 servings=Decimal(str(item.servings)),
                 note=item.note,
-                rating=Decimal(str(item.rating)) if item.rating is not None else None,
+                rating=canonicalize_meal_rating(item.rating),
             )
             for item in payload.food_entries
         ],
@@ -388,7 +393,7 @@ def update_meal_log(
             entry = entries_by_id.get(item.id)
             if entry is None:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Meal food entry not found")
-            entry.rating = item.rating
+            entry.rating = canonicalize_meal_rating(item.rating)
 
     if payload.media_ids is not None:
         replace_media_assets(

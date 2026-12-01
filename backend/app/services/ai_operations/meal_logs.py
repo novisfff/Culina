@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any
 
 from pydantic import ValidationError
@@ -29,7 +29,11 @@ from app.services.meal_log_versions import (
     bump_meal_log_collection,
     lock_meal_log_write_targets,
 )
-from app.services.meal_log_writes import MealEntryWrite, create_meal_log_with_entries
+from app.services.meal_log_writes import (
+    MealEntryWrite,
+    canonicalize_meal_rating,
+    create_meal_log_with_entries,
+)
 from app.services.meal_recording import record_meal
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.serializers import serialize_meal_log
@@ -46,7 +50,6 @@ _RATING_FIELDS = {
     "before",
     "payload",
 }
-_RATING_QUANTUM = Decimal("0.1")
 _SIMPLE_MEAL_FIELDS = {
     "draftType",
     "schemaVersion",
@@ -73,12 +76,6 @@ _SIMPLE_MEAL_FOOD_ALLOWED_FIELDS = _SIMPLE_MEAL_FOOD_REQUIRED_FIELDS | {
     "stockCurrentQuantity",
     "stockUnit",
 }
-
-
-def _canonical_rating(value: float | Decimal | None) -> Decimal | None:
-    if value is None:
-        return None
-    return Decimal(str(value)).quantize(_RATING_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _rating_revert_eligible(items: object) -> bool:
@@ -307,26 +304,39 @@ def execute_meal_log_draft(
             )
         if action == "update_details":
             draft = payload.get("payload") or {}
-            participant_user_ids = draft.get("participantUserIds")
+            raw_participants = draft.get("participantUserIds")
+            explicit_participants = (
+                [str(value).strip() for value in raw_participants if str(value).strip()]
+                if isinstance(raw_participants, list)
+                else []
+            )
             notes = draft.get("notes")
             mood = draft.get("mood")
             media_ids = draft.get("mediaIds")
             try:
-                references = lock_and_validate_meal_log_references(
-                    db,
-                    family_id=family_id,
-                    actor_user_id=user_id,
-                    food_ids=[entry.food_id for entry in meal_log.food_entries],
-                    participant_user_ids=(
-                        participant_user_ids
-                        if participant_user_ids is not None
-                        else meal_log.participant_user_ids
-                    ),
-                    prelocked_foods=locked.foods_by_id,
-                )
+                if explicit_participants:
+                    references = lock_and_validate_meal_log_references(
+                        db,
+                        family_id=family_id,
+                        actor_user_id=user_id,
+                        food_ids=[entry.food_id for entry in meal_log.food_entries],
+                        participant_user_ids=explicit_participants,
+                        prelocked_foods=locked.foods_by_id,
+                    )
+                    meal_log.participant_user_ids = list(references.participant_user_ids)
+                else:
+                    # Non-participant updates preserve historical participants (including departed
+                    # members) while still validating foods against the current family.
+                    lock_and_validate_meal_log_references(
+                        db,
+                        family_id=family_id,
+                        actor_user_id=user_id,
+                        food_ids=[entry.food_id for entry in meal_log.food_entries],
+                        participant_user_ids=[user_id],
+                        prelocked_foods=locked.foods_by_id,
+                    )
             except MealLogReferenceError as exc:
                 raise ValueError(exc.message) from exc
-            meal_log.participant_user_ids = list(references.participant_user_ids)
             meal_log.notes = notes or ""
             meal_log.mood = mood or ""
             replace_media_assets(
@@ -367,8 +377,8 @@ def execute_meal_log_draft(
                 entry = entries_by_id.get(item.id)
                 if entry is None:
                     raise ValueError("评分草稿引用了不属于该餐食记录的食物项")
-                next_rating = _canonical_rating(item.rating)
-                before_rating = Decimal(str(entry.rating)) if entry.rating is not None else None
+                next_rating = canonicalize_meal_rating(item.rating)
+                before_rating = canonicalize_meal_rating(entry.rating)
                 if before_rating != next_rating:
                     changed_entries.append((entry, before_rating))
                 entry.rating = next_rating
@@ -466,7 +476,7 @@ def execute_meal_log_draft(
                 food_id=entry_payload.food_id,
                 servings=Decimal(str(entry_payload.servings)),
                 note=entry_payload.note,
-                rating=Decimal(str(entry_payload.rating)) if entry_payload.rating is not None else None,
+                rating=canonicalize_meal_rating(entry_payload.rating),
             )
             for entry_payload in request.food_entries
         ],
@@ -496,11 +506,11 @@ def execute_meal_log_draft(
         )
     plan_item_id = effective_payload.get("planItemId")
     if plan_item_id:
-        # Prefer the first food entry as the expected plan target; create path
-        # already validated foods and locked them via meal-log references.
+        # Match plan_item against any food included in this meal; create path
+        # already validated all foods and locked them via meal-log references.
         if not food_entries:
             raise AIConflictError("关联计划项需要至少一个食物")
-        expected_food_id = food_entries[0][0].id
+        expected_food_ids = [food.id for food, _ in food_entries]
         base_updated_raw = effective_payload.get("planItemBaseUpdatedAt")
         base_updated_at = None
         if base_updated_raw:
@@ -517,7 +527,7 @@ def execute_meal_log_draft(
                 family_id=family_id,
                 user_id=user_id,
                 item_id=str(plan_item_id),
-                expected_food_id=expected_food_id,
+                expected_food_ids=expected_food_ids,
                 base_updated_at=base_updated_at,
                 require_planned=True,
             )

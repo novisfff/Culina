@@ -150,6 +150,7 @@ class RecordMealRequest(BaseModel):
     new_foods: list[RecordMealNewFoodIn] = Field(default_factory=list)
     entries: list[RecordMealEntryIn] = Field(min_length=1)
     plan_item_completions: list[RecordMealPlanCompletionIn] = Field(default_factory=list)
+    participant_user_ids: list[str] | None = None
     notes: str = Field(default="", max_length=2000)
     mood: str = Field(default="", max_length=120)
 
@@ -188,6 +189,9 @@ class RecordMealRequest(BaseModel):
         plan_item_ids = [item.food_plan_item_id for item in self.plan_item_completions]
         if len(plan_item_ids) != len(set(plan_item_ids)):
             raise ValueError("plan_item_completions 中 food_plan_item_id 必须唯一")
+
+        if isinstance(self.target, RecordMealTargetExisting) and self.participant_user_ids is not None:
+            raise ValueError("追加到已有餐食时不能通过此接口修改参与人，请留空并单独更新餐食详情")
 
         return self
 

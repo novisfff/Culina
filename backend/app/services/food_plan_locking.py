@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -347,11 +347,20 @@ def lock_plan_item_after_food(
     family_id: str,
     user_id: str,
     item_id: str,
-    expected_food_id: str,
+    expected_food_id: str | None = None,
+    expected_food_ids: Collection[str] | None = None,
     base_updated_at: datetime | None = None,
     require_planned: bool = False,
 ) -> FoodPlanItem:
-    """Lock one FoodPlanItem after its Food parent is already locked."""
+    """Lock one FoodPlanItem after its Food parent(s) are already locked."""
+    allowed_food_ids: set[str] = set()
+    if expected_food_id is not None:
+        allowed_food_ids.add(expected_food_id)
+    if expected_food_ids is not None:
+        allowed_food_ids.update(str(value).strip() for value in expected_food_ids if str(value).strip())
+    if not allowed_food_ids:
+        raise FoodPlanConflict("food_plan_food_mismatch", "菜单计划关联的食物已变化，请刷新后重试")
+
     plan_item = db.scalar(
         select(FoodPlanItem)
         .where(
@@ -364,7 +373,7 @@ def lock_plan_item_after_food(
     )
     if plan_item is None:
         raise FoodPlanConflict("food_plan_item_not_found", "餐食计划不存在或已被删除")
-    if plan_item.food_id != expected_food_id:
+    if plan_item.food_id not in allowed_food_ids:
         raise FoodPlanConflict("food_plan_food_mismatch", "菜单计划关联的食物已变化，请刷新后重试")
     _assert_base_updated_at_matches(
         actual=plan_item.updated_at,

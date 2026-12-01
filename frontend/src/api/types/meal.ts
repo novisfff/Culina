@@ -75,6 +75,7 @@ export type RecordMealPayload = {
   new_foods?: RecordMealNewFoodPayload[];
   entries: RecordMealEntryPayload[];
   plan_item_completions?: RecordMealPlanCompletionPayload[];
+  participant_user_ids?: string[];
 };
 
 export type MealLogRecordStatus = 'applied' | 'reverted';
@@ -153,6 +154,7 @@ export type CompleteFoodPlanItemPayload = {
   food_plan_item_base_updated_at: string;
   target_meal_log_id?: string | null;
   expected_meal_log_row_version?: number | null;
+  participant_user_ids?: string[];
 };
 
 export type MealInsightKind =
