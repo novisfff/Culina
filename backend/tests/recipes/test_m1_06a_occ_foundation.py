@@ -992,7 +992,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
     # 1. Echoing the exact rowVersion from resolution succeeds.
     echoed_validation = validate_intent_evidence(
         evidence={
-            "clarity": "explicit_context_resolved",
+            "intentClarity": "explicit_context_resolved",
             "sourceQuotes": [],
             "resolutionSources": [
                 {
@@ -1011,12 +1011,13 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         requirements=(requirement,),
     )
     assert "targetId" in echoed_validation.verified_fields
+    assert echoed_validation.clarity == "explicit_context_resolved"
     assert "resolution_source_untrusted" not in echoed_validation.reason_codes
 
     # 2. Omitting rowVersion remains accepted and backfills the server version.
     omitted_validation = validate_intent_evidence(
         evidence={
-            "clarity": "explicit_context_resolved",
+            "intentClarity": "explicit_context_resolved",
             "sourceQuotes": [],
             "resolutionSources": [
                 {
@@ -1039,7 +1040,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
     # 3. Forging a mismatched rowVersion is rejected.
     forged_validation = validate_intent_evidence(
         evidence={
-            "clarity": "explicit_context_resolved",
+            "intentClarity": "explicit_context_resolved",
             "sourceQuotes": [],
             "resolutionSources": [
                 {
@@ -1137,6 +1138,68 @@ def test_attach_image_job_replay_is_idempotent_with_replace_anchor(db: Session) 
         )
     )
     assert [asset.id for asset in food_assets_second] == [asset.id for asset in food_assets_first]
+
+    # Non-recipe/meal_log entity (e.g. food): replaying a previously bound AI image job
+    # after the user uploaded a real photo must skip rather than overwrite/detach the upload.
+    standalone_food = Food(
+        id="food-06a-replay-guard",
+        family_id="family-06a",
+        name="手工水饺",
+        type=FoodType.READY_MADE,
+        category="主食",
+        stock_quantity=Decimal("1"),
+        stock_unit="袋",
+        storage_location="冷冻",
+        created_by="user-06a",
+        updated_by="user-06a",
+    )
+    db.add(standalone_food)
+    db.flush()
+    food_ai_photo = _create_media_asset(db, asset_id="photo-food-ai-replay", source=MediaSource.AI)
+    food_ai_job = _create_succeeded_image_job(
+        db,
+        job_id="job-food-replay-guard",
+        generated_media_id=food_ai_photo.id,
+    )
+    attach_image_generation_job_to_entity(
+        db,
+        family_id="family-06a",
+        job_id=food_ai_job.id,
+        entity_type="food",
+        entity_id=standalone_food.id,
+        bump_parent=True,
+    )
+    db.commit()
+    assert food_ai_job.bind_status == "bound"
+    assert food_ai_photo.entity_id == standalone_food.id
+
+    # User replaces AI cover with an original uploaded photo.
+    food_ai_photo.entity_type = None
+    food_ai_photo.entity_id = None
+    food_upload = _create_media_asset(
+        db,
+        asset_id="photo-food-user-upload",
+        source=MediaSource.UPLOAD,
+        entity_type="food",
+        entity_id=standalone_food.id,
+    )
+    db.commit()
+
+    attach_image_generation_job_to_entity(
+        db,
+        family_id="family-06a",
+        job_id=food_ai_job.id,
+        entity_type="food",
+        entity_id=standalone_food.id,
+        bump_parent=True,
+    )
+    db.commit()
+    db.refresh(food_upload)
+    db.refresh(food_ai_photo)
+    assert food_ai_job.bind_status == "skipped"
+    assert food_upload.entity_type == "food"
+    assert food_upload.entity_id == standalone_food.id
+    assert food_ai_photo.entity_id is None
 
 
 def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(

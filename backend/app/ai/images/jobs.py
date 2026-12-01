@@ -717,6 +717,13 @@ def _bind_generated_asset_to_target(
             append_to_existing=append_to_existing,
         ):
             return "bound"
+        if _should_skip_late_bind(
+            current_assets=current_assets,
+            append_to_existing=append_to_existing,
+            replace_anchor_media_id=job.replace_anchor_media_id,
+        ):
+            job.bind_status = "skipped"
+            return "skipped"
 
     # Lock the generated asset AFTER any MealLog/Recipe/Food target locks (preserving the
     # strict lock order AIImageGenerationJob -> Recipe/MealLog -> Food -> MediaAsset) and
