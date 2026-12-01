@@ -156,13 +156,17 @@ def _find_duplicate_planned_item_id(
     meal_type: MealType,
     food_id: str,
     exclude_item_id: str | None = None,
+    fresh_snapshot_after_food_lock: bool = False,
 ) -> str | None:
     """Locate an existing planned FoodPlanItem in the same slot under a held Food lock.
 
-    Uses current session reads first (observing uncommitted same-transaction mutations),
-    and falls back to a committed MySQL read-only probe + PK FOR UPDATE re-check so
-    concurrent transactions with an earlier REPEATABLE READ snapshot cannot bypass
-    OPEN-001 deduplication without ever taking gap locks on food_plan_items.
+    Uses current session reads first (observing uncommitted same-transaction mutations).
+    When the caller may hold an earlier REPEATABLE READ snapshot on MySQL
+    (``fresh_snapshot_after_food_lock=False``), probes committed state on a spare
+    connection and fails closed if the pool cannot provide one. When the caller began
+    its transaction strictly by locking parent Food rows (``fresh_snapshot_after_food_lock=True``),
+    the current session's post-lock snapshot already observes all prior commits, so
+    single-connection pools (``DB_POOL_SIZE=1, DB_MAX_OVERFLOW=0``) work reliably.
     """
     is_mysql = _is_mysql_session(db)
     tried_ids: set[str] = {exclude_item_id} if exclude_item_id else set()
@@ -175,7 +179,7 @@ def _find_duplicate_planned_item_id(
             exclude_ids=tried_ids,
         )
         candidate_id = db.scalar(ordered_stmt)
-        if candidate_id is None and is_mysql:
+        if candidate_id is None and is_mysql and not fresh_snapshot_after_food_lock:
             probed, probed_row = _probe_committed_mysql_row(db, ordered_stmt)
             if not probed:
                 raise FoodPlanConflict(
@@ -219,6 +223,7 @@ def _assert_no_duplicate_planned_slot(
     meal_type: MealType,
     food: Food,
     exclude_item_id: str | None = None,
+    fresh_snapshot_after_food_lock: bool = False,
 ) -> None:
     duplicate_id = _find_duplicate_planned_item_id(
         db,
@@ -227,6 +232,7 @@ def _assert_no_duplicate_planned_slot(
         meal_type=meal_type,
         food_id=food.id,
         exclude_item_id=exclude_item_id,
+        fresh_snapshot_after_food_lock=fresh_snapshot_after_food_lock,
     )
     if duplicate_id is not None:
         meal_label = MEAL_TYPE_LABELS.get(_meal_type_value(meal_type), _meal_type_value(meal_type))
@@ -243,19 +249,26 @@ def _lock_intents(
     family_id: str,
     user_id: str,
     intents: Sequence[FoodPlanWriteIntent],
-) -> LockedFoodPlanTargets:
+) -> tuple[LockedFoodPlanTargets, bool]:
+    was_in_tx = db.in_transaction()
     discovered = discover_food_plan_write_intents(
         db,
         family_id=family_id,
         user_id=user_id,
         intents=intents,
     )
-    return lock_food_plan_write_intents(
+    # When we entered with no open transaction, end the unlocked discovery read
+    # before taking parent Food FOR UPDATE locks so MySQL REPEATABLE READ creates
+    # its snapshot strictly after all Food locks are held.
+    if not was_in_tx and db.in_transaction():
+        db.rollback()
+    locked = lock_food_plan_write_intents(
         db,
         family_id=family_id,
         user_id=user_id,
         intents=discovered,
     )
+    return locked, (not was_in_tx)
 
 
 def create_plan_items(
@@ -271,8 +284,9 @@ def create_plan_items(
     """Create one or more FoodPlanItem rows under Food lock with OPEN-001 deduplication."""
     if not specs:
         return []
+    fresh_snapshot_after_food_lock = False
     if locked is None:
-        locked = _lock_intents(
+        locked, fresh_snapshot_after_food_lock = _lock_intents(
             db,
             family_id=family_id,
             user_id=user_id,
@@ -311,6 +325,7 @@ def create_plan_items(
             plan_date=spec.plan_date,
             meal_type=meal_type,
             food=food,
+            fresh_snapshot_after_food_lock=fresh_snapshot_after_food_lock,
         )
         seen_slots.add(slot_key)
         resolved_rows.append((spec, meal_type, food))
@@ -384,6 +399,7 @@ def update_plan_item(
     if spec.status is not None:
         validate_food_plan_status_update(spec.status)
 
+    fresh_snapshot_after_food_lock = False
     if locked is None:
         action = (
             "set_status"
@@ -396,7 +412,7 @@ def update_plan_item(
             )
             else "update"
         )
-        locked = _lock_intents(
+        locked, fresh_snapshot_after_food_lock = _lock_intents(
             db,
             family_id=family_id,
             user_id=user_id,
@@ -455,6 +471,7 @@ def update_plan_item(
             meal_type=next_meal_type,
             food=next_food,
             exclude_item_id=item.id,
+            fresh_snapshot_after_food_lock=fresh_snapshot_after_food_lock,
         )
 
     before_material = (item.food_id, item.plan_date, current_meal_type)
@@ -523,7 +540,7 @@ def delete_plan_item(
 ) -> dict[str, Any]:
     """Delete an unlinked FoodPlanItem under Food -> FoodPlanItem lock."""
     if locked is None:
-        locked = _lock_intents(
+        locked, _ = _lock_intents(
             db,
             family_id=family_id,
             user_id=user_id,

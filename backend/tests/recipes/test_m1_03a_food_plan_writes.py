@@ -11,7 +11,8 @@ from app.ai.errors import AIConflictError
 from app.ai.tools.draft_validation import normalize_meal_plan_draft
 from app.core.enums import ActivityHighlightKind, MealType
 from app.models.domain import ActivityLog, Food, FoodPlanItem, MealLog, SearchDocument, SearchIndexJob
-from app.services import food_plan_writes
+from app.services import food_plan_writes, food_writes
+from app.services.food_plan_locking import FoodPlanConflict
 from app.services.ai_operations.draft_specs.common import DRAFT_APPROVAL_BASE_CONFIGS
 from app.services.ai_operations.draft_specs.planning import _approval_config_for_meal_plan
 from app.services.ai_operations.meal_logs import execute_meal_log_draft
@@ -690,18 +691,174 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
         self.assertEqual(current.status_code, 200, current.text)
         self.assertEqual(current.json()["note"], "默认备注")
 
-    def test_mysql_probe_unavailable_fails_closed_with_retryable_409(self) -> None:
+    def test_single_connection_mysql_rest_create_and_update_succeed_and_block_duplicates(self) -> None:
         food = self._create_instant_food("葱油拌面")
         with (
             patch.object(food_plan_writes, "_is_mysql_session", return_value=True),
             patch.object(food_plan_writes, "_probe_committed_mysql_row", return_value=(False, None)),
         ):
-            res = self.client.post(
+            # Empty slots must succeed when REST ended auth read tx before locking parent Food.
+            plan_1_res = self.client.post(
                 "/api/food-plan",
-                json={"food_id": food["id"], "plan_date": "2026-07-23", "meal_type": "dinner", "note": "池满测试"},
+                json={"food_id": food["id"], "plan_date": "2026-07-23", "meal_type": "dinner", "note": "单连接创建1"},
             )
-        self.assertEqual(res.status_code, 409, res.text)
-        self.assertEqual(res.json()["detail"]["code"], "food_plan_targets_changed")
+            self.assertEqual(plan_1_res.status_code, 201, plan_1_res.text)
+            plan_1 = plan_1_res.json()
+
+            plan_2_res = self.client.post(
+                "/api/food-plan",
+                json={"food_id": food["id"], "plan_date": "2026-07-24", "meal_type": "dinner", "note": "单连接创建2"},
+            )
+            self.assertEqual(plan_2_res.status_code, 201, plan_2_res.text)
+            plan_2 = plan_2_res.json()
+
+            # Duplicate slot is still rejected using the post-Food-lock snapshot.
+            dup_res = self.client.post(
+                "/api/food-plan",
+                json={"food_id": food["id"], "plan_date": "2026-07-23", "meal_type": "dinner", "note": "重复"},
+            )
+            self.assertEqual(dup_res.status_code, 409, dup_res.text)
+            self.assertEqual(dup_res.json()["detail"]["code"], "food_plan_duplicate_planned")
+            self.assertEqual(dup_res.json()["detail"]["existing_plan_item_id"], plan_1["id"])
+
+            # Moving plan_2 to an empty slot succeeds; moving it onto plan_1's slot returns 409.
+            move_ok = self.client.patch(
+                f"/api/food-plan/{plan_2['id']}",
+                json={"plan_date": "2026-07-25", "expected_row_version": plan_2["row_version"]},
+            )
+            self.assertEqual(move_ok.status_code, 200, move_ok.text)
+
+            move_dup = self.client.patch(
+                f"/api/food-plan/{plan_2['id']}",
+                json={"plan_date": "2026-07-23", "expected_row_version": move_ok.json()["row_version"]},
+            )
+            self.assertEqual(move_dup.status_code, 409, move_dup.text)
+            self.assertEqual(move_dup.json()["detail"]["code"], "food_plan_duplicate_planned")
+
+    def test_mysql_probe_unavailable_with_open_tx_fails_closed_with_retryable_409(self) -> None:
+        food = self._create_instant_food("阳春面")
+        with self.SessionLocal() as db:
+            # Simulate an already-open REPEATABLE READ transaction (e.g. AI DraftCommitCoordinator).
+            self.assertEqual(db.scalar(select(Food.id).where(Food.id == food["id"])), food["id"])
+            self.assertTrue(db.in_transaction())
+            with (
+                patch.object(food_plan_writes, "_is_mysql_session", return_value=True),
+                patch.object(food_plan_writes, "_probe_committed_mysql_row", return_value=(False, None)),
+            ):
+                with self.assertRaises(FoodPlanConflict) as ctx:
+                    food_plan_writes.create_plan_items(
+                        db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        specs=[
+                            food_plan_writes.FoodPlanCreateSpec(
+                                food_id=food["id"],
+                                plan_date=date(2026, 7, 23),
+                                meal_type=MealType.DINNER,
+                                note="旧快照池满测试",
+                            )
+                        ],
+                    )
+            self.assertEqual(ctx.exception.code, "food_plan_targets_changed")
+            db.rollback()
         with self.SessionLocal() as db:
             rows = list(db.scalars(select(FoodPlanItem).where(FoodPlanItem.food_id == food["id"])))
             self.assertEqual(rows, [])
+
+    def test_food_search_job_catches_stale_meal_plan_documents_and_skips_unrelated_updates(self) -> None:
+        food = self._create_instant_food("牛奶", category="饮品")
+        plan = self._create_plan(food["id"], plan_date="2026-07-26", meal_type="breakfast", note="热一热")
+        self.assertGreaterEqual(self._process_pending_jobs(entity_type="food", entity_id=food["id"]), 1)
+        self.assertGreaterEqual(self._process_pending_jobs(entity_type="meal_plan", entity_id=plan["id"]), 1)
+
+        with self.SessionLocal() as db:
+            before_doc = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.family_id == self.family.id,
+                    SearchDocument.entity_type == "meal_plan",
+                    SearchDocument.entity_id == plan["id"],
+                )
+            )
+            self.assertIsNotNone(before_doc)
+            self.assertEqual(before_doc.metadata_json["food_name"], "牛奶")
+
+        # Simulate a stale-snapshot + exhausted-pool rename where write-time cascade missed the plan.
+        with patch.object(food_writes, "enqueue_meal_plan_reindex_for_food", return_value=0):
+            rename_res = self.client.patch(
+                f"/api/foods/{food['id']}",
+                json={
+                    "name": "无糖豆浆",
+                    "type": "instant",
+                    "category": "饮品",
+                    "flavor_tags": [],
+                    "suitable_meal_types": ["breakfast"],
+                    "source_name": "家里",
+                    "purchase_source": "",
+                    "scene": "",
+                    "notes": "",
+                    "routine_note": "",
+                    "price": None,
+                    "rating": None,
+                    "repurchase": False,
+                    "expiry_date": None,
+                    "stock_quantity": None,
+                    "stock_unit": "份",
+                    "favorite": False,
+                    "media_ids": [],
+                    "expected_row_version": food["row_version"],
+                },
+            )
+        self.assertEqual(rename_res.status_code, 200, rename_res.text)
+        renamed_food = rename_res.json()
+
+        # No meal_plan job existed before the food job ran; processing the food job must enqueue one.
+        with self.SessionLocal() as db:
+            queued_before_food_job = list(
+                db.scalars(
+                    select(SearchIndexJob.id).where(
+                        SearchIndexJob.family_id == self.family.id,
+                        SearchIndexJob.entity_type == "meal_plan",
+                        SearchIndexJob.entity_id == plan["id"],
+                        SearchIndexJob.status.in_(("queued", "pending")),
+                    )
+                )
+            )
+            self.assertEqual(queued_before_food_job, [])
+
+        self.assertGreaterEqual(self._process_pending_jobs(entity_type="food", entity_id=food["id"]), 1)
+        self.assertEqual(self._process_pending_jobs(entity_type="meal_plan", entity_id=plan["id"]), 1)
+
+        with self.SessionLocal() as db:
+            after_doc = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.family_id == self.family.id,
+                    SearchDocument.entity_type == "meal_plan",
+                    SearchDocument.entity_id == plan["id"],
+                )
+            )
+            self.assertIsNotNone(after_doc)
+            self.assertEqual(after_doc.title_text, "无糖豆浆")
+            self.assertEqual(after_doc.metadata_json["food_name"], "无糖豆浆")
+            plan_row = db.get(FoodPlanItem, plan["id"])
+            self.assertIsNotNone(plan_row)
+            self.assertEqual(plan_row.row_version, 1)
+
+        # Updating a field that does not affect meal_plan search documents must not enqueue extra meal_plan jobs.
+        fav_res = self.client.patch(
+            f"/api/foods/{food['id']}/favorite",
+            json={"favorite": True, "expected_row_version": renamed_food["row_version"]},
+        )
+        self.assertEqual(fav_res.status_code, 200, fav_res.text)
+        self._process_pending_jobs(entity_type="food", entity_id=food["id"])
+        with self.SessionLocal() as db:
+            extra_meal_plan_jobs = list(
+                db.scalars(
+                    select(SearchIndexJob.id).where(
+                        SearchIndexJob.family_id == self.family.id,
+                        SearchIndexJob.entity_type == "meal_plan",
+                        SearchIndexJob.entity_id == plan["id"],
+                        SearchIndexJob.status.in_(("queued", "pending")),
+                    )
+                )
+            )
+            self.assertEqual(extra_meal_plan_jobs, [])
