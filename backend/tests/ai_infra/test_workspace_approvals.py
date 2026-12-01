@@ -488,7 +488,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
             approval = data["included"]["approvals"][0]
             draft = data["included"]["drafts"][0]
 
-            with patch("app.services.ai_operations.recipes.ensure_food_for_recipe", side_effect=RuntimeError("sync failed")):
+            with patch("app.services.recipe_writes.ensure_food_for_recipe", side_effect=RuntimeError("sync failed")):
                 decision_response = self.client.post(
                     f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
                     json={

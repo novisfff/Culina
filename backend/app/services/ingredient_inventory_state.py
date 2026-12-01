@@ -15,14 +15,23 @@ from app.core.enums import (
     InventoryStatus,
 )
 from app.core.utils import create_id, utcnow
-from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem
+from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem, ShoppingListItem
 from app.schemas.ingredients import (
     ExactTransitionResolution,
     IngredientTrackingModeTransitionRequest,
     PresenceTransitionResolution,
 )
 from app.services.activity import log_activity
-from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.ingredient_units import (
+    get_supported_units,
+    normalize_unit_label,
+    quantize_quantity,
+)
+from app.services.inventory_operation_locking import (
+    InventoryTargetNotFoundError,
+    lock_inventory_targets,
+    probe_committed_mysql_ids,
+)
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
 from app.services.inventory_versions import (
     InventoryConflictError,
@@ -264,14 +273,15 @@ def _lock_tracking_transition_children(
     *,
     family_id: str,
     ingredient_id: str,
-) -> tuple[IngredientInventoryState | None, list[InventoryItem]]:
-    """Read and lock the complete State/InventoryItem child set after the parent lock."""
+) -> tuple[IngredientInventoryState | None, list[InventoryItem], list[ShoppingListItem]]:
+    """Read and lock State -> InventoryItem -> open ShoppingListItem in global lock order."""
     state = db.scalar(
         select(IngredientInventoryState)
         .where(
             IngredientInventoryState.family_id == family_id,
             IngredientInventoryState.ingredient_id == ingredient_id,
         )
+        .execution_options(populate_existing=True)
         .with_for_update()
     )
     items = list(
@@ -282,10 +292,120 @@ def _lock_tracking_transition_children(
                 InventoryItem.ingredient_id == ingredient_id,
             )
             .order_by(InventoryItem.id.asc())
+            .execution_options(populate_existing=True)
             .with_for_update()
         )
     )
-    return state, items
+    open_shopping_ids_stmt = select(ShoppingListItem.id).where(
+        ShoppingListItem.family_id == family_id,
+        ShoppingListItem.ingredient_id == ingredient_id,
+        ShoppingListItem.food_id.is_(None),
+        ShoppingListItem.done.is_(False),
+    )
+    # Parent Ingredient is already locked FOR UPDATE, serializing writers for this
+    # ingredient. Discover candidate shopping IDs via non-locking session + committed
+    # MySQL reads, then lock strictly by PK to avoid secondary-index/gap locks on
+    # shopping_list_items that would block or deadlock unrelated ingredients.
+    # If the MySQL pool has no spare capacity for the committed-read probe, fall back
+    # to a current locking read so newly committed rows are never silently missed.
+    probed, probed_shopping_ids = probe_committed_mysql_ids(db, open_shopping_ids_stmt)
+    if probed:
+        candidate_shopping_ids = sorted(
+            {
+                *(str(item_id) for item_id in db.scalars(open_shopping_ids_stmt) if item_id),
+                *probed_shopping_ids,
+            }
+        )
+        if candidate_shopping_ids:
+            locked_candidates = list(
+                db.scalars(
+                    select(ShoppingListItem)
+                    .where(
+                        ShoppingListItem.family_id == family_id,
+                        ShoppingListItem.id.in_(candidate_shopping_ids),
+                    )
+                    .order_by(ShoppingListItem.id.asc())
+                    .execution_options(populate_existing=True)
+                    .with_for_update()
+                )
+            )
+            pending_shopping_items = [
+                item
+                for item in locked_candidates
+                if item.ingredient_id == ingredient_id
+                and item.food_id is None
+                and not item.done
+            ]
+        else:
+            pending_shopping_items = []
+    else:
+        pending_shopping_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.ingredient_id == ingredient_id,
+                    ShoppingListItem.food_id.is_(None),
+                    ShoppingListItem.done.is_(False),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+        )
+    return state, items, pending_shopping_items
+
+
+def sync_shopping_item_for_tracking_mode(
+    item: ShoppingListItem,
+    *,
+    ingredient: Ingredient,
+    target_mode: IngredientQuantityTrackingMode,
+    user_id: str,
+) -> None:
+    """Align a single ShoppingListItem with its Ingredient's quantity_tracking_mode."""
+    default_unit = normalize_unit_label(ingredient.default_unit)
+    if target_mode is IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
+        fallback_unit = default_unit or "份"
+        item.quantity_mode = IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
+        item.quantity = Decimal("1")
+        item.unit = normalize_unit_label(item.unit) or fallback_unit
+        item.display_label = (item.display_label or "").strip() or "需要补充"
+        item.updated_by = user_id
+        return
+
+    supported_units = set(get_supported_units(ingredient.default_unit, ingredient.unit_conversions))
+    item.quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
+    item.display_label = None
+    current_unit = normalize_unit_label(item.unit)
+    if not current_unit or (supported_units and current_unit not in supported_units):
+        item.unit = default_unit or "份"
+    else:
+        item.unit = current_unit
+    quantized_qty = (
+        quantize_quantity(Decimal(str(item.quantity)))
+        if item.quantity is not None
+        else Decimal("0")
+    )
+    item.quantity = quantized_qty if quantized_qty > 0 else Decimal("1")
+    item.updated_by = user_id
+
+
+def _sync_pending_shopping_items_for_tracking_mode(
+    pending_shopping_items: list[ShoppingListItem],
+    *,
+    ingredient: Ingredient,
+    target_mode: IngredientQuantityTrackingMode,
+    user_id: str,
+) -> None:
+    """Keep open ShoppingListItems aligned with their Ingredient's quantity_tracking_mode."""
+    for item in pending_shopping_items:
+        sync_shopping_item_for_tracking_mode(
+            item,
+            ingredient=ingredient,
+            target_mode=target_mode,
+            user_id=user_id,
+        )
 
 
 def _physical_remaining_batches(items: list[InventoryItem]) -> list[InventoryItem]:
@@ -450,8 +570,8 @@ def _transition_exact_to_presence(
     )
 
     # Ingredient is already locked. Use current locking reads for the complete
-    # State → InventoryItem subset so MySQL REPEATABLE READ cannot reuse an old snapshot.
-    locked_state, all_items = _lock_tracking_transition_children(
+    # State → InventoryItem → open ShoppingListItem subset so MySQL REPEATABLE READ cannot reuse an old snapshot.
+    locked_state, all_items, pending_shopping_items = _lock_tracking_transition_children(
         db,
         family_id=family_id,
         ingredient_id=ingredient.id,
@@ -547,6 +667,12 @@ def _transition_exact_to_presence(
     ingredient.quantity_tracking_mode = IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
     ingredient.default_low_stock_threshold = None
     _apply_presence_fields(state, ingredient=ingredient, resolution=resolution, user_id=user_id)
+    _sync_pending_shopping_items_for_tracking_mode(
+        pending_shopping_items,
+        ingredient=ingredient,
+        target_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+        user_id=user_id,
+    )
     bump_ingredient_collection(ingredient, user_id=user_id)
     db.flush()
 
@@ -629,8 +755,8 @@ def _transition_presence_to_exact(
     )
 
     # Historical exact rows remain in storage during presence mode. Lock the
-    # complete State → InventoryItem child set with current reads before retiring them.
-    locked_state, historical_items = _lock_tracking_transition_children(
+    # complete State → InventoryItem → open ShoppingListItem child set with current reads.
+    locked_state, historical_items, pending_shopping_items = _lock_tracking_transition_children(
         db,
         family_id=family_id,
         ingredient_id=ingredient.id,
@@ -707,6 +833,13 @@ def _transition_presence_to_exact(
 
     if locked_state is not None:
         _clear_state_for_exact_mode(locked_state, user_id=user_id)
+
+    _sync_pending_shopping_items_for_tracking_mode(
+        pending_shopping_items,
+        ingredient=ingredient,
+        target_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        user_id=user_id,
+    )
 
     db.flush()
     log_activity(

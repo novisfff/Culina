@@ -387,6 +387,18 @@ def _apply_shopping_item_operations(
 
         if action == "set_done":
             done = bool((operation.get("payload") or {}).get("done"))
+            before_sync_state: tuple[Any, Decimal, str, str | None] | None = None
+
+            def _check_before_set_done(row: ShoppingListItem) -> None:
+                nonlocal before_sync_state
+                _check_base_updated_at(row)
+                before_sync_state = (
+                    row.quantity_mode,
+                    Decimal(str(row.quantity)),
+                    row.unit,
+                    row.display_label,
+                )
+
             try:
                 item, before_done = set_shopping_item_done_record(
                     db,
@@ -394,14 +406,28 @@ def _apply_shopping_item_operations(
                     user_id=user_id,
                     item_id=target_id,
                     done=done,
-                    before_update_check=_check_base_updated_at,
+                    before_update_check=_check_before_set_done,
                     locked_targets=locked_targets,
                     activity_summary=lambda row: f"AI {'完成' if row.done else '恢复'}购物项 {row.title}",
                 )
             except ShoppingItemNotFoundError as exc:
                 raise AIConflictError("购物项不存在或已被删除") from exc
+            after_sync_state = (
+                item.quantity_mode,
+                Decimal(str(item.quantity)),
+                item.unit,
+                item.display_label,
+            )
+            resynced_fields = before_sync_state is not None and after_sync_state != before_sync_state
+            if resynced_fields and relaxed_concurrency:
+                raise AIConflictError("食材计量模式已变更，请刷新后重试")
             if eligible_mode == "restore":
-                if bool(item.ingredient_id) != bool(item.food_id) and before_done and not done:
+                if (
+                    not resynced_fields
+                    and bool(item.ingredient_id) != bool(item.food_id)
+                    and before_done
+                    and not done
+                ):
                     captured_items.append(
                         _shopping_revert_item(item, before={"done": True}, mode="restore")
                     )
