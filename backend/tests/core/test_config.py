@@ -46,6 +46,7 @@ def test_family_model_platform_limits_have_safe_defaults() -> None:
     assert settings.family_model_realtime_session_max_seconds == 300
     assert settings.media_access_url_ttl_seconds == 3600
     assert settings.realtime_websocket_ticket_ttl_seconds == 45
+    assert settings.model_usage_mode == "simple"
 
 
 def test_local_default_jwt_secret_is_non_empty_and_hs256_sized() -> None:
@@ -131,3 +132,14 @@ def test_media_storage_backend_validation_and_local_production_mode() -> None:
         Settings(_env_file=None, media_gc_orphan_ttl_hours=0)
     with pytest.raises(ValueError, match="MEDIA_GC_BATCH_SIZE"):
         Settings(_env_file=None, media_gc_batch_size=0)
+
+
+def test_model_usage_mode_validation_and_production_without_strict_ledger() -> None:
+    off_prod = production_settings(model_usage_mode="off", model_usage_required=False)
+    assert off_prod.model_usage_mode == "off"
+
+    simple_prod = production_settings(model_usage_mode="SIMPLE", model_usage_required=False)
+    assert simple_prod.model_usage_mode == "simple"
+
+    with pytest.raises(ValueError, match="MODEL_USAGE_MODE"):
+        Settings(_env_file=None, model_usage_mode="strict")

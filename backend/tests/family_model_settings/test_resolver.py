@@ -252,3 +252,26 @@ def test_resolve_dispatch_credential_rejects_destroyed_secret(
             resolver.resolve_dispatch_credential(binding, secret.id)
 
     assert raised.value.code == "family_model_secret_unavailable"
+
+
+def test_resolve_dispatch_credential_supports_direct_active_secret_without_reservation(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    prepared = _save_active_llm(family_model_api)
+    profile_id = str(prepared["profile"]["id"])
+    with family_model_api.session_factory() as db:
+        resolver = _resolver(family_model_api, db)
+        binding = resolver.resolve_active("family-a", "llm", "primary")
+        direct = resolver.resolve_dispatch_credential(binding, None)
+
+        assert direct.api_key == "sk-family-model-secret-marker"
+        assert direct.secret_version_id is not None
+
+        profile = db.get(FamilyModelProviderProfile, profile_id)
+        assert profile is not None
+        profile.credential_scope_checksum = "changed-scope-checksum"
+        db.commit()
+
+        with pytest.raises(FamilyModelSettingsError) as scope_err:
+            resolver.resolve_dispatch_credential(binding, None)
+        assert scope_err.value.code == "family_model_secret_unavailable"

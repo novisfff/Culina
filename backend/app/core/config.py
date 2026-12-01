@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     ai_trace_retention_days: int = 7
     ai_trace_max_request_bytes: int = 1024 * 1024
     ai_trace_max_response_bytes: int = 1024 * 1024
+    model_usage_mode: str = "simple"
     model_usage_required: bool = False
     model_usage_maintenance_enabled: bool = True
     model_usage_default_hard_limit: bool = False
@@ -181,6 +182,10 @@ class Settings(BaseSettings):
             raise ValueError("FAMILY_MODEL_TTS_MAX_CHARACTERS must be positive")
         if self.family_model_realtime_session_max_seconds <= 0:
             raise ValueError("FAMILY_MODEL_REALTIME_SESSION_MAX_SECONDS must be positive")
+        model_usage_mode = self.model_usage_mode.strip().lower()
+        if model_usage_mode not in {"off", "simple"}:
+            raise ValueError("MODEL_USAGE_MODE must be off or simple")
+        self.model_usage_mode = model_usage_mode
         if self.media_max_image_pixels <= 0:
             raise ValueError("MEDIA_MAX_IMAGE_PIXELS must be positive")
         if self.media_family_quota_bytes < 0:
@@ -246,8 +251,6 @@ class Settings(BaseSettings):
             missing.append("FRONTEND_ORIGIN with https://")
         if self.initial_admin_password == "CulinaAdmin123!":
             missing.append("INITIAL_ADMIN_PASSWORD without the documented default")
-        if not self.model_usage_required:
-            missing.append("MODEL_USAGE_REQUIRED=true")
         if not self.mysql_password:
             missing.append("MYSQL_PASSWORD")
         if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:
