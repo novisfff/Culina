@@ -421,8 +421,13 @@ def _seed_ai_route_context(
         tool_calls=[],
         created_by=user_id,
     )
+    db.add(conversation)
+    db.flush()
+    db.add(message)
+    db.flush()
+    db.add(run)
+    db.flush()
     message.run_id = run_id
-    db.add_all([conversation, message, run])
     db.commit()
     return conv_id, msg_id, run_id
 
