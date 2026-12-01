@@ -10,7 +10,6 @@ from app.core.enums import Difficulty, FoodType
 from app.core.utils import utcnow
 from app.models.domain import Food, Recipe
 from app.services.ai_auto_execution.policy_types import DraftExecutionReceipt
-from app.services.ai_operations.common import assert_updated_at_matches
 from app.services.ai_operations.drafts import normalize_ai_draft_payload
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.registry_types import DraftExecuteContext, DraftOperationRegistry
@@ -237,7 +236,7 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                     "schemaVersion": "recipe_cook_operation.v2",
                     "recipeId": recipe.id,
                     "title": recipe.title,
-                    "baseUpdatedAt": recipe.updated_at.isoformat(),
+                    "expectedRowVersion": int(recipe.row_version),
                     "before": {},
                     "servings": 1,
                     "date": date.today().isoformat(),
@@ -295,7 +294,6 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload=payload,
-                        assert_updated_at_matches=assert_updated_at_matches,
                         operation_idempotency_key=f"receipt-contract:{index}",
                         conversation_id="conversation-receipt-contract",
                     )
@@ -328,7 +326,6 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={},
-                    assert_updated_at_matches=assert_updated_at_matches,
                     operation_idempotency_key="receipt-contract:stale",
                 )
             )
@@ -343,7 +340,6 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={},
-                assert_updated_at_matches=assert_updated_at_matches,
                 operation_idempotency_key="receipt-contract:timing",
                 committed_at=committed_at,
                 revertible_until=revertible_until,

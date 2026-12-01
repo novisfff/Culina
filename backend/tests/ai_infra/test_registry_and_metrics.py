@@ -558,7 +558,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                         "operationId": "operation-1",
                         "action": "update",
                         "targetId": "target-1",
-                        "baseUpdatedAt": "2026-06-30T00:00:00+00:00",
+                        "expectedRowVersion": 1,
                     }
                 ]
             }
@@ -573,7 +573,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                                 "operationId": "operation-1",
                                 "action": "delete",
                                 "targetId": "target-1",
-                                "baseUpdatedAt": "2026-06-30T00:00:00+00:00",
+                                "expectedRowVersion": 1,
                             }
                         ]
                     },
@@ -609,7 +609,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             ingredient_update = {
                 "action": "update",
                 "targetId": "ingredient-tomato",
-                "baseUpdatedAt": "2026-06-30T00:00:00+00:00",
+                "expectedRowVersion": 1,
                 "payload": {"name": "番茄"},
             }
             with self.assertRaisesRegex(ValueError, "确认阶段不能修改操作类型、目标或版本基线"):
@@ -629,7 +629,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                     "schemaVersion": f"{draft_type}_operation.v1",
                     "action": "update" if draft_type != "meal_log" else "update_details",
                     "targetId": f"{target_prefix}-target",
-                    "baseUpdatedAt": "2026-06-30T00:00:00+00:00",
+                    "expectedRowVersion": 1,
                     "before": {"name": "原对象"},
                     "payload": {"media_ids": []} if draft_type != "meal_log" else {"mediaIds": []},
                 }

@@ -118,7 +118,7 @@ class CreateFoodRequest(BaseModel):
 
 
 class UpdateFoodRequest(CreateFoodRequest):
-    # Optional for AI draft payloads (they use baseUpdatedAt); HTTP routes require it.
+    # Optional for AI draft payloads (they carry expectedRowVersion on the outer operation); HTTP routes require it.
     expected_row_version: int | None = Field(default=None, ge=1)
 
 

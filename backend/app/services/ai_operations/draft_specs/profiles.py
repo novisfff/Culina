@@ -191,7 +191,6 @@ def _execute_ingredient_profile(context: DraftExecuteContext) -> DraftExecutionR
         family_id=context.family_id,
         user_id=context.user_id,
         payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
     )
     if isinstance(ingredient_result, list):
         ingredient_ids = [ingredient.id for ingredient in ingredient_result]

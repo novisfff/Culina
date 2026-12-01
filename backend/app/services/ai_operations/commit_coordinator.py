@@ -27,10 +27,11 @@ from app.repos.ai_operations import (
     operation_for_draft_for_update,
 )
 from app.services.activity import log_activity
-from app.services.ai_auto_execution.policies._common import active_actor, version_matches
+from app.services.ai_auto_execution.policies._common import active_actor
 from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
 from app.services.ai_auto_execution.policy_types import (
     AutoExecutionPolicyContext,
+    ConcurrencyStrategy,
     DraftCommitRequest,
     DraftCommitResult,
     DraftExecutionReceipt,
@@ -42,7 +43,7 @@ from app.services.ai_operations.artifacts import (
     approval_decision_artifacts,
     build_approval_result_card,
 )
-from app.services.ai_operations.common import assert_updated_at_matches, is_database_lock_conflict
+from app.services.ai_operations.common import is_database_lock_conflict
 from app.services.ai_operations.executor import execute_ai_operation_draft
 from app.services.ai_operations.highlights import classify_approval_highlight
 from app.services.ai_operations.result_projection import (
@@ -544,6 +545,7 @@ class DraftCommitCoordinator:
             operation=operation,
             draft=locked_draft,
             locked_run=locked_run,
+            is_retry=retry_operation_id is not None,
         )
 
     @classmethod
@@ -555,6 +557,7 @@ class DraftCommitCoordinator:
         operation: AIOperation,
         draft: AITaskDraft,
         locked_run: AIAgentRun | None,
+        is_retry: bool = False,
     ) -> DraftCommitResult:
         receipt: DraftExecutionReceipt | None = None
         recipe_cook_effect = _payload_contains_recipe_cook(
@@ -562,6 +565,28 @@ class DraftCommitCoordinator:
             request.committed_payload,
         )
         revertible_until = request.committed_at + REVERT_WINDOW
+        concurrency_strategy: ConcurrencyStrategy = (
+            "entity_version"
+            if is_retry
+            else auto_execution_policy_registry.concurrency_strategy(
+                policy_key=(
+                    request.policy_key
+                    if request.execution_mode == "policy_auto"
+                    and request.policy_key == draft.policy_key
+                    and request.policy_version == draft.policy_version
+                    else None
+                ),
+                policy_version=(
+                    request.policy_version
+                    if request.execution_mode == "policy_auto"
+                    and request.policy_key == draft.policy_key
+                    and request.policy_version == draft.policy_version
+                    else None
+                ),
+                draft_type=draft.draft_type,
+                payload=request.committed_payload,
+            )
+        )
         try:
             with db.begin_nested():
                 receipt = execute_ai_operation_draft(
@@ -570,26 +595,8 @@ class DraftCommitCoordinator:
                     user_id=request.actor_user_id,
                     draft_type=draft.draft_type,
                     payload=request.committed_payload,
-                    assert_updated_at_matches=assert_updated_at_matches,
                     operation_idempotency_key=operation.idempotency_key,
-                    concurrency_strategy=auto_execution_policy_registry.concurrency_strategy(
-                        policy_key=(
-                            request.policy_key
-                            if request.execution_mode == "policy_auto"
-                            and request.policy_key == draft.policy_key
-                            and request.policy_version == draft.policy_version
-                            else None
-                        ),
-                        policy_version=(
-                            request.policy_version
-                            if request.execution_mode == "policy_auto"
-                            and request.policy_key == draft.policy_key
-                            and request.policy_version == draft.policy_version
-                            else None
-                        ),
-                        draft_type=draft.draft_type,
-                        payload=request.committed_payload,
-                    ),
+                    concurrency_strategy=concurrency_strategy,
                     conversation_id=request.conversation_id,
                     committed_at=request.committed_at,
                     revertible_until=revertible_until,
@@ -1098,19 +1105,30 @@ class DraftCommitCoordinator:
         if model is None:
             return True
 
+        def extract_expected_version(mapping: dict[str, Any]) -> Any:
+            if "expectedRowVersion" in mapping and mapping["expectedRowVersion"] is not None:
+                return mapping["expectedRowVersion"]
+            return mapping.get("expected_row_version")
+
         def target_matches(target_id: Any, expected: Any) -> bool:
-            if not target_id:
+            if (
+                not target_id
+                or isinstance(expected, bool)
+                or not isinstance(expected, int)
+                or expected < 1
+            ):
                 return False
-            target = db.get(model, str(target_id))
-            return bool(
-                target is not None
-                and target.family_id == draft.family_id
-                and version_matches(target.updated_at, expected)
+            target = db.scalar(
+                select(model)
+                .where(model.family_id == draft.family_id, model.id == str(target_id))
+                .execution_options(populate_existing=True)
             )
+            current_version = getattr(target, "row_version", None) if target is not None else None
+            return current_version is not None and int(current_version) == expected
 
         target_id = payload.get("targetId") or payload.get("target_id")
         if target_id:
-            return target_matches(target_id, payload.get("baseUpdatedAt") or payload.get("base_updated_at"))
+            return target_matches(target_id, extract_expected_version(payload))
 
         operations = payload.get("operations")
         if not isinstance(operations, list):
@@ -1123,7 +1141,7 @@ class DraftCommitCoordinator:
             if str(operation.get("action") or "") == "create":
                 continue
             operation_target_id = operation.get("targetId") or operation.get("target_id")
-            expected = operation.get("baseUpdatedAt") or operation.get("base_updated_at")
+            expected = extract_expected_version(operation)
             if not target_matches(operation_target_id, expected):
                 return False
         return True

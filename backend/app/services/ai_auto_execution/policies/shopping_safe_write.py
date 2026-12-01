@@ -47,7 +47,7 @@ _ITEM_FIELDS = {
     "title", "quantity", "unit", "ingredient_id", "food_id", "quantity_mode", "display_label", "reason",
 }
 _CREATE_OPERATION_FIELDS = {"operationId", "action", "payload"}
-_MUTATION_OPERATION_FIELDS = {"operationId", "action", "targetId", "baseUpdatedAt", "before", "payload"}
+_MUTATION_OPERATION_FIELDS = {"operationId", "action", "targetId", "expectedRowVersion", "before", "payload"}
 
 
 class ShoppingPolicyViolation(ValueError):

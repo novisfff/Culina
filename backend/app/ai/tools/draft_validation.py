@@ -271,24 +271,25 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                 }
             )
             continue
+        _reject_legacy_timestamp_occ(operation)
         target_id = str(operation.get("targetId") or operation.get("target_id") or "")
         target = shopping_by_id.get(target_id)
         if target is None:
             raise ValueError("购物清单操作必须引用真实购物项")
-        supplied_base_updated_at = operation.get("baseUpdatedAt") or operation.get("base_updated_at")
+        supplied_version = _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
         # Low-risk patch/set actions may omit the concurrency fact because the
         # server can bind the initial draft to the current target.  Preserve an
         # explicitly supplied value so manual approval still detects a stale
         # draft instead of silently refreshing its baseline.
-        if action in {"update", "set_done"} and phase == "proposal" and not supplied_base_updated_at:
-            base_updated_at = target.updated_at.isoformat()
+        if action in {"update", "set_done"} and phase == "proposal" and supplied_version is None:
+            expected_row_version = int(target.row_version)
         else:
-            base_updated_at = _normalize_base_updated_at(supplied_base_updated_at)
+            expected_row_version = _normalize_expected_row_version(supplied_version)
         normalized_record: dict[str, Any] = {
             "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
             "action": action,
             "targetId": target.id,
-            "baseUpdatedAt": base_updated_at,
+            "expectedRowVersion": expected_row_version,
             "before": _serialize_shopping_before(target),
             "payload": {"reason": str((operation.get("payload") or {}).get("reason") or "")},
         }
@@ -406,6 +407,7 @@ def _normalize_meal_plan_operation_draft(
                 }
             )
             continue
+        _reject_legacy_timestamp_occ(operation)
         target_id = str(operation.get("targetId") or operation.get("target_id") or "")
         target = plan_items_by_id.get(target_id)
         if target is None:
@@ -414,7 +416,9 @@ def _normalize_meal_plan_operation_draft(
             "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
             "action": action,
             "targetId": target.id,
-            "baseUpdatedAt": _normalize_base_updated_at(operation.get("baseUpdatedAt") or operation.get("base_updated_at")),
+            "expectedRowVersion": _normalize_expected_row_version(
+                _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
+            ),
             "before": _serialize_meal_plan_before(target),
             "payload": {"reason": str((operation.get("payload") or {}).get("reason") or "")},
         }
@@ -611,10 +615,26 @@ def normalize_meal_log_draft(
             )
         normalized_foods.append(normalized_food)
 
+    _reject_legacy_timestamp_occ(payload)
     plan_item_id = str(payload.get("planItemId") or payload.get("plan_item_id") or "") or None
+    supplied_plan_version = _extract_supplied_version(
+        payload,
+        "expectedPlanItemRowVersion",
+        "expected_plan_item_row_version",
+    )
     plan_item = None
+    expected_plan_item_row_version: int | None = None
     if plan_item_id:
         plan_item = _load_meal_plan_targets(db, family_id=family_id, user_id=user_id, ids=[plan_item_id])[plan_item_id]
+        if phase == "proposal" and supplied_plan_version is None:
+            expected_plan_item_row_version = int(plan_item.row_version)
+        else:
+            expected_plan_item_row_version = _normalize_expected_row_version(
+                supplied_plan_version,
+                field_name="expectedPlanItemRowVersion",
+            )
+    elif supplied_plan_version is not None:
+        raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
     return jsonable_encoder({
         "draftType": "meal_log",
         "schemaVersion": payload.get("schemaVersion") or "meal_log.v1",
@@ -626,11 +646,7 @@ def normalize_meal_log_draft(
         "mood": str(payload.get("mood") or ""),
         "mediaIds": [str(item) for item in payload.get("mediaIds") or payload.get("media_ids") or [] if str(item).strip()],
         "planItemId": plan_item.id if plan_item is not None else None,
-        "planItemBaseUpdatedAt": (
-            _normalize_base_updated_at(payload.get("planItemBaseUpdatedAt") or payload.get("plan_item_base_updated_at") or plan_item.updated_at.isoformat())
-            if plan_item is not None
-            else None
-        ),
+        "expectedPlanItemRowVersion": expected_plan_item_row_version,
     })
 
 
@@ -642,6 +658,7 @@ def _normalize_meal_log_operation_draft(
     payload: dict[str, Any],
     phase: str = "proposal",
 ) -> dict[str, Any]:
+    _reject_legacy_timestamp_occ(payload)
     action = str(payload.get("action") or "")
     if action not in {"create", "update_details", "rate_food", "update_composition"}:
         raise ValueError("餐食记录操作类型不正确")
@@ -663,11 +680,11 @@ def _normalize_meal_log_operation_draft(
     if not target_id:
         raise ValueError("餐食记录操作必须引用真实记录")
     meal_log = _load_meal_log_target(db, family_id=family_id, meal_log_id=target_id)
-    supplied_base_updated_at = payload.get("baseUpdatedAt") or payload.get("base_updated_at")
-    if action == "rate_food" and phase == "proposal" and not supplied_base_updated_at:
-        base_updated_at = meal_log.updated_at.isoformat()
+    supplied_version = _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
+    if action == "rate_food" and phase == "proposal" and supplied_version is None:
+        expected_row_version = int(meal_log.row_version)
     else:
-        base_updated_at = _normalize_base_updated_at(supplied_base_updated_at)
+        expected_row_version = _normalize_expected_row_version(supplied_version)
     if phase == "approval":
         if not isinstance(payload.get("before"), dict):
             raise ValueError("确认阶段缺少餐食记录原始快照")
@@ -680,11 +697,7 @@ def _normalize_meal_log_operation_draft(
             raise ValueError("餐食记录至少需要一个食物")
         request = UpdateMealCompositionRequest.model_validate(
             {
-                "expected_row_version": (
-                    payload.get("expectedRowVersion")
-                    if phase == "approval"
-                    else int(meal_log.row_version)
-                ),
+                "expected_row_version": expected_row_version,
                 "food_entries": [
                     {
                         "id": item.get("entryId") or item.get("entry_id"),
@@ -727,7 +740,6 @@ def _normalize_meal_log_operation_draft(
             "schemaVersion": "meal_log_operation.v1",
             "action": "update_composition",
             "targetId": meal_log.id,
-            "baseUpdatedAt": base_updated_at,
             "expectedRowVersion": request.expected_row_version,
             "before": before,
             "payload": {
@@ -737,10 +749,9 @@ def _normalize_meal_log_operation_draft(
         }
     if action == "update_details":
         incoming_payload = payload.get("payload") or {}
-        # AI drafts keep baseUpdatedAt OCC; expected_row_version is only required by the REST update schema.
         normalized = UpdateMealLogRequest.model_validate(
             {
-                "expected_row_version": 1,
+                "expected_row_version": expected_row_version,
                 "participant_user_ids": payload.get("payload", {}).get("participantUserIds") or payload.get("payload", {}).get("participant_user_ids"),
                 "notes": (payload.get("payload") or {}).get("notes"),
                 "mood": (payload.get("payload") or {}).get("mood"),
@@ -759,7 +770,7 @@ def _normalize_meal_log_operation_draft(
             "schemaVersion": "meal_log_operation.v1",
             "action": "update_details",
             "targetId": meal_log.id,
-            "baseUpdatedAt": base_updated_at,
+            "expectedRowVersion": expected_row_version,
             "before": before,
             "payload": {
                 "participantUserIds": list(normalized.get("participant_user_ids") or []),
@@ -775,7 +786,7 @@ def _normalize_meal_log_operation_draft(
     normalized_ratings = []
     for item in ratings:
         record = UpdateMealLogRequest.model_validate(
-            {"expected_row_version": 1, "food_entry_ratings": [item]}
+            {"expected_row_version": expected_row_version, "food_entry_ratings": [item]}
         ).model_dump(mode="json", exclude_none=True)["food_entry_ratings"][0]
         if record["id"] not in entry_ids:
             raise ValueError("评分草稿引用了不属于该餐食记录的食物项")
@@ -785,7 +796,7 @@ def _normalize_meal_log_operation_draft(
         "schemaVersion": "meal_log_operation.v1",
         "action": "rate_food",
         "targetId": meal_log.id,
-        "baseUpdatedAt": base_updated_at,
+        "expectedRowVersion": expected_row_version,
         "before": before,
         "payload": {"foodEntryRatings": normalized_ratings},
     }
@@ -805,9 +816,17 @@ def normalize_recipe_draft_for_tools(db: Session, *, family_id: str, payload: An
     }
 
 
-def normalize_recipe_cook_draft(db: Session, *, family_id: str, user_id: str, payload: Any) -> dict[str, Any]:
+def normalize_recipe_cook_draft(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    payload: Any,
+    phase: str = "proposal",
+) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("做菜草稿格式不正确")
+    _reject_legacy_timestamp_occ(payload)
     schema_version = require_recipe_cook_schema_version(payload)
     if "createMealLog" in payload or "create_meal_log" in payload:
         raise ValueError("recipe_cook_operation.v2 不支持 createMealLog 字段")
@@ -839,6 +858,29 @@ def normalize_recipe_cook_draft(db: Session, *, family_id: str, user_id: str, pa
         recipe_id=recipe.id,
         plan_item_id=str(plan_item_id) if plan_item_id else None,
     )
+    supplied_recipe_version = _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
+    if phase == "proposal" and supplied_recipe_version is None:
+        expected_row_version = int(recipe.row_version)
+    else:
+        expected_row_version = _normalize_expected_row_version(supplied_recipe_version)
+
+    supplied_plan_version = _extract_supplied_version(
+        payload,
+        "expectedPlanItemRowVersion",
+        "expected_plan_item_row_version",
+    )
+    expected_plan_item_row_version: int | None = None
+    if plan_item is not None:
+        if phase == "proposal" and supplied_plan_version is None:
+            expected_plan_item_row_version = int(plan_item.row_version)
+        else:
+            expected_plan_item_row_version = _normalize_expected_row_version(
+                supplied_plan_version,
+                field_name="expectedPlanItemRowVersion",
+            )
+    elif supplied_plan_version is not None:
+        raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
+
     preview_items, shortages, inventory_boundaries = _build_recipe_cook_preview(
         db,
         family_id=family_id,
@@ -851,12 +893,12 @@ def normalize_recipe_cook_draft(db: Session, *, family_id: str, user_id: str, pa
         "schemaVersion": schema_version,
         "recipeId": recipe.id,
         "title": recipe.title,
-        "baseUpdatedAt": _normalize_base_updated_at(payload.get("baseUpdatedAt") or recipe.updated_at.isoformat()),
+        "expectedRowVersion": expected_row_version,
         "before": {
             "recipeId": recipe.id,
             "title": recipe.title,
             "defaultServings": recipe.servings,
-            "updatedAt": _normalize_base_updated_at(recipe.updated_at.isoformat()),
+            "updatedAt": recipe.updated_at.isoformat() if recipe.updated_at is not None else None,
             "linkedPlanItem": _serialize_meal_plan_before(plan_item) if plan_item is not None else None,
         },
         "servings": request.servings,
@@ -865,7 +907,7 @@ def normalize_recipe_cook_draft(db: Session, *, family_id: str, user_id: str, pa
         "participantUserIds": participant_user_ids,
         "notes": request.notes,
         "planItemId": plan_item.id if plan_item is not None else None,
-        "planItemBaseUpdatedAt": _normalize_base_updated_at(plan_item.updated_at.isoformat()) if plan_item is not None else None,
+        "expectedPlanItemRowVersion": expected_plan_item_row_version,
         "resultNote": request.result_note,
         "adjustments": request.adjustments,
         "rating": request.rating,
@@ -882,6 +924,7 @@ def normalize_recipe_cook_draft(db: Session, *, family_id: str, user_id: str, pa
 
 
 def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    _reject_legacy_timestamp_occ(payload)
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "delete"}:
         raise ValueError("菜谱操作类型不正确")
@@ -898,7 +941,9 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     if not target_id:
         raise ValueError("菜谱操作必须引用真实菜谱")
     recipe = _load_recipe_target(db, family_id=family_id, recipe_id=target_id)
-    base_updated_at = _normalize_base_updated_at(payload.get("baseUpdatedAt") or payload.get("base_updated_at"))
+    expected_row_version = _normalize_expected_row_version(
+        _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
+    )
     before = _serialize_recipe_before(db, family_id=family_id, recipe=recipe)
     if action == "delete":
         return {
@@ -906,7 +951,7 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
             "schemaVersion": "recipe_operation.v1",
             "action": "delete",
             "targetId": recipe.id,
-            "baseUpdatedAt": base_updated_at,
+            "expectedRowVersion": expected_row_version,
             "before": before,
             "payload": {"reason": str((payload.get("payload") or {}).get("reason") or "")},
         }
@@ -925,7 +970,7 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
         "schemaVersion": "recipe_operation.v1",
         "action": "update",
         "targetId": recipe.id,
-        "baseUpdatedAt": base_updated_at,
+        "expectedRowVersion": expected_row_version,
         "before": before,
         "payload": normalized,
     }
@@ -1031,6 +1076,7 @@ def normalize_food_profile_draft_for_tools(
 
 
 def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any], phase: str = "proposal") -> dict[str, Any]:
+    _reject_legacy_timestamp_occ(payload)
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "set_favorite"}:
         raise ValueError("食物资料操作类型不正确")
@@ -1046,9 +1092,9 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
     if not target_id:
         raise ValueError("食物资料操作必须引用真实食物")
     food = _load_by_id(db, Food, family_id=family_id, ids=[target_id], label="食物")[target_id]
+    supplied_version = _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
     if action == "set_favorite":
         favorite = bool((payload.get("payload") or {}).get("favorite"))
-        supplied_base_updated_at = payload.get("baseUpdatedAt") or payload.get("base_updated_at")
         return {
             "draftType": "food_profile",
             "schemaVersion": "food_profile_operation.v1",
@@ -1056,15 +1102,15 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
             "targetId": food.id,
             # The favorite action may omit the concurrency fact.  When one is
             # supplied, keep it so manual approval retains strict OCC.
-            "baseUpdatedAt": (
-                food.updated_at.isoformat()
-                if phase == "proposal" and not supplied_base_updated_at
-                else _normalize_base_updated_at(supplied_base_updated_at)
+            "expectedRowVersion": (
+                int(food.row_version)
+                if phase == "proposal" and supplied_version is None
+                else _normalize_expected_row_version(supplied_version)
             ),
             "before": _serialize_food_before(food),
             "payload": {"favorite": favorite},
         }
-    base_updated_at = _normalize_base_updated_at(payload.get("baseUpdatedAt") or payload.get("base_updated_at"))
+    expected_row_version = _normalize_expected_row_version(supplied_version)
     incoming_payload = payload.get("payload") or {}
     before = _serialize_food_before(food)
     normalized = normalize_food_profile_draft_for_tools(
@@ -1087,7 +1133,7 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
         "schemaVersion": "food_profile_operation.v1",
         "action": "update",
         "targetId": food.id,
-        "baseUpdatedAt": base_updated_at,
+        "expectedRowVersion": expected_row_version,
         "before": before,
         "payload": {key: value for key, value in normalized.items() if key not in {"draftType", "schemaVersion"}},
     }
@@ -1135,6 +1181,7 @@ def normalize_ingredient_profile_draft(
             "schemaVersion": "ingredient_profile_operation.v1",
             "operations": normalized_operations,
         }
+    _reject_legacy_timestamp_occ(payload)
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "transition_tracking_mode"}:
         raise ValueError("食材档案操作类型不正确")
@@ -1143,6 +1190,9 @@ def normalize_ingredient_profile_draft(
         if not target_id:
             raise ValueError("切换数量记录方式必须引用真实食材")
         ingredient = _load_by_id(db, Ingredient, family_id=family_id, ids=[target_id], label="食材")[target_id]
+        expected_row_version = _normalize_expected_row_version(
+            _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
+        )
         state = db.scalar(
             select(IngredientInventoryState).where(
                 IngredientInventoryState.family_id == family_id,
@@ -1161,6 +1211,9 @@ def normalize_ingredient_profile_draft(
             )
         )
         incoming = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        incoming_ingredient_version = incoming.get("expected_ingredient_row_version")
+        if incoming_ingredient_version is not None and incoming_ingredient_version != expected_row_version:
+            raise ValueError("食材版本基线与切换请求不一致")
         target_mode = incoming.get("target_mode") or incoming.get("targetMode")
         current_mode = (
             ingredient.quantity_tracking_mode.value
@@ -1171,11 +1224,7 @@ def normalize_ingredient_profile_draft(
             raise ValueError("目标数量记录方式必须与当前方式不同")
         request = IngredientTrackingModeTransitionRequest.model_validate(
             {
-                "expected_ingredient_row_version": (
-                    incoming.get("expected_ingredient_row_version")
-                    if phase == "approval"
-                    else int(ingredient.row_version)
-                ),
+                "expected_ingredient_row_version": expected_row_version,
                 "target_mode": target_mode,
                 "expected_state_row_version": (
                     incoming.get("expected_state_row_version")
@@ -1213,7 +1262,7 @@ def normalize_ingredient_profile_draft(
             "schemaVersion": "ingredient_profile_operation.v1",
             "action": "transition_tracking_mode",
             "targetId": ingredient.id,
-            "baseUpdatedAt": _normalize_base_updated_at(payload.get("baseUpdatedAt") or payload.get("base_updated_at")),
+            "expectedRowVersion": expected_row_version,
             "before": before,
             "payload": request.model_dump(mode="json"),
         }
@@ -1258,7 +1307,9 @@ def normalize_ingredient_profile_draft(
         "schemaVersion": payload.get("schemaVersion") or "ingredient_profile.v1",
         "action": "update",
         "targetId": ingredient.id,
-        "baseUpdatedAt": _normalize_base_updated_at(payload.get("baseUpdatedAt") or payload.get("base_updated_at")),
+        "expectedRowVersion": _normalize_expected_row_version(
+            _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
+        ),
         "before": _serialize_ingredient_before(ingredient),
         "payload": ingredient_payload,
     }
@@ -1559,17 +1610,43 @@ def _load_meal_plan_targets(
     return by_id
 
 
-def _normalize_base_updated_at(value: Any) -> str:
-    text = str(value or "").strip()
-    if not text:
-        raise ValueError("修改或删除操作必须提供 baseUpdatedAt")
-    if text.endswith("Z"):
-        text = f"{text[:-1]}+00:00"
-    try:
-        datetime.fromisoformat(text)
-    except ValueError as exc:
-        raise ValueError("baseUpdatedAt 格式不正确") from exc
-    return text
+_LEGACY_TIMESTAMP_OCC_FIELDS = (
+    "baseUpdatedAt",
+    "base_updated_at",
+    "planItemBaseUpdatedAt",
+    "plan_item_base_updated_at",
+)
+
+
+def _reject_legacy_timestamp_occ(mapping: dict[str, Any]) -> None:
+    for legacy_key in _LEGACY_TIMESTAMP_OCC_FIELDS:
+        if legacy_key in mapping:
+            raise ValueError(f"不再支持旧时间戳并发字段 {legacy_key}，请改用整数版本字段")
+
+
+def _extract_supplied_version(mapping: dict[str, Any], camel_key: str, snake_key: str) -> Any:
+    camel_present = camel_key in mapping and mapping[camel_key] is not None
+    snake_present = snake_key in mapping and mapping[snake_key] is not None
+    if camel_present and snake_present:
+        if (
+            mapping[camel_key] != mapping[snake_key]
+            or type(mapping[camel_key]) is not type(mapping[snake_key])
+        ):
+            raise ValueError(f"{camel_key} 与 {snake_key} 不一致")
+        return mapping[camel_key]
+    if camel_present:
+        return mapping[camel_key]
+    if snake_present:
+        return mapping[snake_key]
+    return None
+
+
+def _normalize_expected_row_version(value: Any, *, field_name: str = "expectedRowVersion") -> int:
+    if value is None:
+        raise ValueError(f"修改或删除操作必须提供 {field_name}")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{field_name} 必须是大于等于 1 的整数")
+    return int(value)
 
 
 def _serialize_shopping_before(item: ShoppingListItem) -> dict[str, Any]:

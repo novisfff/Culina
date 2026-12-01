@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -27,7 +26,6 @@ from app.services.food_plan_writes import (
 from app.services.serializers import serialize_food_plan_item
 
 
-UpdatedAtValidator = Callable[[datetime | None, str, str], None]
 _SIMPLE_PLAN_FIELDS = {"draftType", "schemaVersion", "items", "source"}
 _SIMPLE_PLAN_ITEM_FIELDS = {
     "date",
@@ -99,7 +97,6 @@ def execute_meal_plan_draft(
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
     revert_capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     if isinstance(payload.get("operations"), list):
@@ -108,7 +105,6 @@ def execute_meal_plan_draft(
             family_id=family_id,
             user_id=user_id,
             payload=payload,
-            assert_updated_at_matches=assert_updated_at_matches,
         )
     return _create_meal_plan_items_from_payload(
         db,
@@ -139,7 +135,6 @@ def _apply_meal_plan_operations(
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
 ) -> tuple[dict[str, Any], list[str]]:
     operations = list(payload.get("operations") or [])
     try:
@@ -168,7 +163,6 @@ def _apply_meal_plan_operations(
                 locked=locked,
                 family_id=family_id,
                 user_id=user_id,
-                assert_updated_at_matches=assert_updated_at_matches,
             )
         except FoodPlanConflict as exc:
             raise _map_food_plan_conflict(exc) from exc
@@ -184,9 +178,7 @@ def apply_locked_food_plan_operation(
     locked: LockedFoodPlanTargets,
     family_id: str,
     user_id: str,
-    assert_updated_at_matches: UpdatedAtValidator | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
-    del assert_updated_at_matches  # validated once during whole-request lock
     action = str(operation.get("action") or "")
     if action == "create":
         result, ids = _create_meal_plan_items_from_payload(
@@ -313,7 +305,6 @@ def execute_meal_plan_draft_receipt(context: DraftExecuteContext) -> DraftExecut
         family_id=context.family_id,
         user_id=context.user_id,
         payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
         revert_capture=revert_context,
     )
     eligible = _simple_plan_revert_eligible(

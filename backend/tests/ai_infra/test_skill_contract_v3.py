@@ -973,7 +973,7 @@ def test_prepare_tool_payload_repairs_misnested_intent_clarity() -> None:
         "schemaVersion": "food_profile_operation.v1",
         "action": "set_favorite",
         "targetId": "food-1",
-        "baseUpdatedAt": "2026-08-29T00:00:00+00:00",
+        "expectedRowVersion": 1,
         "payload": {"favorite": True},
         "intentClarity": "explicit_context_resolved",
         "intentEvidence": {
@@ -998,7 +998,7 @@ def test_prepare_tool_payload_keeps_root_intent_evidence_inside_draft() -> None:
         "schemaVersion": "food_profile_operation.v1",
         "action": "set_favorite",
         "targetId": "food-1",
-        "baseUpdatedAt": "2026-08-29T00:00:00+00:00",
+        "expectedRowVersion": 1,
         "payload": {"favorite": True},
     }
     evidence = {
@@ -1032,7 +1032,7 @@ def test_prepare_tool_payload_moves_misnested_intent_evidence_out_of_business_pa
         "schemaVersion": "food_profile_operation.v1",
         "action": "set_favorite",
         "targetId": "food-1",
-        "baseUpdatedAt": "2026-08-29T00:00:00+00:00",
+        "expectedRowVersion": 1,
         "payload": {"favorite": True, "intentEvidence": evidence},
     }
 
@@ -1062,7 +1062,7 @@ def test_prepare_tool_payload_rejects_conflicting_duplicate_evidence() -> None:
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "set_favorite",
                     "targetId": "food-1",
-                    "baseUpdatedAt": "2026-08-29T00:00:00+00:00",
+                    "expectedRowVersion": 1,
                     "payload": {"favorite": True},
                     "intentEvidence": draft_evidence,
                 },
@@ -1083,7 +1083,7 @@ def test_prepare_tool_payload_rejects_non_object_misnested_evidence() -> None:
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "set_favorite",
                     "targetId": "food-1",
-                    "baseUpdatedAt": "2026-08-29T00:00:00+00:00",
+                    "expectedRowVersion": 1,
                     "payload": {"favorite": True, "intentEvidence": None},
                 }
             },
@@ -1098,7 +1098,7 @@ def test_prepare_tool_payload_reassembles_flattened_evidence_fields() -> None:
         "schemaVersion": "food_profile_operation.v1",
         "action": "set_favorite",
         "targetId": "food-1",
-        "baseUpdatedAt": "2026-08-29T00:00:00+00:00",
+        "expectedRowVersion": 1,
         "payload": {
             "favorite": True,
             "intentClarity": "explicit_context_resolved",
@@ -1130,7 +1130,7 @@ def test_prepare_tool_payload_removes_flattened_evidence_from_draft_boundary() -
         "schemaVersion": "food_profile_operation.v1",
         "action": "set_favorite",
         "targetId": "food-1",
-        "baseUpdatedAt": "2026-08-29T00:00:00+00:00",
+        "expectedRowVersion": 1,
         "payload": {"favorite": True},
         **evidence,
     }

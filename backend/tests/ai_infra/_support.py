@@ -709,9 +709,11 @@ class FakeChatProvider(BaseChatProvider):
             plan_item_id = str(plan_artifact.get("entityId") or plan_payload.get("id") or "")
             if plan_item_id:
                 draft["planItemId"] = plan_item_id
-            plan_updated_at = plan_payload.get("updated_at") or plan_payload.get("updatedAt") or plan_artifact.get("updatedAt")
-            if plan_updated_at:
-                draft["planItemBaseUpdatedAt"] = str(plan_updated_at)
+            plan_row_version = plan_payload.get("row_version")
+            if plan_row_version is None:
+                plan_row_version = plan_payload.get("rowVersion")
+            if plan_row_version is not None:
+                draft["expectedPlanItemRowVersion"] = int(plan_row_version)
             call("meal_log.create_draft", {"draft": draft})
             return self._tool_result(
                 {"text": "我先匹配家庭食物资料和最近记录。", "cards": [], "events": [], "context_summary": {"draftType": "meal_log"}, "state_patch": {}, "requires_clarification": False, "status": "completed", "error": None, "operation": "create"},
@@ -2338,7 +2340,7 @@ class AIEvalContext:
                             {
                                 "action": "set_done",
                                 "targetId": shopping_item.id,
-                                "baseUpdatedAt": shopping_item.updated_at.isoformat(),
+                                "expectedRowVersion": int(shopping_item.row_version),
                                 "payload": {"done": False, "reason": "恢复待买"},
                             }
                         ],
@@ -2687,7 +2689,7 @@ class AIEvalContext:
                         "schemaVersion": "meal_log_operation.v1",
                         "action": "rate_food",
                         "targetId": meal_log.id,
-                        "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                        "expectedRowVersion": int(meal_log.row_version),
                         "payload": {
                             "foodEntryRatings": [
                                 {"id": self.aliases["meal_log_food"], "rating": 4}
@@ -2731,7 +2733,7 @@ class AIEvalContext:
                         "schemaVersion": "food_profile_operation.v1",
                         "action": "set_favorite",
                         "targetId": food.id,
-                        "baseUpdatedAt": food.updated_at.isoformat(),
+                        "expectedRowVersion": int(food.row_version),
                         "payload": {"favorite": True},
                     }
                 }
@@ -2746,7 +2748,7 @@ class AIEvalContext:
                         "schemaVersion": "food_profile_operation.v1",
                         "action": "update",
                         "targetId": food.id,
-                        "baseUpdatedAt": food.updated_at.isoformat(),
+                        "expectedRowVersion": int(food.row_version),
                         "payload": {
                             "name": food.name,
                             "type": food.type.value if hasattr(food.type, "value") else str(food.type),

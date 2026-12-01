@@ -413,7 +413,6 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         "mood": "",
                         "mediaIds": [],
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             db.commit()
 
@@ -658,19 +657,16 @@ class MealLogReferencesTestCase(unittest.TestCase):
                             action="update",
                             item_id=item.id,
                             target_food_id=food_b.id,
-                            base_updated_at=None,
                         ),
                         FoodPlanWriteIntent(
                             action="create",
                             item_id=None,
                             target_food_id=food_a.id,
-                            base_updated_at=None,
                         ),
                         FoodPlanWriteIntent(
                             action="delete",
                             item_id=item.id,
                             target_food_id=None,
-                            base_updated_at=None,
                         ),
                     ],
                 )
@@ -733,7 +729,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                                 "operationId": "op-update",
                                 "action": "update",
                                 "targetId": item.id,
-                                "baseUpdatedAt": item.updated_at.isoformat(),
+                                "expectedRowVersion": item.row_version,
                                 "payload": {
                                     "foodId": self.food.id,
                                     "date": "2026-05-20",
@@ -745,12 +741,11 @@ class MealLogReferencesTestCase(unittest.TestCase):
                                 "operationId": "op-status",
                                 "action": "set_status",
                                 "targetId": item.id,
-                                "baseUpdatedAt": item.updated_at.isoformat(),
+                                "expectedRowVersion": item.row_version,
                                 "payload": {"status": "skipped"},
                             },
                         ]
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             db.commit()
 
@@ -841,12 +836,11 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 payload={
                     "action": "rate_food",
                     "targetId": meal.id,
-                    "baseUpdatedAt": meal.updated_at.isoformat(),
+                    "expectedRowVersion": meal.row_version,
                     "payload": {
                         "foodEntryRatings": [{"id": entry.id, "rating": 5}],
                     },
                 },
-                assert_updated_at_matches=lambda **_kwargs: None,
             )
             db.commit()
             self.assertIn(meal.id, entity_ids)
@@ -871,9 +865,8 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
                         "participantUserIds": [self.user.id],
                         "planItemId": planned.id,
-                        "planItemBaseUpdatedAt": planned.updated_at.isoformat(),
+                        "expectedPlanItemRowVersion": planned.row_version,
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
                 self.assertTrue(mocked_lock.called)
                 self.assertTrue(result["id"])
@@ -894,9 +887,8 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
                         "participantUserIds": [self.user.id],
                         "planItemId": planned.id,
-                        "planItemBaseUpdatedAt": refreshed.updated_at.isoformat(),
+                        "expectedPlanItemRowVersion": refreshed.row_version,
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             message = str(raised.exception)
             self.assertTrue(

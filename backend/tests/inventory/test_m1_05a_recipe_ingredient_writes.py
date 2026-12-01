@@ -60,7 +60,6 @@ from app.services.ai_auto_execution.policies.shopping_safe_write import (
     _load_server_targets,
     shopping_critical_requirements,
 )
-from app.services.ai_operations.common import assert_updated_at_matches
 from app.services.ai_operations.ingredients import execute_ingredient_profile_draft
 from app.services.ai_operations.recipes import execute_recipe_draft
 from app.services.ai_operations.shopping import execute_shopping_list_draft
@@ -511,7 +510,7 @@ def test_recipe_write_kernel_locks_validates_before_mutating_and_supports_ai_pen
         payload={
             "action": "update",
             "targetId": persisted.id,
-            "baseUpdatedAt": persisted.updated_at.replace(tzinfo=timezone.utc).isoformat(),
+            "expectedRowVersion": persisted.row_version,
             "payload": {
                 "title": "秘制红烧肉",
                 "servings": 3,
@@ -532,7 +531,6 @@ def test_recipe_write_kernel_locks_validates_before_mutating_and_supports_ai_pen
                 "pending_image_job_id": job.id,
             },
         },
-        assert_updated_at_matches=assert_updated_at_matches,
     )
     db.commit()
 
@@ -580,7 +578,7 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
     )
     db.commit()
 
-    base_updated_at = ingredient.updated_at.replace(tzinfo=timezone.utc).isoformat()
+    expected_row_version = ingredient.row_version
     base_payload = {
         "name": "精品五花肉",
         "category": "肉禽",
@@ -605,10 +603,9 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
             payload={
                 "action": "update",
                 "targetId": ingredient.id,
-                "baseUpdatedAt": datetime(2020, 1, 1, tzinfo=timezone.utc).isoformat(),
+                "expectedRowVersion": expected_row_version + 99,
                 "payload": base_payload,
             },
-            assert_updated_at_matches=assert_updated_at_matches,
         )
 
     # Direct tracking mode change fails with ValueError.
@@ -620,14 +617,13 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
             payload={
                 "action": "update",
                 "targetId": ingredient.id,
-                "baseUpdatedAt": base_updated_at,
+                "expectedRowVersion": expected_row_version,
                 "payload": {
                     **base_payload,
                     "quantity_tracking_mode": "not_track_quantity",
                     "pending_image_job_id": None,
                 },
             },
-            assert_updated_at_matches=assert_updated_at_matches,
         )
 
     # Missing pending_image_job_id fails cleanly with ValueError.
@@ -639,13 +635,12 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
             payload={
                 "action": "update",
                 "targetId": ingredient.id,
-                "baseUpdatedAt": base_updated_at,
+                "expectedRowVersion": expected_row_version,
                 "payload": {
                     **base_payload,
                     "pending_image_job_id": "img-job-missing",
                 },
             },
-            assert_updated_at_matches=assert_updated_at_matches,
         )
     db.rollback()
 
@@ -657,10 +652,9 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
         payload={
             "action": "update",
             "targetId": ingredient.id,
-            "baseUpdatedAt": base_updated_at,
+            "expectedRowVersion": expected_row_version,
             "payload": base_payload,
         },
-        assert_updated_at_matches=assert_updated_at_matches,
     )
     db.commit()
 
@@ -792,7 +786,7 @@ def test_recipe_child_only_update_advances_updated_at_and_blocks_stale_ai_draft(
     db.commit()
     db.refresh(created.recipe)
     before_updated_at = created.recipe.updated_at.replace(tzinfo=timezone.utc)
-    stale_base_updated_at = before_updated_at.isoformat()
+    stale_row_version = created.recipe.row_version
 
     # Change ONLY step text while keeping every scalar field identical.
     updated_result = update_recipe(
@@ -833,7 +827,7 @@ def test_recipe_child_only_update_advances_updated_at_and_blocks_stale_ai_draft(
             payload={
                 "action": "update",
                 "targetId": created.recipe.id,
-                "baseUpdatedAt": stale_base_updated_at,
+                "expectedRowVersion": stale_row_version,
                 "payload": {
                     "title": "旧草稿覆盖",
                     "servings": 2,
@@ -850,7 +844,6 @@ def test_recipe_child_only_update_advances_updated_at_and_blocks_stale_ai_draft(
                     "steps": [{"text": "旧步骤"}],
                 },
             },
-            assert_updated_at_matches=assert_updated_at_matches,
         )
 
 
@@ -990,7 +983,7 @@ def test_reopening_done_shopping_item_after_tracking_transition_resyncs_and_gate
                     "operationId": "op-restore-1",
                     "action": "set_done",
                     "targetId": target.id,
-                    "baseUpdatedAt": target.updated_at.replace(tzinfo=timezone.utc).isoformat(),
+                    "expectedRowVersion": target.row_version,
                     "before": {"done": True},
                     "payload": {"done": False, "reason": ""},
                 }
@@ -1018,7 +1011,6 @@ def test_reopening_done_shopping_item_after_tracking_transition_resyncs_and_gate
             family_id="family-1",
             user_id="user-1",
             payload=drifted_payload,
-            assert_updated_at_matches=assert_updated_at_matches,
             concurrency_strategy="idempotent_set",
             revert_capture={},
         )
@@ -1032,7 +1024,6 @@ def test_reopening_done_shopping_item_after_tracking_transition_resyncs_and_gate
         family_id="family-1",
         user_id="user-1",
         payload=drifted_payload,
-        assert_updated_at_matches=assert_updated_at_matches,
         concurrency_strategy="entity_version",
         revert_capture=manual_revert_capture,
     )
@@ -1099,7 +1090,7 @@ def test_reopening_done_shopping_item_after_tracking_transition_resyncs_and_gate
 def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -> None:
     ingredient = db.get(Ingredient, "ingredient-pork")
     assert ingredient is not None
-    base_updated_at = ingredient.updated_at.replace(tzinfo=timezone.utc).isoformat()
+    expected_row_version = ingredient.row_version
 
     with patch(
         "app.services.ai_operations.ingredients.update_ingredient",
@@ -1113,7 +1104,7 @@ def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -
                 payload={
                     "action": "update",
                     "targetId": ingredient.id,
-                    "baseUpdatedAt": base_updated_at,
+                    "expectedRowVersion": expected_row_version,
                     "payload": {
                         "name": "五花肉",
                         "category": "肉禽",
@@ -1128,7 +1119,6 @@ def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -
                         "media_ids": [],
                     },
                 },
-                assert_updated_at_matches=assert_updated_at_matches,
             )
 
     with patch(
@@ -1143,6 +1133,7 @@ def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -
                 payload={
                     "action": "transition_tracking_mode",
                     "targetId": ingredient.id,
+                    "expectedRowVersion": ingredient.row_version,
                     "payload": {
                         "expected_ingredient_row_version": ingredient.row_version,
                         "target_mode": "not_track_quantity",
@@ -1153,7 +1144,6 @@ def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -
                         },
                     },
                 },
-                assert_updated_at_matches=assert_updated_at_matches,
             )
 
 

@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.models.domain import Food
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
+from app.services.ai_operations.common import assert_row_version_matches, parse_expected_row_version
 from app.services.ai_operations.image_jobs import build_food_image_request, enqueue_ai_entity_image_generation
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.food_writes import (
@@ -19,16 +19,16 @@ from app.services.food_writes import (
     set_food_favorite as set_food_favorite_record,
     update_food as update_food_record,
 )
+from app.services.inventory_versions import InventoryConflictError
 from app.services.serializers import serialize_food
 
 
-UpdatedAtValidator = Callable[[datetime | None, str, str], None]
 _FAVORITE_FIELDS = {
     "draftType",
     "schemaVersion",
     "action",
     "targetId",
-    "baseUpdatedAt",
+    "expectedRowVersion",
     "before",
     "payload",
 }
@@ -40,7 +40,6 @@ def execute_food_profile_draft(
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
 ) -> Food:
@@ -51,12 +50,17 @@ def execute_food_profile_draft(
     target_id = str(payload.get("targetId"))
     action = str(payload.get("action") or "")
     relaxed_concurrency = action == "set_favorite" and concurrency_strategy == "idempotent_set"
+    expected_row_version = (
+        None
+        if relaxed_concurrency
+        else parse_expected_row_version(payload.get("expectedRowVersion"))
+    )
 
-    def _check_base_updated_at(food: Food) -> None:
-        if not relaxed_concurrency:
-            assert_updated_at_matches(
-                actual=food.updated_at,
-                expected=str(payload.get("baseUpdatedAt")),
+    def _check_row_version(food: Food) -> None:
+        if expected_row_version is not None:
+            assert_row_version_matches(
+                actual=food.row_version,
+                expected=expected_row_version,
                 label=f"食物 {food.name}",
             )
 
@@ -68,10 +72,12 @@ def execute_food_profile_draft(
                 user_id=user_id,
                 food_id=target_id,
                 favorite=bool((payload.get("payload") or {}).get("favorite")),
-                before_update_check=_check_base_updated_at,
+                before_update_check=_check_row_version,
             )
         except FoodNotFoundError as exc:
             raise AIConflictError("食物不存在或已被删除") from exc
+        except (InventoryConflictError, StaleDataError) as exc:
+            raise AIConflictError("食物已被其他修改更新，请刷新后重试") from exc
         if revert_capture is not None and before_favorite is not bool(food.favorite):
             revert_capture.update(
                 {
@@ -93,12 +99,14 @@ def execute_food_profile_draft(
             user_id=user_id,
             food_id=target_id,
             payload=food_in,
-            before_update_check=_check_base_updated_at,
+            before_update_check=_check_row_version,
             preserve_ready_storage_when_blank=True,
             activity_summary=lambda food: f"AI 更新食物资料 {food.name}",
         )
     except FoodNotFoundError as exc:
         raise AIConflictError("食物不存在或已被删除") from exc
+    except (InventoryConflictError, StaleDataError) as exc:
+        raise AIConflictError("食物已被其他修改更新，请刷新后重试") from exc
 
 
 def execute_food_profile_draft_receipt(context: DraftExecuteContext) -> DraftExecutionReceipt:
@@ -108,7 +116,6 @@ def execute_food_profile_draft_receipt(context: DraftExecuteContext) -> DraftExe
         family_id=context.family_id,
         user_id=context.user_id,
         payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
         concurrency_strategy=context.concurrency_strategy,
         revert_capture=revert_context,
     )

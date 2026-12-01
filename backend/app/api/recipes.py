@@ -519,7 +519,6 @@ def cook_recipe(
         participant_user_ids=tuple(payload.participant_user_ids),
         notes=payload.notes,
         food_plan_item_id=payload.food_plan_item_id,
-        food_plan_item_base_updated_at=None,
         expected_food_plan_item_row_version=payload.expected_food_plan_item_row_version,
         result_note=payload.result_note.strip(),
         adjustments=payload.adjustments.strip(),

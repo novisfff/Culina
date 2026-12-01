@@ -74,7 +74,7 @@ class MealRatingPolicy:
     def evaluate(self, context: AutoExecutionPolicyContext) -> ActionPolicyEvaluation:
         payload = context.payload
         if set(payload) != {
-            "draftType", "schemaVersion", "action", "targetId", "baseUpdatedAt", "before", "payload",
+            "draftType", "schemaVersion", "action", "targetId", "expectedRowVersion", "before", "payload",
         }:
             return denied()
         rating_payload = payload.get("payload")

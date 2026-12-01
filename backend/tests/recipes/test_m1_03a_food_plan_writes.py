@@ -165,7 +165,6 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                         ],
                         "source": {},
                     },
-                    assert_updated_at_matches=lambda *_: None,
                 )
             db.rollback()
 
@@ -182,7 +181,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                             "operationId": "op-skip",
                             "action": "set_status",
                             "targetId": first["id"],
-                            "baseUpdatedAt": first["updated_at"],
+                            "expectedRowVersion": first["row_version"],
                             "payload": {"status": "skipped", "reason": "重排"},
                         },
                         {
@@ -199,7 +198,6 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                         },
                     ],
                 },
-                assert_updated_at_matches=lambda *_: None,
             )
             db.commit()
             self.assertEqual(len(batch_result["operations"]), 2)
@@ -264,19 +262,19 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 {
                     "action": "delete",
                     "targetId": plan["id"],
-                    "baseUpdatedAt": refreshed["updated_at"],
+                    "expectedRowVersion": refreshed["row_version"],
                     "payload": {"reason": "清理"},
                 },
                 {
                     "action": "set_status",
                     "targetId": plan["id"],
-                    "baseUpdatedAt": refreshed["updated_at"],
+                    "expectedRowVersion": refreshed["row_version"],
                     "payload": {"status": "planned", "reason": "改回"},
                 },
                 {
                     "action": "update",
                     "targetId": plan["id"],
-                    "baseUpdatedAt": refreshed["updated_at"],
+                    "expectedRowVersion": refreshed["row_version"],
                     "payload": {
                         "date": "2026-07-06",
                         "mealType": "breakfast",
@@ -300,7 +298,6 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload=draft_payload,
-                        assert_updated_at_matches=lambda *_: None,
                     )
                 db.rollback()
 
@@ -452,10 +449,9 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                     "mood": "",
                     "mediaIds": [],
                     "planItemId": plan_3["id"],
-                    "planItemBaseUpdatedAt": plan_3["updated_at"],
+                    "expectedPlanItemRowVersion": plan_3["row_version"],
                     "foods": [{"foodId": food_3["id"], "name": food_3["name"], "servings": 1, "note": ""}],
                 },
-                assert_updated_at_matches=lambda *_: None,
             )
             db.commit()
             plan_logs = list(

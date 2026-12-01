@@ -28,7 +28,6 @@ from app.models.domain import (
     InventoryItem,
     InventoryOperation,
 )
-from app.services.ai_operations.common import assert_updated_at_matches
 from app.services.ai_operations.inventory_intake import normalize_inventory_intake_draft
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.registry_types import (
@@ -62,7 +61,6 @@ class AIInventoryOperationRevertTest(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload=payload,
-                assert_updated_at_matches=assert_updated_at_matches,
                 operation_idempotency_key=f"task-13:{suffix}",
                 conversation_id=f"conversation-task-13-{suffix}",
                 committed_at=COMMITTED_AT,
@@ -460,7 +458,6 @@ class AIInventoryOperationRevertTest(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     user_id=member.id,
                     payload=payload,
-                    assert_updated_at_matches=assert_updated_at_matches,
                     operation_idempotency_key="task-13:member-dispose",
                     conversation_id="conversation-task-13-member-dispose",
                     committed_at=COMMITTED_AT,

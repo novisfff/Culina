@@ -397,7 +397,7 @@ def _favorite(seed: PolicySeed, *, favorite: bool, target_id: str | None = None)
         "schemaVersion": "food_profile_operation.v1",
         "action": "set_favorite",
         "targetId": food.id,
-        "baseUpdatedAt": food.updated_at.isoformat(),
+        "expectedRowVersion": int(food.row_version),
         "payload": {"favorite": favorite},
     })
 
@@ -413,7 +413,7 @@ def _rating(seed: PolicySeed, *, count: int, target_id: str | None = None, value
         "schemaVersion": "meal_log_operation.v1",
         "action": "rate_food",
         "targetId": meal.id,
-        "baseUpdatedAt": meal.updated_at.isoformat(),
+        "expectedRowVersion": int(meal.row_version),
         "payload": {
             "foodEntryRatings": [
                 {"id": entry.id, "rating": value}
@@ -473,7 +473,7 @@ def _shopping_update(seed: PolicySeed, *, target_id: str | None = None) -> dict[
             "operationId": "operation-update",
             "action": "update",
             "targetId": item.id,
-            "baseUpdatedAt": item.updated_at.isoformat(),
+            "expectedRowVersion": int(item.row_version),
             "payload": {
                 "title": item.title,
                 "ingredient_id": item.ingredient_id,
@@ -496,7 +496,7 @@ def _shopping_restore(seed: PolicySeed, *, target_ids: list[str] | None = None) 
             "operationId": f"operation-restore-{index}",
             "action": "set_done",
             "targetId": item.id,
-            "baseUpdatedAt": item.updated_at.isoformat(),
+            "expectedRowVersion": int(item.row_version),
             "payload": {"done": False},
         })
     return normalize_shopping_list_draft(seed.db, family_id=seed.family_id, conversation_id="conversation", payload={
@@ -640,7 +640,7 @@ def test_favorite_policy_rejects_extra_fields_or_cross_family(policy_seed: Polic
     extra["payload"]["notes"] = "x"
     _, extra_decision = _evaluate(policy_seed, draft_type="food_profile", payload=extra)
     stale = _favorite(policy_seed, favorite=False)
-    stale["baseUpdatedAt"] = "2020-01-01T00:00:00+00:00"
+    stale["expectedRowVersion"] = 999
     _, stale_decision = _evaluate(policy_seed, draft_type="food_profile", payload=stale)
     cross = deepcopy(stale)
     cross["targetId"] = "food-policy-cross-family"
@@ -650,16 +650,16 @@ def test_favorite_policy_rejects_extra_fields_or_cross_family(policy_seed: Polic
     assert cross_decision.route == "manual_confirmation"
 
 
-def test_favorite_policy_ignores_stale_entity_timestamp_for_explicit_set(policy_seed: PolicySeed) -> None:
+def test_favorite_policy_ignores_stale_entity_version_for_explicit_set(policy_seed: PolicySeed) -> None:
     payload = _favorite(policy_seed, favorite=False)
-    payload["baseUpdatedAt"] = "2020-01-01T00:00:00+00:00"
+    payload["expectedRowVersion"] = 999
 
     _, decision = _evaluate(policy_seed, draft_type="food_profile", payload=payload)
 
     assert decision.route == "auto_execute"
 
 
-def test_safe_mutation_normalizers_own_base_updated_at(policy_seed: PolicySeed) -> None:
+def test_safe_mutation_normalizers_own_expected_row_version(policy_seed: PolicySeed) -> None:
     food = policy_seed.db.get(Food, policy_seed.food_ids[0])
     meal = policy_seed.db.get(MealLog, policy_seed.meal_log_id)
     shopping = policy_seed.db.get(ShoppingListItem, policy_seed.shopping_pending_id)
@@ -704,11 +704,11 @@ def test_safe_mutation_normalizers_own_base_updated_at(policy_seed: PolicySeed) 
         },
     )
 
-    assert favorite["baseUpdatedAt"] == food.updated_at.isoformat()
-    assert rating["baseUpdatedAt"] == meal.updated_at.isoformat()
-    assert restored["operations"][0]["baseUpdatedAt"] == policy_seed.db.get(
-        ShoppingListItem, policy_seed.shopping_done_id
-    ).updated_at.isoformat()
+    assert favorite["expectedRowVersion"] == int(food.row_version)
+    assert rating["expectedRowVersion"] == int(meal.row_version)
+    assert restored["operations"][0]["expectedRowVersion"] == int(
+        policy_seed.db.get(ShoppingListItem, policy_seed.shopping_done_id).row_version
+    )
 
 
 def test_rating_policy_ignores_unrelated_meal_log_changes(policy_seed: PolicySeed) -> None:
@@ -755,7 +755,7 @@ def test_concurrency_strategy_fails_closed_for_stale_policy_version(policy_seed:
 def test_approval_normalization_does_not_refresh_missing_baseline(policy_seed: PolicySeed) -> None:
     food = policy_seed.db.get(Food, policy_seed.food_ids[0])
     assert food is not None
-    with pytest.raises(ValueError, match="baseUpdatedAt"):
+    with pytest.raises(ValueError, match="expectedRowVersion"):
         normalize_food_profile_draft_for_tools(
             policy_seed.db,
             family_id=policy_seed.family_id,

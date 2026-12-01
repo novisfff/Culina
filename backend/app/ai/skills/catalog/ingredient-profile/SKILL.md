@@ -20,7 +20,7 @@ description: 查询、创建和更新当前家庭的食材基础档案，包括�
 
 - `query`：使用 `ingredient.search`，需要唯一详情时调用 `ingredient.read_by_id`；只总结真实资料、支持单位和保存规则。
 - `create`：创建前搜索同名、别名和高度相似食材；`action=create`，关键字段按用户原话和稳定默认值填入草稿。
-- `update`：先读取真实详情，引用真实 `targetId` 与 `baseUpdatedAt`，在现有详情上合成完整 payload；至少保留或填写 `name`、`category`、`default_unit`、`default_storage`、`default_expiry_mode`。
+- `update`：先读取真实详情，引用真实 `targetId` 与 `expectedRowVersion`（来自工具返回的 `rowVersion`），在现有详情上合成完整 payload；至少保留或填写 `name`、`category`、`default_unit`、`default_storage`、`default_expiry_mode`。
 - `action` 可以是 `create`、`update` 或 `transition_tracking_mode`；创建时 `quantity_tracking_mode` 只能是 `track_quantity` 或 `not_track_quantity`；普通 `update` 必须保留真实档案当前模式，模式变更必须先读取 `ingredient.read_by_id` 的 `trackingTransitionContext`，再生成专用切换草稿；`default_expiry_mode` 只能是 `days`、`manual_date` 或 `none`。
 - 分类优先使用 `蔬菜`、`肉类`、`水产`、`蛋奶`、`调料`、`水果`、`主食`、`豆制品`、`干货`、`其他`；保存位置优先 `冷藏`、`冷冻`、`常温`。
 - 常用单位优先 `个`、`份`、`盒`、`袋`、`瓶`、`包`、`块`、`罐`、`根`、`条`、`颗`、`枚`、`把`、`ml`、`g`、`kg`。调料等不适合逐次数量追踪的食材默认 `not_track_quantity`。

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.core.enums import ActivityAction, MealType
@@ -19,6 +18,7 @@ from app.schemas.meal_recording import RecordMealRequest
 from app.services.activity import log_activity
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import AICacheScope, ConcurrencyStrategy, DraftExecutionReceipt
+from app.services.ai_operations.common import assert_row_version_matches, parse_expected_row_version
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.food_stock import apply_food_stock_consume
@@ -43,13 +43,12 @@ from app.services.serializers import serialize_meal_log
 from app.services.ai_operations.registry_types import DraftExecuteContext
 
 
-UpdatedAtValidator = Callable[[datetime | None, str, str], None]
 _RATING_FIELDS = {
     "draftType",
     "schemaVersion",
     "action",
     "targetId",
-    "baseUpdatedAt",
+    "expectedRowVersion",
     "before",
     "payload",
 }
@@ -64,7 +63,7 @@ _SIMPLE_MEAL_FIELDS = {
     "mood",
     "mediaIds",
     "planItemId",
-    "planItemBaseUpdatedAt",
+    "expectedPlanItemRowVersion",
 }
 _SIMPLE_MEAL_FOOD_REQUIRED_FIELDS = {
     "foodId",
@@ -122,7 +121,7 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
         or payload.get("participantUserIds") != [context.user_id]
         or payload.get("mediaIds") != []
         or payload.get("planItemId") is not None
-        or payload.get("planItemBaseUpdatedAt") is not None
+        or payload.get("expectedPlanItemRowVersion") is not None
         or not isinstance(foods, list)
         or not foods
         or len(foods) > AUTO_EXECUTION_CATALOG["meal_log.simple_create"].limits["foods"]
@@ -243,7 +242,6 @@ def execute_meal_log_draft(
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
@@ -251,9 +249,10 @@ def execute_meal_log_draft(
     if action == "update_composition":
         if (payload.get("payload") or {}).get("inventoryAdjustment") != "none":
             raise ValueError("餐食组成纠错不能调整历史库存")
+        expected_row_version = parse_expected_row_version(payload.get("expectedRowVersion"))
         request = UpdateMealCompositionRequest.model_validate(
             {
-                "expected_row_version": payload.get("expectedRowVersion"),
+                "expected_row_version": expected_row_version,
                 "food_entries": [
                     {
                         "id": item.get("entryId"),
@@ -282,6 +281,12 @@ def execute_meal_log_draft(
         meal_log_id = str(payload.get("targetId") or "")
         if not meal_log_id:
             raise AIConflictError("餐食记录不存在或已被删除")
+        relaxed_concurrency = action == "rate_food" and concurrency_strategy == "field_patch"
+        expected_row_version = (
+            None
+            if relaxed_concurrency
+            else parse_expected_row_version(payload.get("expectedRowVersion"))
+        )
         try:
             # Task 2 order: discover entry Foods unlocked → sorted Food locks → MealLog lock → revalidate.
             locked = lock_meal_log_write_targets(
@@ -298,10 +303,10 @@ def execute_meal_log_draft(
         # Full-detail updates retain the entity OCC contract.  Rating-only
         # writes are explicit field patches: the lock/re-read above supplies
         # the latest row and unrelated meal-log edits must not block them.
-        if not (action == "rate_food" and concurrency_strategy == "field_patch"):
-            assert_updated_at_matches(
-                actual=meal_log.updated_at,
-                expected=str(payload.get("baseUpdatedAt")),
+        if expected_row_version is not None:
+            assert_row_version_matches(
+                actual=meal_log.row_version,
+                expected=expected_row_version,
                 label="餐食记录",
             )
         if action == "update_details":
@@ -401,7 +406,10 @@ def execute_meal_log_draft(
                 summary="AI 更新餐食记录评分",
             )
         bump_meal_log_collection(meal_log, user_id=user_id)
-        db.flush()
+        try:
+            db.flush()
+        except StaleDataError as exc:
+            raise AIConflictError("餐食记录已被其他修改更新，请刷新后重试") from exc
         if action == "rate_food" and revert_capture is not None and changed_entries:
             capture_payload: dict[str, Any] = {
                 "schema_version": 1,
@@ -521,22 +529,22 @@ def execute_meal_log_draft(
             entity_id=meal_log.id,
         )
     plan_item_id = effective_payload.get("planItemId")
+    raw_plan_version = (
+        effective_payload["expectedPlanItemRowVersion"]
+        if "expectedPlanItemRowVersion" in effective_payload
+        and effective_payload["expectedPlanItemRowVersion"] is not None
+        else effective_payload.get("expected_plan_item_row_version")
+    )
     if plan_item_id:
         # Match plan_item against any food included in this meal; create path
         # already validated all foods and locked them via meal-log references.
         if not food_entries:
             raise AIConflictError("关联计划项需要至少一个食物")
         expected_food_ids = [food.id for food, _ in food_entries]
-        base_updated_raw = effective_payload.get("planItemBaseUpdatedAt")
-        base_updated_at = None
-        if base_updated_raw:
-            try:
-                text = str(base_updated_raw).strip()
-                if text.endswith("Z"):
-                    text = f"{text[:-1]}+00:00"
-                base_updated_at = datetime.fromisoformat(text)
-            except ValueError as exc:
-                raise ValueError("planItemBaseUpdatedAt 格式不正确") from exc
+        expected_plan_version = parse_expected_row_version(
+            raw_plan_version,
+            field_name="expectedPlanItemRowVersion",
+        )
         try:
             plan_item = lock_plan_item_after_food(
                 db,
@@ -544,7 +552,7 @@ def execute_meal_log_draft(
                 user_id=user_id,
                 item_id=str(plan_item_id),
                 expected_food_ids=expected_food_ids,
-                base_updated_at=base_updated_at,
+                expected_row_version=expected_plan_version,
                 require_planned=True,
             )
         except FoodPlanConflict as exc:
@@ -562,6 +570,8 @@ def execute_meal_log_draft(
             activity_summary=lambda row: f"AI 完成菜单计划 {row.food.name if row.food else '食物'}",
             highlight_summary=None,
         )
+    elif raw_plan_version is not None:
+        raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
     log_activity(
         db,
         family_id=family_id,
@@ -583,7 +593,6 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
         family_id=context.family_id,
         user_id=context.user_id,
         payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
         concurrency_strategy=context.concurrency_strategy,
         revert_capture=revert_context,
     )

@@ -29,6 +29,7 @@ from app.services.ai_operations.draft_specs.common import (
     _spec,
     _validate_operation_list_value,
     _validate_single_target_operation_value,
+    _version_identity,
 )
 from app.ai.workflows.runner_support.attachments import validate_submitted_attachment_subset
 
@@ -45,7 +46,7 @@ def _meal_log_media_ids(payload: Any) -> list[str]:
 def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
     _validate_single_target_operation_value(original, submitted)
     if isinstance(original, dict) and original.get("action") == "update_composition":
-        if not isinstance(submitted, dict) or submitted.get("expectedRowVersion") != original.get("expectedRowVersion"):
+        if not isinstance(submitted, dict) or _version_identity(submitted.get("expectedRowVersion")) != _version_identity(original.get("expectedRowVersion")):
             raise ValueError("确认阶段不能修改餐食记录版本基线")
         original_payload = original.get("payload") if isinstance(original.get("payload"), dict) else {}
         submitted_payload = submitted.get("payload") if isinstance(submitted.get("payload"), dict) else {}
@@ -54,6 +55,30 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
             or submitted_payload.get("inventoryAdjustment") != "none"
         ):
             raise ValueError("餐食组成纠错不能修改历史库存策略")
+    orig_inner = (
+        original.get("payload")
+        if isinstance(original, dict) and original.get("action") == "create" and isinstance(original.get("payload"), dict)
+        else original
+    )
+    sub_inner = (
+        submitted.get("payload")
+        if isinstance(submitted, dict) and submitted.get("action") == "create" and isinstance(submitted.get("payload"), dict)
+        else submitted
+    )
+    if isinstance(orig_inner, dict) and isinstance(sub_inner, dict) and (
+        not isinstance(original, dict) or original.get("action") in {None, "", "create"}
+    ):
+        orig_plan_id = str(orig_inner.get("planItemId") or orig_inner.get("plan_item_id") or "") or None
+        sub_plan_id = str(sub_inner.get("planItemId") or sub_inner.get("plan_item_id") or "") or None
+        if orig_plan_id != sub_plan_id:
+            raise ValueError("确认阶段不能修改关联菜单计划")
+        if orig_plan_id is not None and (
+            _version_identity(orig_inner.get("expectedPlanItemRowVersion"))
+            != _version_identity(sub_inner.get("expectedPlanItemRowVersion"))
+            or _version_identity(orig_inner.get("expected_plan_item_row_version"))
+            != _version_identity(sub_inner.get("expected_plan_item_row_version"))
+        ):
+            raise ValueError("确认阶段不能修改关联菜单计划的版本基线")
     validate_submitted_attachment_subset(
         original_media_ids=_meal_log_media_ids(original),
         submitted_media_ids=_meal_log_media_ids(submitted),

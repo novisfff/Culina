@@ -451,7 +451,6 @@ class M106BRestIntegerOccTestCase(RecipeApiTestCase):
             participant_user_ids=(self.user.id,),
             notes="",
             food_plan_item_id=None,
-            food_plan_item_base_updated_at=None,
             expected_food_plan_item_row_version=None,
         )
         canonical_direct = canonicalize_completion_command(direct_cmd)

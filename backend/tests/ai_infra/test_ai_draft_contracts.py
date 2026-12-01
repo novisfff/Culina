@@ -41,7 +41,6 @@ from app.models.domain import (
     RecipeCookLog,
     RecipeIngredient,
 )
-from app.services.ai_operations.common import assert_updated_at_matches
 from app.services.ai_operations.executor import (
     derive_child_operation_idempotency_key,
     execute_ai_operation_draft,
@@ -157,7 +156,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             food = db.get(Food, "food-tomato")
             assert food is not None
-            base_updated_at = food.updated_at.isoformat()
+            expected_row_version = int(food.row_version)
         self._assert_intent_evidence_survives_selected_tool_capture(
             tool_name="food_profile.create_draft",
             handler=food_profile_create_draft,
@@ -167,7 +166,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": "food-tomato",
-                "baseUpdatedAt": base_updated_at,
+                "expectedRowVersion": expected_row_version,
                 "payload": {"favorite": True},
             },
         )
@@ -554,8 +553,8 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
             self.assertIn("库存并发校验", str(raised.exception))
 
 
-    def test_ai_plan_cook_execute_requires_plan_base_updated_at(self) -> None:
-        """Plan-source AI execute must hard-require OCC base, matching REST final contract."""
+    def test_ai_plan_cook_execute_requires_expected_plan_item_row_version(self) -> None:
+        """Plan-source AI execute must hard-require OCC version, matching REST final contract."""
         from app.ai.errors import AIConflictError
         from app.services.ai_operations.recipe_cook import recipe_cook_command_from_ai_payload
 
@@ -573,7 +572,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                     "shortages": [],
                 },
             )
-        self.assertIn("planItemBaseUpdatedAt", str(raised.exception))
+        self.assertIn("expectedPlanItemRowVersion", str(raised.exception))
 
     def test_v2_rejects_create_meal_log_field(self) -> None:
         with self.SessionLocal() as db:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Protocol
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -10,13 +9,14 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.ai.errors import AIConflictError
 from app.models.domain import Recipe
 from app.schemas.recipes import CreateRecipeRequest
+from app.services.ai_operations.common import parse_expected_row_version
 from app.services.ai_operations.image_jobs import (
     build_recipe_image_request,
     enqueue_ai_entity_image_generation,
 )
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard
 from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError
-from app.services.recipe_versions import RECIPE_STALE_MESSAGE
+from app.services.recipe_versions import RECIPE_STALE_MESSAGE, RecipeConflictError
 from app.services.recipe_writes import (
     RecipeMediaJobNotFoundError,
     RecipeNotFoundError,
@@ -25,17 +25,12 @@ from app.services.recipe_writes import (
 )
 
 
-class UpdatedAtValidator(Protocol):
-    def __call__(self, *, actual: datetime | None, expected: str, label: str) -> None: ...
-
-
 def execute_recipe_draft(
     db: Session,
     *,
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
 ) -> Recipe:
     action = str(payload.get("action") or "")
     if not action or action == "create":
@@ -74,6 +69,7 @@ def execute_recipe_draft(
         return result.recipe
 
     target_id = str(payload.get("targetId") or "")
+    expected_row_version = parse_expected_row_version(payload.get("expectedRowVersion"))
     if action == "delete":
         recipe = db.scalar(
             select(Recipe)
@@ -83,11 +79,6 @@ def execute_recipe_draft(
         )
         if recipe is None:
             raise AIConflictError("菜谱不存在或已被删除")
-        assert_updated_at_matches(
-            actual=recipe.updated_at,
-            expected=str(payload.get("baseUpdatedAt")),
-            label=f"菜谱 {recipe.title}",
-        )
         title = recipe.title
         recipe_id = recipe.id
         difficulty = recipe.difficulty
@@ -98,6 +89,7 @@ def execute_recipe_draft(
                 family_id=family_id,
                 actor_id=user_id,
                 recipe_id=recipe_id,
+                expected_row_version=expected_row_version,
                 activity_summary=f"AI 删除菜谱 {title}",
             )
             # Flush delete statements inside the try block so StaleDataError from
@@ -105,7 +97,7 @@ def execute_recipe_draft(
             db.flush()
         except LookupError as exc:
             raise AIConflictError("菜谱不存在或已被删除") from exc
-        except RecipeHasHistoryError as exc:
+        except (RecipeConflictError, RecipeHasHistoryError) as exc:
             raise AIConflictError(str(exc)) from exc
         except StaleDataError as exc:
             raise AIConflictError(RECIPE_STALE_MESSAGE) from exc
@@ -124,15 +116,6 @@ def execute_recipe_draft(
         )
 
     recipe_in = CreateRecipeRequest.model_validate(payload.get("payload") or {})
-    expected_updated_at = str(payload.get("baseUpdatedAt"))
-
-    def _verify_recipe_updated_at(current_recipe: Recipe) -> None:
-        assert_updated_at_matches(
-            actual=current_recipe.updated_at,
-            expected=expected_updated_at,
-            label=f"菜谱 {current_recipe.title}",
-        )
-
     try:
         return update_recipe(
             db,
@@ -140,7 +123,7 @@ def execute_recipe_draft(
             user_id=user_id,
             recipe_id=target_id,
             payload=recipe_in,
-            before_update_check=_verify_recipe_updated_at,
+            expected_row_version=expected_row_version,
             activity_summary=lambda updated: f"AI 更新菜谱 {updated.title}",
             synced_food_activity_summary=lambda food, created: (
                 f"{'AI 补建' if created else 'AI 同步更新'}家常菜 {food.name}"
@@ -148,6 +131,8 @@ def execute_recipe_draft(
         ).recipe
     except RecipeNotFoundError as exc:
         raise AIConflictError("菜谱不存在或已被删除") from exc
+    except RecipeConflictError as exc:
+        raise AIConflictError(exc.message) from exc
     except StaleDataError as exc:
         raise AIConflictError(RECIPE_STALE_MESSAGE) from exc
     except (RecipeIngredientReferenceError, RecipeMediaJobNotFoundError) as exc:

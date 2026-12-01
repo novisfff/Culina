@@ -64,7 +64,7 @@ function recipeCookApproval(
     schemaVersion,
     recipeId: 'recipe-tomato-egg',
     title: '番茄炒蛋',
-    baseUpdatedAt: '2026-06-10T00:00:00Z',
+    expectedRowVersion: 1,
     before: {
       recipeId: 'recipe-tomato-egg',
       title: '番茄炒蛋',
@@ -84,7 +84,7 @@ function recipeCookApproval(
     notes: '少油',
     ...(schemaVersion === 'recipe_cook_operation.v1' ? { createMealLog: true } : {}),
     planItemId: 'plan-item-1',
-    planItemBaseUpdatedAt: '2026-06-10T01:00:00Z',
+    expectedPlanItemRowVersion: 1,
     resultNote: '口味刚好',
     adjustments: '鸡蛋多加一个',
     rating: 5,
@@ -150,7 +150,7 @@ function mealPlanOperationApproval(overrides: Partial<AiApprovalRequest> = {}): 
         operationId: 'ai-op-update',
         action: 'update',
         targetId: 'plan-item-1',
-        baseUpdatedAt: '2026-06-10T00:00:00Z',
+        expectedRowVersion: 1,
         before: {
           date: '2026-06-12',
           mealType: 'dinner',
@@ -171,7 +171,7 @@ function mealPlanOperationApproval(overrides: Partial<AiApprovalRequest> = {}): 
         operationId: 'ai-op-status',
         action: 'set_status',
         targetId: 'plan-item-2',
-        baseUpdatedAt: '2026-06-10T00:00:00Z',
+        expectedRowVersion: 1,
         before: {
           date: '2026-06-13',
           mealType: 'dinner',
@@ -184,7 +184,7 @@ function mealPlanOperationApproval(overrides: Partial<AiApprovalRequest> = {}): 
         operationId: 'ai-op-delete',
         action: 'delete',
         targetId: 'plan-item-3',
-        baseUpdatedAt: '2026-06-10T00:00:00Z',
+        expectedRowVersion: 1,
         before: {
           date: '2026-06-14',
           mealType: 'lunch',
@@ -366,7 +366,7 @@ function foodProfileUpdateApproval(): AiApprovalRequest {
     schemaVersion: 'food_profile_operation.v1',
     action: 'update',
     targetId: 'food-yogurt',
-    baseUpdatedAt: '2026-06-14T12:00:00Z',
+    expectedRowVersion: 1,
     before: {
       id: 'food-yogurt',
       name: '蓝莓酸奶',
@@ -796,7 +796,7 @@ describe('ApprovalPanel', () => {
                   operationId: 'ai_op_item_1',
                   action: 'delete',
                   targetId: 'shopping-salmon-4',
-                  baseUpdatedAt: '2026-06-16T09:00:00Z',
+                  expectedRowVersion: 1,
                   before: {
                     id: 'shopping-salmon-4',
                     title: '三文鱼',
@@ -1077,7 +1077,7 @@ describe('ApprovalPanel', () => {
               operationId: 'op-update-1',
               action: 'update',
               targetId: 'shop-1',
-              baseUpdatedAt: '2026-06-10T00:00:00Z',
+              expectedRowVersion: 1,
               before: {
                 id: 'shop-1',
                 ingredientId: 'ingredient-egg',
@@ -2417,7 +2417,7 @@ describe('ApprovalPanel', () => {
           schemaVersion: 'ingredient_profile.v1',
           action: 'update',
           targetId: 'ingredient-egg',
-          baseUpdatedAt: '2026-06-14T12:00:00Z',
+          expectedRowVersion: 1,
           before: {
             id: 'ingredient-egg',
             name: '鸡蛋',
@@ -3159,7 +3159,6 @@ describe('ApprovalPanel', () => {
           schemaVersion: 'meal_log_operation.v1',
           action: 'update_composition',
           targetId: 'meal-log-dinner',
-          baseUpdatedAt: '2026-07-20T12:00:00Z',
           expectedRowVersion: 2,
           before: {
             date: '2026-07-20',

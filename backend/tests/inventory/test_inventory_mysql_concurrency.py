@@ -480,8 +480,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
         # DATETIME precision differs from Python's in-memory default value.
         db.refresh(plan)
         db.refresh(rebind_plan)
-        plan_base_updated_at = plan.updated_at
-        rebind_plan_base_updated_at = rebind_plan.updated_at
         plan_row_version = int(plan.row_version)
         rebind_plan_row_version = int(rebind_plan.row_version)
 
@@ -505,7 +503,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
         *,
         recipe_id: str = "recipe-mysql-cook",
         food_plan_item_id: str | None = None,
-        food_plan_item_base_updated_at=None,
         expected_food_plan_item_row_version: int | None = None,
         cook_date: date | None = None,
         servings: Decimal | None = None,
@@ -521,7 +518,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
             participant_user_ids=(user_id,),
             notes="mysql concurrency cook",
             food_plan_item_id=food_plan_item_id,
-            food_plan_item_base_updated_at=food_plan_item_base_updated_at,
             expected_food_plan_item_row_version=expected_food_plan_item_row_version,
             result_note="",
             adjustments="",
@@ -656,7 +652,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
                             "notes": "ai race",
                         },
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
                 db.commit()
                 return "ok", result.get("id")
@@ -680,7 +675,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
                             action="create",
                             item_id=None,
                             target_food_id=food_id,
-                            base_updated_at=None,
                         )
                     ],
                 )
@@ -711,7 +705,7 @@ def mysql_concurrency_context() -> Iterator[dict]:
         plan_id: str,
         target_food_id: str,
         *,
-        base_updated_at=None,
+        expected_row_version: int | None = None,
     ) -> tuple[str, Any]:
         with SessionLocal() as db:
             try:
@@ -724,8 +718,8 @@ def mysql_concurrency_context() -> Iterator[dict]:
                             action="update",
                             item_id=plan_id,
                             target_food_id=target_food_id,
-                            base_updated_at=base_updated_at,
                             current_food_id=None,
+                            expected_row_version=expected_row_version,
                         )
                     ],
                 )
@@ -746,7 +740,7 @@ def mysql_concurrency_context() -> Iterator[dict]:
         plan_id: str,
         target_food_id: str,
         *,
-        base_updated_at=None,
+        expected_row_version: int,
     ) -> tuple[str, Any]:
         with SessionLocal() as db:
             try:
@@ -760,11 +754,7 @@ def mysql_concurrency_context() -> Iterator[dict]:
                                 "operationId": f"rebind-{plan_id}",
                                 "action": "update",
                                 "targetId": plan_id,
-                                "baseUpdatedAt": (
-                                    base_updated_at.isoformat()
-                                    if base_updated_at is not None
-                                    else None
-                                ),
+                                "expectedRowVersion": expected_row_version,
                                 "payload": {
                                     "foodId": target_food_id,
                                     "date": (today + timedelta(days=1)).isoformat(),
@@ -774,7 +764,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
                             }
                         ]
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
                 db.commit()
                 return "ok", result
@@ -807,8 +796,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
             "deletable_food_id": "food-mysql-deletable",
             "plan_id": "plan-mysql-cook",
             "rebind_plan_id": "plan-mysql-rebind",
-            "plan_base_updated_at": plan_base_updated_at,
-            "rebind_plan_base_updated_at": rebind_plan_base_updated_at,
             "plan_row_version": plan_row_version,
             "rebind_plan_row_version": rebind_plan_row_version,
             "completion_command": completion_command,
@@ -2084,7 +2071,7 @@ def test_cook_completion_versus_ai_plan_rebind_no_deadlock(mysql_concurrency_con
             lambda: ctx["rebind_ai_plan_in_new_session"](
                 ctx["rebind_plan_id"],
                 ctx["alt_food_id"],
-                base_updated_at=ctx["rebind_plan_base_updated_at"],
+                expected_row_version=ctx["rebind_plan_row_version"],
             ),
         ],
         timeout=30.0,
@@ -2137,15 +2124,15 @@ def test_ai_batch_reversed_food_plan_order_no_deadlock(mysql_concurrency_context
         db.commit()
         db.refresh(plan_a)
         db.refresh(plan_b)
-        plan_a_updated = plan_a.updated_at
-        plan_b_updated = plan_b.updated_at
+        plan_a_version = int(plan_a.row_version)
+        plan_b_version = int(plan_b.row_version)
 
     ops_forward = [
         {
             "operationId": "op-a",
             "action": "update",
             "targetId": "plan-mysql-batch-a",
-            "baseUpdatedAt": plan_a_updated.isoformat() if plan_a_updated else None,
+            "expectedRowVersion": plan_a_version,
             "payload": {
                 "foodId": ctx["alt_food_id"],
                 "date": (ctx["today"] + timedelta(days=5)).isoformat(),
@@ -2157,7 +2144,7 @@ def test_ai_batch_reversed_food_plan_order_no_deadlock(mysql_concurrency_context
             "operationId": "op-b",
             "action": "update",
             "targetId": "plan-mysql-batch-b",
-            "baseUpdatedAt": plan_b_updated.isoformat() if plan_b_updated else None,
+            "expectedRowVersion": plan_b_version,
             "payload": {
                 "foodId": ctx["food_id"],
                 "date": (ctx["today"] + timedelta(days=6)).isoformat(),
@@ -2176,7 +2163,6 @@ def test_ai_batch_reversed_food_plan_order_no_deadlock(mysql_concurrency_context
                     family_id=ctx["family_id"],
                     user_id=ctx["user_id"],
                     payload={"operations": operations},
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
                 db.commit()
                 return "ok", (label, result)

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Protocol
+from typing import Any
 
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -13,6 +12,7 @@ from app.schemas.ingredients import (
     IngredientPayloadRequest,
     IngredientTrackingModeTransitionRequest,
 )
+from app.services.ai_operations.common import assert_row_version_matches, parse_expected_row_version
 from app.services.ai_operations.image_jobs import (
     build_ingredient_image_request,
     enqueue_ai_entity_image_generation,
@@ -27,10 +27,6 @@ from app.services.ingredient_writes import (
     update_ingredient,
 )
 from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError
-
-
-class UpdatedAtValidator(Protocol):
-    def __call__(self, *, actual: datetime | None, expected: str, label: str) -> None: ...
 
 
 def _create_ai_ingredient(
@@ -69,7 +65,6 @@ def execute_ingredient_profile_draft(
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
 ) -> Ingredient | list[Ingredient]:
     operations = payload.get("operations")
     if isinstance(operations, list):
@@ -98,8 +93,12 @@ def execute_ingredient_profile_draft(
             ingredient_in=ingredient_in,
         )
 
+    expected_row_version = parse_expected_row_version(payload.get("expectedRowVersion"))
+
     if action == "transition_tracking_mode":
         request = IngredientTrackingModeTransitionRequest.model_validate(payload.get("payload") or {})
+        if request.expected_ingredient_row_version != expected_row_version:
+            raise ValueError("食材版本基线与切换请求不一致")
         try:
             return transition_ingredient_tracking_mode_and_reindex(
                 db,
@@ -112,12 +111,11 @@ def execute_ingredient_profile_draft(
             raise AIConflictError(STALE_INVENTORY_DETAIL) from exc
 
     ingredient_in = IngredientPayloadRequest.model_validate(payload.get("payload") or {})
-    expected_updated_at = str(payload.get("baseUpdatedAt"))
 
-    def _verify_ingredient_updated_at(current_ingredient: Ingredient) -> None:
-        assert_updated_at_matches(
-            actual=current_ingredient.updated_at,
-            expected=expected_updated_at,
+    def _verify_ingredient_row_version(current_ingredient: Ingredient) -> None:
+        assert_row_version_matches(
+            actual=current_ingredient.row_version,
+            expected=expected_row_version,
             label=f"食材 {current_ingredient.name}",
         )
 
@@ -128,7 +126,7 @@ def execute_ingredient_profile_draft(
             user_id=user_id,
             ingredient_id=str(payload.get("targetId") or ""),
             payload=ingredient_in,
-            before_update_check=_verify_ingredient_updated_at,
+            before_update_check=_verify_ingredient_row_version,
             activity_summary=lambda updated: f"AI 更新食材 {updated.name}",
         )
     except IngredientNotFoundError as exc:

@@ -8,9 +8,9 @@ from ._support import *
 class ShoppingStockContinuationProvider(BaseChatProvider):
     model_name = "shopping-stock-continuation"
 
-    def __init__(self, *, item_id: str, base_updated_at: str) -> None:
+    def __init__(self, *, item_id: str, expected_row_version: int) -> None:
         self.item_id = item_id
-        self.base_updated_at = base_updated_at
+        self.expected_row_version = expected_row_version
         self.calls = 0
         self.ready_continuation: dict | None = None
         self.current_artifacts: list[dict] = []
@@ -48,7 +48,7 @@ class ShoppingStockContinuationProvider(BaseChatProvider):
                             {
                                 "action": "set_done",
                                 "targetId": self.item_id,
-                                "baseUpdatedAt": self.base_updated_at,
+                                "expectedRowVersion": self.expected_row_version,
                                 "payload": {"done": True, "reason": "已采购"},
                             }
                         ],
@@ -120,9 +120,9 @@ class ShoppingStockContinuationProvider(BaseChatProvider):
 class ShoppingFoodStockContinuationProvider(BaseChatProvider):
     model_name = "shopping-food-stock-continuation"
 
-    def __init__(self, *, item_id: str, base_updated_at: str) -> None:
+    def __init__(self, *, item_id: str, expected_row_version: int) -> None:
         self.item_id = item_id
-        self.base_updated_at = base_updated_at
+        self.expected_row_version = expected_row_version
         self.calls = 0
         self.ready_continuation: dict | None = None
         self.read_food_id: str | None = None
@@ -160,7 +160,7 @@ class ShoppingFoodStockContinuationProvider(BaseChatProvider):
                             {
                                 "action": "set_done",
                                 "targetId": self.item_id,
-                                "baseUpdatedAt": self.base_updated_at,
+                                "expectedRowVersion": self.expected_row_version,
                                 "payload": {"done": True, "reason": "已采购"},
                             }
                         ],
@@ -192,9 +192,7 @@ class ShoppingFoodStockContinuationProvider(BaseChatProvider):
         self.read_food_id = state["foodId"]
         food = tool_handler("food.read_by_id", {"id": self.read_food_id})["item"]
         next_quantity = Decimal(str(food["stock_quantity"] or 0)) + Decimal(state["quantity"])
-        base_updated_at = food["updated_at"]
-        if hasattr(base_updated_at, "isoformat"):
-            base_updated_at = base_updated_at.isoformat()
+        expected_row_version = int(food["rowVersion"])
         tool_handler(
             "food_profile.create_draft",
             {
@@ -203,7 +201,7 @@ class ShoppingFoodStockContinuationProvider(BaseChatProvider):
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "update",
                     "targetId": food["id"],
-                    "baseUpdatedAt": base_updated_at,
+                    "expectedRowVersion": expected_row_version,
                     "payload": {
                         "name": food["name"],
                         "type": food["type"],
@@ -1160,7 +1158,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "set_done",
                                     "targetId": item.id,
-                                    "baseUpdatedAt": item.updated_at.isoformat(),
+                                    "expectedRowVersion": int(item.row_version),
                                     "payload": {"done": True},
                                 }
                                 for item in (first, second)
@@ -1187,7 +1185,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
             db.commit()
             provider = ShoppingStockContinuationProvider(
                 item_id=item.id,
-                base_updated_at=item.updated_at.isoformat(),
+                expected_row_version=int(item.row_version),
             )
 
         with patch_ai_workspace_provider(provider):
@@ -1241,7 +1239,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
             db.commit()
             provider = ShoppingFoodStockContinuationProvider(
                 item_id=item.id,
-                base_updated_at=item.updated_at.isoformat(),
+                expected_row_version=int(item.row_version),
             )
 
         with patch_ai_workspace_provider(provider):

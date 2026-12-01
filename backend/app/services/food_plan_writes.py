@@ -295,7 +295,6 @@ def create_plan_items(
                     action="create",
                     item_id=None,
                     target_food_id=spec.food_id,
-                    base_updated_at=None,
                 )
                 for spec in specs
             ],
@@ -390,7 +389,6 @@ def update_plan_item(
     item_id: str,
     spec: FoodPlanUpdateSpec,
     expected_row_version: int | None = None,
-    base_updated_at: datetime | None = None,
     locked: LockedFoodPlanTargets | None = None,
     emit_material_highlight: bool = False,
     activity_summary: str | Callable[[FoodPlanItem], str] | None = None,
@@ -421,7 +419,6 @@ def update_plan_item(
                     action=action,
                     item_id=item_id,
                     target_food_id=spec.food_id,
-                    base_updated_at=base_updated_at,
                     expected_row_version=expected_row_version,
                 )
             ],
@@ -533,7 +530,6 @@ def delete_plan_item(
     user_id: str,
     item_id: str,
     expected_row_version: int | None = None,
-    base_updated_at: datetime | None = None,
     locked: LockedFoodPlanTargets | None = None,
     emit_highlight: bool = False,
     activity_summary: str | Callable[[FoodPlanItem], str] | None = None,
@@ -549,7 +545,6 @@ def delete_plan_item(
                     action="delete",
                     item_id=item_id,
                     target_food_id=None,
-                    base_updated_at=base_updated_at,
                     expected_row_version=expected_row_version,
                 )
             ],
