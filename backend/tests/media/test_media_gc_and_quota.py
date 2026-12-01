@@ -929,3 +929,213 @@ def test_alembic_f9a0b1c2d3e4_backfills_detached_at_for_preupgrade_orphans(tmp_p
             assert not orphan_file.exists()
     finally:
         engine.dispose()
+
+
+def test_interleaved_gc_tombstone_cannot_be_overwritten_by_binding_paths(media_gc_env) -> None:
+    """Reproduce the exact 4-step interleaving between a binding transaction and
+    GC claiming __gc_deleting__: even on SQLite (no FOR UPDATE row locking),
+    conditional active UPDATE prevents overwriting a tombstone across
+    bind_media_assets, replace_media_assets, chat attachment binding, and
+    image-job late binding.
+    """
+    SessionLocal, storage_root = media_gc_env
+    now = utcnow()
+    settings = _local_settings(storage_root)
+
+    from app.ai.images.jobs import _bind_generated_asset_to_target
+    from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer
+    from app.core.enums import FoodType
+    from app.models.domain import Food
+    import app.services.media as media_service
+    from app.services.media_gc import _claim_single_orphan, _finalize_claimed_orphan
+
+    def _seed_orphan(asset_id: str, rel_path: str) -> Path:
+        full = storage_root / rel_path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(b"payload")
+        with SessionLocal() as db:
+            db.add(
+                MediaAsset(
+                    id=asset_id,
+                    family_id="fam-a",
+                    name=f"{asset_id}.png",
+                    url=f"/media/{rel_path}",
+                    file_path=rel_path,
+                    source=MediaSource.UPLOAD,
+                    alt=asset_id,
+                    size_bytes=7,
+                    created_at=now - timedelta(hours=48),
+                )
+            )
+            db.commit()
+        return full
+
+    # 1. bind_media_assets: GC claims tombstone between _validated_binding_assets and UPDATE.
+    f_bind = _seed_orphan("photo-tomb-bind", "fam-a/tomb-bind.png")
+    real_validate = media_service._validated_binding_assets
+
+    def validate_then_gc_claim(db, *, family_id: str, media_ids):
+        assets = real_validate(db, family_id=family_id, media_ids=media_ids)
+        action, keys, _ = _claim_single_orphan(
+            SessionLocal,
+            asset_id="photo-tomb-bind",
+            family_id="fam-a",
+            file_path="fam-a/tomb-bind.png",
+            cutoff=now - timedelta(hours=24),
+            already_deleting=False,
+        )
+        assert action == "claimed" and keys == ["fam-a/tomb-bind.png"]
+        return assets
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch.object(media_service, "_validated_binding_assets", side_effect=validate_then_gc_claim),
+        SessionLocal() as db,
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            bind_media_assets(
+                db,
+                family_id="fam-a",
+                media_ids=["photo-tomb-bind"],
+                entity_type="food",
+                entity_id="food-1",
+            )
+        assert exc_info.value.status_code == 404
+        db.rollback()
+
+    with SessionLocal() as db:
+        row = db.get(MediaAsset, "photo-tomb-bind")
+        assert row is not None and row.entity_type == MEDIA_GC_DELETING_ENTITY_TYPE
+    assert _finalize_claimed_orphan(SessionLocal, asset_id="photo-tomb-bind", family_id="fam-a")
+    f_bind.unlink()
+
+    # 2. replace_media_assets: GC claims incoming asset mid-call -> existing entity photo stays attached!
+    _seed_orphan("photo-tomb-replace", "fam-a/tomb-replace.png")
+    with SessionLocal() as db:
+        db.add(
+            MediaAsset(
+                id="photo-existing-live",
+                family_id="fam-a",
+                name="existing.png",
+                url="/media/fam-a/existing.png",
+                file_path="fam-a/existing.png",
+                source=MediaSource.UPLOAD,
+                alt="existing",
+                entity_type="food",
+                entity_id="food-replace",
+            )
+        )
+        db.commit()
+
+    def validate_then_gc_claim_replace(db, *, family_id: str, media_ids):
+        assets = real_validate(db, family_id=family_id, media_ids=media_ids)
+        action, _, _ = _claim_single_orphan(
+            SessionLocal,
+            asset_id="photo-tomb-replace",
+            family_id="fam-a",
+            file_path="fam-a/tomb-replace.png",
+            cutoff=now - timedelta(hours=24),
+            already_deleting=False,
+        )
+        assert action == "claimed"
+        return assets
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch.object(media_service, "_validated_binding_assets", side_effect=validate_then_gc_claim_replace),
+        SessionLocal() as db,
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            replace_media_assets(
+                db,
+                family_id="fam-a",
+                media_ids=["photo-tomb-replace"],
+                entity_type="food",
+                entity_id="food-replace",
+            )
+        assert exc_info.value.status_code == 404
+        db.rollback()
+
+    with SessionLocal() as db:
+        existing = db.get(MediaAsset, "photo-existing-live")
+        tomb = db.get(MediaAsset, "photo-tomb-replace")
+        assert existing is not None and existing.entity_type == "food" and existing.entity_id == "food-replace"
+        assert tomb is not None and tomb.entity_type == MEDIA_GC_DELETING_ENTITY_TYPE
+
+    # 3. UserMessagePreparer._bind_attachments_to_message: GC claims between load and bind -> LookupError.
+    _seed_orphan("photo-tomb-chat", "fam-a/tomb-chat.png")
+    with SessionLocal() as db:
+        preparer = UserMessagePreparer(
+            db=db,
+            provider_factory=MagicMock(),
+            json_record=lambda value: value,
+        )
+        loaded = preparer._load_attachment_assets(
+            family_id="fam-a",
+            attachments=[{"media_id": "photo-tomb-chat"}],
+        )
+        action, _, _ = _claim_single_orphan(
+            SessionLocal,
+            asset_id="photo-tomb-chat",
+            family_id="fam-a",
+            file_path="fam-a/tomb-chat.png",
+            cutoff=now - timedelta(hours=24),
+            already_deleting=False,
+        )
+        assert action == "claimed"
+        with pytest.raises(LookupError):
+            preparer._bind_attachments_to_message(loaded, "msg-race-1")
+        db.rollback()
+
+    with SessionLocal() as db:
+        tomb = db.get(MediaAsset, "photo-tomb-chat")
+        assert tomb is not None and tomb.entity_type == MEDIA_GC_DELETING_ENTITY_TYPE
+
+    # 4. _bind_generated_asset_to_target: tombstoned generated asset returns "skipped" without resurrecting.
+    _seed_orphan("photo-tomb-job", "fam-a/tomb-job.png")
+    with SessionLocal() as db:
+        db.add(
+            Food(
+                id="food-tomb-job",
+                family_id="fam-a",
+                name="测试菜",
+                type=FoodType.PACKAGED,
+                created_by="user-a",
+                updated_by="user-a",
+            )
+        )
+        db.add(
+            AIImageGenerationJob(
+                id="job-tomb-1",
+                family_id="fam-a",
+                user_id="user-a",
+                status="succeeded",
+                generated_media_id="photo-tomb-job",
+                target_entity_type="food",
+                target_entity_id="food-tomb-job",
+                bind_status="pending",
+            )
+        )
+        db.commit()
+
+    # Transition the generated asset to __gc_deleting__ (simulating GC claim after job completed).
+    action, _, _ = _claim_single_orphan(
+        SessionLocal,
+        asset_id="photo-tomb-job",
+        family_id="fam-a",
+        file_path="fam-a/tomb-job.png",
+        cutoff=now - timedelta(hours=24),
+        already_deleting=False,
+    )
+    assert action == "claimed"
+
+    with SessionLocal() as db:
+        job = db.get(AIImageGenerationJob, "job-tomb-1")
+        assert job is not None
+        bind_status = _bind_generated_asset_to_target(db, job)
+        assert bind_status == "skipped"
+        db.commit()
+
+    with SessionLocal() as db:
+        tomb = db.get(MediaAsset, "photo-tomb-job")
+        assert tomb is not None and tomb.entity_type == MEDIA_GC_DELETING_ENTITY_TYPE

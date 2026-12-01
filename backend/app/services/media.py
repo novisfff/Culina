@@ -10,8 +10,9 @@ from uuid import uuid4
 from fastapi import HTTPException, UploadFile, status
 from minio import Minio
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.config import get_settings
 from app.core.enums import ImageGenerationMode, MediaSource
@@ -742,12 +743,15 @@ def get_media_asset(
     *,
     family_id: str,
     media_id: str,
+    for_update: bool = False,
 ) -> MediaAsset | None:
     statement = select(MediaAsset).where(
         MediaAsset.family_id == family_id,
         MediaAsset.id == media_id,
         active_media_asset_condition(),
     )
+    if for_update:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     return db.scalar(statement)
 
 
@@ -788,11 +792,15 @@ def _validated_binding_assets(db: Session, *, family_id: str, media_ids: Iterabl
         return []
     assets = list(
         db.scalars(
-            select(MediaAsset).where(
+            select(MediaAsset)
+            .where(
                 MediaAsset.family_id == family_id,
                 MediaAsset.id.in_(ids),
                 active_media_asset_condition(),
             )
+            .order_by(MediaAsset.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     if len(assets) != len(ids):
@@ -801,6 +809,45 @@ def _validated_binding_assets(db: Session, *, family_id: str, media_ids: Iterabl
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="所选图片不存在或不可用，请重新选择")
     by_id = {asset.id: asset for asset in assets}
     return [by_id[media_id] for media_id in ids]
+
+
+def _atomic_bind_active_media_assets(
+    db: Session,
+    *,
+    family_id: str,
+    assets: list[MediaAsset],
+    entity_type: str,
+    entity_id: str,
+) -> None:
+    ids = [asset.id for asset in assets]
+    if not ids:
+        return
+    # Guard against concurrent GC tombstoning even on dialects without row locks
+    # (e.g., SQLite tests): a row transitioned to __gc_deleting__ can never be
+    # silently overwritten back to a live entity binding.
+    result = db.execute(
+        update(MediaAsset)
+        .where(
+            MediaAsset.family_id == family_id,
+            MediaAsset.id.in_(ids),
+            active_media_asset_condition(),
+        )
+        .values(
+            entity_type=entity_type,
+            entity_id=entity_id,
+            detached_at=None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != len(ids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="所选图片不存在或不可用，请重新选择",
+        )
+    for asset in assets:
+        set_committed_value(asset, "entity_type", entity_type)
+        set_committed_value(asset, "entity_id", entity_id)
+        set_committed_value(asset, "detached_at", None)
 
 
 def bind_media_assets(
@@ -812,12 +859,13 @@ def bind_media_assets(
     entity_id: str,
 ) -> list[MediaAsset]:
     assets = _validated_binding_assets(db, family_id=family_id, media_ids=media_ids)
-    for asset in assets:
-        asset.entity_type = entity_type
-        asset.entity_id = entity_id
-        asset.detached_at = None
-    if assets:
-        db.flush()
+    _atomic_bind_active_media_assets(
+        db,
+        family_id=family_id,
+        assets=assets,
+        entity_type=entity_type,
+        entity_id=entity_id,
+    )
     return assets
 
 
@@ -840,6 +888,15 @@ def replace_media_assets(
             )
         )
     )
+    # Bind incoming active assets first so a concurrent GC tombstone rejects
+    # with 404 before detaching existing entity media.
+    _atomic_bind_active_media_assets(
+        db,
+        family_id=family_id,
+        assets=assets,
+        entity_type=entity_type,
+        entity_id=entity_id,
+    )
     detached_at = utcnow()
     for asset in current_assets:
         if asset.id in keep_ids:
@@ -847,11 +904,6 @@ def replace_media_assets(
         asset.entity_type = None
         asset.entity_id = None
         asset.detached_at = detached_at
-
-    for asset in assets:
-        asset.entity_type = entity_type
-        asset.entity_id = entity_id
-        asset.detached_at = None
     # An empty selection still detaches existing media, but leaves flushing to
     # the caller so unrelated entity edits do not advance their version early.
     if assets:

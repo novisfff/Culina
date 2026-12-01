@@ -5,9 +5,10 @@ from dataclasses import asdict, dataclass
 import logging
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.ai.errors import AIConflictError
 from app.ai.workflows.conversations import (
@@ -268,11 +269,15 @@ class UserMessagePreparer:
         media_ids = [str(item["media_id"]) for item in attachments]
         assets = list(
             self.db.scalars(
-                select(MediaAsset).where(
+                select(MediaAsset)
+                .where(
                     MediaAsset.family_id == family_id,
                     MediaAsset.id.in_(media_ids),
                     active_media_asset_condition(),
                 )
+                .order_by(MediaAsset.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         assets_by_id = {asset.id: asset for asset in assets}
@@ -343,12 +348,31 @@ class UserMessagePreparer:
         return message
 
     def _bind_attachments_to_message(self, attachment_assets: list[MediaAsset], message_id: str) -> None:
+        if not attachment_assets:
+            return
+        family_id = attachment_assets[0].family_id
+        ids = [asset.id for asset in attachment_assets]
+        result = self.db.execute(
+            update(MediaAsset)
+            .where(
+                MediaAsset.family_id == family_id,
+                MediaAsset.id.in_(ids),
+                MediaAsset.entity_type.is_(None),
+                MediaAsset.entity_id.is_(None),
+            )
+            .values(
+                entity_type="ai_message",
+                entity_id=message_id,
+                detached_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != len(ids):
+            raise LookupError("图片附件不存在或不属于当前家庭")
         for asset in attachment_assets:
-            asset.entity_type = "ai_message"
-            asset.entity_id = message_id
-            asset.detached_at = None
-        if attachment_assets:
-            self.db.flush()
+            set_committed_value(asset, "entity_type", "ai_message")
+            set_committed_value(asset, "entity_id", message_id)
+            set_committed_value(asset, "detached_at", None)
 
     def _create_agent_run(
         self,

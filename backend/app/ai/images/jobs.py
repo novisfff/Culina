@@ -9,8 +9,9 @@ import logging
 from threading import Event, Thread
 from typing import Literal
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.ai.images.generation import (
     ImageGenerationClient,
@@ -54,6 +55,7 @@ from app.services.meal_log_versions import (
 )
 from app.services.media import (
     MediaQuotaExceededError,
+    active_media_asset_condition,
     delete_media_file,
     ensure_family_media_quota_available,
     get_media_asset,
@@ -572,27 +574,57 @@ def _bind_generated_asset_to_target(
             job.bind_status = "skipped"
             return "skipped"
 
-    if append_to_existing:
-        generated.entity_type = job.target_entity_type
-        generated.entity_id = job.target_entity_id
-        generated.detached_at = None
-        if job.target_entity_type == "recipe":
-            _sync_recipe_image_to_food(db, job=job, generated=generated, append_to_existing=True)
-        if locked_meal_log is not None and bump_parent:
-            bump_meal_log_collection(locked_meal_log, user_id=job.user_id)
-        job.bind_status = "bound"
-        return "bound"
+    # Lock the generated asset AFTER any MealLog target locks (preserving the
+    # strict lock order AIImageGenerationJob -> MealLog -> MediaAsset) and
+    # atomically require active_media_asset_condition() so a concurrent GC
+    # tombstone can never be overwritten back to a live entity binding.
+    generated = get_media_asset(
+        db,
+        family_id=job.family_id,
+        media_id=job.generated_media_id,
+        for_update=True,
+    )
+    if generated is None:
+        job.bind_status = "skipped"
+        return "skipped"
 
-    detached_at = utcnow()
-    for asset in current_assets:
-        asset.entity_type = None
-        asset.entity_id = None
-        asset.detached_at = detached_at
-    generated.entity_type = job.target_entity_type
-    generated.entity_id = job.target_entity_id
-    generated.detached_at = None
+    bind_result = db.execute(
+        update(MediaAsset)
+        .where(
+            MediaAsset.family_id == job.family_id,
+            MediaAsset.id == generated.id,
+            active_media_asset_condition(),
+        )
+        .values(
+            entity_type=job.target_entity_type,
+            entity_id=job.target_entity_id,
+            detached_at=None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if bind_result.rowcount != 1:
+        job.bind_status = "skipped"
+        return "skipped"
+    set_committed_value(generated, "entity_type", job.target_entity_type)
+    set_committed_value(generated, "entity_id", job.target_entity_id)
+    set_committed_value(generated, "detached_at", None)
+
+    if not append_to_existing:
+        detached_at = utcnow()
+        for asset in current_assets:
+            if asset.id == generated.id:
+                continue
+            asset.entity_type = None
+            asset.entity_id = None
+            asset.detached_at = detached_at
+
     if job.target_entity_type == "recipe":
-        _sync_recipe_image_to_food(db, job=job, generated=generated)
+        _sync_recipe_image_to_food(
+            db,
+            job=job,
+            generated=generated,
+            append_to_existing=append_to_existing,
+        )
     if locked_meal_log is not None and bump_parent:
         # Bind only attaches media; never overwrite MealLog business fields.
         # When called from a versioned writer (create/update meal log), bump_parent=False
