@@ -46,7 +46,7 @@ docker compose -f docker-compose.lite.yml up -d --build
 docker compose -f docker-compose.lite.yml down
 ```
 
-注意：标准版与极简版使用各自独立的命名卷（`culina_*` 与 `culina_lite_*`），可直接复用同一份 `deploy/.env`（极简版编排已固定 `MEDIA_STORAGE_BACKEND=local` 与 `SEARCH_VECTOR_BACKEND=disabled`，不会因 `.env` 中的标准版项尝试连接 MinIO 或 Qdrant）。
+注意：标准版与极简版使用各自独立的命名卷（`culina_*` 与 `culina_lite_*`），可直接复用同一份 `deploy/.env`（极简版编排已固定 `MEDIA_STORAGE_BACKEND=local`、`MEDIA_LOCAL_ROOT=/app/storage/media` 与 `SEARCH_VECTOR_BACKEND=disabled`，确保上传文件始终落入持久卷且不会因 `.env` 中的标准版项尝试连接 MinIO 或 Qdrant）。
 
 ## 配置
 

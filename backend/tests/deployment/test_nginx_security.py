@@ -267,7 +267,7 @@ def test_lite_compose_is_minimal_secure_and_uses_local_media_with_disabled_vecto
 
     assert backend_env["CULINA_AUTO_MIGRATE"] == "false"
     assert backend_env["MEDIA_STORAGE_BACKEND"] == "local"
-    assert backend_env["MEDIA_LOCAL_ROOT"] == "${MEDIA_LOCAL_ROOT:-/app/storage/media}"
+    assert backend_env["MEDIA_LOCAL_ROOT"] == "/app/storage/media"
     assert backend_env["SEARCH_VECTOR_BACKEND"] == "disabled"
     assert backend_env["MODEL_USAGE_MODE"] == "${MODEL_USAGE_MODE:-simple}"
     assert backend_env["DB_POOL_SIZE"] == "${DB_POOL_SIZE:-8}"
@@ -277,7 +277,7 @@ def test_lite_compose_is_minimal_secure_and_uses_local_media_with_disabled_vecto
     assert backend_env["REFRESH_ROTATION_GRACE_SECONDS"] == "${REFRESH_ROTATION_GRACE_SECONDS:-10}"
     assert backend_service["depends_on"]["mysql"]["condition"] == "service_healthy"
     assert backend_service["depends_on"]["migrate"]["condition"] == "service_completed_successfully"
-    assert "culina_lite_media_data:/app/storage/media" in backend_service["volumes"]
+    assert f"culina_lite_media_data:{backend_env['MEDIA_LOCAL_ROOT']}" in backend_service["volumes"]
     assert "culina_lite_backend_secrets:/app/storage/secrets" in backend_service["volumes"]
 
     assert frontend_service["environment"]["TRUSTED_PROXY_CIDR"] == "${TRUSTED_PROXY_CIDR:-127.0.0.1/32}"

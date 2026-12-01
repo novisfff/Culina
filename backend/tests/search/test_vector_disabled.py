@@ -27,6 +27,8 @@ from app.services.search.indexing import delete_search_document
 from app.services.search.jobs import (
     SEARCH_DOCUMENT_DELETE_PENDING,
     SEARCH_PROFILE_POINT_DELETE_PENDING,
+    WORKER_MAX_IN_FLIGHT,
+    claim_pending_search_index_jobs,
     enqueue_document_for_family_profiles,
     process_search_index_job,
 )
@@ -331,3 +333,95 @@ def test_vector_disabled_hybrid_search_not_degraded_and_ai_status_marks_embeddin
             family_id=profile.family_id,
         )
         assert status_payload["capabilities"]["embedding"] == "unavailable"
+
+
+def test_vector_disabled_drains_paired_document_and_point_deletions_without_livelock(
+    model_usage_db: Session,
+) -> None:
+    from app.core.utils import utcnow
+
+    profile, _initial_doc = _seed_family_with_active_profile(model_usage_db)
+    now = utcnow()
+    # Two deleted entities each left with BOTH a canonical delete_pending job and a
+    # paired profile point_delete_pending job (one queued, one recently failed).
+    for idx, point_status in ((1, "queued"), (2, "failed")):
+        doc = SearchDocument(
+            id=f"sdoc-pair-{idx}",
+            family_id=profile.family_id,
+            entity_type="ingredient",
+            entity_id=f"ing-pair-{idx}",
+            title_text=f"待删食材 {idx}",
+            keyword_text=f"待删食材 {idx}",
+            detail_text="",
+            semantic_text=f"食材：待删食材 {idx}",
+            metadata_json={},
+            content_hash=f"{idx}" * 64,
+            document_builder_version="v1",
+        )
+        pdoc = FamilySearchProfileDocument(
+            id=f"spdoc-pair-{idx}",
+            family_id=profile.family_id,
+            search_profile_id=profile.id,
+            search_document_id=doc.id,
+            content_hash=doc.content_hash,
+            generation=1,
+            status="indexed",
+        )
+        doc_del_job = SearchIndexJob(
+            id=f"job-doc-del-pair-{idx}",
+            family_id=profile.family_id,
+            search_profile_id=None,
+            user_id="owner-1",
+            status="queued",
+            entity_type=doc.entity_type,
+            entity_id=doc.entity_id,
+            target_name=doc.title_text,
+            vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
+            created_at=now,
+            updated_at=now,
+        )
+        point_del_job = SearchIndexJob(
+            id=f"job-point-del-pair-{idx}",
+            family_id=profile.family_id,
+            search_profile_id=profile.id,
+            user_id="owner-1",
+            status=point_status,
+            entity_type=doc.entity_type,
+            entity_id=doc.entity_id,
+            target_name=doc.title_text,
+            vector_status=SEARCH_PROFILE_POINT_DELETE_PENDING,
+            started_at=now if point_status == "failed" else None,
+            created_at=now,
+            updated_at=now,
+        )
+        model_usage_db.add_all((doc, pdoc, doc_del_job, point_del_job))
+    model_usage_db.commit()
+
+    factory = sessionmaker(bind=model_usage_db.get_bind(), expire_on_commit=False)
+    with patch(
+        "app.services.search.vector_store.get_settings",
+        return_value=_disabled_vector_settings(),
+    ):
+        for _round in range(4):
+            with factory() as claim_db:
+                claimed = claim_pending_search_index_jobs(
+                    claim_db, limit=WORKER_MAX_IN_FLIGHT
+                )
+            if not claimed:
+                break
+            for job_id in claimed:
+                process_search_index_job(
+                    job_id,
+                    session_factory=factory,
+                    claimed=True,
+                )
+
+        with factory() as verify_db:
+            assert claim_pending_search_index_jobs(verify_db, limit=WORKER_MAX_IN_FLIGHT) == []
+            for idx in (1, 2):
+                assert verify_db.get(SearchDocument, f"sdoc-pair-{idx}") is None
+                assert verify_db.get(FamilySearchProfileDocument, f"spdoc-pair-{idx}") is None
+                doc_job = verify_db.get(SearchIndexJob, f"job-doc-del-pair-{idx}")
+                point_job = verify_db.get(SearchIndexJob, f"job-point-del-pair-{idx}")
+                assert doc_job is not None and doc_job.status == "succeeded"
+                assert point_job is not None and point_job.status == "succeeded"

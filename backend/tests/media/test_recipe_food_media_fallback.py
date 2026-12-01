@@ -332,3 +332,194 @@ class RecipeFoodMediaFallbackTestCase(RecipeApiTestCase):
                 [asset.id for asset in resolved_with_override],
                 ["food-only-upload-1"],
             )
+
+    def test_recipe_text_edit_and_ai_bind_preserve_independent_food_photo_and_strip_only_legacy_copies(
+        self,
+    ) -> None:
+        self._create_upload_media(
+            media_id="photo-recipe-base",
+            file_path="recipes/base-photo.webp",
+            size_bytes=2048,
+        )
+        create_resp = self.client.post(
+            "/api/recipes",
+            json={
+                "title": "番茄炒蛋",
+                "servings": 2,
+                "prep_minutes": 10,
+                "difficulty": "easy",
+                "ingredient_items": [
+                    {
+                        "ingredient_id": self.tomato.id,
+                        "ingredient_name": "番茄",
+                        "quantity": 2,
+                        "unit": "个",
+                        "note": "",
+                    }
+                ],
+                "steps": [{"text": "翻炒"}],
+                "tips": "原备注",
+                "scene_tags": ["快手"],
+                "media_ids": ["photo-recipe-base"],
+            },
+        )
+        self.assertEqual(create_resp.status_code, 201, create_resp.text)
+        recipe_id = create_resp.json()["id"]
+
+        with self.SessionLocal() as db:
+            linked_food = db.scalar(
+                select(Food).where(
+                    Food.family_id == self.family.id,
+                    Food.recipe_id == recipe_id,
+                )
+            )
+            assert linked_food is not None
+            linked_food_id = linked_food.id
+            # Mix an independent food-only upload with a pre-P12 legacy recipe copy.
+            db.add_all(
+                (
+                    MediaAsset(
+                        id="food-independent-upload",
+                        family_id=self.family.id,
+                        name="food-own.webp",
+                        url="/media/foods/independent-own.webp",
+                        file_path="foods/independent-own.webp",
+                        source=MediaSource.UPLOAD,
+                        alt="食物专属实拍",
+                        size_bytes=1024,
+                        entity_type="food",
+                        entity_id=linked_food_id,
+                        created_by=self.user.id,
+                    ),
+                    MediaAsset(
+                        id="food-legacy-recipe-copy",
+                        family_id=self.family.id,
+                        name="copy.webp",
+                        url="/media/recipes/base-photo.webp",
+                        file_path="recipes/base-photo.webp",
+                        source=MediaSource.UPLOAD,
+                        alt="旧菜谱副本",
+                        size_bytes=0,
+                        entity_type="food",
+                        entity_id=linked_food_id,
+                        created_by=self.user.id,
+                    ),
+                )
+            )
+            db.commit()
+
+        # 1. Text-only recipe PATCH detaches only the legacy copy and keeps the independent upload.
+        patch_resp = self.client.patch(
+            f"/api/recipes/{recipe_id}",
+            json={
+                "title": "番茄炒蛋",
+                "servings": 2,
+                "prep_minutes": 10,
+                "difficulty": "easy",
+                "ingredient_items": [
+                    {
+                        "ingredient_id": self.tomato.id,
+                        "ingredient_name": "番茄",
+                        "quantity": 2,
+                        "unit": "个",
+                        "note": "",
+                    }
+                ],
+                "steps": [{"text": "翻炒"}],
+                "tips": "只改了文字备注",
+                "scene_tags": ["快手"],
+                "media_ids": ["photo-recipe-base"],
+            },
+        )
+        self.assertEqual(patch_resp.status_code, 200, patch_resp.text)
+
+        foods_after_patch = self.client.get("/api/foods").json()
+        food_after_patch = next(item for item in foods_after_patch if item["id"] == linked_food_id)
+        self.assertEqual(
+            [img["id"] for img in food_after_patch["images"]],
+            ["food-independent-upload"],
+        )
+
+        with self.SessionLocal() as db:
+            own_asset = db.get(MediaAsset, "food-independent-upload")
+            legacy_copy = db.get(MediaAsset, "food-legacy-recipe-copy")
+            assert own_asset is not None and legacy_copy is not None
+            self.assertEqual(own_asset.entity_type, "food")
+            self.assertEqual(own_asset.entity_id, linked_food_id)
+            self.assertIsNone(own_asset.detached_at)
+            self.assertIsNone(legacy_copy.entity_type)
+            self.assertIsNone(legacy_copy.entity_id)
+            self.assertIsNotNone(legacy_copy.detached_at)
+
+            # 2. Mixed independent upload + legacy recipe copy + legacy AI copy on AI recipe image bind.
+            legacy_copy_for_ai = MediaAsset(
+                id="food-legacy-recipe-copy-2",
+                family_id=self.family.id,
+                name="copy2.webp",
+                url="/media/recipes/base-photo.webp",
+                file_path="recipes/base-photo.webp",
+                source=MediaSource.UPLOAD,
+                alt="旧菜谱副本 2",
+                size_bytes=0,
+                entity_type="food",
+                entity_id=linked_food_id,
+                created_by=self.user.id,
+            )
+            legacy_ai_for_ai = MediaAsset(
+                id="food-legacy-ai-copy-2",
+                family_id=self.family.id,
+                name="legacy-ai2.png",
+                url="/media/recipes/legacy-ai2.png",
+                file_path="recipes/legacy-ai2.png",
+                source=MediaSource.AI,
+                alt="旧 AI 副本",
+                size_bytes=0,
+                entity_type="food",
+                entity_id=linked_food_id,
+                created_by=self.user.id,
+            )
+            generated = MediaAsset(
+                id="recipe-ai-new-cover",
+                family_id=self.family.id,
+                name="ai-cover.png",
+                url="/media/recipes/ai-cover.png",
+                file_path="recipes/ai-cover.png",
+                source=MediaSource.AI,
+                generation_mode=ImageGenerationMode.TEXT,
+                alt="菜谱新 AI 图",
+                created_by=self.user.id,
+            )
+            job = AIImageGenerationJob(
+                id="img-job-mixed-food-assets",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                status="succeeded",
+                bind_status="pending",
+                target_entity_type="recipe",
+                target_entity_id=recipe_id,
+                request_payload={"bind_strategy": "append"},
+                generated_media_id=generated.id,
+            )
+            db.add_all((legacy_copy_for_ai, legacy_ai_for_ai, generated, job))
+            db.flush()
+
+            self.assertEqual(_bind_generated_asset_to_target(db, job), "bound")
+            db.commit()
+
+        foods_after_ai = self.client.get("/api/foods").json()
+        food_after_ai = next(item for item in foods_after_ai if item["id"] == linked_food_id)
+        self.assertEqual(
+            [img["id"] for img in food_after_ai["images"]],
+            ["food-independent-upload"],
+        )
+        with self.SessionLocal() as db:
+            own_asset = db.get(MediaAsset, "food-independent-upload")
+            copy2 = db.get(MediaAsset, "food-legacy-recipe-copy-2")
+            ai2 = db.get(MediaAsset, "food-legacy-ai-copy-2")
+            assert own_asset is not None and copy2 is not None and ai2 is not None
+            self.assertEqual(own_asset.entity_type, "food")
+            self.assertIsNone(own_asset.detached_at)
+            self.assertIsNone(copy2.entity_type)
+            self.assertIsNotNone(copy2.detached_at)
+            self.assertIsNone(ai2.entity_type)
+            self.assertIsNotNone(ai2.detached_at)

@@ -641,52 +641,28 @@ def _sync_recipe_image_to_food(
     """Ensure linked self-made foods fall back to the recipe's updated media.
 
     Linked self-made foods no longer create duplicate ``MediaAsset`` rows.
-    If legacy duplicated rows (AI images or exact ``file_path`` copies of the
-    recipe's own media) remain attached directly to the food, detach them so
-    centralized ``food -> recipe`` fallback exposes the latest recipe media
-    without overwriting any independent food-only uploads.
+    Detach only legacy duplicated recipe copies (or legacy AI rows) on the
+    linked food one asset at a time so independent food-only uploads stay
+    intact without leaving stale recipe copies behind.
     """
+    from app.services.recipe_food_sync import detach_legacy_synced_food_media
+
     del append_to_existing
     if not job.target_entity_id:
         return
     food = db.scalar(select(Food).where(Food.family_id == job.family_id, Food.recipe_id == job.target_entity_id))
     if food is None:
         return
-    current_food_assets = list(
-        db.scalars(
-            select(MediaAsset)
-            .where(
-                MediaAsset.family_id == job.family_id,
-                MediaAsset.entity_type == "food",
-                MediaAsset.entity_id == food.id,
-            )
-            .order_by(MediaAsset.id.asc())
-            .with_for_update()
-        )
+    extra_paths = set(previous_recipe_file_paths or ())
+    extra_paths.add(generated.file_path)
+    detach_legacy_synced_food_media(
+        db,
+        family_id=job.family_id,
+        food_id=food.id,
+        recipe_id=job.target_entity_id,
+        extra_recipe_file_paths=extra_paths,
+        detach_ai_assets=True,
     )
-    if not current_food_assets:
-        return
-    recipe_file_paths = set(previous_recipe_file_paths or ())
-    recipe_file_paths.add(generated.file_path)
-    recipe_file_paths.update(
-        db.scalars(
-            select(MediaAsset.file_path).where(
-                MediaAsset.family_id == job.family_id,
-                MediaAsset.entity_type == "recipe",
-                MediaAsset.entity_id == job.target_entity_id,
-            )
-        )
-    )
-    if any(
-        asset.source != MediaSource.AI and asset.file_path not in recipe_file_paths
-        for asset in current_food_assets
-    ):
-        return
-    detached_at = utcnow()
-    for asset in current_food_assets:
-        asset.entity_type = None
-        asset.entity_id = None
-        asset.detached_at = detached_at
 
 
 def _image_client_for_binding(

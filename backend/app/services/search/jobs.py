@@ -672,12 +672,27 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
             )
         ),
     )
+    vector_backend_enabled = is_search_vector_backend_enabled()
+    is_point_delete = SearchIndexJob.vector_status == SEARCH_PROFILE_POINT_DELETE_PENDING
+    is_doc_delete = and_(
+        SearchIndexJob.search_profile_id.is_(None),
+        SearchIndexJob.vector_status == SEARCH_DOCUMENT_DELETE_PENDING,
+    )
     priority_order = case(
-        (and_(SearchIndexJob.status == "queued", SearchIndexJob.search_profile_id.is_(None)), 0),
-        (SearchIndexJob.status == "queued", 1),
-        (and_(SearchIndexJob.status == "failed", SearchIndexJob.search_profile_id.is_(None)), 2),
-        (SearchIndexJob.status == "running", 3),
-        else_=4,
+        (
+            and_(
+                SearchIndexJob.status == "queued",
+                SearchIndexJob.search_profile_id.is_(None),
+                ~is_doc_delete,
+            ),
+            0,
+        ),
+        (and_(is_point_delete, SearchIndexJob.status.in_(("queued", "failed"))), 1),
+        (and_(SearchIndexJob.status == "queued", is_doc_delete), 2),
+        (SearchIndexJob.status == "queued", 3),
+        (and_(SearchIndexJob.status == "failed", SearchIndexJob.search_profile_id.is_(None)), 4),
+        (SearchIndexJob.status == "running", 5),
+        else_=6,
     )
     is_unrecoverable_dispatch = or_(
         and_(
@@ -700,6 +715,7 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
             .where(
                 or_(
                     SearchIndexJob.search_profile_id.is_(None),
+                    is_point_delete,
                     FamilySearchProfile.status.in_(
                         (
                             FamilyModelSearchProfileStatus.PROVISIONING,
@@ -712,10 +728,14 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
                     # Failed Qdrant-only retries (durable embedding handoff or vector point/doc
                     # deletion) are partitioned cleanly from general retryable failures so every
                     # Qdrant failure enforces the backoff window and cannot starve canonical MySQL indexing.
+                    # When the vector backend is explicitly disabled, deletion drain tasks do not
+                    # hit Qdrant and should converge immediately without a 30s backoff wait.
                     and_(
                         SearchIndexJob.status == "failed",
                         is_qdrant_retry_state,
-                        retry_not_cooling_down,
+                        retry_not_cooling_down
+                        if vector_backend_enabled
+                        else or_(retry_not_cooling_down, is_point_delete, is_doc_delete),
                     ),
                     and_(
                         SearchIndexJob.status == "failed",
