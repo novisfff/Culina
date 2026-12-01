@@ -71,7 +71,11 @@ def ensure_media_bucket() -> None:
     settings = get_settings()
     client = _storage_client()
     if not client.bucket_exists(settings.minio_bucket):
-        client.make_bucket(settings.minio_bucket)
+        try:
+            client.make_bucket(settings.minio_bucket)
+        except S3Error as exc:
+            if exc.code not in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
+                raise
     try:
         client.delete_bucket_policy(settings.minio_bucket)
     except S3Error as exc:
