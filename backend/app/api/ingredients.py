@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
-from app.core.enums import ActivityAction
-from app.core.utils import create_id
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Ingredient
@@ -17,23 +16,18 @@ from app.schemas.ingredients import (
     IngredientTrackingModeTransitionRequest,
     UpdateIngredientRequest,
 )
-from app.services.activity import log_activity
-from app.ai.images.jobs import attach_image_generation_job_to_entity
-from app.services.ingredient_inventory_state import (
-    TRACKING_TRANSITION_REQUIRED_MESSAGE,
-    tracking_transition_required_detail,
-    transition_ingredient_tracking_mode,
+from app.services.ingredient_inventory_state import tracking_transition_required_detail
+from app.services.ingredient_units import UnitConversionError
+from app.services.ingredient_writes import (
+    IngredientMediaJobNotFoundError,
+    IngredientNotFoundError,
+    IngredientTrackingModeMismatchError,
+    create_ingredient as create_ingredient_record,
+    transition_ingredient_tracking_mode_and_reindex,
+    update_ingredient as update_ingredient_record,
 )
-from app.services.ingredient_units import (
-    UnitConversionError,
-    assert_ingredient_units_change_safe,
-    validate_unit_conversions,
-)
-from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
-from app.services.inventory_versions import InventoryConflictError, conflict_detail, require_expected_version
-from app.services.media import bind_media_assets, replace_media_assets
+from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError, conflict_detail
 from app.services.search.hybrid import hybrid_search
-from app.services.search.jobs import enqueue_search_index_job
 from app.services.serializers import serialize_ingredient
 
 router = APIRouter(tags=["ingredients"])
@@ -105,54 +99,28 @@ def create_ingredient(
 ) -> dict:
     user, membership = auth
     try:
-        unit_conversions = validate_unit_conversions(
-            payload.default_unit,
-            [item.model_dump() for item in payload.unit_conversions],
+        ingredient = create_ingredient_record(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            payload=payload,
+            source="rest",
         )
     except UnitConversionError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    ingredient = Ingredient(
-        id=create_id("ingredient"),
-        family_id=membership.family_id,
-        name=payload.name,
-        category=payload.category,
-        default_unit=payload.default_unit,
-        unit_conversions=unit_conversions,
-        quantity_tracking_mode=payload.quantity_tracking_mode,
-        default_storage=payload.default_storage,
-        default_expiry_mode=payload.default_expiry_mode,
-        default_expiry_days=payload.default_expiry_days,
-        default_low_stock_threshold=payload.default_low_stock_threshold,
-        notes=payload.notes,
-        created_by=user.id,
-        updated_by=user.id,
-    )
-    db.add(ingredient)
-    db.flush()
-    bind_media_assets(db, family_id=membership.family_id, media_ids=payload.media_ids, entity_type="ingredient", entity_id=ingredient.id)
-    if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=membership.family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="ingredient",
-                entity_id=ingredient.id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.CREATE,
-        entity_type="Ingredient",
-        entity_id=ingredient.id,
-        summary=f"新增食材 {ingredient.name}",
-    )
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="ingredient", entity_id=ingredient.id, target_name=ingredient.name)
+    except IngredientMediaJobNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     commit_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="ingredient", entity_ids=[ingredient.id]))
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=membership.family_id,
+            entity_type="ingredient",
+            entity_ids=[ingredient.id],
+        )
+    )
     return serialize_ingredient(ingredient, media_map)
 
 
@@ -164,82 +132,51 @@ def update_ingredient(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
-        ingredient = lock_inventory_targets(
+        ingredient = update_ingredient_record(
             db,
-            family_id=membership.family_id,
-            ingredient_ids=[ingredient_id],
-        ).ingredients[ingredient_id]
-        require_expected_version(
-            ingredient,
-            payload.expected_row_version,
-            entity_type="ingredient",
-            entity_id=ingredient.id,
+            family_id=family_id,
+            user_id=user_id,
+            ingredient_id=ingredient_id,
+            payload=payload,
+            source="rest",
+            expected_row_version=payload.expected_row_version,
         )
-    except (InventoryTargetNotFoundError, KeyError) as exc:
+        commit_session(db)
+    except IngredientNotFoundError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingredient not found") from exc
     except InventoryConflictError as exc:
+        db.rollback()
         raise _inventory_conflict_http(exc) from exc
-    try:
-        unit_conversions = validate_unit_conversions(
-            payload.default_unit,
-            [item.model_dump() for item in payload.unit_conversions],
-        )
-        assert_ingredient_units_change_safe(
-            db,
-            family_id=membership.family_id,
-            ingredient=ingredient,
-            new_default_unit=payload.default_unit,
-            new_unit_conversions=unit_conversions,
-        )
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=STALE_INVENTORY_DETAIL) from exc
     except UnitConversionError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    if payload.quantity_tracking_mode != ingredient.quantity_tracking_mode:
+    except IngredientTrackingModeMismatchError as exc:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=tracking_transition_required_detail(TRACKING_TRANSITION_REQUIRED_MESSAGE),
-        )
+            detail=tracking_transition_required_detail(str(exc)),
+        ) from exc
+    except IngredientMediaJobNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-    ingredient.name = payload.name
-    ingredient.category = payload.category
-    ingredient.default_unit = payload.default_unit
-    ingredient.unit_conversions = unit_conversions
-    ingredient.default_storage = payload.default_storage
-    ingredient.default_expiry_mode = payload.default_expiry_mode
-    ingredient.default_expiry_days = payload.default_expiry_days
-    ingredient.default_low_stock_threshold = payload.default_low_stock_threshold
-    ingredient.notes = payload.notes
-    ingredient.updated_by = user.id
-    replace_media_assets(
-        db,
-        family_id=membership.family_id,
-        media_ids=payload.media_ids,
-        entity_type="ingredient",
-        entity_id=ingredient.id,
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=family_id,
+            entity_type="ingredient",
+            entity_ids=[ingredient.id],
+        )
     )
-    if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=membership.family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="ingredient",
-                entity_id=ingredient.id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.UPDATE,
-        entity_type="Ingredient",
-        entity_id=ingredient.id,
-        summary=f"更新食材 {ingredient.name}",
-    )
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="ingredient", entity_id=ingredient.id, target_name=ingredient.name)
-    commit_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="ingredient", entity_ids=[ingredient.id]))
     return serialize_ingredient(ingredient, media_map)
 
 
@@ -251,32 +188,33 @@ def patch_ingredient_tracking_mode(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
-        ingredient = transition_ingredient_tracking_mode(
+        ingredient = transition_ingredient_tracking_mode_and_reindex(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             ingredient_id=ingredient_id,
             request=payload,
         )
+        commit_session(db)
     except InventoryConflictError as exc:
+        db.rollback()
         raise _inventory_conflict_http(exc) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=STALE_INVENTORY_DETAIL) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    enqueue_search_index_job(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        entity_type="ingredient",
-        entity_id=ingredient.id,
-        target_name=ingredient.name,
-    )
-    commit_session(db)
     media_map = build_media_map(
         get_media_assets_for_entities(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             entity_type="ingredient",
             entity_ids=[ingredient.id],
         )

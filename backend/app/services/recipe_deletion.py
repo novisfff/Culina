@@ -74,6 +74,7 @@ def lock_recipe_deletion_target(
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == recipe_id)
         .options(selectinload(Recipe.foods))
+        .execution_options(populate_existing=True)
         .with_for_update()
     )
     if recipe is None:
