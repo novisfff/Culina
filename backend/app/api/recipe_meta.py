@@ -5,9 +5,10 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.deps import get_current_auth
-from app.core.enums import ActivityAction, ActivityHighlightKind
+from app.core.enums import ActivityAction
 from app.core.utils import create_id
 from app.db.session import get_db
 from app.db.transactions import commit_session
@@ -24,31 +25,25 @@ from app.schemas.recipes import (
     UpdateFoodSceneRequest,
 )
 from app.schemas.meal_logs import MealLogOut
-from app.services.activity import ActivityHighlight, log_activity
+from app.services.activity import log_activity
 from app.services.food_plan_completion import CompleteFoodPlanItemCommand, complete_food_plan_item
 from app.services.food_plan_locking import (
     FoodPlanConflict,
-    FoodPlanWriteIntent,
-    discover_food_plan_write_intents,
     food_plan_conflict_detail,
-    lock_food_plan_write_intents,
-    validate_food_plan_status_update,
+)
+from app.services.food_plan_writes import (
+    FoodPlanCreateSpec,
+    FoodPlanUpdateSpec,
+    create_plan_items,
+    delete_plan_item,
+    update_plan_item,
 )
 from app.services.meal_log_versions import MealLogConflictError, build_meal_log_conflict_detail
 from app.services.media import replace_media_assets
 from app.services.search.hybrid import hybrid_search
-from app.services.search.indexing import delete_search_document
-from app.services.search.jobs import enqueue_search_index_job
 from app.services.serializers import serialize_food_plan_item, serialize_food_scene, serialize_recipe_plan_item
 
 router = APIRouter(tags=["recipe-meta"])
-
-MEAL_TYPE_LABELS = {
-    "breakfast": "早餐",
-    "lunch": "午餐",
-    "dinner": "晚餐",
-    "snack": "加餐/夜宵",
-}
 
 
 def _load_recipe(db: Session, *, family_id: str, recipe_id: str) -> Recipe:
@@ -90,12 +85,28 @@ def _raise_food_plan_conflict(exc: FoodPlanConflict) -> None:
         "food_plan_item_stale",
         "food_plan_targets_changed",
         "food_plan_item_already_completed",
+        "food_plan_item_linked_to_meal_log",
+        "food_plan_duplicate_planned",
         "food_plan_food_mismatch",
         "food_plan_item_not_planned",
         "food_plan_completion_required",
     }:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=food_plan_conflict_detail(exc)) from exc
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=food_plan_conflict_detail(exc)) from exc
+
+
+def _commit_food_plan_session(db: Session) -> None:
+    try:
+        commit_session(db)
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "food_plan_item_stale",
+                "message": "菜单计划已被其他修改更新，请刷新后重试",
+            },
+        ) from exc
 
 
 def _raise_meal_log_conflict(
@@ -114,29 +125,6 @@ def _raise_meal_log_conflict(
         message=exc.message,
     )
     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
-
-def _lock_single_food_plan_intent(
-    db: Session,
-    *,
-    family_id: str,
-    user_id: str,
-    intent: FoodPlanWriteIntent,
-):
-    try:
-        intents = discover_food_plan_write_intents(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            intents=[intent],
-        )
-        return lock_food_plan_write_intents(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            intents=intents,
-        )
-    except FoodPlanConflict as exc:
-        _raise_food_plan_conflict(exc)
 
 
 def _load_scene(db: Session, *, family_id: str, scene_id: str) -> FoodScene:
@@ -388,56 +376,33 @@ def create_food_plan_item(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    locked = _lock_single_food_plan_intent(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        intent=FoodPlanWriteIntent(
-            action="create",
-            item_id=None,
-            target_food_id=payload.food_id,
-            base_updated_at=None,
-        ),
-    )
-    food = locked.foods_by_id[payload.food_id]
-    item = FoodPlanItem(
-        id=create_id("food-plan"),
-        family_id=membership.family_id,
-        user_id=user.id,
-        food_id=payload.food_id,
-        plan_date=payload.plan_date,
-        meal_type=payload.meal_type,
-        note=payload.note,
-        created_by=user.id,
-        updated_by=user.id,
-    )
-    db.add(item)
-    db.flush()
-    enqueue_search_index_job(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        entity_type="meal_plan",
-        entity_id=item.id,
-        target_name=food.name,
-    )
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.CREATE,
-        entity_type="FoodPlanItem",
-        entity_id=item.id,
-        summary=f"加入菜单计划 {food.name}",
-        highlight=ActivityHighlight(
-            kind=ActivityHighlightKind.MEAL_PLAN,
-            summary=(
-                f"将 {food.name} 安排到 {item.plan_date.isoformat()} "
-                f"{MEAL_TYPE_LABELS[item.meal_type.value]}"
-            ),
-        ),
-    )
-    commit_session(db)
+    user_id = user.id
+    family_id = membership.family_id
+    # End any read-only auth transaction so MySQL REPEATABLE READ opens its
+    # snapshot AFTER parent Food locking and observes concurrent plan inserts.
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    try:
+        created = create_plan_items(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            specs=[
+                FoodPlanCreateSpec(
+                    food_id=payload.food_id,
+                    plan_date=payload.plan_date,
+                    meal_type=payload.meal_type,
+                    note=payload.note,
+                )
+            ],
+            emit_highlight=True,
+        )
+    except FoodPlanConflict as exc:
+        db.rollback()
+        _raise_food_plan_conflict(exc)
+    item = created[0]
+    food = item.food
+    _commit_food_plan_session(db)
     db.refresh(item)
     item.food = food
     return serialize_food_plan_item(item)
@@ -484,120 +449,59 @@ def update_food_plan_item(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    locked = _lock_single_food_plan_intent(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        intent=FoodPlanWriteIntent(
-            action="update",
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    try:
+        item = update_plan_item(
+            db,
+            family_id=family_id,
+            user_id=user_id,
             item_id=item_id,
-            target_food_id=payload.food_id,
-            base_updated_at=None,
-        ),
-    )
-    item = locked.items_by_id[item_id]
-    if payload.status is not None:
-        try:
-            validate_food_plan_status_update(payload.status)
-        except FoodPlanConflict as exc:
-            _raise_food_plan_conflict(exc)
-    before_material = (item.food_id, item.plan_date, item.meal_type)
-    if payload.food_id is not None:
-        item.food = locked.foods_by_id[payload.food_id]
-        item.food_id = payload.food_id
-    elif item.food_id in locked.foods_by_id:
-        item.food = locked.foods_by_id[item.food_id]
-    if payload.plan_date is not None:
-        item.plan_date = payload.plan_date
-    if payload.meal_type is not None:
-        item.meal_type = payload.meal_type
-    if payload.note is not None:
-        item.note = payload.note
-    if payload.status is not None:
-        item.status = payload.status
-        item.completed_at = None
-        item.meal_log_id = None
-    item.updated_by = user.id
-    after_material = (item.food_id, item.plan_date, item.meal_type)
-    materially_changed = before_material != after_material
-    food_name = item.food.name if item.food else "食物"
-    highlight = (
-        ActivityHighlight(
-            kind=ActivityHighlightKind.MEAL_PLAN,
-            summary=(
-                f"将 {food_name} 安排到 {item.plan_date.isoformat()} "
-                f"{MEAL_TYPE_LABELS[item.meal_type.value]}"
+            spec=FoodPlanUpdateSpec(
+                food_id=payload.food_id,
+                plan_date=payload.plan_date,
+                meal_type=payload.meal_type,
+                note=payload.note,
+                status=payload.status,
             ),
+            expected_row_version=payload.expected_row_version,
+            emit_material_highlight=True,
         )
-        if materially_changed
-        else None
-    )
-    enqueue_search_index_job(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        entity_type="meal_plan",
-        entity_id=item.id,
-        target_name=item.food.name if item.food else "餐食计划",
-    )
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.UPDATE,
-        entity_type="FoodPlanItem",
-        entity_id=item.id,
-        summary=f"更新菜单计划 {food_name}",
-        highlight=highlight,
-    )
-    commit_session(db)
+    except FoodPlanConflict as exc:
+        db.rollback()
+        _raise_food_plan_conflict(exc)
+    food = item.food
+    _commit_food_plan_session(db)
     db.refresh(item)
+    item.food = food
     return serialize_food_plan_item(item)
 
 
 @router.delete("/api/food-plan/{item_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def delete_food_plan_item(
     item_id: str,
+    expected_row_version: int | None = Query(default=None, ge=1),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> None:
     user, membership = auth
-    locked = _lock_single_food_plan_intent(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        intent=FoodPlanWriteIntent(
-            action="delete",
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    try:
+        delete_plan_item(
+            db,
+            family_id=family_id,
+            user_id=user_id,
             item_id=item_id,
-            target_food_id=None,
-            base_updated_at=None,
-        ),
-    )
-    item = locked.items_by_id[item_id]
-    if item.food_id in locked.foods_by_id:
-        item.food = locked.foods_by_id[item.food_id]
-    food_name = item.food.name if item.food else "食物"
-    delete_search_document(
-        db,
-        family_id=membership.family_id,
-        entity_type="meal_plan",
-        entity_id=item.id,
-        delete_vector=True,
-        user_id=user.id,
-    )
-    db.delete(item)
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.UPDATE,
-        entity_type="FoodPlanItem",
-        entity_id=item.id,
-        summary=f"移除菜单计划 {food_name}",
-        highlight=ActivityHighlight(
-            kind=ActivityHighlightKind.MEAL_PLAN,
-            summary=f"移除菜单计划 {food_name}",
-        ),
-    )
-    commit_session(db)
+            expected_row_version=expected_row_version,
+            emit_highlight=True,
+        )
+    except FoodPlanConflict as exc:
+        db.rollback()
+        _raise_food_plan_conflict(exc)
+    _commit_food_plan_session(db)
     return None

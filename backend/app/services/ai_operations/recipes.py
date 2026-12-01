@@ -16,6 +16,7 @@ from app.models.domain import Recipe, RecipeIngredient, RecipeStep
 from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.activity import log_activity
 from app.services.ai_operations.image_jobs import build_recipe_image_request, enqueue_ai_entity_image_generation
+from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
@@ -109,6 +110,7 @@ def execute_recipe_draft(
             ),
         }
     )
+    previous_title = recipe.title
     previous_recipe_scene_tags = list(recipe.scene_tags or [])
     recipe.title = recipe_in.title
     recipe.servings = recipe_in.servings
@@ -185,6 +187,14 @@ def execute_recipe_draft(
     db.flush()
     enqueue_search_index_job(db, family_id=family_id, user_id=user_id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)
     enqueue_search_index_job(db, family_id=family_id, user_id=user_id, entity_type="food", entity_id=synced_food.id, target_name=synced_food.name)
+    if recipe.title != previous_title:
+        enqueue_meal_plan_reindex_for_food(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            food_id=synced_food.id,
+            target_name=synced_food.name,
+        )
     refreshed = db.scalar(
         select(Recipe)
         .where(Recipe.id == recipe.id)

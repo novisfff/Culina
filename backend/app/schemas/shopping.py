@@ -39,6 +39,7 @@ class CreateShoppingListItemRequest(BaseModel):
     quantity_mode: IngredientQuantityTrackingMode = IngredientQuantityTrackingMode.TRACK_QUANTITY
     display_label: str | None = None
     reason: str = ""
+    merge_strategy: Literal["merge", "separate"] = "merge"
 
     @model_validator(mode="after")
     def validate_quantity_contract(self) -> "CreateShoppingListItemRequest":

@@ -317,7 +317,8 @@
 }
 
 .ai-draft-add-button,
-.ai-draft-remove-button {
+.ai-draft-remove-button,
+.ai-draft-item-card-footer > .ghost-button {
   min-height: var(--control-height);
   border-radius: var(--radius-sm);
 }
@@ -1447,6 +1448,7 @@ fieldset.ai-inventory-intake-conversion {
 
   .ai-draft-add-button,
   .ai-draft-remove-button,
+  .ai-draft-item-card-footer > .ghost-button,
   .ai-resource-select,
   .ai-draft-item-card .compact-input,
   .ai-draft-resource-list button {

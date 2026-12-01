@@ -253,6 +253,7 @@ def test_create_shopping_item_with_current_family_ingredient_sets_audit_and_acti
             "unit": "个",
             "ingredient_id": shopping_api_context.ingredient_id,
             "reason": "周末备菜",
+            "merge_strategy": "separate",
         },
     )
 
@@ -571,6 +572,12 @@ def test_patch_shopping_item_updates_current_family_item_and_activity_log(
 
 
 def test_patch_shopping_item_updates_fields_and_relinks_ingredient(shopping_api_context: ShoppingApiContext) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        ingredient = db.get(Ingredient, shopping_api_context.ingredient_id)
+        assert ingredient is not None
+        ingredient.unit_conversions = [{"unit": "罐", "ratio_to_default": 4}]
+        db.commit()
+
     response = shopping_api_context.client.patch(
         f"/api/shopping-list/{shopping_api_context.item_id}",
         json={

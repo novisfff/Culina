@@ -1,5 +1,6 @@
 import type { AiApprovalRequest } from '../../../../api/types';
 import { buildUnitPresetOptions } from '../../../ingredients/ingredientWorkspaceForms';
+import { StatusBadge } from '../../../ui-kit';
 import {
   AiSearchableResourceSelect,
   ApprovalComboboxField,
@@ -58,12 +59,22 @@ function quantityMode(value: Record<string, unknown>) {
   return mode === 'not_track_quantity' ? 'not_track_quantity' : 'track_quantity';
 }
 
+type ShoppingTargetKind = 'ingredient' | 'food' | 'free_text';
+
 function itemRecord(value: Record<string, unknown>) {
   const mode = quantityMode(value);
+  const ingredientId = asText(value.ingredientId) || asText(value.ingredient_id);
+  const foodId = asText(value.foodId) || asText(value.food_id);
+  const targetType: ShoppingTargetKind = foodId ? 'food' : (ingredientId ? 'ingredient' : 'free_text');
+  const title = targetType === 'free_text' && typeof value.title === 'string'
+    ? value.title
+    : (asText(value.title) || asText(value.ingredientName) || asText(value.ingredient_name) || asText(value.name));
   return {
     ...value,
-    title: asText(value.title) || asText(value.ingredientName) || asText(value.ingredient_name) || asText(value.name),
-    ingredientId: asText(value.ingredientId) || asText(value.ingredient_id),
+    title,
+    ingredientId,
+    foodId,
+    targetType,
     quantityMode: mode,
     quantity: draftNumberInputValue(value.quantity, 1),
     unit: asText(value.unit, '份'),
@@ -71,6 +82,23 @@ function itemRecord(value: Record<string, unknown>) {
     reason: asText(value.reason),
     done: Boolean(value.done),
   };
+}
+
+function operationPreviewRecord(operation: Record<string, unknown>) {
+  const action = asText(operation.action);
+  if (action === 'create' || action === 'update') {
+    return recordFrom(operation.payload);
+  }
+  return {
+    ...recordFrom(operation.before),
+    ...recordFrom(operation.payload),
+  };
+}
+
+function targetTypeLabel(targetType: ShoppingTargetKind) {
+  if (targetType === 'food') return '已关联成品';
+  if (targetType === 'ingredient') return '已关联食材';
+  return '其他采购';
 }
 
 function formatQuantity(value: number | '') {
@@ -86,10 +114,7 @@ function quantitySummary(value: Record<string, unknown>) {
 
 function summaryItems(items: Record<string, unknown>[], operations: Record<string, unknown>[]) {
   const records = operations.length > 0
-    ? operations.map((operation) => itemRecord({
-        ...recordFrom(operation.before),
-        ...recordFrom(operation.payload),
-      }))
+    ? operations.map((operation) => itemRecord(operationPreviewRecord(operation)))
     : items.map(itemRecord);
   const actionCounts = operations.reduce<Record<string, number>>((counts, operation) => {
     const label = actionLabel(asText(operation.action));
@@ -100,9 +125,14 @@ function summaryItems(items: Record<string, unknown>[], operations: Record<strin
     ? Object.entries(actionCounts).map(([label, count]) => `${label}${count}`).join('、')
     : '新增待买内容';
 
+  const foodCount = records.filter((item) => item.targetType === 'food').length;
+  const freeTextCount = records.filter((item) => item.targetType === 'free_text').length;
+
   return [
     { label: '待买内容', value: `${operations.length > 0 ? operations.length : items.length} 项` },
-    { label: '已选择食材', value: `${records.filter((item) => item.ingredientId).length} 项` },
+    { label: '已选择食材', value: `${records.filter((item) => item.targetType === 'ingredient').length} 项` },
+    ...(foodCount > 0 ? [{ label: '已选择成品', value: `${foodCount} 项` }] : []),
+    ...(freeTextCount > 0 ? [{ label: '其他采购', value: `${freeTextCount} 项` }] : []),
     { label: '只记录是否有库存', value: `${records.filter((item) => item.quantityMode === 'not_track_quantity').length} 项` },
     { label: '状态更新', value: `${operations.filter((item) => asText(item.action) === 'set_done').length} 项` },
     { label: '变更', value: changeSummary },
@@ -128,6 +158,7 @@ export function AiShoppingListDraftView(props: {
   readonly: boolean;
   status: AiApprovalRequest['status'];
   ingredientOptions: readonly AiResourceOption[];
+  foodOptions?: readonly AiResourceOption[];
   onDraftChange: (next: Record<string, unknown>) => void;
   onLoadResourceOptions: AiResourceOptionLoader;
 }) {
@@ -135,6 +166,7 @@ export function AiShoppingListDraftView(props: {
   const items = asDraftArray(props.draft.items);
   const hasOperations = operations.length > 0;
   const draftSummaryItems = summaryItems(items, operations);
+  const foodOptions = props.foodOptions ?? [];
 
   const updateDraftItem = (key: string, index: number, patch: Record<string, unknown>) => {
     const currentItems = asDraftArray(props.draft[key]);
@@ -172,7 +204,14 @@ export function AiShoppingListDraftView(props: {
 
   const findIngredientOption = (record: Record<string, unknown>) => {
     const item = itemRecord(record);
-    return props.ingredientOptions.find((option) => option.id === item.ingredientId || option.label === item.title) ?? null;
+    if (!item.ingredientId) return null;
+    return props.ingredientOptions.find((option) => option.id === item.ingredientId) ?? null;
+  };
+
+  const findFoodOption = (record: Record<string, unknown>) => {
+    const item = itemRecord(record);
+    if (!item.foodId) return null;
+    return foodOptions.find((option) => option.id === item.foodId) ?? null;
   };
 
   const renderShoppingPreviewCard = (item: Record<string, unknown>, index: number, badge: string) => {
@@ -180,12 +219,16 @@ export function AiShoppingListDraftView(props: {
     return (
       <AiDraftItemCard
         key={`${badge}-${record.title}-${index}`}
-        title={record.title || '未选择食材'}
+        title={record.title || '未填写待买名称'}
         summary={quantitySummary(record)}
-        status={badge}
+        status={(
+          <StatusBadge size="compact" tone={record.targetType === 'free_text' ? 'neutral' : 'plan'}>
+            {badge}
+          </StatusBadge>
+        )}
         className="ai-shopping-list-preview-card"
       >
-        <p>{record.ingredientId ? '已选择食材' : '请选择食材'}</p>
+        <p>{targetTypeLabel(record.targetType)}</p>
         {record.reason ? <p>{record.reason}</p> : null}
       </AiDraftItemCard>
     );
@@ -199,50 +242,129 @@ export function AiShoppingListDraftView(props: {
   ) => {
     const record = itemRecord(item);
     const selectedIngredient = findIngredientOption(record);
+    const selectedFood = findFoodOption(record);
+    const isFreeText = record.targetType === 'free_text';
+    const isBoundFood = record.targetType === 'food';
     const usesPresenceQuantity = record.quantityMode === 'not_track_quantity';
-    const unitOptions = buildUnitPresetOptions(selectedIngredient?.unit || record.unit)
+    const unitOptions = buildUnitPresetOptions(selectedIngredient?.unit || selectedFood?.unit || record.unit)
       .map((unit) => ({ value: unit, label: unit }));
+    const targetCopy = isFreeText
+      ? '直接按名称加入采购清单，不绑定食材库。'
+      : isBoundFood
+        ? (selectedFood?.description || '已关联成品食物，将按成品库存单位记录。')
+        : (selectedIngredient?.description || '已关联食材库。');
+    const canUnbind = !isFreeText && !props.readonly;
+    const hasFooter = (options.removable && !props.readonly) || canUnbind;
 
     return (
       <AiDraftItemCard
-        key={`${options.badge}-${record.title}-${index}`}
-        title={record.title || selectedIngredient?.label || '未选择食材'}
+        key={`${options.badge}-${index}`}
+        title={record.title || selectedIngredient?.label || selectedFood?.label || '未填写待买名称'}
         summary={quantitySummary(record)}
-        status={options.badge}
+        status={(
+          <StatusBadge size="compact" tone={isFreeText ? 'neutral' : 'plan'}>
+            {isFreeText ? (hasOperations ? `${options.badge} · 其他采购` : '其他采购') : options.badge}
+          </StatusBadge>
+        )}
         className="ai-shopping-list-item-card"
-        footer={options.removable && !props.readonly ? (
-          <button className="ghost-button ai-draft-remove-button" type="button" onClick={options.onRemove}>
-            移除待买内容
-          </button>
+        footer={hasFooter ? (
+          <>
+            {canUnbind ? (
+              <button
+                className="ghost-button"
+                type="button"
+                onClick={() => patchItem({
+                  ingredientId: '',
+                  ingredient_id: null,
+                  foodId: '',
+                  food_id: null,
+                })}
+              >
+                改为其他采购
+              </button>
+            ) : null}
+            {options.removable && !props.readonly ? (
+              <button className="ghost-button ai-draft-remove-button" type="button" onClick={options.onRemove}>
+                移除待买内容
+              </button>
+            ) : null}
+          </>
         ) : undefined}
       >
-        <p>{selectedIngredient?.description || (record.ingredientId ? '已选择食材' : '请选择食材')}</p>
+        <p>{targetCopy}</p>
         {options.before ? (
           <AiDraftImpactNote tone="plan" title="原内容与调整后">
             <p>当前：{[asText(options.before.title), quantitySummary(options.before)].filter(Boolean).join(' · ') || '还没有记录'}</p>
             <p>调整后：{[record.title, quantitySummary(record)].filter(Boolean).join(' · ') || '还没有填写'}</p>
           </AiDraftImpactNote>
         ) : null}
-        <AiSearchableResourceSelect
-          kind="ingredient"
-          label="采购食材"
-          value={record.ingredientId}
-          selectedLabel={record.title}
-          placeholder="选择食材"
-          disabled={props.readonly}
-          selectedOption={selectedIngredient}
-          loadOptions={props.onLoadResourceOptions}
-          onSelect={(option) => patchItem({
-            ingredientId: option.id,
-            ingredient_id: option.id,
-            title: option.label,
-            unit: option.unit || record.unit,
-          })}
-        />
+        {isFreeText ? (
+          <label className="ai-resource-field">
+            <span>待买名称</span>
+            <input
+              className="text-input"
+              value={record.title}
+              disabled={props.readonly}
+              placeholder="例如：保鲜膜、洗洁精"
+              onChange={(event) => patchItem({ title: event.target.value })}
+            />
+          </label>
+        ) : null}
+        {isBoundFood ? (
+          <label className="ai-resource-field">
+            <span>采购成品</span>
+            <input
+              className="text-input"
+              value={selectedFood?.label || record.title}
+              disabled
+              readOnly
+            />
+          </label>
+        ) : (
+          <AiSearchableResourceSelect
+            kind="ingredient"
+            label={isFreeText ? '关联食材（可选）' : '采购食材'}
+            value={record.ingredientId}
+            selectedLabel={record.ingredientId ? record.title : ''}
+            placeholder={isFreeText ? '不选则按其他采购保存' : '选择食材'}
+            disabled={props.readonly}
+            selectedOption={selectedIngredient}
+            loadOptions={props.onLoadResourceOptions}
+            onSelect={(option) => {
+              const nextMode = option.quantityTrackingMode;
+              const modePatch = nextMode === 'not_track_quantity'
+                ? {
+                    quantityMode: 'not_track_quantity',
+                    quantity_mode: 'not_track_quantity',
+                    quantity: 1,
+                    displayLabel: record.displayLabel || '需要补充',
+                    display_label: record.displayLabel || '需要补充',
+                  }
+                : nextMode === 'track_quantity'
+                  ? {
+                      quantityMode: 'track_quantity',
+                      quantity_mode: 'track_quantity',
+                      quantity: typeof record.quantity === 'number' && record.quantity > 0 ? record.quantity : 1,
+                      displayLabel: null,
+                      display_label: null,
+                    }
+                  : {};
+              patchItem({
+                ingredientId: option.id,
+                ingredient_id: option.id,
+                foodId: '',
+                food_id: null,
+                title: option.label,
+                unit: option.unit || record.unit,
+                ...modePatch,
+              });
+            }}
+          />
+        )}
         <ApprovalSelectField
           label="数量填写方式"
           value={record.quantityMode}
-          disabled={props.readonly}
+          disabled={props.readonly || isBoundFood || Boolean(selectedIngredient?.quantityTrackingMode)}
           options={QUANTITY_MODE_OPTIONS}
           onChange={(next) => patchItem({ quantityMode: next, quantity_mode: next })}
         />
@@ -324,7 +446,7 @@ export function AiShoppingListDraftView(props: {
           {entries.map((entry, index) => (
             hasOperations
               ? renderShoppingPreviewCard(
-                  { ...recordFrom(entry.before), ...recordFrom(entry.payload) },
+                  operationPreviewRecord(entry),
                   index,
                   actionLabel(asText(entry.action)),
                 )
@@ -345,18 +467,19 @@ export function AiShoppingListDraftView(props: {
       <AiDraftImpactNote tone="plan" title="确认后">
         {hasOperations
           ? '会按下方内容新增、修改、删除或更新采购状态。'
-          : '确认后会保存到采购清单；还没有的食材请先添加。'}
+          : '确认后会保存到采购清单；未关联食材的条目会按「其他采购」直接保存。'}
       </AiDraftImpactNote>
       <AiDraftSection
         title={hasOperations ? '采购清单变更' : '采购内容'}
-        description={hasOperations ? '逐项核对将保存的采购清单变更。' : '每项采购内容都需要选择食材。'}
+        description={hasOperations ? '逐项核对将保存的采购清单变更。' : '核对待买名称、数量与备注；可关联食材库，也可直接作为其他采购保存。'}
         action={!hasOperations && !props.readonly ? (
           <button
             className="ghost-button ai-draft-add-button"
             type="button"
             onClick={() => addDraftItem('items', {
               title: '',
-              ingredient_id: '',
+              ingredient_id: null,
+              food_id: null,
               quantityMode: 'track_quantity',
               quantity_mode: 'track_quantity',
               quantity: 1,

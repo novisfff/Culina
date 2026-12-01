@@ -17,6 +17,7 @@ from app.services.food_plan_locking import (
     assert_food_plan_base_updated_at_matches,
     normalize_food_plan_datetime,
 )
+from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
 from app.services.meal_log_versions import (
     MEAL_LOG_DATE_MISMATCH_CODE,
@@ -256,24 +257,18 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         activity_action = ActivityAction.CREATE
         activity_summary = f"记录了{MEAL_TYPE_LABELS.get(plan_item.meal_type.value, plan_item.meal_type.value)}"
 
-    plan_item.status = "cooked"
-    plan_item.completed_at = utcnow()
-    plan_item.meal_log_id = meal_log.id
-    plan_item.updated_by = command.actor_user_id
-
+    plan_item.food = food
     food_name = food.name if food is not None else "食物"
-    log_activity(
+    mark_plan_items_cooked(
         db,
         family_id=command.family_id,
-        actor_id=command.actor_user_id,
-        action=ActivityAction.UPDATE,
-        entity_type="FoodPlanItem",
-        entity_id=plan_item.id,
-        summary=f"完成菜单计划 {food_name}",
-        highlight=ActivityHighlight(
-            kind=ActivityHighlightKind.MEAL_PLAN,
-            summary=f"完成 {food_name} 的菜单计划",
-        ),
+        user_id=command.actor_user_id,
+        plan_items=[plan_item],
+        meal_log_id=meal_log.id,
+        completed_at=utcnow(),
+        log_plan_activity=True,
+        activity_summary=f"完成菜单计划 {food_name}",
+        highlight_summary=f"完成 {food_name} 的菜单计划",
     )
     log_activity(
         db,

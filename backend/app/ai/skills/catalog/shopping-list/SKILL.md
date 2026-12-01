@@ -16,7 +16,8 @@ description: 查询、创建、修改、删除或恢复购物清单项；不创�
 - 普通购物清单草稿 `shopping_list` 处理 create、update、delete 和 `set_done(done=false)` 恢复待买。
 - 任何新的 `set_done(done=true)`、部分采购、仅完成不入库、批量采购或小票入库都由 `inventory_analysis` 通过 `inventory_intake` 处理；不得用普通购物草稿绕过一体化审批。
 - 已有库存批次的独立入库、消耗和销毁交给 `inventory_analysis`；Ingredient/Food 建档交给对应 profile Skill；餐食计划交给 `meal_plan`。
-- 每个新增采购项绑定当前家庭真实 Ingredient，或 `readyMade`、`instant`、`packaged` Food。不得把外卖、堂食或自制 Food 当作可采购成品。
+- 食材与可采购成品优先绑定当前家庭真实 Ingredient 或 `readyMade`、`instant`、`packaged` Food；不得把外卖、堂食或自制 Food 当作可采购成品，也不得同时传 `ingredientId` 与 `foodId`。
+- 对于厨房消耗品、一次性日用杂项或用户明确只需直接记进购物清单、无需建档的项目（如“买卷保鲜膜”“买瓶洗洁精”），允许省略 `ingredientId` 与 `foodId` 生成自由文本待买项（`free_text`）；自由文本待买项始终走人工确认，不进入免确认自动执行。
 
 ## 工作模式
 
@@ -34,12 +35,12 @@ description: 查询、创建、修改、删除或恢复购物清单项；不创�
 
 ## 前置条件
 
-- 新增采购草稿只能引用当前家庭真实 Ingredient 或 ready-like Food。
+- 新增采购草稿优先引用当前家庭真实 Ingredient 或 ready-like Food；若为非食材日用品或用户只需直接记录的临时采购项，可直接提供非空 `title` 生成自由文本待买项。
 - 小票、卡片选择和 artifact 都只限定本次处理范围，不赋予跨家庭或绕过审批的权限。
 
 ## 候选处理
 
-- `purchasable.resolve_candidates` 的 `exact` 才能直接绑定；`candidate` / `ambiguous` 必须请求选择；missing Ingredient 进入 `missing_ingredient`，missing ready-like Food 进入 `missing_ready_food`。
+- `purchasable.resolve_candidates` 的 `exact` 可直接绑定；`candidate` / `ambiguous` 必须请求选择。需要进入食材/库存管理的缺失食材走 `missing_ingredient`，缺失 ready-like Food 走 `missing_ready_food`；若是非库存日用品或用户明确不建档，可直接生成自由文本待买项（省略 `ingredientId`/`foodId`）。
 - 从做菜缺料派生时，只使用同会话最新真实 `recipe_shortage` artifact；逐个调用 `ingredient.read_by_id` 重读当前家庭食材。presence-only 缺料的模型 payload 省略 `quantity` 和 `unit`。
 - 从餐食计划派生时只使用当前运行 `in_run:*` 草稿或同会话可读取的真实 artifact；完整内容通过 `workspace.read_artifact` 读取。
 - `sourceDraftId` 只能来自当前运行 artifact 的 `in_run:*` ID，或同一会话真实存在的持久草稿 ID。

@@ -1,6 +1,6 @@
 # Culina 系统架构与业务逻辑全面整改方案
 
-> **状态**：`M0`（`M0-01` ~ `M0-06`）已于 PR #153（`1ea5c5da`）合入 `main`；`M1` 已拆解为 12 个单域可控小 PR（`PR-M1-01` ~ `PR-M1-06C`）逐步推进，当前正在落地 **`PR-M1-01`**；`M2` ~ `M5` 同步按小 PR 地图分步实施。
+> **状态**：`M0`（`M0-01` ~ `M0-06`）已于 PR #153（`1ea5c5da`）合入 `main`；`M1` 已拆解为 12 个单域可控小 PR（`PR-M1-01` ~ `PR-M1-06C`）逐步推进，其中 `PR-M1-01` 已于 PR #154（`005754b2`）合入，当前正在落地 **`PR-M1-02A`**；`M2` ~ `M5` 同步按小 PR 地图分步实施（`M4` 阶段一已于 PR #155 合入）。
 > **背景与范围**：基于全仓后端领域、AI 运行时、安全/检索/部署和前端交互审计形成 6 个递进里程碑（28 个原子任务），聚焦收口双写、统一库存模型、精简过度设计与改善移动端/离线体验；不在单次 PR 中跨里程碑混改。
 > **方案目标**：不是继续往系统里叠新层，而是通过 **6 个递进里程碑（M0 → M5）、28 个按依赖排序的原子任务**，一次性解决审计暴露的 P0/P1 故障、三套库存本体分裂、REST/AI 双写漂移、AI 高摩擦审批、企业级计费倒挂和前端双树/伪离线问题，实现**业务逻辑收口、系统净复杂度显著下降**。
 
@@ -148,10 +148,10 @@ flowchart TD
 
 | 编号 | 对应任务 | 核心主题 | 范围 | 依赖 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| **PR-M1-01** | M1-01 | `Food` 唯一写内核（`food_writes.py`）+ `Recipe ↔ Food` 同步与 `pending_image_job_id` 时序修复 + 删 `_load_food_for_recipe` | 纯后端 | M0 (#153) | `[x] 本 PR 落地` |
-| **PR-M1-02A** | M1-02 | `ShoppingListItem` 唯一写内核（`shopping_writes.py`）+ `OPEN-002` 同目标同单位合并 + 精度/单位校验 + 动态高亮 + 撤销保护 | 纯后端 | PR-M1-01 | `[ ] 待开始` |
-| **PR-M1-02B** | M1-02 | 放开 AI 购物清单自由文本待买项 + Skill 文档与前端 `AiShoppingListDraftView` 适配 | 前后端 | PR-M1-02A | `[ ] 待开始` |
-| **PR-M1-03A** | M1-03 | `FoodPlanItem` 唯一写内核（`food_plan_writes.py`）+ `OPEN-001` 防重 + 保护已关联餐食计划 + 补齐 6 处搜索索引 + 暴露 `row_version`（Expand） | 纯后端 | PR-M1-01 | `[ ] 待开始` |
+| **PR-M1-01** | M1-01 | `Food` 唯一写内核（`food_writes.py`）+ `Recipe ↔ Food` 同步与 `pending_image_job_id` 时序修复 + 删 `_load_food_for_recipe` | 纯后端 | M0 (#153) | `[x] 已合入 (#154)` |
+| **PR-M1-02A** | M1-02 | `ShoppingListItem` 唯一写内核（`shopping_writes.py`）+ `OPEN-002` 同目标同单位合并 + 精度/单位校验 + AI 合并撤销保护（注：按 #76 首页动态契约，待买 CRUD 保持纯审计不刷首页动态，`SHOPPING` 动态专供采购入库） | 纯后端 | PR-M1-01 | `[x] 已合入 (#157)` |
+| **PR-M1-02B** | M1-02 | 放开 AI 购物清单自由文本待买项 + Skill 文档与前端 `AiShoppingListDraftView` 适配 | 前后端 | PR-M1-02A | `[x] 已合入 (#158)` |
+| **PR-M1-03A** | M1-03 | `FoodPlanItem` 唯一写内核（`food_plan_writes.py`）+ `OPEN-001` 防重 + 保护已关联餐食计划 + 补齐 6 处搜索索引 + 暴露 `row_version`（Expand） | 纯后端 | PR-M1-01 | `[x] 本 PR 落地` |
 | **PR-M1-03B** | M1-03 | 前端接入 `FoodPlanItem.row_version` + 后端 `PATCH/DELETE /api/food-plan/{id}` 强制 OCC（Switch） | 前后端 | PR-M1-03A | `[ ] 待开始` |
 | **PR-M1-04A** | M1-04 | `MealLog` 写内核收口 + 多菜/参与人修复 + 可选 `participant_user_ids` + 做菜/餐食评分语义统一 | 后端为主 | PR-M1-03A | `[ ] 待开始` |
 | **PR-M1-04B** | M1-04 | 彻底删除坏掉的 `InventoryDeductionSuggestion` 死表、阻塞查询与前后端契约（纯减法 + Alembic 迁移） | 迁移+前后端 | PR-M1-04A | `[ ] 待开始` |

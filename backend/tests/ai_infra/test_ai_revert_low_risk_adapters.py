@@ -10,6 +10,7 @@ from sqlalchemy import event, select, update
 
 from ._support import AIAgentInfraTestCase
 
+from app.ai.errors import AIConflictError
 from app.core.enums import (
     FamilyModelSearchProfileStatus,
     FoodType,
@@ -430,6 +431,9 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 }
                 target_id = ""
             elif fixture_name in {"shopping_update", "shopping_restore"}:
+                tomato = db.get(Ingredient, "ingredient-tomato")
+                assert tomato is not None
+                tomato.unit_conversions = [{"unit": "斤", "ratio_to_default": 3}]
                 item = ShoppingListItem(
                     id=f"shopping-task-11-permission-{suffix}",
                     family_id=self.family.id,
@@ -816,6 +820,9 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
 
     def test_shopping_update_handler_receipt_restores_only_safe_fields(self) -> None:
         with self.SessionLocal() as db:
+            tomato = db.get(Ingredient, "ingredient-tomato")
+            assert tomato is not None
+            tomato.unit_conversions = [{"unit": "斤", "ratio_to_default": 3}]
             item = ShoppingListItem(
                 id="shopping-task-11-update",
                 family_id=self.family.id,
@@ -892,6 +899,9 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
 
     def test_shopping_update_decimal_commit_reopens_and_reverts_exactly(self) -> None:
         with self.SessionLocal() as db:
+            tomato = db.get(Ingredient, "ingredient-tomato")
+            assert tomato is not None
+            tomato.unit_conversions = [{"unit": "斤", "ratio_to_default": 3}]
             item = ShoppingListItem(
                 id="shopping-task-11-update-decimal",
                 family_id=self.family.id,
@@ -1305,19 +1315,33 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "missingIngredientItems": [],
                 "source": {},
             }
-            plan = self._execute_receipt(
+            with self.assertRaisesRegex(AIConflictError, "重复安排"):
+                self._execute_receipt(
+                    db,
+                    draft_type="meal_plan",
+                    suffix="plan-duplicate-target",
+                    payload={
+                        "draftType": "meal_plan",
+                        "schemaVersion": "meal_plan.v1",
+                        "source": {},
+                        "items": [plan_item, {**plan_item, "reason": "same key"}],
+                    },
+                )
+            db.rollback()
+
+            ineligible_plan = self._execute_receipt(
                 db,
                 draft_type="meal_plan",
-                suffix="plan-duplicate-target",
+                suffix="plan-missing-ingredients",
                 payload={
                     "draftType": "meal_plan",
                     "schemaVersion": "meal_plan.v1",
                     "source": {},
-                    "items": [plan_item, {**plan_item, "reason": "same key"}],
+                    "items": [{**plan_item, "missingIngredients": ["番茄"]}],
                 },
             )
-            self.assertIsNone(plan.revert_adapter_key)
-            self.assertIsNone(plan.revert_context)
+            self.assertIsNone(ineligible_plan.revert_adapter_key)
+            self.assertIsNone(ineligible_plan.revert_context)
 
     def test_canonical_mismatches_and_completed_update_are_not_revertible(self) -> None:
         with self.SessionLocal() as db:

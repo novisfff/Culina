@@ -29,6 +29,8 @@ from app.schemas.recipes import CookRecipeResponse
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
+from app.services.food_plan_writes import mark_plan_items_cooked
+from app.services.search.jobs import enqueue_search_index_job
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     LockedInventoryTargets,
@@ -679,7 +681,7 @@ def ensure_completion_food_after_claim(
         ):
             return food
     # Create-only under the held recipe lock. Never rebind an unlocked orphan by name.
-    food, _ = ensure_food_for_recipe(
+    food, created = ensure_food_for_recipe(
         db,
         family_id=command.family_id,
         user_id=command.actor_user_id,
@@ -687,6 +689,15 @@ def ensure_completion_food_after_claim(
         sync_media=False,
         allow_orphan_rebind=False,
     )
+    if created:
+        enqueue_search_index_job(
+            db,
+            family_id=command.family_id,
+            user_id=command.actor_user_id,
+            entity_type="food",
+            entity_id=food.id,
+            target_name=food.name,
+        )
     return food
 
 
@@ -750,17 +761,25 @@ def finish_claimed_cook_log(
 
 
 def finish_optional_plan_item(
+    db: Session,
     plan_item: FoodPlanItem | None,
     *,
+    family_id: str,
     meal_log: MealLog,
     actor_user_id: str,
 ) -> None:
     if plan_item is None:
         return
-    plan_item.status = "cooked"
-    plan_item.completed_at = utcnow()
-    plan_item.meal_log_id = meal_log.id
-    plan_item.updated_by = actor_user_id
+    mark_plan_items_cooked(
+        db,
+        family_id=family_id,
+        user_id=actor_user_id,
+        plan_items=[plan_item],
+        meal_log_id=meal_log.id,
+        completed_at=utcnow(),
+        log_plan_activity=True,
+        highlight_summary=None,
+    )
 
 
 def record_completion_activity(
@@ -956,7 +975,13 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
         target_meal_log=target_meal_log,
     )
     finish_claimed_cook_log(cook_log, command=normalized_command, meal_log=meal_log)
-    finish_optional_plan_item(plan_item, meal_log=meal_log, actor_user_id=command.actor_user_id)
+    finish_optional_plan_item(
+        db,
+        plan_item,
+        family_id=command.family_id,
+        meal_log=meal_log,
+        actor_user_id=command.actor_user_id,
+    )
     record_completion_activity(
         db,
         recipe=recipe,

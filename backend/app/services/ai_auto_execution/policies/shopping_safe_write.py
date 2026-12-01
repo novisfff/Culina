@@ -24,7 +24,17 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
-from app.services.inventory_operation_locking import lock_inventory_targets
+from app.services.inventory_operation_locking import (
+    InventoryTargetNotFoundError,
+    lock_inventory_targets,
+)
+from app.services.shopping_writes import (
+    ShoppingWriteValidationError,
+    find_open_untracked_merge_candidate_id,
+    find_open_untracked_merge_candidate_snapshot,
+    merge_shopping_reasons,
+    validate_shopping_quantity_and_unit,
+)
 
 
 _READY_FOOD_TYPES = {
@@ -77,6 +87,16 @@ def _create_target(
             _require(item.get("display_label") is None)
             _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
             _require(isinstance(item.get("unit"), str) and bool(item.get("unit")))
+            try:
+                validate_shopping_quantity_and_unit(
+                    ingredient=ingredient,
+                    food=None,
+                    quantity=item.get("quantity"),
+                    unit=item.get("unit"),
+                    quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                )
+            except ShoppingWriteValidationError as exc:
+                raise ShoppingPolicyViolation() from exc
         else:
             _require(item.get("quantity_mode") == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value)
             _require(decimal_equal(item.get("quantity"), 1))
@@ -90,6 +110,16 @@ def _create_target(
     _require(item.get("display_label") is None)
     _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
     _require(isinstance(item.get("unit"), str) and bool(item.get("unit")))
+    try:
+        validate_shopping_quantity_and_unit(
+            ingredient=None,
+            food=food,
+            quantity=item.get("quantity"),
+            unit=item.get("unit"),
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        )
+    except ShoppingWriteValidationError as exc:
+        raise ShoppingPolicyViolation() from exc
     return "food_id", food, True
 
 
@@ -178,11 +208,14 @@ def shopping_critical_requirements(
         target = server_targets.shopping_items.get(str(operation.get("targetId") or ""))
         _require(target is not None and not target.done)
         _require(bool(target.ingredient_id) != bool(target.food_id))
+        target_ingredient: Ingredient | None = None
+        target_food: Food | None = None
         if target.ingredient_id:
-            _require(target.ingredient_id in server_targets.ingredients)
+            target_ingredient = server_targets.ingredients.get(str(target.ingredient_id))
+            _require(target_ingredient is not None)
         else:
-            food = server_targets.foods.get(str(target.food_id))
-            _require(food is not None and enum_value(food.type) in _READY_FOOD_TYPES)
+            target_food = server_targets.foods.get(str(target.food_id))
+            _require(target_food is not None and enum_value(target_food.type) in _READY_FOOD_TYPES)
         _require(item.get("ingredient_id") == target.ingredient_id and item.get("food_id") == target.food_id)
         _require(item.get("title") == target.title)
         _require(item.get("quantity_mode") == enum_value(target.quantity_mode))
@@ -190,6 +223,17 @@ def shopping_critical_requirements(
         if enum_value(target.quantity_mode) == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value:
             _require(decimal_equal(item.get("quantity"), 1))
             _require(item.get("unit") == target.unit and item.get("display_label") == "需要补充")
+        else:
+            try:
+                validate_shopping_quantity_and_unit(
+                    ingredient=target_ingredient,
+                    food=target_food,
+                    quantity=item.get("quantity"),
+                    unit=item.get("unit"),
+                    quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                )
+            except ShoppingWriteValidationError as exc:
+                raise ShoppingPolicyViolation() from exc
         requirements.extend((
             CriticalEvidenceRequirement("operations[0].action", "update", "explicit_action"),
             CriticalEvidenceRequirement("operations[0].targetId", target.id, "entity_id"),
@@ -211,6 +255,7 @@ def shopping_critical_requirements(
             target_id = str(operation.get("targetId") or "")
             target = server_targets.shopping_items.get(target_id)
             _require(target is not None and target_id not in target_ids)
+            _require(bool(target.ingredient_id) != bool(target.food_id))
             target_ids.add(target_id)
             item = operation.get("payload")
             _require(isinstance(item, dict) and set(item) == {"done", "reason"})
@@ -267,6 +312,57 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
     )
 
 
+def _extract_create_items(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
+    if payload.get("schemaVersion") == "shopping_list.v1":
+        items = payload.get("items")
+        if isinstance(items, list) and items and all(isinstance(item, dict) for item in items):
+            return list(items)
+        return None
+    if payload.get("schemaVersion") == "shopping_list_operation.v1":
+        operations = payload.get("operations")
+        if (
+            isinstance(operations, list)
+            and operations
+            and all(
+                isinstance(op, dict)
+                and op.get("action") == "create"
+                and isinstance(op.get("payload"), dict)
+                for op in operations
+            )
+        ):
+            return [op["payload"] for op in operations]
+    return None
+
+
+def _create_item_is_already_satisfied(
+    db: Session,
+    *,
+    family_id: str,
+    item: dict[str, Any],
+    targets: ShoppingServerTargets,
+) -> bool:
+    ingredient_id = str(item.get("ingredient_id") or "")
+    if not ingredient_id:
+        return False
+    ingredient = targets.ingredients.get(ingredient_id)
+    if (
+        ingredient is None
+        or enum_value(ingredient.quantity_tracking_mode)
+        != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
+    ):
+        return False
+    snapshot = find_open_untracked_merge_candidate_snapshot(
+        db,
+        family_id=family_id,
+        ingredient_id=ingredient.id,
+    )
+    if snapshot is None:
+        return False
+    _, existing_reason = snapshot
+    incoming_reason = str(item.get("reason") or "").strip()
+    return merge_shopping_reasons(existing_reason, incoming_reason) == existing_reason
+
+
 class ShoppingSafeWritePolicy:
     key = "shopping_list.safe_write"
     version = "shopping_list.safe_write.v1"
@@ -320,6 +416,20 @@ class ShoppingSafeWritePolicy:
             return denied(exc.reason_code)
         if not requirements_verified(context, requirements):
             return denied("intent_evidence_missing")
+        create_items = _extract_create_items(context.payload)
+        if create_items is not None:
+            satisfied = [
+                _create_item_is_already_satisfied(
+                    context.db,
+                    family_id=context.family_id,
+                    item=item,
+                    targets=targets,
+                )
+                for item in create_items
+            ]
+            if any(satisfied) and not all(satisfied):
+                return denied()
+            return allowed(all_targets_satisfied=all(satisfied))
         operations = context.payload.get("operations")
         if not isinstance(operations, list):
             return allowed()
@@ -383,7 +493,64 @@ class ShoppingSafeWritePolicy:
             if food_id:
                 food_ids.add(food_id)
         if not shopping_item_ids:
-            return False
+            create_items = _extract_create_items(context.payload)
+            if not create_items or food_ids or len(ingredient_ids) != len(create_items):
+                return False
+            sorted_ingredient_ids = tuple(sorted(ingredient_ids))
+            try:
+                locked_parents = lock_inventory_targets(
+                    context.db,
+                    family_id=context.family_id,
+                    ingredient_ids=sorted_ingredient_ids,
+                )
+            except InventoryTargetNotFoundError:
+                return False
+            for ingredient_id in sorted_ingredient_ids:
+                ingredient = locked_parents.ingredients.get(ingredient_id)
+                if (
+                    ingredient is None
+                    or enum_value(ingredient.quantity_tracking_mode)
+                    != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
+                ):
+                    return False
+            candidate_ids_by_ingredient: dict[str, str] = {}
+            for ingredient_id in sorted_ingredient_ids:
+                candidate_id = find_open_untracked_merge_candidate_id(
+                    context.db,
+                    family_id=context.family_id,
+                    ingredient_id=ingredient_id,
+                )
+                if candidate_id is None:
+                    return False
+                candidate_ids_by_ingredient[ingredient_id] = candidate_id
+            unique_candidate_ids = tuple(sorted(set(candidate_ids_by_ingredient.values())))
+            if len(unique_candidate_ids) != len(candidate_ids_by_ingredient):
+                return False
+            try:
+                locked_items = lock_inventory_targets(
+                    context.db,
+                    family_id=context.family_id,
+                    shopping_item_ids=unique_candidate_ids,
+                ).shopping_items
+            except InventoryTargetNotFoundError:
+                return False
+            incoming_reason_by_ingredient = {
+                str(item.get("ingredient_id") or "").strip(): str(item.get("reason") or "").strip()
+                for item in create_items
+            }
+            for ingredient_id, candidate_id in candidate_ids_by_ingredient.items():
+                row = locked_items.get(candidate_id)
+                incoming_reason = incoming_reason_by_ingredient.get(ingredient_id, "")
+                if (
+                    row is None
+                    or row.done
+                    or row.ingredient_id != ingredient_id
+                    or row.food_id is not None
+                    or row.quantity_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
+                    or merge_shopping_reasons(row.reason, incoming_reason) != row.reason
+                ):
+                    return False
+            return True
         locked = lock_inventory_targets(
             context.db,
             family_id=context.family_id,
