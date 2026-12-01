@@ -47,7 +47,7 @@ from app.services.search.hybrid import (
 from app.services.search.indexing import upsert_search_document
 from app.services.search.rerank import RerankResult
 from app.services.search.vector_store import VectorSearchHit
-from app.services.model_usage.errors import ModelUsageBlocked
+from app.services.model_usage.errors import ModelUsageError
 from app.services.clock import today_for_family
 from tests.search._support import DisabledFakeRerankClient, ExplodingEmbeddingClient, ExplodingVectorStore, FakeEmbeddingClient, FakeRerankClient, FakeVectorStore, search_settings, session_factory
 
@@ -120,7 +120,7 @@ def _family_runtime_for_hybrid_algorithm_tests(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(
         hybrid_module,
         "_family_search_client_dependencies",
-        lambda _resolver, *, price_version_id: (object(), object(), object(), object()),
+        lambda _resolver: (object(), object()),
     )
     monkeypatch.setattr(
         hybrid_module,
@@ -135,11 +135,7 @@ class BudgetBlockedEmbeddingClient:
 
     def embed_text(self, text: str, *, attribution, attempt_key: str, usage_snapshot=None):
         del text, attribution, attempt_key, usage_snapshot
-        raise ModelUsageBlocked(
-            "model_usage_budget_exceeded",
-            period_start=datetime(2026, 7, 1, tzinfo=timezone.utc),
-            policy_version_id="policy-budget-blocked",
-        )
+        raise ModelUsageError("model_usage_budget_exceeded")
 
 
 class BudgetBlockedRerankClient:
@@ -147,7 +143,7 @@ class BudgetBlockedRerankClient:
 
     def rerank(self, *, query: str, documents: list[str], top_n: int, attribution=None, attempt_key=None):
         del query, documents, top_n, attribution, attempt_key
-        raise ModelUsageBlocked("model_usage_capability_limit_exceeded")
+        raise ModelUsageError("model_usage_capability_limit_exceeded")
 
 
 def _seed_title_and_semantic_candidates():

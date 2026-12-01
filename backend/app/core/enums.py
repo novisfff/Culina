@@ -243,14 +243,6 @@ class ModelUsagePricingStatus(str, Enum):
     UNPRICED = "unpriced"
 
 
-class ModelUsageReservationStatus(str, Enum):
-    RESERVED = "reserved"
-    DISPATCHING = "dispatching"
-    SETTLED = "settled"
-    RELEASED = "released"
-    UNCERTAIN = "uncertain"
-
-
 class ModelUsageProviderOutcome(str, Enum):
     SUCCEEDED = "succeeded"
     FAILED_BILLED = "failed_billed"
@@ -269,13 +261,6 @@ class ModelUsageMeasurementStatus(str, Enum):
     ESTIMATED = "estimated"
 
 
-class ModelUsageRecoveryMode(str, Enum):
-    IDEMPOTENCY_KEY = "idempotency_key"
-    QUERYABLE_REQUEST = "queryable_request"
-    IDEMPOTENCY_AND_QUERYABLE = "idempotency_and_queryable"
-    NONE = "none"
-
-
 class ModelUsageAttributionKind(str, Enum):
     USER = "user"
     SYSTEM = "system"
@@ -284,49 +269,6 @@ class ModelUsageAttributionKind(str, Enum):
 class ModelUsageSubjectKind(str, Enum):
     USER = "user"
     SYSTEM = "system"
-
-
-class ModelUsageCounterKind(str, Enum):
-    FAMILY_COST = "family_cost"
-    CAPABILITY_COST = "capability_cost"
-    CAPABILITY_METER = "capability_meter"
-
-
-class ModelUsageLimitKind(str, Enum):
-    COST = "cost"
-    METER = "meter"
-
-
-class ModelUsageResolutionKind(str, Enum):
-    METER_CORRECTION = "meter_correction"
-    PRICING_CORRECTION = "pricing_correction"
-    EXECUTION_RESOLUTION = "execution_resolution"
-
-
-class ModelUsageRollupKind(str, Enum):
-    FAMILY_TOTAL = "family_total"
-    SUBJECT_TOTAL = "subject_total"
-    CAPABILITY_TOTAL = "capability_total"
-    PROVIDER_MODEL_TOTAL = "provider_model_total"
-    METER_TOTAL = "meter_total"
-    DAILY_CAPABILITY_COST = "daily_capability_cost"
-
-
-class ModelUsageCorrectionStatus(str, Enum):
-    OPEN = "open"
-    PRUNING = "pruning"
-    CLOSED = "closed"
-
-
-class ModelUsageIncidentCoverage(str, Enum):
-    EXACT_SCOPE = "exact_scope"
-    PARTIAL_SCOPE = "partial_scope"
-    UNKNOWN_SCOPE = "unknown_scope"
-
-
-class ModelUsageIncidentRecoveryStatus(str, Enum):
-    UNRESOLVED = "unresolved"
-    RECOVERED = "recovered"
 
 
 class ModelUsageQuantitySource(str, Enum):
@@ -339,15 +281,3 @@ class ModelUsageOperationSource(str, Enum):
     INTERACTIVE = "interactive"
     BACKGROUND_INDEX = "background_index"
     IMAGE_JOB = "image_job"
-
-
-class ModelUsageMemberBudgetState(str, Enum):
-    SUFFICIENT = "sufficient"
-    APPROACHING_LIMIT = "approaching_limit"
-    ALERT_THRESHOLD_REACHED = "alert_threshold_reached"
-    CAPABILITY_DEGRADED = "capability_degraded"
-    MEASUREMENT_UNAVAILABLE = "measurement_unavailable"
-
-
-# Backend services use the shorter name; the API-facing name remains explicit.
-ModelUsageBudgetState = ModelUsageMemberBudgetState

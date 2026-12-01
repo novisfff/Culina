@@ -10,9 +10,6 @@ from app.core.utils import utcnow
 from app.core.enums import FamilyModelSearchProfileStatus
 from app.models.domain import SearchDocument, SearchIndexJob
 from app.models.family_model_settings import FamilySearchProfile, FamilySearchProfileDocument
-from app.services.model_usage.periods import shanghai_billing_period
-from app.services.model_usage.policies import ensure_family_model_usage_defaults
-from app.services.model_usage.subjects import ensure_user_subject
 from app.services.search.documents import SearchDocumentPayload
 from app.services.search.indexing import upsert_search_document
 from app.services.search.indexing import delete_search_document
@@ -21,7 +18,6 @@ from app.services.search.jobs import (
     MAX_ATTEMPTS,
     SEARCH_INDEX_ENTITY_TYPES,
     SearchIndexWorker,
-    can_requeue_budget_blocked,
     claim_pending_search_index_jobs,
     enqueue_search_index_job,
     enqueue_search_document_deletion_job,
@@ -418,89 +414,6 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
             self.assertEqual(job.vector_status, "failed")
             self.assertEqual(job.error_code, "search_index_target_missing")
             self.assertEqual(job.attempt_count, 1)
-
-    def test_budget_blocked_job_is_requeued_only_when_period_or_policy_changes(self) -> None:
-        blocked_period = datetime(2026, 7, 1, tzinfo=timezone.utc)
-        self._create_job(
-            job_id="job-budget-blocked-requeue",
-            status="budget_blocked",
-            budget_blocked_period_start=blocked_period,
-            budget_blocked_policy_version_id="policy-current",
-        )
-
-        with patch(
-            "app.services.search.jobs._current_budget_scope",
-            return_value=(blocked_period, "policy-current"),
-        ):
-            with self.SessionLocal() as db:
-                self.assertEqual(claim_pending_search_index_jobs(db, limit=10), [])
-
-        with patch(
-            "app.services.search.jobs._current_budget_scope",
-            return_value=(blocked_period, "policy-relaxed"),
-        ):
-            with self.SessionLocal() as db:
-                self.assertEqual(claim_pending_search_index_jobs(db, limit=10), ["job-budget-blocked-requeue"])
-
-        with self.SessionLocal() as db:
-            job = db.get(SearchIndexJob, "job-budget-blocked-requeue")
-            assert job is not None
-            self.assertEqual(job.status, "running")
-            self.assertIsNone(job.budget_blocked_period_start)
-            self.assertIsNone(job.budget_blocked_policy_version_id)
-
-    def test_budget_block_scope_compares_database_naive_and_utc_aware_timestamps_as_one_period(self) -> None:
-        job = SimpleNamespace(
-            budget_blocked_period_start=datetime(2026, 6, 30, 16, 0),
-            budget_blocked_policy_version_id="policy-current",
-        )
-
-        self.assertFalse(
-            can_requeue_budget_blocked(
-                job,
-                period_start=datetime(2026, 6, 30, 16, 0, tzinfo=timezone.utc),
-                policy_version_id="policy-current",
-            )
-        )
-
-    def test_budget_block_requeue_does_not_starve_a_changed_job_behind_current_blocks(self) -> None:
-        blocked_period = shanghai_billing_period(utcnow()).start_at
-        with self.SessionLocal() as db:
-            subject = ensure_user_subject(
-                db,
-                family_id=self.family.id,
-                user_id=self.user.id,
-            )
-            pointer = ensure_family_model_usage_defaults(
-                db,
-                family_id=self.family.id,
-                creator_subject_id=subject.id,
-            )
-            current_policy_version_id = pointer.current_policy_version_id
-            db.commit()
-        for index in range(20):
-            self._create_job(
-                job_id=f"job-current-budget-{index:02d}",
-                status="budget_blocked",
-                budget_blocked_period_start=blocked_period,
-                budget_blocked_policy_version_id=current_policy_version_id,
-            )
-        self._create_job(
-            job_id="job-z-relaxed-budget",
-            status="budget_blocked",
-            budget_blocked_period_start=blocked_period,
-            budget_blocked_policy_version_id="policy-relaxed-before-worker-scan",
-        )
-
-        with self.SessionLocal() as db:
-            self.assertEqual(claim_pending_search_index_jobs(db, limit=1), ["job-z-relaxed-budget"])
-
-        with self.SessionLocal() as db:
-            changed = db.get(SearchIndexJob, "job-z-relaxed-budget")
-            current = db.get(SearchIndexJob, "job-current-budget-00")
-            assert changed is not None and current is not None
-            self.assertEqual(changed.status, "running")
-            self.assertEqual(current.status, "budget_blocked")
 
     def test_active_get_and_retry_search_index_jobs_expose_timestamps(self) -> None:
         created_at = utcnow() - timedelta(minutes=5)

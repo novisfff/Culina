@@ -19,7 +19,6 @@ from app.services.ai_audio.schemas import (
 from app.services.ai_audio.service import AIAudioService, AudioDependencies
 from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
 from app.services.family_model_settings.transport import ProviderResponse
-from app.services.model_usage.policies import ensure_family_model_usage_defaults
 from app.services.model_usage.subjects import ensure_user_subject
 
 from tests.family_model_settings._support import FamilyModelApiContext, family_model_api
@@ -228,15 +227,10 @@ def _save_active_audio_configuration(
 
 def _enable_usage_defaults(context: FamilyModelApiContext, *, family_id: str) -> None:
     with context.session_factory() as db:
-        subject = ensure_user_subject(
+        ensure_user_subject(
             db,
             family_id=family_id,
             user_id=_OWNERS[family_id],
-        )
-        ensure_family_model_usage_defaults(
-            db,
-            family_id=family_id,
-            creator_subject_id=subject.id,
         )
         db.commit()
 
@@ -250,10 +244,6 @@ def _audio_dependencies(
         family_model_stt_max_duration_seconds=60,
         family_model_tts_max_characters=300,
         family_model_realtime_session_max_seconds=300,
-        model_usage_receipt_integrity_active_key_id="audio-runtime-test",
-        model_usage_receipt_integrity_keys_json=SecretStr(
-            json.dumps({"audio-runtime-test": {"key": "audio-runtime-test-secret"}})
-        ),
     )
     return AudioDependencies(
         resolver_factory=lambda db: FamilyModelConfigurationResolver(

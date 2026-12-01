@@ -57,14 +57,6 @@ class Settings(BaseSettings):
     ai_trace_max_request_bytes: int = 1024 * 1024
     ai_trace_max_response_bytes: int = 1024 * 1024
     model_usage_mode: str = "simple"
-    model_usage_required: bool = False
-    model_usage_maintenance_enabled: bool = True
-    model_usage_default_hard_limit: bool = False
-    model_usage_receipt_queue_size: int = 1000
-    model_usage_receipt_integrity_active_key_id: str = ""
-    model_usage_receipt_integrity_keys_json: SecretStr = SecretStr("")
-    model_usage_fail_open_proof_ttl_seconds: int = 5
-    model_usage_source_instance: str = "culina-api"
     family_model_credential_active_key_id: str = ""
     family_model_credential_keys_json: SecretStr = SecretStr("")
     family_model_credential_keyring_file: str = (
@@ -137,29 +129,6 @@ class Settings(BaseSettings):
             raise ValueError(
                 "REFRESH_ROTATION_GRACE_SECONDS must be between 1 and 60"
             )
-        provider_timeouts = (
-            self.family_model_provider_connect_timeout_seconds,
-            self.family_model_provider_request_timeout_seconds,
-            self.qdrant_timeout_seconds,
-        )
-        positive_provider_timeouts = tuple(
-            timeout for timeout in provider_timeouts if timeout > 0
-        )
-        if not positive_provider_timeouts:
-            raise ValueError("MODEL_USAGE provider timeouts must be positive")
-        minimum_provider_timeout = min(positive_provider_timeouts)
-        if (
-            self.model_usage_fail_open_proof_ttl_seconds <= 0
-            or self.model_usage_fail_open_proof_ttl_seconds >= minimum_provider_timeout
-        ):
-            raise ValueError(
-                "MODEL_USAGE_FAIL_OPEN_PROOF_TTL_SECONDS must be positive and below "
-                "the minimum configured provider timeout"
-            )
-        if self.model_usage_receipt_queue_size <= 0:
-            raise ValueError("MODEL_USAGE_RECEIPT_QUEUE_SIZE must be positive")
-        if not self.model_usage_source_instance.strip():
-            raise ValueError("MODEL_USAGE_SOURCE_INSTANCE is required")
         if self.family_model_revoked_secret_retention_hours <= 0:
             raise ValueError("FAMILY_MODEL_REVOKED_SECRET_RETENTION_HOURS must be positive")
         if self.family_model_retired_collection_retention_days <= 0:

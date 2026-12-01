@@ -7,7 +7,6 @@ from tests.family_model_settings.test_validation import _save_draft, _validate
 from tests.family_model_settings.test_capability_tests import _usage_event_count_for_capability
 from tests.ai_audio.test_cosyvoice_protocol import CosyVoiceSocket
 from tests.ai_audio.test_realtime_protocols import StrictSocket
-from app.services.model_usage.policies import ensure_family_model_usage_defaults
 from app.services.model_usage.subjects import ensure_user_subject
 
 
@@ -75,8 +74,7 @@ def test_native_audio_capability_api_settles_once_and_replay_never_sends_again(f
     model = 'cosyvoice-v3-plus' if capability == 'tts' else 'qwen3-omni-flash-realtime'
     _save_draft(family_model_api, audio_payload(profile['id'], capability, model, 'wav'))
     with family_model_api.session_factory() as db:
-        subject = ensure_user_subject(db, family_id='family-a', user_id='owner-a')
-        ensure_family_model_usage_defaults(db, family_id='family-a', creator_subject_id=subject.id)
+        ensure_user_subject(db, family_id='family-a', user_id='owner-a')
         db.commit()
     sockets = []
 
@@ -107,8 +105,7 @@ def test_cosyvoice_api_failure_retains_uncertain_attempt_and_blocks_replay(famil
     profile = family_model_api.create_profile(adapter_kind='dashscope')
     _save_draft(family_model_api, audio_payload(profile['id'], 'tts', 'cosyvoice-v3-plus', 'wav'))
     with family_model_api.session_factory() as db:
-        subject = ensure_user_subject(db, family_id='family-a', user_id='owner-a')
-        ensure_family_model_usage_defaults(db, family_id='family-a', creator_subject_id=subject.id)
+        ensure_user_subject(db, family_id='family-a', user_id='owner-a')
         db.commit()
     sockets = []
 

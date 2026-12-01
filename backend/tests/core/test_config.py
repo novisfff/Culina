@@ -17,7 +17,6 @@ def production_settings(**overrides: object) -> Settings:
         "jwt_secret": "safe-production-secret-with-32-plus-bytes",
         "minio_secret_key": "safe-minio-secret",
         "qdrant_api_key": "safe-production-qdrant-api-key",
-        "model_usage_required": True,
         "family_model_credential_active_key_id": "test-key",
         "family_model_credential_keys_json": SecretStr(
             json.dumps(
@@ -135,10 +134,10 @@ def test_media_storage_backend_validation_and_local_production_mode() -> None:
 
 
 def test_model_usage_mode_validation_and_production_without_strict_ledger() -> None:
-    off_prod = production_settings(model_usage_mode="off", model_usage_required=False)
+    off_prod = production_settings(model_usage_mode="off")
     assert off_prod.model_usage_mode == "off"
 
-    simple_prod = production_settings(model_usage_mode="SIMPLE", model_usage_required=False)
+    simple_prod = production_settings(model_usage_mode="SIMPLE")
     assert simple_prod.model_usage_mode == "simple"
 
     with pytest.raises(ValueError, match="MODEL_USAGE_MODE"):

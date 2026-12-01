@@ -17,7 +17,7 @@ from app.db.session import get_db
 from app.main import app
 from app.models.domain import Base, Family, Membership, User, UserCredential
 from app.models.family_model_settings import FamilyModelSettings
-from app.models.model_usage import ModelUsageFamilyPolicy, ModelUsagePolicyVersion, ModelUsageSubject
+from app.models.model_usage import ModelUsageSubject
 from app.services.bootstrap import initialize_configured_admin
 
 
@@ -226,16 +226,9 @@ class InitialAdminBootstrapTestCase(unittest.TestCase):
                 membership = db.query(Membership).one()
                 self.assertEqual(membership.role, UserRole.OWNER)
                 subjects = db.query(ModelUsageSubject).all()
-                self.assertEqual(len(subjects), 2)
-                self.assertEqual({item.user_id for item in subjects}, {None, membership.user_id})
-                pointer = db.query(ModelUsageFamilyPolicy).one()
+                self.assertEqual(len(subjects), 1)
+                self.assertEqual({item.user_id for item in subjects}, {membership.user_id})
                 model_settings = db.query(FamilyModelSettings).one()
-                policy = db.get(ModelUsagePolicyVersion, pointer.current_policy_version_id)
-                self.assertIsNotNone(policy)
-                assert policy is not None
-                owner_subject = next(item for item in subjects if item.user_id == membership.user_id)
-                self.assertEqual(policy.version_number, 1)
-                self.assertEqual(policy.created_by_subject_id, owner_subject.id)
                 self.assertEqual(model_settings.family_id, membership.family_id)
                 self.assertIsNone(model_settings.active_config_revision_id)
                 self.assertIsNone(model_settings.active_price_version_id)

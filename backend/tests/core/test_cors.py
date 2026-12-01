@@ -28,7 +28,6 @@ def test_non_local_environment_keeps_cors_to_explicit_origins() -> None:
         jwt_secret="safe-production-secret-with-32-plus-bytes",
         minio_secret_key="safe-minio-secret",
         qdrant_api_key="safe-qdrant-api-key",
-        model_usage_required=True,
         family_model_credential_active_key_id="test-key",
         family_model_credential_keys_json=SecretStr(
             json.dumps({"test-key": base64.b64encode(b"t" * 32).decode("ascii")})

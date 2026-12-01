@@ -16,7 +16,6 @@ from app.services.family_model_settings.types import (
     ResolvedCapabilityBinding,
     ResolvedProviderEndpoint,
 )
-from app.services.model_usage.policies import ensure_family_model_usage_defaults
 from app.services.model_usage.subjects import ensure_user_subject
 
 from tests.family_model_settings._support import FamilyModelApiContext, family_model_api
@@ -64,12 +63,7 @@ def _save_active_llm(context: FamilyModelApiContext) -> None:
     assert settings_response.json()["active_price_version_id"] is not None
 
     with context.session_factory() as db:
-        subject = ensure_user_subject(db, family_id="family-a", user_id="owner-a")
-        ensure_family_model_usage_defaults(
-            db,
-            family_id="family-a",
-            creator_subject_id=subject.id,
-        )
+        ensure_user_subject(db, family_id="family-a", user_id="owner-a")
         db.commit()
 
 
@@ -219,12 +213,7 @@ def _save_all_active_capabilities(context: FamilyModelApiContext) -> None:
     assert settings_response.json()["active_config_revision_id"] is not None
     assert settings_response.json()["active_price_version_id"] is not None
     with context.session_factory() as db:
-        subject = ensure_user_subject(db, family_id="family-a", user_id="owner-a")
-        ensure_family_model_usage_defaults(
-            db,
-            family_id="family-a",
-            creator_subject_id=subject.id,
-        )
+        ensure_user_subject(db, family_id="family-a", user_id="owner-a")
         db.commit()
 
 
@@ -288,12 +277,7 @@ def test_owner_can_test_a_complete_saved_configuration_without_a_publish_step(
     assert saved.status_code == 200, saved.text
     draft_version = saved.json()["draft_version_number"]
     with family_model_api.session_factory() as db:
-        subject = ensure_user_subject(db, family_id="family-a", user_id="owner-a")
-        ensure_family_model_usage_defaults(
-            db,
-            family_id="family-a",
-            creator_subject_id=subject.id,
-        )
+        ensure_user_subject(db, family_id="family-a", user_id="owner-a")
         db.commit()
 
     tested = family_model_api.client.post(
@@ -370,12 +354,7 @@ def test_owner_capability_test_ignores_an_unrelated_invalid_draft_binding(
     assert saved.json()["validation_status"] == "invalid"
 
     with family_model_api.session_factory() as db:
-        subject = ensure_user_subject(db, family_id="family-a", user_id="owner-a")
-        ensure_family_model_usage_defaults(
-            db,
-            family_id="family-a",
-            creator_subject_id=subject.id,
-        )
+        ensure_user_subject(db, family_id="family-a", user_id="owner-a")
         db.commit()
 
     tested = family_model_api.client.post(
@@ -464,12 +443,7 @@ def test_owner_capability_test_ignores_structurally_corrupt_unrelated_draft_rows
         db.commit()
 
     with family_model_api.session_factory() as db:
-        subject = ensure_user_subject(db, family_id="family-a", user_id="owner-a")
-        ensure_family_model_usage_defaults(
-            db,
-            family_id="family-a",
-            creator_subject_id=subject.id,
-        )
+        ensure_user_subject(db, family_id="family-a", user_id="owner-a")
         db.commit()
 
     tested = family_model_api.client.post(

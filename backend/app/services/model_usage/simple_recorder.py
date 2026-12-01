@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import logging
 from typing import Any, Callable, Literal, Sequence
@@ -42,7 +42,11 @@ from app.services.family_model_settings.types import (
     ResolvedCapabilityBinding,
     ResolvedSearchProfile,
 )
-from app.services.model_usage.decimal_math import quantize_money, quantize_quantity
+from app.services.model_usage.decimal_math import (
+    CNY_QUANTUM,
+    exact_line_cost,
+    quantize_quantity,
+)
 from app.services.model_usage.periods import require_aware_utc, shanghai_billing_period
 from app.services.model_usage.subjects import resolve_subject
 from app.services.model_usage.types import UsageAttribution, UsageMeterQuantity
@@ -253,8 +257,10 @@ def _price_meters(
         if line.meter_role is ModelUsageMeterRole.BILLABLE:
             has_billable = True
             if rate is not None and rate.unit_price_cny is not None and rate.unit_quantity > 0:
-                line_cost = quantize_money(
-                    (line.quantity / rate.unit_quantity) * rate.unit_price_cny
+                line_cost = exact_line_cost(
+                    line.quantity,
+                    rate.unit_price_cny,
+                    rate.unit_quantity,
                 )
                 total_cost += line_cost
             else:
@@ -262,7 +268,11 @@ def _price_meters(
         priced_lines.append((line, rate, line_cost))
 
     if has_billable and all_billable_priced:
-        return ModelUsagePricingStatus.PRICED, quantize_money(total_cost), priced_lines
+        return (
+            ModelUsagePricingStatus.PRICED,
+            total_cost.quantize(CNY_QUANTUM, rounding=ROUND_HALF_UP),
+            priced_lines,
+        )
     return ModelUsagePricingStatus.UNPRICED, None, priced_lines
 
 
@@ -387,7 +397,8 @@ def record_simple_usage(
         return None
     try:
         if db is not None:
-            return _persist_simple_usage(db, record)
+            with db.begin_nested():
+                return _persist_simple_usage(db, record)
         with session_factory() as session:
             with session.begin():
                 return _persist_simple_usage(session, record)

@@ -174,18 +174,8 @@ def published_checksum_exists(db: Session, *, checksum: str) -> bool:
 
 
 def price_version_references_query(version_id: str) -> Select[tuple[int]]:
-    from app.models.model_usage import ModelUsageEvent, ModelUsageReservation
+    from app.models.model_usage import ModelUsageEvent
 
-    reservation_count = (
-        select(func.count())
-        .select_from(ModelUsageReservation)
-        .where(ModelUsageReservation.price_version_id == version_id)
-        .scalar_subquery()
+    return select(func.count()).select_from(ModelUsageEvent).where(
+        ModelUsageEvent.price_version_id == version_id
     )
-    event_count = (
-        select(func.count())
-        .select_from(ModelUsageEvent)
-        .where(ModelUsageEvent.price_version_id == version_id)
-        .scalar_subquery()
-    )
-    return select(reservation_count + event_count)

@@ -61,8 +61,7 @@ services:
       MINIO_SECURE: "false"
       FRONTEND_ORIGIN: http://frontend
       AI_TRACE_ENABLED: "false"
-      MODEL_USAGE_REQUIRED: "false"
-      MODEL_USAGE_MAINTENANCE_ENABLED: "false"
+      MODEL_USAGE_MODE: "off"
       FAMILY_MODEL_MAINTENANCE_ENABLED: "false"
       SEARCH_HYBRID_ENABLED: "false"
       SEARCH_KEYWORD_BACKEND: mysql

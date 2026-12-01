@@ -7,14 +7,8 @@ import pytest
 
 from app.core.enums import (
     ModelUsageAttributionKind,
-    ModelUsageBudgetState,
     ModelUsageCapability,
-    ModelUsageCorrectionStatus,
-    ModelUsageCounterKind,
     ModelUsageExecutionCertainty,
-    ModelUsageIncidentCoverage,
-    ModelUsageIncidentRecoveryStatus,
-    ModelUsageLimitKind,
     ModelUsageMeasurementStatus,
     ModelUsageMeter,
     ModelUsageMeterRole,
@@ -22,28 +16,16 @@ from app.core.enums import (
     ModelUsagePricingStatus,
     ModelUsageProviderOutcome,
     ModelUsageQuantitySource,
-    ModelUsageRecoveryMode,
-    ModelUsageReservationStatus,
-    ModelUsageResolutionKind,
-    ModelUsageRollupKind,
     ModelUsageSubjectKind,
 )
-from app.services.model_usage.errors import ModelUsageBlocked, ModelUsageError
+from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
 from app.services.model_usage.types import (
     CapabilityMeterContract,
-    DispatchGateOutcome,
-    DispatchPermit,
-    ProviderMeterWatermark,
-    ProviderRecoveryPolicy,
-    ProviderUsageReceipt,
-    ReservationDecision,
     UsageAttribution,
     UsageContext,
     UsageEstimate,
     UsageMeterQuantity,
-    UsageSettlement,
     capability_meter_contract,
-    new_client_attempt_id,
 )
 
 
@@ -78,7 +60,7 @@ def test_capabilities_and_meters_are_closed_sets() -> None:
     assert {item.value for item in ModelUsageMeterRole} == {"billable", "informational"}
 
 
-def test_operation_sources_and_member_budget_states_are_stable() -> None:
+def test_operation_sources_are_stable() -> None:
     assert {item.value for item in ModelUsageOperationSource} == {
         "interactive",
         "background_index",
@@ -91,10 +73,6 @@ def test_operation_sources_and_member_budget_states_are_stable() -> None:
     (
         (ModelUsagePricingStatus, {"priced", "unpriced"}),
         (
-            ModelUsageReservationStatus,
-            {"reserved", "dispatching", "settled", "released", "uncertain"},
-        ),
-        (
             ModelUsageProviderOutcome,
             {"succeeded", "failed_billed", "not_billed", "unknown"},
         ),
@@ -103,70 +81,18 @@ def test_operation_sources_and_member_budget_states_are_stable() -> None:
             {"confirmed_executed", "confirmed_not_executed", "unknown"},
         ),
         (ModelUsageMeasurementStatus, {"exact", "estimated"}),
-        (
-            ModelUsageRecoveryMode,
-            {
-                "idempotency_key",
-                "queryable_request",
-                "idempotency_and_queryable",
-                "none",
-            },
-        ),
         (ModelUsageAttributionKind, {"user", "system"}),
         (ModelUsageSubjectKind, {"user", "system"}),
-        (
-            ModelUsageCounterKind,
-            {"family_cost", "capability_cost", "capability_meter"},
-        ),
-        (ModelUsageLimitKind, {"cost", "meter"}),
-        (
-            ModelUsageResolutionKind,
-            {"meter_correction", "pricing_correction", "execution_resolution"},
-        ),
-        (
-            ModelUsageRollupKind,
-            {
-                "family_total",
-                "subject_total",
-                "capability_total",
-                "provider_model_total",
-                "meter_total",
-                "daily_capability_cost",
-            },
-        ),
-        (ModelUsageCorrectionStatus, {"open", "pruning", "closed"}),
-        (
-            ModelUsageIncidentCoverage,
-            {"exact_scope", "partial_scope", "unknown_scope"},
-        ),
-        (ModelUsageIncidentRecoveryStatus, {"unresolved", "recovered"}),
         (
             ModelUsageQuantitySource,
             {"provider", "server_measured", "estimated"},
         ),
     ),
 )
-def test_controlled_domain_enums_are_closed_sets(enum_type: type, expected: set[str]) -> None:
+def test_controlled_domain_enums_are_closed_sets(
+    enum_type: type, expected: set[str]
+) -> None:
     assert {item.value for item in enum_type} == expected
-    assert {item.value for item in ModelUsageBudgetState} == {
-        "sufficient",
-        "approaching_limit",
-        "alert_threshold_reached",
-        "capability_degraded",
-        "measurement_unavailable",
-    }
-
-
-def test_guardrail_eligibility_is_independent_from_price_role() -> None:
-    contract = capability_meter_contract(
-        ModelUsageCapability.LLM,
-        ModelUsageMeter.TOTAL_TOKENS,
-    )
-
-    assert contract.guardrail_eligible is True
-    assert contract.requires_reservation_estimate is True
-    assert contract.requires_settlement_quantity is True
-    assert "meter_role" not in contract.__dataclass_fields__
 
 
 def test_meter_registry_is_capability_scoped() -> None:
@@ -176,6 +102,7 @@ def test_meter_registry_is_capability_scoped() -> None:
     )
 
     assert llm_total.capability is ModelUsageCapability.LLM
+    assert "meter_role" not in llm_total.__dataclass_fields__
     with pytest.raises(KeyError):
         capability_meter_contract(
             ModelUsageCapability.EMBEDDING,
@@ -228,13 +155,6 @@ def test_usage_contracts_have_no_business_content_fields() -> None:
         UsageContext,
         UsageMeterQuantity,
         UsageEstimate,
-        ProviderRecoveryPolicy,
-        ProviderMeterWatermark,
-        ProviderUsageReceipt,
-        DispatchPermit,
-        ReservationDecision,
-        DispatchGateOutcome,
-        UsageSettlement,
     )
 
     for contract in contracts:
@@ -263,30 +183,12 @@ def test_usage_estimate_sums_matching_meter() -> None:
     assert estimate.quantity(ModelUsageMeter.INPUT_TOKENS) == Decimal("0")
 
 
-def test_recovery_policy_none_has_no_recovery_windows() -> None:
-    policy = ProviderRecoveryPolicy.none()
-
-    assert policy.mode is ModelUsageRecoveryMode.NONE
-    assert policy.idempotency_window_seconds is None
-    assert policy.query_window_seconds is None
-    assert policy.automatic_resend_deadline_seconds is None
-
-
-def test_client_attempt_ids_are_prefixed_and_unique() -> None:
-    first = new_client_attempt_id()
-    second = new_client_attempt_id()
-
-    assert first.startswith("mua_")
-    assert second.startswith("mua_")
-    assert first != second
-
-
 def test_model_usage_errors_expose_stable_codes() -> None:
-    error = ModelUsageBlocked("model_usage_budget_exceeded")
+    error = ModelUsageContractError("family_model_price_incomplete")
 
     assert isinstance(error, ModelUsageError)
-    assert error.code == "model_usage_budget_exceeded"
-    assert str(error) == "model_usage_budget_exceeded"
+    assert error.code == "family_model_price_incomplete"
+    assert str(error) == "family_model_price_incomplete"
 
 
 def test_model_usage_error_requires_a_stable_code() -> None:

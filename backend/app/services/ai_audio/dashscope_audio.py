@@ -660,7 +660,7 @@ class RealtimeAudioProvider:
 
     @asynccontextmanager
     async def _websocket(self, operation: RealtimeProviderOperation) -> AsyncIterator[object]:
-        if not operation.outcome.may_send_audio:
+        if operation.decision != "active":
             raise ModelUsageContractError("realtime_provider_send_not_authorized")
         credential = None
         websocket = None

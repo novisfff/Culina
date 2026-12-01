@@ -196,7 +196,6 @@ def test_image_client_dispatches_then_decrypts_and_downloads_through_transport()
             assert method == "POST"
             assert url == "https://family-a.provider.example/v1/images/generations"
             assert headers["Authorization"] == "Bearer rotated-key"
-            assert headers["Idempotency-Key"] == "image-attempt-a"
             assert isinstance(json, dict) and json["model"] == "image-model"
             timeline.append("transport")
             return ProviderResponse(
@@ -212,9 +211,8 @@ def test_image_client_dispatches_then_decrypts_and_downloads_through_transport()
             timeline.append("download")
             return ProviderMedia(content=b"image-bytes", content_type="image/png", endpoint=source)
 
-    def credential_loader(resolved: ResolvedCapabilityBinding, secret_id: str | None) -> DispatchCredential:
+    def credential_loader(resolved: ResolvedCapabilityBinding, secret_id: str | None = None) -> DispatchCredential:
         assert resolved is binding
-        assert secret_id == "rotated-secret"
         timeline.append("decrypt")
         return DispatchCredential(
             family_id="family-a",
@@ -265,14 +263,9 @@ def test_image_client_dispatches_then_decrypts_and_downloads_through_transport()
         title="番茄炒蛋",
     )
 
-    with pytest.raises(ModelUsageContractError, match="image_dispatch_permit_required"):
-        client.generate_from_text(request)
-    assert timeline == []
-
-    result = client.generate(request, usage_attempt=Attempt(), usage_adapter=Adapter())
-    assert result.usage_event_id == "usage-event-a"
-    assert result.image.binary_content == b"image-bytes"
-    assert timeline == ["dispatch", "decrypt", "transport", "download", "receipt", "settle"]
+    result = client.generate(request)
+    assert result.binary_content == b"image-bytes"
+    assert timeline == ["decrypt", "transport", "download"]
 
 
 def json_module(value: object) -> bytes:

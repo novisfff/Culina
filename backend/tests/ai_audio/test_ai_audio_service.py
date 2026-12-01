@@ -146,23 +146,21 @@ def test_openai_audio_dispatches_before_decrypt_and_uses_shared_transport() -> N
 
     def resolve_credential(
         resolved: ResolvedCapabilityBinding,
-        secret_id: str | None,
+        secret_id: str | None = None,
     ) -> DispatchCredential:
         assert resolved == binding
-        assert secret_id == "secret-rotated"
         timeline.append("decrypt")
         return DispatchCredential("family-a", "profile-a", secret_id, "key-rotated")
 
     provider = OpenAIAudioProvider(
         resolved_audio_provider_config(binding),
         dependencies=AudioProviderDependencies(Transport(), resolve_credential),  # type: ignore[arg-type]
-        usage_adapter=_AudioAdapter(binding, timeline),  # type: ignore[arg-type]
     )
 
     result = provider.synthesize(_speech_request())
 
     assert result.audio_bytes == b"audio"
-    assert timeline == ["begin", "dispatch", "decrypt", "transport", "receipt", "settle"]
+    assert timeline == ["decrypt", "transport"]
 
 
 def test_dashscope_tts_downloads_generated_url_through_shared_transport() -> None:
@@ -192,17 +190,16 @@ def test_dashscope_tts_downloads_generated_url_through_shared_transport() -> Non
         resolved_audio_provider_config(binding),
         dependencies=AudioProviderDependencies(
             Transport(),  # type: ignore[arg-type]
-            lambda _binding, secret_id: DispatchCredential(
+            lambda _binding, secret_id=None: DispatchCredential(
                 "family-a", "profile-a", secret_id, "key"
             ),
         ),
-        usage_adapter=_AudioAdapter(binding, timeline),  # type: ignore[arg-type]
     )
 
     result = provider.synthesize(_speech_request())
 
     assert result.audio_bytes == b"audio"
-    assert timeline == ["begin", "dispatch", "transport", "receipt", "settle", "download"]
+    assert timeline == ["transport", "download"]
 
 
 def test_dashscope_transport_contract_failure_remains_uncertain_after_dispatch() -> None:
@@ -210,7 +207,6 @@ def test_dashscope_transport_contract_failure_remains_uncertain_after_dispatch()
         adapter_kind="dashscope",
         options={"voice": "Cherry", "output_format": "mp3"},
     )
-    timeline: list[str] = []
 
     class Transport:
         def request(self, *_args: object, **_kwargs: object) -> ProviderResponse:
@@ -220,22 +216,16 @@ def test_dashscope_transport_contract_failure_remains_uncertain_after_dispatch()
         resolved_audio_provider_config(binding),
         dependencies=AudioProviderDependencies(
             Transport(),  # type: ignore[arg-type]
-            lambda _binding, secret_id: DispatchCredential(
+            lambda _binding, secret_id=None: DispatchCredential(
                 "family-a", "profile-a", secret_id, "key"
             ),
         ),
-        usage_adapter=_AudioAdapter(binding, timeline),  # type: ignore[arg-type]
     )
 
     with pytest.raises(HTTPException) as exc_info:
         provider.synthesize(_speech_request())
 
     assert exc_info.value.status_code == 502
-    assert timeline == [
-        "begin",
-        "dispatch",
-        "uncertain:audio_provider_result_unavailable",
-    ]
 
 
 @dataclass

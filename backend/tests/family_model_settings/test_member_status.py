@@ -72,6 +72,7 @@ def test_member_ai_status_contains_only_safe_capability_state(
         "supports_vision": True,
         "status": "ready",
         "detail": "家庭 AI 服务已就绪。",
+        "usage_mode": "simple",
         "capabilities": {
             "llm": "available",
             "image_generation": "unavailable",

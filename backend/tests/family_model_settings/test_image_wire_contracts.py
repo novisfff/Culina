@@ -65,7 +65,6 @@ def test_reference_runtime_sends_standard_multipart_after_permit_and_credential_
         timeline.append('send')
         assert method == 'POST' and url.endswith('/images/edits') and json is None
         assert headers['Authorization'] == 'Bearer synthetic-key'
-        assert headers['Idempotency-Key'] == 'image-attempt'
         parts = parse_multipart(headers, body)
         assert set(parts) == {'model', 'prompt', 'n', 'size', 'output_format', 'image[]'}
         assert parts['model'].get_content() == binding.requested_model
@@ -77,21 +76,17 @@ def test_reference_runtime_sends_standard_multipart_after_permit_and_credential_
         assert parts['image[]'].get_payload(decode=True) == PNG
         return ProviderResponse(200, {}, b'{"data":[{"b64_json":"' + base64.b64encode(PNG) + b'"}]}')
 
-    def credential(resolved, secret):
-        assert resolved is binding and secret == 'image-secret'
+    def credential(resolved, secret=None):
+        assert resolved is binding
         timeline.append('credential')
         return DispatchCredential('family-a', binding.provider_profile_id, secret, 'synthetic-key')
 
     client = ImageGenerationClient.for_binding(binding, dependencies=ImageProviderDependencies(
         SimpleNamespace(request=send), credential,
     ))
-    with pytest.raises(ModelUsageContractError, match='image_dispatch_permit_required'):
-        client.generate_from_reference(request)
-    assert timeline == []
-    adapter = SimpleNamespace(model=binding.requested_model, receipt_from_provider_success=lambda *args, **kwargs: 'receipt')
-    result = client.generate(request, usage_attempt=Attempt(timeline), usage_adapter=adapter)
-    assert result.image.binary_content == PNG
-    assert timeline == ['dispatch', 'credential', 'send', 'settle']
+    result = client.generate(request)
+    assert result.binary_content == PNG
+    assert timeline == ['credential', 'send']
 
 
 def test_reference_probe_uploads_same_valid_image_file_and_no_private_json_fields():
@@ -108,7 +103,7 @@ def test_reference_probe_uploads_same_valid_image_file_and_no_private_json_field
         assert parts['size'].get_content() == '1536x1024'
         return ProviderResponse(200, {}, b'{}')
 
-    _run_http_probe(binding=binding, permit=SimpleNamespace(provider_idempotency_key=None),
+    _run_http_probe(binding=binding,
         credential=DispatchCredential('family-a', binding.provider_profile_id, None, 'synthetic-key'),
         transport=SimpleNamespace(request=send))
     assert len(calls) == 1 and calls[0].endswith('/images/edits')
@@ -156,10 +151,9 @@ def test_dashscope_download_failure_keeps_uncertain_resend_barrier():
 
     client = ImageGenerationClient.for_binding(binding, dependencies=ImageProviderDependencies(
         SimpleNamespace(request=send, download_media=download),
-        lambda resolved, secret: DispatchCredential('family-a', resolved.provider_profile_id, secret, 'synthetic-key'),
+        lambda resolved, secret=None: DispatchCredential('family-a', resolved.provider_profile_id, secret, 'synthetic-key'),
     ))
     assert isinstance(client.text_provider, DashScopeImageGenerationProvider)
     with pytest.raises(ImageGenerationProviderOutcomeUncertain):
-        client.generate(ImageGenerationRequest(entity_type=MediaEntityType.FOOD, mode=ImageGenerationMode.TEXT),
-            usage_attempt=Attempt(timeline), usage_adapter=SimpleNamespace(model=binding.requested_model))
-    assert timeline == ['dispatch', 'send', 'download', 'uncertain']
+        client.generate(ImageGenerationRequest(entity_type=MediaEntityType.FOOD, mode=ImageGenerationMode.TEXT))
+    assert timeline == ['send', 'download']

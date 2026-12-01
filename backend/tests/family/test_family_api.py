@@ -410,9 +410,8 @@ def test_production_family_creation_calls_model_usage_defaults() -> None:
     family_source = Path("app/api/family.py").read_text()
     assert "Family(" in bootstrap_source
     assert "Membership(" in bootstrap_source
-    assert "ensure_family_model_usage_defaults(" in bootstrap_source
     assert "ensure_user_subject(" in bootstrap_source
-    assert bootstrap_source.index("ensure_family_model_usage_defaults(") < bootstrap_source.index(
+    assert bootstrap_source.index("ensure_user_subject(") < bootstrap_source.index(
         "commit_session(db)"
     )
     assert "Membership(" in family_source
