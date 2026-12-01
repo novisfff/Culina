@@ -21,6 +21,7 @@ class FoodPlanWriteIntent:
     target_food_id: str | None
     base_updated_at: datetime | None
     current_food_id: str | None = None
+    expected_row_version: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,20 +31,38 @@ class LockedFoodPlanTargets:
 
 
 class FoodPlanConflict(ValueError):
-    def __init__(self, code: str, message: str, *, meal_log_id: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        meal_log_id: str | None = None,
+        existing_plan_item_id: str | None = None,
+        expected_row_version: int | None = None,
+        current_row_version: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.meal_log_id = meal_log_id
+        self.existing_plan_item_id = existing_plan_item_id
+        self.expected_row_version = expected_row_version
+        self.current_row_version = current_row_version
 
 
-def food_plan_conflict_detail(exc: FoodPlanConflict) -> dict[str, str | None]:
-    detail: dict[str, str | None] = {
+def food_plan_conflict_detail(exc: FoodPlanConflict) -> dict[str, Any]:
+    detail: dict[str, Any] = {
         "code": exc.code,
         "message": exc.message,
     }
     if exc.meal_log_id is not None:
         detail["meal_log_id"] = exc.meal_log_id
+    if exc.existing_plan_item_id is not None:
+        detail["existing_plan_item_id"] = exc.existing_plan_item_id
+    if exc.expected_row_version is not None:
+        detail["expected_row_version"] = exc.expected_row_version
+    if exc.current_row_version is not None:
+        detail["current_row_version"] = exc.current_row_version
     return detail
 
 
@@ -293,6 +312,13 @@ def lock_food_plan_write_intents(
             expected=intent.base_updated_at,
             label="菜单计划",
         )
+        if intent.expected_row_version is not None and int(item.row_version) != int(intent.expected_row_version):
+            raise FoodPlanConflict(
+                "food_plan_item_stale",
+                "菜单计划已被其他修改更新，请刷新后重试",
+                expected_row_version=int(intent.expected_row_version),
+                current_row_version=int(item.row_version),
+            )
         if intent.action == "set_status":
             # Status validation stays at the caller; lock only ensures ownership and freshness.
             pass

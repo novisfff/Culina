@@ -418,15 +418,29 @@ def _normalize_meal_plan_operation_draft(
             "before": _serialize_meal_plan_before(target),
             "payload": {"reason": str((operation.get("payload") or {}).get("reason") or "")},
         }
-        if action == "update":
-            normalized_record["payload"] = _normalize_meal_plan_operation_payload(
+        if action == "delete":
+            if target.meal_log_id is not None:
+                raise ValueError("该菜单计划已关联餐食记录，不能直接删除，请先撤销对应餐食记录")
+        elif action == "update":
+            normalized_payload = _normalize_meal_plan_operation_payload(
                 db,
                 family_id=family_id,
                 payload=operation.get("payload") or {},
             )
+            if target.meal_log_id is not None and (
+                normalized_payload["foodId"] != target.food_id
+                or date.fromisoformat(str(normalized_payload["date"])) != target.plan_date
+                or MealType(str(normalized_payload["mealType"])) != (
+                    target.meal_type if isinstance(target.meal_type, MealType) else MealType(str(target.meal_type))
+                )
+            ):
+                raise ValueError("该菜单计划已关联餐食记录，不能直接修改食物、日期或餐次，请先撤销对应餐食记录")
+            normalized_record["payload"] = normalized_payload
         elif action == "set_status":
             status = str((operation.get("payload") or {}).get("status") or "")
             validate_food_plan_status_update(status)
+            if target.meal_log_id is not None:
+                raise ValueError("该菜单计划已关联餐食记录，不能直接修改状态，请先撤销对应餐食记录")
             normalized_record["payload"] = {
                 "status": status,
                 "reason": str((operation.get("payload") or {}).get("reason") or ""),

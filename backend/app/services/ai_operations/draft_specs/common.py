@@ -72,7 +72,7 @@ DRAFT_APPROVAL_BASE_CONFIGS: dict[str, dict[str, str]] = {
         "operation_type": "meal_plan.create",
         "business_entity_type": "FoodPlanItem",
         "title": "确认创建餐食计划",
-        "instruction": "确认后会把计划项写入菜单计划。未关联食物的条目会先创建可编辑的食物资料。",
+        "instruction": "确认后会把计划项写入菜单计划。",
         "approve_label": "写入菜单计划",
         "reject_label": "暂不写入",
     },

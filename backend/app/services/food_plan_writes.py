@@ -1,0 +1,647 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool, QueuePool
+
+from app.core.enums import ActivityAction, ActivityHighlightKind, MealType
+from app.core.utils import create_id, utcnow
+from app.models.domain import Food, FoodPlanItem
+from app.services.activity import ActivityHighlight, log_activity
+from app.services.food_plan_locking import (
+    FoodPlanConflict,
+    FoodPlanWriteIntent,
+    LockedFoodPlanTargets,
+    discover_food_plan_write_intents,
+    lock_food_plan_write_intents,
+    validate_food_plan_status_update,
+)
+from app.services.search.indexing import delete_search_document
+from app.services.search.jobs import enqueue_search_index_job
+from app.services.serializers import serialize_food_plan_item
+
+
+MEAL_TYPE_LABELS = {
+    "breakfast": "早餐",
+    "lunch": "午餐",
+    "dinner": "晚餐",
+    "snack": "加餐/夜宵",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class FoodPlanCreateSpec:
+    food_id: str
+    plan_date: date
+    meal_type: MealType
+    note: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class FoodPlanUpdateSpec:
+    food_id: str | None = None
+    plan_date: date | None = None
+    meal_type: MealType | None = None
+    note: str | None = None
+    status: str | None = None
+
+
+def _meal_type_enum(value: MealType | str) -> MealType:
+    return value if isinstance(value, MealType) else MealType(str(value))
+
+
+def _meal_type_value(value: MealType | str) -> str:
+    return value.value if isinstance(value, MealType) else str(value)
+
+
+def _resolve_summary(
+    summary: str | Callable[[FoodPlanItem], str] | None,
+    item: FoodPlanItem,
+    default: str,
+) -> str:
+    if summary is None:
+        return default
+    return summary(item) if callable(summary) else summary
+
+
+def _probe_committed_mysql_row(db: Session, ordered_stmt: Any) -> tuple[bool, Any]:
+    """Read the latest committed row on MySQL without gap locks or snapshot reset."""
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    dialect = getattr(engine, "dialect", None)
+    if getattr(dialect, "name", None) != "mysql":
+        return False, None
+    pool = getattr(engine, "pool", None)
+    if isinstance(pool, QueuePool):
+        max_overflow = getattr(pool, "_max_overflow", 0)
+        if max_overflow >= 0:
+            capacity = pool.size() + max_overflow
+            if capacity <= 1 or pool.checkedout() >= capacity:
+                return False, None
+    elif not isinstance(pool, NullPool):
+        return False, None
+    with engine.connect() as probe_conn:
+        try:
+            return True, probe_conn.execute(ordered_stmt).first()
+        finally:
+            probe_conn.rollback()
+
+
+def _planned_slot_candidate_stmt(
+    *,
+    family_id: str,
+    plan_date: date,
+    meal_type: MealType,
+    food_id: str,
+    exclude_ids: set[str] | None = None,
+) -> Any:
+    stmt = select(FoodPlanItem.id).where(
+        FoodPlanItem.family_id == family_id,
+        FoodPlanItem.plan_date == plan_date,
+        FoodPlanItem.meal_type == meal_type,
+        FoodPlanItem.food_id == food_id,
+        FoodPlanItem.status == "planned",
+    )
+    if exclude_ids:
+        stmt = stmt.where(FoodPlanItem.id.notin_(exclude_ids))
+    return stmt.order_by(FoodPlanItem.created_at.asc(), FoodPlanItem.id.asc()).limit(1)
+
+
+def _find_duplicate_planned_item_id(
+    db: Session,
+    *,
+    family_id: str,
+    plan_date: date,
+    meal_type: MealType,
+    food_id: str,
+    exclude_item_id: str | None = None,
+) -> str | None:
+    """Locate an existing planned FoodPlanItem in the same slot under a held Food lock.
+
+    Uses current session reads first (observing uncommitted same-transaction mutations),
+    and falls back to a committed MySQL read-only probe + PK FOR UPDATE re-check so
+    concurrent transactions with an earlier REPEATABLE READ snapshot cannot bypass
+    OPEN-001 deduplication without ever taking gap locks on food_plan_items.
+    """
+    tried_ids: set[str] = {exclude_item_id} if exclude_item_id else set()
+    while True:
+        ordered_stmt = _planned_slot_candidate_stmt(
+            family_id=family_id,
+            plan_date=plan_date,
+            meal_type=meal_type,
+            food_id=food_id,
+            exclude_ids=tried_ids,
+        )
+        candidate_id = db.scalar(ordered_stmt)
+        if candidate_id is None:
+            _, probed_row = _probe_committed_mysql_row(db, ordered_stmt)
+            if probed_row is not None:
+                candidate_id = str(probed_row[0])
+        if candidate_id is None:
+            return None
+        candidate_id = str(candidate_id)
+        tried_ids.add(candidate_id)
+
+        # Always re-verify the candidate in the current transaction via PK lock
+        # (never takes gap locks, observes committed skips/deletes even under a
+        # stale REPEATABLE READ snapshot, and respects same-transaction flushes).
+        locked_candidate = db.scalar(
+            select(FoodPlanItem)
+            .where(
+                FoodPlanItem.family_id == family_id,
+                FoodPlanItem.id == candidate_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            locked_candidate is not None
+            and locked_candidate.status == "planned"
+            and locked_candidate.food_id == food_id
+            and locked_candidate.plan_date == plan_date
+            and _meal_type_enum(locked_candidate.meal_type) == meal_type
+        ):
+            return locked_candidate.id
+
+
+def _assert_no_duplicate_planned_slot(
+    db: Session,
+    *,
+    family_id: str,
+    plan_date: date,
+    meal_type: MealType,
+    food: Food,
+    exclude_item_id: str | None = None,
+) -> None:
+    duplicate_id = _find_duplicate_planned_item_id(
+        db,
+        family_id=family_id,
+        plan_date=plan_date,
+        meal_type=meal_type,
+        food_id=food.id,
+        exclude_item_id=exclude_item_id,
+    )
+    if duplicate_id is not None:
+        meal_label = MEAL_TYPE_LABELS.get(_meal_type_value(meal_type), _meal_type_value(meal_type))
+        raise FoodPlanConflict(
+            "food_plan_duplicate_planned",
+            f"{plan_date.isoformat()} {meal_label}已安排「{food.name}」，请勿重复添加",
+            existing_plan_item_id=duplicate_id,
+        )
+
+
+def _lock_intents(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    intents: Sequence[FoodPlanWriteIntent],
+) -> LockedFoodPlanTargets:
+    discovered = discover_food_plan_write_intents(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        intents=intents,
+    )
+    return lock_food_plan_write_intents(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        intents=discovered,
+    )
+
+
+def create_plan_items(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    specs: Sequence[FoodPlanCreateSpec],
+    locked: LockedFoodPlanTargets | None = None,
+    emit_highlight: bool = False,
+    activity_summary: str | Callable[[FoodPlanItem], str] | None = None,
+) -> list[FoodPlanItem]:
+    """Create one or more FoodPlanItem rows under Food lock with OPEN-001 deduplication."""
+    if not specs:
+        return []
+    if locked is None:
+        locked = _lock_intents(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            intents=[
+                FoodPlanWriteIntent(
+                    action="create",
+                    item_id=None,
+                    target_food_id=spec.food_id,
+                    base_updated_at=None,
+                )
+                for spec in specs
+            ],
+        )
+
+    # Validate targets and OPEN-001 uniqueness (both intra-batch and against persisted rows)
+    # before inserting any row so batch failures remain atomic.
+    seen_slots: set[tuple[date, MealType, str]] = set()
+    resolved_rows: list[tuple[FoodPlanCreateSpec, MealType, Food]] = []
+    for spec in specs:
+        if not spec.food_id:
+            raise FoodPlanConflict("food_plan_food_required", "餐食计划草稿必须引用食物库里的食物")
+        food = locked.foods_by_id.get(spec.food_id)
+        if food is None:
+            raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
+        meal_type = _meal_type_enum(spec.meal_type)
+        slot_key = (spec.plan_date, meal_type, food.id)
+        if slot_key in seen_slots:
+            meal_label = MEAL_TYPE_LABELS.get(meal_type.value, meal_type.value)
+            raise FoodPlanConflict(
+                "food_plan_duplicate_planned",
+                f"{spec.plan_date.isoformat()} {meal_label}重复安排了「{food.name}」，请勿重复添加",
+            )
+        _assert_no_duplicate_planned_slot(
+            db,
+            family_id=family_id,
+            plan_date=spec.plan_date,
+            meal_type=meal_type,
+            food=food,
+        )
+        seen_slots.add(slot_key)
+        resolved_rows.append((spec, meal_type, food))
+
+    created: list[FoodPlanItem] = []
+    for spec, meal_type, food in resolved_rows:
+        item = FoodPlanItem(
+            id=create_id("food-plan"),
+            family_id=family_id,
+            user_id=user_id,
+            food_id=food.id,
+            plan_date=spec.plan_date,
+            meal_type=meal_type,
+            note=spec.note,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        item.food = food
+        db.add(item)
+        created.append(item)
+
+    db.flush()
+    for item in created:
+        food_name = item.food.name if item.food else "食物"
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            entity_type="meal_plan",
+            entity_id=item.id,
+            target_name=food_name,
+        )
+        highlight = (
+            ActivityHighlight(
+                kind=ActivityHighlightKind.MEAL_PLAN,
+                summary=(
+                    f"将 {food_name} 安排到 {item.plan_date.isoformat()} "
+                    f"{MEAL_TYPE_LABELS[_meal_type_value(item.meal_type)]}"
+                ),
+            )
+            if emit_highlight
+            else None
+        )
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.CREATE,
+            entity_type="FoodPlanItem",
+            entity_id=item.id,
+            summary=_resolve_summary(activity_summary, item, f"加入菜单计划 {food_name}"),
+            highlight=highlight,
+        )
+    return created
+
+
+def update_plan_item(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    item_id: str,
+    spec: FoodPlanUpdateSpec,
+    expected_row_version: int | None = None,
+    base_updated_at: datetime | None = None,
+    locked: LockedFoodPlanTargets | None = None,
+    emit_material_highlight: bool = False,
+    activity_summary: str | Callable[[FoodPlanItem], str] | None = None,
+) -> FoodPlanItem:
+    """Update a FoodPlanItem under Food -> FoodPlanItem lock, enforcing OPEN-001 and MealLog protection."""
+    if spec.status is not None:
+        validate_food_plan_status_update(spec.status)
+
+    if locked is None:
+        action = (
+            "set_status"
+            if (
+                spec.status is not None
+                and spec.food_id is None
+                and spec.plan_date is None
+                and spec.meal_type is None
+                and spec.note is None
+            )
+            else "update"
+        )
+        locked = _lock_intents(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            intents=[
+                FoodPlanWriteIntent(
+                    action=action,
+                    item_id=item_id,
+                    target_food_id=spec.food_id,
+                    base_updated_at=base_updated_at,
+                    expected_row_version=expected_row_version,
+                )
+            ],
+        )
+
+    item = locked.items_by_id.get(item_id)
+    if item is None or sa_inspect(item).deleted:
+        raise FoodPlanConflict("food_plan_item_not_found", "餐食计划不存在或已被删除")
+    if item.food_id in locked.foods_by_id:
+        item.food = locked.foods_by_id[item.food_id]
+
+    next_food_id = spec.food_id if spec.food_id is not None else item.food_id
+    next_food = locked.foods_by_id.get(next_food_id) or item.food
+    if next_food is None or next_food.id != next_food_id:
+        raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
+    next_plan_date = spec.plan_date if spec.plan_date is not None else item.plan_date
+    next_meal_type = _meal_type_enum(spec.meal_type if spec.meal_type is not None else item.meal_type)
+    next_status = spec.status if spec.status is not None else item.status
+
+    # Protect completed plans linked to a MealLog from status reversion or slot/food mutation.
+    if item.meal_log_id is not None:
+        if spec.status is not None:
+            raise FoodPlanConflict(
+                "food_plan_item_linked_to_meal_log",
+                "该菜单计划已关联餐食记录，不能直接修改状态，请先撤销对应餐食记录",
+                meal_log_id=item.meal_log_id,
+            )
+        if (
+            next_food_id != item.food_id
+            or next_plan_date != item.plan_date
+            or next_meal_type != _meal_type_enum(item.meal_type)
+        ):
+            raise FoodPlanConflict(
+                "food_plan_item_linked_to_meal_log",
+                "该菜单计划已关联餐食记录，不能直接修改食物、日期或餐次，请先撤销对应餐食记录",
+                meal_log_id=item.meal_log_id,
+            )
+
+    if next_status == "planned":
+        _assert_no_duplicate_planned_slot(
+            db,
+            family_id=family_id,
+            plan_date=next_plan_date,
+            meal_type=next_meal_type,
+            food=next_food,
+            exclude_item_id=item.id,
+        )
+
+    before_material = (item.food_id, item.plan_date, _meal_type_enum(item.meal_type))
+    if spec.food_id is not None:
+        item.food = next_food
+        item.food_id = next_food.id
+    if spec.plan_date is not None:
+        item.plan_date = next_plan_date
+    if spec.meal_type is not None:
+        item.meal_type = next_meal_type
+    if spec.note is not None:
+        item.note = spec.note
+    if spec.status is not None:
+        item.status = next_status
+        item.completed_at = None
+        item.meal_log_id = None
+    item.updated_by = user_id
+    db.flush()
+
+    after_material = (item.food_id, item.plan_date, _meal_type_enum(item.meal_type))
+    materially_changed = before_material != after_material
+    food_name = item.food.name if item.food else "食物"
+    highlight = (
+        ActivityHighlight(
+            kind=ActivityHighlightKind.MEAL_PLAN,
+            summary=(
+                f"将 {food_name} 安排到 {item.plan_date.isoformat()} "
+                f"{MEAL_TYPE_LABELS[_meal_type_value(item.meal_type)]}"
+            ),
+        )
+        if emit_material_highlight and materially_changed
+        else None
+    )
+    enqueue_search_index_job(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        entity_type="meal_plan",
+        entity_id=item.id,
+        target_name=item.food.name if item.food else "餐食计划",
+    )
+    log_activity(
+        db,
+        family_id=family_id,
+        actor_id=user_id,
+        action=ActivityAction.UPDATE,
+        entity_type="FoodPlanItem",
+        entity_id=item.id,
+        summary=_resolve_summary(activity_summary, item, f"更新菜单计划 {food_name}"),
+        highlight=highlight,
+    )
+    return item
+
+
+def delete_plan_item(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    item_id: str,
+    expected_row_version: int | None = None,
+    base_updated_at: datetime | None = None,
+    locked: LockedFoodPlanTargets | None = None,
+    emit_highlight: bool = False,
+    activity_summary: str | Callable[[FoodPlanItem], str] | None = None,
+) -> dict[str, Any]:
+    """Delete an unlinked FoodPlanItem under Food -> FoodPlanItem lock."""
+    if locked is None:
+        locked = _lock_intents(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            intents=[
+                FoodPlanWriteIntent(
+                    action="delete",
+                    item_id=item_id,
+                    target_food_id=None,
+                    base_updated_at=base_updated_at,
+                    expected_row_version=expected_row_version,
+                )
+            ],
+        )
+
+    item = locked.items_by_id.get(item_id)
+    if item is None or sa_inspect(item).deleted:
+        raise FoodPlanConflict("food_plan_item_not_found", "餐食计划不存在或已被删除")
+    if item.food_id in locked.foods_by_id:
+        item.food = locked.foods_by_id[item.food_id]
+    if item.meal_log_id is not None:
+        raise FoodPlanConflict(
+            "food_plan_item_linked_to_meal_log",
+            "该菜单计划已关联餐食记录，不能直接删除，请先撤销对应餐食记录",
+            meal_log_id=item.meal_log_id,
+        )
+
+    food_name = item.food.name if item.food else "食物"
+    snapshot = serialize_food_plan_item(item)
+    summary_text = _resolve_summary(activity_summary, item, f"移除菜单计划 {food_name}")
+    delete_search_document(
+        db,
+        family_id=family_id,
+        entity_type="meal_plan",
+        entity_id=item.id,
+        delete_vector=True,
+        user_id=user_id,
+    )
+    db.delete(item)
+    db.flush()
+    log_activity(
+        db,
+        family_id=family_id,
+        actor_id=user_id,
+        action=ActivityAction.UPDATE,
+        entity_type="FoodPlanItem",
+        entity_id=item.id,
+        summary=summary_text,
+        highlight=(
+            ActivityHighlight(
+                kind=ActivityHighlightKind.MEAL_PLAN,
+                summary=f"移除菜单计划 {food_name}",
+            )
+            if emit_highlight
+            else None
+        ),
+    )
+    return snapshot
+
+
+def mark_plan_items_cooked(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    plan_items: Sequence[FoodPlanItem],
+    meal_log_id: str,
+    completed_at: datetime | None = None,
+    log_plan_activity: bool = True,
+    activity_summary: str | Callable[[FoodPlanItem], str] | None = None,
+    highlight_summary: str | Callable[[FoodPlanItem], str] | None = None,
+) -> list[str]:
+    """Mark already-locked FoodPlanItem rows as cooked, enqueue search reindex, and log activity."""
+    if not plan_items:
+        return []
+    timestamp = completed_at or utcnow()
+    completed_ids: list[str] = []
+    for plan_item in plan_items:
+        plan_item.status = "cooked"
+        plan_item.completed_at = timestamp
+        plan_item.meal_log_id = meal_log_id
+        plan_item.updated_by = user_id
+        completed_ids.append(plan_item.id)
+        food_name = plan_item.food.name if plan_item.food is not None else "餐食计划"
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            entity_type="meal_plan",
+            entity_id=plan_item.id,
+            target_name=food_name,
+        )
+        if log_plan_activity:
+            highlight = (
+                ActivityHighlight(
+                    kind=ActivityHighlightKind.MEAL_PLAN,
+                    summary=_resolve_summary(highlight_summary, plan_item, f"完成 {food_name} 的菜单计划"),
+                )
+                if highlight_summary is not None
+                else None
+            )
+            log_activity(
+                db,
+                family_id=family_id,
+                actor_id=user_id,
+                action=ActivityAction.UPDATE,
+                entity_type="FoodPlanItem",
+                entity_id=plan_item.id,
+                summary=_resolve_summary(activity_summary, plan_item, f"完成菜单计划 {food_name}"),
+                highlight=highlight,
+            )
+    return completed_ids
+
+
+def restore_plan_items_to_planned(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    plan_items: Sequence[FoodPlanItem],
+) -> None:
+    """Restore already-locked cooked FoodPlanItem rows back to planned during meal-record revert."""
+    for plan_item in plan_items:
+        plan_item.status = "planned"
+        plan_item.completed_at = None
+        plan_item.meal_log_id = None
+        plan_item.updated_by = user_id
+        food_name = plan_item.food.name if plan_item.food is not None else "餐食计划"
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            entity_type="meal_plan",
+            entity_id=plan_item.id,
+            target_name=food_name,
+        )
+
+
+def enqueue_meal_plan_reindex_for_food(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    food_id: str,
+    target_name: str,
+) -> int:
+    """Cascade search reindex jobs to all FoodPlanItems referencing a renamed/updated Food."""
+    plan_ids = list(
+        db.scalars(
+            select(FoodPlanItem.id)
+            .where(
+                FoodPlanItem.family_id == family_id,
+                FoodPlanItem.food_id == food_id,
+            )
+            .order_by(FoodPlanItem.id.asc())
+        )
+    )
+    for plan_id in plan_ids:
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            entity_type="meal_plan",
+            entity_id=plan_id,
+            target_name=target_name,
+        )
+    return len(plan_ids)

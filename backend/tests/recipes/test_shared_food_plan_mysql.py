@@ -15,6 +15,12 @@ from app.models.domain import Family, Food, FoodPlanItem, MealLog, Membership, U
 from app.services import food_plan_completion
 from app.services.food_plan_completion import CompleteFoodPlanItemCommand, complete_food_plan_item
 from app.services.food_plan_locking import FoodPlanConflict
+from app.services.food_plan_writes import (
+    FoodPlanCreateSpec,
+    FoodPlanUpdateSpec,
+    create_plan_items,
+    update_plan_item,
+)
 from tests.model_usage.test_migration_mysql import MySqlAlembicDatabase, require_model_usage_mysql_url
 
 
@@ -130,3 +136,140 @@ def test_two_family_members_completing_one_plan_never_create_two_meals(shared_pl
         assert db.scalar(select(func.count(MealLog.id))) == 1
         assert db.get(FoodPlanItem, "shared-plan").meal_log_id == meal_ids[0]
         assert complete_food_plan_item(db, replace(command, actor_user_id="member"))["id"] == meal_ids[0]
+
+
+def test_concurrent_create_same_slot_enforces_open_001_even_with_open_read_view(shared_plan_database) -> None:
+    database, sessions, _ = shared_plan_database
+    database.upgrade("head")
+    target_date = date(2099, 6, 1)
+    barrier = Barrier(2, timeout=15)
+
+    def create_with_stale_snapshot(actor_id: str) -> str:
+        with sessions() as db:
+            # Open a REPEATABLE READ snapshot before locking Food to prove the
+            # committed MySQL probe + PK re-check prevents duplicate inserts.
+            assert db.scalar(select(func.count(FoodPlanItem.id))) == 1
+            barrier.wait()
+            try:
+                created = create_plan_items(
+                    db,
+                    family_id="shared-family",
+                    user_id=actor_id,
+                    specs=[
+                        FoodPlanCreateSpec(
+                            food_id="shared-food",
+                            plan_date=target_date,
+                            meal_type=MealType.LUNCH,
+                            note=f"by-{actor_id}",
+                        )
+                    ],
+                )
+                db.commit()
+                return f"created:{created[0].id}"
+            except FoodPlanConflict as exc:
+                db.rollback()
+                assert exc.code == "food_plan_duplicate_planned"
+                assert exc.existing_plan_item_id is not None
+                return f"conflict:{exc.existing_plan_item_id}"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(create_with_stale_snapshot, actor_id) for actor_id in ("creator", "member")]
+        outcomes = [future.result(timeout=25) for future in futures]
+
+    created_outcomes = [item for item in outcomes if item.startswith("created:")]
+    conflict_outcomes = [item for item in outcomes if item.startswith("conflict:")]
+    assert len(created_outcomes) == 1
+    assert len(conflict_outcomes) == 1
+    assert conflict_outcomes[0].split(":", 1)[1] == created_outcomes[0].split(":", 1)[1]
+    with sessions() as db:
+        rows = list(
+            db.scalars(
+                select(FoodPlanItem).where(
+                    FoodPlanItem.family_id == "shared-family",
+                    FoodPlanItem.food_id == "shared-food",
+                    FoodPlanItem.plan_date == target_date,
+                    FoodPlanItem.meal_type == MealType.LUNCH,
+                    FoodPlanItem.status == "planned",
+                )
+            )
+        )
+        assert len(rows) == 1
+
+
+def test_stale_read_view_create_succeeds_after_concurrent_skip_on_mysql(shared_plan_database) -> None:
+    database, sessions, _ = shared_plan_database
+    database.upgrade("head")
+    with sessions() as stale_db:
+        # Establish a REPEATABLE READ snapshot while shared-plan is still planned.
+        seen_before = stale_db.scalar(
+            select(FoodPlanItem.status).where(FoodPlanItem.id == "shared-plan")
+        )
+        assert seen_before == "planned"
+
+        # Another transaction marks shared-plan as skipped and commits.
+        with sessions() as skipper_db:
+            update_plan_item(
+                skipper_db,
+                family_id="shared-family",
+                user_id="member",
+                item_id="shared-plan",
+                spec=FoodPlanUpdateSpec(status="skipped"),
+            )
+            skipper_db.commit()
+
+        # Despite stale_db's old snapshot still showing shared-plan as planned,
+        # PK FOR UPDATE re-verification sees the committed skip and allows creating a new plan.
+        created = create_plan_items(
+            stale_db,
+            family_id="shared-family",
+            user_id="creator",
+            specs=[
+                FoodPlanCreateSpec(
+                    food_id="shared-food",
+                    plan_date=date(2099, 5, 20),
+                    meal_type=MealType.DINNER,
+                    note="跳过后重建",
+                )
+            ],
+        )
+        stale_db.commit()
+        assert len(created) == 1
+        assert created[0].id != "shared-plan"
+
+
+def test_concurrent_creates_for_distinct_foods_do_not_deadlock(shared_plan_database) -> None:
+    database, sessions, _ = shared_plan_database
+    database.upgrade("head")
+    with sessions() as db:
+        db.add(Food(id="shared-food-2", family_id="shared-family", name="酸奶", type=FoodType.INSTANT))
+        db.commit()
+
+    target_date = date(2099, 6, 2)
+    barrier = Barrier(2, timeout=15)
+
+    def create_distinct(actor_id: str, food_id: str) -> str:
+        with sessions() as db:
+            barrier.wait()
+            created = create_plan_items(
+                db,
+                family_id="shared-family",
+                user_id=actor_id,
+                specs=[
+                    FoodPlanCreateSpec(
+                        food_id=food_id,
+                        plan_date=target_date,
+                        meal_type=MealType.DINNER,
+                    )
+                ],
+            )
+            db.commit()
+            return created[0].id
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(create_distinct, "creator", "shared-food"),
+            executor.submit(create_distinct, "member", "shared-food-2"),
+        ]
+        created_ids = [future.result(timeout=25) for future in futures]
+
+    assert len(set(created_ids)) == 2

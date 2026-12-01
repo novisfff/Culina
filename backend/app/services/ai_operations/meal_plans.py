@@ -7,10 +7,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.ai.errors import AIConflictError
-from app.core.enums import ActivityAction, MealType
-from app.core.utils import create_id
-from app.models.domain import FoodPlanItem
-from app.services.activity import log_activity
+from app.core.enums import MealType
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import DraftExecutionReceipt
 from app.services.ai_operations.registry_types import DraftExecuteContext
@@ -19,10 +16,14 @@ from app.services.food_plan_locking import (
     LockedFoodPlanTargets,
     discover_food_plan_write_intents,
     lock_food_plan_write_intents,
-    validate_food_plan_status_update,
 )
-from app.services.search.indexing import delete_search_document
-from app.services.search.jobs import enqueue_search_index_job
+from app.services.food_plan_writes import (
+    FoodPlanCreateSpec,
+    FoodPlanUpdateSpec,
+    create_plan_items,
+    delete_plan_item,
+    update_plan_item,
+)
 from app.services.serializers import serialize_food_plan_item
 
 
@@ -124,6 +125,8 @@ def _map_food_plan_conflict(exc: FoodPlanConflict) -> Exception:
         "food_plan_targets_changed",
         "food_plan_item_stale",
         "food_plan_item_already_completed",
+        "food_plan_item_linked_to_meal_log",
+        "food_plan_duplicate_planned",
         "food_plan_food_mismatch",
     }:
         return AIConflictError(exc.message)
@@ -197,59 +200,31 @@ def apply_locked_food_plan_operation(
         return {"operationId": operation.get("operationId"), "action": "create", "item": created_item}, ids
 
     item_id = str(operation.get("targetId") or "")
-    item = locked.items_by_id.get(item_id)
-    if item is None:
-        raise FoodPlanConflict("food_plan_item_not_found", "餐食计划不存在或已被删除")
-    if item.food_id in locked.foods_by_id:
-        item.food = locked.foods_by_id[item.food_id]
-    label = item.food.name if item.food is not None else "计划项"
-
     if action == "delete":
-        snapshot = serialize_food_plan_item(item)
-        delete_search_document(
+        snapshot = delete_plan_item(
             db,
             family_id=family_id,
-            entity_type="meal_plan",
-            entity_id=item.id,
-            delete_vector=True,
             user_id=user_id,
+            item_id=item_id,
+            locked=locked,
+            emit_highlight=False,
+            activity_summary=lambda row: f"AI 删除菜单计划 {row.food.name if row.food is not None else '计划项'}",
         )
-        db.delete(item)
-        log_activity(
-            db,
-            family_id=family_id,
-            actor_id=user_id,
-            action=ActivityAction.UPDATE,
-            entity_type="FoodPlanItem",
-            entity_id=item.id,
-            summary=f"AI 删除菜单计划 {label}",
-        )
-        return {"operationId": operation.get("operationId"), "action": "delete", "item": snapshot}, [item.id]
+        return {"operationId": operation.get("operationId"), "action": "delete", "item": snapshot}, [item_id]
 
     if action == "set_status":
         next_status = str((operation.get("payload") or {}).get("status") or "")
-        validate_food_plan_status_update(next_status)
-        item.status = next_status
-        item.completed_at = None
-        item.meal_log_id = None
-        item.updated_by = user_id
-        db.flush()
-        enqueue_search_index_job(
+        item = update_plan_item(
             db,
             family_id=family_id,
             user_id=user_id,
-            entity_type="meal_plan",
-            entity_id=item.id,
-            target_name=label,
-        )
-        log_activity(
-            db,
-            family_id=family_id,
-            actor_id=user_id,
-            action=ActivityAction.UPDATE,
-            entity_type="FoodPlanItem",
-            entity_id=item.id,
-            summary=f"AI 将菜单计划 {label} 标记为 {next_status}",
+            item_id=item_id,
+            spec=FoodPlanUpdateSpec(status=next_status),
+            locked=locked,
+            emit_material_highlight=False,
+            activity_summary=lambda row: (
+                f"AI 将菜单计划 {row.food.name if row.food is not None else '计划项'} 标记为 {next_status}"
+            ),
         )
         return {
             "operationId": operation.get("operationId"),
@@ -258,33 +233,20 @@ def apply_locked_food_plan_operation(
         }, [item.id]
 
     item_payload = operation.get("payload") or {}
-    food_id = str(item_payload["foodId"])
-    food = locked.foods_by_id.get(food_id)
-    if food is None:
-        raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
-    item.food_id = food.id
-    item.food = food
-    item.plan_date = date.fromisoformat(str(item_payload["date"]))
-    item.meal_type = MealType(str(item_payload["mealType"]))
-    item.note = str(item_payload.get("reason") or "")
-    item.updated_by = user_id
-    db.flush()
-    enqueue_search_index_job(
+    item = update_plan_item(
         db,
         family_id=family_id,
         user_id=user_id,
-        entity_type="meal_plan",
-        entity_id=item.id,
-        target_name=food.name,
-    )
-    log_activity(
-        db,
-        family_id=family_id,
-        actor_id=user_id,
-        action=ActivityAction.UPDATE,
-        entity_type="FoodPlanItem",
-        entity_id=item.id,
-        summary=f"AI 更新菜单计划 {food.name}",
+        item_id=item_id,
+        spec=FoodPlanUpdateSpec(
+            food_id=str(item_payload["foodId"]),
+            plan_date=date.fromisoformat(str(item_payload["date"])),
+            meal_type=MealType(str(item_payload["mealType"])),
+            note=str(item_payload.get("reason") or ""),
+        ),
+        locked=locked,
+        emit_material_highlight=False,
+        activity_summary=lambda row: f"AI 更新菜单计划 {row.food.name if row.food is not None else '食物'}",
     )
     return {
         "operationId": operation.get("operationId"),
@@ -303,65 +265,31 @@ def _create_meal_plan_items_from_payload(
     revert_capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     items_payload = list(payload.get("items") or [])
-    if locked is None:
-        operations = [{"action": "create", "payload": item_payload} for item_payload in items_payload]
-        try:
-            intents = discover_food_plan_write_intents(
-                db,
-                family_id=family_id,
-                user_id=user_id,
-                operations=operations,
-            )
-            locked = lock_food_plan_write_intents(
-                db,
-                family_id=family_id,
-                user_id=user_id,
-                intents=intents,
-            )
-        except FoodPlanConflict as exc:
-            raise _map_food_plan_conflict(exc) from exc
-
-    created: list[FoodPlanItem] = []
+    specs: list[FoodPlanCreateSpec] = []
     for item_payload in items_payload:
         food_id = item_payload.get("foodId")
         if not food_id:
             raise ValueError("餐食计划草稿必须引用食物库里的食物")
-        food = locked.foods_by_id.get(str(food_id))
-        if food is None:
-            raise ValueError("草稿包含不属于当前家庭的食物")
-        item = FoodPlanItem(
-            id=create_id("food-plan"),
-            family_id=family_id,
-            user_id=user_id,
-            food_id=food.id,
-            plan_date=date.fromisoformat(str(item_payload["date"])),
-            meal_type=MealType(str(item_payload["mealType"])),
-            note=str(item_payload.get("reason") or ""),
-            created_by=user_id,
-            updated_by=user_id,
+        specs.append(
+            FoodPlanCreateSpec(
+                food_id=str(food_id),
+                plan_date=date.fromisoformat(str(item_payload["date"])),
+                meal_type=MealType(str(item_payload["mealType"])),
+                note=str(item_payload.get("reason") or ""),
+            )
         )
-        item.food = food
-        db.add(item)
-        created.append(item)
-    db.flush()
-    for item in created:
-        enqueue_search_index_job(
+    try:
+        created = create_plan_items(
             db,
             family_id=family_id,
             user_id=user_id,
-            entity_type="meal_plan",
-            entity_id=item.id,
-            target_name=item.food.name if item.food else "餐食计划",
+            specs=specs,
+            locked=locked,
+            emit_highlight=False,
+            activity_summary=lambda row: f"AI 加入菜单计划 {row.food.name if row.food else '食物'}",
         )
-        log_activity(
-            db,
-            family_id=family_id,
-            actor_id=user_id,
-            action=ActivityAction.CREATE,
-            entity_type="FoodPlanItem",
-            entity_id=item.id,
-            summary=f"AI 加入菜单计划 {item.food.name if item.food else '食物'}",
-        )
+    except FoodPlanConflict as exc:
+        raise _map_food_plan_conflict(exc) from exc
     if revert_capture is not None and created:
         revert_capture.update(
             {

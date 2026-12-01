@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import ActivityAction, ActivityHighlightKind, MealLogRecordStatus, MealLogRecordTargetKind, MealType
 from app.core.utils import create_id
@@ -30,6 +30,7 @@ from app.services.food_plan_locking import (
     FoodPlanConflict,
     assert_food_plan_base_updated_at_matches,
 )
+from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.meal_log_foods import create_minimal_meal_food
 from app.services.meal_log_references import MealLogReferenceError
 from app.services.meal_log_versions import (
@@ -302,6 +303,7 @@ def _complete_requested_plan_items(
                 FoodPlanItem.family_id == family_id,
                 FoodPlanItem.id.in_(ordered_ids),
             )
+            .options(selectinload(FoodPlanItem.food))
             .order_by(FoodPlanItem.id.asc())
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -311,7 +313,7 @@ def _complete_requested_plan_items(
     if set(items_by_id) != set(ordered_ids):
         raise FoodPlanConflict("food_plan_item_not_found", "餐食计划不存在或已被删除")
 
-    completed_ids: list[str] = []
+    validated_plan_items: list[FoodPlanItem] = []
     for item_id in ordered_ids:
         plan_item = items_by_id[item_id]
         reference = refs_by_id[item_id]
@@ -333,26 +335,19 @@ def _complete_requested_plan_items(
             raise FoodPlanConflict("food_plan_slot_mismatch", "菜单计划日期或餐次已变化，请刷新后重试")
         if plan_item.food_id not in included_food_ids:
             raise FoodPlanConflict("food_plan_food_not_selected", "计划食物不在本次餐食中，请重新确认")
+        validated_plan_items.append(plan_item)
 
-        plan_item.status = "cooked"
-        plan_item.completed_at = now
-        plan_item.meal_log_id = meal_log.id
-        plan_item.updated_by = actor_user_id
-        completed_ids.append(plan_item.id)
-        log_activity(
-            db,
-            family_id=family_id,
-            actor_id=actor_user_id,
-            action=ActivityAction.UPDATE,
-            entity_type="FoodPlanItem",
-            entity_id=plan_item.id,
-            summary="完成菜单计划",
-            highlight=ActivityHighlight(
-                kind=ActivityHighlightKind.MEAL_PLAN,
-                summary="完成本餐计划",
-            ),
-        )
-    return completed_ids
+    return mark_plan_items_cooked(
+        db,
+        family_id=family_id,
+        user_id=actor_user_id,
+        plan_items=validated_plan_items,
+        meal_log_id=meal_log.id,
+        completed_at=now,
+        log_plan_activity=True,
+        activity_summary="完成菜单计划",
+        highlight_summary="完成本餐计划",
+    )
 
 
 def record_meal(
