@@ -131,6 +131,7 @@ def test_tracked_examples_and_compose_never_document_legacy_provider_environment
         backend_root / ".env.example",
         repository_root / "deploy" / ".env.example",
         repository_root / "deploy" / "docker-compose.yml",
+        repository_root / "deploy" / "docker-compose.lite.yml",
         repository_root / "README.md",
     )
 

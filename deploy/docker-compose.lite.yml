@@ -1,0 +1,161 @@
+name: culina-lite
+
+x-backend-build: &backend-build
+  context: ..
+  dockerfile: backend/Dockerfile
+  args:
+    PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple}
+
+x-backend-environment: &backend-environment
+  TZ: ${TZ:-Asia/Shanghai}
+  ENVIRONMENT: ${ENVIRONMENT:-local}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  MYSQL_HOST: mysql
+  MYSQL_PORT: 3306
+  MYSQL_DATABASE: ${MYSQL_DATABASE:-culina}
+  MYSQL_USER: ${MYSQL_USER:-culina}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:-culina_local_password}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-8}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-12}
+  DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-15}
+  DB_POOL_RECYCLE_SECONDS: ${DB_POOL_RECYCLE_SECONDS:-1800}
+  JWT_SECRET: ${JWT_SECRET:-culina-local-development-jwt-secret}
+  ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+  REFRESH_SESSION_EXPIRE_DAYS: ${REFRESH_SESSION_EXPIRE_DAYS:-30}
+  REFRESH_ROTATION_GRACE_SECONDS: ${REFRESH_ROTATION_GRACE_SECONDS:-10}
+  MEDIA_STORAGE_BACKEND: local
+  MEDIA_LOCAL_ROOT: ${MEDIA_LOCAL_ROOT:-/app/storage/media}
+  MEDIA_MAX_UPLOAD_BYTES: ${MEDIA_MAX_UPLOAD_BYTES:-31457280}
+  MEDIA_MAX_IMAGE_PIXELS: ${MEDIA_MAX_IMAGE_PIXELS:-36000000}
+  MEDIA_FAMILY_QUOTA_BYTES: ${MEDIA_FAMILY_QUOTA_BYTES:-2147483648}
+  MEDIA_GC_ENABLED: ${MEDIA_GC_ENABLED:-true}
+  MEDIA_GC_INTERVAL_SECONDS: ${MEDIA_GC_INTERVAL_SECONDS:-3600}
+  MEDIA_GC_ORPHAN_TTL_HOURS: ${MEDIA_GC_ORPHAN_TTL_HOURS:-24}
+  MEDIA_GC_BATCH_SIZE: ${MEDIA_GC_BATCH_SIZE:-100}
+  MEDIA_ACCESS_URL_TTL_SECONDS: ${MEDIA_ACCESS_URL_TTL_SECONDS:-3600}
+  REALTIME_WEBSOCKET_TICKET_TTL_SECONDS: ${REALTIME_WEBSOCKET_TICKET_TTL_SECONDS:-45}
+  FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:8080}
+  AI_TRACE_ENABLED: ${AI_TRACE_ENABLED:-true}
+  AI_TRACE_CAPTURE_LLM_EXCHANGES: ${AI_TRACE_CAPTURE_LLM_EXCHANGES:-false}
+  AI_TRACE_CAPTURE_MESSAGE_CONTENT: ${AI_TRACE_CAPTURE_MESSAGE_CONTENT:-false}
+  AI_TRACE_CAPTURE_STREAM_CHUNKS: ${AI_TRACE_CAPTURE_STREAM_CHUNKS:-false}
+  AI_TRACE_CAPTURE_IMAGE_BYTES: ${AI_TRACE_CAPTURE_IMAGE_BYTES:-false}
+  AI_TRACE_PAYLOAD_MODE: ${AI_TRACE_PAYLOAD_MODE:-redacted}
+  AI_TRACE_RETENTION_DAYS: ${AI_TRACE_RETENTION_DAYS:-7}
+  AI_TRACE_MAX_REQUEST_BYTES: ${AI_TRACE_MAX_REQUEST_BYTES:-1048576}
+  AI_TRACE_MAX_RESPONSE_BYTES: ${AI_TRACE_MAX_RESPONSE_BYTES:-1048576}
+  MODEL_USAGE_MODE: ${MODEL_USAGE_MODE:-simple}
+  FAMILY_MODEL_CREDENTIAL_ACTIVE_KEY_ID: ${FAMILY_MODEL_CREDENTIAL_ACTIVE_KEY_ID:-}
+  FAMILY_MODEL_CREDENTIAL_KEYS_JSON: ${FAMILY_MODEL_CREDENTIAL_KEYS_JSON:-}
+  FAMILY_MODEL_CREDENTIAL_KEYRING_FILE: ${FAMILY_MODEL_CREDENTIAL_KEYRING_FILE:-/app/storage/secrets/family-model-credential-keyring.json}
+  FAMILY_MODEL_REVOKED_SECRET_RETENTION_HOURS: ${FAMILY_MODEL_REVOKED_SECRET_RETENTION_HOURS:-24}
+  FAMILY_MODEL_PRIVATE_TARGET_ALLOWLIST_JSON: ${FAMILY_MODEL_PRIVATE_TARGET_ALLOWLIST_JSON:-}
+  FAMILY_MODEL_ALLOW_INSECURE_PUBLIC_TRANSPORTS: ${FAMILY_MODEL_ALLOW_INSECURE_PUBLIC_TRANSPORTS:-false}
+  FAMILY_MODEL_EGRESS_PROXY_URL: ${FAMILY_MODEL_EGRESS_PROXY_URL:-}
+  FAMILY_MODEL_PROVIDER_CONNECT_TIMEOUT_SECONDS: ${FAMILY_MODEL_PROVIDER_CONNECT_TIMEOUT_SECONDS:-10}
+  FAMILY_MODEL_PROVIDER_REQUEST_TIMEOUT_SECONDS: ${FAMILY_MODEL_PROVIDER_REQUEST_TIMEOUT_SECONDS:-180}
+  FAMILY_MODEL_PROVIDER_RESPONSE_MAX_BYTES: ${FAMILY_MODEL_PROVIDER_RESPONSE_MAX_BYTES:-8388608}
+  FAMILY_MODEL_PROVIDER_MEDIA_MAX_BYTES: ${FAMILY_MODEL_PROVIDER_MEDIA_MAX_BYTES:-31457280}
+  FAMILY_MODEL_PROVIDER_REDIRECT_LIMIT: ${FAMILY_MODEL_PROVIDER_REDIRECT_LIMIT:-0}
+  FAMILY_MODEL_AUDIO_UPLOAD_MAX_BYTES: ${FAMILY_MODEL_AUDIO_UPLOAD_MAX_BYTES:-10485760}
+  FAMILY_MODEL_STT_MAX_DURATION_SECONDS: ${FAMILY_MODEL_STT_MAX_DURATION_SECONDS:-60}
+  FAMILY_MODEL_TTS_MAX_CHARACTERS: ${FAMILY_MODEL_TTS_MAX_CHARACTERS:-4096}
+  FAMILY_MODEL_REALTIME_SESSION_MAX_SECONDS: ${FAMILY_MODEL_REALTIME_SESSION_MAX_SECONDS:-300}
+  FAMILY_MODEL_MAINTENANCE_ENABLED: ${FAMILY_MODEL_MAINTENANCE_ENABLED:-true}
+  SEARCH_HYBRID_ENABLED: ${SEARCH_HYBRID_ENABLED:-true}
+  SEARCH_KEYWORD_BACKEND: mysql
+  SEARCH_VECTOR_BACKEND: disabled
+  QDRANT_URL: ""
+  QDRANT_API_KEY: ""
+  INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-admin}
+  INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-CulinaAdmin123!}
+  INITIAL_ADMIN_DISPLAY_NAME: ${INITIAL_ADMIN_DISPLAY_NAME:-家庭管理员}
+  INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+  INITIAL_ADMIN_PHONE: ${INITIAL_ADMIN_PHONE:-}
+  INITIAL_FAMILY_NAME: ${INITIAL_FAMILY_NAME:-Culina 家庭厨房}
+  INITIAL_FAMILY_MOTTO: ${INITIAL_FAMILY_MOTTO:-}
+  INITIAL_FAMILY_LOCATION: ${INITIAL_FAMILY_LOCATION:-}
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: culina-lite-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-culina_local_root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-culina}
+      MYSQL_USER: ${MYSQL_USER:-culina}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-culina_local_password}
+      MYSQL_INITDB_SKIP_TZINFO: "1"
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - culina_lite_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  migrate:
+    image: ${CULINA_BACKEND_IMAGE:-culina-backend:local}
+    build: *backend-build
+    container_name: culina-lite-migrate
+    restart: "no"
+    command: ["migrate"]
+    environment: *backend-environment
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  backend:
+    image: ${CULINA_BACKEND_IMAGE:-culina-backend:local}
+    build: *backend-build
+    container_name: culina-lite-backend
+    restart: unless-stopped
+    environment:
+      <<: *backend-environment
+      CULINA_AUTO_MIGRATE: "false"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - culina_lite_backend_secrets:/app/storage/secrets
+      - culina_lite_media_data:/app/storage/media
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=5).read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+      args:
+        NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+    container_name: culina-lite-frontend
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      TRUSTED_PROXY_CIDR: ${TRUSTED_PROXY_CIDR:-127.0.0.1/32}
+      MEDIA_MAX_UPLOAD_BYTES: ${MEDIA_MAX_UPLOAD_BYTES:-31457280}
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  culina_lite_mysql_data:
+  culina_lite_media_data:
+  culina_lite_backend_secrets:
