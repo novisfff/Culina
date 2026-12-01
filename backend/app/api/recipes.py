@@ -387,6 +387,7 @@ def update_recipe(
 ) -> dict:
     user, membership = auth
     recipe = _load_recipe(db, family_id=membership.family_id, recipe_id=recipe_id)
+    previous_recipe_scene_tags = list(recipe.scene_tags or [])
     recipe.title = payload.title
     recipe.servings = payload.servings
     recipe.prep_minutes = payload.prep_minutes
@@ -412,6 +413,7 @@ def update_recipe(
         recipe=recipe,
         recipe_media_ids=payload.media_ids,
         sync_media=True,
+        previous_recipe_scene_tags=previous_recipe_scene_tags,
     )
     if payload.pending_image_job_id:
         try:

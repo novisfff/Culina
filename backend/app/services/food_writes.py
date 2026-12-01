@@ -5,7 +5,6 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.core.enums import ActivityAction, FoodType
 from app.core.utils import create_id
 from app.models.domain import Food
@@ -162,6 +161,8 @@ def _attach_food_image_job(
     job_id: str,
     food_id: str,
 ) -> None:
+    from app.ai.images.jobs import attach_image_generation_job_to_entity
+
     try:
         attach_image_generation_job_to_entity(
             db,
@@ -281,6 +282,8 @@ def update_food(
             entity_id=food.id,
         )
         if payload.pending_image_job_id:
+            # Flush detached media assets before late-bind inspection under autoflush=False.
+            db.flush()
             _attach_food_image_job(
                 db,
                 family_id=family_id,

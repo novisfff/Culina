@@ -108,6 +108,7 @@ def execute_recipe_draft(
             ),
         }
     )
+    previous_recipe_scene_tags = list(recipe.scene_tags or [])
     recipe.title = recipe_in.title
     recipe.servings = recipe_in.servings
     recipe.prep_minutes = recipe_in.prep_minutes
@@ -160,6 +161,7 @@ def execute_recipe_draft(
         recipe=recipe,
         recipe_media_ids=recipe_in.media_ids,
         sync_media=True,
+        previous_recipe_scene_tags=previous_recipe_scene_tags,
     )
     log_activity(
         db,

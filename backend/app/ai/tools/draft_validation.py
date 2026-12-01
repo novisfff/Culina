@@ -913,7 +913,17 @@ def normalize_food_profile_draft_for_tools(
     if not isinstance(payload, dict):
         raise ValueError("食物资料草稿格式不正确")
 
-    food = _strip_transport_fields(CreateFoodRequest.model_validate(payload).model_dump(mode="json"))
+    raw_payload = dict(payload)
+    if "recipe_id" not in raw_payload and "recipeId" in raw_payload:
+        raw_payload["recipe_id"] = raw_payload["recipeId"]
+    if (
+        existing_food is not None
+        and is_synced_self_made_food(existing_food)
+        and "recipe_id" not in raw_payload
+    ):
+        raw_payload["recipe_id"] = existing_food.recipe_id
+
+    food = _strip_transport_fields(CreateFoodRequest.model_validate(raw_payload).model_dump(mode="json"))
     if existing_food is not None and is_synced_self_made_food(existing_food):
         validate_synced_food_update_payload(existing_food, food["type"], food.get("recipe_id"))
         recipe_id = food.get("recipe_id")

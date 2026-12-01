@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -7,10 +11,12 @@ from sqlalchemy import select
 from ._support import RecipeApiTestCase
 
 from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
+from app.ai.workspace_service import AIApplicationService
 from app.core.enums import ActivityAction, FoodType, MediaSource, UserRole
 from app.core.utils import utcnow
 from app.models.domain import (
     AIImageGenerationJob,
+    AIMessage,
     ActivityLog,
     Food,
     MediaAsset,
@@ -632,3 +638,346 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 )
             )
             self.assertEqual([asset.file_path for asset in ai_food_assets], [ai_create_media.file_path])
+
+    def test_food_writes_and_sync_modules_import_without_circular_dependency(self) -> None:
+        backend_root = Path(__file__).resolve().parents[2]
+        env = {**os.environ, "PYTHONPATH": str(backend_root)}
+        for module_name in (
+            "app.services.food_writes",
+            "app.services.recipe_food_sync",
+            "app.services.recipe_cook_completion",
+            "app.api.foods",
+        ):
+            with self.subTest(module=module_name):
+                result = subprocess.run(
+                    [sys.executable, "-c", f"import {module_name}"],
+                    cwd=str(backend_root),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(
+                    result.returncode,
+                    0,
+                    f"Standalone import failed for {module_name}:\n{result.stderr}",
+                )
+
+    def test_recipe_update_preserves_food_custom_scene_tags_and_avoids_spurious_version_bump(self) -> None:
+        recipe = self.create_recipe(auto_create_food=True)
+        recipe_id = recipe["id"]
+        linked_food = next(item for item in self.client.get("/api/foods").json() if item["recipe_id"] == recipe_id)
+
+        # Simulate FoodEditorForm saving custom scene_tags with flavor_tags=[] and scene="日常".
+        edit_food_resp = self.client.patch(
+            f"/api/foods/{linked_food['id']}",
+            json={
+                **linked_food,
+                "expected_row_version": linked_food["row_version"],
+                "flavor_tags": [],
+                "scene": "日常",
+                "scene_tags": ["工作日晚餐", "带饭", "孩子爱吃"],
+                "notes": "初次备注",
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(edit_food_resp.status_code, 200, edit_food_resp.text)
+        edited_food = edit_food_resp.json()
+        self.assertEqual(edited_food["scene_tags"], ["工作日晚餐", "带饭", "孩子爱吃", "日常"])
+        saved_version = edited_food["row_version"]
+
+        # Editing only recipe tips (same title & same scene_tags) must preserve custom tags
+        # AND must not spuriously bump linked food's row_version.
+        tips_only_resp = self.client.patch(
+            f"/api/recipes/{recipe_id}",
+            json={
+                "title": recipe["title"],
+                "servings": 2,
+                "prep_minutes": 15,
+                "difficulty": "easy",
+                "ingredient_items": recipe["ingredient_items"],
+                "steps": [{"text": "先炒蛋"}, {"text": "番茄炒出汁后合炒"}],
+                "tips": "只改小贴士",
+                "scene_tags": ["工作日晚餐"],
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(tips_only_resp.status_code, 200, tips_only_resp.text)
+
+        after_tips = next(item for item in self.client.get("/api/foods").json() if item["recipe_id"] == recipe_id)
+        self.assertEqual(after_tips["scene_tags"], ["工作日晚餐", "带饭", "孩子爱吃", "日常"])
+        self.assertEqual(after_tips["row_version"], saved_version)
+
+        # Saving food notes using the pre-recipe-edit row_version must still succeed (200, not 409).
+        follow_up_food = self.client.patch(
+            f"/api/foods/{linked_food['id']}",
+            json={
+                **edited_food,
+                "expected_row_version": saved_version,
+                "notes": "继续补充备注",
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(follow_up_food.status_code, 200, follow_up_food.text)
+        self.assertEqual(follow_up_food.json()["scene_tags"], ["工作日晚餐", "带饭", "孩子爱吃", "日常"])
+
+        # Changing recipe scene_tags replaces only old recipe-contributed tags and preserves food custom tags.
+        change_tags_resp = self.client.patch(
+            f"/api/recipes/{recipe_id}",
+            json={
+                "title": recipe["title"],
+                "servings": 2,
+                "prep_minutes": 15,
+                "difficulty": "easy",
+                "ingredient_items": recipe["ingredient_items"],
+                "steps": [{"text": "先炒蛋"}, {"text": "番茄炒出汁后合炒"}],
+                "tips": "换场景标签",
+                "scene_tags": ["周末午餐"],
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(change_tags_resp.status_code, 200, change_tags_resp.text)
+        after_tag_change = next(item for item in self.client.get("/api/foods").json() if item["recipe_id"] == recipe_id)
+        self.assertEqual(after_tag_change["scene_tags"], ["带饭", "孩子爱吃", "日常", "周末午餐"])
+
+    def test_ai_food_profile_update_synced_food_allows_omitted_recipe_id_and_rejects_explicit_mismatch(self) -> None:
+        recipe = self.create_recipe(auto_create_food=True)
+        recipe_id = recipe["id"]
+
+        with self.SessionLocal() as db:
+            linked_food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.recipe_id == recipe_id))
+            assert linked_food is not None
+
+            # Omitting optional recipe_id in action="update" must preserve linked_food.recipe_id
+            normalized_op = normalize_food_profile_draft_for_tools(
+                db,
+                family_id=self.family.id,
+                payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "update",
+                    "targetId": linked_food.id,
+                    "baseUpdatedAt": linked_food.updated_at.isoformat(),
+                    "payload": {
+                        "name": linked_food.name,
+                        "type": "selfMade",
+                        "category": linked_food.category,
+                        "notes": "AI 补充少油备注",
+                    },
+                },
+            )
+            self.assertEqual(normalized_op["payload"]["recipe_id"], recipe_id)
+            updated = execute_food_profile_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=normalized_op,
+                assert_updated_at_matches=_noop_updated_at,
+            )
+            db.commit()
+            self.assertEqual(updated.recipe_id, recipe_id)
+            self.assertEqual(updated.notes, "AI 补充少油备注")
+
+            # Explicitly passing recipe_id=None, recipeId=None, or mismatched recipe_id must be rejected
+            for bad_fields in (
+                {"recipe_id": None},
+                {"recipeId": None},
+                {"recipe_id": "recipe-other"},
+                {"recipeId": "recipe-other"},
+            ):
+                with self.subTest(bad_fields=bad_fields):
+                    with self.assertRaises(FoodWriteValidationError) as exc_ctx:
+                        normalize_food_profile_draft_for_tools(
+                            db,
+                            family_id=self.family.id,
+                            payload={
+                                "draftType": "food_profile",
+                                "schemaVersion": "food_profile_operation.v1",
+                                "action": "update",
+                                "targetId": linked_food.id,
+                                "baseUpdatedAt": linked_food.updated_at.isoformat(),
+                                "payload": {
+                                    "name": linked_food.name,
+                                    "type": "selfMade",
+                                    "category": linked_food.category,
+                                    **bad_fields,
+                                },
+                            },
+                        )
+                    self.assertEqual(str(exc_ctx.exception), SYNCED_SELF_MADE_MESSAGE)
+
+    def test_non_synced_food_update_replaces_upload_cover_with_succeeded_pending_image_job(self) -> None:
+        create_response = self.client.post(
+            "/api/foods",
+            json={
+                "name": "老封面速食面",
+                "type": "instant",
+                "category": "速食",
+                "flavor_tags": [],
+                "suitable_meal_types": ["dinner"],
+                "source_name": "超市",
+                "purchase_source": "超市",
+                "scene": "加班",
+                "notes": "",
+                "routine_note": "",
+                "stock_quantity": 2,
+                "stock_unit": "包",
+                "storage_location": "常温",
+                "favorite": False,
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(create_response.status_code, 201, create_response.text)
+        food_json = create_response.json()
+        food_id = food_json["id"]
+
+        with self.SessionLocal() as db:
+            upload_cover_1 = MediaAsset(
+                id="photo-upload-food-1",
+                family_id=self.family.id,
+                name="upload1.webp",
+                url="/media/upload1.webp",
+                file_path="foods/upload1.webp",
+                source=MediaSource.UPLOAD,
+                alt="旧上传图1",
+                entity_type="food",
+                entity_id=food_id,
+                created_by=self.user.id,
+            )
+            db.add(upload_cover_1)
+            rest_job, rest_ai_media = self._create_succeeded_image_job(
+                db,
+                job_id="image-job-food-replace-rest",
+                media_id="photo-food-replace-rest",
+                file_path="foods/ai-replace-rest.webp",
+            )
+            db.commit()
+
+        # 1. REST PATCH replacing existing UPLOAD cover with media_ids=[] + succeeded pending_image_job_id
+        patch_resp = self.client.patch(
+            f"/api/foods/{food_id}",
+            json={
+                **food_json,
+                "expected_row_version": food_json["row_version"],
+                "media_ids": [],
+                "pending_image_job_id": rest_job.id,
+            },
+        )
+        self.assertEqual(patch_resp.status_code, 200, patch_resp.text)
+        self.assertEqual([img["id"] for img in patch_resp.json()["images"]], [rest_ai_media.id])
+
+        with self.SessionLocal() as db:
+            refreshed_rest_job = db.get(AIImageGenerationJob, rest_job.id)
+            assert refreshed_rest_job is not None
+            self.assertEqual(refreshed_rest_job.bind_status, "bound")
+            old_upload = db.get(MediaAsset, "photo-upload-food-1")
+            assert old_upload is not None
+            self.assertIsNone(old_upload.entity_id)
+
+            # 2. AI approval entry replacing an UPLOAD cover with media_ids=[] + succeeded pending_image_job_id
+            # Re-attach a fresh UPLOAD cover first so we exercise autoflush=False through approval commit too.
+            for asset in db.scalars(
+                select(MediaAsset).where(
+                    MediaAsset.family_id == self.family.id,
+                    MediaAsset.entity_type == "food",
+                    MediaAsset.entity_id == food_id,
+                )
+            ):
+                asset.entity_type = None
+                asset.entity_id = None
+            upload_cover_2 = MediaAsset(
+                id="photo-upload-food-2",
+                family_id=self.family.id,
+                name="upload2.webp",
+                url="/media/upload2.webp",
+                file_path="foods/upload2.webp",
+                source=MediaSource.UPLOAD,
+                alt="旧上传图2",
+                entity_type="food",
+                entity_id=food_id,
+                created_by=self.user.id,
+            )
+            db.add(upload_cover_2)
+            approval_job, approval_ai_media = self._create_succeeded_image_job(
+                db,
+                job_id="image-job-food-replace-approval",
+                media_id="photo-food-replace-approval",
+                file_path="foods/ai-replace-approval.webp",
+            )
+            db.commit()
+
+            food = db.get(Food, food_id)
+            assert food is not None
+            service = AIApplicationService(db)
+            conversation = service._get_or_create_conversation(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=None,
+                prompt="更新速食面封面和备注",
+                quick_task=None,
+            )
+            message = AIMessage(
+                id="ai-message-food-replace-cover",
+                family_id=self.family.id,
+                conversation_id=conversation.id,
+                role="assistant",
+                content="",
+                parts=[],
+                created_by=self.user.id,
+            )
+            db.add(message)
+            db.flush()
+            draft, approval = service._create_draft_approval(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conversation.id,
+                message_id=message.id,
+                run_id=None,
+                draft_payload={
+                    "draft_type": "food_profile",
+                    "payload": {
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "update",
+                        "targetId": food.id,
+                        "baseUpdatedAt": food.updated_at.isoformat(),
+                        "payload": {
+                            "name": "老封面速食面",
+                            "type": "instant",
+                            "category": "速食",
+                            "notes": "审批层换图",
+                        },
+                    },
+                },
+            )
+            value_key = next(iter(approval.initial_values))
+            draft_value = dict(approval.initial_values[value_key])
+            draft_value["payload"] = {
+                **dict(draft_value["payload"]),
+                "media_ids": [],
+                "pending_image_job_id": approval_job.id,
+            }
+            submitted_values = {value_key: draft_value}
+            decision_result = service._apply_approval_decision(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conversation.id,
+                approval_id=approval.id,
+                decision="approved",
+                draft_version=draft.version,
+                values=submitted_values,
+            )
+            self.assertEqual(decision_result["draft"]["status"], "executed")
+            refreshed_approval_job = db.get(AIImageGenerationJob, approval_job.id)
+            assert refreshed_approval_job is not None
+            self.assertEqual(refreshed_approval_job.bind_status, "bound")
+            bound_assets = list(
+                db.scalars(
+                    select(MediaAsset).where(
+                        MediaAsset.family_id == self.family.id,
+                        MediaAsset.entity_type == "food",
+                        MediaAsset.entity_id == food.id,
+                    )
+                )
+            )
+            self.assertEqual([asset.id for asset in bound_assets], [approval_ai_media.id])
