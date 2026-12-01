@@ -142,6 +142,13 @@ def _execute_recipe(context: DraftExecuteContext) -> DraftExecutionReceipt:
             revert_adapter_key=None,
             revert_context=None,
         )
+    before_title = (
+        str((payload.get("before") or {}).get("title"))
+        if payload.get("action") == "update"
+        and isinstance(payload.get("before"), dict)
+        and isinstance((payload.get("before") or {}).get("title"), str)
+        else None
+    )
     recipe = execute_recipe_draft(
         context.db,
         family_id=context.family_id,
@@ -157,10 +164,14 @@ def _execute_recipe(context: DraftExecuteContext) -> DraftExecutionReceipt:
             entity_ids=[recipe.id],
         )
     )
+    scopes: list[AICacheScope] = ["recipe", "food"]
+    if before_title is not None and recipe.title != before_title:
+        scopes.append("meal_plan")
+    scopes.append("ai_conversation")
     return DraftExecutionReceipt(
         business_entity=serialize_recipe(recipe, media_map),
         entity_ids=(recipe.id,),
-        cache_scopes=("recipe", "food", "ai_conversation"),
+        cache_scopes=tuple(scopes),
         revert_adapter_key=None,
         revert_context=None,
     )

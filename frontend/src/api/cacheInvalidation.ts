@@ -1,4 +1,5 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { isAiCacheScope } from './aiCacheScopes';
 import { queryKeys } from './queryKeys';
 import type { AiCacheScope, AiImageTargetEntityType, SearchEntityType } from './types';
 
@@ -254,6 +255,8 @@ export async function invalidateAfterAiApprovalSettled(queryClient: QueryClient,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
     queryKeys.recipes,
+    queryKeys.recipeDiscovery,
+    queryKeys.recipeStats,
     queryKeys.shoppingList,
     queryKeys.foodPlanRoot,
     queryKeys.mealLogs,
@@ -295,7 +298,7 @@ export async function invalidateAfterAiOperationSettled(
   queryClient: QueryClient,
   input: AiOperationSettlementInput,
 ) {
-  const scopes = new Set(input.cacheScopes);
+  const scopes = new Set<AiCacheScope>(input.cacheScopes.filter(isAiCacheScope));
   await Promise.all(
     Array.from(scopes, (scope) => aiOperationScopeInvalidators[scope](queryClient, input.conversationId)),
   );

@@ -156,6 +156,8 @@ describe('cacheInvalidation', () => {
       ['inventory', 'states'],
       ['inventory', 'overview'],
       ['recipes'],
+      ['recipe-discovery'],
+      ['recipe-stats'],
       ['shopping-list'],
       ['food-plan'],
       ['meal-logs'],
@@ -463,5 +465,20 @@ describe('cacheInvalidation', () => {
       queryKeys.activityLogs,
       queryKeys.activityHighlights,
     ]);
+  });
+
+  it('ignores unknown runtime scopes without aborting valid invalidations', async () => {
+    const queryClient = fakeQueryClient();
+
+    await invalidateAfterAiOperationSettled(queryClient, {
+      conversationId: 'conversation-1',
+      cacheScopes: ['unknown_scope' as never, 'recipe', 'ai_conversation'],
+    });
+
+    const keys = invalidatedKeys(queryClient);
+    expect(containsKey(keys, queryKeys.recipes)).toBe(true);
+    expect(containsKey(keys, queryKeys.recipeDiscovery)).toBe(true);
+    expect(containsKey(keys, queryKeys.recipeStats)).toBe(true);
+    expect(containsKey(keys, queryKeys.aiMessages('conversation-1'))).toBe(true);
   });
 });

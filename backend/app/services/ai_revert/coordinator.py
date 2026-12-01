@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
@@ -25,6 +25,7 @@ from app.services.ai_auto_execution.policy_types import (
     AICacheScope,
     AIOperationResultProjection,
     VALID_AI_CACHE_SCOPES,
+    normalize_ai_cache_scopes,
 )
 from app.services.ai_operations.messages import find_message_operation_result_card
 from app.services.ai_operations.result_projection import (
@@ -64,17 +65,7 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _normalize_cache_scopes(values: object) -> tuple[AICacheScope, ...]:
-    if not isinstance(values, (tuple, list)):
-        return ("ai_conversation",)
-    normalized: list[AICacheScope] = []
-    for value in values:
-        if value not in VALID_CACHE_SCOPES or value in normalized:
-            continue
-        normalized.append(cast(AICacheScope, value))
-    if "ai_conversation" not in normalized:
-        normalized.append("ai_conversation")
-    return tuple(normalized)
+_normalize_cache_scopes = normalize_ai_cache_scopes
 
 
 class AIRevertCoordinator:
