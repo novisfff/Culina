@@ -82,7 +82,13 @@ from app.services.search.rerank import (
     build_rerank_client,
 )
 from app.services.search.scoring import SearchBusinessSignals, business_score_candidates
-from app.services.search.vector_store import VectorSearchHit, VectorStore, VectorStoreUnavailableError, build_vector_store
+from app.services.search.vector_store import (
+    VectorSearchHit,
+    VectorStore,
+    VectorStoreUnavailableError,
+    build_vector_store,
+    is_search_vector_backend_enabled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -422,10 +428,10 @@ def hybrid_search(
             resolver=family_resolver,
         )
 
+    vector_backend_enabled = is_search_vector_backend_enabled(settings)
     semantic_enabled = (
         platform_hybrid_enabled
-        and str(getattr(settings, "search_vector_backend", "qdrant")).strip().lower()
-        == "qdrant"
+        and vector_backend_enabled
         and family_runtime.embedding is not None
     )
     rerank_enabled = platform_hybrid_enabled and family_runtime.rerank is not None
@@ -434,9 +440,12 @@ def hybrid_search(
     )
     degraded = bool(
         platform_hybrid_enabled
+        and vector_backend_enabled
         and family_runtime.embedding_degradation_code is not None
     )
-    degradation_code: str | None = family_runtime.embedding_degradation_code
+    degradation_code: str | None = (
+        family_runtime.embedding_degradation_code if vector_backend_enabled else None
+    )
 
     family_dependencies: tuple[ProviderTransport, object] | None = None
 

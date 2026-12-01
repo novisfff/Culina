@@ -64,7 +64,12 @@ from app.services.search.vector_indexing import (
     system_embedding_attribution,
     write_profile_vector_handoff,
 )
-from app.services.search.vector_store import VectorStore, VectorStoreUnavailableError, build_vector_store
+from app.services.search.vector_store import (
+    VectorStore,
+    VectorStoreUnavailableError,
+    build_vector_store,
+    is_search_vector_backend_enabled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -360,6 +365,8 @@ def enqueue_document_for_family_profiles(
     its dedicated candidate price pointer regardless of later active reprices.
     """
 
+    if not is_search_vector_backend_enabled():
+        return ()
     if get_family_model_settings(db, family_id=document.family_id) is None:
         return ()
     settings = lock_family_model_settings(db, family_id=document.family_id)
@@ -928,6 +935,12 @@ def _process_search_profile_point_deletion_job(
     )
     if snapshot is None:
         return
+    if vector_store is None and not is_search_vector_backend_enabled():
+        _finish_search_profile_point_deletion(
+            job_id,
+            session_factory=session_factory,
+        )
+        return
     store = vector_store or build_vector_store(
         get_settings(),
         qdrant_collection=snapshot.qdrant_collection,
@@ -1124,6 +1137,13 @@ def _process_search_document_deletion_job(
         session_factory=session_factory,
     )
     if snapshot is None:
+        return
+    if vector_store is None and not is_search_vector_backend_enabled():
+        _complete_search_document_deletion(
+            job_id,
+            snapshot=snapshot,
+            session_factory=session_factory,
+        )
         return
     if vector_store is not None and len(snapshot.profile_collections) > 1:
         raise ValueError("an explicit vector store requires exactly one search profile")
@@ -1326,6 +1346,18 @@ def _process_family_search_profile_job(
     an accounted send lacking durable vector output becomes terminal instead
     of being resent.
     """
+
+    if vector_store is None and not is_search_vector_backend_enabled():
+        with session_factory() as db:
+            job = db.scalar(
+                select(SearchIndexJob)
+                .where(SearchIndexJob.id == job_id)
+                .with_for_update()
+            )
+            if job is not None:
+                _finish_job_in_session(job, vector_status="skipped", now=utcnow())
+                db.commit()
+        return
 
     prepared = _prepare_profile_embedding_attempt(
         job_id,
