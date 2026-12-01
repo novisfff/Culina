@@ -272,6 +272,25 @@ class FamilyModelConfigurationResolver:
         binding: ResolvedCapabilityBinding | ResolvedSearchProfile,
         credential_secret_version_id: str | None,
     ) -> DispatchCredential:
+        profile = require_provider_profile(
+            self.db,
+            family_id=binding.family_id,
+            profile_id=binding.provider_profile_id,
+        )
+        if credential_secret_version_id is None:
+            if profile.status is not FamilyModelProviderStatus.ACTIVE:
+                raise FamilyModelSettingsError("family_model_provider_disabled")
+            profile_version = get_provider_profile_version(
+                self.db,
+                family_id=binding.family_id,
+                profile_id=binding.provider_profile_id,
+                profile_version_id=binding.provider_profile_version_id,
+            )
+            if (
+                profile_version is None
+                or profile_version.credential_scope_checksum != profile.credential_scope_checksum
+            ):
+                raise FamilyModelSecretUnavailable()
         if binding.auth_mode == "no_auth":
             if credential_secret_version_id is not None:
                 raise FamilyModelSecretUnavailable()
@@ -281,26 +300,14 @@ class FamilyModelConfigurationResolver:
                 secret_version_id=None,
                 api_key=None,
             )
-        profile = require_provider_profile(
-            self.db,
-            family_id=binding.family_id,
-            profile_id=binding.provider_profile_id,
-        )
-        # Monitoring-mode model-usage permits can be fail-open when the
-        # ledger is temporarily unavailable.  Such permits intentionally do
-        # not carry a reservation-pinned secret version, but a family search
-        # profile still has to be able to make its one authorized send.  Use
-        # the current active secret only for this immutable search binding;
-        # regular capability bindings remain strict and require a pinned
-        # version from the dispatch reservation.
         if credential_secret_version_id is None:
-            if not isinstance(binding, ResolvedSearchProfile):
-                raise FamilyModelSecretUnavailable()
             version = get_current_provider_secret_version(
                 self.db,
                 family_id=binding.family_id,
                 profile=profile,
             )
+            if version is None or version.status is not FamilyModelSecretStatus.ACTIVE:
+                raise FamilyModelSecretUnavailable()
         else:
             version = get_provider_secret_version(
                 self.db,

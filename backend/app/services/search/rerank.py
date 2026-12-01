@@ -1,13 +1,20 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from sqlalchemy.orm import Session
 
+from app.core.enums import (
+    ModelUsageMeasurementStatus,
+    ModelUsageMeter,
+    ModelUsageQuantitySource,
+)
+from app.core.utils import utcnow
+from app.db.session import SessionLocal
 from app.services.family_model_settings.errors import (
     FamilyModelSecretUnavailable,
     FamilyModelSettingsError,
@@ -17,14 +24,13 @@ from app.services.family_model_settings.types import (
     DispatchCredential,
     ResolvedCapabilityBinding,
 )
-from app.services.model_usage.adapters.base import MeteredProviderAttempt
-from app.services.model_usage.adapters.rerank import (
-    RerankUsageAdapter,
-    RerankUsageDependencies,
+from app.services.model_usage.errors import ModelUsageContractError
+from app.services.model_usage.simple_recorder import (
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+    simple_meter,
 )
-from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
-from app.services.model_usage.receipts import ProviderUsageReceiptSigner
-from app.services.model_usage.types import DispatchPermit, UsageAttribution
+from app.services.model_usage.types import UsageAttribution
 from app.services.search.constants import SEARCH_RERANK_INSTRUCTION
 
 
@@ -76,10 +82,11 @@ class RerankDependencies:
     """Dependencies needed to execute one family-bound Rerank request."""
 
     transport: ProviderTransport
-    usage: RerankUsageDependencies
     resolve_dispatch_credential: Callable[
         [ResolvedCapabilityBinding, str | None], DispatchCredential
     ]
+    session_factory: Callable[[], Session] = SessionLocal
+    price_version_id: str | None = None
 
 
 @dataclass
@@ -112,19 +119,21 @@ class OpenAICompatibleRerankClient:
         timeout_seconds: float | None = None,
         instruct: str = SEARCH_RERANK_INSTRUCTION,
         transport: httpx.BaseTransport | ProviderTransport | None = None,
-        usage_adapter: RerankUsageAdapter | None = None,
-        model_usage_required: bool = False,
         binding: ResolvedCapabilityBinding | None = None,
         resolve_dispatch_credential: Callable[
             [ResolvedCapabilityBinding, str | None], DispatchCredential
         ]
         | None = None,
+        session_factory: Callable[[], Session] = SessionLocal,
+        price_version_id: str | None = None,
     ) -> None:
         self.binding = binding
         self.candidate_limit = int(binding.options.get("top_n", 50)) if binding else 50
         self._family_transport: ProviderTransport | None = None
         self._httpx_transport: httpx.BaseTransport | None = None
         self.resolve_dispatch_credential = resolve_dispatch_credential
+        self.session_factory = session_factory
+        self.price_version_id = price_version_id
         if binding is not None:
             if binding.capability != "rerank":
                 raise ModelUsageContractError("rerank_binding_required")
@@ -132,14 +141,6 @@ class OpenAICompatibleRerankClient:
                 raise ModelUsageContractError("family_rerank_transport_required")
             if resolve_dispatch_credential is None:
                 raise ModelUsageContractError("family_rerank_credential_resolver_required")
-            if (
-                usage_adapter is None
-                or (
-                    usage_adapter.binding is not binding
-                    and usage_adapter.binding != binding
-                )
-            ):
-                raise ModelUsageContractError("rerank_binding_required")
             self.provider = binding.provider_profile_id
             self.api_base = ""
             self.api_key = ""
@@ -154,8 +155,6 @@ class OpenAICompatibleRerankClient:
                 self._httpx_transport = transport
         self.timeout = httpx.Timeout(max(float(timeout_seconds or 10.0), 5.0), connect=10.0)
         self.instruct = instruct.strip()
-        self.usage_adapter = usage_adapter
-        self.model_usage_required = model_usage_required
 
     def rerank(
         self,
@@ -171,115 +170,80 @@ class OpenAICompatibleRerankClient:
         if any(not isinstance(document, str) for document in documents):
             raise ModelUsageContractError("rerank_document_invalid")
 
-        adapter = self.usage_adapter
-        if adapter is None and self.model_usage_required:
-            raise ModelUsageContractError("model_usage_adapter_required")
-        if adapter is not None and (attribution is None or not attempt_key):
-            raise ModelUsageContractError("model_usage_attribution_required")
-
-        attempt: MeteredProviderAttempt | None = None
-        permit: DispatchPermit | None = None
-        settled = False
-        if adapter is not None:
-            attempt = adapter.begin(
-                attribution=attribution,
-                attempt_key=attempt_key,
-                estimated_input_tokens=estimate_rerank_input_tokens(
-                    query=query,
-                    documents=documents,
-                    instruct=self.instruct,
-                ),
-                fingerprint=fingerprint_rerank_request(
-                    signer=adapter.signer,
-                    model=self.model,
-                    query=query,
-                    documents=documents,
-                    top_n=min(top_n, len(documents)),
-                    instruct=self.instruct,
-                ),
-            )
-            permit = attempt.prepare_dispatch()
-
+        dispatched_at = utcnow()
         try:
             response = self._post_rerank(
                 query=query,
                 documents=documents,
                 top_n=top_n,
-                permit=permit,
             )
         except _KnownNoSendRerankFailure as exc:
-            if attempt is not None and permit is not None:
-                try:
-                    attempt.settle(adapter.confirmed_not_executed_receipt(permit))
-                except Exception:
-                    self._mark_uncertain(attempt)
             raise RerankUnavailableError(
                 "family rerank credential is unavailable",
                 code="family_model_secret_unavailable",
             ) from exc
         except _ConfirmedRerankProviderFailure as exc:
-            if attempt is not None and permit is not None:
-                try:
-                    attempt.settle(
-                        adapter.confirmed_not_executed_receipt(
-                            permit,
-                            stable_provider_request_id=f"http_status_{exc.status_code}",
-                        )
-                    )
-                except Exception:
-                    self._mark_uncertain(attempt)
             raise RerankUnavailableError(
                 "rerank provider returned an error response",
                 code="search_rerank_provider_failed",
             ) from exc
         except _AmbiguousRerankTransportFailure as exc:
-            if attempt is not None and permit is not None:
-                self._mark_uncertain(attempt)
             raise RerankUnavailableError(
                 "rerank provider transport outcome is uncertain",
                 code="search_rerank_transport_uncertain",
             ) from exc
 
-        try:
-            if attempt is not None and permit is not None:
-                attempt.settle(
-                    adapter.receipt_from_response(
-                        permit,
-                        reported_model=self.model,
-                        provider_request_id=_provider_request_id(response),
-                        provider_input_tokens=_provider_total_tokens(response),
-                    )
+        if self.binding is not None and attribution is not None:
+            provider_tokens = _optional_provider_total_tokens(response)
+            if provider_tokens is not None:
+                token_count = provider_tokens
+                measurement_status = ModelUsageMeasurementStatus.EXACT
+                quantity_source = ModelUsageQuantitySource.PROVIDER
+                estimation_reason = None
+            else:
+                token_count = estimate_rerank_input_tokens(
+                    query=query,
+                    documents=documents,
+                    instruct=self.instruct,
                 )
-                settled = True
+                measurement_status = ModelUsageMeasurementStatus.ESTIMATED
+                quantity_source = ModelUsageQuantitySource.ESTIMATED
+                estimation_reason = "provider_usage_missing"
+            record_simple_usage(
+                build_simple_usage_record_for_binding(
+                    binding=self.binding,
+                    attribution=attribution,
+                    meters=(
+                        simple_meter(
+                            ModelUsageMeter.INPUT_TOKENS,
+                            token_count,
+                            source=quantity_source,
+                        ),
+                    ),
+                    measurement_status=measurement_status,
+                    reported_model=self.model,
+                    provider_request_id=_provider_request_id(response),
+                    attempt_key=attempt_key,
+                    dispatched_at=dispatched_at,
+                    completed_at=utcnow(),
+                    estimation_reason=estimation_reason,
+                    price_version_id=self.price_version_id,
+                ),
+                session_factory=self.session_factory,
+            )
+
+        try:
             return _parse_rerank_response(
                 response,
                 document_count=len(documents),
             )
         except RerankUnavailableError:
-            # A 2xx response was already recorded before parsing.  Returning a
-            # local rank keeps search usable without creating a second send.
             raise
         except Exception as exc:
-            if attempt is not None and permit is not None and not settled:
-                self._mark_uncertain(attempt)
-            if isinstance(exc, ModelUsageError):
-                raise RerankUnavailableError(
-                    "rerank usage settlement outcome is uncertain",
-                    code="search_rerank_settlement_uncertain",
-                ) from exc
             raise RerankUnavailableError(
                 "rerank provider response is unavailable",
                 code="search_rerank_provider_response_invalid",
             ) from exc
-
-    @staticmethod
-    def _mark_uncertain(attempt: MeteredProviderAttempt) -> None:
-        try:
-            attempt.mark_uncertain("search_rerank_transport_uncertain")
-        except Exception:
-            # Preserve the provider result; an active dispatch row remains a
-            # conservative barrier to automatic resend if marking itself fails.
-            pass
 
     def _post_rerank(
         self,
@@ -287,7 +251,6 @@ class OpenAICompatibleRerankClient:
         query: str,
         documents: list[str],
         top_n: int,
-        permit: DispatchPermit | None,
     ) -> httpx.Response | ProviderResponse:
         payload = {
             "model": self.model,
@@ -304,13 +267,10 @@ class OpenAICompatibleRerankClient:
                 "parameters": {"top_n": min(top_n, len(documents)), "return_documents": False},
             }
         if self.binding is not None:
-            if self._family_transport is None or self.resolve_dispatch_credential is None or permit is None:
+            if self._family_transport is None or self.resolve_dispatch_credential is None:
                 raise _KnownNoSendRerankFailure()
             try:
-                credential = self.resolve_dispatch_credential(
-                    self.binding,
-                    permit.credential_secret_version_id,
-                )
+                credential = self.resolve_dispatch_credential(self.binding, None)
             except (FamilyModelSecretUnavailable, FamilyModelSettingsError) as exc:
                 raise _KnownNoSendRerankFailure() from exc
             try:
@@ -319,8 +279,6 @@ class OpenAICompatibleRerankClient:
                     if not credential.api_key:
                         raise _KnownNoSendRerankFailure()
                     headers["Authorization"] = f"Bearer {credential.api_key}"
-                if permit.provider_idempotency_key:
-                    headers["Idempotency-Key"] = permit.provider_idempotency_key
                 response = self._family_transport.request(
                     "POST",
                     _rerank_endpoint_url(self.binding, endpoint_name=self._endpoint_name()),
@@ -420,38 +378,12 @@ def build_rerank_client(
         return OpenAICompatibleRerankClient(
             binding=binding,
             transport=dependencies.transport,
-            usage_adapter=RerankUsageAdapter.for_binding(binding, dependencies.usage),
             resolve_dispatch_credential=dependencies.resolve_dispatch_credential,
+            session_factory=dependencies.session_factory,
+            price_version_id=dependencies.price_version_id,
             instruct=SEARCH_RERANK_INSTRUCTION,
-            model_usage_required=True,
         )
     return DisabledRerankClient()
-
-
-def fingerprint_rerank_request(
-    *,
-    signer: ProviderUsageReceiptSigner,
-    model: str,
-    query: str,
-    documents: list[str],
-    top_n: int,
-    instruct: str,
-) -> str:
-    """HMAC transient rerank content before it enters the usage boundary."""
-
-    encoded = json.dumps(
-        {
-            "model": model,
-            "query": query,
-            "documents": documents,
-            "top_n": top_n,
-            "instruct": instruct,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-    return signer.request_fingerprint(encoded)
 
 
 def _provider_request_id(response: httpx.Response | ProviderResponse) -> str | None:
@@ -465,18 +397,11 @@ def estimate_rerank_input_tokens(
     documents: list[str],
     instruct: str,
 ) -> int:
-    """Return a content-free conservative reservation estimate.
-
-    Qwen rerank reports the exact total at settlement.  UTF-8 byte length plus
-    per-field framing is an upper bound for its byte-fallback tokenizer and is
-    persisted only as an aggregate quantity.
-    """
-
     fields = [instruct, query, *documents]
     return max(1, sum(len(value.encode("utf-8")) + 8 for value in fields))
 
 
-def _provider_total_tokens(response: httpx.Response | ProviderResponse) -> int:
+def _optional_provider_total_tokens(response: httpx.Response | ProviderResponse) -> int | None:
     try:
         body = response.json()
         usage = body.get("usage") if isinstance(body, dict) else None
@@ -485,7 +410,7 @@ def _provider_total_tokens(response: httpx.Response | ProviderResponse) -> int:
         value = None
     parsed = _int_value(value)
     if parsed is None or parsed <= 0:
-        raise ModelUsageContractError("rerank_provider_usage_invalid")
+        return None
     return parsed
 
 

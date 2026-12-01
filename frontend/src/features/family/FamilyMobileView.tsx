@@ -16,6 +16,7 @@ export function FamilyMobileView(props: {
   currentUser: UserSummary | null;
   membership?: MembershipSummary | null;
   isOwner: boolean;
+  showModelUsageEntry?: boolean;
   familyStatCards: FamilyStatCard[];
   familyOwnerMember?: Member;
   activityLogs: ActivityLog[];
@@ -30,6 +31,7 @@ export function FamilyMobileView(props: {
   onMemberEdit: (member: Member) => void;
   onLogout?: () => void;
 }) {
+  const showModelUsageEntry = props.showModelUsageEntry ?? true;
   return (
     <section className="mobile-family-page" aria-label="家庭">
       <div className="mobile-family-topbar">
@@ -125,35 +127,39 @@ export function FamilyMobileView(props: {
         ))}
       </section>
 
-      <section className="mobile-family-panel mobile-family-model-usage-panel" aria-labelledby="mobile-family-model-usage-heading">
-        <div className="mobile-family-section-head">
-          <h2 id="mobile-family-model-usage-heading">家庭 AI 服务</h2>
-        </div>
-        <button
-          className="mobile-family-model-usage-entry"
-          type="button"
-          onClick={() => props.onNavigate({ workspace: 'family', view: 'modelUsage' })}
-        >
-          <span aria-hidden="true"><DashboardIcon name="model-usage" /></span>
-          <strong>模型用量</strong>
-          <small>
-            {props.isOwner
-              ? '查看本周期费用、额度和明细'
-              : '查看个人费用和家庭额度'}
-          </small>
-        </button>
-        {props.isOwner ? (
-          <button
-            className="mobile-family-model-usage-entry mobile-family-ai-services-entry"
-            type="button"
-            onClick={() => props.onNavigate({ workspace: 'family', view: 'aiServices' })}
-          >
-            <span aria-hidden="true"><DashboardIcon name="ai-service" /></span>
-            <strong>AI 服务</strong>
-            <small>管理家庭的模型服务、密钥、功能与价格</small>
-          </button>
-        ) : null}
-      </section>
+      {(showModelUsageEntry || props.isOwner) ? (
+        <section className="mobile-family-panel mobile-family-model-usage-panel" aria-labelledby="mobile-family-model-usage-heading">
+          <div className="mobile-family-section-head">
+            <h2 id="mobile-family-model-usage-heading">家庭 AI 服务</h2>
+          </div>
+          {showModelUsageEntry ? (
+            <button
+              className="mobile-family-model-usage-entry"
+              type="button"
+              onClick={() => props.onNavigate({ workspace: 'family', view: 'modelUsage' })}
+            >
+              <span aria-hidden="true"><DashboardIcon name="model-usage" /></span>
+              <strong>模型用量</strong>
+              <small>
+                {props.isOwner
+                  ? '查看本周期费用与使用明细'
+                  : '查看个人模型费用与使用明细'}
+              </small>
+            </button>
+          ) : null}
+          {props.isOwner ? (
+            <button
+              className="mobile-family-model-usage-entry mobile-family-ai-services-entry"
+              type="button"
+              onClick={() => props.onNavigate({ workspace: 'family', view: 'aiServices' })}
+            >
+              <span aria-hidden="true"><DashboardIcon name="ai-service" /></span>
+              <strong>AI 服务</strong>
+              <small>管理家庭的模型服务、密钥、功能与价格</small>
+            </button>
+          ) : null}
+        </section>
+      ) : null}
 
       {props.currentUser && (
         <section className="mobile-family-panel mobile-family-me-card">

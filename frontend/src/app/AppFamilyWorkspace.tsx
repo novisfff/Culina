@@ -1,5 +1,8 @@
 import type { ModelUsageNavigationContext } from '../features/model-usage/modelUsageWorkspaceViewModel';
 import { lazy, Suspense, useState, type ComponentProps } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
+import { queryKeys } from '../api/queryKeys';
 import type { AppNavigationState } from './appNavigationModel';
 import { canRenderFamilyAiServices } from './appNavigationModel';
 import type { FamilyDetail, Member, MembershipSummary, UserSummary } from '../api/types/shell';
@@ -61,17 +64,25 @@ export type AppFamilyWorkspaceProps = {
 
 export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
   const familyView = props.state.family.view;
+  const familyId = props.family?.id ?? '';
+  const aiStatusQuery = useQuery({
+    queryKey: queryKeys.aiStatus(familyId),
+    queryFn: api.getAiStatus,
+    enabled: Boolean(familyId),
+    staleTime: 60_000,
+  });
+  const usageMode = aiStatusQuery.data?.usage_mode ?? 'simple';
   const [usageContext, setUsageContext] = useState<(ModelUsageNavigationContext & { familyId: string }) | null>(null);
   const activeUsageContext = usageContext?.familyId === props.family?.id ? usageContext : null;
   const navigateUsage = (view: 'modelUsage' | 'modelUsageRequests', context: ModelUsageNavigationContext) => {
-    setUsageContext({ ...context, familyId: props.family?.id ?? '' });
+    setUsageContext({ ...context, familyId });
     props.onNavigate({ workspace: 'family', view, period: context.period });
   };
   if (canRenderFamilyAiServices(familyView, props.isOwner)) {
     return (
       <Suspense fallback={null}>
         <FamilyModelSettingsWorkspace
-          familyId={props.family?.id ?? ''}
+          familyId={familyId}
           role={props.membership?.role ?? 'Member'}
           isPhoneViewport={props.isPhoneViewport}
           onBack={() => props.onNavigate({ workspace: 'family', view: 'profile' })}
@@ -83,12 +94,15 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
     return (
       <Suspense fallback={null}>
         <ModelUsageRequestLogsPage
-          familyId={props.family?.id ?? ''}
+          familyId={familyId}
           role={props.membership?.role ?? 'Member'}
+          usageMode={usageMode}
           initialPeriod={props.state.family.period}
           initialScope={activeUsageContext?.scope}
           isPhoneViewport={props.isPhoneViewport}
-          onBack={(context) => navigateUsage('modelUsage', context)}
+          onBack={(context) => (usageMode === 'off'
+            ? props.onNavigate({ workspace: 'family', view: 'profile' })
+            : navigateUsage('modelUsage', context))}
         />
       </Suspense>
     );
@@ -97,8 +111,9 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
     return (
       <Suspense fallback={null}>
         <ModelUsageWorkspace
-          familyId={props.family?.id ?? ''}
+          familyId={familyId}
           role={props.membership?.role ?? 'Member'}
+          usageMode={usageMode}
           initialPeriod={props.state.family.period}
           initialScope={activeUsageContext?.scope}
           isPhoneViewport={props.isPhoneViewport}
@@ -118,6 +133,7 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
         currentUser={props.currentUser}
         membership={props.membership}
         isOwner={props.isOwner}
+        showModelUsageEntry={usageMode !== 'off'}
         familyHeroImageUrl={props.familyHeroImageUrl}
         familyStatCards={props.familyStatCards}
         currentUserRecentLogs={props.currentUserRecentLogs}

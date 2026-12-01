@@ -157,4 +157,35 @@ describe('useAiImageJobMonitor', () => {
     expect(item?.description).toBe('图片生成的计量服务暂不可用，请稍后再试。');
     expect(item?.description).not.toContain('额度达到限制');
   });
+
+  it('does not emit an initial-load toast when one active-job endpoint resolves before the other', async () => {
+    let resolveSearchJobs: ((jobs: SearchIndexJobResponse[]) => void) | undefined;
+    vi.spyOn(api, 'getActiveAiRenderJobs').mockResolvedValue([]);
+    vi.spyOn(api, 'getActiveSearchIndexJobs').mockImplementation(
+      () => new Promise<SearchIndexJobResponse[]>((resolve) => {
+        resolveSearchJobs = resolve;
+      }),
+    );
+    const onNotice = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const { result, unmount } = renderHook(() => useAiImageJobMonitor(true, { onNotice }), { wrapper });
+
+    await waitFor(() => expect(api.getActiveAiRenderJobs).toHaveBeenCalledTimes(1));
+    resolveSearchJobs?.([budgetBlockedSearchIndexJob()]);
+
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    expect(onNotice).not.toHaveBeenCalled();
+
+    unmount();
+    client.clear();
+  });
 });

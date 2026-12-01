@@ -73,57 +73,6 @@ describe('modelUsageApi transport', () => {
     expect(url).not.toContain('model=');
   });
 
-  it('gets and updates the family policy while preserving decimal strings for OCC', async () => {
-    mockRequest.mockResolvedValue({ version_number: 3, monthly_budget_cny: '80.000000000000' });
-
-    await modelUsageApi.getFamilyModelUsagePolicy();
-    expect(mockRequest).toHaveBeenLastCalledWith('/api/model-usage/family/policy');
-
-    const payload = {
-      base_version_number: 2,
-      monthly_budget_cny: '80.005000000000',
-      alerts_enabled: true,
-      hard_limit_enabled: false,
-      capability_limits: [
-        {
-          capability: 'llm' as const,
-          limit_kind: 'cost' as const,
-          meter: null,
-          limit_value: '12.345000000000',
-          enabled: true,
-        },
-      ],
-      confirm_missing_price_impact: false,
-    };
-    await modelUsageApi.updateFamilyModelUsagePolicy(payload);
-
-    expect(mockRequest).toHaveBeenLastCalledWith('/api/model-usage/family/policy', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-    expect(JSON.parse(mockRequest.mock.calls.at(-1)?.[1]?.body as string)).toMatchObject({
-      monthly_budget_cny: '80.005000000000',
-      capability_limits: [expect.objectContaining({ limit_value: '12.345000000000' })],
-    });
-  });
-
-  it('lists and acknowledges owner alerts', async () => {
-    mockRequest.mockResolvedValue([]);
-
-    await modelUsageApi.getModelUsageAlerts();
-    expect(mockRequest).toHaveBeenLastCalledWith('/api/model-usage/alerts');
-
-    await modelUsageApi.markModelUsageAlertSeen('alert-1');
-    expect(mockRequest).toHaveBeenLastCalledWith('/api/model-usage/alerts/alert-1/seen', {
-      method: 'POST',
-    });
-
-    await modelUsageApi.dismissModelUsageAlert('alert-1');
-    expect(mockRequest).toHaveBeenLastCalledWith('/api/model-usage/alerts/alert-1/dismiss', {
-      method: 'POST',
-    });
-  });
-
   it('is exposed through the central API client', async () => {
     mockRequest.mockResolvedValue({});
 

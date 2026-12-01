@@ -216,21 +216,20 @@ def _family_embedding_client(
     *,
     response: ProviderResponse | BaseException,
     private_key: str,
-) -> tuple[FamilyOpenAICompatibleEmbeddingClient, RecordingFamilyUsageAdapter]:
+) -> tuple[FamilyOpenAICompatibleEmbeddingClient, RecordingFamilyTransport]:
     binding = _family_search_binding()
-    adapter = RecordingFamilyUsageAdapter(binding)
+    transport = RecordingFamilyTransport(response)
     client = FamilyOpenAICompatibleEmbeddingClient(
         binding=binding,
-        transport=RecordingFamilyTransport(response),  # type: ignore[arg-type]
-        resolve_dispatch_credential=lambda resolved, secret_id: DispatchCredential(
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=lambda resolved, secret_id=None: DispatchCredential(
             family_id=resolved.family_id,
             provider_profile_id=resolved.provider_profile_id,
             secret_version_id=secret_id,
             api_key=private_key,
         ),
-        usage_adapter=adapter,  # type: ignore[arg-type]
     )
-    return client, adapter
+    return client, transport
 
 
 @pytest.mark.parametrize("dimensions", [2, 1536])
@@ -252,18 +251,16 @@ def test_family_dashscope_embedding_client_uses_native_wire_contract(dimensions:
             }
         ).encode("utf-8"),
     )
-    adapter = RecordingFamilyUsageAdapter(binding)
     transport = RecordingFamilyTransport(response)
     client = FamilyOpenAICompatibleEmbeddingClient(
         binding=binding,
         transport=transport,  # type: ignore[arg-type]
-        resolve_dispatch_credential=lambda resolved, secret_id: DispatchCredential(
+        resolve_dispatch_credential=lambda resolved, secret_id=None: DispatchCredential(
             family_id=resolved.family_id,
             provider_profile_id=resolved.provider_profile_id,
             secret_version_id=secret_id,
             api_key="dashscope-secret",
         ),
-        usage_adapter=adapter,  # type: ignore[arg-type]
     )
 
     result = client.embed_text(
@@ -328,7 +325,7 @@ def test_openai_compatible_embedding_client_sends_batch_request_and_orders_vecto
     ]
 
 
-def test_openai_compatible_embedding_client_dispatches_and_settles_around_http_send() -> None:
+def test_openai_compatible_embedding_client_returns_vectors_on_http_success() -> None:
     FakeHttpxClient.responses = [
         FakeResponse(
             body={
@@ -338,15 +335,12 @@ def test_openai_compatible_embedding_client_dispatches_and_settles_around_http_s
             }
         )
     ]
-    adapter = RecordingEmbeddingUsageAdapter()
     client = OpenAICompatibleEmbeddingClient(
         api_base="https://embedding.example/v1",
         api_key="secret",
         model="embedding-model",
         dimensions=2,
         timeout_seconds=1,
-        usage_adapter=adapter,  # type: ignore[arg-type]
-        model_usage_required=True,
     )
 
     result = client.embed_text(
@@ -355,9 +349,7 @@ def test_openai_compatible_embedding_client_dispatches_and_settles_around_http_s
         attempt_key="search-request:embedding:metered",
     )
 
-    assert result.usage_event_id == "usage-event-embedding-client"
     assert result.vectors == [[0.1, 0.2]]
-    assert adapter.call_order == ["fingerprint", "reserve", "dispatch", "http", "receipt", "settle"]
 
 
 def test_openai_compatible_embedding_client_rejects_count_mismatch() -> None:
@@ -549,7 +541,7 @@ def test_family_embedding_client_persists_only_safe_http_rejection_fields() -> N
             ensure_ascii=False,
         ).encode("utf-8"),
     )
-    client, adapter = _family_embedding_client(
+    client, _transport = _family_embedding_client(
         response=response,
         private_key=private_key,
     )
@@ -573,19 +565,12 @@ def test_family_embedding_client_persists_only_safe_http_rejection_fields() -> N
     assert private_text not in serialized
     assert private_key not in serialized
     assert "private.provider.example" not in serialized
-    assert adapter.calls == [
-        "fingerprint",
-        "reserve",
-        "dispatch",
-        "not-executed-receipt",
-        "settle",
-    ]
 
 
 def test_family_embedding_client_marks_transport_failure_uncertain_without_echoing_it() -> None:
     private_text = "网络异常里的私密正文"
     private_key = "sk-family-transport-secret"
-    client, adapter = _family_embedding_client(
+    client, _transport = _family_embedding_client(
         response=FamilyModelProviderTransportError(
             f"https://private.provider.example api_key={private_key} input={private_text}"
         ),
@@ -609,13 +594,12 @@ def test_family_embedding_client_marks_transport_failure_uncertain_without_echoi
         "request_sent": True,
         "execution_certainty": "unknown",
     }
-    assert adapter.calls == ["fingerprint", "reserve", "dispatch", "uncertain"]
 
 
 def test_family_embedding_client_marks_invalid_response_uncertain_without_echoing_body() -> None:
     private_text = "错误响应里的私密正文"
     private_key = "sk-family-parser-secret"
-    client, adapter = _family_embedding_client(
+    client, _transport = _family_embedding_client(
         response=ProviderResponse(
             status_code=200,
             headers={},
@@ -644,28 +628,7 @@ def test_family_embedding_client_marks_invalid_response_uncertain_without_echoin
         "request_sent": True,
         "execution_certainty": "unknown",
     }
-    assert adapter.calls == ["fingerprint", "reserve", "dispatch", "uncertain"]
 
 
 def test_build_embedding_client_fails_closed_without_a_resolved_family_profile() -> None:
     assert isinstance(build_embedding_client(), DisabledEmbeddingClient)
-
-
-def test_required_embedding_client_refuses_to_send_without_usage_adapter() -> None:
-    client = OpenAICompatibleEmbeddingClient(
-        api_base="https://embedding.example/v1",
-        api_key="secret",
-        model="embedding-model",
-        dimensions=2,
-        timeout_seconds=1,
-        model_usage_required=True,
-    )
-
-    with pytest.raises(ModelUsageContractError, match="model_usage_adapter_required"):
-        client.embed_text(
-            "番茄",
-            attribution=ATTRIBUTION,
-            attempt_key="search-request:embedding:required",
-        )
-
-    assert FakeHttpxClient.requests == []

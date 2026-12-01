@@ -27,6 +27,11 @@ def quantize_quantity(quantity: Decimal) -> Decimal:
     return checked.quantize(QUANTITY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
+def quantize_money(amount: Decimal) -> Decimal:
+    checked = _require_non_negative(amount, name="amount")
+    return checked.quantize(CNY_QUANTUM, rounding=ROUND_HALF_UP)
+
+
 def _line_cost(
     quantity: Decimal,
     unit_price: Decimal,

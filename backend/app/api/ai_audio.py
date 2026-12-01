@@ -349,32 +349,35 @@ async def stream_cooking_assistant_voice(
         service.db.close()
 
     async def event_stream():
-        yield _sse_event(
-            "assistant_audio_trace",
-            {"stage": "backend_sse_stream_start", "elapsed_ms": int((time.perf_counter() - route_started_at) * 1000)},
-        )
-        async for event in stream_cooking_assistant_voice_events(
-            service.db,
-            family_id=family_id,
-            user_id=user_id,
-            message=request.message,
-            subject=request.subject,
-            realtime_provider=runtime.provider,
-            realtime_usage_scope=scope,
-            realtime_turn_id=create_id("realtime-turn"),
-            provider_factory=provider_factory,
-            client_message_id=request.client_message_id,
-            client_run_id=request.client_run_id,
-            db_session_factory=stream_session_factory,
-        ):
-            event_type = str(event.get("type") or "message")
-            if event_type in {"progress", "message_delta", "message_part", "response"}:
-                payload = event.get("data") if isinstance(event.get("data"), dict) else {}
-            elif event_type == "error":
-                payload = {"detail": str(event.get("detail") or "小灶回复失败")}
-            else:
-                payload = {key: value for key, value in event.items() if key != "type"}
-            yield _sse_event(event_type, payload)
+        try:
+            yield _sse_event(
+                "assistant_audio_trace",
+                {"stage": "backend_sse_stream_start", "elapsed_ms": int((time.perf_counter() - route_started_at) * 1000)},
+            )
+            async for event in stream_cooking_assistant_voice_events(
+                service.db,
+                family_id=family_id,
+                user_id=user_id,
+                message=request.message,
+                subject=request.subject,
+                realtime_provider=runtime.provider,
+                realtime_usage_scope=scope,
+                realtime_turn_id=create_id("realtime-turn"),
+                provider_factory=provider_factory,
+                client_message_id=request.client_message_id,
+                client_run_id=request.client_run_id,
+                db_session_factory=stream_session_factory,
+            ):
+                event_type = str(event.get("type") or "message")
+                if event_type in {"progress", "message_delta", "message_part", "response"}:
+                    payload = event.get("data") if isinstance(event.get("data"), dict) else {}
+                elif event_type == "error":
+                    payload = {"detail": str(event.get("detail") or "小灶回复失败")}
+                else:
+                    payload = {key: value for key, value in event.items() if key != "type"}
+                yield _sse_event(event_type, payload)
+        finally:
+            await scope.record_session_usage_once(completion_reason="sse_stream_end")
 
     return StreamingResponse(
         event_stream(),
@@ -533,24 +536,10 @@ async def cooking_realtime_session_ws(
     socket_closed = False
     session_torn_down = False
 
-    async def finish_realtime_audio_once(*, completion_reason: str, notify_client: bool = True) -> None:
-        outcome = await scope.finish_current_lease_once(
-            completion_reason=completion_reason,
-        )
-        if notify_client and not socket_closed and outcome.decision in {"blocked", "settlement_pending"}:
-            await send_json(
-                {
-                    "type": "usage_limit",
-                    "code": outcome.error_code or "model_usage_realtime_unavailable",
-                    "message": "本次语音会话已结束，可以继续使用文字。",
-                }
-            )
-
     async def cancel_current_turn(
         *,
         reason: str,
-        finalize_lease: bool = False,
-        notify_client: bool = True,
+        finalize_session: bool = False,
     ) -> None:
         nonlocal active_turn_id, current_turn_task
         run_id = active_turn_id
@@ -567,13 +556,11 @@ async def cooking_realtime_session_ws(
             except asyncio.CancelledError:
                 pass
         current_turn_task = None
-        if finalize_lease:
-            await finish_realtime_audio_once(
-                completion_reason=reason,
-                notify_client=notify_client,
-            )
+        if finalize_session:
+            await scope.record_session_usage_once(completion_reason=reason)
 
     async def teardown_session(*, reason: str, notify_client: bool) -> None:
+        del notify_client
         nonlocal session_torn_down
         if session_torn_down:
             return
@@ -581,8 +568,7 @@ async def cooking_realtime_session_ws(
         try:
             await cancel_current_turn(
                 reason=reason,
-                finalize_lease=True,
-                notify_client=notify_client,
+                finalize_session=True,
             )
         finally:
             realtime_voice_session_store.close(session_id)
@@ -631,7 +617,6 @@ async def cooking_realtime_session_ws(
                     await send_json(_with_turn_id({"type": "status", "status": "speaking"}, turn_id=turn_id, expose_turn_id=expose_turn_id))
                 await send_json(_with_turn_id(voice_event, turn_id=turn_id, expose_turn_id=expose_turn_id))
         finally:
-            await finish_realtime_audio_once(completion_reason="turn_complete")
             if active_turn_id == turn_id:
                 active_turn_id = ""
                 await send_json(_with_turn_id({"type": "status", "status": "listening"}, turn_id=turn_id, expose_turn_id=expose_turn_id))

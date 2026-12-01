@@ -14,12 +14,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.enums import (
     FamilyModelSecretStatus,
     MembershipStatus,
-    ModelUsageAttributionKind,
-    ModelUsageCapability,
-    ModelUsageOperationSource,
-    ModelUsagePricingStatus,
-    ModelUsageRecoveryMode,
-    ModelUsageReservationStatus,
     UserRole,
 )
 from app.core.security import get_password_hash
@@ -32,7 +26,6 @@ from app.models.family_model_settings import (
     FamilyModelSecretVersion,
     FamilyModelSettings,
 )
-from app.models.model_usage import ModelUsageReservation
 from app.repos.family_model_settings.idempotency import get_operation_receipt
 from app.services.family_model_settings.credentials import (
     FamilyModelCredentialCipher,
@@ -289,7 +282,7 @@ def test_dispatch_uses_current_secret_but_allows_an_already_authorized_revoked_s
     assert already_authorized.api_key == OLD_SECRET
 
 
-def test_secret_destruction_waits_for_recoverable_dispatches(rotation_context: RotationContext) -> None:
+def test_secret_destruction_clears_expired_revoked_secrets(rotation_context: RotationContext) -> None:
     rotate_profile_secret(
         rotation_context.db,
         _command(rotation_context, idempotency_key="rotate-destroy"),
@@ -297,35 +290,8 @@ def test_secret_destruction_waits_for_recoverable_dispatches(rotation_context: R
     )
     old_secret = rotation_context.db.get(FamilyModelSecretVersion, rotation_context.old_secret_id)
     assert old_secret is not None
-    old_secret.revoked_at = utcnow() - timedelta(days=2)
-    reservation = ModelUsageReservation(
-        id="reservation-blocking-secret-destruction",
-        attempt_key="attempt-blocking-secret-destruction",
-        client_attempt_id="client-blocking-secret-destruction",
-        fingerprint="fingerprint",
-        family_id=rotation_context.family_id,
-        subject_id="subject-not-enforced-in-sqlite",
-        subject_key="subject",
-        attribution_kind=ModelUsageAttributionKind.SYSTEM,
-        operation_source=ModelUsageOperationSource.BACKGROUND_INDEX,
-        logical_operation_id="operation",
-        operation_kind="test",
-        capability=ModelUsageCapability.LLM,
-        provider="test",
-        requested_model="test",
-        billing_model="test",
-        variant_key="default",
-        billing_scheme_key="test",
-        recovery_mode=ModelUsageRecoveryMode.NONE,
-        policy_version_id="policy-not-enforced-in-sqlite",
-        pricing_status=ModelUsagePricingStatus.UNPRICED,
-        credential_secret_version_id=old_secret.id,
-        period_start=utcnow(),
-        period_end=utcnow(),
-        status=ModelUsageReservationStatus.DISPATCHING,
-        reserved_at=utcnow(),
-    )
-    rotation_context.db.add(reservation)
+    # Not yet past retention cutoff
+    old_secret.revoked_at = utcnow() - timedelta(hours=1)
     rotation_context.db.flush()
 
     assert destroy_eligible_revoked_secrets(
@@ -333,7 +299,9 @@ def test_secret_destruction_waits_for_recoverable_dispatches(rotation_context: R
         cutoff=utcnow() - timedelta(days=1),
     ) == ()
 
-    reservation.status = ModelUsageReservationStatus.SETTLED
+    # Past retention cutoff: destroy ciphertext material
+    old_secret.revoked_at = utcnow() - timedelta(days=2)
+    rotation_context.db.flush()
     destroyed = destroy_eligible_revoked_secrets(
         rotation_context.db,
         cutoff=utcnow() - timedelta(days=1),

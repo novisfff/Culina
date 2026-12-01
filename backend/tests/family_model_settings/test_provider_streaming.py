@@ -143,7 +143,7 @@ def test_first_event_is_consumed_before_server_releases_tail(monkeypatch, proxy,
         facade = deferred(transport)
         with ThreadPoolExecutor(max_workers=1) as pool:
             def first_event():
-                events = facade.request_json(suffix="chat/completions", payload={"stream": True}, permit=None, stream=True)
+                events = facade.request_json(suffix="chat/completions", payload={"stream": True}, stream=True)
                 return events, next(events)
             future = pool.submit(first_event)
             try:
@@ -172,7 +172,7 @@ def test_stream_cumulative_limit_with_no_content_length(monkeypatch, proxy):
 
     with gated_server(chunked=True) as (port, sent, release, finished, calls):
         transport, _ = local_transport(monkeypatch, port, proxy=proxy, response_max_bytes=len(FIRST) + 1)
-        events = deferred(transport).request_json(suffix="chat/completions", payload={}, permit=None, stream=True)
+        events = deferred(transport).request_json(suffix="chat/completions", payload={}, stream=True)
         assert next(events)["choices"][0]["delta"]["content"] == "A"
         release.set()
         with pytest.raises(FamilyModelProviderResponseTooLarge):
@@ -193,7 +193,7 @@ def test_headers_rejected_without_reading_body_or_following_redirect(monkeypatch
     with gated_server(status=302 if kind == "redirect" else 200, headers=headers) as (port, sent, release, finished, calls):
         transport, _ = local_transport(monkeypatch, port, proxy=proxy, response_max_bytes=1 if kind == "oversize" else 4096)
         with pytest.raises(error):
-            deferred(transport).request_json(suffix="chat/completions", payload={}, permit=None, stream=True)
+            deferred(transport).request_json(suffix="chat/completions", payload={}, stream=True)
         assert not release.is_set()
         assert finished.wait(1), "rejected stream connection stayed open"
         assert len(calls) == 1
@@ -204,7 +204,7 @@ def test_headers_rejected_without_reading_body_or_following_redirect(monkeypatch
 def test_closing_consumer_releases_unfinished_connection(monkeypatch, proxy, consume):
     with gated_server() as (port, sent, release, finished, calls):
         transport, _ = local_transport(monkeypatch, port, proxy=proxy)
-        events = deferred(transport).request_json(suffix="chat/completions", payload={}, permit=None, stream=True)
+        events = deferred(transport).request_json(suffix="chat/completions", payload={}, stream=True)
         if consume:
             assert next(events)["choices"]
         events.close()
@@ -219,7 +219,7 @@ def test_idle_body_read_times_out_and_closes_connection(monkeypatch, proxy):
 
     with gated_server() as (port, sent, release, finished, calls):
         transport, _ = local_transport(monkeypatch, port, proxy=proxy, request_timeout_seconds=0.2)
-        events = deferred(transport).request_json(suffix="chat/completions", payload={}, permit=None, stream=True)
+        events = deferred(transport).request_json(suffix="chat/completions", payload={}, stream=True)
         assert next(events)["choices"]
         with pytest.raises(FamilyModelProviderTransportError):
             next(events)
@@ -269,11 +269,11 @@ def test_stream_reauthorizes_dns_for_each_send(monkeypatch, proxy):
     with gated_server() as (port, sent, release, finished, calls):
         transport, _ = local_transport(monkeypatch, port, proxy=proxy)
         facade = deferred(transport)
-        events = facade.request_json(suffix="chat/completions", payload={}, permit=None, stream=True)
+        events = facade.request_json(suffix="chat/completions", payload={}, stream=True)
         events.close()
         transport.policy.resolver.answers = ("127.0.0.1",)
         with pytest.raises(FamilyModelEndpointBlocked):
-            facade.request_json(suffix="chat/completions", payload={}, permit=None, stream=True)
+            facade.request_json(suffix="chat/completions", payload={}, stream=True)
         assert len(calls) == 1
 
 
@@ -297,7 +297,7 @@ def test_http_proxy_keeps_ipv6_authority_brackets_and_original_host(monkeypatch)
     with gated_server() as (port, sent, release, finished, calls):
         transport, _ = local_transport(monkeypatch, port, proxy=True)
         transport.policy.resolver.answers = ("2606:4700:4700::1111",)
-        events = deferred(transport).request_json(suffix="chat/completions", payload={}, permit=None, stream=True)
+        events = deferred(transport).request_json(suffix="chat/completions", payload={}, stream=True)
         assert next(events)["choices"]
         events.close()
         assert calls[0][0] == "http://[2606:4700:4700::1111]:80/v1/chat/completions"

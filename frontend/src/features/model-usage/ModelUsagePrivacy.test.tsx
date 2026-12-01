@@ -25,6 +25,7 @@ const personalPage: ModelUsagePersonalRequestLogPage = {
   date_to: '2026-08-31',
   scope: 'me',
   source: 'raw',
+  usage_mode: 'simple',
   total: 1,
   limit: 20,
   offset: 0,
@@ -32,8 +33,6 @@ const personalPage: ModelUsagePersonalRequestLogPage = {
     id: 'request-1',
     occurred_at: '2026-08-18T08:30:00Z',
     capability: 'llm',
-    provider_outcome: 'succeeded',
-    execution_certainty: 'known',
     measurement_status: 'exact',
     pricing_status: 'priced',
     meters: [{ meter: 'input_tokens', quantity: '12' }],
@@ -46,22 +45,10 @@ const personalBreakdownItem: ModelUsagePersonalBreakdownItem = {
   meter: null,
   meter_total: null,
   local_day: null,
+  request_count: 1,
   known_priced_cost_cny: '1.2',
   pricing_complete: true,
   unpriced_event_count: 0,
-  measurement_health: {
-    exact_event_count: 1,
-    estimated_event_count: 0,
-    unpriced_event_count: 0,
-    uncertain_attempt_count: 0,
-    pending_attempt_count: 0,
-    unresolved_unknown_execution_attempt_count: 0,
-    known_unmeasured_attempt_count: 0,
-    measurement_gap: false,
-    conservative_estimated_cost_cny: null,
-    measurement_gap_scope: [],
-    gap_intervals: [],
-  },
 };
 
 function wrapper() {
@@ -83,7 +70,7 @@ describe('ModelUsage privacy boundaries', () => {
       isPhoneViewport={isPhoneViewport} onBack={() => undefined} />, { wrapper: wrapper() });
     await waitFor(() => expect(modelUsageApi.getFamilyModelUsageRequests).toHaveBeenCalled());
     expect(screen.getByRole('button', { name: '模型功能' })).toBeVisible();
-    expect(screen.getByRole('button', { name: '核对状态' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '记录状态' })).toBeVisible();
     expect(screen.getByRole('button', { name: '更多筛选' })).toHaveAttribute('aria-expanded', 'false');
     await user.click(screen.getByRole('button', { name: '更多筛选' }));
     await user.type(screen.getByLabelText('模型'), 'test-model');
@@ -107,6 +94,28 @@ describe('ModelUsage privacy boundaries', () => {
     expect(screen.getByRole('region', { name: '请求记录筛选' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: '返回模型用量' }));
     expect(onBack).toHaveBeenCalledWith({ period: '2026-08', scope: 'me' });
+  });
+
+  it('shows disabled state without calling request log endpoints when usageMode is off', async () => {
+    const onBack = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ModelUsageRequestLogsPage
+        familyId="family-a"
+        role="Owner"
+        usageMode="off"
+        initialPeriod="2026-08"
+        isPhoneViewport={false}
+        onBack={onBack}
+      />,
+      { wrapper: wrapper() },
+    );
+
+    expect(screen.getByText('已关闭模型用量记录')).toBeVisible();
+    expect(modelUsageApi.getFamilyModelUsageRequests).not.toHaveBeenCalled();
+    expect(modelUsageApi.getMyModelUsageRequests).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '返回' }));
+    expect(onBack).toHaveBeenCalledWith({ period: '2026-08', scope: 'family' });
   });
 
   it('shows every meter directly while retaining the personal projection', () => {

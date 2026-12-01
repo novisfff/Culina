@@ -127,13 +127,7 @@ function App() {
     foodPlanWeekRange,
   });
   const appNotifications = useAppNotifications({
-    enabled: isAuthenticated,
-    familyId: family?.id ?? '',
-    role: membership?.role ?? 'Member',
     background: aiImageJobMonitor,
-    onOpenModelUsageAlert: (alert) => {
-      navigation.navigate({ workspace: 'family', view: 'modelUsage', period: alert.period });
-    },
   });
   // One business date for home action projection; same key is injected again by useAppHomeViewModel.
   const homeBusinessDateKey = businessDateKey(new Date(), 'Asia/Shanghai');
@@ -817,8 +811,6 @@ function App() {
       onDismissBackgroundTask={aiImageJobMonitor.dismissJob}
       onRetryBackgroundTask={aiImageJobMonitor.retryJob}
       retryingBackgroundTaskId={aiImageJobMonitor.retryingJobId}
-      onOpenModelUsageAlert={appNotifications.openModelUsageAlert}
-      onDismissModelUsageAlert={appNotifications.dismissModelUsageAlert}
       onTabChange={handlePrimaryTabChange}
       onToggleSidebar={() => setSidebarCollapsed((current) => !current)}
       onOpenProfile={() => setFamilyOverlayMode('profile')}

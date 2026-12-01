@@ -4,7 +4,7 @@ import base64
 import mimetypes
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from app.core.enums import ImageGenerationMode, MealType, MediaEntityType
 from app.services.family_model_settings.errors import FamilyModelSettingsError
@@ -14,12 +14,7 @@ from app.services.family_model_settings.types import (
     DispatchCredential,
     ResolvedCapabilityBinding,
 )
-from app.services.model_usage.adapters.base import MeteredProviderAttempt
 from app.services.model_usage.errors import ModelUsageContractError
-from app.services.model_usage.types import DispatchPermit
-
-if TYPE_CHECKING:
-    from app.services.model_usage.adapters.image_generation import ImageGenerationUsageAdapter
 
 STYLE_KEY = "culina-still-life-v1"
 PROMPT_VERSION = "7"
@@ -143,14 +138,6 @@ class ImageGenerationResult:
     provider_request_id: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class MeteredImageGenerationResult:
-    """One generated image paired with its settled model-usage event."""
-
-    image: ImageGenerationResult
-    usage_event_id: str
-
-
 class ImageGenerationProviderError(RuntimeError):
     """Safe provider outcome for image-job recovery decisions."""
 
@@ -174,9 +161,8 @@ class ImageProviderDependencies:
     """Short-lived dependencies used to send one family-bound image request.
 
     The binding deliberately contains no credential.  A concrete provider only
-    invokes ``resolve_dispatch_credential`` after the caller has obtained a
-    dispatch permit, which pins the active secret version for that physical
-    request.
+    invokes ``resolve_dispatch_credential`` immediately before sending the
+    physical request and drops the plaintext reference in ``finally``.
     """
 
     transport: ProviderTransport
@@ -530,16 +516,12 @@ class BaseImageGenerationProvider:
     def generate_from_text(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:  # pragma: no cover - interface
         raise NotImplementedError
 
     def generate_from_reference(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:  # pragma: no cover - interface
         raise NotImplementedError
 
@@ -548,10 +530,7 @@ class MockImageGenerationProvider(BaseImageGenerationProvider):
     def generate_from_text(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:
-        del permit
         normalized = _normalize_request(request)
         return ImageGenerationResult(
             prompt=build_ai_image_prompt(normalized),
@@ -563,10 +542,7 @@ class MockImageGenerationProvider(BaseImageGenerationProvider):
     def generate_from_reference(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:
-        del permit
         normalized = _normalize_request(request)
         return ImageGenerationResult(
             prompt=build_ai_image_prompt(normalized),
@@ -594,20 +570,11 @@ class _BoundImageGenerationProvider(BaseImageGenerationProvider):
         *,
         suffix: str,
         payload: Mapping[str, Any],
-        permit: DispatchPermit | None,
         multipart: tuple[bytes, str] | None = None,
     ) -> ProviderResponse:
-        if permit is None:
-            # Family credentials are authorized only through the durable usage
-            # dispatch boundary.  This prevents an unmetered code path from
-            # decrypting a provider key merely because it has a binding.
-            raise ModelUsageContractError("image_dispatch_permit_required")
         credential: DispatchCredential | None = None
         try:
-            credential = self.dependencies.resolve_dispatch_credential(
-                self.binding,
-                permit.credential_secret_version_id,
-            )
+            credential = self.dependencies.resolve_dispatch_credential(self.binding, None)
             headers = {
                 "Accept": "application/json",
                 "Content-Type": "application/json",
@@ -616,8 +583,6 @@ class _BoundImageGenerationProvider(BaseImageGenerationProvider):
                 if not credential.api_key:
                     raise ModelUsageContractError("image_dispatch_credential_required")
                 headers["Authorization"] = f"Bearer {credential.api_key}"
-            if permit.provider_idempotency_key:
-                headers["Idempotency-Key"] = permit.provider_idempotency_key
             url = _binding_endpoint_url(self.binding, suffix)
             if multipart is not None:
                 headers["Content-Type"] = multipart[1]
@@ -657,8 +622,6 @@ class DashScopeImageGenerationProvider(_BoundImageGenerationProvider):
     def generate_from_text(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:
         normalized = _normalize_request(request)
         prompt = build_ai_image_prompt(normalized)
@@ -666,14 +629,11 @@ class DashScopeImageGenerationProvider(_BoundImageGenerationProvider):
             request=normalized,
             prompt=prompt,
             content=[{"text": prompt}],
-            permit=permit,
         )
 
     def generate_from_reference(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:
         normalized = _normalize_request(request)
         prompt = build_ai_image_prompt(normalized)
@@ -684,7 +644,6 @@ class DashScopeImageGenerationProvider(_BoundImageGenerationProvider):
                 {"text": prompt},
                 {"image": _encode_reference_data_uri(normalized.reference_image_bytes, normalized.reference_filename)},
             ],
-            permit=permit,
         )
 
     def _generate(
@@ -693,7 +652,6 @@ class DashScopeImageGenerationProvider(_BoundImageGenerationProvider):
         request: ImageGenerationRequest,
         prompt: str,
         content: list[dict[str, str]],
-        permit: DispatchPermit | None,
     ) -> ImageGenerationResult:
         payload = {
             "model": self.binding.requested_model,
@@ -715,7 +673,6 @@ class DashScopeImageGenerationProvider(_BoundImageGenerationProvider):
             response = self._post_json(
                 suffix=DASHSCOPE_SYNC_ENDPOINT,
                 payload=payload,
-                permit=permit,
             )
             if not 200 <= response.status_code < 300:
                 raise _classify_provider_request_status(response)
@@ -750,8 +707,6 @@ class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
     def generate_from_text(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:
         normalized = _normalize_request(request)
         prompt = build_ai_image_prompt(normalized)
@@ -768,14 +723,11 @@ class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
             payload=payload,
             prompt=prompt,
             output_format=output_format,
-            permit=permit,
         )
 
     def generate_from_reference(
         self,
         request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
     ) -> ImageGenerationResult:
         normalized = _normalize_request(request)
         prompt = build_ai_image_prompt(normalized)
@@ -805,7 +757,6 @@ class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
             payload=payload,
             prompt=prompt,
             output_format=output_format,
-            permit=permit,
             multipart=multipart,
         )
 
@@ -816,14 +767,12 @@ class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
         payload: Mapping[str, Any],
         prompt: str,
         output_format: str,
-        permit: DispatchPermit | None,
         multipart: tuple[bytes, str] | None = None,
     ) -> ImageGenerationResult:
         try:
             response = self._post_json(
                 suffix=endpoint,
                 payload=payload,
-                permit=permit,
                 multipart=multipart,
             )
             if not 200 <= response.status_code < 300:
@@ -933,111 +882,7 @@ class ImageGenerationClient:
             raise ModelUsageContractError("image_reference_provider_not_selected")
         return self.reference_provider.generate_from_reference(request)
 
-    def generate(
-        self,
-        request: ImageGenerationRequest,
-        *,
-        usage_attempt: MeteredProviderAttempt | None = None,
-        usage_adapter: ImageGenerationUsageAdapter | None = None,
-    ) -> ImageGenerationResult | MeteredImageGenerationResult:
-        """Generate one image with an optional reserve → dispatch → settle boundary.
-
-        Provider implementations continue to own their payloads and downloads.
-        This façade is the only path that can send a metered request, so the
-        worker never needs to infer whether an exception happened before or
-        after a remote side effect.
-        """
-
-        if usage_attempt is None:
-            return self._generate_unmetered(request)
-        if usage_adapter is None:
-            raise ModelUsageContractError("model_usage_adapter_required")
-
-        # The job worker may persist its provider-attempt boundary immediately
-        # after authorization.  Reuse that single permit rather than making a
-        # second dispatch transition inside the client.
-        permit = usage_attempt.dispatch_permit or usage_attempt.prepare_dispatch()
-        try:
-            image = self._generate_unmetered(request, permit=permit)
-        except ImageGenerationProviderRejected as exc:
-            try:
-                settlement = usage_attempt.settle(
-                    usage_adapter.confirmed_not_executed_receipt(
-                        permit,
-                        stable_provider_request_id=exc.provider_request_id,
-                    )
-                )
-            except Exception as settlement_exc:
-                self._mark_usage_outcome_uncertain(
-                    usage_attempt,
-                    "image_usage_settlement_failed",
-                )
-                raise ImageGenerationProviderOutcomeUncertain(
-                    "image_usage_settlement_failed",
-                    provider_request_id=exc.provider_request_id,
-                ) from settlement_exc
-            exc.usage_event_id = settlement.event_id
-            raise
-        except ImageGenerationProviderOutcomeUncertain:
-            self._mark_usage_outcome_uncertain(
-                usage_attempt,
-                "image_provider_outcome_uncertain",
-            )
-            raise
-        except Exception as exc:
-            self._mark_usage_outcome_uncertain(
-                usage_attempt,
-                "image_provider_outcome_uncertain",
-            )
-            raise ImageGenerationProviderOutcomeUncertain(
-                "image_provider_outcome_uncertain"
-            ) from exc
-
-        try:
-            settlement = usage_attempt.settle(
-                usage_adapter.receipt_from_provider_success(
-                    permit,
-                    reported_model=image.reported_model or usage_adapter.model,
-                    provider_request_id=image.provider_request_id,
-                )
-            )
-        except Exception as exc:
-            self._mark_usage_outcome_uncertain(
-                usage_attempt,
-                "image_usage_settlement_failed",
-            )
-            raise ImageGenerationProviderOutcomeUncertain(
-                "image_usage_settlement_failed",
-                provider_request_id=image.provider_request_id,
-            ) from exc
-        return MeteredImageGenerationResult(image=image, usage_event_id=settlement.event_id)
-
-    def _generate_unmetered(
-        self,
-        request: ImageGenerationRequest,
-        *,
-        permit: DispatchPermit | None = None,
-    ) -> ImageGenerationResult:
+    def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         if request.mode == ImageGenerationMode.REFERENCE:
-            if self.reference_provider is None:
-                raise ModelUsageContractError("image_reference_provider_not_selected")
-            if permit is None:
-                return self.reference_provider.generate_from_reference(request)
-            return self.reference_provider.generate_from_reference(request, permit=permit)
-        if self.text_provider is None:
-            raise ModelUsageContractError("image_text_provider_not_selected")
-        if permit is None:
-            return self.text_provider.generate_from_text(request)
-        return self.text_provider.generate_from_text(request, permit=permit)
-
-    @staticmethod
-    def _mark_usage_outcome_uncertain(
-        usage_attempt: MeteredProviderAttempt,
-        error_code: str,
-    ) -> None:
-        try:
-            usage_attempt.mark_uncertain(error_code)
-        except Exception:
-            # The worker still records a terminal, non-retryable image job;
-            # never mask an unknown provider outcome with a ledger exception.
-            return
+            return self.generate_from_reference(request)
+        return self.generate_from_text(request)

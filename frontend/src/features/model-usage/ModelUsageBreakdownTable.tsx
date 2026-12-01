@@ -48,18 +48,13 @@ function pricingStatus(item: ModelUsagePersonalBreakdownItem): ReactNode {
   return <span className="model-usage-table-status is-warning">待定价</span>;
 }
 
-function measurementStatus(item: ModelUsagePersonalBreakdownItem): ReactNode {
-  const health = item.measurement_health;
-  if (health.measurement_gap || health.uncertain_attempt_count > 0 || health.known_unmeasured_attempt_count > 0) {
-    return <span className="model-usage-table-status is-warning">需要核对</span>;
-  }
-  if (health.pending_attempt_count > 0) {
-    return <span className="model-usage-table-status is-info">费用确认中</span>;
-  }
-  if (health.estimated_event_count > 0) {
-    return <span className="model-usage-table-status is-info">含估算</span>;
-  }
-  return <span className="model-usage-table-status is-good">已核对</span>;
+function requestCountColumn<Item extends ModelUsagePersonalBreakdownItem>(): Column<Item> {
+  return {
+    key: 'requests',
+    label: '请求次数',
+    className: 'is-numeric',
+    render: (item) => <span className="model-usage-number">{item.request_count} 次</span>,
+  };
 }
 
 function costColumn<Item extends ModelUsagePersonalBreakdownItem>(): Column<Item> {
@@ -83,17 +78,17 @@ function personalColumnsFor(groupBy: ModelUsagePersonalGroupBy): Column<ModelUsa
     case 'daily_capability_cost':
       return [
         { key: 'day', label: '日期与功能', render: (item) => item.local_day ? `${item.local_day} · ${personalDimensionLabel(item, 'capability')}` : item.label },
+        requestCountColumn(),
         costColumn(),
         { key: 'pricing', label: '定价状态', render: pricingStatus },
-        { key: 'measurement', label: '用量状态', render: measurementStatus },
       ];
     case 'capability':
     default:
       return [
         { key: 'capability', label: '功能', render: (item) => personalDimensionLabel(item, groupBy) },
+        requestCountColumn(),
         costColumn(),
         { key: 'pricing', label: '定价状态', render: pricingStatus },
-        { key: 'measurement', label: '用量状态', render: measurementStatus },
       ];
   }
 }
@@ -103,16 +98,16 @@ function familyColumnsFor(groupBy: ModelUsageFamilyGroupBy): Column<ModelUsageFa
     return [
       { key: 'provider', label: '模型服务', render: (item) => item.provider || '—' },
       { key: 'model', label: '模型', render: (item) => item.billing_model || item.label || '—' },
-      { key: 'usage', label: '用量', render: usageValue },
+      requestCountColumn(),
       costColumn(),
     ];
   }
   if (groupBy === 'subject') {
     return [
       { key: 'subject', label: '成员', render: (item) => item.label },
+      requestCountColumn(),
       costColumn(),
       { key: 'pricing', label: '定价状态', render: pricingStatus },
-      { key: 'measurement', label: '用量状态', render: measurementStatus },
     ];
   }
   return personalColumnsFor(groupBy);

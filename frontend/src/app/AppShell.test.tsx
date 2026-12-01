@@ -219,38 +219,6 @@ describe('AppNotificationCenter', () => {
     expect(row).toHaveClass('is-mobile-stacked');
   });
 
-  it('uses separate native controls to open and dismiss an owner usage alert', () => {
-    const onOpenModelUsageAlert = vi.fn();
-    const onDismissModelUsageAlert = vi.fn();
-    const view = renderNotificationCenter({
-      items: [{
-        kind: 'model_usage_alert',
-        notification_id: 'alert-1',
-        alert_id: 'alert-1',
-        severity: 'critical',
-        period: '2026-07',
-        seen: false,
-        title: '模型用量需要处理',
-        description: '请查看模型用量，必要时调整预算或限额。',
-        occurred_at: '2026-07-30T10:00:00.000Z',
-      }],
-      onOpenModelUsageAlert,
-      onDismissModelUsageAlert,
-    });
-
-    click(view.querySelector('.app-notification-trigger'));
-    const openAlertButton = view.querySelector<HTMLButtonElement>('.app-notification-open');
-    expect(openAlertButton?.tagName).toBe('BUTTON');
-    expect(view.querySelector('[role="button"].app-notification-row')).toBeNull();
-    click(openAlertButton ?? null);
-    expect(onOpenModelUsageAlert).toHaveBeenCalledWith(expect.objectContaining({ alert_id: 'alert-1', period: '2026-07' }));
-    expect(view.querySelector('.app-notification-popover')).toBeNull();
-
-    click(view.querySelector('.app-notification-trigger'));
-    click(Array.from(view.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === '清除模型用量需要处理通知') ?? null);
-    expect(onDismissModelUsageAlert).toHaveBeenCalledWith('alert-1');
-  });
-
   it('closes the popover on Escape and outside click', () => {
     const view = renderNotificationCenter({ items: [failedImageJob()] });
     const outsideButton = document.createElement('button');
@@ -331,16 +299,9 @@ describe('AppNotificationCenter', () => {
 
 describe('groupAppNotifications', () => {
   it('orders attention before progress and completion with deterministic recency and capped history', () => {
-    const timestamp = '2026-07-30T10:00:00.000Z';
     const groups = groupAppNotifications([
-      {
-        kind: 'model_usage_alert', notification_id: 'alert-a', alert_id: 'alert-a', severity: 'warning', period: '2026-07', seen: false,
-        title: '模型用量达到提醒线', description: '请查看模型用量。', occurred_at: timestamp,
-      },
-      {
-        kind: 'model_usage_alert', notification_id: 'alert-b', alert_id: 'alert-b', severity: 'critical', period: '2026-07', seen: false,
-        title: '模型用量需要处理', description: '请查看模型用量。', occurred_at: timestamp,
-      },
+      job('failed', { notification_id: 'image:failed-a', occurred_at: '2026-07-30T10:00:00.000Z' }),
+      job('failed', { notification_id: 'image:failed-b', occurred_at: '2026-07-30T10:00:00.000Z' }),
       job('failed', { notification_id: 'image:failed', occurred_at: '2026-07-30T09:00:00.000Z' }),
       job('running', { notification_id: 'image:running', occurred_at: '2026-07-30T08:00:00.000Z' }),
       ...Array.from({ length: 6 }, (_, index) => job('succeeded', {
@@ -350,7 +311,7 @@ describe('groupAppNotifications', () => {
     ]);
 
     expect(groups.map((group) => group.key)).toEqual(['needs_attention', 'in_progress', 'recently_completed']);
-    expect(groups[0]?.items.map((item) => item.notification_id)).toEqual(['alert-b', 'alert-a', 'image:failed']);
+    expect(groups[0]?.items.map((item) => item.notification_id)).toEqual(['image:failed-b', 'image:failed-a', 'image:failed']);
     expect(groups[1]?.items.map((item) => item.notification_id)).toEqual(['image:running']);
     expect(groups[2]?.items).toHaveLength(5);
     expect(groups[2]?.items.map((item) => item.notification_id)).not.toContain('image:success-0');

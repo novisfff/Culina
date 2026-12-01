@@ -471,3 +471,75 @@ def test_mysql_upgrade_downgrade_upgrade_is_reversible(
     ) == 0
     database.upgrade("2d3e4f5a6b7c")
     assert database.current_revision() == "2d3e4f5a6b7c"
+
+
+def test_mysql_upgrade_to_head_slims_model_usage_tables(
+    mysql_alembic_database: MySqlAlembicDatabase,
+) -> None:
+    database = mysql_alembic_database
+    database.upgrade("1c2d3e4f5a6b")
+    database.seed_existing_families()
+    database.upgrade("f9a0b1c2d3e4")
+    context = _claim_context(database)
+    _insert_event(
+        database,
+        context,
+        row_id="event-pre-slim",
+        attempt_key="pre-slim-attempt-1",
+        client_attempt_id="mua-pre-slim",
+    )
+    database.execute(
+        """
+        INSERT INTO search_index_jobs (
+            id, family_id, user_id, entity_type, entity_id, target_name, status,
+            vector_status, attempt_count, error, error_code,
+            budget_blocked_period_start, budget_blocked_policy_version_id,
+            created_at, updated_at
+        ) VALUES (
+            'job-legacy-blocked', :family_id, 'user-a', 'ingredient', 'ing-legacy', '番茄',
+            'budget_blocked', 'pending', 0, '预算受限', 'model_usage_budget_exceeded',
+            :now, :policy_version_id, :now, :now
+        )
+        """,
+        context,
+    )
+
+    database.upgrade("head")
+    assert database.current_revision() == "g0b1c2d3e4f5"
+
+    remaining_tables = {
+        row[0]
+        for row in database.rows(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = DATABASE() AND table_name LIKE 'model_usage_%'"
+        )
+    }
+    assert remaining_tables == {
+        "model_usage_price_versions",
+        "model_usage_price_rates",
+        "model_usage_subjects",
+        "model_usage_events",
+        "model_usage_event_meters",
+    }
+
+    event_columns = {
+        row[0]
+        for row in database.rows(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = DATABASE() AND table_name = 'model_usage_events'"
+        )
+    }
+    for dropped_col in (
+        "reservation_id",
+        "policy_version_id",
+        "dispatch_policy_version_id",
+        "fail_open_proof_id",
+    ):
+        assert dropped_col not in event_columns
+
+    assert database.scalar("SELECT COUNT(*) FROM model_usage_events WHERE id = 'event-pre-slim'") == 1
+    assert database.rows(
+        "SELECT status, vector_status, error, error_code, "
+        "budget_blocked_period_start, budget_blocked_policy_version_id "
+        "FROM search_index_jobs WHERE id = 'job-legacy-blocked'"
+    ) == [("queued", "pending", None, None, None, None)]

@@ -646,19 +646,18 @@ const homePlanItems = [
   },
 ];
 
-const modelUsageAlertsFixture = [
+const p0AttentionSearchIndexJobsFixture = [
   {
-    id: 'alert-model-usage-p0',
-    period: '2026-06',
-    threshold: '0.800000000000',
-    budget_cny: '80.000000000000',
-    settled_value: '64.000000000000',
-    adjustment_value: '0.000000000000',
-    effective_spend_cny: '64.500000000000',
-    severity: 'critical',
-    seen_at: null,
-    dismissed_at: null,
-    created_at: '2026-06-06T01:00:00.000Z',
+    job_id: 'search-index-p0-attention',
+    status: 'failed',
+    error: '番茄的食材搜索更新失败，可以直接重试',
+    error_code: null,
+    entity_type: 'ingredient',
+    entity_id: 'ing-tomato',
+    target_name: '番茄',
+    vector_status: 'failed',
+    created_at: '2026-07-12T00:50:00.000Z',
+    completed_at: '2026-07-12T00:51:00.000Z',
   },
 ];
 
@@ -1022,6 +1021,7 @@ const p0Fixtures = {
     supports_vision: false,
     status: 'ready',
     detail: 'AI 已就绪。',
+    usage_mode: 'simple',
     capabilities: {},
   },
   '/api/auth/me': authSnapshot,
@@ -1046,7 +1046,7 @@ const p0Fixtures = {
   '/api/media/ai-render/active': [],
   '/api/members': [member],
   '/api/recipes': [recipe],
-  '/api/search/index-jobs/active': [],
+  '/api/search/index-jobs/active': p0AttentionSearchIndexJobsFixture,
   '/api/shopping-list': shoppingItems,
 };
 
@@ -1210,11 +1210,6 @@ export async function installApiMocks(context, unexpectedRequests, options = {})
       };
       mealLogs.push(result.meal_log);
       await fulfillJson(route, result);
-      return;
-    }
-
-    if (request.method() === 'GET' && url.pathname === '/api/model-usage/alerts') {
-      await fulfillJson(route, modelUsageAlertsFixture);
       return;
     }
 

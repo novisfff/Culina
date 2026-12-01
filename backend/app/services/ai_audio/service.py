@@ -14,7 +14,6 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.enums import ModelUsageCapability
 from app.core.utils import utcnow
 from app.db.session import SessionLocal
 from app.services.ai_audio.config import (
@@ -53,15 +52,7 @@ from app.services.family_model_settings.resolver import (
 )
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import ResolvedCapabilityBinding
-from app.services.model_usage.adapters.audio import AudioUsageAdapter
-from app.services.model_usage.adapters.realtime_audio import RealtimeAudioUsageAdapter
-from app.services.model_usage.errors import (
-    ModelUsageBlocked,
-    ModelUsageContractError,
-    ModelUsageError,
-)
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.preflight import decode_receipt_integrity_keyring
+from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
 
 
 class SpeechResultCache:
@@ -146,18 +137,6 @@ def _duration_error_response(exc: AudioDurationError) -> HTTPException:
     )
 
 
-def _usage_block_response(exc: ModelUsageBlocked, *, capability: ModelUsageCapability) -> HTTPException:
-    message = (
-        "当前语音额度受限，请改用文字输入。"
-        if capability is ModelUsageCapability.STT
-        else "当前无法生成语音，文字内容仍可使用。"
-    )
-    return HTTPException(
-        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        detail={"code": exc.code, "message": message},
-    )
-
-
 def _usage_error_response(exc: ModelUsageError | ModelUsageContractError) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -212,11 +191,7 @@ class AIAudioService:
             result = provider.transcribe(measured_request)
         except FamilyModelSettingsError as exc:
             raise audio_capability_error(exc) from exc
-        except ModelUsageBlocked as exc:
-            raise _usage_block_response(exc, capability=ModelUsageCapability.STT) from exc
-        except ModelUsageError as exc:
-            raise _usage_error_response(exc) from exc
-        except ModelUsageContractError as exc:
+        except (ModelUsageError, ModelUsageContractError) as exc:
             raise _usage_error_response(exc) from exc
         return replace(result, duration_seconds=float(measured))
 
@@ -250,11 +225,7 @@ class AIAudioService:
             result = self._http_provider(config).synthesize(replace(request, text=text))
         except FamilyModelSettingsError as exc:
             raise audio_capability_error(exc) from exc
-        except ModelUsageBlocked as exc:
-            raise _usage_block_response(exc, capability=ModelUsageCapability.TTS) from exc
-        except ModelUsageError as exc:
-            raise _usage_error_response(exc) from exc
-        except ModelUsageContractError as exc:
+        except (ModelUsageError, ModelUsageContractError) as exc:
             raise _usage_error_response(exc) from exc
         self.cache.put(cache_key, result)
         return result
@@ -323,7 +294,6 @@ class AIAudioService:
         try:
             binding = self._binding("realtime_audio")
             provider = self._realtime_provider(binding)
-            adapter = self._realtime_usage_adapter(binding)
         except FamilyModelSettingsError as exc:
             raise audio_capability_error(exc) from exc
         except (ModelUsageError, ModelUsageContractError) as exc:
@@ -353,8 +323,8 @@ class AIAudioService:
         )
         state.realtime_usage_scope = RealtimeProviderScope(
             session=state,
-            usage_adapter=adapter,
-            schedule_deadlines=register,
+            binding=binding,
+            session_factory=self.dependencies.session_factory,
         )
         if register:
             realtime_voice_session_store.put(state)
@@ -394,30 +364,17 @@ class AIAudioService:
         binding = config.binding
         resolver = self._resolver()
         dependencies = self._provider_dependencies(resolver)
-        adapter = AudioUsageAdapter(
-            usage_facade=ModelUsageFacade(session_factory=self.dependencies.session_factory),
-            session_factory=self.dependencies.session_factory,
-            signer=decode_receipt_integrity_keyring(
-                self.dependencies.settings_factory()
-            ).signer(),
-            capability=(
-                ModelUsageCapability.STT
-                if binding.capability == "stt"
-                else ModelUsageCapability.TTS
-            ),
-            binding=binding,
-        )
         if binding.adapter_kind == "openai_compatible_http":
             return OpenAIAudioProvider(
                 config,
                 dependencies=dependencies,
-                usage_adapter=adapter,
+                session_factory=self.dependencies.session_factory,
             )
         if binding.adapter_kind == "dashscope":
             return DashScopeAudioProvider(
                 config,
                 dependencies=dependencies,
-                usage_adapter=adapter,
+                session_factory=self.dependencies.session_factory,
             )
         raise FamilyModelSettingsError("family_model_provider_protocol_unsupported")
 
@@ -429,19 +386,6 @@ class AIAudioService:
         return RealtimeAudioProvider(
             resolved_audio_provider_config(binding),
             dependencies=self._provider_dependencies(resolver),
-        )
-
-    def _realtime_usage_adapter(
-        self,
-        binding: ResolvedCapabilityBinding,
-    ) -> RealtimeAudioUsageAdapter:
-        return RealtimeAudioUsageAdapter(
-            usage_facade=ModelUsageFacade(session_factory=self.dependencies.session_factory),
-            session_factory=self.dependencies.session_factory,
-            signer=decode_receipt_integrity_keyring(
-                self.dependencies.settings_factory()
-            ).signer(),
-            binding=binding,
         )
 
     def _require_request_scope(self, family_id: str, user_id: str) -> None:

@@ -6,7 +6,7 @@ from app.models.domain import SearchDocument
 from app.services.search.hybrid import HybridSearchResult, _sort_with_rerank
 from app.services.search.rerank import RerankResult
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
-from app.services.model_usage.errors import ModelUsageBlocked
+from app.services.model_usage.errors import ModelUsageError
 from app.services.model_usage.types import UsageAttribution
 from tests.search._support import FakeRerankClient
 
@@ -55,7 +55,7 @@ class BudgetBlockedRerankClient:
         del query, documents, top_n
         self.attribution = attribution
         self.attempt_key = attempt_key
-        raise ModelUsageBlocked("model_usage_capability_limit_exceeded")
+        raise ModelUsageError("model_usage_capability_limit_exceeded")
 
 
 def test_sort_with_rerank_assigns_separate_exact_rerank_and_literal_buckets() -> None:

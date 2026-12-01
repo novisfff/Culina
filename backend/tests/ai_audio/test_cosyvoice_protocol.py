@@ -107,13 +107,13 @@ def setup(*, model='cosyvoice-v3-plus', voice=None, output_format='wav', failure
         http_dialer=SimpleNamespace(request=unexpected_http),
     )
 
-    def credential(resolved, secret):
-        assert resolved is binding and secret == 'secret-rotated'
+    def credential(resolved, secret=None):
+        assert resolved is binding
         timeline.append('credential')
         return DispatchCredential('family-a', 'profile-a', secret, 'synthetic-key')
 
     provider = DashScopeAudioProvider(resolved_audio_provider_config(binding),
-        dependencies=AudioProviderDependencies(transport, credential), usage_adapter=_AudioAdapter(binding, timeline))
+        dependencies=AudioProviderDependencies(transport, credential))
     return binding, provider, transport, sockets, timeline
 
 
@@ -132,12 +132,12 @@ def test_runtime_uses_cosyvoice_task_protocol_and_returns_binary_audio(model, vo
     assert socket.sent[0]['payload']['parameters']['voice'] == expected_voice
     assert socket.sent[1]['payload']['input']['text'] == _speech_request().text
     assert socket.closed
-    assert timeline == ['begin', 'dispatch', 'credential', 'connect', 'receipt', 'settle']
+    assert timeline == ['credential', 'connect']
 
 
 def test_cosyvoice_capability_probe_uses_the_same_task_protocol_and_audio_preview():
     binding, _, transport, sockets, _ = setup()
-    response = _run_http_probe(binding=binding, permit=SimpleNamespace(provider_idempotency_key='test-probe'),
+    response = _run_http_probe(binding=binding,
         credential=DispatchCredential('family-a', 'profile-a', None, 'synthetic-key'), transport=transport)
     assert response.status_code == 200
     assert audio_preview(binding, response, transport).startswith('data:audio/wav;base64,')
@@ -152,7 +152,7 @@ def test_cosyvoice_failure_closes_and_retains_uncertainty_without_resending(fail
         provider.synthesize(_speech_request())
     assert exc.value.status_code == 502
     assert len(sockets) == 1 and sockets[0].closed
-    assert timeline == ['begin', 'dispatch', 'credential', 'connect', 'uncertain:audio_provider_result_unavailable']
+    assert timeline == ['credential', 'connect']
 
 
 def test_cosyvoice_bounds_total_binary_audio_before_settlement():
@@ -160,14 +160,13 @@ def test_cosyvoice_bounds_total_binary_audio_before_settlement():
     with pytest.raises(HTTPException):
         provider.synthesize(_speech_request())
     assert sockets[0].closed
-    assert 'settle' not in timeline and timeline[-1] == 'uncertain:audio_provider_result_unavailable'
+    assert timeline == ['credential', 'connect']
 
 
 def test_cosyvoice_derives_native_websocket_when_binding_has_no_websocket_endpoint():
     binding, _, transport, sockets, timeline = setup()
     binding = replace(binding, websocket_endpoint=None)
     provider = DashScopeAudioProvider(resolved_audio_provider_config(binding),
-        dependencies=AudioProviderDependencies(transport, lambda resolved, secret: DispatchCredential('family-a', 'profile-a', secret, 'synthetic-key')),
-        usage_adapter=_AudioAdapter(binding, timeline))
+        dependencies=AudioProviderDependencies(transport, lambda resolved, secret=None: DispatchCredential('family-a', 'profile-a', secret, 'synthetic-key')))
     assert provider.synthesize(_speech_request()).audio_bytes == silence_wav()
     assert sockets[0].closed

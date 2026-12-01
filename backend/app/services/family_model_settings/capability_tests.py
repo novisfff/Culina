@@ -27,11 +27,9 @@ from app.core.enums import (
     FamilyModelPricePurpose,
     ModelUsageAttributionKind,
     ModelUsageCapability,
-    ModelUsageExecutionCertainty,
     ModelUsageMeasurementStatus,
     ModelUsageMeter,
     ModelUsageOperationSource,
-    ModelUsageProviderOutcome,
 )
 from app.core.utils import create_id, utcnow
 from app.db.session import SessionLocal
@@ -84,8 +82,6 @@ from app.services.family_model_settings.validation import (
     price_checksum,
     validate_family_model_capability,
 )
-from app.services.model_usage.adapters.base import MeteredProviderAdapter
-from app.services.model_usage.errors import ModelUsageBlocked, ModelUsageError
 from app.services.model_usage.estimators import (
     estimate_embedding,
     estimate_image_generation,
@@ -95,16 +91,13 @@ from app.services.model_usage.estimators import (
     estimate_stt,
     estimate_tts,
 )
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.preflight import decode_receipt_integrity_keyring
-from app.services.model_usage.receipts import ProviderUsageReceiptSigner
+from app.services.model_usage.simple_recorder import (
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+)
 from app.services.model_usage.types import (
-    DispatchPermit,
-    ProviderUsageReceipt,
     UsageAttribution,
-    UsageContext,
     UsageEstimate,
-    receipt_identity_from_permit,
 )
 
 
@@ -179,8 +172,6 @@ class CapabilityTestDependencies:
     cipher: FamilyModelCredentialCipher
     network_policy: ProviderNetworkPolicy
     transport: ProviderTransport
-    usage_facade: ModelUsageFacade
-    signer: ProviderUsageReceiptSigner
     session_factory: Callable[[], Session] = SessionLocal
     now: Callable[[], datetime] = utcnow
 
@@ -209,16 +200,12 @@ def _binding_url(binding: ResolvedCapabilityBinding, suffix: str) -> str:
 def _headers(
     binding: ResolvedCapabilityBinding,
     credential: DispatchCredential,
-    *,
-    permit: DispatchPermit | None = None,
 ) -> dict[str, str]:
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     if binding.auth_mode == "api_key":
         if not credential.api_key:
             raise FamilyModelSecretUnavailable()
         headers["Authorization"] = f"Bearer {credential.api_key}"
-    if permit is not None and permit.provider_idempotency_key:
-        headers["Idempotency-Key"] = permit.provider_idempotency_key
     return headers
 
 
@@ -343,99 +330,21 @@ def _estimate(binding: ResolvedCapabilityBinding) -> UsageEstimate:
     raise FamilyModelProviderProtocolUnsupported()
 
 
-def _usage_context(
-    command: CapabilityTestCommand,
-    *,
-    binding: ResolvedCapabilityBinding,
-    receipt_id: str,
-) -> UsageContext:
-    return UsageContext(
-        attribution=UsageAttribution(
-            family_id=command.family_id,
-            attribution_kind=ModelUsageAttributionKind.USER,
-            actor_user_id=command.actor_user_id,
-            operation_source=ModelUsageOperationSource.INTERACTIVE,
-            logical_operation_id=f"family-model-capability-test:{receipt_id}",
-        ),
-        capability=ModelUsageCapability(binding.capability),
-        provider=binding.provider_profile_id,
-        requested_model=binding.requested_model,
-        billing_model=binding.billing_model,
-        variant_key=binding.variant_key,
-        operation_kind="family_model_capability_test",
-        attempt_key=(
-            f"family-model-capability-test:{receipt_id}:{binding.capability}:{binding.variant_key}"
-        ),
-        client_attempt_id=f"family-model-capability-test:{receipt_id}",
-        config_revision_id=binding.config_revision_id,
-        provider_profile_id=binding.provider_profile_id,
-        provider_profile_version_id=binding.provider_profile_version_id,
-    )
-
-
-def _receipt(
-    permit: DispatchPermit,
-    *,
-    signer: ProviderUsageReceiptSigner,
-    outcome: ModelUsageProviderOutcome,
-    certainty: ModelUsageExecutionCertainty,
-    completed_at: datetime,
-) -> ProviderUsageReceipt:
-    return signer.sign(
-        ProviderUsageReceipt(
-            reservation_id=permit.reservation_id,
-            family_id=permit.family_id,
-            subject_key=permit.subject_key,
-            capability=permit.capability,
-            provider=permit.provider,
-            requested_model=permit.requested_model,
-            reported_model=(permit.requested_model if outcome is ModelUsageProviderOutcome.SUCCEEDED else None),
-            billing_model=permit.billing_model,
-            variant_key=permit.variant_key,
-            billing_scheme_key=permit.billing_scheme_key,
-            attempt_key=permit.attempt_key,
-            fingerprint=permit.fingerprint,
-            client_attempt_id=permit.client_attempt_id,
-            policy_version_id=permit.policy_version_id,
-            dispatch_policy_version_id=permit.dispatch_policy_version_id,
-            provider_request_id=None,
-            provider_outcome=outcome,
-            execution_certainty=certainty,
-            measurement_status=ModelUsageMeasurementStatus.ESTIMATED,
-            pricing_status=permit.pricing_status,
-            period=permit.period,
-            meters=permit.required_meters,
-            meter_watermarks=(),
-            dispatched_at=permit.dispatched_at,
-            completed_at=completed_at,
-            price_version_id=permit.price_version_id,
-            price_snapshot=permit.price_snapshot,
-            price_snapshot_checksum=permit.price_snapshot_checksum,
-            fail_open_proof_id=permit.fail_open_proof_id,
-            integrity_key_id="",
-            integrity_hmac="",
-            required_meters=permit.required_meters,
-            **receipt_identity_from_permit(permit),
-        )
-    )
-
-
 def _run_http_probe(
     *,
     binding: ResolvedCapabilityBinding,
-    permit: DispatchPermit,
     credential: DispatchCredential,
     transport: ProviderTransport,
 ) -> ProviderResponse:
     if binding.adapter_kind == 'dashscope' and binding.capability == 'tts' and is_cosyvoice_model(binding.requested_model):
         return cosyvoice.synthesize(
-            binding, transport=transport, headers=_headers(binding, credential, permit=permit),
+            binding, transport=transport, headers=_headers(binding, credential),
             text='能力测试。', voice=binding.options.get('voice'),
             output_format=binding.options.get('output_format') or 'mp3',
             timeout_seconds=20, max_audio_bytes=512 * 1024,
         )
     suffix, payload = _http_probe_request(binding)
-    headers = _headers(binding, credential, permit=permit)
+    headers = _headers(binding, credential)
     url = _binding_url(binding, suffix)
     if binding.adapter_kind == "dashscope" and binding.capability == "llm":
         url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
@@ -1083,35 +992,10 @@ def run_family_capability_test(
     # idempotency claim.
     db.commit()
     now = dependencies.now()
-    adapter = MeteredProviderAdapter(
-        usage_facade=dependencies.usage_facade,
-        session_factory=dependencies.session_factory,
-        signer=dependencies.signer,
-        clock=dependencies.now,
-    )
-    try:
-        attempt = adapter.start_attempt(
-            _usage_context(command, binding=binding, receipt_id=claim.receipt.id),
-            _estimate(binding),
-            fingerprint=dependencies.signer.request_fingerprint(
-                f"{claim.receipt.id}:{binding.capability}:{binding.variant_key}".encode("utf-8")
-            ),
-            at=now,
-        )
-    except ModelUsageBlocked:
-        result = _safe_result(command, status="blocked", now=now)
-        return _complete_result(db, claim=claim, result=result, result_id=None)
-    except ModelUsageError as exc:
-        raise FamilyModelProviderTransportError("family_model_capability_test_ledger_failed") from exc
-
-    permit = attempt.prepare_dispatch(at=now)
     credential: DispatchCredential | None = None
     provider_response: ProviderResponse | None = None
     try:
-        credential = resolver.resolve_dispatch_credential(
-            binding,
-            permit.credential_secret_version_id,
-        )
+        credential = resolver.resolve_dispatch_credential(binding, None)
         runner = CAPABILITY_TEST_RUNNERS[binding.capability]
         if binding.capability == "realtime_audio":
             runner(binding=binding, credential=credential, transport=dependencies.transport)
@@ -1119,28 +1003,14 @@ def run_family_capability_test(
         else:
             provider_response = runner(
                 binding=binding,
-                permit=permit,
                 credential=credential,
                 transport=dependencies.transport,
             )
             response_status = provider_response.status_code
     except (FamilyModelSecretUnavailable, FamilyModelProviderProtocolUnsupported):
-        attempt.settle(
-            _receipt(
-                permit,
-                signer=dependencies.signer,
-                outcome=ModelUsageProviderOutcome.NOT_BILLED,
-                certainty=ModelUsageExecutionCertainty.CONFIRMED_NOT_EXECUTED,
-                completed_at=dependencies.now(),
-            )
-        )
         result = _safe_result(command, status="failed", now=dependencies.now())
         return _complete_result(db, claim=claim, result=result, result_id=None)
     except Exception as exc:
-        # Network outcomes after dispatch are ambiguous.  Preserve the
-        # reservation as uncertain and keep the operation pending so a replay
-        # cannot silently transmit the same billable test twice.
-        attempt.mark_uncertain("family_model_capability_test_result_unknown")
         raise FamilyModelProviderTransportError(
             "family_model_capability_test_transport_failed"
         ) from exc
@@ -1148,19 +1018,9 @@ def run_family_capability_test(
         credential = None
 
     if not 200 <= response_status < 300 and response_status not in {400, 401, 403, 404, 405, 406, 413, 415, 422, 429}:
-        attempt.mark_uncertain("family_model_capability_test_result_unknown")
         raise FamilyModelProviderTransportError("family_model_capability_test_transport_failed")
 
     if not 200 <= response_status < 300:
-        settlement = attempt.settle(
-            _receipt(
-                permit,
-                signer=dependencies.signer,
-                outcome=ModelUsageProviderOutcome.NOT_BILLED,
-                certainty=ModelUsageExecutionCertainty.CONFIRMED_NOT_EXECUTED,
-                completed_at=dependencies.now(),
-            )
-        )
         result = _safe_result(
             command,
             status="failed",
@@ -1169,19 +1029,33 @@ def run_family_capability_test(
             if provider_response is not None
             else None,
         )
-        return _complete_result(db, claim=claim, result=result, result_id=settlement.event_id)
+        return _complete_result(db, claim=claim, result=result, result_id=None)
 
-    settlement = attempt.settle(
-        _receipt(
-            permit,
-            signer=dependencies.signer,
-            outcome=ModelUsageProviderOutcome.SUCCEEDED,
-            certainty=ModelUsageExecutionCertainty.CONFIRMED_EXECUTED,
+    usage_event_id = record_simple_usage(
+        build_simple_usage_record_for_binding(
+            binding=binding,
+            attribution=UsageAttribution(
+                family_id=command.family_id,
+                attribution_kind=ModelUsageAttributionKind.USER,
+                actor_user_id=command.actor_user_id,
+                operation_source=ModelUsageOperationSource.INTERACTIVE,
+                logical_operation_id=f"family-model-capability-test:{claim.receipt.id}",
+            ),
+            meters=_estimate(binding).meters,
+            measurement_status=ModelUsageMeasurementStatus.ESTIMATED,
+            reported_model=binding.requested_model,
+            attempt_key=(
+                f"family-model-capability-test:{claim.receipt.id}:"
+                f"{binding.capability}:{binding.variant_key}"
+            ),
+            dispatched_at=now,
             completed_at=dependencies.now(),
-        )
+            estimation_reason="capability_test_probe",
+        ),
+        session_factory=dependencies.session_factory,
     )
     # A 2xx request may have been billed even when its content is unusable.
-    # Keep the settled event, but never label that capability test successful.
+    # Keep the recorded event, but never label that capability test successful.
     try:
         preview = None
         if binding.capability == "tts" and provider_response is not None:
@@ -1193,7 +1067,7 @@ def run_family_capability_test(
     except Exception:
         result = _safe_result(command, status="failed", now=dependencies.now(),
                               detail="服务已响应，但返回内容与功能配置不符。请检查模型能力、协议或向量维度；本次请求可能已计费。")
-    return _complete_result(db, claim=claim, result=result, result_id=settlement.event_id)
+    return _complete_result(db, claim=claim, result=result, result_id=usage_event_id)
 
 
 # A named registry keeps capability additions reviewable.  Its values are the

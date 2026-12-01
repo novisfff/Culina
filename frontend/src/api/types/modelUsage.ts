@@ -28,6 +28,7 @@ export type ModelUsageMeter =
   | 'request_units';
 
 export type ModelUsageScope = 'me' | 'family';
+export type ModelUsageMode = 'off' | 'simple';
 export type ModelUsagePersonalGroupBy =
   | 'capability'
   | 'meter'
@@ -47,8 +48,6 @@ export interface ModelUsagePersonalRequestLog {
   id: string;
   occurred_at: string;
   capability: ModelUsageCapability;
-  provider_outcome: string;
-  execution_certainty: string;
   measurement_status: string;
   pricing_status: string;
   meters: ModelUsageRequestMeter[];
@@ -70,6 +69,7 @@ export interface ModelUsagePersonalRequestLogPage {
   date_to: string;
   scope: 'me';
   source: 'raw';
+  usage_mode: ModelUsageMode;
   items: ModelUsagePersonalRequestLog[];
   total: number;
   limit: number;
@@ -82,6 +82,7 @@ export interface ModelUsageFamilyRequestLogPage {
   date_to: string;
   scope: 'family';
   source: 'raw';
+  usage_mode: ModelUsageMode;
   items: ModelUsageFamilyRequestLog[];
   total: number;
   limit: number;
@@ -96,7 +97,7 @@ export interface ModelUsagePersonalRequestFilters {
   date_from: string;
   date_to: string;
   capability?: ModelUsageCapability;
-  status?: 'priced' | 'estimated' | 'unpriced' | 'needs_review';
+  status?: 'priced' | 'estimated' | 'unpriced';
   limit?: number;
   offset?: number;
 }
@@ -453,58 +454,17 @@ export interface FamilyModelSearchReplacementMutationPayload {
   base_settings_version_number: number;
   idempotency_key: string;
 }
-export type ModelUsageLimitKind = 'cost' | 'meter';
-export type ModelUsageMemberBudgetState =
-  | 'sufficient'
-  | 'approaching_limit'
-  | 'alert_threshold_reached'
-  | 'capability_degraded'
-  | 'measurement_unavailable';
-export type ModelUsageIncidentCoverage = 'exact_scope' | 'partial_scope' | 'unknown_scope';
-
 export type ModelUsageErrorCode =
-  | 'model_usage_adjustment_window_closed'
-  | 'model_usage_alert_not_found'
-  | 'model_usage_attempt_already_accounted'
-  | 'model_usage_attempt_conflict'
   | 'model_usage_budget_exceeded'
   | 'model_usage_capability_limit_exceeded'
-  | 'model_usage_dispatch_recovery_required'
   | 'model_usage_future_period_not_allowed'
-  | 'model_usage_guardrail_quantity_unavailable'
-  | 'model_usage_historical_rollup_not_found'
   | 'model_usage_invalid_group_by'
   | 'model_usage_invalid_period'
   | 'model_usage_ledger_unavailable'
-  | 'model_usage_missing_price_confirmation_required'
-  | 'model_usage_policy_conflict'
-  | 'model_usage_policy_validation_error'
-  | 'model_usage_price_unavailable'
-  | 'model_usage_query_unavailable'
-  | 'model_usage_settlement_pending';
-
-export interface ModelUsageGapInterval {
-  started_at: string;
-  ended_at: string;
-  scope: string[];
-  coverage: ModelUsageIncidentCoverage;
-}
-
-export interface ModelUsageMeasurementHealth {
-  exact_event_count: number;
-  estimated_event_count: number;
-  unpriced_event_count: number;
-  uncertain_attempt_count: number;
-  pending_attempt_count: number;
-  unresolved_unknown_execution_attempt_count: number;
-  conservative_estimated_cost_cny: string | null;
-  known_unmeasured_attempt_count: number;
-  measurement_gap: boolean;
-  measurement_gap_scope: string[];
-  gap_intervals: ModelUsageGapInterval[];
-}
+  | 'model_usage_query_unavailable';
 
 export interface ModelUsageCostSummary {
+  request_count: number;
   known_priced_cost_cny: string;
   pricing_complete: boolean;
   unpriced_event_count: number;
@@ -519,24 +479,17 @@ export interface ModelUsageMeterTotal {
 export interface ModelUsageOverviewBase extends ModelUsageCostSummary {
   family_id: string;
   period: string;
-  source: 'raw' | 'rollup';
-  is_partial_period: boolean;
-  tracking_started_at?: string | null;
+  source: 'raw';
+  usage_mode: ModelUsageMode;
   meter_totals: ModelUsageMeterTotal[];
-  measurement_health: ModelUsageMeasurementHealth;
 }
 
 export interface ModelUsagePersonalOverview extends ModelUsageOverviewBase {
   scope: 'me';
-  family_budget_state: ModelUsageMemberBudgetState;
 }
 
 export interface ModelUsageFamilyOverview extends ModelUsageOverviewBase {
   scope: 'family';
-  monthly_budget_cny: string | null;
-  effective_spend_cny: string;
-  reserved_cost_cny: string;
-  hard_limit_enabled: boolean;
 }
 
 export interface ModelUsagePersonalBreakdownItem extends ModelUsageCostSummary {
@@ -545,7 +498,6 @@ export interface ModelUsagePersonalBreakdownItem extends ModelUsageCostSummary {
   meter?: ModelUsageMeter | null;
   meter_total?: string | null;
   local_day?: string | null;
-  measurement_health: ModelUsageMeasurementHealth;
 }
 
 /** Owner-only diagnostic aggregate. Provider/model identity is not optional in the personal branch. */
@@ -561,8 +513,8 @@ export type ModelUsageBreakdownItem =
 export interface ModelUsageBreakdownBase {
   family_id: string;
   period: string;
-  source: 'raw' | 'rollup';
-  is_partial_period: boolean;
+  source: 'raw';
+  usage_mode: ModelUsageMode;
 }
 
 export interface ModelUsagePersonalBreakdown extends ModelUsageBreakdownBase {
@@ -578,50 +530,3 @@ export interface ModelUsageFamilyBreakdown extends ModelUsageBreakdownBase {
 }
 
 export type ModelUsageBreakdown = ModelUsagePersonalBreakdown | ModelUsageFamilyBreakdown;
-
-export interface ModelUsageCapabilityLimit {
-  capability: ModelUsageCapability;
-  limit_kind: ModelUsageLimitKind;
-  meter: ModelUsageMeter | null;
-  limit_value: string;
-  enabled: boolean;
-}
-
-export interface ModelUsagePolicy {
-  version_number: number;
-  monthly_budget_cny: string | null;
-  alerts_enabled: boolean;
-  hard_limit_enabled: boolean;
-  budget_alert_revision: number;
-  capability_limits: ModelUsageCapabilityLimit[];
-  effective_at: string;
-}
-
-export interface UpdateModelUsagePolicyPayload {
-  base_version_number: number;
-  monthly_budget_cny: string | null;
-  alerts_enabled: boolean;
-  hard_limit_enabled: boolean;
-  capability_limits: ModelUsageCapabilityLimit[];
-  confirm_missing_price_impact: boolean;
-}
-
-export interface ModelUsageAlertReceipt {
-  alert_id: string;
-  seen_at: string | null;
-  dismissed_at: string | null;
-}
-
-export interface ModelUsageAlert {
-  id: string;
-  period: string;
-  threshold: string;
-  budget_cny: string;
-  settled_value: string;
-  adjustment_value: string;
-  effective_spend_cny: string;
-  severity: 'warning' | 'critical';
-  seen_at: string | null;
-  dismissed_at: string | null;
-  created_at: string;
-}

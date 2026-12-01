@@ -26,7 +26,7 @@ from app.services.ai_audio.realtime import (
 from app.services.ai_audio.service import AIAudioService
 
 class _Scope:
-    async def finish_current_lease_once(self, **_kwargs):
+    async def record_session_usage_once(self, **_kwargs):
         return SimpleNamespace(decision="ended", error_code=None)
 
 
@@ -222,11 +222,11 @@ def test_realtime_ws_session_expired_finalizes_lease_and_hangup_teardown_runs_on
     finish_calls: list[str] = []
 
     class _RecordingPendingScope:
-        async def finish_current_lease_once(self, *, completion_reason: str, **_kwargs):
+        async def record_session_usage_once(self, *, completion_reason: str, **_kwargs):
             finish_calls.append(completion_reason)
-            return SimpleNamespace(decision="settlement_pending", error_code="settlement_pending")
+            return SimpleNamespace(decision="ended", error_code=None)
 
-    # 1. Hangup with settlement_pending must finalize lease once and not send on closed socket.
+    # 1. Hangup must record session usage once and close cleanly.
     hangup_ticket = create_realtime_websocket_ticket(
         session_id="voice-a",
         family_id="family-a",
@@ -241,11 +241,10 @@ def test_realtime_ws_session_expired_finalizes_lease_and_hangup_teardown_runs_on
     ) as ws:
         assert ws.receive_json()["status"] == "listening"
         ws.send_json({"type": "hangup"})
-        assert ws.receive_json()["type"] == "usage_limit"
         assert ws.receive_json()["status"] == "closed"
     assert finish_calls == ["hangup"]
 
-    # 2. Expired session on next turn must finalize active lease once before closing.
+    # 2. Expired session on next turn must record session usage once before closing.
     finish_calls.clear()
     expired_ticket = create_realtime_websocket_ticket(
         session_id="voice-a",
@@ -262,7 +261,6 @@ def test_realtime_ws_session_expired_finalizes_lease_and_hangup_teardown_runs_on
         assert ws.receive_json()["status"] == "listening"
         expired_state.expires_at = utcnow() - timedelta(seconds=1)
         ws.send_json({"type": "user_transcript_done", "text": "继续"})
-        assert ws.receive_json()["type"] == "usage_limit"
         expired_err = ws.receive_json()
         assert expired_err["type"] == "error"
         assert "到期" in expired_err["message"]

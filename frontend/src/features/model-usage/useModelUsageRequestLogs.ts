@@ -23,6 +23,7 @@ export type UseModelUsageRequestLogsArgs = {
   role: UserRole;
   initialPeriod?: string | null;
   initialScope?: ModelUsageScope;
+  enabled?: boolean;
 };
 
 function personalFilters(filters: ModelUsageRequestLogFilters): ModelUsageRequestLogFilters {
@@ -85,7 +86,7 @@ export function useModelUsageRequestLogs(args: UseModelUsageRequestLogsArgs) {
       }
       return api.getMyModelUsageRequests(toPersonalModelUsageRequestFilters(filters));
     },
-    enabled: Boolean(args.familyId) && Boolean(filters.dateFrom) && Boolean(filters.dateTo),
+    enabled: (args.enabled ?? true) && Boolean(args.familyId) && Boolean(filters.dateFrom) && Boolean(filters.dateTo),
   });
 
   const setScope = useCallback((nextScope: ModelUsageScope) => {
