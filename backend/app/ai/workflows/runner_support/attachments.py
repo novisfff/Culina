@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.ai.runtime.provider import ProviderImageInput
 from app.core.utils import create_id
 from app.models.domain import MediaAsset
+from app.services.media import MEDIA_GC_DELETING_ENTITY_TYPE, active_media_asset_condition
 from app.services.serializers import serialize_media_reference
 
 
@@ -48,7 +49,7 @@ def validate_current_attachment_ids(
         if media_id in allowed_ids:
             continue
         asset = db.get(MediaAsset, media_id)
-        if asset is None:
+        if asset is None or asset.entity_type == MEDIA_GC_DELETING_ENTITY_TYPE:
             raise InvalidCurrentAttachmentError("unknown_media")
         if asset.family_id != family_id:
             raise InvalidCurrentAttachmentError("family_scope_violation")
@@ -60,6 +61,7 @@ def validate_current_attachment_ids(
             select(MediaAsset.id).where(
                 MediaAsset.family_id == family_id,
                 MediaAsset.id.in_(normalized),
+                active_media_asset_condition(),
             )
         )
     )
@@ -67,7 +69,9 @@ def validate_current_attachment_ids(
         missing_id = next(media_id for media_id in normalized if media_id not in owned_ids)
         asset = db.get(MediaAsset, missing_id)
         raise InvalidCurrentAttachmentError(
-            "family_scope_violation" if asset is not None else "unknown_media"
+            "family_scope_violation"
+            if asset is not None and asset.entity_type != MEDIA_GC_DELETING_ENTITY_TYPE
+            else "unknown_media"
         )
     return normalized
 
@@ -164,6 +168,7 @@ def provider_images_for_attachments(
             select(MediaAsset).where(
                 MediaAsset.family_id == family_id,
                 MediaAsset.id.in_(media_ids),
+                active_media_asset_condition(),
             )
         )
     )

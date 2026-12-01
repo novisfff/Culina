@@ -44,7 +44,7 @@ def test_family_model_platform_limits_have_safe_defaults() -> None:
     assert settings.family_model_stt_max_duration_seconds == 60
     assert settings.family_model_tts_max_characters == 4096
     assert settings.family_model_realtime_session_max_seconds == 300
-    assert settings.media_access_url_ttl_seconds == 300
+    assert settings.media_access_url_ttl_seconds == 3600
     assert settings.realtime_websocket_ticket_ttl_seconds == 45
 
 
@@ -58,7 +58,7 @@ def test_local_default_jwt_secret_is_non_empty_and_hs256_sized() -> None:
 def test_security_ticket_ttls_reject_unsafe_ranges() -> None:
     for field, value in (
         ("media_access_url_ttl_seconds", 29),
-        ("media_access_url_ttl_seconds", 901),
+        ("media_access_url_ttl_seconds", 7201),
         ("realtime_websocket_ticket_ttl_seconds", 29),
         ("realtime_websocket_ticket_ttl_seconds", 61),
     ):
@@ -106,3 +106,28 @@ def test_production_rejects_short_jwt_secret_and_missing_qdrant_api_key() -> Non
     # Disabling vector search does not require a Qdrant API key.
     disabled = production_settings(search_vector_backend="disabled", qdrant_api_key="")
     assert disabled.search_vector_backend == "disabled"
+
+
+def test_media_storage_backend_validation_and_local_production_mode() -> None:
+    local_prod = production_settings(
+        media_storage_backend="local",
+        media_local_root="/app/storage/media",
+        minio_secret_key="",
+    )
+    assert local_prod.media_storage_backend == "local"
+    assert local_prod.media_max_image_pixels == 36_000_000
+
+    with pytest.raises(ValueError, match="MEDIA_STORAGE_BACKEND"):
+        Settings(_env_file=None, media_storage_backend="s3")
+    with pytest.raises(ValueError, match="MEDIA_LOCAL_ROOT"):
+        Settings(_env_file=None, media_storage_backend="local", media_local_root="   ")
+    with pytest.raises(ValueError, match="MEDIA_MAX_IMAGE_PIXELS"):
+        Settings(_env_file=None, media_max_image_pixels=0)
+    with pytest.raises(ValueError, match="MEDIA_FAMILY_QUOTA_BYTES"):
+        Settings(_env_file=None, media_family_quota_bytes=-1)
+    with pytest.raises(ValueError, match="MEDIA_GC_INTERVAL_SECONDS"):
+        Settings(_env_file=None, media_gc_interval_seconds=0)
+    with pytest.raises(ValueError, match="MEDIA_GC_ORPHAN_TTL_HOURS"):
+        Settings(_env_file=None, media_gc_orphan_ttl_hours=0)
+    with pytest.raises(ValueError, match="MEDIA_GC_BATCH_SIZE"):
+        Settings(_env_file=None, media_gc_batch_size=0)

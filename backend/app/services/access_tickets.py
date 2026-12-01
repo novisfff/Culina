@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import hashlib
 from typing import Literal, cast
 from uuid import uuid4
 
@@ -96,9 +97,19 @@ def create_media_access_ticket(
     if not media_id or not family_id or variant not in MEDIA_VARIANTS:
         raise ValueError("Media access ticket scope is invalid")
     settings = get_settings()
-    issued_at = utcnow()
-    expires_at = issued_at + timedelta(seconds=settings.media_access_url_ttl_seconds)
-    ticket_id = f"media_ticket-{uuid4().hex}"
+    ttl_seconds = int(settings.media_access_url_ttl_seconds)
+    # Use overlapping half-TTL time buckets so repeated serializations within
+    # a bucket yield byte-identical cacheable URLs while remaining validity
+    # always stays in (ttl // 2, ttl] and never expires right after issuance.
+    bucket_seconds = max(1, ttl_seconds // 2)
+    now_ts = int(utcnow().timestamp())
+    bucket_start_ts = (now_ts // bucket_seconds) * bucket_seconds
+    issued_at = datetime.fromtimestamp(bucket_start_ts, tz=UTC)
+    expires_at = datetime.fromtimestamp(bucket_start_ts + 2 * bucket_seconds, tz=UTC)
+    ticket_digest = hashlib.sha256(
+        f"culina-media-ticket-v1:{family_id}:{media_id}:{variant}:{bucket_start_ts}".encode("utf-8")
+    ).hexdigest()[:24]
+    ticket_id = f"media_ticket-{ticket_digest}"
     token = jwt.encode(
         {
             "aud": MEDIA_ACCESS_AUDIENCE,

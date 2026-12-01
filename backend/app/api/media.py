@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+import hashlib
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.core.deps import get_current_auth
 from app.core.enums import ImageGenerationMode, MediaSource
+from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.schemas.media import AiRenderResponse, CreateAiRenderRequest, MediaAssetOut, UploadMediaResponse
@@ -21,9 +26,11 @@ from app.ai.images.jobs import (
 )
 from app.services.media import (
     delete_media_file,
+    ensure_family_media_quota_available,
     get_media_asset,
-    read_media_asset_content,
+    open_media_object_stream,
     read_media_object,
+    resolve_media_asset_object_key,
     save_upload,
 )
 from app.services.access_tickets import (
@@ -169,6 +176,7 @@ def render_ai_image(
     user, membership = auth
     if (payload.target_entity_type and not payload.target_entity_id) or (payload.target_entity_id and not payload.target_entity_type):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image render target is incomplete")
+    ensure_family_media_quota_available(db, family_id=membership.family_id)
     request, _reference_asset = _build_image_generation_request(payload=payload, family_id=membership.family_id, db=db)
     try:
         job = enqueue_image_generation(
@@ -264,11 +272,78 @@ def get_media_access(
     return serialize_media(asset)
 
 
+def _release_db_session_before_stream(db: Session) -> None:
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    pool = getattr(bind, "pool", None)
+    if isinstance(pool, StaticPool):
+        return
+    if hasattr(db, "close"):
+        db.close()
+
+
+def _build_media_etag(*, media_id: str, variant: MediaVariantName, object_key: str) -> str:
+    digest = hashlib.sha256(f"{media_id}:{variant}:{object_key}".encode("utf-8")).hexdigest()[:32]
+    return f'"{digest}"'
+
+
+def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
+    if not header_value:
+        return False
+    for raw_candidate in header_value.split(","):
+        candidate = raw_candidate.strip()
+        if not candidate:
+            continue
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:].strip()
+        if candidate == etag:
+            return True
+    return False
+
+
+def _media_cache_control(expires_at) -> str:
+    remaining_seconds = max(0, int((expires_at - utcnow()).total_seconds()))
+    if remaining_seconds <= 0:
+        return "private, no-store"
+    return f"private, max-age={remaining_seconds}, immutable"
+
+
+class _ClosableStreamingResponse(StreamingResponse):
+    """Ensure the underlying media stream is closed even if the ASGI client
+    disconnects before the first chunk is iterated or raises ClientDisconnect.
+    """
+
+    def __init__(
+        self,
+        content,
+        *,
+        close_callback,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+        media_type: str | None = None,
+    ) -> None:
+        super().__init__(
+            content,
+            status_code=status_code,
+            headers=headers,
+            media_type=media_type,
+        )
+        self._close_callback = close_callback
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._close_callback()
+
+
 @router.get("/api/media/{media_id}/content")
 def get_media_content(
     media_id: str,
     variant: MediaVariantName = Query(default="original"),
     ticket: str | None = Query(default=None),
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
     db: Session = Depends(get_db),
 ) -> Response:
     try:
@@ -293,12 +368,26 @@ def get_media_content(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Media asset not found",
         )
-    payload, content_type = read_media_asset_content(asset, variant)
-    return Response(
-        content=payload,
-        media_type=content_type,
-        headers={
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
+    object_key = resolve_media_asset_object_key(asset, variant)
+    etag = _build_media_etag(media_id=asset.id, variant=variant, object_key=object_key)
+    cache_headers = {
+        "Cache-Control": _media_cache_control(claims.expires_at),
+        "ETag": etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+    _release_db_session_before_stream(db)
+    if _if_none_match_matches(if_none_match, etag):
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers=cache_headers,
+        )
+    stream = open_media_object_stream(object_key)
+    headers = dict(cache_headers)
+    if stream.content_length is not None:
+        headers["Content-Length"] = str(stream.content_length)
+    return _ClosableStreamingResponse(
+        stream.chunks,
+        close_callback=stream.close,
+        media_type=stream.content_type,
+        headers=headers,
     )
