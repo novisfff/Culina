@@ -590,7 +590,11 @@ def recover_interrupted_search_index_jobs(
                 continue
             _finish_job_in_session(job, vector_status="skipped", now=now)
             continue
-        if _attempt_output_is_unrecoverable(db, job=job):
+        has_pending = (
+            profile_document.status == "pending_handoff"
+            and profile_document.vector_json is not None
+        )
+        if not has_pending and _attempt_output_is_unrecoverable(db, job=job):
             candidate_failed = _mark_profile_terminal_missing_output_in_session(
                 db,
                 job,
@@ -601,10 +605,6 @@ def recover_interrupted_search_index_jobs(
             if candidate_failed and profile.base_search_profile_id is not None:
                 restoration_targets.add((profile.family_id, profile.id))
             continue
-        has_pending = (
-            profile_document.status == "pending_handoff"
-            and profile_document.vector_json is not None
-        )
         attempt_count = job.attempt_count or 0
         job.status = "queued" if has_pending or attempt_count < MAX_ATTEMPTS else "failed"
         job.locked_at = None
@@ -1346,6 +1346,7 @@ def _process_family_search_profile_job(
         )
         return
 
+    dispatched = False
     try:
         client = embedding_client or _build_profile_embedding_client(
             family_id=prepared.family_id,
@@ -1355,6 +1356,14 @@ def _process_family_search_profile_job(
         job = _load_profile_job_snapshot(job_id, session_factory=session_factory)
         if job is None:
             return
+        price_version_id = _require_job_price_version_id(job)
+        if not _mark_profile_embedding_dispatch_pending(
+            job_id,
+            attempt_key=prepared.attempt_key,
+            session_factory=session_factory,
+        ):
+            return
+        dispatched = True
         result = client.embed_text(
             snapshot.semantic_text,
             attribution=system_embedding_attribution(
@@ -1364,7 +1373,7 @@ def _process_family_search_profile_job(
             attempt_key=prepared.attempt_key,
             usage_snapshot=EmbeddingUsageSnapshot(
                 config_revision_id=job.config_revision_id,
-                price_version_id=_require_job_price_version_id(job),
+                price_version_id=price_version_id,
                 candidate=job.config_revision_id is None,
             ),
         )
@@ -1380,6 +1389,7 @@ def _process_family_search_profile_job(
             failure=exc,
             profile_status="failed",
             increment_provider_attempt=True,
+            preserve_failure_diagnostics=dispatched,
         )
         return
     except ModelUsageError as exc:
@@ -1390,6 +1400,7 @@ def _process_family_search_profile_job(
             error_code=exc.code,
             profile_status="failed",
             increment_provider_attempt=False,
+            preserve_failure_diagnostics=dispatched,
         )
         return
     except Exception:
@@ -1400,6 +1411,7 @@ def _process_family_search_profile_job(
             error_code="search_index_failed",
             profile_status="failed",
             increment_provider_attempt=True,
+            preserve_failure_diagnostics=dispatched,
         )
         logger.exception("Family search profile index job failed job_id=%s", job_id)
         return
@@ -1412,6 +1424,7 @@ def _process_family_search_profile_job(
             error_code="search_embedding_response_invalid",
             profile_status="failed",
             increment_provider_attempt=True,
+            preserve_failure_diagnostics=True,
         )
         return
     _persist_profile_provider_vector(
@@ -1443,6 +1456,38 @@ def _require_job_price_version_id(job: SearchIndexJob) -> str:
     if not job.price_version_id:
         raise ValueError("search profile job price snapshot missing")
     return job.price_version_id
+
+
+def _mark_profile_embedding_dispatch_pending(
+    job_id: str,
+    *,
+    attempt_key: str,
+    session_factory: Callable[[], Session],
+) -> bool:
+    """Persist uncertain dispatch state before invoking the embedding provider.
+
+    If the worker exits uncleanly after sending the request and before saving
+    the returned vector, startup recovery and stale-lock re-claim both see this
+    durable marker and refuse to auto-resend a duplicate billable request.
+    """
+
+    with session_factory() as db:
+        job = db.scalar(
+            select(SearchIndexJob)
+            .where(SearchIndexJob.id == job_id)
+            .with_for_update()
+        )
+        if (
+            job is None
+            or job.status != "running"
+            or job.usage_attempt_key != attempt_key
+        ):
+            return False
+        job.request_sent = True
+        job.execution_certainty = ModelUsageExecutionCertainty.UNKNOWN.value
+        job.updated_at = utcnow()
+        db.commit()
+    return True
 
 
 def _prepare_profile_embedding_attempt(
@@ -1654,6 +1699,9 @@ def _persist_profile_provider_vector(
             job.usage_event_id = None
             job.status = "queued"
             job.vector_status = "pending"
+            job.error = None
+            job.error_code = None
+            _set_job_failure_diagnostics(job, None)
             job.locked_at = None
             job.completed_at = None
             job.updated_at = utcnow()
@@ -1665,6 +1713,9 @@ def _persist_profile_provider_vector(
             return
         job.usage_event_id = usage_event_id
         job.vector_status = "pending"
+        job.error = None
+        job.error_code = None
+        _set_job_failure_diagnostics(job, None)
         job.attempt_count = (job.attempt_count or 0) + 1
         job.updated_at = utcnow()
         refresh_profile_progress(db, profile=profile)
@@ -1903,6 +1954,7 @@ def _mark_profile_job_failure(
     profile_status: str,
     increment_provider_attempt: bool,
     failure: EmbeddingUnavailableError | None = None,
+    preserve_failure_diagnostics: bool = False,
 ) -> None:
     with session_factory() as db:
         settings = _lock_settings_for_profile_job(db, job_id=job_id)
@@ -1916,6 +1968,7 @@ def _mark_profile_job_failure(
                 error=error,
                 error_code=error_code,
                 failure=failure,
+                preserve_failure_diagnostics=preserve_failure_diagnostics,
                 increment_provider_attempt=increment_provider_attempt,
                 now=utcnow(),
             )
@@ -1941,6 +1994,7 @@ def _mark_profile_job_failure(
             error=error,
             error_code=error_code,
             failure=failure,
+            preserve_failure_diagnostics=preserve_failure_diagnostics,
             increment_provider_attempt=increment_provider_attempt,
             now=utcnow(),
         )
@@ -2205,8 +2259,14 @@ def _mark_job_failure_in_session(
     job.vector_status = vector_status
     job.error = error
     job.error_code = error_code
-    if not preserve_failure_diagnostics:
-        _set_job_failure_diagnostics(job, failure)
+    if failure is not None:
+        _set_job_failure_diagnostics(
+            job,
+            failure,
+            preserve_dispatch_certainty=preserve_failure_diagnostics,
+        )
+    elif not preserve_failure_diagnostics:
+        _set_job_failure_diagnostics(job, None)
     if increment_provider_attempt:
         job.attempt_count = (job.attempt_count or 0) + 1
     job.locked_at = None
@@ -2229,6 +2289,8 @@ def _mark_terminal_missing_output(job: SearchIndexJob, *, now: datetime) -> None
 def _set_job_failure_diagnostics(
     job: SearchIndexJob,
     failure: EmbeddingUnavailableError | None,
+    *,
+    preserve_dispatch_certainty: bool = False,
 ) -> None:
     """Copy only safe embedding diagnostics onto a durable job row."""
 
@@ -2242,8 +2304,13 @@ def _set_job_failure_diagnostics(
     job.provider_http_status = failure.provider_http_status
     job.provider_error_code = failure.provider_error_code
     job.provider_error_message = failure.provider_error_message
-    job.request_sent = failure.request_sent
-    job.execution_certainty = failure.execution_certainty
+    if (
+        not preserve_dispatch_certainty
+        or failure.request_sent is not None
+        or failure.execution_certainty is not None
+    ):
+        job.request_sent = failure.request_sent
+        job.execution_certainty = failure.execution_certainty
 
 
 def _mark_search_candidate_terminal_failure_in_session(

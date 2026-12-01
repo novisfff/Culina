@@ -282,7 +282,11 @@ class DisabledEmbeddingClient:
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
     ) -> MeteredEmbeddingResult:
         del text, attribution, attempt_key, usage_snapshot
-        raise EmbeddingUnavailableError("search embedding provider disabled")
+        raise EmbeddingUnavailableError(
+            "search embedding provider disabled",
+            request_sent=False,
+            execution_certainty="confirmed_not_executed",
+        )
 
     def embed_batch(
         self,
@@ -293,7 +297,11 @@ class DisabledEmbeddingClient:
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
     ) -> MeteredEmbeddingResult:
         del texts, attribution, attempt_key, usage_snapshot
-        raise EmbeddingUnavailableError("search embedding provider disabled")
+        raise EmbeddingUnavailableError(
+            "search embedding provider disabled",
+            request_sent=False,
+            execution_certainty="confirmed_not_executed",
+        )
 
 
 def estimate_embedding_tokens(text: str) -> int:
@@ -340,7 +348,14 @@ class OpenAICompatibleEmbeddingClient:
             usage_snapshot=usage_snapshot,
         )
         if len(result.vectors) != 1:
-            raise EmbeddingUnavailableError("embedding response count mismatch")
+            raise EmbeddingUnavailableError(
+                "embedding response count mismatch",
+                code="search_embedding_response_invalid",
+                request_sent=True,
+                execution_certainty=(
+                    "confirmed_executed" if result.usage_event_id is not None else "unknown"
+                ),
+            )
         return result
 
     def embed_batch(
@@ -501,7 +516,14 @@ class FamilyOpenAICompatibleEmbeddingClient:
             usage_snapshot=usage_snapshot,
         )
         if len(result.vectors) != 1:
-            raise EmbeddingUnavailableError("embedding response count mismatch")
+            raise EmbeddingUnavailableError(
+                "embedding response count mismatch",
+                code="search_embedding_response_invalid",
+                request_sent=True,
+                execution_certainty=(
+                    "confirmed_executed" if result.usage_event_id is not None else "unknown"
+                ),
+            )
         return result
 
     def embed_batch(
