@@ -14,13 +14,27 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.enums import (
+    AiMode,
     IngredientExpiryMode,
     IngredientQuantityTrackingMode,
     MembershipStatus,
     UserRole,
 )
-from app.models.domain import Base, Family, Ingredient, Membership, ShoppingListItem, User
+from app.models.domain import (
+    AIAgentRun,
+    AIApprovalRequest,
+    AIConversation,
+    AIMessage,
+    AITaskDraft,
+    Base,
+    Family,
+    Ingredient,
+    Membership,
+    ShoppingListItem,
+    User,
+)
 from app.schemas.shopping import CreateShoppingListItemRequest
+from app.services.ai_auto_execution.policy_types import TrustedResolutionSource
 from app.services.shopping_writes import create_or_merge_shopping_item
 
 
@@ -158,6 +172,20 @@ def mysql_shopping_context() -> Iterator[dict[str, Any]]:
                     unit_conversions=[],
                     quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
                     default_storage="冷藏",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    notes="",
+                    created_by=user_id,
+                    updated_by=user_id,
+                ),
+                Ingredient(
+                    id="ingredient-mysql-salt",
+                    family_id=family_id,
+                    name="食盐",
+                    category="调味",
+                    default_unit="袋",
+                    unit_conversions=[],
+                    quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+                    default_storage="常温",
                     default_expiry_mode=IngredientExpiryMode.NONE,
                     notes="",
                     created_by=user_id,
@@ -341,3 +369,345 @@ def test_ai_stale_repeatable_read_snapshot_merges_rest_committed_shopping_item(
         assert len(rows) == 1
         assert rows[0].quantity == Decimal("5.00")
         assert set(rows[0].reason.split("；")) == {"REST添加", "AI审批"}
+
+
+def _seed_ai_route_context(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    suffix: str,
+    prompt: str,
+) -> tuple[str, str, str]:
+    conv_id = f"conv-shopping-mysql-{suffix}"
+    msg_id = f"msg-shopping-mysql-{suffix}"
+    run_id = f"run-shopping-mysql-{suffix}"
+    conversation = AIConversation(
+        id=conv_id,
+        family_id=family_id,
+        owner_user_id=user_id,
+        mode=AiMode.INVENTORY_QA,
+        prompt=prompt,
+        response="",
+        context={},
+        created_by=user_id,
+    )
+    message = AIMessage(
+        id=msg_id,
+        family_id=family_id,
+        conversation_id=conv_id,
+        role="assistant",
+        content="",
+        content_type="parts",
+        parts=[],
+        status="running",
+        created_by=user_id,
+    )
+    run = AIAgentRun(
+        id=run_id,
+        family_id=family_id,
+        conversation_id=conv_id,
+        message_id=msg_id,
+        agent_key="workspace_orchestrator",
+        feature_key="ai_workspace_chat",
+        intent="shopping_list",
+        input_summary=prompt,
+        context_summary={},
+        output_summary="",
+        status="running",
+        model="fake-model",
+        input={"prompt": prompt},
+        output={},
+        tool_calls=[],
+        created_by=user_id,
+    )
+    message.run_id = run_id
+    db.add_all([conversation, message, run])
+    db.commit()
+    return conv_id, msg_id, run_id
+
+
+def test_mysql_stale_snapshot_partial_untracked_create_routes_to_manual_confirmation(
+    mysql_shopping_context: dict[str, Any],
+) -> None:
+    import app.ai  # noqa: F401 - initialize app.ai before routing/revert imports
+    from app.services.ai_operations.routing import DraftRouteRequest, route_draft
+    from app.services.ai_revert.registry import ai_revert_adapter_registry
+
+    SessionLocal = mysql_shopping_context["SessionLocal"]
+    family_id = mysql_shopping_context["family_id"]
+    user_id = mysql_shopping_context["user_id"]
+
+    with SessionLocal() as seed_db:
+        conv_id, msg_id, run_id = _seed_ai_route_context(
+            seed_db,
+            family_id=family_id,
+            user_id=user_id,
+            suffix="partial",
+            prompt="把食盐和3个番茄加入购物清单",
+        )
+
+    with SessionLocal() as ai_db:
+        # 1. Open AI transaction's REPEATABLE READ snapshot BEFORE another member adds salt.
+        assert ai_db.get(Ingredient, "ingredient-mysql-salt") is not None
+        assert (
+            ai_db.scalar(
+                select(ShoppingListItem.id).where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.ingredient_id == "ingredient-mysql-salt",
+                )
+            )
+            is None
+        )
+
+        # 2. Another member adds salt with the same reason and commits.
+        with SessionLocal() as member_db:
+            create_or_merge_shopping_item(
+                member_db,
+                family_id=family_id,
+                user_id=user_id,
+                payload=CreateShoppingListItemRequest(
+                    title="食盐",
+                    quantity=1,
+                    unit="袋",
+                    ingredient_id="ingredient-mysql-salt",
+                    reason="做饭用",
+                ),
+            )
+            member_db.commit()
+
+        # 3. AI routes [salt (already satisfied), 3 tomatoes (new)] inside its stale snapshot.
+        # Partial satisfaction MUST degrade to manual_confirmation (0 tomatoes auto-written).
+        payload = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list.v1",
+            "sourceDraftId": None,
+            "items": [
+                {
+                    "title": "食盐",
+                    "quantity": 1,
+                    "unit": "袋",
+                    "ingredient_id": "ingredient-mysql-salt",
+                    "food_id": None,
+                    "quantity_mode": "not_track_quantity",
+                    "display_label": "需要补充",
+                    "reason": "做饭用",
+                },
+                {
+                    "title": "番茄",
+                    "quantity": 3,
+                    "unit": "个",
+                    "ingredient_id": "ingredient-mysql-tomato",
+                    "food_id": None,
+                    "quantity_mode": "track_quantity",
+                    "display_label": None,
+                    "reason": "炒蛋",
+                },
+            ],
+        }
+        outcome = route_draft(
+            ai_db,
+            DraftRouteRequest(
+                family_id=family_id,
+                actor_user_id=user_id,
+                conversation_id=conv_id,
+                message_id=msg_id,
+                run_id=run_id,
+                draft_type="shopping_list",
+                payload=payload,
+                intent_evidence_input={
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [{"fields": ["action"], "text": "加入购物清单"}],
+                    "resolutionSources": [
+                        {
+                            "fields": [
+                                "items[0].ingredient_id",
+                                "items[1].ingredient_id",
+                                "items[1].quantity",
+                                "items[1].unit",
+                            ],
+                            "kind": "conversation_artifact",
+                            "referenceId": "art-mysql-partial",
+                            "entityId": "subj-mysql-partial",
+                            "rowVersion": 1,
+                        }
+                    ],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                schema_version="shopping_list.v1",
+                tool_name="shopping_list.create_draft",
+                skill_approval_policy="draft_then_policy",
+                current_message="把食盐和3个番茄加入购物清单",
+                trusted_resolution_sources={
+                    "art-mysql-partial": TrustedResolutionSource(
+                        kind="conversation_artifact",
+                        reference_id="art-mysql-partial",
+                        family_id=family_id,
+                        entity_versions={"subj-mysql-partial": 1},
+                        entity_values={
+                            "subj-mysql-partial": {
+                                "items[0].ingredient_id": "ingredient-mysql-salt",
+                                "items[1].ingredient_id": "ingredient-mysql-tomato",
+                                "items[1].quantity": 3,
+                                "items[1].unit": "个",
+                            }
+                        },
+                    )
+                },
+                continuation={},
+            ),
+            registered_revert_adapters=ai_revert_adapter_registry.keys,
+        )
+        ai_db.commit()
+
+        assert outcome.status == "waiting_approval"
+        assert outcome.approval_id is not None
+
+    with SessionLocal() as verify_db:
+        approvals = list(
+            verify_db.scalars(
+                select(AIApprovalRequest).where(
+                    AIApprovalRequest.family_id == family_id,
+                    AIApprovalRequest.run_id == run_id,
+                )
+            )
+        )
+        assert len(approvals) == 1
+        assert approvals[0].status == "pending"
+        tomato_rows = list(
+            verify_db.scalars(
+                select(ShoppingListItem).where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.ingredient_id == "ingredient-mysql-tomato",
+                )
+            )
+        )
+        assert tomato_rows == []
+
+
+def test_mysql_stale_snapshot_changed_untracked_reason_never_marks_no_change(
+    mysql_shopping_context: dict[str, Any],
+) -> None:
+    import app.ai  # noqa: F401 - initialize app.ai before routing/revert imports
+    from app.services.ai_operations.routing import DraftRouteRequest, route_draft
+    from app.services.ai_revert.registry import ai_revert_adapter_registry
+
+    SessionLocal = mysql_shopping_context["SessionLocal"]
+    family_id = mysql_shopping_context["family_id"]
+    user_id = mysql_shopping_context["user_id"]
+
+    with SessionLocal() as seed_db:
+        salt_item = ShoppingListItem(
+            id="shopping-mysql-salt-marinate",
+            family_id=family_id,
+            ingredient_id="ingredient-mysql-salt",
+            title="食盐",
+            quantity=Decimal("1.00"),
+            unit="袋",
+            quantity_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+            display_label="需要补充",
+            reason="腌肉",
+            done=False,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        seed_db.add(salt_item)
+        conv_id, msg_id, run_id = _seed_ai_route_context(
+            seed_db,
+            family_id=family_id,
+            user_id=user_id,
+            suffix="reason-changed",
+            prompt="把食盐加入购物清单用于腌肉",
+        )
+
+    payload = {
+        "draftType": "shopping_list",
+        "schemaVersion": "shopping_list.v1",
+        "sourceDraftId": None,
+        "items": [
+            {
+                "title": "食盐",
+                "quantity": 1,
+                "unit": "袋",
+                "ingredient_id": "ingredient-mysql-salt",
+                "food_id": None,
+                "quantity_mode": "not_track_quantity",
+                "display_label": "需要补充",
+                "reason": "腌肉",
+            }
+        ],
+    }
+
+    with SessionLocal() as ai_db:
+        # 1. Open AI transaction's REPEATABLE READ snapshot seeing reason="腌肉".
+        stale_row = ai_db.get(ShoppingListItem, "shopping-mysql-salt-marinate")
+        assert stale_row is not None
+        assert stale_row.reason == "腌肉"
+
+        # 2. Another member changes reason from "腌肉" -> "煲汤" and commits.
+        with SessionLocal() as member_db:
+            member_row = member_db.get(ShoppingListItem, "shopping-mysql-salt-marinate")
+            assert member_row is not None
+            member_row.reason = "煲汤"
+            member_row.updated_by = user_id
+            member_db.commit()
+
+        # 3. Full route_draft MUST NOT mark the draft as no_change; it appends "腌肉" onto "煲汤".
+        outcome = route_draft(
+            ai_db,
+            DraftRouteRequest(
+                family_id=family_id,
+                actor_user_id=user_id,
+                conversation_id=conv_id,
+                message_id=msg_id,
+                run_id=run_id,
+                draft_type="shopping_list",
+                payload=payload,
+                intent_evidence_input={
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [{"fields": ["action"], "text": "加入购物清单"}],
+                    "resolutionSources": [
+                        {
+                            "fields": ["items[0].ingredient_id"],
+                            "kind": "conversation_artifact",
+                            "referenceId": "art-mysql-marinate",
+                            "entityId": "subj-mysql-marinate",
+                            "rowVersion": 1,
+                        }
+                    ],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                schema_version="shopping_list.v1",
+                tool_name="shopping_list.create_draft",
+                skill_approval_policy="draft_then_policy",
+                current_message="把食盐加入购物清单用于腌肉",
+                trusted_resolution_sources={
+                    "art-mysql-marinate": TrustedResolutionSource(
+                        kind="conversation_artifact",
+                        reference_id="art-mysql-marinate",
+                        family_id=family_id,
+                        entity_versions={"subj-mysql-marinate": 1},
+                        entity_values={
+                            "subj-mysql-marinate": {
+                                "items[0].ingredient_id": "ingredient-mysql-salt",
+                            }
+                        },
+                    )
+                },
+                continuation={},
+            ),
+            registered_revert_adapters=ai_revert_adapter_registry.keys,
+        )
+        ai_db.commit()
+
+        assert outcome.status == "auto_executed"
+        draft = ai_db.get(AITaskDraft, outcome.draft_id)
+        assert draft is not None
+        assert draft.status != "no_change"
+
+    with SessionLocal() as verify_db:
+        final_row = verify_db.get(ShoppingListItem, "shopping-mysql-salt-marinate")
+        assert final_row is not None
+        assert final_row.reason == "煲汤；腌肉"

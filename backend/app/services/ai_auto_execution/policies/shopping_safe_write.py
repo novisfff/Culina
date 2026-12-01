@@ -30,8 +30,8 @@ from app.services.inventory_operation_locking import (
 )
 from app.services.shopping_writes import (
     ShoppingWriteValidationError,
-    find_open_untracked_merge_candidate,
     find_open_untracked_merge_candidate_id,
+    find_open_untracked_merge_candidate_snapshot,
     merge_shopping_reasons,
     validate_shopping_quantity_and_unit,
 )
@@ -350,15 +350,16 @@ def _create_item_is_already_satisfied(
         != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
     ):
         return False
-    existing = find_open_untracked_merge_candidate(
+    snapshot = find_open_untracked_merge_candidate_snapshot(
         db,
         family_id=family_id,
         ingredient_id=ingredient.id,
     )
-    if existing is None:
+    if snapshot is None:
         return False
+    _, existing_reason = snapshot
     incoming_reason = str(item.get("reason") or "").strip()
-    return merge_shopping_reasons(existing.reason, incoming_reason) == existing.reason
+    return merge_shopping_reasons(existing_reason, incoming_reason) == existing_reason
 
 
 class ShoppingSafeWritePolicy:
@@ -532,14 +533,20 @@ class ShoppingSafeWritePolicy:
                 ).shopping_items
             except InventoryTargetNotFoundError:
                 return False
+            incoming_reason_by_ingredient = {
+                str(item.get("ingredient_id") or "").strip(): str(item.get("reason") or "").strip()
+                for item in create_items
+            }
             for ingredient_id, candidate_id in candidate_ids_by_ingredient.items():
                 row = locked_items.get(candidate_id)
+                incoming_reason = incoming_reason_by_ingredient.get(ingredient_id, "")
                 if (
                     row is None
                     or row.done
                     or row.ingredient_id != ingredient_id
                     or row.food_id is not None
                     or row.quantity_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
+                    or merge_shopping_reasons(row.reason, incoming_reason) != row.reason
                 ):
                     return False
             return True

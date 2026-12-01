@@ -824,6 +824,44 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
         )
         assert new_reason_decision.route == "auto_execute"
 
+        # 4. If existing salt reason changed concurrently before lock_no_change_targets,
+        #    recheck_no_change_under_lock must fail closed to manual_confirmation.
+        stale_payload = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list.v1",
+            "sourceDraftId": None,
+            "items": [salt_item],
+        }
+        stale_evidence, stale_decision = _eval_payload(
+            stale_payload,
+            {"items[0].ingredient_id": salt.id},
+        )
+        assert stale_decision.route == "no_change"
+        salt_row = db.get(ShoppingListItem, existing_salt.id)
+        assert salt_row is not None
+        salt_row.reason = "煲汤用"
+        db.commit()
+        degraded = auto_execution_policy_registry.recheck_no_change_under_lock(
+            context=AutoExecutionPolicyContext(
+                db=db,
+                family_id=shopping_api_context.family_id,
+                actor_user_id=shopping_api_context.user_id,
+                draft_type="shopping_list",
+                payload=stale_payload,
+                evidence=stale_evidence,
+                authorization=auth,
+                auto_execution_attempted=False,
+                has_continuation=False,
+                is_composite=False,
+                has_external_side_effect=False,
+                registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
+            ),
+            expected_policy_key=stale_decision.policy_key,
+            expected_policy_version=stale_decision.policy_version,
+        )
+        assert degraded.route == "manual_confirmation"
+        assert "target_changed_before_no_change" in degraded.reason_codes
+
 
 def test_merge_rejects_legacy_two_decimal_ready_food_without_silent_truncation(
     shopping_api_context: ShoppingApiContext,

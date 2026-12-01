@@ -209,25 +209,36 @@ def _resolve_and_lock_target(
     return None, food
 
 
-def _probe_committed_mysql_candidate_id(db: Session, ordered_stmt: Any) -> str | None:
-    """Read the latest committed open candidate ID on MySQL without gap locks or snapshot reset."""
+def _has_pending_shopping_changes(db: Session) -> bool:
+    return any(
+        isinstance(obj, ShoppingListItem)
+        for obj in (*db.new, *db.dirty, *db.deleted)
+    )
+
+
+def _probe_committed_mysql_row(db: Session, ordered_stmt: Any) -> tuple[bool, Any]:
+    """Read the latest committed row on MySQL without gap locks or snapshot reset.
+
+    Returns ``(True, row_or_none)`` when the committed probe ran, or ``(False, None)``
+    when the session is not on MySQL or the connection pool has no spare capacity.
+    """
     bind = db.get_bind()
     engine = getattr(bind, "engine", bind)
     dialect = getattr(engine, "dialect", None)
     if getattr(dialect, "name", None) != "mysql":
-        return None
+        return False, None
     pool = getattr(engine, "pool", None)
     if isinstance(pool, QueuePool):
         max_overflow = getattr(pool, "_max_overflow", 0)
         if max_overflow >= 0:
             capacity = pool.size() + max_overflow
             if capacity <= 1 or pool.checkedout() >= capacity:
-                return None
+                return False, None
     elif not isinstance(pool, NullPool):
-        return None
+        return False, None
     with engine.connect() as probe_conn:
         try:
-            return probe_conn.scalar(ordered_stmt)
+            return True, probe_conn.execute(ordered_stmt).first()
         finally:
             probe_conn.rollback()
 
@@ -240,8 +251,13 @@ def _open_merge_candidate_stmt(
     unit: str | None,
     quantity_mode: IngredientQuantityTrackingMode,
     exclude_ids: set[str] | None = None,
+    include_reason: bool = False,
 ) -> Any:
-    stmt = select(ShoppingListItem.id).where(
+    stmt = (
+        select(ShoppingListItem.id, ShoppingListItem.reason)
+        if include_reason
+        else select(ShoppingListItem.id)
+    ).where(
         ShoppingListItem.family_id == family_id,
         ShoppingListItem.done.is_(False),
     )
@@ -265,51 +281,51 @@ def _open_merge_candidate_stmt(
     return stmt.order_by(ShoppingListItem.created_at.asc(), ShoppingListItem.id.asc()).limit(1)
 
 
-def find_open_untracked_merge_candidate_id(
+def find_open_untracked_merge_candidate_snapshot(
     db: Session,
     *,
     family_id: str,
     ingredient_id: str,
-) -> str | None:
-    """Locate the oldest open NOT_TRACK_QUANTITY shopping item ID (probing committed MySQL rows if needed)."""
+) -> tuple[str, str] | None:
+    """Return ``(id, reason)`` of the oldest open NOT_TRACK_QUANTITY shopping item.
+
+    On MySQL with spare pool capacity and no pending ShoppingListItem writes in ``db``,
+    reads directly from a fresh committed snapshot so policy evaluation is not misled by
+    a stale REPEATABLE READ Read View (neither missing new inserts nor seeing stale reasons).
+    """
     ordered_stmt = _open_merge_candidate_stmt(
         family_id=family_id,
         ingredient_id=ingredient_id,
         food_id=None,
         unit=None,
         quantity_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+        include_reason=True,
     )
-    candidate_id = db.scalar(ordered_stmt)
-    if candidate_id is None:
-        candidate_id = _probe_committed_mysql_candidate_id(db, ordered_stmt)
-    return candidate_id
+    if not _has_pending_shopping_changes(db):
+        probed, row = _probe_committed_mysql_row(db, ordered_stmt)
+        if probed:
+            if row is None:
+                return None
+            return str(row[0]), str(row[1] or "")
+    row = db.execute(ordered_stmt).first()
+    if row is None:
+        return None
+    return str(row[0]), str(row[1] or "")
 
 
-def find_open_untracked_merge_candidate(
+def find_open_untracked_merge_candidate_id(
     db: Session,
     *,
     family_id: str,
     ingredient_id: str,
-) -> ShoppingListItem | None:
-    """Return the oldest open NOT_TRACK_QUANTITY shopping item visible in db (including locked rows)."""
-    candidate_id = find_open_untracked_merge_candidate_id(
+) -> str | None:
+    """Locate the oldest open NOT_TRACK_QUANTITY shopping item ID."""
+    snapshot = find_open_untracked_merge_candidate_snapshot(
         db,
         family_id=family_id,
         ingredient_id=ingredient_id,
     )
-    if candidate_id is None:
-        return None
-    candidate = db.get(ShoppingListItem, candidate_id)
-    if (
-        candidate is None
-        or candidate.family_id != family_id
-        or candidate.done
-        or candidate.ingredient_id != ingredient_id
-        or candidate.food_id is not None
-        or candidate.quantity_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
-    ):
-        return None
-    return candidate
+    return snapshot[0] if snapshot is not None else None
 
 
 def _find_and_lock_open_merge_candidate(
@@ -337,7 +353,8 @@ def _find_and_lock_open_merge_candidate(
         )
         candidate_id = db.scalar(ordered_stmt)
         if candidate_id is None:
-            candidate_id = _probe_committed_mysql_candidate_id(db, ordered_stmt)
+            _, probed_row = _probe_committed_mysql_row(db, ordered_stmt)
+            candidate_id = str(probed_row[0]) if probed_row is not None else None
         if candidate_id is None:
             return None
         tried_ids.add(candidate_id)
