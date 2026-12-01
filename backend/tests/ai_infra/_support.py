@@ -68,7 +68,6 @@ from app.models.domain import (
     Food,
     FoodPlanItem,
     Ingredient,
-    InventoryDeductionSuggestion,
     InventoryItem,
     MealLog,
     MealLogFood,
@@ -1723,7 +1722,6 @@ class AIEvalContext:
         (RecipeIngredient, Recipe, RecipeIngredient.recipe_id),
         (RecipeStep, Recipe, RecipeStep.recipe_id),
         (MealLogFood, MealLog, MealLogFood.meal_log_id),
-        (InventoryDeductionSuggestion, MealLog, InventoryDeductionSuggestion.meal_log_id),
     )
 
     def __init__(self, owner: AIAgentInfraTestCase) -> None:

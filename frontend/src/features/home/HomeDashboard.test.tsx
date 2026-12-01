@@ -317,7 +317,6 @@ function makeRecordResponse(foodName = '推荐菜 0'): RecordMealResponse {
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     row_version: 1,
     created_at: '2026-07-15T12:00:00.000Z',
     updated_at: '2026-07-15T12:00:00.000Z',

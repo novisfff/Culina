@@ -504,7 +504,7 @@ def test_mysql_upgrade_to_head_slims_model_usage_tables(
         context,
     )
 
-    database.upgrade("head")
+    database.upgrade("g0b1c2d3e4f5")
     assert database.current_revision() == "g0b1c2d3e4f5"
 
     remaining_tables = {

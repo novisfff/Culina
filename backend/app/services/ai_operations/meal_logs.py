@@ -223,7 +223,6 @@ def _serialize_meal_log(db: Session, *, family_id: str, meal_log_id: str) -> dic
         .where(MealLog.id == meal_log_id)
         .options(
             selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-            selectinload(MealLog.deduction_suggestions),
         )
     )
     assert refreshed is not None

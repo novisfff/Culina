@@ -1098,7 +1098,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
         self.assertEqual(float(detail["current"]["food_entries"][0]["rating"]), 4.5)
         self.assertEqual(detail["current"]["photos"][0]["id"], "meal-photo-stale-data")
         self.assertEqual(detail["current"]["food_entries"][0]["food_name"], self.food.name)
-        self.assertIn("deduction_suggestions", detail["current"])
+        self.assertNotIn("deduction_suggestions", detail["current"])
         self.assertEqual(detail["recovery_hint"], "refresh_and_review")
 
     def test_lock_meal_log_write_targets_locks_foods_before_meal_log(self) -> None:
@@ -1220,6 +1220,27 @@ class MealLogReferencesTestCase(unittest.TestCase):
             self.assertEqual(locked.meal_log.id, seeded["id"])
             self.assertEqual(set(locked.discovered_food_ids), {self.food.id})
             self.assertIs(locked.foods_by_id[self.food.id], food)
+
+    def test_meal_log_out_ignores_legacy_deduction_suggestions_key(self) -> None:
+        from app.schemas.meal_logs import MealLogOut
+
+        seeded = self._create_seeded_meal()
+        self.assertNotIn("deduction_suggestions", seeded)
+        legacy_payload = {
+            **seeded,
+            "deduction_suggestions": [
+                {
+                    "id": "suggestion-legacy-1",
+                    "ingredient_name": "鸡蛋",
+                    "suggested_amount": 2.0,
+                    "unit": "个",
+                    "based_on_food_name": self.food.name,
+                }
+            ],
+        }
+        parsed = MealLogOut.model_validate(legacy_payload)
+        self.assertEqual(parsed.id, seeded["id"])
+        self.assertNotIn("deduction_suggestions", parsed.model_dump())
 
 
 if __name__ == "__main__":

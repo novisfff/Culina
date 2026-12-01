@@ -87,7 +87,6 @@ function makeMealLog(overrides: Partial<MealLog> = {}): MealLog {
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     created_at: '2026-07-12T12:00:00.000Z',
     updated_at: '2026-07-12T12:00:00.000Z',
     ...overrides,

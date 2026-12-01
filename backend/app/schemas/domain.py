@@ -34,7 +34,6 @@ from app.schemas.inventory import (
 )
 from app.schemas.meal_logs import (
     CreateMealLogRequest,
-    DeductionSuggestionOut,
     MealLogFoodIn,
     MealLogFoodOut,
     MealLogOut,
