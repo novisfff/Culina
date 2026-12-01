@@ -34,6 +34,8 @@ def production_settings(**overrides: object) -> Settings:
 def test_family_model_platform_limits_have_safe_defaults() -> None:
     settings = Settings(_env_file=None)
 
+    assert settings.db_pool_size == 8
+    assert settings.db_max_overflow == 12
     assert settings.access_token_expire_minutes == 15
     assert settings.refresh_session_expire_days == 30
     assert settings.refresh_rotation_grace_seconds == 10

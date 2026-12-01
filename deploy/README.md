@@ -9,12 +9,13 @@
 
 ## 服务组成
 
-Compose 会启动五类服务：
+Compose 会启动以下服务：
 
 - `mysql`：MySQL 8.4 数据库
 - `minio`：对象存储，保存上传图片和 AI 生成图片
 - `qdrant`：家庭搜索向量索引
-- `backend`：FastAPI 后端服务，启动时自动执行 Alembic 迁移
+- `migrate`：一次性初始化任务，等待 MySQL 就绪后串行执行 `alembic upgrade head` 并退出
+- `backend`：FastAPI 后端服务，等待 `migrate` 完成后以 `CULINA_AUTO_MIGRATE=false` 启动（单独运行镜像时默认仍可自动迁移）
 - `frontend`：nginx 托管 Vite 构建产物，并代理 `/api`（包括实时语音 WebSocket）到后端
 
 ## 配置

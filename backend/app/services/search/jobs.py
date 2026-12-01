@@ -636,21 +636,18 @@ def _requeue_changed_budget_blocks(db: Session, *, limit: int) -> None:
 def recover_interrupted_search_index_jobs(
     db: Session,
     *,
-    include_all_running: bool = False,
     limit: int = 100,
 ) -> int:
     now = utcnow()
     stale_lock_cutoff = now - JOB_LOCK_STALE_AFTER
     restoration_targets: set[tuple[str, str]] = set()
-    running_filter = SearchIndexJob.status == "running"
-    if not include_all_running:
-        running_filter = and_(
-            running_filter,
-            or_(
-                SearchIndexJob.locked_at.is_(None),
-                SearchIndexJob.locked_at < stale_lock_cutoff,
-            ),
-        )
+    running_filter = and_(
+        SearchIndexJob.status == "running",
+        or_(
+            SearchIndexJob.locked_at.is_(None),
+            SearchIndexJob.locked_at < stale_lock_cutoff,
+        ),
+    )
     jobs = list(
         db.scalars(
             select(SearchIndexJob)
@@ -2669,7 +2666,7 @@ class SearchIndexWorker:
     def _recover_startup_jobs(self) -> None:
         try:
             with self._session_factory() as db:
-                recovered_count = recover_interrupted_search_index_jobs(db, include_all_running=True)
+                recovered_count = recover_interrupted_search_index_jobs(db)
             if recovered_count:
                 logger.info("Recovered interrupted search index jobs count=%s", recovered_count)
         except Exception:

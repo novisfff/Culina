@@ -20,6 +20,7 @@ from app.services.search.jobs import (
     JOB_LOCK_STALE_AFTER,
     MAX_ATTEMPTS,
     SEARCH_INDEX_ENTITY_TYPES,
+    SearchIndexWorker,
     can_requeue_budget_blocked,
     claim_pending_search_index_jobs,
     enqueue_search_index_job,
@@ -276,6 +277,36 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
             self.assertEqual(maxed.status, "queued")
             self.assertIsNone(maxed.locked_at)
             self.assertIsNone(maxed.error)
+            self.assertEqual(fresh.status, "running")
+            self.assertIsNotNone(fresh.locked_at)
+
+    def test_startup_recovery_preserves_fresh_running_jobs_and_recovers_stale_ones(self) -> None:
+        stale_delta = -(JOB_LOCK_STALE_AFTER + timedelta(minutes=1))
+        fresh_delta = -timedelta(minutes=1)
+        self._create_job(
+            job_id="job-startup-stale",
+            status="running",
+            attempt_count=1,
+            locked_delta=stale_delta,
+            error="worker interrupted",
+        )
+        self._create_job(
+            job_id="job-startup-fresh",
+            status="running",
+            attempt_count=1,
+            locked_delta=fresh_delta,
+        )
+
+        worker = SearchIndexWorker(session_factory=self.SessionLocal)
+        worker._recover_startup_jobs()
+
+        with self.SessionLocal() as db:
+            stale = db.get(SearchIndexJob, "job-startup-stale")
+            fresh = db.get(SearchIndexJob, "job-startup-fresh")
+            assert stale is not None and fresh is not None
+            self.assertEqual(stale.status, "queued")
+            self.assertIsNone(stale.locked_at)
+            self.assertIsNone(stale.error)
             self.assertEqual(fresh.status, "running")
             self.assertIsNotNone(fresh.locked_at)
 
