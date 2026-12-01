@@ -321,8 +321,13 @@ def update_recipe(
     )
     if recipe is None:
         raise RecipeNotFoundError("菜谱不存在或已被删除")
-    if expected_row_version is not None:
-        require_expected_recipe_version(recipe, expected_row_version)
+    resolved_expected_version = (
+        expected_row_version
+        if expected_row_version is not None
+        else (payload.expected_row_version if isinstance(payload, UpdateRecipeRequest) else None)
+    )
+    if resolved_expected_version is not None:
+        require_expected_recipe_version(recipe, resolved_expected_version)
     if before_update_check is not None:
         before_update_check(recipe)
 

@@ -211,7 +211,9 @@ function EatRecipeEditTaskBody(props: {
         onBack={props.onClose}
         onSubmit={(event) => {
           event.preventDefault();
-          const expectedRowVersion = editor.selectedRecipeRowVersion ?? selectedCard.recipe.row_version;
+          const expectedRowVersion =
+            (editor.selectedRecipeId === props.recipeId ? editor.selectedRecipeRowVersion : null)
+            ?? selectedCard.recipe.row_version;
           if (!Number.isInteger(expectedRowVersion) || expectedRowVersion < 1) {
             props.setSaveError('菜谱版本信息缺失，请刷新后重试');
             return;
@@ -282,17 +284,21 @@ export function EatRecipeTaskBody(props: {
   );
   const selectedCard = cards.find((card) => card.recipe.id === props.recipeId) ?? null;
   const editor = useRecipeEditorState({ ingredients: props.ingredients });
-  const [editorSeeded, setEditorSeeded] = useState(false);
+  const seedKey = props.mode === 'edit' ? `${props.recipeId}:edit` : null;
+  const [seededKey, setSeededKey] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (props.mode !== 'edit' || !selectedCard || editorSeeded) return;
+    if (props.mode !== 'edit') {
+      if (seededKey !== null) setSeededKey(null);
+      return;
+    }
+    if (!selectedCard || seededKey === seedKey) return;
     editor.openEdit(selectedCard);
-    setEditorSeeded(true);
-  }, [editor, editorSeeded, props.mode, selectedCard]);
+    setSeededKey(seedKey);
+  }, [editor, props.mode, seedKey, seededKey, selectedCard]);
 
   useEffect(() => {
-    setEditorSeeded(false);
     setSaveError(null);
   }, [props.recipeId, props.mode]);
 

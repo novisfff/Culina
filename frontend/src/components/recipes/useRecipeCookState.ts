@@ -66,9 +66,13 @@ function sourceRefForCook(
     : { kind: 'direct' };
 }
 
+function isValidPlanItemRowVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
 function planItemRowVersionFromLaunch(launch: CookLaunchContext | null | undefined, planItemId: string | null): number | null {
   if (!planItemId || !launch || launch.source.kind !== 'plan') return null;
-  return Number.isInteger(launch.source.planItemRowVersion) && launch.source.planItemRowVersion >= 1
+  return isValidPlanItemRowVersion(launch.source.planItemRowVersion)
     ? launch.source.planItemRowVersion
     : null;
 }
@@ -86,12 +90,7 @@ function resolveCompletionRequestId(
 function resolvePlanItemRowVersion(
   session: RecipeCookSessionState | RecipeCookSessionRuntime,
 ): number | null {
-  if (
-    'planItemRowVersion' in session &&
-    typeof session.planItemRowVersion === 'number' &&
-    Number.isInteger(session.planItemRowVersion) &&
-    session.planItemRowVersion >= 1
-  ) {
+  if ('planItemRowVersion' in session && isValidPlanItemRowVersion(session.planItemRowVersion)) {
     return session.planItemRowVersion;
   }
   return null;
@@ -291,7 +290,7 @@ export function useRecipeCookState(args: {
               ? 'plan'
               : 'direct',
         planItemRowVersion:
-          'planItemRowVersion' in runtime && typeof runtime.planItemRowVersion === 'number'
+          'planItemRowVersion' in runtime && isValidPlanItemRowVersion(runtime.planItemRowVersion)
             ? runtime.planItemRowVersion
             : null,
       });
@@ -814,15 +813,15 @@ export function useRecipeCookState(args: {
     if (scope) {
       clearScopedSessionIfMatches();
       const source = sourceRefForCook(planItemId, cookSession ?? args.launchContext);
+      const resetPlanItemRowVersion =
+        planItemRowVersionFromLaunch(args.launchContext, planItemId)
+        ?? (cookSession ? resolvePlanItemRowVersion(cookSession) : null);
       const loaded = loadOrMigrateCookSession({
         scope,
         recipe: activeCookCard.recipe,
         foodId: args.foodId ?? '',
         source,
-        planItemRowVersion:
-          cookSession && 'planItemRowVersion' in cookSession && typeof cookSession.planItemRowVersion === 'number'
-            ? cookSession.planItemRowVersion
-            : planItemRowVersionFromLaunch(args.launchContext, planItemId),
+        planItemRowVersion: resetPlanItemRowVersion,
         ownershipVerified: false,
         launch: args.launchContext
           ? {
@@ -846,7 +845,7 @@ export function useRecipeCookState(args: {
           recipe: activeCookCard.recipe,
           foodId: args.foodId ?? '',
           source,
-          planItemRowVersion: planItemRowVersionFromLaunch(args.launchContext, planItemId),
+          planItemRowVersion: resetPlanItemRowVersion,
           ownershipVerified: false,
           launch: args.launchContext
             ? {

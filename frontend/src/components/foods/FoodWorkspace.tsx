@@ -501,6 +501,10 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     recipeCards,
     recipeEditorOpenCreate: recipeEditor.openCreate,
     recipeEditorOpenEdit: recipeEditor.openEdit,
+    resetRecipeSelection: () => {
+      recipeEditor.setSelectedRecipeId(null);
+      recipeEditor.setSelectedRecipeRowVersion(null);
+    },
     setRecipeEditorOpen: setIsFoodRecipeEditorOpen,
     closeDetail,
   });
@@ -554,6 +558,10 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       recipes: props.recipes,
       selectedRecipeId: recipeEditor.selectedRecipeId,
       selectedRecipeRowVersion: recipeEditor.selectedRecipeRowVersion,
+      onRecipeSaved: (saved) => {
+        recipeEditor.setSelectedRecipeId(saved.id);
+        recipeEditor.setSelectedRecipeRowVersion(saved.row_version);
+      },
       submitFood,
       updateRecipe: props.updateRecipe,
       createRecipe: props.createRecipe,

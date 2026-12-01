@@ -12,13 +12,18 @@ export function useFoodEditorNavigation(args: {
   recipeCards: RecipeCard[];
   recipeEditorOpenCreate: () => void;
   recipeEditorOpenEdit: (card: RecipeCard) => void;
+  resetRecipeSelection?: () => void;
   setRecipeEditorOpen: (open: boolean) => void;
   closeDetail: () => void;
 }) {
   function handleOpenCreate(type: FoodType = 'takeout') {
     args.resetFoodImage();
     args.resetRecipeImage();
-    if (type === 'selfMade') args.recipeEditorOpenCreate();
+    if (type === 'selfMade') {
+      args.recipeEditorOpenCreate();
+    } else {
+      args.resetRecipeSelection?.();
+    }
     args.openCreate(type);
   }
 
@@ -27,7 +32,13 @@ export function useFoodEditorNavigation(args: {
     args.resetRecipeImage();
     if (normalizeFoodType(food) === 'selfMade' && food.recipe_id) {
       const card = args.recipeCards.find((item) => item.recipe.id === food.recipe_id);
-      if (card) args.recipeEditorOpenEdit(card);
+      if (card) {
+        args.recipeEditorOpenEdit(card);
+      } else {
+        args.resetRecipeSelection?.();
+      }
+    } else {
+      args.resetRecipeSelection?.();
     }
     args.openEdit(food);
   }

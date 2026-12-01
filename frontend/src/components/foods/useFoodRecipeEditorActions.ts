@@ -35,8 +35,10 @@ export async function submitFoodRecipeEditorAction(event: FormEvent<HTMLFormElem
   try {
     const recipeId = args.selectedRecipeId || args.form.recipeId;
     if (recipeId) {
+      const matchedEditorVersion =
+        args.selectedRecipeId === recipeId ? args.selectedRecipeRowVersion : null;
       const expectedRowVersion =
-        args.selectedRecipeRowVersion ?? args.recipes?.find((entry) => entry.id === recipeId)?.row_version ?? null;
+        matchedEditorVersion ?? args.recipes?.find((entry) => entry.id === recipeId)?.row_version ?? null;
       if (expectedRowVersion == null || !Number.isInteger(expectedRowVersion) || expectedRowVersion < 1) {
         args.showNotice({ tone: 'warning', title: '保存菜谱失败', message: '菜谱版本信息缺失，请刷新后重试。' });
         return;

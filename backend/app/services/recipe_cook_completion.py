@@ -159,8 +159,10 @@ def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dic
 
     Intentionally excludes completion_request_id, replayed, and other
     transport-only fields so retries with the same business intent hash equal.
+    Preserves pre-PR-M1-06B hash layout when expected_food_plan_item_row_version
+    is None so in-flight direct cooks and AI approvals replay cleanly.
     """
-    return {
+    payload: dict[str, Any] = {
         "family_id": command.family_id,
         "actor_user_id": command.actor_user_id,
         "recipe_id": command.recipe_id,
@@ -171,7 +173,6 @@ def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dic
         "notes": command.notes,
         "food_plan_item_id": command.food_plan_item_id,
         "food_plan_item_base_updated_at": _canonicalize_datetime(command.food_plan_item_base_updated_at),
-        "expected_food_plan_item_row_version": command.expected_food_plan_item_row_version,
         "result_note": command.result_note,
         "adjustments": command.adjustments,
         "rating": command.rating,
@@ -180,6 +181,9 @@ def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dic
         "target_meal_log_id": command.target_meal_log_id,
         "expected_meal_log_row_version": command.expected_meal_log_row_version,
     }
+    if command.expected_food_plan_item_row_version is not None:
+        payload["expected_food_plan_item_row_version"] = command.expected_food_plan_item_row_version
+    return payload
 
 
 def hash_completion_command(command: RecipeCookCompletionCommand) -> str:

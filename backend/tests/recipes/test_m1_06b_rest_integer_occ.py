@@ -5,12 +5,21 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import unittest
+from unittest.mock import patch
 
 from sqlalchemy import select
+from sqlalchemy.orm.exc import StaleDataError
 
-from app.core.enums import FoodType, InventoryStatus, MealType
-from app.models.domain import FoodPlanItem, InventoryItem, Recipe
-from app.services.recipe_versions import RECIPE_STALE_CODE
+from app.core.enums import Difficulty, FoodType, InventoryStatus, MealType
+from app.models.domain import Family, FoodPlanItem, InventoryItem, Recipe
+from app.schemas.recipes import RecipeIngredientIn, RecipeStepIn, UpdateRecipeRequest
+from app.services.recipe_cook_completion import (
+    RecipeCookCompletionCommand,
+    canonicalize_completion_command,
+    hash_completion_command,
+)
+from app.services.recipe_versions import RECIPE_STALE_CODE, RecipeConflictError
+from app.services.recipe_writes import update_recipe
 from tests.recipes._support import RecipeApiTestCase
 
 
@@ -301,7 +310,7 @@ class M106BRestIntegerOccTestCase(RecipeApiTestCase):
         self.assertEqual(record_stale.json()["detail"]["expected_row_version"], 5)
         self.assertEqual(record_stale.json()["detail"]["current_row_version"], 1)
 
-        # 7. Cook with matching expected_food_plan_item_row_version succeeds and bumps plan row_version
+        # Matching expected_food_plan_item_row_version succeeds and bumps plan row_version
         ok_cook = self.client.post(
             f"/api/recipes/{recipe['id']}/cook",
             json={
@@ -319,6 +328,163 @@ class M106BRestIntegerOccTestCase(RecipeApiTestCase):
             assert refreshed is not None
             self.assertEqual(refreshed.status, "cooked")
             self.assertGreaterEqual(refreshed.row_version, 2)
+
+    def test_cross_family_recipe_patch_and_delete_return_404_and_delete_zero_version_is_422(self) -> None:
+        with self.SessionLocal() as db:
+            other_family = Family(id="family-06b-other", name="其他家庭")
+            other_recipe = Recipe(
+                id="recipe-06b-other",
+                family_id=other_family.id,
+                title="别家菜谱",
+                servings=2,
+                prep_minutes=10,
+                difficulty=Difficulty.EASY,
+                tips="",
+                scene_tags=[],
+                row_version=1,
+            )
+            db.add_all([other_family, other_recipe])
+            db.commit()
+
+        zero_delete = self.client.delete(
+            "/api/recipes/recipe-06b-other",
+            params={"expected_row_version": 0},
+        )
+        self.assertEqual(zero_delete.status_code, 422, zero_delete.text)
+
+        patch_other = self.client.patch(
+            "/api/recipes/recipe-06b-other",
+            json={
+                "title": "越权修改",
+                "servings": 2,
+                "prep_minutes": 10,
+                "difficulty": "easy",
+                "ingredient_items": [
+                    {
+                        "ingredient_id": self.egg.id,
+                        "ingredient_name": "鸡蛋",
+                        "quantity": 2,
+                        "unit": "个",
+                        "note": "",
+                    }
+                ],
+                "steps": [{"text": "翻炒"}],
+                "tips": "",
+                "scene_tags": [],
+                "media_ids": [],
+                "expected_row_version": 1,
+            },
+        )
+        self.assertEqual(patch_other.status_code, 404, patch_other.text)
+
+        delete_other = self.client.delete(
+            "/api/recipes/recipe-06b-other",
+            params={"expected_row_version": 1},
+        )
+        self.assertEqual(delete_other.status_code, 404, delete_other.text)
+
+    def test_update_recipe_service_enforces_payload_expected_row_version_without_explicit_kwarg(self) -> None:
+        recipe = self.create_recipe(auto_create_food=False, title="服务端版本检查")
+        with self.SessionLocal() as db:
+            with self.assertRaises(RecipeConflictError) as raised:
+                update_recipe(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    recipe_id=recipe["id"],
+                    payload=UpdateRecipeRequest(
+                        title="旧版本更新",
+                        servings=2,
+                        prep_minutes=10,
+                        difficulty=Difficulty.EASY,
+                        ingredient_items=[
+                            RecipeIngredientIn(
+                                ingredient_id=self.egg.id,
+                                ingredient_name="鸡蛋",
+                                quantity=2,
+                                unit="个",
+                                note="",
+                            )
+                        ],
+                        steps=[RecipeStepIn(text="翻炒")],
+                        expected_row_version=99,
+                    ),
+                )
+            self.assertEqual(raised.exception.code, RECIPE_STALE_CODE)
+            self.assertEqual(raised.exception.expected_row_version, 99)
+            self.assertEqual(raised.exception.current_row_version, 1)
+            db.rollback()
+
+    def test_complete_food_plan_item_maps_stale_data_error_to_409(self) -> None:
+        food = self.client.post(
+            "/api/foods",
+            json={
+                "name": "白切鸡",
+                "type": FoodType.READY_MADE.value,
+                "category": "熟食",
+                "flavor_tags": [],
+                "scene_tags": [],
+                "suitable_meal_types": ["dinner"],
+            },
+        ).json()
+        plan = self.client.post(
+            "/api/food-plan",
+            json={"food_id": food["id"], "plan_date": "2026-05-14", "meal_type": "dinner", "note": ""},
+        ).json()
+        with patch("app.api.recipe_meta.commit_session", side_effect=StaleDataError("stale commit")):
+            resp = self.client.post(
+                f"/api/food-plan/{plan['id']}/complete",
+                json={"expected_food_plan_item_row_version": plan["row_version"]},
+            )
+        self.assertEqual(resp.status_code, 409, resp.text)
+        self.assertEqual(resp.json()["detail"]["code"], "food_plan_item_stale")
+
+    def test_completion_canonical_hash_preserves_direct_layout_and_distinguishes_plan_row_version(self) -> None:
+        direct_cmd = RecipeCookCompletionCommand(
+            completion_request_id="req-hash-direct",
+            family_id=self.family.id,
+            actor_user_id=self.user.id,
+            recipe_id="recipe-1",
+            cook_date=date(2026, 5, 14),
+            meal_type=MealType.DINNER,
+            servings=Decimal("2"),
+            participant_user_ids=(self.user.id,),
+            notes="",
+            food_plan_item_id=None,
+            food_plan_item_base_updated_at=None,
+            expected_food_plan_item_row_version=None,
+        )
+        canonical_direct = canonicalize_completion_command(direct_cmd)
+        self.assertNotIn("expected_food_plan_item_row_version", canonical_direct)
+
+        plan_v1 = RecipeCookCompletionCommand(
+            completion_request_id="req-hash-plan",
+            family_id=self.family.id,
+            actor_user_id=self.user.id,
+            recipe_id="recipe-1",
+            cook_date=date(2026, 5, 14),
+            meal_type=MealType.DINNER,
+            servings=Decimal("2"),
+            participant_user_ids=(self.user.id,),
+            notes="",
+            food_plan_item_id="plan-1",
+            expected_food_plan_item_row_version=1,
+        )
+        plan_v2 = RecipeCookCompletionCommand(
+            completion_request_id="req-hash-plan",
+            family_id=self.family.id,
+            actor_user_id=self.user.id,
+            recipe_id="recipe-1",
+            cook_date=date(2026, 5, 14),
+            meal_type=MealType.DINNER,
+            servings=Decimal("2"),
+            participant_user_ids=(self.user.id,),
+            notes="",
+            food_plan_item_id="plan-1",
+            expected_food_plan_item_row_version=2,
+        )
+        self.assertEqual(canonicalize_completion_command(plan_v1)["expected_food_plan_item_row_version"], 1)
+        self.assertNotEqual(hash_completion_command(plan_v1), hash_completion_command(plan_v2))
 
 
 if __name__ == "__main__":

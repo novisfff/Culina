@@ -459,6 +459,26 @@ def complete_food_plan_item_route(
             meal_log_id=payload.target_meal_log_id,
             exc=exc,
         )
+    except StaleDataError as exc:
+        db.rollback()
+        if payload.target_meal_log_id:
+            _raise_meal_log_conflict(
+                db,
+                family_id=family_id,
+                meal_log_id=payload.target_meal_log_id,
+                exc=MealLogConflictError(
+                    "meal_log_stale",
+                    "餐食记录已被其他修改更新，请刷新后重试",
+                    recovery_hint="refresh_and_review",
+                ),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "food_plan_item_stale",
+                "message": "菜单计划已被其他修改更新，请刷新后重试",
+            },
+        ) from exc
     return result
 
 

@@ -34,6 +34,12 @@ export function useFoodPlanMutations() {
   const createFoodSceneMutation = useMutation({ mutationFn: api.createFoodScene, onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
   const updateFoodSceneMutation = useMutation({ mutationFn: ({ sceneId, payload }: { sceneId: string; payload: Parameters<typeof api.updateFoodScene>[1] }) => api.updateFoodScene(sceneId, payload), onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
   const deleteFoodSceneMutation = useMutation({ mutationFn: api.deleteFoodScene, onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
-  const completeFoodPlanItemMutation = useMutation({ mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.completeFoodPlanItem>[1] }) => api.completeFoodPlanItem(itemId, payload), onSuccess: async () => invalidateAfterFoodPlanCompleted(queryClient) });
+  const completeFoodPlanItemMutation = useMutation({
+    mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.completeFoodPlanItem>[1] }) =>
+      api.completeFoodPlanItem(itemId, payload),
+    retry: false,
+    onSuccess: async () => invalidateAfterFoodPlanCompleted(queryClient),
+    onError: refreshOnConflict,
+  });
   return { createFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, completeFoodPlanItemMutation };
 }
