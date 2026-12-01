@@ -111,9 +111,10 @@ def canonical_record_request_hash(request: RecordMealRequest) -> str:
         "notes": request.notes,
         "mood": request.mood,
     }
-    # Preserve the legacy hash layout when participant_user_ids is omitted (None)
-    # so in-flight idempotency replays never falsely fail with idempotency_key_reused.
-    if request.participant_user_ids is not None:
+    # Preserve the legacy hash layout when participant_user_ids is omitted (None) or
+    # empty ([], which also defaults to [actor_user_id]) so in-flight idempotency
+    # replays never falsely fail with idempotency_key_reused.
+    if request.participant_user_ids:
         payload["participant_user_ids"] = sorted(
             {str(value).strip() for value in request.participant_user_ids if str(value).strip()}
         )

@@ -48,8 +48,11 @@ from app.services.meal_log_versions import (
     require_meal_log_version,
 )
 from app.services.meal_log_writes import (
+    MEAL_LOG_ENTRY_NOT_FOUND_CODE,
+    MealEntryRatingUpdate,
     MealEntryWrite,
     append_meal_log_entries,
+    apply_meal_log_entry_ratings,
     canonicalize_meal_rating,
     create_meal_log_with_entries,
 )
@@ -192,28 +195,28 @@ def create_meal_log(
             food_ids=[entry.food_id for entry in payload.food_entries],
             participant_user_ids=payload.participant_user_ids,
         )
+        meal_log, entries = create_meal_log_with_entries(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            date=payload.date,
+            meal_type=payload.meal_type,
+            entries=[
+                MealEntryWrite(
+                    food_id=item.food_id,
+                    servings=Decimal(str(item.servings)),
+                    note=item.note,
+                    rating=canonicalize_meal_rating(item.rating),
+                )
+                for item in payload.food_entries
+            ],
+            participant_user_ids=list(references.participant_user_ids),
+            notes=payload.notes,
+            mood=payload.mood,
+        )
     except MealLogReferenceError as exc:
+        db.rollback()
         _raise_meal_log_reference_error(exc)
-
-    meal_log, entries = create_meal_log_with_entries(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        date=payload.date,
-        meal_type=payload.meal_type,
-        entries=[
-            MealEntryWrite(
-                food_id=item.food_id,
-                servings=Decimal(str(item.servings)),
-                note=item.note,
-                rating=canonicalize_meal_rating(item.rating),
-            )
-            for item in payload.food_entries
-        ],
-        participant_user_ids=list(references.participant_user_ids),
-        notes=payload.notes,
-        mood=payload.mood,
-    )
 
     for suggestion in _build_deduction_suggestions(db, entries):
         suggestion.meal_log_id = meal_log.id
@@ -311,6 +314,9 @@ def patch_meal_log_composition(
                 "message": "食物不存在或不属于当前家庭",
             },
         ) from exc
+    except MealLogReferenceError as exc:
+        db.rollback()
+        _raise_meal_log_reference_error(exc)
     except MealLogConflictError as exc:
         db.rollback()
         _raise_meal_log_conflict(
@@ -388,12 +394,24 @@ def update_meal_log(
     if payload.mood is not None:
         meal_log.mood = payload.mood
     if payload.food_entry_ratings is not None:
-        entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
-        for item in payload.food_entry_ratings:
-            entry = entries_by_id.get(item.id)
-            if entry is None:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Meal food entry not found")
-            entry.rating = canonicalize_meal_rating(item.rating)
+        try:
+            apply_meal_log_entry_ratings(
+                db,
+                meal_log=meal_log,
+                ratings=[
+                    MealEntryRatingUpdate(entry_id=item.id, rating=item.rating)
+                    for item in payload.food_entry_ratings
+                ],
+                actor_user_id=user.id,
+            )
+        except MealLogReferenceError as exc:
+            db.rollback()
+            if exc.code == MEAL_LOG_ENTRY_NOT_FOUND_CODE:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Meal food entry not found",
+                ) from exc
+            _raise_meal_log_reference_error(exc)
 
     if payload.media_ids is not None:
         replace_media_assets(

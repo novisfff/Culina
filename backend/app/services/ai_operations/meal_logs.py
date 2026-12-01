@@ -30,7 +30,10 @@ from app.services.meal_log_versions import (
     lock_meal_log_write_targets,
 )
 from app.services.meal_log_writes import (
+    MEAL_LOG_ENTRY_NOT_FOUND_CODE,
+    MealEntryRatingUpdate,
     MealEntryWrite,
+    apply_meal_log_entry_ratings,
     canonicalize_meal_rating,
     create_meal_log_with_entries,
 )
@@ -305,11 +308,13 @@ def execute_meal_log_draft(
         if action == "update_details":
             draft = payload.get("payload") or {}
             raw_participants = draft.get("participantUserIds")
-            explicit_participants = (
-                [str(value).strip() for value in raw_participants if str(value).strip()]
-                if isinstance(raw_participants, list)
-                else []
-            )
+            explicit_participants: list[str] = []
+            if isinstance(raw_participants, list):
+                for value in raw_participants:
+                    cleaned = str(value or "").strip()
+                    if not cleaned:
+                        raise ValueError("参与成员 ID 不能为空")
+                    explicit_participants.append(cleaned)
             notes = draft.get("notes")
             mood = draft.get("mood")
             media_ids = draft.get("mediaIds")
@@ -371,17 +376,20 @@ def execute_meal_log_draft(
                 )
             except MealLogReferenceError as exc:
                 raise ValueError(exc.message) from exc
-            entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
-            changed_entries: list[tuple[MealLogFood, Decimal | None]] = []
-            for item in ratings:
-                entry = entries_by_id.get(item.id)
-                if entry is None:
-                    raise ValueError("评分草稿引用了不属于该餐食记录的食物项")
-                next_rating = canonicalize_meal_rating(item.rating)
-                before_rating = canonicalize_meal_rating(entry.rating)
-                if before_rating != next_rating:
-                    changed_entries.append((entry, before_rating))
-                entry.rating = next_rating
+            try:
+                changed_entries = apply_meal_log_entry_ratings(
+                    db,
+                    meal_log=meal_log,
+                    ratings=[
+                        MealEntryRatingUpdate(entry_id=item.id, rating=item.rating)
+                        for item in ratings
+                    ],
+                    actor_user_id=user_id,
+                )
+            except MealLogReferenceError as exc:
+                if exc.code == MEAL_LOG_ENTRY_NOT_FOUND_CODE:
+                    raise ValueError("评分草稿引用了不属于该餐食记录的食物项") from exc
+                raise ValueError(exc.message) from exc
             log_activity(
                 db,
                 family_id=family_id,

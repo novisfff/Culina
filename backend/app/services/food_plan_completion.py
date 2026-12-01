@@ -84,6 +84,9 @@ def _serialize_current_meal_log(
     family_id: str,
     meal_log_id: str,
 ) -> dict:
+    cached = db.get(MealLog, meal_log_id)
+    if cached is not None:
+        db.expire(cached)
     meal_log = load_meal_log_for_serialization(db, family_id=family_id, meal_log_id=meal_log_id)
     if meal_log is None:
         raise FoodPlanConflict(
@@ -209,11 +212,34 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
                 "该菜单项已经记录完成",
                 meal_log_id=stored_meal_log_id,
             )
-        return _serialize_current_meal_log(
+        replayed_payload = _serialize_current_meal_log(
             db,
             family_id=command.family_id,
             meal_log_id=stored_meal_log_id,
         )
+        if command.participant_user_ids is not None:
+            requested_participants: list[str] = []
+            for raw_id in command.participant_user_ids:
+                cleaned = str(raw_id or "").strip()
+                if not cleaned:
+                    raise MealLogReferenceError("meal_log_participant_not_found", "参与成员不存在或不属于当前家庭")
+                requested_participants.append(cleaned)
+            expected_participants = sorted(set(requested_participants)) if requested_participants else [command.actor_user_id]
+            actual_participants = sorted(set(replayed_payload.get("participant_user_ids") or []))
+            if expected_participants != actual_participants:
+                # Reject cross-family/invalid participants as 404 before reporting replay conflict.
+                normalize_and_validate_participant_user_ids(
+                    db,
+                    family_id=command.family_id,
+                    actor_user_id=command.actor_user_id,
+                    participant_user_ids=expected_participants,
+                )
+                raise FoodPlanConflict(
+                    "food_plan_item_already_completed",
+                    "该菜单项已经记录完成",
+                    meal_log_id=stored_meal_log_id,
+                )
+        return replayed_payload
 
     # Only uncompleted items validate base timestamp / status / date / type.
     assert_food_plan_base_updated_at_matches(

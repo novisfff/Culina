@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date as date_type, datetime
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.enums import Difficulty, MealType
 from app.schemas.media import MediaAssetOut
@@ -305,6 +305,27 @@ class CompleteFoodPlanItemRequest(BaseModel):
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = Field(default=None, ge=1)
     participant_user_ids: list[str] | None = None
+
+    @field_validator("target_meal_log_id", mode="before")
+    @classmethod
+    def normalize_target_meal_log_id(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+    @field_validator("participant_user_ids")
+    @classmethod
+    def normalize_participant_user_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned_list: list[str] = []
+        for item in value:
+            cleaned = str(item or "").strip()
+            if not cleaned:
+                raise ValueError("参与成员 ID 不能为空")
+            cleaned_list.append(cleaned)
+        return cleaned_list
 
     @model_validator(mode="after")
     def require_target_version_pair(self) -> Self:

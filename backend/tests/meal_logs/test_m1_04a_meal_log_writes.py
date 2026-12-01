@@ -46,6 +46,7 @@ from app.services.meal_log_writes import (
     MealEntryWrite,
     append_meal_log_entries,
     canonicalize_meal_rating,
+    collect_food_ratings,
     create_meal_log_with_entries,
 )
 from app.services.meal_recording import canonical_record_request_hash
@@ -900,6 +901,351 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(comp_existing_err.status_code, 422, comp_existing_err.text)
+
+    def test_round1_audit_regressions(self) -> None:
+        from app.services.ai_auto_execution.policies.meal_rating import MealRatingPolicy
+        from app.services.ai_auto_execution.policy_types import AutoExecutionPolicyContext
+
+        # 1. Mixing blank food_id with valid food_id on POST /api/meal-logs returns 404 (not 500)
+        blank_res = self.client.post(
+            "/api/meal-logs",
+            json={
+                "date": "2026-06-08",
+                "meal_type": "lunch",
+                "food_entries": [
+                    {"food_id": self.takeout_food.id, "servings": 1},
+                    {"food_id": "   ", "servings": 1},
+                ],
+                "participant_user_ids": [self.user.id],
+            },
+        )
+        self.assertEqual(blank_res.status_code, 404, blank_res.text)
+        self.assertEqual(blank_res.json()["detail"]["code"], "meal_log_food_not_found")
+
+        # 2. POST /api/food-plan/{id}/complete append returns fresh food_entries including appended item
+        base_meal = self.client.post(
+            "/api/meal-logs",
+            json={
+                "date": "2026-06-09",
+                "meal_type": "dinner",
+                "food_entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [self.user.id],
+            },
+        ).json()
+        with self.SessionLocal() as db:
+            append_plan = FoodPlanItem(
+                id="plan-append-fresh",
+                family_id=self.family.id,
+                food_id=self.snack_food.id,
+                plan_date=date(2026, 6, 9),
+                meal_type=MealType.DINNER,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(append_plan)
+            db.commit()
+            db.refresh(append_plan)
+            append_plan_ts = append_plan.updated_at.isoformat()
+
+        appended_res = self.client.post(
+            "/api/food-plan/plan-append-fresh/complete",
+            json={
+                "food_plan_item_base_updated_at": append_plan_ts,
+                "target_meal_log_id": base_meal["id"],
+                "expected_meal_log_row_version": base_meal["row_version"],
+            },
+        )
+        self.assertEqual(appended_res.status_code, 200, appended_res.text)
+        returned_food_ids = {entry["food_id"] for entry in appended_res.json()["food_entries"]}
+        self.assertEqual(returned_food_ids, {self.takeout_food.id, self.snack_food.id})
+
+        # 3. Clearing cook-derived MealLogFood.rating (5 -> 2.0 -> None) does NOT resurrect cook_log.rating=5
+        cook_res = self.client.post(
+            f"/api/recipes/{self.recipe.id}/cook",
+            json={
+                "completion_request_id": "cook-clear-rating-1",
+                "date": "2026-06-10",
+                "meal_type": "dinner",
+                "servings": 2,
+                "participant_user_ids": [self.user.id],
+                "rating": 5,
+            },
+        )
+        self.assertEqual(cook_res.status_code, 200, cook_res.text)
+        cook_meal_id = cook_res.json()["meal_log_id"]
+        meal_detail = self.client.get("/api/meal-logs", params={"date_from": "2026-06-10", "date_to": "2026-06-10"}).json()[0]
+        cook_entry_id = meal_detail["food_entries"][0]["id"]
+
+        # Edit to 2.0, then clear to None
+        edit_res = self.client.patch(
+            f"/api/meal-logs/{cook_meal_id}",
+            json={
+                "expected_row_version": meal_detail["row_version"],
+                "food_entry_ratings": [{"id": cook_entry_id, "rating": 2.0}],
+            },
+        )
+        self.assertEqual(edit_res.status_code, 200, edit_res.text)
+        clear_res = self.client.patch(
+            f"/api/meal-logs/{cook_meal_id}",
+            json={
+                "expected_row_version": edit_res.json()["row_version"],
+                "food_entry_ratings": [{"id": cook_entry_id, "rating": None}],
+            },
+        )
+        self.assertEqual(clear_res.status_code, 200, clear_res.text)
+        with self.SessionLocal() as db:
+            recipe = db.scalar(
+                select(Recipe).where(Recipe.id == self.recipe.id).options(selectinload(Recipe.cook_logs))
+            )
+            food = db.scalar(
+                select(Food)
+                .where(Food.id == self.recipe_food.id)
+                .options(selectinload(Food.recipe).selectinload(Recipe.cook_logs))
+            )
+            meal_logs = list(
+                db.scalars(
+                    select(MealLog)
+                    .where(MealLog.id == cook_meal_id)
+                    .options(selectinload(MealLog.food_entries))
+                )
+            )
+            assert recipe is not None and food is not None
+            self.assertEqual(recipe_rating_bonus(recipe, meal_logs=meal_logs, foods=[food]), 0)
+            self.assertEqual(collect_food_ratings(food, meal_logs), [])
+
+        # 4. canonicalize_meal_rating rejects non-finite, bool, non-numeric, out-of-range values
+        for bad_val in (float("nan"), float("inf"), float("-inf"), True, False, "abc", 0.4, 5.1, 10.0):
+            with self.assertRaises(MealLogReferenceError) as raised:
+                canonicalize_meal_rating(bad_val)  # type: ignore[arg-type]
+            self.assertEqual(raised.exception.code, "meal_log_rating_invalid")
+
+        # 5. Detached Food without loaded recipe does not raise DetachedInstanceError
+        with self.SessionLocal() as db:
+            detached_food = db.scalar(select(Food).where(Food.id == self.recipe_food.id))
+            assert detached_food is not None
+        self.assertEqual(collect_food_ratings(detached_food, []), [])
+
+        # 6. Relationship-appended unflushed MealLogFood is caught by duplicate check
+        with self.SessionLocal() as db:
+            meal_rel, _ = create_meal_log_with_entries(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                date=date(2026, 6, 11),
+                meal_type=MealType.LUNCH,
+                entries=[MealEntryWrite(food_id=self.takeout_food.id, servings=Decimal("1"))],
+                participant_user_ids=[self.user.id],
+            )
+            db.flush()
+            db.refresh(meal_rel)
+            # Append via ORM relationship without flush (meal_log_id still None on child)
+            meal_rel.food_entries.append(
+                MealLogFood(
+                    id="unflushed-rel-entry",
+                    food_id=self.snack_food.id,
+                    servings=Decimal("1"),
+                    note="",
+                )
+            )
+            with self.assertRaises(MealLogReferenceError) as rel_dup:
+                append_meal_log_entries(
+                    db,
+                    meal_log=meal_rel,
+                    entries=[MealEntryWrite(food_id=self.snack_food.id, servings=Decimal("1"))],
+                )
+            self.assertEqual(rel_dup.exception.code, "duplicate_meal_log_food")
+            db.rollback()
+
+        # 7. MealRatingPolicy treats 4.25 vs existing 4.3 as all_targets_satisfied (no-op)
+        from app.services.ai_auto_execution.policy_types import (
+            EffectiveAuthorization,
+            IntentEvidenceValidation,
+        )
+
+        with self.SessionLocal() as db:
+            rated_meal, rated_entries = create_meal_log_with_entries(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                date=date(2026, 6, 12),
+                meal_type=MealType.LUNCH,
+                entries=[MealEntryWrite(food_id=self.takeout_food.id, servings=Decimal("1"), rating=4.3)],
+                participant_user_ids=[self.user.id],
+            )
+            db.commit()
+            policy = MealRatingPolicy()
+            payload = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "rate_food",
+                "targetId": rated_meal.id,
+                "baseUpdatedAt": rated_meal.updated_at.isoformat(),
+                "before": {"id": rated_meal.id},
+                "payload": {"foodEntryRatings": [{"id": rated_entries[0].id, "rating": 4.25}]},
+            }
+            decision = policy.evaluate(
+                AutoExecutionPolicyContext(
+                    db=db,
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    draft_type="meal_log",
+                    payload=payload,
+                    evidence=IntentEvidenceValidation(
+                        clarity="clear",
+                        normalized_evidence={},
+                        verified_fields=frozenset(
+                            {
+                                "action",
+                                "targetId",
+                                "payload.foodEntryRatings[0].id",
+                                "payload.foodEntryRatings[0].rating",
+                            }
+                        ),
+                        verified_values={
+                            "action": "meal_log.rate_food",
+                            "targetId": rated_meal.id,
+                            "payload.foodEntryRatings[0].id": rated_entries[0].id,
+                            "payload.foodEntryRatings[0].rating": 4.25,
+                        },
+                    ),
+                    authorization=EffectiveAuthorization(
+                        enabled=True,
+                        source="system_default",
+                        snapshot={},
+                        reason_codes=(),
+                    ),
+                    auto_execution_attempted=True,
+                    has_continuation=False,
+                    is_composite=False,
+                    has_external_side_effect=False,
+                    registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
+                )
+            )
+            self.assertTrue(decision.allowed)
+            self.assertTrue(decision.all_targets_satisfied)
+
+        # 8. Hash consistency for None vs [], blank participant validation, and completed plan replay checks
+        req_none = RecordMealRequest.model_validate(
+            {
+                "client_request_id": "req-empty-1",
+                "date": "2026-06-13",
+                "meal_type": "lunch",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+            }
+        )
+        req_empty = RecordMealRequest.model_validate(
+            {
+                "client_request_id": "req-empty-2",
+                "date": "2026-06-13",
+                "meal_type": "lunch",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [],
+            }
+        )
+        self.assertEqual(canonical_record_request_hash(req_none), canonical_record_request_hash(req_empty))
+
+        blank_part_rec = self.client.post(
+            "/api/meal-logs/record",
+            json={
+                "client_request_id": "req-blank-part",
+                "date": "2026-06-13",
+                "meal_type": "lunch",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": ["   "],
+            },
+        )
+        self.assertEqual(blank_part_rec.status_code, 422, blank_part_rec.text)
+
+        with self.SessionLocal() as db:
+            replay_plan = FoodPlanItem(
+                id="plan-replay-part",
+                family_id=self.family.id,
+                food_id=self.takeout_food.id,
+                plan_date=date(2026, 6, 14),
+                meal_type=MealType.LUNCH,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(replay_plan)
+            db.commit()
+            db.refresh(replay_plan)
+            replay_ts = replay_plan.updated_at.isoformat()
+
+        first_comp = self.client.post(
+            "/api/food-plan/plan-replay-part/complete",
+            json={
+                "food_plan_item_base_updated_at": replay_ts,
+                "target_meal_log_id": "   ",
+                "participant_user_ids": [self.user.id, self.member.id],
+            },
+        )
+        self.assertEqual(first_comp.status_code, 200, first_comp.text)
+        # Same participant_user_ids -> idempotent replay 200
+        same_replay = self.client.post(
+            "/api/food-plan/plan-replay-part/complete",
+            json={
+                "food_plan_item_base_updated_at": replay_ts,
+                "participant_user_ids": [self.member.id, self.user.id],
+            },
+        )
+        self.assertEqual(same_replay.status_code, 200, same_replay.text)
+        # Different valid participant_user_ids -> 409 already completed
+        diff_replay = self.client.post(
+            "/api/food-plan/plan-replay-part/complete",
+            json={
+                "food_plan_item_base_updated_at": replay_ts,
+                "participant_user_ids": [self.user.id],
+            },
+        )
+        self.assertEqual(diff_replay.status_code, 409, diff_replay.text)
+        # Cross-family participant_user_ids on replay -> 404
+        cross_replay = self.client.post(
+            "/api/food-plan/plan-replay-part/complete",
+            json={
+                "food_plan_item_base_updated_at": replay_ts,
+                "participant_user_ids": [self.other_user.id],
+            },
+        )
+        self.assertEqual(cross_replay.status_code, 404, cross_replay.text)
+
+        # 9. Cook append writes quantized rating onto appended MealLogFood
+        append_target = self.client.post(
+            "/api/meal-logs",
+            json={
+                "date": "2026-06-15",
+                "meal_type": "dinner",
+                "food_entries": [{"food_id": self.takeout_food.id, "servings": 1}],
+                "participant_user_ids": [self.user.id],
+            },
+        ).json()
+        cook_append = self.client.post(
+            f"/api/recipes/{self.recipe.id}/cook",
+            json={
+                "completion_request_id": "cook-append-rated-1",
+                "date": "2026-06-15",
+                "meal_type": "dinner",
+                "servings": 2,
+                "participant_user_ids": [self.user.id],
+                "rating": 4,
+                "target_meal_log_id": append_target["id"],
+                "expected_meal_log_row_version": append_target["row_version"],
+            },
+        )
+        self.assertEqual(cook_append.status_code, 200, cook_append.text)
+        with self.SessionLocal() as db:
+            meal = db.scalar(
+                select(MealLog)
+                .where(MealLog.id == append_target["id"])
+                .options(selectinload(MealLog.food_entries))
+            )
+            assert meal is not None
+            by_food = {entry.food_id: entry for entry in meal.food_entries}
+            self.assertEqual(by_food[self.recipe_food.id].rating, Decimal("4.0"))
 
 
 if __name__ == "__main__":

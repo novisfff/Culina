@@ -220,6 +220,7 @@ def load_meal_log_for_serialization(
             selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
             selectinload(MealLog.deduction_suggestions),
         )
+        .execution_options(populate_existing=True)
     )
 
 

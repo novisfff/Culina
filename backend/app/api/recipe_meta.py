@@ -417,9 +417,13 @@ def complete_food_plan_item_route(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     command = CompleteFoodPlanItemCommand(
-        family_id=membership.family_id,
-        actor_user_id=user.id,
+        family_id=family_id,
+        actor_user_id=user_id,
         item_id=item_id,
         food_plan_item_base_updated_at=payload.food_plan_item_base_updated_at,
         target_meal_log_id=payload.target_meal_log_id,
@@ -451,7 +455,7 @@ def complete_food_plan_item_route(
         db.rollback()
         _raise_meal_log_conflict(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             meal_log_id=payload.target_meal_log_id,
             exc=exc,
         )

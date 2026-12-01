@@ -3,19 +3,25 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import InvalidOperation, ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 
 from app.core.enums import MealType
 from app.core.utils import create_id
-from app.models.domain import Food, MealLog, MealLogFood, Recipe
+from app.models.domain import Food, MealLog, MealLogFood, Recipe, RecipeCookLog
 from app.services.meal_log_references import MealLogReferenceError
 
 MEAL_RATING_QUANTUM = Decimal("0.1")
+MEAL_RATING_MIN = Decimal("0.5")
+MEAL_RATING_MAX = Decimal("5.0")
 DUPLICATE_MEAL_LOG_FOOD_CODE = "duplicate_meal_log_food"
 DUPLICATE_MEAL_LOG_FOOD_MESSAGE = "同一食物不能重复加入一餐"
+MEAL_LOG_RATING_INVALID_CODE = "meal_log_rating_invalid"
+MEAL_LOG_RATING_INVALID_MESSAGE = "食物评分需在 0.5 到 5.0 之间"
+MEAL_LOG_ENTRY_NOT_FOUND_CODE = "meal_log_entry_not_found"
+MEAL_LOG_ENTRY_NOT_FOUND_MESSAGE = "餐食菜品条目不存在或不属于该记录"
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,11 +32,38 @@ class MealEntryWrite:
     rating: Decimal | float | int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class MealEntryRatingUpdate:
+    entry_id: str
+    rating: Decimal | float | int | None = None
+
+
 def canonicalize_meal_rating(value: Decimal | float | int | None) -> Decimal | None:
-    """Normalize any meal/cook rating to a 0.1-quantized Decimal."""
+    """Validate and normalize any meal/cook rating to a 0.1-quantized Decimal in [0.5, 5.0]."""
     if value is None:
         return None
-    return Decimal(str(value)).quantize(MEAL_RATING_QUANTUM, rounding=ROUND_HALF_UP)
+    if isinstance(value, bool):
+        raise MealLogReferenceError(MEAL_LOG_RATING_INVALID_CODE, MEAL_LOG_RATING_INVALID_MESSAGE)
+    try:
+        parsed = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise MealLogReferenceError(
+            MEAL_LOG_RATING_INVALID_CODE,
+            MEAL_LOG_RATING_INVALID_MESSAGE,
+        ) from exc
+    if not parsed.is_finite():
+        raise MealLogReferenceError(MEAL_LOG_RATING_INVALID_CODE, MEAL_LOG_RATING_INVALID_MESSAGE)
+    quantized = parsed.quantize(MEAL_RATING_QUANTUM, rounding=ROUND_HALF_UP)
+    if quantized < MEAL_RATING_MIN or quantized > MEAL_RATING_MAX:
+        raise MealLogReferenceError(MEAL_LOG_RATING_INVALID_CODE, MEAL_LOG_RATING_INVALID_MESSAGE)
+    return quantized
+
+
+def _is_attr_loaded(obj: object, attr: str) -> bool:
+    state = sa_inspect(obj, raiseerr=False)
+    if state is None:
+        return True
+    return attr not in state.unloaded
 
 
 def collect_food_ratings(
@@ -46,8 +79,12 @@ def collect_food_ratings(
                 ratings.append(float(entry.rating))
                 rated_meal_log_ids.add(log.id)
 
+    if not _is_attr_loaded(food, "recipe"):
+        return ratings
     recipe = getattr(food, "recipe", None)
-    cook_logs = getattr(recipe, "cook_logs", None) if recipe is not None else None
+    if recipe is None or not _is_attr_loaded(recipe, "cook_logs"):
+        return ratings
+    cook_logs = getattr(recipe, "cook_logs", None)
     if cook_logs:
         for cook_log in cook_logs:
             if cook_log.rating is None:
@@ -76,6 +113,8 @@ def collect_recipe_ratings(
                         ratings.append(float(entry.rating))
                         rated_meal_log_ids.add(log.id)
 
+    if not _is_attr_loaded(recipe, "cook_logs"):
+        return ratings
     for cook_log in recipe.cook_logs:
         if cook_log.rating is None:
             continue
@@ -86,20 +125,54 @@ def collect_recipe_ratings(
 
 
 def _existing_meal_log_food_ids(db: Session, *, meal_log: MealLog) -> set[str]:
-    """Return active food_ids on meal_log accounting for unflushed deletes/inserts."""
+    """Return active food_ids on meal_log accounting for unflushed deletes, removes, edits, and inserts."""
     deleted_ids = {
         obj.id
         for obj in db.deleted
-        if isinstance(obj, MealLogFood) and obj.meal_log_id == meal_log.id
+        if isinstance(obj, MealLogFood) and obj.id is not None
     }
     rows = db.execute(
         select(MealLogFood.id, MealLogFood.food_id).where(MealLogFood.meal_log_id == meal_log.id)
     ).all()
-    existing = {
-        food_id
+    active_by_id: dict[str, str] = {
+        entry_id: food_id
         for entry_id, food_id in rows
         if entry_id not in deleted_ids
     }
+    for obj in db.dirty:
+        if not isinstance(obj, MealLogFood) or obj.id is None:
+            continue
+        if obj.id in deleted_ids:
+            active_by_id.pop(obj.id, None)
+        elif obj.meal_log_id == meal_log.id:
+            if obj.food_id:
+                active_by_id[obj.id] = obj.food_id
+        elif obj.id in active_by_id:
+            active_by_id.pop(obj.id, None)
+
+    existing = set(active_by_id.values())
+    if _is_attr_loaded(meal_log, "food_entries"):
+        loaded_entries = list(meal_log.food_entries)
+        loaded_entry_ids = {entry.id for entry in loaded_entries if entry.id is not None}
+        # Entries removed from the loaded collection without db.delete are pending detach/orphan-delete.
+        removed_ids = {
+            entry_id
+            for entry_id in list(active_by_id)
+            if entry_id not in loaded_entry_ids
+            and any(
+                isinstance(obj, MealLogFood) and obj.id == entry_id
+                for obj in (*db.dirty, *db.deleted)
+            )
+        }
+        for entry_id in removed_ids:
+            active_by_id.pop(entry_id, None)
+        existing = set(active_by_id.values())
+        for entry in loaded_entries:
+            if entry in db.deleted:
+                continue
+            if entry.food_id:
+                existing.add(entry.food_id)
+
     for obj in db.new:
         if isinstance(obj, MealLogFood) and obj.meal_log_id == meal_log.id and obj.food_id:
             existing.add(obj.food_id)
@@ -135,7 +208,12 @@ def create_meal_log_with_entries(
     )
     db.add(meal_log)
     db.flush()
-    food_entries = append_meal_log_entries(db, meal_log=meal_log, entries=entries)
+    food_entries = append_meal_log_entries(
+        db,
+        meal_log=meal_log,
+        entries=entries,
+        _is_new_meal_log=True,
+    )
     return meal_log, food_entries
 
 
@@ -144,6 +222,7 @@ def append_meal_log_entries(
     *,
     meal_log: MealLog,
     entries: Sequence[MealEntryWrite],
+    _is_new_meal_log: bool = False,
 ) -> list[MealLogFood]:
     """Create MealLogFood rows only, enforcing unique food_id per meal and 0.1 rating quantization.
 
@@ -154,6 +233,7 @@ def append_meal_log_entries(
         return []
 
     seen_in_batch: set[str] = set()
+    normalized_items: list[tuple[str, MealEntryWrite, Decimal | None]] = []
     for item in entries:
         food_id = str(item.food_id or "").strip()
         if not food_id:
@@ -164,26 +244,92 @@ def append_meal_log_entries(
                 DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
             )
         seen_in_batch.add(food_id)
+        normalized_items.append((food_id, item, canonicalize_meal_rating(item.rating)))
 
-    existing_food_ids = _existing_meal_log_food_ids(db, meal_log=meal_log)
-    if existing_food_ids.intersection(seen_in_batch):
-        raise MealLogReferenceError(
-            DUPLICATE_MEAL_LOG_FOOD_CODE,
-            DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
-        )
+    if not _is_new_meal_log:
+        existing_food_ids = _existing_meal_log_food_ids(db, meal_log=meal_log)
+        if existing_food_ids.intersection(seen_in_batch):
+            raise MealLogReferenceError(
+                DUPLICATE_MEAL_LOG_FOOD_CODE,
+                DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
+            )
 
     created: list[MealLogFood] = []
-    for item in entries:
+    for food_id, item, canonical_rating in normalized_items:
         entry = MealLogFood(
             id=create_id("meal-food"),
             meal_log_id=meal_log.id,
-            food_id=str(item.food_id).strip(),
+            food_id=food_id,
             servings=item.servings,
             note=item.note,
-            rating=canonicalize_meal_rating(item.rating),
+            rating=canonical_rating,
         )
         db.add(entry)
         created.append(entry)
     if created:
         db.flush()
     return created
+
+
+def apply_meal_log_entry_ratings(
+    db: Session,
+    *,
+    meal_log: MealLog,
+    ratings: Sequence[MealEntryRatingUpdate],
+    actor_user_id: str,
+) -> list[tuple[MealLogFood, Decimal | None]]:
+    """Apply quantized ratings to MealLogFood rows under held Food->MealLog locks.
+
+    When an entry rating is explicitly cleared to None, also clears any linked
+    RecipeCookLog.rating for the same (family_id, meal_log_id, recipe_id) so the
+    historical cook rating does not resurrect after the user clears the meal rating.
+    """
+    entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
+    changed_entries: list[tuple[MealLogFood, Decimal | None]] = []
+    cleared_recipe_ids: set[str] = set()
+
+    for item in ratings:
+        entry = entries_by_id.get(item.entry_id)
+        if entry is None:
+            raise MealLogReferenceError(
+                MEAL_LOG_ENTRY_NOT_FOUND_CODE,
+                MEAL_LOG_ENTRY_NOT_FOUND_MESSAGE,
+            )
+        next_rating = canonicalize_meal_rating(item.rating)
+        before_rating = canonicalize_meal_rating(entry.rating)
+        if before_rating != next_rating:
+            changed_entries.append((entry, before_rating))
+        entry.rating = next_rating
+        if next_rating is None:
+            recipe_id: str | None = None
+            if _is_attr_loaded(entry, "food") and entry.food is not None:
+                recipe_id = entry.food.recipe_id
+            else:
+                recipe_id = db.scalar(
+                    select(Food.recipe_id).where(
+                        Food.family_id == meal_log.family_id,
+                        Food.id == entry.food_id,
+                    )
+                )
+            if recipe_id:
+                cleared_recipe_ids.add(recipe_id)
+
+    if cleared_recipe_ids:
+        linked_cook_logs = list(
+            db.scalars(
+                select(RecipeCookLog)
+                .where(
+                    RecipeCookLog.family_id == meal_log.family_id,
+                    RecipeCookLog.meal_log_id == meal_log.id,
+                    RecipeCookLog.recipe_id.in_(sorted(cleared_recipe_ids)),
+                    RecipeCookLog.rating.is_not(None),
+                )
+                .order_by(RecipeCookLog.id.asc())
+                .with_for_update()
+            )
+        )
+        for cook_log in linked_cook_logs:
+            cook_log.rating = None
+            cook_log.updated_by = actor_user_id
+
+    return changed_entries

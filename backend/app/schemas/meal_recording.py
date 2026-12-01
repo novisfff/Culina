@@ -164,6 +164,19 @@ class RecordMealRequest(BaseModel):
             raise ValueError("client_request_id 不能超过 120 个字符")
         return cleaned
 
+    @field_validator("participant_user_ids")
+    @classmethod
+    def _normalize_participant_user_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned_list: list[str] = []
+        for item in value:
+            cleaned = str(item or "").strip()
+            if not cleaned:
+                raise ValueError("参与成员 ID 不能为空")
+            cleaned_list.append(cleaned)
+        return cleaned_list
+
     @model_validator(mode="after")
     def _validate_references(self) -> "RecordMealRequest":
         client_ids = [item.client_food_id for item in self.new_foods]
