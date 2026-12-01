@@ -267,8 +267,6 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     appliedInventorySearch,
     catalogSearchMatchedIngredientIds,
     inventorySearchMatchedIngredientIds,
-    searchAwareIngredients,
-    searchAwareInventoryItems,
     unifiedInventoryItems,
     entryFilterBaseUnifiedInventoryItems,
     filteredUnifiedInventoryItems,
@@ -279,8 +277,6 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     isCatalogSearchFetching,
     isInventorySearchFetching,
   } = useIngredientWorkspaceSearch({
-    ingredients: props.ingredients,
-    inventoryItems: props.inventoryItems,
     catalogSearch,
     inventorySearch,
     inventorySourceFilter,
@@ -320,8 +316,10 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     mobileHasCatalogFilters,
     quickRestockIngredients,
   } = useIngredientWorkspaceData({
-    ingredients: searchAwareIngredients,
-    inventoryItems: searchAwareInventoryItems,
+    // Keep canonical workspace data intact so panel-scoped search queries only
+    // narrow their own list projections and never strip detail/summary batches.
+    ingredients: props.ingredients,
+    inventoryItems: props.inventoryItems,
     inventoryStates: props.inventoryStates ?? [],
     recipes: props.recipes,
     foods: readyFoodOptions,

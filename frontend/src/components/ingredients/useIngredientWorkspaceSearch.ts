@@ -9,8 +9,6 @@ import type { InventoryQuickFilter, InventorySourceFilter } from './useIngredien
 import type { InventoryStorageFocus } from './ingredientWorkspaceForms';
 
 type Args = {
-  ingredients: Ingredient[];
-  inventoryItems: InventoryItem[];
   catalogSearch: string;
   inventorySearch: string;
   inventorySourceFilter: InventorySourceFilter;
@@ -71,8 +69,6 @@ export function useIngredientWorkspaceSearch(args: Args) {
   }, [inventorySearchQuery.data, inventorySearchQuery.isPlaceholderData, inventorySearchValue, normalizedInventorySearch]);
   const inventorySearchMatchedIngredientIds = useMemo(() => appliedInventorySearch ? Array.from(new Set(appliedInventoryResults.map((item) => item.ingredient_id))) : [], [appliedInventoryResults, appliedInventorySearch]);
   const catalogSearchMatchedIngredientIds = useMemo(() => appliedCatalogSearch ? Array.from(new Set(appliedCatalogResults.map((item) => item.id))) : [], [appliedCatalogResults, appliedCatalogSearch]);
-  const searchAwareIngredients = appliedCatalogSearch ? appliedCatalogResults : args.ingredients;
-  const searchAwareInventoryItems = appliedInventorySearch ? appliedInventoryResults : args.inventoryItems;
   const unifiedInventoryItems: InventoryOverviewItem[] = inventoryOverviewQuery.data?.items ?? [];
   const entryFilterBaseUnifiedInventoryItems = useMemo(() => filterUnifiedInventoryItems(unifiedInventoryItems, { source: args.inventorySourceFilter, entry: 'all', quick: args.inventoryQuickFilter, storage: args.inventoryStorageFocus, search: appliedInventorySearch }), [appliedInventorySearch, args.inventoryQuickFilter, args.inventorySourceFilter, args.inventoryStorageFocus, unifiedInventoryItems]);
   const filteredUnifiedInventoryItems = useMemo(() => filterUnifiedInventoryItems(entryFilterBaseUnifiedInventoryItems, { source: args.inventorySourceFilter, entry: args.inventoryEntryFilter, quick: args.inventoryQuickFilter, storage: args.inventoryStorageFocus, search: appliedInventorySearch }), [appliedInventorySearch, entryFilterBaseUnifiedInventoryItems, args.inventoryEntryFilter, args.inventoryQuickFilter, args.inventorySourceFilter, args.inventoryStorageFocus]);
@@ -83,7 +79,7 @@ export function useIngredientWorkspaceSearch(args: Args) {
   return {
     catalogSearchComposition, inventorySearchComposition, inventoryOverviewQuery,
     appliedCatalogSearch, appliedInventorySearch, catalogSearchMatchedIngredientIds, inventorySearchMatchedIngredientIds,
-    searchAwareIngredients, searchAwareInventoryItems, unifiedInventoryItems, entryFilterBaseUnifiedInventoryItems,
+    unifiedInventoryItems, entryFilterBaseUnifiedInventoryItems,
     filteredUnifiedInventoryItems, unifiedInventoryGroups, unifiedInventorySummary, unifiedInventoryEntrySummary, mobileFoodStockItems,
     isCatalogSearchFetching: Boolean(normalizedCatalogSearch) && !catalogSearchComposition.isComposing && (appliedCatalogSearch !== normalizedCatalogSearch || catalogSearchQuery.isFetching),
     isInventorySearchFetching: Boolean(normalizedInventorySearch) && !inventorySearchComposition.isComposing && (appliedInventorySearch !== normalizedInventorySearch || inventorySearchQuery.isFetching),

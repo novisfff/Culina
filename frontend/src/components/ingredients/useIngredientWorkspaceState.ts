@@ -26,9 +26,7 @@ export type PersistedIngredientWorkspaceState = {
   activePanel?: IngredientWorkspacePanel;
   editingIngredientId?: string | null;
   selectedIngredientId?: string | null;
-  catalogSearch?: string;
   catalogCategoryFilter?: 'all' | string;
-  inventorySearch?: string;
   inventorySourceFilter?: InventorySourceFilter;
   inventoryEntryFilter?: InventoryEntryFilter;
   ingredientForm?: IngredientCreateFormState;
@@ -82,10 +80,8 @@ export function readPersistedIngredientWorkspaceState(): PersistedIngredientWork
       typeof parsed.selectedIngredientId === 'string' || parsed.selectedIngredientId === null
         ? parsed.selectedIngredientId
         : undefined,
-    catalogSearch: typeof parsed.catalogSearch === 'string' ? parsed.catalogSearch : undefined,
     catalogCategoryFilter:
       typeof parsed.catalogCategoryFilter === 'string' ? parsed.catalogCategoryFilter : undefined,
-    inventorySearch: typeof parsed.inventorySearch === 'string' ? parsed.inventorySearch : undefined,
     inventorySourceFilter: isInventorySourceFilter(parsed.inventorySourceFilter)
       ? parsed.inventorySourceFilter
       : undefined,
@@ -107,12 +103,12 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
     args.persistedWorkspaceState.selectedIngredientId ?? args.ingredientIds[0] ?? null
   );
   const [expandedCatalogIngredientId, setExpandedCatalogIngredientId] = useState<string | null>(null);
-  const [catalogSearch, setCatalogSearch] = useState(args.persistedWorkspaceState.catalogSearch ?? '');
+  const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<'all' | string>(
     args.persistedWorkspaceState.catalogCategoryFilter ?? 'all'
   );
   const [catalogStatusFilter, setCatalogStatusFilter] = useState<CatalogStatusFilter>('all');
-  const [inventorySearch, setInventorySearch] = useState(args.persistedWorkspaceState.inventorySearch ?? '');
+  const [inventorySearch, setInventorySearch] = useState('');
   const [inventorySourceFilter, setInventorySourceFilter] = useState<InventorySourceFilter>('all');
   const [inventoryEntryFilter, setInventoryEntryFilter] = useState<InventoryEntryFilter>(
     isInventoryEntryFilter(args.persistedWorkspaceState.inventoryEntryFilter)
@@ -143,6 +139,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
 
     setCatalogSearch('');
     setCatalogCategoryFilter('all');
+    setInventorySearch('');
 
     if (request.target === 'priority') {
       // Desktop: activate shared 需处理 hub/catalog filter and land on the complete priority surface.
@@ -190,9 +187,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
       activePanel,
       editingIngredientId: args.editingIngredientId,
       selectedIngredientId,
-      catalogSearch,
       catalogCategoryFilter,
-      inventorySearch,
       inventorySourceFilter,
       inventoryEntryFilter,
       ingredientForm: args.ingredientForm,
@@ -203,9 +198,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
     activePanel,
     args.editingIngredientId,
     selectedIngredientId,
-    catalogSearch,
     catalogCategoryFilter,
-    inventorySearch,
     inventorySourceFilter,
     inventoryEntryFilter,
     args.ingredientForm,

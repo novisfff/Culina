@@ -1,10 +1,244 @@
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../api/client';
+import type { Ingredient, InventoryItem } from '../../api/types';
+import { IngredientWorkspace } from './IngredientWorkspace';
 import { buildIngredientWorkspaceViewModel } from './IngredientWorkspaceViewModel';
+
+function makeIngredient(overrides: Partial<Ingredient> & Pick<Ingredient, 'id' | 'name'>): Ingredient {
+  return {
+    family_id: 'family-1',
+    category: '肉蛋',
+    default_unit: '克',
+    unit_conversions: [{ unit: '只', ratio_to_default: 1000 }],
+    quantity_tracking_mode: 'track_quantity',
+    default_storage: '冷藏',
+    default_expiry_mode: 'days',
+    default_expiry_days: 2,
+    default_low_stock_threshold: null,
+    notes: '',
+    image: null,
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+    row_version: 1,
+    ...overrides,
+  };
+}
+
+function makeInventoryItem(overrides: Partial<InventoryItem> & Pick<InventoryItem, 'id' | 'ingredient_id' | 'ingredient_name'>): InventoryItem {
+  return {
+    family_id: 'family-1',
+    quantity: 1000,
+    consumed_quantity: 0,
+    disposed_quantity: 0,
+    remaining_quantity: 1000,
+    unit: '克',
+    entered_quantity: 1,
+    entered_unit: '只',
+    status: 'fresh',
+    purchase_date: '2026-12-01',
+    expiry_date: '2099-12-03',
+    storage_location: '冷藏',
+    notes: '',
+    low_stock_threshold: 0,
+    created_at: '2026-12-01T01:00:00Z',
+    updated_at: '2026-12-01T01:00:00Z',
+    row_version: 1,
+    ...overrides,
+  };
+}
+
+function makeWorkspaceProps(args: { ingredients: Ingredient[]; inventoryItems: InventoryItem[] }) {
+  return {
+    ingredients: args.ingredients,
+    foods: [],
+    inventoryItems: args.inventoryItems,
+    inventoryStates: [],
+    recipes: [],
+    shoppingItems: [],
+    createIngredient: vi.fn(),
+    updateIngredient: vi.fn(),
+    createInventory: vi.fn(),
+    upsertInventoryState: vi.fn(),
+    consumeInventory: vi.fn(),
+    disposeExpiredInventory: vi.fn(),
+    snoozeInventoryExpiryAlerts: vi.fn(),
+    correctInventoryExpiryDate: vi.fn(),
+    createShoppingItem: vi.fn(),
+    updateShoppingItem: vi.fn(),
+    deleteShoppingItem: vi.fn(),
+  };
+}
 
 describe('Ingredient workspace view model', () => {
   it('returns an empty safe projection when selected id is absent', () => {
     const model = buildIngredientWorkspaceViewModel({ ingredients: [], inventoryItems: [], inventoryStates: [], shoppingItems: [], recipes: [], foods: [], referenceDate: '2026-08-28' });
     expect(model.selected).toBeNull();
     expect(model.storageGroups).toEqual([]);
+  });
+});
+
+describe('IngredientWorkspace search isolation and reload stability', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(api, 'getInventoryOverview').mockResolvedValue({
+      scope: 'all',
+      query: '',
+      summary: {
+        total_count: 0,
+        ingredient_count: 0,
+        food_count: 0,
+        alert_count: 0,
+        expiring_count: 0,
+        empty_count: 0,
+      },
+      items: [],
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  it('keeps newly registered batches on detail refresh even when legacy localStorage holds stale search text', async () => {
+    const chicken = makeIngredient({ id: 'ing-chicken', name: '三黄鸡' });
+    const milk = makeIngredient({ id: 'ing-milk', name: '牛奶', default_unit: '盒', unit_conversions: [] });
+    const chickenBatch = makeInventoryItem({
+      id: 'inv-chicken-1',
+      ingredient_id: chicken.id,
+      ingredient_name: chicken.name,
+    });
+    const milkBatch = makeInventoryItem({
+      id: 'inv-milk-1',
+      ingredient_id: milk.id,
+      ingredient_name: milk.name,
+      quantity: 2,
+      remaining_quantity: 2,
+      unit: '盒',
+      entered_quantity: 2,
+      entered_unit: '盒',
+    });
+
+    window.localStorage.setItem(
+      'culina-ingredient-workspace-state-v1',
+      JSON.stringify({
+        workspaceView: 'detail',
+        activePanel: 'catalog',
+        selectedIngredientId: chicken.id,
+        inventorySearch: '牛奶',
+        catalogSearch: '牛奶',
+      }),
+    );
+
+    const getInventorySpy = vi.spyOn(api, 'getInventory').mockResolvedValue([milkBatch]);
+    const getIngredientsSpy = vi.spyOn(api, 'getIngredients').mockResolvedValue([milk]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <IngredientWorkspace {...makeWorkspaceProps({ ingredients: [chicken, milk], inventoryItems: [chickenBatch, milkBatch] })} />
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 400));
+    });
+
+    expect(getInventorySpy).not.toHaveBeenCalled();
+    expect(getIngredientsSpy).not.toHaveBeenCalled();
+    expect(view.container.textContent).toContain('三黄鸡');
+    expect(view.container.textContent).toContain('共 1 批库存（1 批可用）');
+    expect(view.container.textContent).toContain('剩余 1000 克');
+    expect(view.container.textContent).toContain('加入时 1 只');
+  });
+
+  it('does not strip another ingredient batches in detail view after an in-session inventory search resolves', async () => {
+    const chicken = makeIngredient({ id: 'ing-chicken', name: '三黄鸡' });
+    const milk = makeIngredient({ id: 'ing-milk', name: '牛奶', default_unit: '盒', unit_conversions: [] });
+    const chickenBatch = makeInventoryItem({
+      id: 'inv-chicken-1',
+      ingredient_id: chicken.id,
+      ingredient_name: chicken.name,
+    });
+    const milkBatch = makeInventoryItem({
+      id: 'inv-milk-1',
+      ingredient_id: milk.id,
+      ingredient_name: milk.name,
+      quantity: 2,
+      remaining_quantity: 2,
+      unit: '盒',
+      entered_quantity: 2,
+      entered_unit: '盒',
+    });
+
+    window.localStorage.setItem(
+      'culina-ingredient-workspace-state-v1',
+      JSON.stringify({
+        workspaceView: 'hub',
+        activePanel: 'inventory',
+        selectedIngredientId: chicken.id,
+      }),
+    );
+
+    let resolveInventorySearch!: (items: InventoryItem[]) => void;
+    const getInventorySpy = vi.spyOn(api, 'getInventory').mockImplementation(
+      () => new Promise<InventoryItem[]>((resolve) => {
+        resolveInventorySearch = resolve;
+      }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <IngredientWorkspace {...makeWorkspaceProps({ ingredients: [chicken, milk], inventoryItems: [chickenBatch, milkBatch] })} />
+      </QueryClientProvider>,
+    );
+
+    // Search for 牛奶 in the desktop inventory panel, then open 三黄鸡 detail before the remote search settles.
+    const searchInput = view.container.querySelector(
+      '.ingredients-inventory-search-input-shell input',
+    ) as HTMLInputElement | null;
+    expect(searchInput).not.toBeNull();
+    fireEvent.change(searchInput!, { target: { value: '牛奶' } });
+
+    await waitFor(() => {
+      expect(getInventorySpy).toHaveBeenCalledWith({ q: '牛奶' });
+    });
+
+    const catalogTabButton = Array.from(
+      view.container.querySelectorAll('.ingredients-panel-subnav-row button'),
+    ).find((button) => button.textContent?.includes('食材库'));
+    expect(catalogTabButton).toBeDefined();
+    fireEvent.click(catalogTabButton!);
+    expect(view.container.textContent).toContain('三黄鸡');
+
+    // Open 三黄鸡 full detail while the slow remote inventory search is still pending.
+    fireEvent.click(view.getByLabelText('查看 三黄鸡 详情'));
+
+    expect(view.container.textContent).toContain('共 1 批库存（1 批可用）');
+    expect(view.container.textContent).toContain('剩余 1000 克');
+
+    // Now the delayed remote inventory search returns ONLY milk's batch.
+    await act(async () => {
+      resolveInventorySearch([milkBatch]);
+      await Promise.resolve();
+    });
+
+    // Canonical workspace data must remain intact: 三黄鸡 still shows its 1000 克 batch.
+    expect(view.container.textContent).toContain('三黄鸡');
+    expect(view.container.textContent).toContain('共 1 批库存（1 批可用）');
+    expect(view.container.textContent).toContain('剩余 1000 克');
+    expect(view.container.textContent).toContain('加入时 1 只');
   });
 });
