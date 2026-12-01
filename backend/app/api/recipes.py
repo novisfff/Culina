@@ -331,6 +331,14 @@ def create_recipe(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=recipe_ingredient_reference_error_detail(exc)) from exc
 
     bind_media_assets(db, family_id=membership.family_id, media_ids=payload.media_ids, entity_type="recipe", entity_id=recipe.id)
+    food, food_created = ensure_food_for_recipe(
+        db,
+        family_id=membership.family_id,
+        user_id=user.id,
+        recipe=recipe,
+        recipe_media_ids=payload.media_ids,
+        sync_media=True,
+    )
     if payload.pending_image_job_id:
         try:
             attach_image_generation_job_to_entity(
@@ -352,23 +360,14 @@ def create_recipe(
         entity_id=recipe.id,
         summary=f"新增菜谱 {recipe.title}",
     )
-
-    food, _ = ensure_food_for_recipe(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        recipe=recipe,
-        recipe_media_ids=payload.media_ids,
-        sync_media=True,
-    )
     log_activity(
         db,
         family_id=membership.family_id,
         actor_id=user.id,
-        action=ActivityAction.CREATE,
+        action=ActivityAction.CREATE if food_created else ActivityAction.UPDATE,
         entity_type="Food",
         entity_id=food.id,
-        summary=f"自动创建家常菜 {food.name}",
+        summary=f"{'自动创建' if food_created else '关联'}家常菜 {food.name}",
     )
     enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)
     enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="food", entity_id=food.id, target_name=food.name)
@@ -406,6 +405,14 @@ def update_recipe(
         entity_type="recipe",
         entity_id=recipe.id,
     )
+    synced_food, synced_food_created = ensure_food_for_recipe(
+        db,
+        family_id=membership.family_id,
+        user_id=user.id,
+        recipe=recipe,
+        recipe_media_ids=payload.media_ids,
+        sync_media=True,
+    )
     if payload.pending_image_job_id:
         try:
             attach_image_generation_job_to_entity(
@@ -417,14 +424,6 @@ def update_recipe(
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    synced_food, synced_food_created = ensure_food_for_recipe(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        recipe=recipe,
-        recipe_media_ids=payload.media_ids,
-        sync_media=True,
-    )
     log_activity(
         db,
         family_id=membership.family_id,

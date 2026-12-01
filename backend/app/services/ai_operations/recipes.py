@@ -246,6 +246,14 @@ def _create_recipe_from_draft(db: Session, *, family_id: str, user_id: str, payl
             )
         )
     bind_media_assets(db, family_id=family_id, media_ids=recipe_in.media_ids, entity_type="recipe", entity_id=recipe.id)
+    food, food_created = ensure_food_for_recipe(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        recipe=recipe,
+        recipe_media_ids=recipe_in.media_ids,
+        sync_media=True,
+    )
     if recipe_in.pending_image_job_id:
         attach_image_generation_job_to_entity(
             db,
@@ -271,22 +279,14 @@ def _create_recipe_from_draft(db: Session, *, family_id: str, user_id: str, payl
         entity_id=recipe.id,
         summary=f"AI 创建菜谱 {recipe.title}",
     )
-    food, _ = ensure_food_for_recipe(
-        db,
-        family_id=family_id,
-        user_id=user_id,
-        recipe=recipe,
-        recipe_media_ids=recipe_in.media_ids,
-        sync_media=True,
-    )
     log_activity(
         db,
         family_id=family_id,
         actor_id=user_id,
-        action=ActivityAction.CREATE,
+        action=ActivityAction.CREATE if food_created else ActivityAction.UPDATE,
         entity_type="Food",
         entity_id=food.id,
-        summary=f"AI 自动创建家常菜 {food.name}",
+        summary=f"AI {'自动创建' if food_created else '关联'}家常菜 {food.name}",
     )
     db.flush()
     enqueue_search_index_job(db, family_id=family_id, user_id=user_id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)

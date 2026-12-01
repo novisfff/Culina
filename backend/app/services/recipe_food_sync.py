@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import FoodType, MealType
 from app.core.utils import create_id
 from app.models.domain import Food, MediaAsset, Recipe
+from app.services.food_writes import merge_food_tags
 from app.services.media import replace_media_assets
 
 
@@ -22,17 +23,21 @@ def ensure_food_for_recipe(
     """Return the self-made Food linked to recipe, creating one when missing.
 
     When ``allow_orphan_rebind`` is True (legacy default), an unlinked self-made
-    Food with the same name may be adopted. Completion holds inventory locks and
-    must pass False so an unlocked orphan is never rebound under a race.
+    Food with the same name may be adopted under a row lock without wiping its
+    existing profile metadata. Completion holds inventory locks and must pass
+    False so an unlocked orphan is never rebound under a race.
     """
     food = db.scalar(
-        select(Food).where(
+        select(Food)
+        .where(
             Food.family_id == family_id,
             Food.recipe_id == recipe.id,
             Food.type == FoodType.SELF_MADE.value,
         )
+        .with_for_update()
     )
-    created = food is None
+    created = False
+    adopted_orphan = False
     if food is None:
         if allow_orphan_rebind:
             food = db.scalar(
@@ -43,8 +48,10 @@ def ensure_food_for_recipe(
                     Food.type == FoodType.SELF_MADE.value,
                     Food.name == recipe.title,
                 )
-                .order_by(Food.updated_at.desc())
+                .order_by(Food.updated_at.desc(), Food.id.asc())
+                .with_for_update()
             )
+            adopted_orphan = food is not None
         if food is None:
             food = Food(
                 id=create_id("food"),
@@ -59,17 +66,25 @@ def ensure_food_for_recipe(
         food.recipe_id = recipe.id
 
     food.name = recipe.title
-    food.category = "家常菜"
-    food.source_name = "家庭厨房"
-    food.purchase_source = "家庭厨房"
     if created:
+        food.category = "家常菜"
+        food.source_name = "家庭厨房"
+        food.purchase_source = "家庭厨房"
         food.flavor_tags = []
-        food.scene_tags = []
+        food.scene_tags = merge_food_tags(recipe.scene_tags)
         food.suitable_meal_types = [MealType.DINNER.value]
         food.scene = "日常"
         food.notes = recipe.tips
         food.routine_note = ""
         food.created_by = food.created_by or user_id
+    elif adopted_orphan:
+        food.category = food.category or "家常菜"
+        food.source_name = food.source_name or "家庭厨房"
+        food.purchase_source = food.purchase_source or "家庭厨房"
+        food.scene_tags = merge_food_tags(recipe.scene_tags, food.scene_tags)
+    else:
+        profile_scene_tags = food.scene.split("、") if food.scene and food.scene != "日常" else []
+        food.scene_tags = merge_food_tags(recipe.scene_tags, profile_scene_tags, food.flavor_tags)
     food.updated_by = user_id
 
     if sync_media:

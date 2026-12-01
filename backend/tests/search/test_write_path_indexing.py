@@ -139,7 +139,7 @@ class SearchWritePathIndexingTestCase(RecipeApiTestCase):
             self.assertNotEqual(document.content_hash, old_hash)
             self.assertEqual(document.vector_status, "pending")
 
-    def test_food_favorite_change_does_not_enqueue_search_index_job(self) -> None:
+    def test_food_favorite_change_refreshes_search_document(self) -> None:
         response = self.client.post(
             "/api/foods",
             json={
@@ -165,7 +165,17 @@ class SearchWritePathIndexingTestCase(RecipeApiTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         food = response.json()
+        self._process_index_job("food", food["id"])
         with self.SessionLocal() as db:
+            initial_document = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.entity_type == "food",
+                    SearchDocument.entity_id == food["id"],
+                )
+            )
+            self.assertIsNotNone(initial_document)
+            assert initial_document is not None
+            self.assertFalse(initial_document.metadata_json.get("favorite"))
             initial_job_count = len(
                 list(
                     db.scalars(
@@ -196,7 +206,18 @@ class SearchWritePathIndexingTestCase(RecipeApiTestCase):
                     )
                 )
             )
-        self.assertEqual(job_count, initial_job_count)
+        self.assertEqual(job_count, initial_job_count + 1)
+        self._process_index_job("food", food["id"])
+        with self.SessionLocal() as db:
+            updated_document = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.entity_type == "food",
+                    SearchDocument.entity_id == food["id"],
+                )
+            )
+            self.assertIsNotNone(updated_document)
+            assert updated_document is not None
+            self.assertTrue(updated_document.metadata_json.get("favorite"))
 
     def test_food_plan_create_update_and_delete_syncs_search_document(self) -> None:
         food_response = self.client.post(

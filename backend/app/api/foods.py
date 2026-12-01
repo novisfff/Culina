@@ -9,8 +9,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
-from app.core.enums import ActivityAction, FoodType, MealType
-from app.core.utils import create_id
+from app.core.enums import FoodType, MealType
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, MealLog, Recipe
@@ -24,26 +23,28 @@ from app.schemas.foods import (
     UpdateFoodFavoriteRequest,
     UpdateFoodRequest,
 )
-from app.services.activity import log_activity
 from app.services.clock import now_for_family
 from app.services.food_stock import apply_food_stock_consume, apply_food_stock_dispose, apply_food_stock_restock
+from app.services.food_writes import (
+    FoodMediaJobNotFoundError,
+    FoodNotFoundError,
+    FoodWriteValidationError,
+    READY_LIKE_TYPES,
+    create_food as create_food_record,
+    set_food_favorite as set_food_favorite_record,
+    update_food as update_food_record,
+)
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
 from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError, conflict_detail, require_expected_version
-from app.services.food_stock_quantity import normalize_food_stock_quantity, validate_food_stock_quantity_precision
 from app.services.ingredient_units import UnitConversionError
 from app.services.inventory_usage import load_available_inventory_by_ingredient, recipe_availability_summary
-from app.services.media import bind_media_assets, replace_media_assets
-from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.services.meal_log_foods import is_food_recommendation_eligible
 from app.services.search.hybrid import hybrid_search
-from app.services.search.jobs import enqueue_search_index_job
 from app.services.serializers import serialize_food
 
 router = APIRouter(tags=["foods"])
 
 
-SYNCED_SELF_MADE_MESSAGE = "家常菜由菜谱自动同步"
-READY_LIKE_TYPES = {FoodType.READY_MADE.value, FoodType.INSTANT.value, FoodType.PACKAGED.value}
 OUTSIDE_TYPES = {FoodType.TAKEOUT.value, FoodType.DINING_OUT.value}
 POSITIVE_REASON_LABELS = {
     "target_meal": "适合{meal}",
@@ -87,16 +88,6 @@ def _require_expected_food_version(food: Food, expected_row_version: int) -> Non
         )
     except InventoryConflictError as exc:
         raise _food_conflict_http(exc) from exc
-
-
-def _merge_tags(*groups: list[str] | tuple[str, ...] | None) -> list[str]:
-    tags: list[str] = []
-    for group in groups:
-        for value in group or []:
-            tag = str(value).strip()
-            if tag and tag not in tags:
-                tags.append(tag)
-    return tags
 
 
 def _normalize_meal_type_value(value: MealType | str) -> str:
@@ -307,57 +298,6 @@ def _diversify_recommendations(scored: list[dict], limit: int) -> list[dict]:
     return selected[:limit]
 
 
-def _reject_synced_food_payload(payload: CreateFoodRequest | UpdateFoodRequest) -> None:
-    if payload.type == FoodType.SELF_MADE:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=SYNCED_SELF_MADE_MESSAGE)
-    if payload.recipe_id is not None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="普通食物不能关联菜谱")
-
-
-def _resolve_payload_stock_quantity(value: float | None) -> Decimal | None:
-    if value is None:
-        return None
-    quantity = Decimal(str(value))
-    try:
-        validate_food_stock_quantity_precision(quantity, field_label="剩余数量")
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return normalize_food_stock_quantity(quantity)
-
-
-def _apply_food_payload(food: Food, payload: CreateFoodRequest | UpdateFoodRequest) -> None:
-    food.name = payload.name
-    food.type = payload.type.value
-    food.category = payload.category
-    food.flavor_tags = payload.flavor_tags
-    food.scene_tags = _merge_tags(payload.scene_tags, payload.scene.split("、") if payload.scene else [], payload.flavor_tags)
-    food.suitable_meal_types = [item.value for item in payload.suitable_meal_types]
-    food.source_name = payload.source_name
-    food.purchase_source = payload.purchase_source
-    food.scene = payload.scene
-    food.notes = payload.notes
-    food.routine_note = payload.routine_note
-    food.price = payload.price
-    food.rating = payload.rating
-    food.repurchase = payload.repurchase
-    food.expiry_date = payload.expiry_date
-    food.stock_quantity = _resolve_payload_stock_quantity(payload.stock_quantity)
-    food.stock_unit = payload.stock_unit
-    food.storage_location = payload.storage_location
-    food.favorite = payload.favorite
-    food.recipe_id = payload.recipe_id
-
-
-def _apply_self_made_food_profile(food: Food, payload: UpdateFoodRequest) -> None:
-    food.flavor_tags = payload.flavor_tags
-    food.scene_tags = _merge_tags(payload.scene_tags, payload.scene.split("、") if payload.scene else [], payload.flavor_tags)
-    food.suitable_meal_types = [item.value for item in payload.suitable_meal_types]
-    food.scene = payload.scene
-    food.notes = payload.notes
-    food.routine_note = payload.routine_note
-    food.favorite = payload.favorite
-
-
 @router.get("/api/foods/recommendations", response_model=FoodRecommendationsOut)
 def recommend_foods(
     limit: int = Query(default=12, ge=3, le=30),
@@ -508,38 +448,17 @@ def create_food(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    _reject_synced_food_payload(payload)
-    food = Food(
-        id=create_id("food"),
-        family_id=membership.family_id,
-        created_by=user.id,
-        updated_by=user.id,
-    )
-    _apply_food_payload(food, payload)
-    db.add(food)
-    db.flush()
-    bind_media_assets(db, family_id=membership.family_id, media_ids=payload.media_ids, entity_type="food", entity_id=food.id)
-    if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=membership.family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="food",
-                entity_id=food.id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.CREATE,
-        entity_type="Food",
-        entity_id=food.id,
-        summary=f"新增{'家常菜' if food.type == FoodType.SELF_MADE.value else '食物'} {food.name}",
-    )
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="food", entity_id=food.id, target_name=food.name)
+    try:
+        food = create_food_record(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            payload=payload,
+        )
+    except FoodWriteValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except FoodMediaJobNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     commit_session(db)
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
     return serialize_food(food, media_map)
@@ -553,51 +472,28 @@ def update_food(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    try:
-        food = lock_inventory_targets(
-            db,
-            family_id=membership.family_id,
-            food_ids=[food_id],
-        ).foods[food_id]
-    except (InventoryTargetNotFoundError, KeyError):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found")
     if payload.expected_row_version is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="expected_row_version is required",
         )
-    _require_expected_food_version(food, payload.expected_row_version)
-    if food.type == FoodType.SELF_MADE.value or food.recipe_id is not None:
-        if payload.type != FoodType.SELF_MADE or payload.recipe_id != food.recipe_id:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=SYNCED_SELF_MADE_MESSAGE)
-        _apply_self_made_food_profile(food, payload)
-        food.updated_by = user.id
-    else:
-        _reject_synced_food_payload(payload)
-        _apply_food_payload(food, payload)
-        food.updated_by = user.id
-        replace_media_assets(db, family_id=membership.family_id, media_ids=payload.media_ids, entity_type="food", entity_id=food.id)
-        if payload.pending_image_job_id:
-            try:
-                attach_image_generation_job_to_entity(
-                    db,
-                    family_id=membership.family_id,
-                    job_id=payload.pending_image_job_id,
-                    entity_type="food",
-                    entity_id=food.id,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.UPDATE,
-        entity_type="Food",
-        entity_id=food.id,
-        summary=f"更新食物 {food.name}",
-    )
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="food", entity_id=food.id, target_name=food.name)
+    try:
+        food = update_food_record(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            food_id=food_id,
+            payload=payload,
+            expected_row_version=payload.expected_row_version,
+        )
+    except FoodNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        raise _food_conflict_http(exc) from exc
+    except FoodWriteValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except FoodMediaJobNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     _commit_food_session(db)
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
     return serialize_food(food, media_map)
@@ -612,25 +508,18 @@ def update_food_favorite(
 ) -> dict:
     user, membership = auth
     try:
-        food = lock_inventory_targets(
+        food, _ = set_food_favorite_record(
             db,
             family_id=membership.family_id,
-            food_ids=[food_id],
-        ).foods[food_id]
-    except (InventoryTargetNotFoundError, KeyError):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found")
-    _require_expected_food_version(food, payload.expected_row_version)
-    food.favorite = payload.favorite
-    food.updated_by = user.id
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.UPDATE,
-        entity_type="Food",
-        entity_id=food.id,
-        summary=f"{food.name}已{'加入' if food.favorite else '移出'}收藏",
-    )
+            user_id=user.id,
+            food_id=food_id,
+            favorite=payload.favorite,
+            expected_row_version=payload.expected_row_version,
+        )
+    except FoodNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        raise _food_conflict_http(exc) from exc
     _commit_food_session(db)
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
     return serialize_food(food, media_map)

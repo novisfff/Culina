@@ -3234,7 +3234,9 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         SearchIndexJob.entity_id == food.id,
                     )
                 )
-                self.assertIsNone(index_job)
+                self.assertIsNotNone(index_job)
+                assert index_job is not None
+                self.assertEqual(index_job.status, "queued")
 
         def test_ingredient_profile_update_operation_updates_existing_ingredient(self) -> None:
             with self.SessionLocal() as db:
