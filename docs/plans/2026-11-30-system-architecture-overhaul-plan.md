@@ -149,8 +149,8 @@ flowchart TD
 | 编号 | 对应任务 | 核心主题 | 范围 | 依赖 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | **PR-M1-01** | M1-01 | `Food` 唯一写内核（`food_writes.py`）+ `Recipe ↔ Food` 同步与 `pending_image_job_id` 时序修复 + 删 `_load_food_for_recipe` | 纯后端 | M0 (#153) | `[x] 已合入 (#154)` |
-| **PR-M1-02A** | M1-02 | `ShoppingListItem` 唯一写内核（`shopping_writes.py`）+ `OPEN-002` 同目标同单位合并 + 精度/单位校验 + AI 合并撤销保护（注：按 #76 首页动态契约，待买 CRUD 保持纯审计不刷首页动态，`SHOPPING` 动态专供采购入库） | 纯后端 | PR-M1-01 | `[x] 本 PR 落地` |
-| **PR-M1-02B** | M1-02 | 放开 AI 购物清单自由文本待买项 + Skill 文档与前端 `AiShoppingListDraftView` 适配 | 前后端 | PR-M1-02A | `[ ] 待开始` |
+| **PR-M1-02A** | M1-02 | `ShoppingListItem` 唯一写内核（`shopping_writes.py`）+ `OPEN-002` 同目标同单位合并 + 精度/单位校验 + AI 合并撤销保护（注：按 #76 首页动态契约，待买 CRUD 保持纯审计不刷首页动态，`SHOPPING` 动态专供采购入库） | 纯后端 | PR-M1-01 | `[x] 已合入 (#157)` |
+| **PR-M1-02B** | M1-02 | 放开 AI 购物清单自由文本待买项 + Skill 文档与前端 `AiShoppingListDraftView` 适配 | 前后端 | PR-M1-02A | `[x] 本 PR 落地` |
 | **PR-M1-03A** | M1-03 | `FoodPlanItem` 唯一写内核（`food_plan_writes.py`）+ `OPEN-001` 防重 + 保护已关联餐食计划 + 补齐 6 处搜索索引 + 暴露 `row_version`（Expand） | 纯后端 | PR-M1-01 | `[ ] 待开始` |
 | **PR-M1-03B** | M1-03 | 前端接入 `FoodPlanItem.row_version` + 后端 `PATCH/DELETE /api/food-plan/{id}` 强制 OCC（Switch） | 前后端 | PR-M1-03A | `[ ] 待开始` |
 | **PR-M1-04A** | M1-04 | `MealLog` 写内核收口 + 多菜/参与人修复 + 可选 `participant_user_ids` + 做菜/餐食评分语义统一 | 后端为主 | PR-M1-03A | `[ ] 待开始` |

@@ -1004,13 +1004,48 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
-  it('blocks shopping list approval when an item is not bound to the ingredient library', async () => {
+  it('allows editing and submitting free-text shopping list drafts labeled 其他采购', async () => {
     const pending = shoppingApproval({
       initial_values: {
         draft: {
           draftType: 'shopping_list',
           schemaVersion: 'shopping_list.v1',
-          items: [{ title: '鸡蛋', quantityMode: 'track_quantity', quantity: 1, unit: '盒', reason: '补充常用食材' }],
+          items: [{ title: '保鲜膜', quantityMode: 'track_quantity', quantity: 1, unit: '卷', reason: '厨房消耗品' }],
+        },
+      },
+    });
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const rendered = await renderWithQuery(<ApprovalPanel approval={pending} onDecision={decideSpy} />);
+
+    expect(rendered.container.querySelector('.ai-shopping-list-summary-card')?.textContent).toContain('其他采购1 项');
+    expect(rendered.container.querySelector('.ai-shopping-list-item-card')?.textContent).toContain('其他采购');
+    const titleField = Array.from(rendered.container.querySelectorAll<HTMLLabelElement>('.ai-shopping-list-item-card label.ai-resource-field'))
+      .find((label) => label.textContent?.includes('待买名称'));
+    const titleInput = titleField?.querySelector<HTMLInputElement>('input');
+    expect(titleInput?.value).toBe('保鲜膜');
+
+    changeInput(titleInput!, '加厚保鲜膜');
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector('[role="alert"]')).toBeNull();
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    expect(decideSpy.mock.calls[0]?.[1]).toBe('approved');
+    expect(decideSpy.mock.calls[0]?.[2]?.draft).toMatchObject({
+      items: [expect.objectContaining({ title: '加厚保鲜膜', quantity: 1, unit: '卷' })],
+    });
+    rendered.unmount();
+  });
+
+  it('blocks shopping list approval when a free-text item has an empty title', async () => {
+    const pending = shoppingApproval({
+      initial_values: {
+        draft: {
+          draftType: 'shopping_list',
+          schemaVersion: 'shopping_list.v1',
+          items: [{ title: '   ', quantityMode: 'track_quantity', quantity: 1, unit: '份', reason: '' }],
         },
       },
     });
@@ -1022,8 +1057,100 @@ describe('ApprovalPanel', () => {
     });
     await flushAsync();
 
-    expect(rendered.container.querySelector('[role="alert"]')?.textContent).toContain('请选择采购清单中的食材；找不到的食材请先添加');
+    expect(rendered.container.querySelector('[role="alert"]')?.textContent).toContain('请填写采购名称或选择采购食材');
     expect(decideSpy).not.toHaveBeenCalled();
+    rendered.unmount();
+  });
+
+  it('supports unbinding an ingredient shopping update operation into 其他采购 without leaking before target', async () => {
+    const pending = shoppingApproval({
+      approval_type: 'shopping_list.update',
+      title: '确认修改采购清单',
+      approve_label: '确认修改',
+      draft_schema_version: 'shopping_list_operation.v1',
+      initial_values: {
+        draft: {
+          draftType: 'shopping_list',
+          schemaVersion: 'shopping_list_operation.v1',
+          operations: [
+            {
+              operationId: 'op-update-1',
+              action: 'update',
+              targetId: 'shop-1',
+              baseUpdatedAt: '2026-06-10T00:00:00Z',
+              before: {
+                id: 'shop-1',
+                ingredientId: 'ingredient-egg',
+                foodId: null,
+                targetType: 'ingredient',
+                title: '鸡蛋',
+                quantity: 1,
+                unit: '盒',
+                quantityMode: 'track_quantity',
+                displayLabel: null,
+                reason: '早餐用',
+                done: false,
+              },
+              payload: {
+                ingredient_id: 'ingredient-egg',
+                food_id: null,
+                title: '鸡蛋',
+                quantity: 1,
+                unit: '盒',
+                quantity_mode: 'track_quantity',
+                display_label: null,
+                reason: '早餐用',
+              },
+            },
+          ],
+        },
+      },
+    });
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const ingredients = [
+      { id: 'ingredient-egg', name: '鸡蛋', category: '蛋奶', default_unit: '盒', quantity_tracking_mode: 'track_quantity' },
+    ] as Ingredient[];
+    const rendered = await renderWithQuery(<ApprovalPanel approval={pending} ingredients={ingredients} onDecision={decideSpy} />);
+
+    expect(rendered.container.querySelector('.ai-shopping-list-summary-card')?.textContent).toContain('已选择食材1 项');
+    const unbindButton = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-shopping-list-item-card button'))
+      .find((button) => button.textContent?.includes('改为其他采购'));
+    expect(unbindButton).toBeTruthy();
+
+    await act(async () => {
+      unbindButton?.click();
+    });
+
+    expect(rendered.container.querySelector('.ai-shopping-list-summary-card')?.textContent).toContain('已选择食材0 项');
+    expect(rendered.container.querySelector('.ai-shopping-list-summary-card')?.textContent).toContain('其他采购1 项');
+    expect(rendered.container.querySelector('.ai-shopping-list-item-card')?.textContent).toContain('修改 · 其他采购');
+
+    const titleField = Array.from(rendered.container.querySelectorAll<HTMLLabelElement>('.ai-shopping-list-item-card label.ai-resource-field'))
+      .find((label) => label.textContent?.includes('待买名称'));
+    const titleInput = titleField?.querySelector<HTMLInputElement>('input');
+    expect(titleInput?.value).toBe('鸡蛋');
+    changeInput(titleInput!, '厨房吸油纸');
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector('[role="alert"]')).toBeNull();
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    expect(decideSpy.mock.calls[0]?.[1]).toBe('approved');
+    expect(decideSpy.mock.calls[0]?.[2]?.draft).toMatchObject({
+      operations: [
+        expect.objectContaining({
+          action: 'update',
+          payload: expect.objectContaining({
+            title: '厨房吸油纸',
+            ingredient_id: null,
+            food_id: null,
+          }),
+        }),
+      ],
+    });
     rendered.unmount();
   });
 

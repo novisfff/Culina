@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from app.ai.tools.base import ToolContext
+from app.ai.tools.catalog.shopping import shopping_read_by_id, shopping_read_pending
+from app.ai.tools.draft_validation import normalize_shopping_list_draft
+from app.core.enums import IngredientQuantityTrackingMode
+from app.core.utils import utcnow
+from app.models.domain import ActivityLog, ShoppingListItem
+from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
+from app.services.ai_auto_execution.policy_types import (
+    EffectiveAuthorization,
+    TrustedResolutionSource,
+)
+from app.services.ai_operations.registry_types import DraftExecuteContext
+from app.services.ai_operations.shopping import execute_shopping_list_draft_receipt
+from tests.shopping.test_shopping_list_api import ShoppingApiContext, shopping_api_context  # noqa: F401
+
+
+def _noop_updated_at(*, actual, expected: str, label: str) -> None:
+    return None
+
+
+def test_shopping_read_tools_report_free_text_target_type(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        free_text = ShoppingListItem(
+            id="shopping-free-wrap",
+            family_id=shopping_api_context.family_id,
+            ingredient_id=None,
+            food_id=None,
+            title="保鲜膜",
+            quantity=Decimal("1.00"),
+            unit="卷",
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            display_label=None,
+            reason="厨房耗材",
+            done=False,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        food_item = ShoppingListItem(
+            id="shopping-food-yogurt",
+            family_id=shopping_api_context.family_id,
+            ingredient_id=None,
+            food_id=shopping_api_context.ready_food_id,
+            title="希腊酸奶",
+            quantity=Decimal("2.00"),
+            unit="盒",
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            display_label=None,
+            reason="早餐",
+            done=False,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        db.add_all([free_text, food_item])
+        db.commit()
+
+        context = ToolContext(
+            db=db,
+            family_id=shopping_api_context.family_id,
+            user_id=shopping_api_context.user_id,
+            conversation_id="conv-free-text-read",
+            run_id="run-free-text-read",
+        )
+        pending = shopping_read_pending(context, {"status": "pending"})
+        target_type_by_id = {item["id"]: item["targetType"] for item in pending["items"]}
+        assert target_type_by_id[shopping_api_context.item_id] == "ingredient"
+        assert target_type_by_id[food_item.id] == "food"
+        assert target_type_by_id[free_text.id] == "free_text"
+
+        single = shopping_read_by_id(context, {"id": free_text.id})["item"]
+        assert single["targetType"] == "free_text"
+        assert single["ingredientId"] is None
+        assert single["foodId"] is None
+        assert single["title"] == "保鲜膜"
+
+
+def test_ai_free_text_shopping_draft_normalizes_and_always_requires_manual_confirmation(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        normalized = normalize_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            conversation_id="conv-free-text-draft",
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list.v1",
+                "items": [
+                    {"title": " 保鲜膜 ", "reason": "厨房消耗品"},
+                    {
+                        "title": "洗洁精",
+                        "quantityMode": "not_track_quantity",
+                        "displayLabel": "快用完了",
+                        "reason": "刷碗",
+                    },
+                ],
+            },
+        )
+        first, second = normalized["items"]
+        assert first == {
+            "title": "保鲜膜",
+            "quantity": 1.0,
+            "unit": "份",
+            "ingredient_id": None,
+            "food_id": None,
+            "quantity_mode": "track_quantity",
+            "display_label": None,
+            "reason": "厨房消耗品",
+        }
+        assert second == {
+            "title": "洗洁精",
+            "quantity": 1.0,
+            "unit": "份",
+            "ingredient_id": None,
+            "food_id": None,
+            "quantity_mode": "not_track_quantity",
+            "display_label": "快用完了",
+            "reason": "刷碗",
+        }
+
+        with pytest.raises(ValueError, match="只能选择一个采购对象"):
+            normalize_shopping_list_draft(
+                db,
+                family_id=shopping_api_context.family_id,
+                conversation_id="conv-free-text-draft",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "items": [
+                        {
+                            "title": "冲突项",
+                            "ingredient_id": shopping_api_context.ingredient_id,
+                            "food_id": shopping_api_context.ready_food_id,
+                            "quantity": 1,
+                            "unit": "个",
+                        }
+                    ],
+                },
+            )
+
+        # Free-text items must never bypass manual confirmation via auto-execution.
+        auth = EffectiveAuthorization(
+            enabled=True,
+            source="catalog_default",
+            snapshot={"source": "catalog_default"},
+            reason_codes=(),
+        )
+        _, decision = auto_execution_policy_registry.evaluate_draft(
+            db=db,
+            family_id=shopping_api_context.family_id,
+            actor_user_id=shopping_api_context.user_id,
+            draft_type="shopping_list",
+            payload=normalized,
+            evidence_input={
+                "intentClarity": "explicit_complete",
+                "sourceQuotes": [{"fields": ["action"], "text": "加入购物清单"}],
+                "resolutionSources": [],
+                "ambiguityCodes": [],
+                "defaultedFields": [],
+            },
+            current_message="把保鲜膜和洗洁精加入购物清单",
+            trusted_resolution_sources={
+                "art-1": TrustedResolutionSource(
+                    kind="conversation_artifact",
+                    reference_id="art-1",
+                    family_id=shopping_api_context.family_id,
+                    entity_versions={},
+                    entity_values={},
+                )
+            },
+            authorization=auth,
+            auto_execution_attempted=False,
+            has_continuation=False,
+            is_composite=False,
+            has_external_side_effect=False,
+            registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
+        )
+        assert decision.route == "manual_confirmation"
+
+
+def test_ai_free_text_shopping_draft_executes_create_and_update_cleanly(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        create_payload = normalize_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            conversation_id="conv-free-exec",
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list.v1",
+                "items": [
+                    {"title": "保鲜膜", "quantity": 2, "unit": "卷", "reason": "厨房耗材"},
+                ],
+            },
+        )
+        create_receipt = execute_shopping_list_draft_receipt(
+            DraftExecuteContext(
+                db=db,
+                family_id=shopping_api_context.family_id,
+                user_id=shopping_api_context.user_id,
+                draft_type="shopping_list",
+                payload=create_payload,
+                assert_updated_at_matches=_noop_updated_at,
+                concurrency_strategy="entity_version",
+                operation_idempotency_key="op-free-create",
+                conversation_id="conv-free-exec",
+                committed_at=utcnow(),
+                revertible_until=utcnow(),
+            )
+        )
+        db.commit()
+
+        assert create_receipt.revert_adapter_key is None
+        assert create_receipt.revert_context is None
+        assert len(create_receipt.entity_ids) == 1
+        created_id = create_receipt.entity_ids[0]
+        created_item = db.get(ShoppingListItem, created_id)
+        assert created_item is not None
+        assert created_item.ingredient_id is None
+        assert created_item.food_id is None
+        assert created_item.title == "保鲜膜"
+        assert created_item.quantity == Decimal("2.00")
+        assert created_item.unit == "卷"
+        assert create_receipt.business_entity["items"][0]["target_type"] == "free_text"
+
+        # Update free-text item via shopping_list_operation.v1 (stays free_text and manual-only).
+        update_payload = normalize_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            conversation_id="conv-free-exec",
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-update-free",
+                        "action": "update",
+                        "targetId": created_id,
+                        "baseUpdatedAt": created_item.updated_at.isoformat(),
+                        "payload": {
+                            "title": "加厚保鲜膜",
+                            "quantity": 3,
+                            "unit": "卷",
+                            "reason": "换大号",
+                        },
+                    }
+                ],
+            },
+        )
+        update_receipt = execute_shopping_list_draft_receipt(
+            DraftExecuteContext(
+                db=db,
+                family_id=shopping_api_context.family_id,
+                user_id=shopping_api_context.user_id,
+                draft_type="shopping_list",
+                payload=update_payload,
+                assert_updated_at_matches=_noop_updated_at,
+                concurrency_strategy="entity_version",
+                operation_idempotency_key="op-free-update",
+                conversation_id="conv-free-exec",
+                committed_at=utcnow(),
+                revertible_until=utcnow(),
+            )
+        )
+        db.commit()
+
+        assert update_receipt.revert_adapter_key is None
+        assert update_receipt.revert_context is None
+        updated_item = db.get(ShoppingListItem, created_id)
+        assert updated_item is not None
+        assert updated_item.title == "加厚保鲜膜"
+        assert updated_item.quantity == Decimal("3.00")
+        assert updated_item.reason == "换大号"
+        logs = list(
+            db.scalars(
+                select(ActivityLog).where(
+                    ActivityLog.family_id == shopping_api_context.family_id,
+                    ActivityLog.entity_id == created_id,
+                )
+            )
+        )
+        assert len(logs) == 2

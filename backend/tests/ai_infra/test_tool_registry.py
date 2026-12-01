@@ -830,32 +830,54 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         },
                     )
 
-                with self.assertRaisesRegex(ValueError, "购物清单项目必须引用真实食材"):
+                free_text_draft = executor.call(
+                    "shopping.create_draft",
+                    {
+                        "draft": {
+                            "draftType": "shopping_list",
+                            "schemaVersion": "shopping_list.v1",
+                            "items": [{"title": "保鲜膜", "quantity": 1, "unit": "卷", "reason": "厨房消耗品"}],
+                        }
+                    },
+                )
+                free_text_item = free_text_draft["draft"]["items"][0]
+                self.assertIsNone(free_text_item["ingredient_id"])
+                self.assertIsNone(free_text_item["food_id"])
+                self.assertEqual(free_text_item["title"], "保鲜膜")
+                self.assertEqual(free_text_item["quantity"], 1.0)
+                self.assertEqual(free_text_item["unit"], "卷")
+
+                free_text_op_draft = executor.call(
+                    "shopping.create_draft",
+                    {
+                        "draft": {
+                            "draftType": "shopping_list",
+                            "schemaVersion": "shopping_list_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-create-freeform",
+                                    "action": "create",
+                                    "payload": {"title": "厨房纸", "quantity": 2, "unit": "提", "reason": "日用补充"},
+                                }
+                            ],
+                        }
+                    },
+                )
+                op_item = free_text_op_draft["draft"]["operations"][0]["payload"]
+                self.assertIsNone(op_item["ingredient_id"])
+                self.assertIsNone(op_item["food_id"])
+                self.assertEqual(op_item["title"], "厨房纸")
+                self.assertEqual(op_item["quantity"], 2.0)
+                self.assertEqual(op_item["unit"], "提")
+
+                with self.assertRaisesRegex(ValueError, "购物项名称不能为空"):
                     executor.call(
                         "shopping.create_draft",
                         {
                             "draft": {
                                 "draftType": "shopping_list",
                                 "schemaVersion": "shopping_list.v1",
-                                "items": [{"title": "鸡蛋", "quantity": 2, "unit": "个", "reason": "测试"}],
-                            }
-                        },
-                    )
-
-                with self.assertRaisesRegex(ValueError, "购物清单项目必须引用真实食材"):
-                    executor.call(
-                        "shopping.create_draft",
-                        {
-                            "draft": {
-                                "draftType": "shopping_list",
-                                "schemaVersion": "shopping_list_operation.v1",
-                                "operations": [
-                                    {
-                                        "operationId": "op-create-freeform",
-                                        "action": "create",
-                                        "payload": {"title": "鸡蛋", "quantity": 2, "unit": "个", "reason": "测试"},
-                                    }
-                                ],
+                                "items": [{"title": "   ", "quantity": 1, "unit": "份"}],
                             }
                         },
                     )

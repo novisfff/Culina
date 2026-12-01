@@ -122,8 +122,8 @@ def _normalize_shopping_item_payload(
     food_id = normalized.get("food_id") or normalized.get("foodId")
     has_ingredient = isinstance(ingredient_id, str) and bool(ingredient_id.strip())
     has_food = isinstance(food_id, str) and bool(food_id.strip())
-    if has_ingredient == has_food:
-        raise ValueError("购物清单项目必须引用真实食材或成品采购对象")
+    if has_ingredient and has_food:
+        raise ValueError("采购项必须且只能选择一个采购对象")
     ingredient: Ingredient | None = None
     food: Food | None = None
     if has_ingredient:
@@ -135,7 +135,7 @@ def _normalize_shopping_item_payload(
         normalized["title"] = ingredient.name
         quantity_mode = ingredient.quantity_tracking_mode
         normalized["quantity_mode"] = quantity_mode.value if hasattr(quantity_mode, "value") else quantity_mode
-    else:
+    elif has_food:
         food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id.strip()))
         if food is None:
             raise ValueError("购物清单项目引用了不存在的食物")
@@ -147,7 +147,21 @@ def _normalize_shopping_item_payload(
         quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
         normalized["quantity_mode"] = quantity_mode.value
         normalized["display_label"] = None
+    else:
+        title = str(normalized.get("title") or "").strip()
+        if not title:
+            raise ValueError("购物项名称不能为空")
+        normalized["ingredient_id"] = None
+        normalized["food_id"] = None
+        normalized["title"] = title
+        raw_mode = normalized.get("quantity_mode") or normalized.get("quantityMode")
+        if raw_mode is None or raw_mode == "":
+            quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
+        else:
+            quantity_mode = IngredientQuantityTrackingMode(str(raw_mode))
+        normalized["quantity_mode"] = quantity_mode.value
 
+    normalized["reason"] = str(normalized.get("reason") or "").strip()
     resolved_qty, resolved_unit = validate_shopping_quantity_and_unit(
         ingredient=ingredient,
         food=food,
