@@ -186,3 +186,62 @@ def test_backend_waits_for_healthy_minio_before_privacy_bootstrap() -> None:
         "CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready",
     ]
     assert backend["depends_on"]["minio"]["condition"] == "service_healthy"
+
+
+def test_compose_decouples_migrate_and_backend_serve_responsibilities() -> None:
+    compose = yaml.safe_load((REPOSITORY_ROOT / "deploy" / "docker-compose.yml").read_text())
+
+    migrate = compose["services"]["migrate"]
+    backend = compose["services"]["backend"]
+    assert migrate["command"] == ["migrate"]
+    assert migrate["restart"] == "no"
+    assert migrate["depends_on"]["mysql"]["condition"] == "service_healthy"
+    assert backend["environment"]["CULINA_AUTO_MIGRATE"] == "false"
+    assert backend["depends_on"]["migrate"]["condition"] == "service_completed_successfully"
+
+
+@pytest.mark.parametrize(
+    ("args", "env_overrides", "expected_lines"),
+    [
+        (["migrate"], {}, ["alembic:upgrade head"]),
+        (
+            ["serve", "uvicorn", "app.main:app", "--no-access-log"],
+            {"CULINA_AUTO_MIGRATE": "false"},
+            ["uvicorn:app.main:app --no-access-log"],
+        ),
+        (
+            ["serve", "uvicorn", "app.main:app", "--no-access-log"],
+            {},
+            ["alembic:upgrade head", "uvicorn:app.main:app --no-access-log"],
+        ),
+        (
+            ["uvicorn", "tests.deployment.websocket_echo_server:app", "--port", "8010"],
+            {},
+            ["uvicorn:tests.deployment.websocket_echo_server:app --port 8010"],
+        ),
+    ],
+)
+def test_backend_entrypoint_routes_migrate_serve_and_custom_commands(
+    tmp_path: Path,
+    args: list[str],
+    env_overrides: dict[str, str],
+    expected_lines: list[str],
+) -> None:
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    for tool in ("alembic", "uvicorn"):
+        stub = stub_bin / tool
+        stub.write_text(f'#!/bin/sh\nprintf "{tool}:%s\\n" "$*"\n')
+        stub.chmod(0o755)
+
+    entrypoint = REPOSITORY_ROOT / "backend" / "docker-entrypoint.sh"
+    env = {"PATH": f"{stub_bin}:/usr/bin:/bin", **env_overrides}
+    result = subprocess.run(
+        ["sh", str(entrypoint), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
+    )
+    assert result.stdout.splitlines() == expected_lines

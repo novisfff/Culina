@@ -321,20 +321,17 @@ def list_active_image_generation_jobs(db: Session, *, family_id: str) -> list[AI
 def recover_interrupted_image_generation_jobs(
     db: Session,
     *,
-    include_all_running: bool = False,
     limit: int = 100,
 ) -> int:
     now = utcnow()
     stale_lock_cutoff = now - JOB_LOCK_STALE_AFTER
-    running_filter = AIImageGenerationJob.status == "running"
-    if not include_all_running:
-        running_filter = and_(
-            running_filter,
-            or_(
-                AIImageGenerationJob.locked_at.is_(None),
-                AIImageGenerationJob.locked_at < stale_lock_cutoff,
-            ),
-        )
+    running_filter = and_(
+        AIImageGenerationJob.status == "running",
+        or_(
+            AIImageGenerationJob.locked_at.is_(None),
+            AIImageGenerationJob.locked_at < stale_lock_cutoff,
+        ),
+    )
     statement = (
         select(AIImageGenerationJob)
         .where(running_filter)
@@ -1377,7 +1374,7 @@ class ImageGenerationWorker:
     def _recover_startup_jobs(self) -> None:
         try:
             with self._session_factory() as db:
-                recovered_count = recover_interrupted_image_generation_jobs(db, include_all_running=True)
+                recovered_count = recover_interrupted_image_generation_jobs(db)
             if recovered_count:
                 logger.info("Recovered interrupted AI image generation jobs count=%s", recovered_count)
         except Exception:

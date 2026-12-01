@@ -25,6 +25,7 @@ from app.api.shopping_intake import (
 from app.ai.images.jobs import ImageGenerationWorker
 from app.core.config import LOCAL_ENVIRONMENTS, Settings, get_settings
 from app.core.logging import configure_logging
+from app.db.advisory_lock import mysql_advisory_locked_session
 from app.db.session import SessionLocal
 from app.services.model_usage.maintenance import ModelUsageMaintenanceWorker
 from app.services.model_usage.preflight import run_model_usage_preflight
@@ -41,7 +42,11 @@ from app.services.family_model_settings.errors import (
 )
 from app.services.search.jobs import SearchIndexWorker
 from app.services.ai_operations.execution_worker import RunRecoveryWorker
-from app.services.bootstrap import initialize_configured_admin
+from app.services.bootstrap import (
+    BOOTSTRAP_MYSQL_LOCK_NAME,
+    BOOTSTRAP_MYSQL_LOCK_TIMEOUT_SECONDS,
+    initialize_configured_admin,
+)
 
 configure_logging()
 settings = get_settings()
@@ -131,7 +136,11 @@ class UnhandledApiExceptionMiddleware:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _ = app
-    with SessionLocal() as db:
+    with mysql_advisory_locked_session(
+        SessionLocal,
+        lock_name=BOOTSTRAP_MYSQL_LOCK_NAME,
+        timeout_seconds=BOOTSTRAP_MYSQL_LOCK_TIMEOUT_SECONDS,
+    ) as db:
         with db.begin():
             initialize_configured_admin(db, commit=False)
             if settings.model_usage_required:
