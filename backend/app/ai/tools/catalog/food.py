@@ -13,7 +13,7 @@ from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
 from app.ai.tools.schemas import FOOD_PROFILE_DRAFT_SCHEMA, READ_BY_ID_INPUT, SEARCH_INPUT, draft_input_schema, draft_output_schema
 from app.models.domain import Food
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import get_food_media_map
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_food
 
@@ -149,13 +149,11 @@ def food_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str, 
             "食物不存在或不属于当前家庭",
             code="unknown_entity_id" if owner_family_id is None else "family_scope_violation",
         )
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            context.db,
-            family_id=context.family_id,
-            entity_type="food",
-            entity_ids=[food.id],
-        )
+    media_map = get_food_media_map(
+        context.db,
+        family_id=context.family_id,
+        food_ids=[food.id],
+        foods=[food],
     )
     return {"item": jsonable_encoder(serialize_food(food, media_map))}
 

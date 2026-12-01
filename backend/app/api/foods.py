@@ -13,7 +13,7 @@ from app.core.enums import FoodType, MealType
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, MealLog, Recipe
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import get_food_media_map
 from app.schemas.foods import (
     CreateFoodRequest,
     FoodOut,
@@ -375,7 +375,13 @@ def recommend_foods(
     ]
     scored.sort(key=lambda item: (item["score"], item["food"].updated_at), reverse=True)
     selected = _diversify_recommendations(scored, limit)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[item["food"].id for item in selected]))
+    selected_foods = [item["food"] for item in selected]
+    media_map = get_food_media_map(
+        db,
+        family_id=membership.family_id,
+        food_ids=[food.id for food in selected_foods],
+        foods=selected_foods,
+    )
     return {
         "target_meal_type": target_meal_type,
         "target_date": target_date,
@@ -422,13 +428,11 @@ def list_foods(
             for item in db.scalars(select(Food).where(Food.family_id == membership.family_id, Food.id.in_(ids)))
         }
         foods = [foods_by_id[item_id] for item_id in ids if item_id in foods_by_id]
-        media_map = build_media_map(
-            get_media_assets_for_entities(
-                db,
-                family_id=membership.family_id,
-                entity_type="food",
-                entity_ids=[food.id for food in foods],
-            )
+        media_map = get_food_media_map(
+            db,
+            family_id=membership.family_id,
+            food_ids=[food.id for food in foods],
+            foods=foods,
         )
         return [serialize_food(food, media_map) for food in foods]
 
@@ -437,7 +441,12 @@ def list_foods(
     if limit is not None:
         statement = statement.offset(offset).limit(limit)
     foods = list(db.scalars(statement))
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id for food in foods]))
+    media_map = get_food_media_map(
+        db,
+        family_id=membership.family_id,
+        food_ids=[food.id for food in foods],
+        foods=foods,
+    )
     return [serialize_food(food, media_map) for food in foods]
 
 
@@ -460,7 +469,7 @@ def create_food(
     except FoodMediaJobNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     commit_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
+    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
     return serialize_food(food, media_map)
 
 
@@ -501,7 +510,7 @@ def update_food(
     except FoodMediaJobNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="food", entity_ids=[food.id]))
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
     return serialize_food(food, media_map)
 
 
@@ -527,7 +536,7 @@ def update_food_favorite(
     except InventoryConflictError as exc:
         raise _food_conflict_http(exc) from exc
     _commit_food_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
+    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
     return serialize_food(food, media_map)
 
 
@@ -568,7 +577,7 @@ def restock_food_stock(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
+    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
     return serialize_food(food, media_map)
 
 
@@ -595,7 +604,7 @@ def consume_food_stock(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
+    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
     return serialize_food(food, media_map)
 
 
@@ -622,5 +631,5 @@ def dispose_food_stock(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
+    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
     return serialize_food(food, media_map)

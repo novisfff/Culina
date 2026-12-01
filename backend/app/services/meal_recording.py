@@ -18,7 +18,7 @@ from app.repos.meal_log_record_operations import (
     MealRecordIdempotencyError,
     claim_record_operation,
 )
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.schemas.meal_recording import (
     RecordMealRequest,
     RecordMealResponse,
@@ -164,13 +164,11 @@ def _meal_type_label(meal_type: MealType | str) -> str:
 def _serialize_created_foods(db: Session, *, family_id: str, foods: list[Any]) -> list[dict[str, Any]]:
     if not foods:
         return []
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            db,
-            family_id=family_id,
-            entity_type="food",
-            entity_ids=[food.id for food in foods],
-        )
+    media_map = get_food_media_map(
+        db,
+        family_id=family_id,
+        food_ids=[food.id for food in foods],
+        foods=foods,
     )
     return [serialize_food(food, media_map) for food in foods]
 

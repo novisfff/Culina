@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.domain import Food, FoodPlanItem, Ingredient, MealLog, MealLogFood, Recipe, ShoppingListItem
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.services.serializers import (
     serialize_food,
     serialize_food_plan_item,
@@ -76,7 +76,7 @@ def load_food_profile_current_value(db: Session, *, family_id: str, target_id: s
     item = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == target_id))
     if item is None:
         return {"id": target_id, "label": "当前食物资料已不存在", "summary": "该食物可能已被删除", "payload": None}
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="food", entity_ids=[item.id]))
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[item.id], foods=[item])
     payload = serialize_food(item, media_map)
     return {
         "id": item.id,

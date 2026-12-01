@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import MealType
 from app.models.domain import MealLog, MealLogFood, MediaAsset
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.services.serializers import serialize_media
 
 
@@ -63,13 +63,10 @@ def serialize_meal_log_candidates(
             entity_ids=meal_log_ids,
         )
     )
-    food_media_map = build_media_map(
-        get_media_assets_for_entities(
-            db,
-            family_id=family_id,
-            entity_type="food",
-            entity_ids=food_ids,
-        )
+    food_media_map = get_food_media_map(
+        db,
+        family_id=family_id,
+        food_ids=food_ids,
     )
 
     candidates: list[dict] = []

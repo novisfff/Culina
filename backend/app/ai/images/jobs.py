@@ -619,6 +619,7 @@ def _bind_generated_asset_to_target(
             job=job,
             generated=generated,
             append_to_existing=append_to_existing,
+            previous_recipe_file_paths={asset.file_path for asset in current_assets},
         )
     if locked_meal_log is not None and bump_parent:
         # Bind only attaches media; never overwrite MealLog business fields.
@@ -629,7 +630,23 @@ def _bind_generated_asset_to_target(
     return "bound"
 
 
-def _sync_recipe_image_to_food(db: Session, *, job: AIImageGenerationJob, generated: MediaAsset, append_to_existing: bool = False) -> None:
+def _sync_recipe_image_to_food(
+    db: Session,
+    *,
+    job: AIImageGenerationJob,
+    generated: MediaAsset,
+    append_to_existing: bool = False,
+    previous_recipe_file_paths: set[str] | None = None,
+) -> None:
+    """Ensure linked self-made foods fall back to the recipe's updated media.
+
+    Linked self-made foods no longer create duplicate ``MediaAsset`` rows.
+    If legacy duplicated rows (AI images or exact ``file_path`` copies of the
+    recipe's own media) remain attached directly to the food, detach them so
+    centralized ``food -> recipe`` fallback exposes the latest recipe media
+    without overwriting any independent food-only uploads.
+    """
+    del append_to_existing
     if not job.target_entity_id:
         return
     food = db.scalar(select(Food).where(Food.family_id == job.family_id, Food.recipe_id == job.target_entity_id))
@@ -637,41 +654,39 @@ def _sync_recipe_image_to_food(db: Session, *, job: AIImageGenerationJob, genera
         return
     current_food_assets = list(
         db.scalars(
-            select(MediaAsset).where(
+            select(MediaAsset)
+            .where(
                 MediaAsset.family_id == job.family_id,
                 MediaAsset.entity_type == "food",
                 MediaAsset.entity_id == food.id,
             )
+            .order_by(MediaAsset.id.asc())
+            .with_for_update()
         )
     )
-    if append_to_existing:
-        current_food_assets = []
-    if any(asset.source != MediaSource.AI for asset in current_food_assets):
+    if not current_food_assets:
+        return
+    recipe_file_paths = set(previous_recipe_file_paths or ())
+    recipe_file_paths.add(generated.file_path)
+    recipe_file_paths.update(
+        db.scalars(
+            select(MediaAsset.file_path).where(
+                MediaAsset.family_id == job.family_id,
+                MediaAsset.entity_type == "recipe",
+                MediaAsset.entity_id == job.target_entity_id,
+            )
+        )
+    )
+    if any(
+        asset.source != MediaSource.AI and asset.file_path not in recipe_file_paths
+        for asset in current_food_assets
+    ):
         return
     detached_at = utcnow()
     for asset in current_food_assets:
         asset.entity_type = None
         asset.entity_id = None
         asset.detached_at = detached_at
-    db.add(
-        MediaAsset(
-            id=create_id("photo"),
-            family_id=generated.family_id,
-            name=generated.name,
-            url=generated.url,
-            file_path=generated.file_path,
-            source=generated.source,
-            alt=generated.alt,
-            generation_mode=generated.generation_mode,
-            reference_media_id=generated.reference_media_id,
-            style_key=generated.style_key,
-            prompt_version=generated.prompt_version,
-            variants=generated.variants,
-            entity_type="food",
-            entity_id=food.id,
-            created_by=job.user_id,
-        )
-    )
 
 
 def _image_client_for_binding(
