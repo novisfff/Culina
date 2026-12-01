@@ -203,4 +203,8 @@ class SimplePlanPolicy:
             (item.plan_date, str(getattr(item.meal_type, "value", item.meal_type)), item.food_id)
             for item in locked_items
         }
-        return len(locked_items) == len(keys) and locked_keys == keys
+        return (
+            len(locked_items) == len(keys)
+            and locked_keys == keys
+            and all(item.status == "planned" for item in locked_items)
+        )

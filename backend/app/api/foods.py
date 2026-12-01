@@ -472,16 +472,22 @@ def update_food(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
     if payload.expected_row_version is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="expected_row_version is required",
         )
+    # End any read-only auth transaction so MySQL REPEATABLE READ opens its
+    # snapshot AFTER locking Food and observes concurrently created plan items.
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
         food = update_food_record(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             food_id=food_id,
             payload=payload,
             expected_row_version=payload.expected_row_version,
@@ -495,7 +501,7 @@ def update_food(
     except FoodMediaJobNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="food", entity_ids=[food.id]))
+    media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="food", entity_ids=[food.id]))
     return serialize_food(food, media_map)
 
 

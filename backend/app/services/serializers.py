@@ -381,6 +381,7 @@ def serialize_food_plan_item(item: FoodPlanItem) -> dict:
         "updated_at": _utc_datetime(item.updated_at),
         "created_by": item.created_by,
         "updated_by": item.updated_by,
+        "row_version": int(item.row_version),
     }
 
 

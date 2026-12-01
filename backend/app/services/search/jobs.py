@@ -50,6 +50,7 @@ from app.repos.family_model_settings.search_profiles import (
     require_search_profile,
     upsert_profile_document_snapshot,
 )
+from app.services.search.documents import build_meal_plan_search_document
 from app.services.search.embeddings import (
     EmbeddingClient,
     EmbeddingUnavailableError,
@@ -2556,6 +2557,60 @@ def _activate_profile_if_ready(
             db.commit()
 
 
+def _enqueue_stale_meal_plan_jobs_for_food(
+    db: Session,
+    *,
+    food: Food,
+    user_id: str,
+) -> int:
+    """Catch FoodPlanItems whose SearchDocument is missing or stale after a Food/Recipe change.
+
+    Runs inside the post-commit search worker session with a fresh database snapshot, so
+    concurrently created plans that a write-time stale snapshot or exhausted MySQL pool
+    missed are still converged once the food index job executes.
+    """
+    plan_items = list(
+        db.scalars(
+            select(FoodPlanItem)
+            .where(
+                FoodPlanItem.family_id == food.family_id,
+                FoodPlanItem.food_id == food.id,
+            )
+            .options(selectinload(FoodPlanItem.food).selectinload(Food.recipe))
+            .order_by(FoodPlanItem.id.asc())
+        )
+    )
+    if not plan_items:
+        return 0
+
+    plan_ids = [item.id for item in plan_items]
+    docs_by_id = {
+        doc.entity_id: doc
+        for doc in db.scalars(
+            select(SearchDocument).where(
+                SearchDocument.family_id == food.family_id,
+                SearchDocument.entity_type == "meal_plan",
+                SearchDocument.entity_id.in_(plan_ids),
+            )
+        )
+    }
+    enqueued = 0
+    for item in plan_items:
+        expected = build_meal_plan_search_document(item)
+        existing_doc = docs_by_id.get(item.id)
+        if existing_doc is None or existing_doc.content_hash != expected.content_hash:
+            enqueue_search_index_job(
+                db,
+                family_id=food.family_id,
+                user_id=user_id,
+                entity_type="meal_plan",
+                entity_id=item.id,
+                target_name=food.name,
+            )
+            enqueued += 1
+    return enqueued
+
+
 def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> SearchDocument | None:
     if job.entity_type == "ingredient":
         ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == job.family_id, Ingredient.id == job.entity_id))
@@ -2565,7 +2620,11 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
         return upsert_ingredient_search_document(db, ingredient)
 
     if job.entity_type == "food":
-        food = db.scalar(select(Food).where(Food.family_id == job.family_id, Food.id == job.entity_id))
+        food = db.scalar(
+            select(Food)
+            .where(Food.family_id == job.family_id, Food.id == job.entity_id)
+            .options(selectinload(Food.recipe))
+        )
         if food is None:
             delete_search_document(
                 db,
@@ -2576,7 +2635,9 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
             )
             return None
         job.target_name = food.name[:255]
-        return upsert_food_search_document(db, food)
+        document = upsert_food_search_document(db, food)
+        _enqueue_stale_meal_plan_jobs_for_food(db, food=food, user_id=job.user_id)
+        return document
 
     if job.entity_type == "recipe":
         recipe = db.scalar(

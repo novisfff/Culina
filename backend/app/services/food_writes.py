@@ -10,6 +10,7 @@ from app.core.utils import create_id
 from app.models.domain import Food
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.activity import log_activity
+from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.food_stock_quantity import (
     normalize_food_stock_quantity,
     validate_food_stock_quantity_precision,
@@ -262,6 +263,7 @@ def update_food(
     if before_update_check is not None:
         before_update_check(food)
 
+    before_plan_search_fields = (food.name, food.category, food.type)
     if is_synced_self_made_food(food):
         validate_synced_food_update_payload(food, payload.type, payload.recipe_id)
         _apply_self_made_food_profile(food, payload)
@@ -309,6 +311,14 @@ def update_food(
         entity_id=food.id,
         target_name=food.name,
     )
+    if (food.name, food.category, food.type) != before_plan_search_fields:
+        enqueue_meal_plan_reindex_for_food(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            food_id=food.id,
+            target_name=food.name,
+        )
     return food
 
 

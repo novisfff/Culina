@@ -20,6 +20,7 @@ from app.services.activity import log_activity
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import AICacheScope, ConcurrencyStrategy, DraftExecutionReceipt
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
+from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.food_stock import apply_food_stock_consume
 from app.services.meal_log_references import MealLogReferenceError, lock_and_validate_meal_log_references
 from app.services.meal_log_composition import MealCompositionValidationError, update_meal_composition
@@ -524,10 +525,17 @@ def execute_meal_log_draft(
             if exc.code == "food_plan_item_not_found":
                 raise AIConflictError("关联计划项不存在或已被删除") from exc
             raise AIConflictError(str(exc.message or exc)) from exc
-        plan_item.status = "cooked"
-        plan_item.completed_at = utcnow()
-        plan_item.meal_log_id = meal_log.id
-        plan_item.updated_by = user_id
+        mark_plan_items_cooked(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            plan_items=[plan_item],
+            meal_log_id=meal_log.id,
+            completed_at=utcnow(),
+            log_plan_activity=True,
+            activity_summary=lambda row: f"AI 完成菜单计划 {row.food.name if row.food else '食物'}",
+            highlight_summary=None,
+        )
     log_activity(
         db,
         family_id=family_id,

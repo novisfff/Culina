@@ -72,7 +72,7 @@ def _approval_config_for_meal_plan(payload: dict[str, Any]) -> dict[str, str]:
                     update_title="确认修改餐食计划",
                     apply_title="确认应用餐食计划变更",
                     mixed_noun="计划调整",
-                    create_instruction="确认后会把这些计划项加入家庭菜单计划。未关联食物的条目会先创建可编辑的食物资料。",
+                    create_instruction="确认后会把这些计划项加入家庭菜单计划。",
                     update_instruction="确认后会按草稿修改家庭菜单计划状态、日期或内容。",
                     apply_instruction="确认后会按草稿创建、修改或删除家庭餐食计划。",
                     create_approve_label="添加计划",

@@ -10,6 +10,7 @@ from sqlalchemy import event, select, update
 
 from ._support import AIAgentInfraTestCase
 
+from app.ai.errors import AIConflictError
 from app.core.enums import (
     FamilyModelSearchProfileStatus,
     FoodType,
@@ -1314,19 +1315,33 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "missingIngredientItems": [],
                 "source": {},
             }
-            plan = self._execute_receipt(
+            with self.assertRaisesRegex(AIConflictError, "重复安排"):
+                self._execute_receipt(
+                    db,
+                    draft_type="meal_plan",
+                    suffix="plan-duplicate-target",
+                    payload={
+                        "draftType": "meal_plan",
+                        "schemaVersion": "meal_plan.v1",
+                        "source": {},
+                        "items": [plan_item, {**plan_item, "reason": "same key"}],
+                    },
+                )
+            db.rollback()
+
+            ineligible_plan = self._execute_receipt(
                 db,
                 draft_type="meal_plan",
-                suffix="plan-duplicate-target",
+                suffix="plan-missing-ingredients",
                 payload={
                     "draftType": "meal_plan",
                     "schemaVersion": "meal_plan.v1",
                     "source": {},
-                    "items": [plan_item, {**plan_item, "reason": "same key"}],
+                    "items": [{**plan_item, "missingIngredients": ["番茄"]}],
                 },
             )
-            self.assertIsNone(plan.revert_adapter_key)
-            self.assertIsNone(plan.revert_context)
+            self.assertIsNone(ineligible_plan.revert_adapter_key)
+            self.assertIsNone(ineligible_plan.revert_context)
 
     def test_canonical_mismatches_and_completed_update_are_not_revertible(self) -> None:
         with self.SessionLocal() as db:
