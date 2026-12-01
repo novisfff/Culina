@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.core.enums import IngredientQuantityTrackingMode
@@ -14,6 +13,11 @@ from app.models.domain import ShoppingListItem
 from app.schemas.shopping import CreateShoppingListItemRequest, UpdateShoppingListItemRequest
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
+from app.services.ai_operations.common import (
+    assert_row_version_matches,
+    extract_supplied_row_version,
+    parse_expected_row_version,
+)
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.ingredient_units import quantize_quantity
 from app.services.inventory_operation_locking import (
@@ -21,6 +25,7 @@ from app.services.inventory_operation_locking import (
     LockedInventoryTargets,
     lock_inventory_targets,
 )
+from app.services.inventory_versions import InventoryConflictError
 from app.services.serializers import serialize_shopping_item
 from app.services.shopping_writes import (
     ShoppingItemNotFoundError,
@@ -33,7 +38,6 @@ from app.services.shopping_writes import (
 )
 
 
-UpdatedAtValidator = Callable[[datetime | None, str, str], None]
 _SHOPPING_TOP_FIELDS = {"draftType", "schemaVersion", "sourceDraftId"}
 _SHOPPING_ITEM_FIELDS = {
     "title",
@@ -50,7 +54,7 @@ _SHOPPING_MUTATION_OPERATION_FIELDS = {
     "operationId",
     "action",
     "targetId",
-    "baseUpdatedAt",
+    "expectedRowVersion",
     "before",
     "payload",
 }
@@ -253,7 +257,6 @@ def execute_shopping_list_draft(
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
@@ -263,7 +266,6 @@ def execute_shopping_list_draft(
             family_id=family_id,
             user_id=user_id,
             payload=payload,
-            assert_updated_at_matches=assert_updated_at_matches,
             concurrency_strategy=concurrency_strategy,
             revert_capture=revert_capture,
         )
@@ -282,7 +284,6 @@ def _apply_shopping_item_operations(
     family_id: str,
     user_id: str,
     payload: dict[str, Any],
-    assert_updated_at_matches: UpdatedAtValidator,
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
@@ -311,6 +312,15 @@ def _apply_shopping_item_operations(
         item_payloads=op_payloads,
         mutation_target_ids=mutation_target_ids,
     )
+    initial_row_versions: dict[str, int] = (
+        {
+            item_id: int(row.row_version)
+            for item_id, row in locked_targets.shopping_items.items()
+        }
+        if locked_targets is not None
+        else {}
+    )
+    deleted_target_ids: set[str] = set()
 
     for operation in operations:
         action = str(operation.get("action") or "")
@@ -354,17 +364,28 @@ def _apply_shopping_item_operations(
             continue
 
         target_id = str(operation.get("targetId") or "")
+        if target_id in deleted_target_ids:
+            raise AIConflictError("购物项不存在或已被删除")
         relaxed_concurrency = (
             action == "update" and concurrency_strategy == "field_patch"
         ) or (
             action == "set_done" and concurrency_strategy == "idempotent_set"
         )
+        expected_row_version = (
+            None
+            if relaxed_concurrency
+            else parse_expected_row_version(
+                extract_supplied_row_version(
+                    operation, "expectedRowVersion", "expected_row_version"
+                )
+            )
+        )
 
-        def _check_base_updated_at(row: ShoppingListItem) -> None:
-            if not relaxed_concurrency:
-                assert_updated_at_matches(
-                    actual=row.updated_at,
-                    expected=str(operation.get("baseUpdatedAt")),
+        def _check_row_version(row: ShoppingListItem) -> None:
+            if expected_row_version is not None:
+                assert_row_version_matches(
+                    actual=initial_row_versions.get(row.id, row.row_version),
+                    expected=expected_row_version,
                     label=f"购物项 {row.title}",
                 )
 
@@ -375,12 +396,15 @@ def _apply_shopping_item_operations(
                     family_id=family_id,
                     user_id=user_id,
                     item_id=target_id,
-                    before_delete_check=_check_base_updated_at,
+                    before_delete_check=_check_row_version,
                     locked_targets=locked_targets,
                     activity_summary=lambda row: f"AI 删除购物项 {row.title}",
                 )
             except ShoppingItemNotFoundError as exc:
                 raise AIConflictError("购物项不存在或已被删除") from exc
+            except (InventoryConflictError, StaleDataError) as exc:
+                raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
+            deleted_target_ids.add(target_id)
             results.append({"operationId": operation.get("operationId"), "action": "delete", "item": snapshot})
             entity_ids.append(target_id)
             continue
@@ -391,7 +415,7 @@ def _apply_shopping_item_operations(
 
             def _check_before_set_done(row: ShoppingListItem) -> None:
                 nonlocal before_sync_state
-                _check_base_updated_at(row)
+                _check_row_version(row)
                 before_sync_state = (
                     row.quantity_mode,
                     Decimal(str(row.quantity)),
@@ -412,6 +436,8 @@ def _apply_shopping_item_operations(
                 )
             except ShoppingItemNotFoundError as exc:
                 raise AIConflictError("购物项不存在或已被删除") from exc
+            except (InventoryConflictError, StaleDataError) as exc:
+                raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
             after_sync_state = (
                 item.quantity_mode,
                 Decimal(str(item.quantity)),
@@ -457,7 +483,10 @@ def _apply_shopping_item_operations(
         before = _shopping_safe_values(existing_item)
         raw_update = dict(operation.get("payload") or {})
         item_in = UpdateShoppingListItemRequest.model_validate(
-            {**raw_update, "expected_row_version": int(existing_item.row_version)}
+            {
+                **raw_update,
+                "expected_row_version": int(existing_item.row_version),
+            }
         )
         try:
             item = update_shopping_item_record(
@@ -467,13 +496,15 @@ def _apply_shopping_item_operations(
                 item_id=target_id,
                 payload=item_in,
                 expected_row_version=None,
-                before_update_check=_check_base_updated_at,
+                before_update_check=_check_row_version,
                 allow_free_text=True,
                 locked_targets=locked_targets,
                 activity_summary=lambda row: f"AI 更新购物项 {row.title}",
             )
         except ShoppingItemNotFoundError as exc:
             raise AIConflictError("购物项不存在或已被删除") from exc
+        except (InventoryConflictError, StaleDataError) as exc:
+            raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
         except ShoppingTargetNotFoundError as exc:
             raise _translate_target_not_found(exc) from exc
 
@@ -633,7 +664,6 @@ def execute_shopping_list_draft_receipt(context: DraftExecuteContext) -> DraftEx
         family_id=context.family_id,
         user_id=context.user_id,
         payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
         concurrency_strategy=context.concurrency_strategy,
         revert_capture=revert_context,
     )

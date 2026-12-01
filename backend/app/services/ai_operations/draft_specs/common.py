@@ -135,25 +135,47 @@ def _operation_action_counter(payload: dict[str, Any]) -> Counter[str]:
     )
 
 
+def _version_identity(value: Any) -> tuple[type, Any]:
+    if value is None:
+        return (type(None), None)
+    if isinstance(value, bool):
+        return (bool, value)
+    if isinstance(value, int):
+        return (int, value)
+    return (type(value), repr(value))
+
+
 def _validate_operation_list_value(original: Any, submitted: Any) -> None:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         raise ValueError("操作草稿格式不正确")
-    if not isinstance(original.get("operations"), list) or not isinstance(submitted.get("operations"), list):
+    original_has_ops = isinstance(original.get("operations"), list)
+    submitted_has_ops = isinstance(submitted.get("operations"), list)
+    if not original_has_ops:
+        if submitted_has_ops:
+            raise ValueError("确认阶段不能修改草稿结构类型")
         return
+    if not submitted_has_ops:
+        raise ValueError("确认阶段不能修改草稿结构类型")
+    for key in ("draftType", "schemaVersion"):
+        if original.get(key) is not None and str(original.get(key) or "") != str(submitted.get(key) or ""):
+            raise ValueError("确认阶段不能修改草稿结构类型")
 
-    def operation_key(operation: Any) -> tuple[str, str, str, str]:
+    def operation_key(operation: Any) -> tuple[str, str, str, tuple[type, Any], tuple[type, Any]]:
         if not isinstance(operation, dict):
-            return ("", "", "", "")
+            return ("", "", "", (type(None), None), (type(None), None))
+        if "target_id" in operation or "operation_id" in operation:
+            raise ValueError("确认阶段不能修改操作标识、类型、目标或版本基线")
         return (
             str(operation.get("operationId") or ""),
             str(operation.get("action") or ""),
             str(operation.get("targetId") or ""),
-            str(operation.get("baseUpdatedAt") or ""),
+            _version_identity(operation.get("expectedRowVersion")),
+            _version_identity(operation.get("expected_row_version")),
         )
 
     allowed = Counter(operation_key(operation) for operation in original["operations"])
     requested = Counter(operation_key(operation) for operation in submitted["operations"])
-    if any(not operation_id or not action for operation_id, action, _, _ in requested):
+    if any(not operation_id or not action for operation_id, action, _, _, _ in requested):
         raise ValueError("操作草稿项格式不正确")
     if any(count > allowed.get(key, 0) for key, count in requested.items()):
         raise ValueError("确认阶段不能修改操作标识、类型、目标或版本基线")
@@ -162,9 +184,15 @@ def _validate_operation_list_value(original: Any, submitted: Any) -> None:
 def _validate_single_target_operation_value(original: Any, submitted: Any) -> None:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         raise ValueError("操作草稿格式不正确")
-    for key in ("draftType", "schemaVersion", "action", "targetId", "baseUpdatedAt"):
+    for key in ("draftType", "schemaVersion", "action", "targetId"):
         if str(original.get(key) or "") != str(submitted.get(key) or ""):
             raise ValueError("确认阶段不能修改操作类型、目标或版本基线")
+    if (
+        _version_identity(original.get("expectedRowVersion")) != _version_identity(submitted.get("expectedRowVersion"))
+        or _version_identity(original.get("expected_row_version")) != _version_identity(submitted.get("expected_row_version"))
+        or "target_id" in submitted
+    ):
+        raise ValueError("确认阶段不能修改操作类型、目标或版本基线")
     if original.get("before") != submitted.get("before"):
         raise ValueError("确认阶段不能修改操作类型、目标或版本基线")
 

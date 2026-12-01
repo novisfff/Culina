@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import UTC, datetime
+from collections.abc import Mapping
+from typing import Any
 
 from app.ai.errors import AIConflictError
 
 
-UpdatedAtValidator = Callable[[datetime | None, str, str], None]
 DATABASE_LOCK_CONFLICT_CODES = {1205, 1213, 3572}
 DATABASE_LOCK_CONFLICT_MARKERS = (
     "lock wait timeout",
@@ -15,20 +14,60 @@ DATABASE_LOCK_CONFLICT_MARKERS = (
 )
 
 
-def assert_updated_at_matches(*, actual: datetime | None, expected: str, label: str) -> None:
+def extract_supplied_row_version(
+    mapping: Mapping[str, Any],
+    camel_key: str,
+    snake_key: str,
+) -> Any:
+    camel_present = camel_key in mapping and mapping[camel_key] is not None
+    snake_present = snake_key in mapping and mapping[snake_key] is not None
+    if camel_present and snake_present:
+        if (
+            mapping[camel_key] != mapping[snake_key]
+            or type(mapping[camel_key]) is not type(mapping[snake_key])
+        ):
+            raise ValueError(f"{camel_key} 与 {snake_key} 不一致")
+        return mapping[camel_key]
+    if camel_present:
+        return mapping[camel_key]
+    if snake_present:
+        return mapping[snake_key]
+    return None
+
+
+def parse_expected_row_version(
+    value: Any,
+    *,
+    field_name: str = "expectedRowVersion",
+) -> int:
+    if value is None:
+        raise ValueError(f"修改或删除操作必须提供 {field_name}")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{field_name} 必须是大于等于 1 的整数")
+    return int(value)
+
+
+def parse_optional_expected_row_version(
+    value: Any,
+    *,
+    field_name: str = "expectedRowVersion",
+) -> int | None:
+    if value is None:
+        return None
+    return parse_expected_row_version(value, field_name=field_name)
+
+
+def assert_row_version_matches(
+    *,
+    actual: int | None,
+    expected: Any,
+    label: str,
+    field_name: str = "expectedRowVersion",
+) -> None:
     if actual is None:
-        raise AIConflictError(f"{label} 缺少更新时间，无法确认是否被修改")
-    normalized_expected = expected
-    if normalized_expected.endswith("Z"):
-        normalized_expected = f"{normalized_expected[:-1]}+00:00"
-    try:
-        expected_dt = datetime.fromisoformat(normalized_expected)
-    except ValueError as exc:
-        raise ValueError("baseUpdatedAt 格式不正确") from exc
-    actual_dt = actual if actual.tzinfo is not None else actual.replace(tzinfo=UTC)
-    if expected_dt.tzinfo is None:
-        expected_dt = expected_dt.replace(tzinfo=UTC)
-    if actual_dt.astimezone(UTC) != expected_dt.astimezone(UTC):
+        raise AIConflictError(f"{label} 缺少版本信息，无法确认是否被修改")
+    expected_version = parse_expected_row_version(expected, field_name=field_name)
+    if int(actual) != expected_version:
         raise AIConflictError(f"{label} 已被其他修改更新，请刷新后重试")
 
 

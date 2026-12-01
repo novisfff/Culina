@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -32,19 +31,6 @@ def active_actor(db: Session, *, family_id: str, actor_user_id: str) -> bool:
             Membership.status == MembershipStatus.ACTIVE,
         )
     ) is not None
-
-
-def version_matches(actual: datetime | None, expected: Any) -> bool:
-    if actual is None or not isinstance(expected, str) or not expected:
-        return False
-    normalized = f"{expected[:-1]}+00:00" if expected.endswith("Z") else expected
-    try:
-        expected_dt = datetime.fromisoformat(normalized)
-    except ValueError:
-        return False
-    actual_dt = actual if actual.tzinfo is not None else actual.replace(tzinfo=UTC)
-    expected_dt = expected_dt if expected_dt.tzinfo is not None else expected_dt.replace(tzinfo=UTC)
-    return actual_dt.astimezone(UTC) == expected_dt.astimezone(UTC)
 
 
 def requirements_verified(

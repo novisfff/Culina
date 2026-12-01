@@ -402,7 +402,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "update",
                     "targetId": "food-tomato",
-                    "baseUpdatedAt": "2026-01-01T00:00:00Z",
+                    "expectedRowVersion": 999,
                     "payload": {
                         "name": "冲突后的番茄",
                         "type": "selfMade",

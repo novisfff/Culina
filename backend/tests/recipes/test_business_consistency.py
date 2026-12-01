@@ -98,7 +98,7 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
                 "operationId": "complete-without-record",
                 "action": "set_status",
                 "targetId": plan["id"],
-                "baseUpdatedAt": plan["updated_at"],
+                "expectedRowVersion": plan["row_version"],
                 "payload": {"status": "cooked"},
             }],
         }
@@ -113,7 +113,6 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload=payload,
-                    assert_updated_at_matches=lambda *_: None,
                 )
             db.rollback()
         self.assertEqual(self.client.get(f"/api/food-plan/{plan['id']}").json()["status"], "planned")

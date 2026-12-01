@@ -28,7 +28,7 @@ from app.services.ai_auto_execution.policy_types import (
 _MEAL_TYPES = {"breakfast", "lunch", "dinner", "snack"}
 _TOP_LEVEL_FIELDS = {
     "draftType", "schemaVersion", "date", "mealType", "participantUserIds", "foods",
-    "notes", "mood", "mediaIds", "planItemId", "planItemBaseUpdatedAt",
+    "notes", "mood", "mediaIds", "planItemId", "expectedPlanItemRowVersion",
 }
 _FOOD_REQUIRED_FIELDS = {"foodId", "name", "foodType", "servings", "note", "rating", "deductStock"}
 _FOOD_ALLOWED_FIELDS = _FOOD_REQUIRED_FIELDS | {"stockCurrentQuantity", "stockUnit"}
@@ -94,7 +94,7 @@ class SimpleMealPolicy:
             or payload.get("participantUserIds") != [context.actor_user_id]
             or payload.get("mediaIds") != []
             or payload.get("planItemId") is not None
-            or payload.get("planItemBaseUpdatedAt") is not None
+            or payload.get("expectedPlanItemRowVersion") is not None
             or payload.get("mealType") not in _MEAL_TYPES
             or not active_actor(context.db, family_id=context.family_id, actor_user_id=context.actor_user_id)
         ):

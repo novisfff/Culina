@@ -158,8 +158,8 @@ flowchart TD
 | **PR-M1-05A** | M1-05 | `Recipe` & `Ingredient` 写内核（`recipe_writes.py` / `ingredient_writes.py`）+ 追踪模式切换联动未完成待买项 | 纯后端 | PR-M1-01, 02A | `[x] 已合入 (#165)` |
 | **PR-M1-05B** | M1-05 | 统一 `AICacheScope` 单一事实源 + 补齐 `"recipe"` 与撤销作用域动态推导（前后端锁步） | 前后端 | PR-M1-05A | `[x] 已合入 (#166)` |
 | **PR-M1-06A** | M1-06 | OCC 基础层：`recipes.row_version` 迁移 + `bump_recipe_collection` + 全量 AI 读工具暴露 `rowVersion`（Expand） | 迁移+前后端 | PR-M1-05A | `[x] 已合入 (#167)` |
-| **PR-M1-06B** | M1-06 | REST 餐食计划完成、做菜完成与菜谱更新切换整数 `expected_row_version`（含旧 `localStorage` 会话兼容） | 前后端 | PR-M1-03B, 06A | `[x] 本 PR 落地` |
-| **PR-M1-06C** | M1-06 | AI 全链路切换 `expectedRowVersion` + 升级 `commit_coordinator` 重试校验 + 删旧时间戳 OCC 代码（Contract） | 后端 AI+测试 | PR-M1-06A, 06B | `[ ] 待开始` |
+| **PR-M1-06B** | M1-06 | REST 餐食计划完成、做菜完成与菜谱更新切换整数 `expected_row_version`（含旧 `localStorage` 会话兼容） | 前后端 | PR-M1-03B, 06A | `[x] 已合入 (#168)` |
+| **PR-M1-06C** | M1-06 | AI 全链路切换 `expectedRowVersion` + 升级 `commit_coordinator` 重试校验 + 删旧时间戳 OCC 代码（Contract） | 后端 AI+测试 | PR-M1-06A, 06B | `[x] 本 PR 落地` |
 
 ### M1-01｜收口 `Food` 写入内核与 `Recipe ↔ Food` 同步契约
 - **新建**：`backend/app/services/food_writes.py`（提供 `create_food`、`update_food`、`set_food_favorite`）。
@@ -414,4 +414,4 @@ flowchart TD
 
 ### 后续推进节奏
 
-`M0`（`M0-01` ~ `M0-06`）已于 PR #153 合入 `main`。`M1` 已拆解为 `PR-M1-01` ~ `PR-M1-06C` 共 12 个单域可控小 PR，当前已率先落地 `PR-M1-01`（Food 写内核与菜谱同步/生图时序修复）。进入 `M2`–`M4` 前确认第二节的 4 项架构决策（`D1–D4`），后续持续按小 PR 地图逐步推进。
+`M0`（`M0-01` ~ `M0-06`）已于 PR #153 合入 `main`。`M1`（`PR-M1-01` ~ `PR-M1-06C`，共 12 个小 PR）已随本 PR 全部落地收口，完成全链路 Domain Write Service 收口与整数 `row_version` OCC 统一。进入 `M2`–`M4` 前确认第二节的 4 项架构决策（`D1–D4`），后续持续按小 PR 地图逐步推进。

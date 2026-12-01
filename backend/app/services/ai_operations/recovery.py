@@ -86,7 +86,7 @@ def operation_failure_record(
         "set_done": "状态变更",
     }.get(action, action or "操作")
     has_conflict = error_code == "draft_commit_domain_conflict" or any(
-        marker in error_message for marker in ("冲突", "更新", "baseUpdatedAt")
+        marker in error_message for marker in ("冲突", "更新", "版本", "expectedRowVersion")
     )
     current_value = load_operation_current_value(
         db,

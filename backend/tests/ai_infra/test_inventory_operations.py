@@ -150,7 +150,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "ingredient_profile_operation.v1",
                             "action": "transition_tracking_mode",
                             "targetId": ingredient.id,
-                            "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                            "expectedRowVersion": int(ingredient.row_version),
                             "payload": {
                                 "target_mode": "track_quantity",
                                 "exact_resolution": {"confirm_absent": True},
@@ -528,7 +528,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     tool_handler("skill.inject", {"skills": ["ingredient_profile"], "reason": "需要保存食材副单位"})
                     tools()
                     detail = tool_handler("ingredient.read_by_id", {"id": "ingredient-egg"})["item"]
-                    updated_at = detail["updated_at"].isoformat() if hasattr(detail.get("updated_at"), "isoformat") else detail.get("updated_at")
+                    expected_row_version = int(detail["rowVersion"])
                     tool_handler(
                         "ingredient_profile.create_draft",
                         {
@@ -537,7 +537,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                                 "schemaVersion": "ingredient_profile_operation.v1",
                                 "action": "update",
                                 "targetId": detail["id"],
-                                "baseUpdatedAt": updated_at,
+                                "expectedRowVersion": expected_row_version,
                                 "payload": {
                                     "name": detail["name"],
                                     "category": detail["category"],
@@ -2482,7 +2482,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
 
             for key, value in (
                 ("recipeId", "recipe-other"),
-                ("baseUpdatedAt", "2020-01-01T00:00:00Z"),
+                ("expectedRowVersion", 999),
                 ("servings", 2),
                 ("planItemId", "plan-other"),
             ):

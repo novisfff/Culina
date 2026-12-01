@@ -43,7 +43,6 @@ def _make_completion_command(**overrides) -> RecipeCookCompletionCommand:
         participant_user_ids=("user-a",),
         notes="",
         food_plan_item_id=None,
-        food_plan_item_base_updated_at=None,
         result_note="",
         adjustments="",
         rating=None,
@@ -95,21 +94,28 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             second = _make_completion_command(completion_request_id="req-b")
             self.assertEqual(hash_completion_command(first), hash_completion_command(second))
 
-        def test_completion_hash_normalizes_plan_base_updated_at_timezone(self) -> None:
-            from datetime import timedelta
-
+        def test_completion_hash_preserves_legacy_direct_cook_layout_and_includes_plan_version(self) -> None:
             from app.services.recipe_cook_completion import canonicalize_completion_command
 
-            utc = datetime(2026, 5, 14, 12, 0, tzinfo=timezone.utc)
-            offset = utc.astimezone(timezone(timedelta(hours=8)))
-            naive = datetime(2026, 5, 14, 12, 0)
-            first = _make_completion_command(food_plan_item_base_updated_at=utc)
-            second = _make_completion_command(food_plan_item_base_updated_at=offset)
-            third = _make_completion_command(food_plan_item_base_updated_at=naive)
-            self.assertEqual(hash_completion_command(first), hash_completion_command(second))
-            self.assertEqual(hash_completion_command(first), hash_completion_command(third))
-            canonical = canonicalize_completion_command(first)["food_plan_item_base_updated_at"]
-            self.assertTrue(str(canonical).endswith("Z"))
+            direct = _make_completion_command()
+            direct_canonical = canonicalize_completion_command(direct)
+            self.assertIn("food_plan_item_base_updated_at", direct_canonical)
+            self.assertIsNone(direct_canonical["food_plan_item_base_updated_at"])
+            self.assertNotIn("expected_food_plan_item_row_version", direct_canonical)
+
+            plan_v1 = _make_completion_command(
+                food_plan_item_id="plan-1",
+                expected_food_plan_item_row_version=1,
+            )
+            plan_v2 = _make_completion_command(
+                food_plan_item_id="plan-1",
+                expected_food_plan_item_row_version=2,
+            )
+            self.assertNotEqual(hash_completion_command(plan_v1), hash_completion_command(plan_v2))
+            self.assertEqual(
+                canonicalize_completion_command(plan_v1)["expected_food_plan_item_row_version"],
+                1,
+            )
 
         def test_claim_integrity_error_under_outer_savepoint_preserves_outer_txn(self) -> None:
             """IntegrityError on claim must not full-rollback an outer begin_nested txn."""
@@ -184,7 +190,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 self.assertEqual(refreshed.tips, "outer-marker-tips")
                 db.rollback()
 
-        def test_lock_recipe_for_completion_rejects_stale_base_updated_at(self) -> None:
+        def test_lock_recipe_for_completion_rejects_stale_row_version(self) -> None:
             from app.services.recipe_cook_completion import lock_recipe_for_completion
 
             recipe = self.create_recipe(auto_create_food=False, title="番茄炒蛋-stale-base")
@@ -196,13 +202,13 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                     actor_user_id=self.user.id,
                     recipe_id=recipe["id"],
                     participant_user_ids=(self.user.id,),
-                    recipe_base_updated_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+                    expected_recipe_row_version=int(orm.row_version) + 99,
                 )
                 with self.assertRaises(CompletionConflict) as raised:
                     lock_recipe_for_completion(db, command)
                 self.assertEqual(raised.exception.code, "recipe_stale")
-                # Matching base passes.
-                command_ok = replace(command, recipe_base_updated_at=orm.updated_at)
+                # Matching row_version passes.
+                command_ok = replace(command, expected_recipe_row_version=int(orm.row_version))
                 locked = lock_recipe_for_completion(db, command_ok)
                 self.assertEqual(locked.id, recipe["id"])
 
@@ -368,7 +374,6 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 actor_user_id=self.user.id,
                 recipe_id=recipe["id"],
                 completion_request_id="req-claim-1",
-                food_plan_item_base_updated_at=datetime(2026, 5, 14, 12, 0, tzinfo=timezone.utc),
                 result_note="完成",
                 adjustments="少油",
                 rating=4,
@@ -482,7 +487,6 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 participant_user_ids=(self.user.id,),
                 notes="service cook",
                 food_plan_item_id=None,
-                food_plan_item_base_updated_at=None,
                 result_note="完成",
                 adjustments="少油",
                 rating=4,
@@ -581,7 +585,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             self.assertEqual(plan_response.status_code, 201, plan_response.text)
             plan_payload = plan_response.json()
             plan_id = plan_payload["id"]
-            base_updated_at = datetime.fromisoformat(plan_payload["updated_at"].replace("Z", "+00:00"))
+            plan_row_version = int(plan_payload["row_version"])
             self._seed_full_inventory(
                 tomato_id="inventory-tomato-plan-service",
                 egg_id="inventory-egg-plan-service",
@@ -590,7 +594,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                 recipe_id,
                 completion_request_id="req-service-plan",
                 food_plan_item_id=plan_id,
-                food_plan_item_base_updated_at=base_updated_at,
+                expected_food_plan_item_row_version=plan_row_version,
             )
 
             with self.SessionLocal() as db:
@@ -1630,7 +1634,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             with self.assertRaises(ValidationError):
                 CookRecipeRequest(servings=2)
 
-        def test_final_plan_cook_requires_base_updated_at(self) -> None:
+        def test_final_plan_cook_requires_expected_row_version(self) -> None:
             from pydantic import ValidationError
             from app.schemas.recipes import CookRecipeRequest
 

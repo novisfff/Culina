@@ -326,7 +326,7 @@ Script 约束：
 - `catalog_default` 授权来源、action key、catalog 和 policy 的版本快照；
 - `policy_key`、`policy_version`、reason codes、operation idempotency key 与结果。
 
-同一 Draft/version 不得切换人工/策略语义，也不得提交不同 payload。审批失败或 stale `baseUpdatedAt` 冲突时，应返回结构化 `currentValue` 和 `recoveryHint`；不要静默重建草稿、覆盖原审批事实或自动改写用户提交值。
+同一 Draft/version 不得切换人工/策略语义，也不得提交不同 payload。审批失败或 stale `expectedRowVersion` 冲突时，应返回结构化 `currentValue` 和 `recoveryHint`；不要静默重建草稿、覆盖原审批事实或自动改写用户提交值。
 
 连接级临时数据库失败可以把原 Draft 标记为 `pending_retry`。`pending_retry 不重新调用模型`：重试入口在任何 prompt/provider replay 前拦截，重新锁定同一 Run、同一 Draft、同一 payload hash、同一 Operation 和当前授权/目标，只恢复原领域提交；人工路径则只恢复唯一的 `.retry` 审批。重试按动作并发语义复核：完整实体更新仍要求版本一致，显式 set/field patch 会锁定并重读最新目标；若授权、操作者、目标或幂等事实已变化，必须拒绝重试。
 
@@ -358,7 +358,7 @@ Script 约束：
 
 | Action key | 允许范围与硬限制 | 额外排除 | 授权 | Revert adapter / cache scopes |
 | --- | --- | --- | --- | --- |
-| `food.set_favorite` | 一个既有食物，只设置 `favorite` 布尔值 | 不修改食物资料或图片；必须匹配 `baseUpdatedAt` | catalog 默认开放 | `food.favorite.v1` / `food`, `ai_conversation` |
+| `food.set_favorite` | 一个既有食物，只设置 `favorite` 布尔值 | 不修改食物资料或图片；草稿绑定目标整数 `expectedRowVersion`（正常免确认使用 `idempotent_set`，重试复核版本一致） | catalog 默认开放 | `food.favorite.v1` / `food`, `ai_conversation` |
 | `meal_log.rate_food` | 一次评分或取消评分最多 5 个餐食 food entry；评分为 `0.5..5` 或 `null` | 只允许记录创建者或参与者；不修改餐食组成、参与人或图片 | catalog 默认开放 | `meal_log.rating.v1` / `meal_log`, `ai_conversation` |
 | `shopping_list.safe_write` | 新增或恢复待买最多 5 项；修改恰好 1 项 | 不删除、不标记买到、不入库；只允许既有食材或 readyMade/instant/packaged 食物，并校验数量模式与版本 | catalog 默认开放 | `shopping_list.safe_write.v1` / `shopping_list`, `ai_conversation` |
 | `meal_log.simple_create` | 使用最多 5 个既有食物新增一餐，参与者只能是当前执行人 | 不扣库存、不关联计划、不添加媒体；食物 ID/name/type 必须由服务端重读 | catalog 默认开放 | `meal_log.simple_create.v1` / `meal_log`, `ai_conversation` |

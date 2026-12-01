@@ -605,9 +605,8 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                     ],
                     "participantUserIds": [self.user.id],
                     "planItemId": plan.id,
-                    "planItemBaseUpdatedAt": plan.updated_at.isoformat(),
+                    "expectedPlanItemRowVersion": plan.row_version,
                 },
-                assert_updated_at_matches=lambda **_kwargs: None,
             )
             db.commit()
             refreshed_plan = db.get(FoodPlanItem, plan.id)
@@ -645,9 +644,8 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                         ],
                         "participantUserIds": [self.user.id],
                         "planItemId": other_plan.id,
-                        "planItemBaseUpdatedAt": other_plan.updated_at.isoformat(),
+                        "expectedPlanItemRowVersion": other_plan.row_version,
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             db.rollback()
 
@@ -686,7 +684,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                     "schemaVersion": "meal_log_operation.v1",
                     "action": "update_details",
                     "targetId": historical.id,
-                    "baseUpdatedAt": historical.updated_at.isoformat(),
+                    "expectedRowVersion": historical.row_version,
                     "payload": {
                         "participantUserIds": [],
                         "notes": "补充后的备注",
@@ -694,7 +692,6 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                         "mediaIds": [],
                     },
                 },
-                assert_updated_at_matches=lambda **_kwargs: None,
             )
             db.commit()
             self.assertEqual(updated["notes"], "补充后的备注")
@@ -712,7 +709,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                         "schemaVersion": "meal_log_operation.v1",
                         "action": "update_details",
                         "targetId": historical.id,
-                        "baseUpdatedAt": historical.updated_at.isoformat(),
+                        "expectedRowVersion": historical.row_version,
                         "payload": {
                             "participantUserIds": [self.user.id, self.departed.id],
                             "notes": "试图提交离场成员",
@@ -720,7 +717,6 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                             "mediaIds": [],
                         },
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             db.rollback()
 
@@ -1080,7 +1076,7 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "rate_food",
                 "targetId": rated_meal.id,
-                "baseUpdatedAt": rated_meal.updated_at.isoformat(),
+                "expectedRowVersion": rated_meal.row_version,
                 "before": {"id": rated_meal.id},
                 "payload": {"foodEntryRatings": [{"id": rated_entries[0].id, "rating": 4.25}]},
             }
@@ -1344,11 +1340,10 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                     "schemaVersion": "meal_log_operation.v1",
                     "action": "rate_food",
                     "targetId": meal_row.id,
-                    "baseUpdatedAt": meal_row.updated_at.isoformat(),
+                    "expectedRowVersion": meal_row.row_version,
                     "before": {"id": meal_row.id},
                     "payload": {"foodEntryRatings": [{"id": entry_id, "rating": None}]},
                 },
-                assert_updated_at_matches=lambda **_kwargs: None,
                 concurrency_strategy="field_patch",
                 revert_capture=revert_capture,
             )

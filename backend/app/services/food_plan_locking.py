@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -19,7 +18,6 @@ class FoodPlanWriteIntent:
     action: FoodPlanAction
     item_id: str | None
     target_food_id: str | None
-    base_updated_at: datetime | None
     current_food_id: str | None = None
     expected_row_version: int | None = None
 
@@ -80,55 +78,15 @@ def _unique_sorted_ids(ids: Sequence[str | None]) -> list[str]:
     return sorted({item_id for item_id in ids if item_id})
 
 
-def _normalize_datetime(value: datetime | str | None) -> datetime | None:
+def _parse_expected_row_version(value: object) -> int | None:
     if value is None:
         return None
-    if isinstance(value, datetime):
-        dt = value
-    else:
-        text = str(value).strip()
-        if not text:
-            return None
-        if text.endswith("Z"):
-            text = f"{text[:-1]}+00:00"
-        dt = datetime.fromisoformat(text)
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
-
-
-def _parse_base_updated_at(value: object) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return _normalize_datetime(value)
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        return _normalize_datetime(text)
-    except ValueError as exc:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise FoodPlanConflict(
-            "food_plan_base_updated_at_invalid",
-            "baseUpdatedAt 格式不正确",
-        ) from exc
-
-
-def _assert_base_updated_at_matches(
-    *,
-    actual: datetime | None,
-    expected: datetime | None,
-    label: str,
-) -> None:
-    if expected is None:
-        return
-    actual_dt = _normalize_datetime(actual)
-    expected_dt = _normalize_datetime(expected)
-    if actual_dt is None or expected_dt is None or actual_dt != expected_dt:
-        raise FoodPlanConflict(
-            "food_plan_item_stale",
-            f"{label}已被其他修改更新，请刷新后重试",
+            "food_plan_expected_row_version_invalid",
+            "expectedRowVersion 必须是大于等于 1 的整数",
         )
+    return int(value)
 
 
 def _operation_action(operation: Mapping[str, Any]) -> FoodPlanAction:
@@ -159,14 +117,42 @@ def _operation_item_id(operation: Mapping[str, Any], *, action: FoodPlanAction) 
 
 
 def _intent_from_operation(operation: Mapping[str, Any]) -> FoodPlanWriteIntent:
+    for legacy_key in ("baseUpdatedAt", "base_updated_at"):
+        if legacy_key in operation:
+            raise FoodPlanConflict(
+                "food_plan_expected_row_version_invalid",
+                f"不再支持 {legacy_key}，请使用 expectedRowVersion",
+            )
     action = _operation_action(operation)
+    camel_present = "expectedRowVersion" in operation and operation["expectedRowVersion"] is not None
+    snake_present = "expected_row_version" in operation and operation["expected_row_version"] is not None
+    if camel_present and snake_present:
+        if (
+            operation["expectedRowVersion"] != operation["expected_row_version"]
+            or type(operation["expectedRowVersion"]) is not type(operation["expected_row_version"])
+        ):
+            raise FoodPlanConflict(
+                "food_plan_expected_row_version_invalid",
+                "expectedRowVersion 与 expected_row_version 不一致",
+            )
+        raw_version = operation["expectedRowVersion"]
+    elif camel_present:
+        raw_version = operation["expectedRowVersion"]
+    elif snake_present:
+        raw_version = operation["expected_row_version"]
+    else:
+        raw_version = None
+    expected_row_version = _parse_expected_row_version(raw_version)
+    if action != "create" and expected_row_version is None:
+        raise FoodPlanConflict(
+            "food_plan_expected_row_version_required",
+            "修改或删除菜单计划必须提供 expectedRowVersion",
+        )
     return FoodPlanWriteIntent(
         action=action,
         item_id=_operation_item_id(operation, action=action),
         target_food_id=_operation_target_food_id(operation, action=action),
-        base_updated_at=_parse_base_updated_at(
-            operation.get("baseUpdatedAt") if "baseUpdatedAt" in operation else operation.get("base_updated_at")
-        ),
+        expected_row_version=expected_row_version,
     )
 
 
@@ -307,11 +293,6 @@ def lock_food_plan_write_intents(
             raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
         if intent.target_food_id is not None and intent.target_food_id not in foods_by_id:
             raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
-        _assert_base_updated_at_matches(
-            actual=item.updated_at,
-            expected=intent.base_updated_at,
-            label="菜单计划",
-        )
         if intent.expected_row_version is not None:
             require_expected_food_plan_item_version(item, intent.expected_row_version)
         if intent.action == "set_status":
@@ -326,6 +307,11 @@ def require_expected_food_plan_item_version(
     expected_row_version: int,
 ) -> None:
     """Compare integer FoodPlanItem.row_version and raise structured conflict on mismatch."""
+    if isinstance(expected_row_version, bool) or not isinstance(expected_row_version, int) or expected_row_version < 1:
+        raise FoodPlanConflict(
+            "food_plan_expected_row_version_invalid",
+            "expectedRowVersion 必须是大于等于 1 的整数",
+        )
     current = getattr(item, "row_version", None)
     if current is None:
         raise ValueError("food_plan_item missing row_version")
@@ -340,21 +326,6 @@ def require_expected_food_plan_item_version(
         )
 
 
-def assert_food_plan_base_updated_at_matches(
-    *,
-    actual: datetime | None,
-    expected: datetime | None,
-    label: str = "菜单计划",
-) -> None:
-    """Public wrapper for plan-item baseUpdatedAt OCC checks."""
-    _assert_base_updated_at_matches(actual=actual, expected=expected, label=label)
-
-
-def normalize_food_plan_datetime(value: datetime | str | None) -> datetime | None:
-    """Public wrapper for UTC datetime normalization used by plan writers."""
-    return _normalize_datetime(value)
-
-
 def lock_plan_item_after_food(
     db: Session,
     *,
@@ -364,7 +335,6 @@ def lock_plan_item_after_food(
     expected_food_id: str | None = None,
     expected_food_ids: Collection[str] | None = None,
     expected_row_version: int | None = None,
-    base_updated_at: datetime | None = None,
     require_planned: bool = False,
 ) -> FoodPlanItem:
     """Lock one FoodPlanItem after its Food parent(s) are already locked."""
@@ -392,11 +362,6 @@ def lock_plan_item_after_food(
         raise FoodPlanConflict("food_plan_food_mismatch", "菜单计划关联的食物已变化，请刷新后重试")
     if expected_row_version is not None:
         require_expected_food_plan_item_version(plan_item, expected_row_version)
-    _assert_base_updated_at_matches(
-        actual=plan_item.updated_at,
-        expected=base_updated_at,
-        label="菜单计划",
-    )
     if require_planned:
         if plan_item.meal_log_id:
             raise FoodPlanConflict(

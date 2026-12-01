@@ -655,7 +655,6 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                     user_id=self.user.id,
                     draft_type="inventory_intake",
                     payload=draft,
-                    assert_updated_at_matches=lambda **_kwargs: None,
                     operation_idempotency_key="ai-approval-inventory-intake-execute",
                     conversation_id="conversation-inventory-intake",
                 )
@@ -705,7 +704,6 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload=draft,
-                        assert_updated_at_matches=lambda **_kwargs: None,
                         operation_idempotency_key="ai-approval-inventory-intake-all-skip",
                         conversation_id="conversation-inventory-intake",
                     )
@@ -778,7 +776,6 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                     user_id=self.user.id,
                     draft_type="inventory_intake",
                     payload=approval_payload,
-                    assert_updated_at_matches=lambda **_kwargs: None,
                     operation_idempotency_key="ai-approval-inventory-intake-fulfill-only",
                     conversation_id="conversation-inventory-intake",
                 )
@@ -884,7 +881,6 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                     user_id=self.user.id,
                     draft_type="inventory_intake",
                     payload=approval_payload,
-                    assert_updated_at_matches=lambda **_kwargs: None,
                     operation_idempotency_key="ai-approval-inventory-intake-skip-filter",
                     conversation_id="conversation-inventory-intake",
                 )

@@ -193,7 +193,7 @@ def approval_result_count_label(draft_type: str, count: int) -> str:
 
 
 def artifact_updated_at(record: dict[str, Any]) -> str | None:
-    for key in ("updated_at", "updatedAt", "baseUpdatedAt"):
+    for key in ("updated_at", "updatedAt"):
         value = record.get(key)
         if isinstance(value, str) and value.strip():
             return value

@@ -50,7 +50,7 @@ RECIPE_OPERATION_DRAFT_SCHEMA = {
         "schemaVersion": {"type": "string", "enum": ["recipe_operation.v1"]},
         "action": {"type": "string", "enum": ["create", "update", "delete"]},
         "targetId": {"type": ["string", "null"]},
-        "baseUpdatedAt": {"type": ["string", "null"]},
+        "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
         "before": {"type": ["object", "null"]},
         "payload": {"type": "object", "additionalProperties": True},
     },
@@ -66,23 +66,23 @@ RECIPE_CREATE_OPERATION_SCHEMA = {
 }
 RECIPE_UPDATE_OPERATION_SCHEMA = {
     **RECIPE_OPERATION_DRAFT_SCHEMA,
-    "required": ["action", "targetId", "baseUpdatedAt", "payload"],
+    "required": ["action", "targetId", "expectedRowVersion", "payload"],
     "properties": {
         **RECIPE_OPERATION_DRAFT_SCHEMA["properties"],
         "action": {"type": "string", "enum": ["update"]},
         "targetId": {"type": "string", "minLength": 1},
-        "baseUpdatedAt": {"type": "string", "minLength": 1},
+        "expectedRowVersion": {"type": "integer", "minimum": 1},
         "payload": RECIPE_CREATE_DRAFT_SCHEMA,
     },
 }
 RECIPE_DELETE_OPERATION_SCHEMA = {
     **RECIPE_OPERATION_DRAFT_SCHEMA,
-    "required": ["action", "targetId", "baseUpdatedAt"],
+    "required": ["action", "targetId", "expectedRowVersion"],
     "properties": {
         **RECIPE_OPERATION_DRAFT_SCHEMA["properties"],
         "action": {"type": "string", "enum": ["delete"]},
         "targetId": {"type": "string", "minLength": 1},
-        "baseUpdatedAt": {"type": "string", "minLength": 1},
+        "expectedRowVersion": {"type": "integer", "minimum": 1},
         "payload": {
             "type": "object",
             "additionalProperties": False,

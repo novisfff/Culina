@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -14,7 +13,6 @@ from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.food_plan_locking import (
     FoodPlanConflict,
-    normalize_food_plan_datetime,
     require_expected_food_plan_item_version,
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
@@ -342,7 +340,3 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         family_id=command.family_id,
         meal_log_id=meal_log.id,
     )
-
-
-# Re-export for tests / callers that may need datetime normalization helpers.
-normalize_plan_base_updated_at = normalize_food_plan_datetime

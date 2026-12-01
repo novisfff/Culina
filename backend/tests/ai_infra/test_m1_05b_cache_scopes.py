@@ -207,7 +207,6 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                     "targetId": recipe.id,
                     "before": {"title": "清炒西蓝花"},
                 },
-                assert_updated_at_matches=lambda **_kwargs: None,
                 operation_idempotency_key="m1-05b-upd-same",
             )
             with patch(
@@ -242,7 +241,6 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                     "targetId": recipe.id,
                     "before": {"title": "清炒西蓝花"},
                 },
-                assert_updated_at_matches=lambda **_kwargs: None,
                 operation_idempotency_key="m1-05b-upd-rename",
             )
             with patch(
@@ -261,7 +259,6 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={"action": "delete", "targetId": recipe.id, "before": {"title": "清炒西蓝花"}},
-                assert_updated_at_matches=lambda **_kwargs: None,
                 operation_idempotency_key="m1-05b-del",
             )
             with patch("app.services.ai_operations.draft_specs.recipes.execute_recipe_draft"):
@@ -274,7 +271,6 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={},
-                assert_updated_at_matches=lambda **_kwargs: None,
                 operation_idempotency_key="m1-05b-cook",
             )
             with patch(
@@ -361,11 +357,10 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                         "schemaVersion": "meal_log_operation.v1",
                         "action": "rate_food",
                         "targetId": meal_log.id,
-                        "baseUpdatedAt": meal_log.updated_at.replace(tzinfo=UTC).isoformat(),
+                        "expectedRowVersion": int(meal_log.row_version),
                         "before": {"foodEntryRatings": [{"id": entry.id, "rating": 4.0}]},
                         "payload": {"foodEntryRatings": [{"id": entry.id, "rating": None}]},
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                     operation_idempotency_key="m1-05b-rate-clear",
                 )
             )

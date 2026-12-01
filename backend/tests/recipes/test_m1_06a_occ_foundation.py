@@ -1254,9 +1254,8 @@ def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(
                     payload={
                         "action": "delete",
                         "targetId": recipe_id,
-                        "baseUpdatedAt": stale_recipe.updated_at.isoformat(),
+                        "expectedRowVersion": stale_recipe.row_version,
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
         db1.rollback()
 
@@ -1293,7 +1292,6 @@ def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(
                             "media_ids": [],
                         },
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
 
     # 3. REST PATCH & DELETE map StaleDataError -> 409 recipe_stale.

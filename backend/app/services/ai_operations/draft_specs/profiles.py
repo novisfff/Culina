@@ -26,6 +26,7 @@ from app.services.ai_operations.draft_specs.common import (
     _spec,
     _validate_ingredient_profile_value,
     _validate_single_target_operation_value,
+    _version_identity,
 )
 
 
@@ -68,13 +69,27 @@ def _validate_ingredient_profile_approval_value(original: Any, submitted: Any) -
             raise ValueError("食材跟踪模式草稿格式不正确")
         original_payload = original.get("payload") if isinstance(original.get("payload"), dict) else {}
         submitted_payload = submitted.get("payload") if isinstance(submitted.get("payload"), dict) else {}
-        immutable_keys = (
-            "target_mode",
-            "expected_ingredient_row_version",
-            "expected_state_row_version",
-            "observed_batches",
-        )
-        if any(original_payload.get(key) != submitted_payload.get(key) for key in immutable_keys):
+        def _observed_batches_identity(value: Any) -> Any:
+            if not isinstance(value, list):
+                return (type(value), repr(value))
+            return [
+                (
+                    str(item.get("inventory_item_id") or "") if isinstance(item, dict) else repr(item),
+                    _version_identity(item.get("expected_row_version")) if isinstance(item, dict) else None,
+                    sorted(item.keys()) if isinstance(item, dict) else None,
+                )
+                for item in value
+            ]
+
+        if (
+            original_payload.get("target_mode") != submitted_payload.get("target_mode")
+            or _version_identity(original_payload.get("expected_ingredient_row_version"))
+            != _version_identity(submitted_payload.get("expected_ingredient_row_version"))
+            or _version_identity(original_payload.get("expected_state_row_version"))
+            != _version_identity(submitted_payload.get("expected_state_row_version"))
+            or _observed_batches_identity(original_payload.get("observed_batches"))
+            != _observed_batches_identity(submitted_payload.get("observed_batches"))
+        ):
             raise ValueError("确认阶段不能修改跟踪模式目标或并发边界")
     _validate_profile_attachment_value(original, submitted)
 
@@ -191,7 +206,6 @@ def _execute_ingredient_profile(context: DraftExecuteContext) -> DraftExecutionR
         family_id=context.family_id,
         user_id=context.user_id,
         payload=context.payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
     )
     if isinstance(ingredient_result, list):
         ingredient_ids = [ingredient.id for ingredient in ingredient_result]

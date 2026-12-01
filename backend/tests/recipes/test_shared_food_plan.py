@@ -189,13 +189,12 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
             self.assertEqual(meal_plan_read_by_id(context, {"id": plan["id"]})["item"]["id"], plan["id"])
             self.assertEqual(meal_plan_read_existing(context, {"ids": [plan["id"]]})["count"], 1)
             draft = meal_plan_create_draft(context, {"draft": {"operations": [{
-                "action": "set_status", "targetId": plan["id"], "baseUpdatedAt": plan["updated_at"],
+                "action": "set_status", "targetId": plan["id"], "expectedRowVersion": plan["row_version"],
                 "payload": {"status": "skipped"},
             }]}})["draft"]
             self.assertEqual(db.get(FoodPlanItem, plan["id"]).status, "planned")
             execute_meal_plan_draft(
                 db, family_id=self.family.id, user_id=actor_id, payload=draft,
-                assert_updated_at_matches=lambda *_args: None,
             )
             db.commit()
             item = db.get(FoodPlanItem, plan["id"])
@@ -204,14 +203,13 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
             with self.assertRaises(AIConflictError):
                 execute_meal_plan_draft(
                     db, family_id=self.family.id, user_id=actor_id, payload=draft,
-                    assert_updated_at_matches=lambda *_args: None,
                 )
 
     def test_ai_tools_and_execution_reject_other_family_plan(self) -> None:
         plan = self.create_plan()
         actor_id = self.switch_member(other_family=True)
         draft = {"operations": [{
-            "action": "set_status", "targetId": plan["id"], "baseUpdatedAt": plan["updated_at"],
+            "action": "set_status", "targetId": plan["id"], "expectedRowVersion": plan["row_version"],
             "payload": {"status": "skipped"},
         }]}
         with self.SessionLocal() as db:
@@ -224,7 +222,6 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
             with self.assertRaises(AIConflictError):
                 execute_meal_plan_draft(
                     db, family_id="family-other", user_id=actor_id, payload=draft,
-                    assert_updated_at_matches=lambda *_args: None,
                 )
 
     def test_member_completion_rejects_stale_version_and_rolls_back_failed_commit(self) -> None:

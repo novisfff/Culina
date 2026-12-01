@@ -48,7 +48,7 @@ description: 按已有菜谱实际做一次菜，预览缺料和库存扣减，�
 ## 审批规则
 
 - 仅通过 `recipe.create_cook_draft` 生成 `recipe_cook` 草稿，遵循 `preview -> draft -> approval -> commit`。
-- 草稿的 `recipeId`、`baseUpdatedAt`、计划项版本、`previewItems` 和 `shortages` 来自本次工具结果。
+- 草稿的 `recipeId`、`expectedRowVersion`、`expectedPlanItemRowVersion`、`previewItems` 和 `shortages` 来自本次工具结果。
 - 确认前不扣库存、不写做菜日志、不写 MealLog、不完成计划；确认时库存若已变化为缺料，后端必须拒绝并要求刷新预览。
 
 ## 用户反馈

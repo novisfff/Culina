@@ -110,7 +110,7 @@ class AIRevertCoordinatorTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": "food-tomato",
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
                 "before": {"favorite": bool(food.favorite)},
                 "payload": {"favorite": True},
             },

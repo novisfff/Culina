@@ -326,7 +326,6 @@ def test_write_entry_validates_quantity_precision_and_units_for_rest_and_ai(
                         }
                     ],
                 },
-                assert_updated_at_matches=_noop_updated_at,
             )
 
         with pytest.raises(ShoppingWriteValidationError, match="最多保留 1 位小数"):
@@ -351,7 +350,6 @@ def test_write_entry_validates_quantity_precision_and_units_for_rest_and_ai(
                         }
                     ],
                 },
-                assert_updated_at_matches=_noop_updated_at,
             )
 
         with pytest.raises(ShoppingWriteValidationError, match="库存单位"):
@@ -376,7 +374,6 @@ def test_write_entry_validates_quantity_precision_and_units_for_rest_and_ai(
                         }
                     ],
                 },
-                assert_updated_at_matches=_noop_updated_at,
             )
 
 
@@ -436,7 +433,6 @@ def test_ai_create_merge_reverts_by_restoring_pre_merge_state_without_deleting_e
                 user_id=shopping_api_context.user_id,
                 draft_type="shopping_list",
                 payload=payload,
-                assert_updated_at_matches=_noop_updated_at,
                 concurrency_strategy="insert",
                 operation_idempotency_key="op-merge-revert-1",
                 conversation_id="conv-merge-revert",
@@ -588,7 +584,6 @@ def test_ai_mixed_batch_excludes_unchanged_untracked_merge_from_revert_context(
                     user_id=shopping_api_context.user_id,
                     draft_type="shopping_list",
                     payload=payload,
-                    assert_updated_at_matches=_noop_updated_at,
                     concurrency_strategy="insert",
                     operation_idempotency_key=f"op-mixed-noop-{index}",
                     conversation_id=f"conv-mixed-noop-{index}",
@@ -936,7 +931,6 @@ def test_merge_preserves_existing_title_so_revert_restores_exact_pre_merge_row(
                 user_id=shopping_api_context.user_id,
                 draft_type="shopping_list",
                 payload=payload,
-                assert_updated_at_matches=_noop_updated_at,
                 concurrency_strategy="insert",
                 operation_idempotency_key="op-title-preserve",
                 conversation_id="conv-title-preserve",
@@ -1007,7 +1001,6 @@ def test_manual_draft_merging_duplicate_items_deduplicates_receipt_items(
                     },
                 ],
             },
-            assert_updated_at_matches=_noop_updated_at,
         )
         db.commit()
 
