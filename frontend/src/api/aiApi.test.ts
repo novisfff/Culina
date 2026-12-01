@@ -399,11 +399,24 @@ describe('aiApi', () => {
       replayed: false,
     };
     const permanent = new ApiError({ status: 409, detail: '目标已变化', path: '/api/ai/operations/operation-1/revert', payload: { detail } });
+    const recipeBlockedProjection = operationProjection({
+      revert_availability: 'blocked',
+      revert_blocked_code: 'revert_target_changed',
+      cache_scopes: ['recipe', 'food', 'ai_conversation'],
+    });
+    const recipeDetail = {
+      ...detail,
+      projection: recipeBlockedProjection,
+      result_card: operationResultCard(recipeBlockedProjection),
+      cache_scopes: recipeBlockedProjection.cache_scopes,
+    };
+    const recipePermanent = new ApiError({ status: 409, detail: '目标已变化', path: '/api/ai/operations/operation-1/revert', payload: { detail: recipeDetail } });
     const incomplete = new ApiError({ status: 409, detail: '目标已变化', path: '/api/ai/operations/operation-1/revert', payload: { detail: { ...detail, projection: { draft_id: 'draft-1' } } } });
     const transient = new ApiError({ status: 503, detail: '稍后重试', path: '/api/ai/operations/operation-1/revert', payload: { detail } });
     const unsupportedCode = new ApiError({ status: 409, detail: '不可撤销', path: '/api/ai/operations/operation-1/revert', payload: { detail: { ...detail, code: 'operation_not_revertible' } } });
 
     expect(aiOperationRevertConflictFromError(permanent)).toEqual(detail);
+    expect(aiOperationRevertConflictFromError(recipePermanent)).toEqual(recipeDetail);
     expect(aiOperationRevertConflictFromError(incomplete)).toBeNull();
     expect(aiOperationRevertConflictFromError(transient)).toBeNull();
     expect(aiOperationRevertConflictFromError(unsupportedCode)).toBeNull();

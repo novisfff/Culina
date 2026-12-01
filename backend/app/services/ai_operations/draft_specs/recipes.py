@@ -138,7 +138,7 @@ def _execute_recipe(context: DraftExecuteContext) -> DraftExecutionReceipt:
         return DraftExecutionReceipt(
             business_entity={"id": recipe_id, "title": title, "deleted": True},
             entity_ids=(recipe_id,),
-            cache_scopes=("food", "ai_conversation"),
+            cache_scopes=("recipe", "food", "ai_conversation"),
             revert_adapter_key=None,
             revert_context=None,
         )
@@ -160,7 +160,7 @@ def _execute_recipe(context: DraftExecuteContext) -> DraftExecutionReceipt:
     return DraftExecutionReceipt(
         business_entity=serialize_recipe(recipe, media_map),
         entity_ids=(recipe.id,),
-        cache_scopes=("food", "ai_conversation"),
+        cache_scopes=("recipe", "food", "ai_conversation"),
         revert_adapter_key=None,
         revert_context=None,
     )
@@ -174,7 +174,7 @@ def _execute_recipe_cook(context: DraftExecuteContext) -> DraftExecutionReceipt:
         payload=context.payload,
         operation_idempotency_key=context.operation_idempotency_key,
     )
-    scopes: list[AICacheScope] = ["meal_log"]
+    scopes: list[AICacheScope] = ["recipe", "meal_log"]
     if business_entity.get("plan_item_id"):
         scopes.append("meal_plan")
     if business_entity.get("consumed_items"):

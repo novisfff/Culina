@@ -1,3 +1,4 @@
+import { isAiCacheScope } from './aiCacheScopes';
 import {
   API_BASE_URL,
   ApiError,
@@ -40,15 +41,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
-}
-
-function isAiCacheScope(value: unknown): value is AiOperationResultProjection['cache_scopes'][number] {
-  return value === 'food'
-    || value === 'meal_log'
-    || value === 'meal_plan'
-    || value === 'shopping_list'
-    || value === 'inventory'
-    || value === 'ai_conversation';
 }
 
 function isOperationResultStatus(value: unknown): value is AiOperationResultProjection['result_status'] {

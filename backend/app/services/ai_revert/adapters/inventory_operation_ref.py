@@ -18,6 +18,7 @@ from app.models.domain import (
     InventoryOperation,
     InventoryOperationLine,
 )
+from app.services.ai_auto_execution.policy_types import AICacheScope
 from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
@@ -236,8 +237,14 @@ class InventoryOperationRefAdapter:
             for line in lines
             if line.entity_type != InventoryOperationEntityType.INGREDIENT
         )
+        scopes: list[AICacheScope] = []
+        if any(line.entity_type == InventoryOperationEntityType.FOOD for line in lines):
+            scopes.append("food")
+        if any(line.entity_type == InventoryOperationEntityType.SHOPPING_LIST_ITEM for line in lines):
+            scopes.append("shopping_list")
+        scopes.extend(("inventory", "ai_conversation"))
         return AIRevertResult(
             result_json=result.model_dump(mode="json"),
             entities=entities,
-            cache_scopes=("inventory", "ai_conversation"),
+            cache_scopes=tuple(scopes),
         )

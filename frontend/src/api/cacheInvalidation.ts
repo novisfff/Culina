@@ -278,6 +278,7 @@ type AiOperationScopeInvalidator = (
 
 const aiOperationScopeInvalidators: Record<AiCacheScope, AiOperationScopeInvalidator> = {
   food: (queryClient) => invalidateAfterFoodChanged(queryClient),
+  recipe: (queryClient) => invalidateAfterRecipeChanged(queryClient),
   meal_log: (queryClient) => invalidateAfterMealLogChanged(queryClient),
   meal_plan: (queryClient) => invalidateAfterFoodPlanChanged(queryClient),
   shopping_list: (queryClient) => invalidateAfterShoppingChanged(queryClient),

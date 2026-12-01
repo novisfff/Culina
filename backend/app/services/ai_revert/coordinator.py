@@ -24,6 +24,7 @@ from app.services.activity import log_activity
 from app.services.ai_auto_execution.policy_types import (
     AICacheScope,
     AIOperationResultProjection,
+    VALID_AI_CACHE_SCOPES,
 )
 from app.services.ai_operations.messages import find_message_operation_result_card
 from app.services.ai_operations.result_projection import (
@@ -47,9 +48,7 @@ from app.services.ai_revert.types import (
 )
 
 
-VALID_CACHE_SCOPES = frozenset(
-    {"food", "meal_log", "meal_plan", "shopping_list", "inventory", "ai_conversation"}
-)
+VALID_CACHE_SCOPES = VALID_AI_CACHE_SCOPES
 PERMANENT_REVERT_CODES = frozenset(
     {
         "revert_target_changed",

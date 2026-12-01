@@ -419,6 +419,7 @@ describe('cacheInvalidation', () => {
 
   it.each([
     ['food', queryKeys.foods],
+    ['recipe', queryKeys.recipes],
     ['meal_log', queryKeys.mealLogs],
     ['meal_plan', queryKeys.foodPlanRoot],
     ['shopping_list', queryKeys.shoppingList],

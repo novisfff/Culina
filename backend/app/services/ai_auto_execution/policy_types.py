@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, get_args
 
 from sqlalchemy.orm import Session
 
@@ -31,12 +31,15 @@ AuthorizationSource = Literal[
 ]
 AICacheScope = Literal[
     "food",
+    "recipe",
     "meal_log",
     "meal_plan",
     "shopping_list",
     "inventory",
     "ai_conversation",
 ]
+AI_CACHE_SCOPES: tuple[AICacheScope, ...] = get_args(AICacheScope)
+VALID_AI_CACHE_SCOPES: frozenset[str] = frozenset(AI_CACHE_SCOPES)
 RevertAvailability = Literal["available", "expired", "unsupported", "blocked", "reverted"]
 
 
