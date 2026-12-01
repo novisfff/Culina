@@ -100,6 +100,4 @@ export const queryKeys = {
     [...modelUsageRoot(familyId), 'breakdown', scope, period, groupBy] as const,
   modelUsageRequests: (familyId: string, scope: ModelUsageScope, dateFrom: string, dateTo: string) =>
     [...modelUsageRoot(familyId), 'requests', scope, dateFrom, dateTo] as const,
-  modelUsagePolicy: (familyId: string) => [...modelUsageRoot(familyId), 'policy'] as const,
-  modelUsageAlerts: (familyId: string) => [...modelUsageRoot(familyId), 'alerts'] as const,
 };

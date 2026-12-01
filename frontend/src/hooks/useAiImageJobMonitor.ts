@@ -188,7 +188,8 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
   const queryClient = useQueryClient();
   const handledJobsRef = useRef<Set<string>>(new Set());
   const previousStatusesRef = useRef<Map<string, AiRenderResponse['status'] | SearchIndexJobResponse['status']>>(new Map());
-  const initializedRef = useRef(false);
+  const imageJobsInitializedRef = useRef(false);
+  const searchJobsInitializedRef = useRef(false);
   const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set(readJsonStorage<string[]>(DISMISSED_AI_IMAGE_JOB_KEY, [])));
   const activeJobsQuery = useQuery({
     queryKey: queryKeys.aiImageJobs,
@@ -273,40 +274,45 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
         return next;
       });
     };
-    (activeJobsQuery.data ?? []).forEach((job) => {
-      if (!job.job_id) return;
-      const notificationId = imageNotificationId(job.job_id);
-      restoreIfRequeued(notificationId, job.status);
-      if (handledJobsRef.current.has(notificationId)) {
-        return;
-      }
-      if (job.status === 'succeeded' || job.status === 'failed') {
-        handledJobsRef.current.add(notificationId);
-        invalidateAfterAiImageJobChanged(queryClient, job);
-        const previousStatus = previousStatusesRef.current.get(notificationId);
-        if ((initializedRef.current && !previousStatus) || (previousStatus && previousStatus !== job.status)) {
-          onNotice?.(buildImageJobNotice(job));
+    if (activeJobsQuery.data !== undefined) {
+      activeJobsQuery.data.forEach((job) => {
+        if (!job.job_id) return;
+        const notificationId = imageNotificationId(job.job_id);
+        restoreIfRequeued(notificationId, job.status);
+        if (handledJobsRef.current.has(notificationId)) {
+          return;
         }
-      }
-      previousStatusesRef.current.set(notificationId, job.status);
-    });
-    (activeSearchIndexJobsQuery.data ?? []).forEach((job) => {
-      const notificationId = searchIndexNotificationId(job.job_id);
-      restoreIfRequeued(notificationId, job.status);
-      if (handledJobsRef.current.has(notificationId)) {
-        return;
-      }
-      if (isTerminalSearchIndexJob(job)) {
-        handledJobsRef.current.add(notificationId);
-        invalidateAfterSearchIndexJobChanged(queryClient, job);
-        const previousStatus = previousStatusesRef.current.get(notificationId);
-        if ((initializedRef.current && !previousStatus) || (previousStatus && previousStatus !== job.status)) {
-          onNotice?.(buildSearchIndexJobNotice(job));
+        if (job.status === 'succeeded' || job.status === 'failed') {
+          handledJobsRef.current.add(notificationId);
+          invalidateAfterAiImageJobChanged(queryClient, job);
+          const previousStatus = previousStatusesRef.current.get(notificationId);
+          if ((imageJobsInitializedRef.current && !previousStatus) || (previousStatus && previousStatus !== job.status)) {
+            onNotice?.(buildImageJobNotice(job));
+          }
         }
-      }
-      previousStatusesRef.current.set(notificationId, job.status);
-    });
-    initializedRef.current = true;
+        previousStatusesRef.current.set(notificationId, job.status);
+      });
+      imageJobsInitializedRef.current = true;
+    }
+    if (activeSearchIndexJobsQuery.data !== undefined) {
+      activeSearchIndexJobsQuery.data.forEach((job) => {
+        const notificationId = searchIndexNotificationId(job.job_id);
+        restoreIfRequeued(notificationId, job.status);
+        if (handledJobsRef.current.has(notificationId)) {
+          return;
+        }
+        if (isTerminalSearchIndexJob(job)) {
+          handledJobsRef.current.add(notificationId);
+          invalidateAfterSearchIndexJobChanged(queryClient, job);
+          const previousStatus = previousStatusesRef.current.get(notificationId);
+          if ((searchJobsInitializedRef.current && !previousStatus) || (previousStatus && previousStatus !== job.status)) {
+            onNotice?.(buildSearchIndexJobNotice(job));
+          }
+        }
+        previousStatusesRef.current.set(notificationId, job.status);
+      });
+      searchJobsInitializedRef.current = true;
+    }
   }, [activeJobsQuery.data, activeSearchIndexJobsQuery.data, onNotice, queryClient]);
 
   const dismissJob = useCallback((notificationId: string) => {

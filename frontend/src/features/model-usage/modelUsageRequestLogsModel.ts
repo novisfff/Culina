@@ -5,7 +5,7 @@ import type {
   ModelUsageScope,
 } from '../../api/types/modelUsage';
 
-export type ModelUsageRequestStatus = '' | 'priced' | 'estimated' | 'unpriced' | 'needs_review';
+export type ModelUsageRequestStatus = '' | 'priced' | 'estimated' | 'unpriced';
 
 export type ModelUsageRequestLogFilters = {
   dateFrom: string;

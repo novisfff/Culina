@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ModelUsageScope, UserRole } from '../../api/types/modelUsage';
+import type { ModelUsageMode, ModelUsageScope, UserRole } from '../../api/types/modelUsage';
 import { DashboardIcon } from '../../app/shellIcons';
 import { DateRangePickerField, DropdownSelect, StateBlock } from '../../components/ui-kit';
 import { currentModelUsagePeriod } from './useModelUsageQueries';
@@ -13,6 +13,7 @@ import { useModelUsageRequestLogs } from './useModelUsageRequestLogs';
 type Props = {
   familyId: string;
   role: UserRole;
+  usageMode?: ModelUsageMode;
   initialPeriod?: string | null;
   initialScope?: ModelUsageScope;
   isPhoneViewport: boolean;
@@ -28,15 +29,16 @@ const statusOptions = [
   { value: 'priced', label: '已定价' },
   { value: 'estimated', label: '含估算' },
   { value: 'unpriced', label: '未定价' },
-  { value: 'needs_review', label: '需要核对' },
 ];
 
 export function ModelUsageRequestLogsPage(props: Props) {
+  const isDisabled = props.usageMode === 'off';
   const logs = useModelUsageRequestLogs({
     familyId: props.familyId,
     role: props.role,
     initialPeriod: props.initialPeriod,
     initialScope: props.initialScope,
+    enabled: !isDisabled,
   });
   const { draftFilters, filters, requestQuery } = logs;
   const isFamilyScope = logs.scope === 'family';
@@ -45,6 +47,20 @@ export function ModelUsageRequestLogsPage(props: Props) {
   const filtersDirty = ['dateFrom', 'dateTo', 'capability', 'status', 'provider', 'model'].some(
     (key) => draftFilters[key as keyof ModelUsageRequestLogFilters] !== filters[key as keyof ModelUsageRequestLogFilters],
   );
+
+  if (isDisabled) {
+    return (
+      <main className={`model-usage-workspace model-usage-request-logs-page model-usage-request-ledger ${props.isPhoneViewport ? 'is-mobile' : ''}`}>
+        <StateBlock
+          status="empty"
+          title="已关闭模型用量记录"
+          description="当前服务已关闭模型用量记录，如需查看明细请在部署配置中将 MODEL_USAGE_MODE 设为 simple。"
+          actionLabel="返回"
+          onAction={() => props.onBack({ period: props.initialPeriod ?? currentModelUsagePeriod(), scope: logs.scope })}
+        />
+      </main>
+    );
+  }
 
   return (
     <main className={`model-usage-workspace model-usage-request-logs-page model-usage-request-ledger ${props.isPhoneViewport ? 'is-mobile' : ''}`}>
@@ -90,10 +106,10 @@ export function ModelUsageRequestLogsPage(props: Props) {
             />
           </div>
           <div className="model-usage-request-filter-field model-usage-request-filter-dropdown">
-            <span>核对状态</span>
+            <span>记录状态</span>
             <DropdownSelect
-              ariaLabel="核对状态"
-              triggerAriaLabel="核对状态"
+              ariaLabel="记录状态"
+              triggerAriaLabel="记录状态"
               value={draftFilters.status}
               options={statusOptions}
               placeholder="全部状态"

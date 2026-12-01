@@ -47,8 +47,6 @@ export function useAppOverlayComposition(args: Args): AppOverlayComposition {
       onDismissBackgroundTask={args.aiImageJobMonitor.dismissJob}
       onRetryBackgroundTask={args.aiImageJobMonitor.retryJob}
       retryingBackgroundTaskId={args.aiImageJobMonitor.retryingJobId}
-      onOpenModelUsageAlert={args.appNotifications.openModelUsageAlert}
-      onDismissModelUsageAlert={args.appNotifications.dismissModelUsageAlert}
     />
   );
 

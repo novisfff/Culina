@@ -19,21 +19,9 @@ function capabilityItem(
     meter_total: null,
     local_day: null,
     known_priced_cost_cny: cost,
+    request_count: 1,
     pricing_complete: true,
     unpriced_event_count: 0,
-    measurement_health: {
-      exact_event_count: 1,
-      estimated_event_count: 0,
-      unpriced_event_count: 0,
-      uncertain_attempt_count: 0,
-      pending_attempt_count: 0,
-      unresolved_unknown_execution_attempt_count: 0,
-      conservative_estimated_cost_cny: null,
-      known_unmeasured_attempt_count: 0,
-      measurement_gap: false,
-      measurement_gap_scope: [],
-      gap_intervals: [],
-    },
     ...overrides,
   };
 }

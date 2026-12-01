@@ -1,5 +1,3 @@
-import type { ModelUsageAlert } from '../api/types/modelUsage';
-
 export type BackgroundTaskNotification = {
   kind: 'background_task';
   notification_id: string;
@@ -14,21 +12,7 @@ export type BackgroundTaskNotification = {
   occurred_at: string | null;
 };
 
-export type ModelUsageAlertNotification = {
-  kind: 'model_usage_alert';
-  notification_id: string;
-  alert_id: string;
-  severity: 'warning' | 'critical';
-  period: string;
-  seen: boolean;
-  title: string;
-  description: string;
-  occurred_at: string;
-};
-
-export type AppNotificationItem =
-  | BackgroundTaskNotification
-  | ModelUsageAlertNotification;
+export type AppNotificationItem = BackgroundTaskNotification;
 
 export type AppNotificationGroupKey =
   | 'needs_attention'
@@ -56,32 +40,13 @@ function compareByRecency(left: AppNotificationItem, right: AppNotificationItem)
 }
 
 function groupKeyFor(item: AppNotificationItem): AppNotificationGroupKey {
-  if (item.kind === 'model_usage_alert' || item.status === 'failed') {
+  if (item.status === 'failed') {
     return 'needs_attention';
   }
   if (item.status === 'queued' || item.status === 'running') {
     return 'in_progress';
   }
   return 'recently_completed';
-}
-
-/**
- * The notification surface intentionally receives only safe alert copy. Owner-only
- * budget values remain in the model usage workspace and never flow into the global UI.
- */
-export function modelUsageAlertNotification(alert: ModelUsageAlert): ModelUsageAlertNotification {
-  const severity = alert.severity === 'critical' ? 'critical' : 'warning';
-  return {
-    kind: 'model_usage_alert',
-    notification_id: alert.id,
-    alert_id: alert.id,
-    severity,
-    period: alert.period,
-    seen: alert.seen_at !== null,
-    title: severity === 'critical' ? '模型用量需要处理' : '模型用量达到提醒线',
-    description: '请查看模型用量，必要时调整预算或限额。',
-    occurred_at: alert.created_at,
-  };
 }
 
 export function groupAppNotifications(items: AppNotificationItem[]): AppNotificationGroup[] {
@@ -102,9 +67,6 @@ export function groupAppNotifications(items: AppNotificationItem[]): AppNotifica
 }
 
 export function appNotificationStatusLabel(item: AppNotificationItem) {
-  if (item.kind === 'model_usage_alert') {
-    return item.severity === 'critical' ? '需要处理' : '提醒';
-  }
   switch (item.status) {
     case 'queued':
     case 'running':
@@ -113,5 +75,7 @@ export function appNotificationStatusLabel(item: AppNotificationItem) {
       return '已完成';
     case 'failed':
       return '失败';
+    case 'cancelled':
+      return '已取消';
   }
 }

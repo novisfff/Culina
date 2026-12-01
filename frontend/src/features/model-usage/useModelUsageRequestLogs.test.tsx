@@ -21,6 +21,7 @@ const familyPage: ModelUsageFamilyRequestLogPage = {
   date_to: '2026-08-31',
   scope: 'family',
   source: 'raw',
+  usage_mode: 'simple',
   items: [],
   total: 0,
   limit: 20,

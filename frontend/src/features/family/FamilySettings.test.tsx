@@ -356,7 +356,7 @@ describe('FamilySettings activity overlay control', () => {
 
     const desktopEntry = view.querySelector<HTMLButtonElement>('.family-model-usage-entry');
     expect(desktopEntry?.textContent).toContain('模型用量');
-    expect(desktopEntry?.textContent).toContain('查看本周期费用、额度和明细');
+    expect(desktopEntry?.textContent).toContain('查看本周期费用与使用明细');
     expect(desktopEntry?.querySelectorAll('svg')).toHaveLength(1);
     act(() => desktopEntry?.click());
     expect(onNavigate).toHaveBeenLastCalledWith({ workspace: 'family', view: 'modelUsage' });
@@ -368,10 +368,33 @@ describe('FamilySettings activity overlay control', () => {
     });
     const mobileEntry = view.querySelector<HTMLButtonElement>('.mobile-family-model-usage-entry');
     expect(mobileEntry?.textContent).toContain('模型用量');
-    expect(mobileEntry?.textContent).toContain('查看本周期费用、额度和明细');
+    expect(mobileEntry?.textContent).toContain('查看本周期费用与使用明细');
     expect(mobileEntry?.querySelectorAll('svg')).toHaveLength(1);
     act(() => mobileEntry?.click());
     expect(onNavigate).toHaveBeenLastCalledWith({ workspace: 'family', view: 'modelUsage' });
+  });
+
+  it('hides the model usage entry when model usage recording is turned off', () => {
+    const view = renderSettings({
+      overlayMode: null,
+      isPhoneViewport: false,
+      isOwner: true,
+      showModelUsageEntry: false,
+    });
+
+    expect(
+      Array.from(view.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('模型用量')),
+    ).toBeUndefined();
+    expect(view.querySelector('.family-ai-services-entry')).not.toBeNull();
+
+    rerenderSettings({
+      overlayMode: null,
+      isPhoneViewport: true,
+      isOwner: false,
+      showModelUsageEntry: false,
+    });
+    expect(view.querySelector('.family-model-usage-entry-card')).toBeNull();
+    expect(view.querySelector('.mobile-family-model-usage-panel')).toBeNull();
   });
 
   it('does not expose automatic-execution settings on desktop or mobile', () => {

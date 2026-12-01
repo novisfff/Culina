@@ -1,5 +1,4 @@
 import type {
-  ModelUsageAlert,
   ModelUsageGroupBy,
   ModelUsageScope,
 } from '../../api/types/modelUsage';
@@ -21,12 +20,10 @@ export type ModelUsageWorkspaceViewProps = {
   scope: ModelUsageScope;
   period: string;
   groupBy: ModelUsageGroupBy;
-  alerts: ModelUsageAlert[];
   trendWindow: ModelUsageTrendWindow;
   isBreakdownLoading: boolean;
   isOffline: boolean;
   actions: ModelUsageWorkspaceActions;
-  onOpenPolicySettings?: () => void;
   onBack: () => void;
   onOpenRequestLogs: () => void;
 };
