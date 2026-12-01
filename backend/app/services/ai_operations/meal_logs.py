@@ -594,6 +594,8 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
         else payload
     )
     scopes: list[AICacheScope] = ["meal_log"]
+    if revert_context.get("cleared_cook_logs"):
+        scopes.append("recipe")
     if any(
         isinstance(item, dict) and item.get("deductStock") is True
         for item in effective_payload.get("foods") or []

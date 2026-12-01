@@ -376,7 +376,7 @@ Script 约束：
 
 `server_now` 是每次 HTTP 响应级的新鲜服务端时间，不是业务执行时钟或持久化倒计时起点。消息/会话序列化必须递归刷新 operation result card、projection 和 artifact 中的 `server_now`，并在服务端时间已越界时把 `available` 水合为 `expired`；revert HTTP 响应也必须在 commit 后重新水合。前端用新鲜 `server_now` 计算客户端偏移，同时始终以持久化的绝对 `revertible_until` 为截止时间；刷新页面不得把剩余 30 分钟重新变成 1 小时。
 
-`cache_scopes` 只允许 `food`、`meal_log`、`meal_plan`、`shopping_list`、`inventory`、`ai_conversation`，去重后必须包含 `ai_conversation`。成功提交/撤销按 adapter 返回的领域 scope 精确失效，不得用全局清缓存代替。
+`cache_scopes` 只允许 `food`、`recipe`、`meal_log`、`meal_plan`、`shopping_list`、`inventory`、`ai_conversation`，去重后必须包含 `ai_conversation`。成功提交/撤销按 adapter 返回的领域 scope 精确失效，不得用全局清缓存代替。
 
 普通 approval mutation 和撤销通过 HTTP 响应更新发起 caller；不发送跨请求 SSE 广播。SSE 只描述其所属 run 的实时进度，其他已打开页面依靠既有 query invalidation、轮询或重新获取消息收敛。
 

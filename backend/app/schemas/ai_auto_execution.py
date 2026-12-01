@@ -24,9 +24,7 @@ class AIOperationResultProjectionOut(_StrictModel):
     revert_blocked_code: str | None
     server_now: datetime
     entities: list[dict[str, Any]] = Field(default_factory=list)
-    cache_scopes: list[
-        Literal["food", "meal_log", "meal_plan", "shopping_list", "inventory", "ai_conversation"]
-    ] = Field(default_factory=list)
+    cache_scopes: list[AICacheScope] = Field(default_factory=list)
 
 
 class AIRevertRequest(_StrictModel):

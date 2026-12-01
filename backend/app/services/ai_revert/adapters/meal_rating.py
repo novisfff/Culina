@@ -151,5 +151,9 @@ class MealRatingRevertAdapter:
         return AIRevertResult(
             result_json={"restored": True},
             entities=({"id": meal_log.id, "label": "餐食记录", "operation": "update"},),
-            cache_scopes=("meal_log", "ai_conversation"),
+            cache_scopes=(
+                ("recipe", "meal_log", "ai_conversation")
+                if cook_log_records
+                else ("meal_log", "ai_conversation")
+            ),
         )

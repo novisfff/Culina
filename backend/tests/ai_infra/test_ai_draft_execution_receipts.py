@@ -228,7 +228,7 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                     "scene_tags": [],
                     "media_ids": [],
                 },
-                ("food", "ai_conversation"),
+                ("recipe", "food", "ai_conversation"),
             ),
             RegisteredDraftExecutionFixture(
                 "recipe_cook",
@@ -250,7 +250,7 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                     "shortages": [],
                     "inventoryBoundaries": [],
                 },
-                ("meal_log", "ai_conversation"),
+                ("recipe", "meal_log", "ai_conversation"),
             ),
             RegisteredDraftExecutionFixture(
                 "shopping_list",

@@ -35,6 +35,7 @@ from app.services.ai_auto_execution.policy_types import (
     DraftCommitResult,
     DraftExecutionReceipt,
     IntentEvidenceValidation,
+    normalize_ai_cache_scopes,
 )
 from app.services.ai_auto_execution.settings import resolve_effective_authorization
 from app.services.ai_operations.artifacts import (
@@ -1147,7 +1148,7 @@ class DraftCommitCoordinator:
         return DraftExecutionReceipt(
             business_entity=dict(result.get("business_entity") or {}),
             entity_ids=tuple(str(value) for value in result.get("entity_ids") or ()),
-            cache_scopes=tuple(result.get("cache_scopes") or ("ai_conversation",)),  # type: ignore[arg-type]
+            cache_scopes=normalize_ai_cache_scopes(result.get("cache_scopes")),
             revert_adapter_key=(
                 str(result.get("revert_adapter_key")) if result.get("revert_adapter_key") else None
             ),

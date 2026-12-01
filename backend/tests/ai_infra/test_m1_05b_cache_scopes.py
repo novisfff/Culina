@@ -1,0 +1,539 @@
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from pydantic import TypeAdapter, ValidationError
+
+from ._support import AIAgentInfraTestCase
+
+from app.core.enums import (
+    Difficulty,
+    FoodType,
+    InventoryOperationChangeType,
+    InventoryOperationEntityType,
+    InventoryOperationStatus,
+    InventoryOperationType,
+    InventoryStatus,
+    MealType,
+    UserRole,
+)
+from app.models.domain import (
+    AIOperation,
+    Food,
+    InventoryOperation,
+    InventoryOperationLine,
+    MealLog,
+    MealLogFood,
+    Recipe,
+    RecipeCookLog,
+)
+from app.schemas.ai import AIApprovalDecisionResponse, AIOperationResultCardDataDTO
+from app.schemas.ai_auto_execution import AIOperationResultProjectionOut, AIRevertResponseDTO
+from app.schemas.inventory_intake import InventoryIntakeItemRequest, InventoryIntakeRequest
+from app.services.ai_auto_execution.policy_types import (
+    AI_CACHE_SCOPES,
+    VALID_AI_CACHE_SCOPES,
+    normalize_ai_cache_scopes,
+)
+from app.services.ai_operations.commit_coordinator import DraftCommitCoordinator
+from app.services.ai_operations.draft_specs.recipes import _execute_recipe, _execute_recipe_cook
+from app.services.ai_operations.meal_logs import execute_meal_log_draft_receipt
+from app.services.ai_operations.registry_types import DraftExecuteContext
+from app.services.ai_revert.adapters.inventory_operation_ref import InventoryOperationRefAdapter
+from app.services.ai_revert.adapters.meal_rating import MealRatingRevertAdapter
+from app.services.ai_revert.coordinator import (
+    VALID_CACHE_SCOPES,
+    AIRevertCoordinator,
+    _normalize_cache_scopes,
+)
+from app.services.ai_revert.types import AIRevertContext, AIRevertResult
+from app.services.inventory_intake import apply_inventory_intake
+
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+class M105BCacheScopesTestCase(AIAgentInfraTestCase):
+    def test_single_source_of_truth_for_ai_cache_scopes(self) -> None:
+        self.assertIn("recipe", AI_CACHE_SCOPES)
+        self.assertEqual(VALID_AI_CACHE_SCOPES, frozenset(AI_CACHE_SCOPES))
+        self.assertEqual(VALID_CACHE_SCOPES, VALID_AI_CACHE_SCOPES)
+
+        projection = AIOperationResultProjectionOut(
+            draft_id="draft-1",
+            operation_id="op-1",
+            result_status="completed",
+            execution_mode="manual_approval",
+            operation_status="completed",
+            execution_explanation="已按你的确认执行。",
+            revert_availability="unsupported",
+            revertible_until=None,
+            revert_blocked_code=None,
+            server_now=NOW,
+            entities=[],
+            cache_scopes=["recipe", "food", "ai_conversation"],
+        )
+        self.assertEqual(projection.cache_scopes, ["recipe", "food", "ai_conversation"])
+
+        card = AIOperationResultCardDataDTO(
+            actionSummary="已创建菜谱",
+            entityCount=1,
+            entityCountLabel="1 个菜谱",
+            workspaceLabel="菜谱库",
+            workspaceHint="去菜谱库查看",
+            cache_scopes=["recipe", "food", "ai_conversation"],
+        )
+        self.assertEqual(card.cache_scopes, ["recipe", "food", "ai_conversation"])
+
+        revert_dto = AIRevertResponseDTO(
+            projection=projection,
+            result_card={
+                "id": "operation-result:draft-1",
+                "type": "operation_result",
+                "title": "结果",
+                "data": {},
+            },
+            cache_scopes=["recipe", "food", "ai_conversation"],
+            server_now=NOW,
+            replayed=False,
+        )
+        self.assertEqual(revert_dto.cache_scopes, ["recipe", "food", "ai_conversation"])
+
+        decision_scopes_adapter = TypeAdapter(
+            AIApprovalDecisionResponse.model_fields["cache_scopes"].annotation
+        )
+        self.assertEqual(
+            decision_scopes_adapter.validate_python(["recipe", "food", "ai_conversation"]),
+            ["recipe", "food", "ai_conversation"],
+        )
+
+        for bad_scope in ("not-a-scope", "recipes"):
+            with self.assertRaises(ValidationError):
+                AIOperationResultProjectionOut(
+                    draft_id="draft-1",
+                    operation_id="op-1",
+                    result_status="completed",
+                    execution_mode="manual_approval",
+                    operation_status="completed",
+                    execution_explanation="已按你的确认执行。",
+                    revert_availability="unsupported",
+                    revertible_until=None,
+                    revert_blocked_code=None,
+                    server_now=NOW,
+                    entities=[],
+                    cache_scopes=[bad_scope],  # type: ignore[list-item]
+                )
+            with self.assertRaises(ValidationError):
+                AIOperationResultCardDataDTO(
+                    actionSummary="已创建菜谱",
+                    entityCount=1,
+                    entityCountLabel="1 个菜谱",
+                    workspaceLabel="菜谱库",
+                    workspaceHint="去菜谱库查看",
+                    cache_scopes=[bad_scope],  # type: ignore[list-item]
+                )
+            with self.assertRaises(ValidationError):
+                decision_scopes_adapter.validate_python([bad_scope])
+            self.assertEqual(
+                _normalize_cache_scopes(["recipe", bad_scope]),
+                ("recipe", "ai_conversation"),
+            )
+            self.assertEqual(
+                normalize_ai_cache_scopes(["recipe", bad_scope, "recipe"]),
+                ("recipe", "ai_conversation"),
+            )
+
+        self.assertEqual(normalize_ai_cache_scopes("not-a-list"), ("ai_conversation",))
+
+        replayed_op = AIOperation(
+            id="op-replay-scopes",
+            family_id=self.family.id,
+            draft_id="draft-1",
+            operation_type="recipe.create",
+            status="completed",
+            result_json={
+                "business_entity": {"id": "recipe-1"},
+                "entity_ids": ["recipe-1"],
+                "cache_scopes": ["recipe", "legacy_unknown", "recipe"],
+            },
+        )
+        replayed_receipt = DraftCommitCoordinator._receipt_from_operation(replayed_op)
+        self.assertEqual(replayed_receipt.cache_scopes, ("recipe", "ai_conversation"))
+
+        AIRevertCoordinator._validate_adapter_result(
+            AIRevertResult(
+                result_json={},
+                entities=(),
+                cache_scopes=("recipe", "food", "ai_conversation"),
+            )
+        )
+        with self.assertRaises(ValueError):
+            AIRevertCoordinator._validate_adapter_result(
+                AIRevertResult(
+                    result_json={},
+                    entities=(),
+                    cache_scopes=("invalid_scope",),  # type: ignore[arg-type]
+                )
+            )
+
+    def test_recipe_draft_specs_emit_recipe_scope_across_create_update_delete_and_cook(self) -> None:
+        with self.SessionLocal() as db:
+            recipe = Recipe(
+                id="recipe-scope-test",
+                family_id=self.family.id,
+                title="清炒西蓝花",
+                servings=2,
+                prep_minutes=10,
+                difficulty=Difficulty.EASY,
+                tips="",
+                scene_tags=[],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(recipe)
+            db.commit()
+
+            # Non-rename update -> ("recipe", "food", "ai_conversation")
+            update_same_ctx = DraftExecuteContext(
+                db=db,
+                draft_type="recipe",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "action": "update",
+                    "targetId": recipe.id,
+                    "before": {"title": "清炒西蓝花"},
+                },
+                assert_updated_at_matches=lambda **_kwargs: None,
+                operation_idempotency_key="m1-05b-upd-same",
+            )
+            with patch(
+                "app.services.ai_operations.draft_specs.recipes.execute_recipe_draft",
+                return_value=recipe,
+            ):
+                same_receipt = _execute_recipe(update_same_ctx)
+            self.assertEqual(same_receipt.cache_scopes, ("recipe", "food", "ai_conversation"))
+
+            # Rename update -> also includes "meal_plan" because synced Food.name changes
+            renamed_recipe = Recipe(
+                id=recipe.id,
+                family_id=self.family.id,
+                title="蒜蓉西蓝花",
+                servings=2,
+                prep_minutes=10,
+                difficulty=Difficulty.EASY,
+                tips="",
+                scene_tags=[],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            renamed_recipe.created_at = NOW
+            renamed_recipe.updated_at = NOW
+            update_rename_ctx = DraftExecuteContext(
+                db=db,
+                draft_type="recipe",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "action": "update",
+                    "targetId": recipe.id,
+                    "before": {"title": "清炒西蓝花"},
+                },
+                assert_updated_at_matches=lambda **_kwargs: None,
+                operation_idempotency_key="m1-05b-upd-rename",
+            )
+            with patch(
+                "app.services.ai_operations.draft_specs.recipes.execute_recipe_draft",
+                return_value=renamed_recipe,
+            ):
+                rename_receipt = _execute_recipe(update_rename_ctx)
+            self.assertEqual(
+                rename_receipt.cache_scopes,
+                ("recipe", "food", "meal_plan", "ai_conversation"),
+            )
+
+            delete_ctx = DraftExecuteContext(
+                db=db,
+                draft_type="recipe",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={"action": "delete", "targetId": recipe.id, "before": {"title": "清炒西蓝花"}},
+                assert_updated_at_matches=lambda **_kwargs: None,
+                operation_idempotency_key="m1-05b-del",
+            )
+            with patch("app.services.ai_operations.draft_specs.recipes.execute_recipe_draft"):
+                delete_receipt = _execute_recipe(delete_ctx)
+            self.assertEqual(delete_receipt.cache_scopes, ("recipe", "food", "ai_conversation"))
+
+            cook_ctx = DraftExecuteContext(
+                db=db,
+                draft_type="recipe_cook",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={},
+                assert_updated_at_matches=lambda **_kwargs: None,
+                operation_idempotency_key="m1-05b-cook",
+            )
+            with patch(
+                "app.services.ai_operations.draft_specs.recipes.execute_recipe_cook_draft",
+                return_value=(
+                    {"plan_item_id": "plan-1", "consumed_items": [{"ingredient_id": "ing-1"}]},
+                    ["cook-1"],
+                ),
+            ):
+                cook_receipt = _execute_recipe_cook(cook_ctx)
+            self.assertEqual(
+                cook_receipt.cache_scopes,
+                ("recipe", "meal_log", "meal_plan", "inventory", "ai_conversation"),
+            )
+
+    def test_meal_rating_and_revert_emit_recipe_scope_when_cook_log_rating_touched(self) -> None:
+        with self.SessionLocal() as db:
+            recipe = Recipe(
+                id="recipe-rating-scope",
+                family_id=self.family.id,
+                title="红烧茄子",
+                servings=2,
+                prep_minutes=20,
+                difficulty=Difficulty.MEDIUM,
+                tips="",
+                scene_tags=[],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            food = Food(
+                id="food-rating-scope",
+                family_id=self.family.id,
+                name=recipe.title,
+                type=FoodType.SELF_MADE,
+                category="家常菜",
+                recipe_id=recipe.id,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            meal_log = MealLog(
+                id="meal-rating-scope",
+                family_id=self.family.id,
+                date=date(2026, 12, 1),
+                meal_type=MealType.DINNER,
+                participant_user_ids=[self.user.id],
+                notes="",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            entry = MealLogFood(
+                id="entry-rating-scope",
+                meal_log_id=meal_log.id,
+                food_id=food.id,
+                servings=Decimal("1"),
+                rating=Decimal("4.0"),
+                note="",
+            )
+            cook_log = RecipeCookLog(
+                id="cook-rating-scope",
+                family_id=self.family.id,
+                recipe_id=recipe.id,
+                meal_log_id=meal_log.id,
+                cook_date=date(2026, 12, 1),
+                meal_type=MealType.DINNER,
+                servings=Decimal("2"),
+                result_note="",
+                adjustments="",
+                rating=4,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([recipe, food, meal_log, entry, cook_log])
+            db.commit()
+
+            rate_receipt = execute_meal_log_draft_receipt(
+                DraftExecuteContext(
+                    db=db,
+                    draft_type="meal_log",
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "rate_food",
+                        "targetId": meal_log.id,
+                        "baseUpdatedAt": meal_log.updated_at.replace(tzinfo=UTC).isoformat(),
+                        "before": {"foodEntryRatings": [{"id": entry.id, "rating": 4.0}]},
+                        "payload": {"foodEntryRatings": [{"id": entry.id, "rating": None}]},
+                    },
+                    assert_updated_at_matches=lambda **_kwargs: None,
+                    operation_idempotency_key="m1-05b-rate-clear",
+                )
+            )
+            db.commit()
+            self.assertEqual(rate_receipt.cache_scopes, ("meal_log", "recipe", "ai_conversation"))
+            self.assertEqual(rate_receipt.revert_adapter_key, "meal_log.rating.v1")
+            assert rate_receipt.revert_context is not None
+
+            revert_result = MealRatingRevertAdapter().revert(
+                AIRevertContext(
+                    db=db,
+                    operation=SimpleNamespace(
+                        revert_context_json=rate_receipt.revert_context,
+                        business_entity_ids=list(rate_receipt.entity_ids),
+                    ),
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    now=NOW,
+                )
+            )
+            db.commit()
+            self.assertEqual(revert_result.cache_scopes, ("recipe", "meal_log", "ai_conversation"))
+
+    def test_inventory_operation_ref_adapter_derives_cache_scopes_from_operation_lines(self) -> None:
+        # 1. Real unmocked FOOD stock intake -> revert derives ("food", "inventory", "ai_conversation").
+        with self.SessionLocal() as db:
+            ready_food = Food(
+                id="food-ready-revert-scope",
+                family_id=self.family.id,
+                name="盒装酸奶",
+                type=FoodType.READY_MADE,
+                category="乳品",
+                stock_quantity=Decimal("1"),
+                stock_unit="盒",
+                storage_location="冷藏",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(ready_food)
+            db.commit()
+
+            intake_result = apply_inventory_intake(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                business_date=date(2026, 12, 1),
+                applied_at=NOW,
+                revertible_until=NOW + timedelta(hours=1),
+                request=InventoryIntakeRequest(
+                    client_request_id="real-food-intake-scope-1",
+                    intake_date=date(2026, 12, 1),
+                    items=[
+                        InventoryIntakeItemRequest(
+                            line_id="food-line-1",
+                            source_kind="direct",
+                            action="stock_only",
+                            target_kind="food",
+                            target_id=ready_food.id,
+                            expected_food_row_version=ready_food.row_version,
+                            actual_quantity=Decimal("2"),
+                            unit="盒",
+                            storage_location="冷藏",
+                        )
+                    ],
+                ),
+            )
+            db.commit()
+
+            real_revert = InventoryOperationRefAdapter().revert(
+                AIRevertContext(
+                    db=db,
+                    operation=SimpleNamespace(
+                        revert_context_json={
+                            "schema_version": 1,
+                            "inventory_operation_id": intake_result.operation_id,
+                        },
+                        business_entity_ids=[ready_food.id],
+                    ),
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    now=NOW + timedelta(minutes=5),
+                )
+            )
+            db.commit()
+            self.assertEqual(real_revert.cache_scopes, ("food", "inventory", "ai_conversation"))
+            db.refresh(ready_food)
+            self.assertEqual(ready_food.stock_quantity, Decimal("1"))
+
+        # 2. Exhaustive matrix across operation line entity combinations.
+        cases = (
+            (
+                "ingredient_only",
+                (InventoryOperationEntityType.INVENTORY_ITEM,),
+                ("inventory", "ai_conversation"),
+            ),
+            (
+                "food_only",
+                (InventoryOperationEntityType.FOOD,),
+                ("food", "inventory", "ai_conversation"),
+            ),
+            (
+                "shopping_and_inventory",
+                (
+                    InventoryOperationEntityType.SHOPPING_LIST_ITEM,
+                    InventoryOperationEntityType.INVENTORY_ITEM,
+                ),
+                ("shopping_list", "inventory", "ai_conversation"),
+            ),
+            (
+                "food_and_shopping",
+                (
+                    InventoryOperationEntityType.FOOD,
+                    InventoryOperationEntityType.SHOPPING_LIST_ITEM,
+                ),
+                ("food", "shopping_list", "inventory", "ai_conversation"),
+            ),
+        )
+        for suffix, entity_types, expected_scopes in cases:
+            with self.subTest(case=suffix), self.SessionLocal() as db:
+                op = InventoryOperation(
+                    id=f"inv-op-scope-{suffix}",
+                    family_id=self.family.id,
+                    client_request_id=f"req-scope-{suffix}",
+                    request_hash=f"hash-{suffix}",
+                    operation_type=InventoryOperationType.SHOPPING_INTAKE,
+                    status=InventoryOperationStatus.APPLIED,
+                    actor_id=self.user.id,
+                    summary_json={"title": "测试操作"},
+                    applied_at=NOW,
+                    revertible_until=NOW + timedelta(hours=1),
+                )
+                db.add(op)
+                db.flush()
+                for idx, entity_type in enumerate(entity_types):
+                    db.add(
+                        InventoryOperationLine(
+                            id=f"line-{suffix}-{idx}",
+                            operation_id=op.id,
+                            sequence=idx,
+                            entity_type=entity_type,
+                            entity_id=f"entity-{suffix}-{idx}",
+                            change_type=InventoryOperationChangeType.UPDATE,
+                            before_snapshot={},
+                            after_snapshot={},
+                            change_metadata={},
+                        )
+                    )
+                db.commit()
+
+                fake_revert_result = SimpleNamespace(
+                    model_dump=lambda mode="json": {"operation_id": op.id, "status": "reverted"},
+                )
+                ctx = AIRevertContext(
+                    db=db,
+                    operation=SimpleNamespace(
+                        revert_context_json={"schema_version": 1, "inventory_operation_id": op.id},
+                        business_entity_ids=[],
+                    ),
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    now=NOW,
+                )
+                with patch(
+                    "app.services.ai_revert.adapters.inventory_operation_ref.revert_inventory_operation",
+                    return_value=fake_revert_result,
+                ):
+                    result = InventoryOperationRefAdapter().revert(ctx)
+                self.assertEqual(result.cache_scopes, expected_scopes)

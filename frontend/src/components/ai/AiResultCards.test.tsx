@@ -121,6 +121,9 @@ describe('AI operation result state', () => {
 
   it('validates projection fields before controlled rendering', () => {
     expect(operationResultProjection(operationCard())).toEqual(operationProjection());
+    expect(
+      operationResultProjection(operationCard({ cache_scopes: ['recipe', 'food', 'ai_conversation'] })),
+    ).toEqual(operationProjection({ cache_scopes: ['recipe', 'food', 'ai_conversation'] }));
     expect(operationResultProjection({ ...operationCard(), data: { ...operationProjection(), cache_scopes: ['not-a-scope'] } as unknown as AiResultCard['data'] })).toBeNull();
     expect(operationResultProjection({ ...operationCard(), type: 'inventory_summary' })).toBeNull();
   });
