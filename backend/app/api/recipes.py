@@ -390,7 +390,11 @@ def update_recipe(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    recipe = _load_recipe(db, family_id=membership.family_id, recipe_id=recipe_id, for_update=True)
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    recipe = _load_recipe(db, family_id=family_id, recipe_id=recipe_id, for_update=True)
     previous_title = recipe.title
     previous_recipe_scene_tags = list(recipe.scene_tags or [])
     recipe.title = payload.title
@@ -399,22 +403,22 @@ def update_recipe(
     recipe.difficulty = payload.difficulty
     recipe.tips = payload.tips
     recipe.scene_tags = list(dict.fromkeys(tag.strip() for tag in payload.scene_tags if tag.strip()))
-    recipe.updated_by = user.id
+    recipe.updated_by = user_id
     try:
         _replace_recipe_children(db, recipe, payload)
     except RecipeIngredientReferenceError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=recipe_ingredient_reference_error_detail(exc)) from exc
     replace_media_assets(
         db,
-        family_id=membership.family_id,
+        family_id=family_id,
         media_ids=payload.media_ids,
         entity_type="recipe",
         entity_id=recipe.id,
     )
     synced_food, synced_food_created = ensure_food_for_recipe(
         db,
-        family_id=membership.family_id,
-        user_id=user.id,
+        family_id=family_id,
+        user_id=user_id,
         recipe=recipe,
         recipe_media_ids=payload.media_ids,
         sync_media=True,
@@ -424,7 +428,7 @@ def update_recipe(
         try:
             attach_image_generation_job_to_entity(
                 db,
-                family_id=membership.family_id,
+                family_id=family_id,
                 job_id=payload.pending_image_job_id,
                 entity_type="recipe",
                 entity_id=recipe.id,
@@ -433,8 +437,8 @@ def update_recipe(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     log_activity(
         db,
-        family_id=membership.family_id,
-        actor_id=user.id,
+        family_id=family_id,
+        actor_id=user_id,
         action=ActivityAction.UPDATE,
         entity_type="Recipe",
         entity_id=recipe.id,
@@ -442,26 +446,26 @@ def update_recipe(
     )
     log_activity(
         db,
-        family_id=membership.family_id,
-        actor_id=user.id,
+        family_id=family_id,
+        actor_id=user_id,
         action=ActivityAction.CREATE if synced_food_created else ActivityAction.UPDATE,
         entity_type="Food",
         entity_id=synced_food.id,
         summary=f"{'补建' if synced_food_created else '同步更新'}家常菜 {synced_food.name}",
     )
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="food", entity_id=synced_food.id, target_name=synced_food.name)
+    enqueue_search_index_job(db, family_id=family_id, user_id=user_id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)
+    enqueue_search_index_job(db, family_id=family_id, user_id=user_id, entity_type="food", entity_id=synced_food.id, target_name=synced_food.name)
     if recipe.title != previous_title:
         enqueue_meal_plan_reindex_for_food(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             food_id=synced_food.id,
             target_name=synced_food.name,
         )
     commit_session(db)
     db.refresh(recipe)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=[recipe.id]))
+    media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[recipe.id]))
     return serialize_recipe(recipe, media_map)
 
 

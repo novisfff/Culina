@@ -11,7 +11,8 @@ from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.enums import FoodType, MealType, MembershipStatus, UserRole
-from app.models.domain import Family, Food, FoodPlanItem, MealLog, Membership, User
+from app.models.domain import Family, Food, FoodPlanItem, MealLog, Membership, SearchIndexJob, User
+from app.schemas.foods import UpdateFoodRequest
 from app.services import food_plan_completion
 from app.services.food_plan_completion import CompleteFoodPlanItemCommand, complete_food_plan_item
 from app.services.food_plan_locking import FoodPlanConflict
@@ -21,6 +22,7 @@ from app.services.food_plan_writes import (
     create_plan_items,
     update_plan_item,
 )
+from app.services.food_writes import update_food
 from tests.model_usage.test_migration_mysql import MySqlAlembicDatabase, require_model_usage_mysql_url
 
 
@@ -273,3 +275,146 @@ def test_concurrent_creates_for_distinct_foods_do_not_deadlock(shared_plan_datab
         created_ids = [future.result(timeout=25) for future in futures]
 
     assert len(set(created_ids)) == 2
+
+
+def test_mysql_pool_exhaustion_fails_closed_under_stale_read_view(shared_plan_database) -> None:
+    database, sessions, engine = shared_plan_database
+    database.upgrade("head")
+    target_date = date(2099, 6, 3)
+
+    # Open a stale REPEATABLE READ snapshot on session A while the target slot is empty.
+    with sessions() as stale_db:
+        assert stale_db.scalar(
+            select(func.count(FoodPlanItem.id)).where(
+                FoodPlanItem.family_id == "shared-family",
+                FoodPlanItem.plan_date == target_date,
+            )
+        ) == 0
+
+        # Session B inserts and commits a planned item into that slot.
+        with sessions() as writer_db:
+            created = create_plan_items(
+                writer_db,
+                family_id="shared-family",
+                user_id="member",
+                specs=[
+                    FoodPlanCreateSpec(
+                        food_id="shared-food",
+                        plan_date=target_date,
+                        meal_type=MealType.DINNER,
+                    )
+                ],
+            )
+            writer_db.commit()
+            assert len(created) == 1
+
+        # Saturate every remaining connection in the QueuePool so the committed probe cannot run.
+        pool = engine.pool
+        capacity = pool.size() + pool._max_overflow
+        held_conns = []
+        try:
+            while pool.checkedout() < capacity:
+                held_conns.append(engine.connect())
+            with pytest.raises(FoodPlanConflict) as exc_info:
+                create_plan_items(
+                    stale_db,
+                    family_id="shared-family",
+                    user_id="creator",
+                    specs=[
+                        FoodPlanCreateSpec(
+                            food_id="shared-food",
+                            plan_date=target_date,
+                            meal_type=MealType.DINNER,
+                        )
+                    ],
+                )
+            assert exc_info.value.code == "food_plan_targets_changed"
+            stale_db.rollback()
+        finally:
+            for conn in held_conns:
+                conn.close()
+
+    with sessions() as db:
+        rows = list(
+            db.scalars(
+                select(FoodPlanItem).where(
+                    FoodPlanItem.family_id == "shared-family",
+                    FoodPlanItem.food_id == "shared-food",
+                    FoodPlanItem.plan_date == target_date,
+                    FoodPlanItem.meal_type == MealType.DINNER,
+                    FoodPlanItem.status == "planned",
+                )
+            )
+        )
+        assert len(rows) == 1
+
+
+def test_food_rename_under_stale_read_view_reindexes_concurrently_created_plan(shared_plan_database) -> None:
+    database, sessions, _ = shared_plan_database
+    database.upgrade("head")
+    target_date = date(2099, 6, 4)
+
+    with sessions() as rename_db:
+        # Simulate auth/pre-read establishing an earlier REPEATABLE READ snapshot.
+        food_version = rename_db.scalar(select(Food.row_version).where(Food.id == "shared-food"))
+        assert food_version is not None
+
+        # Another transaction creates a new plan for shared-food and commits.
+        with sessions() as planner_db:
+            concurrent_plan = create_plan_items(
+                planner_db,
+                family_id="shared-family",
+                user_id="member",
+                specs=[
+                    FoodPlanCreateSpec(
+                        food_id="shared-food",
+                        plan_date=target_date,
+                        meal_type=MealType.BREAKFAST,
+                    )
+                ],
+            )[0]
+            planner_db.commit()
+            concurrent_plan_id = concurrent_plan.id
+
+        # Rename shared-food on the stale-snapshot session and commit.
+        update_food(
+            rename_db,
+            family_id="shared-family",
+            user_id="creator",
+            food_id="shared-food",
+            payload=UpdateFoodRequest(
+                name="无糖豆浆",
+                type=FoodType.INSTANT,
+                category="饮品",
+                flavor_tags=[],
+                suitable_meal_types=[MealType.BREAKFAST],
+                source_name="",
+                purchase_source="",
+                scene="",
+                notes="",
+                routine_note="",
+                price=None,
+                rating=None,
+                repurchase=False,
+                expiry_date=None,
+                stock_quantity=None,
+                stock_unit="盒",
+                favorite=False,
+                media_ids=[],
+                expected_row_version=int(food_version),
+            ),
+            expected_row_version=int(food_version),
+        )
+        rename_db.commit()
+
+    with sessions() as db:
+        reindexed_plan_ids = set(
+            db.scalars(
+                select(SearchIndexJob.entity_id).where(
+                    SearchIndexJob.family_id == "shared-family",
+                    SearchIndexJob.entity_type == "meal_plan",
+                    SearchIndexJob.target_name == "无糖豆浆",
+                )
+            )
+        )
+        assert {"shared-plan", concurrent_plan_id}.issubset(reindexed_plan_ids)

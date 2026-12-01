@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.pool import NullPool, QueuePool
 
 from app.core.enums import ActivityAction, ActivityHighlightKind, MealType
@@ -69,27 +70,62 @@ def _resolve_summary(
     return summary(item) if callable(summary) else summary
 
 
-def _probe_committed_mysql_row(db: Session, ordered_stmt: Any) -> tuple[bool, Any]:
-    """Read the latest committed row on MySQL without gap locks or snapshot reset."""
+def _is_mysql_session(db: Session) -> bool:
     bind = db.get_bind()
     engine = getattr(bind, "engine", bind)
     dialect = getattr(engine, "dialect", None)
-    if getattr(dialect, "name", None) != "mysql":
-        return False, None
+    return getattr(dialect, "name", None) == "mysql"
+
+
+def _mysql_engine_with_spare_pool(db: Session) -> Any | None:
+    if not _is_mysql_session(db):
+        return None
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
     pool = getattr(engine, "pool", None)
     if isinstance(pool, QueuePool):
         max_overflow = getattr(pool, "_max_overflow", 0)
         if max_overflow >= 0:
             capacity = pool.size() + max_overflow
             if capacity <= 1 or pool.checkedout() >= capacity:
-                return False, None
+                return None
     elif not isinstance(pool, NullPool):
+        return None
+    return engine
+
+
+def _probe_committed_mysql_row(db: Session, ordered_stmt: Any) -> tuple[bool, Any]:
+    """Read the latest committed row on MySQL without gap locks or snapshot reset."""
+    engine = _mysql_engine_with_spare_pool(db)
+    if engine is None:
         return False, None
     with engine.connect() as probe_conn:
         try:
             return True, probe_conn.execute(ordered_stmt).first()
         finally:
             probe_conn.rollback()
+
+
+def _probe_committed_mysql_ids(db: Session, stmt: Any) -> list[str]:
+    """Enumerate latest committed FoodPlanItem IDs on MySQL without gap locks."""
+    engine = _mysql_engine_with_spare_pool(db)
+    if engine is None:
+        return []
+    with engine.connect() as probe_conn:
+        try:
+            return [str(plan_id) for plan_id in probe_conn.scalars(stmt).all()]
+        finally:
+            probe_conn.rollback()
+
+
+def _flush_or_raise_stale(db: Session) -> None:
+    try:
+        db.flush()
+    except StaleDataError as exc:
+        raise FoodPlanConflict(
+            "food_plan_item_stale",
+            "菜单计划已被其他修改更新，请刷新后重试",
+        ) from exc
 
 
 def _planned_slot_candidate_stmt(
@@ -128,6 +164,7 @@ def _find_duplicate_planned_item_id(
     concurrent transactions with an earlier REPEATABLE READ snapshot cannot bypass
     OPEN-001 deduplication without ever taking gap locks on food_plan_items.
     """
+    is_mysql = _is_mysql_session(db)
     tried_ids: set[str] = {exclude_item_id} if exclude_item_id else set()
     while True:
         ordered_stmt = _planned_slot_candidate_stmt(
@@ -138,8 +175,13 @@ def _find_duplicate_planned_item_id(
             exclude_ids=tried_ids,
         )
         candidate_id = db.scalar(ordered_stmt)
-        if candidate_id is None:
-            _, probed_row = _probe_committed_mysql_row(db, ordered_stmt)
+        if candidate_id is None and is_mysql:
+            probed, probed_row = _probe_committed_mysql_row(db, ordered_stmt)
+            if not probed:
+                raise FoodPlanConflict(
+                    "food_plan_targets_changed",
+                    "当前请求繁忙，暂时无法核验最新餐食计划状态，请稍后重试",
+                )
             if probed_row is not None:
                 candidate_id = str(probed_row[0])
         if candidate_id is None:
@@ -383,6 +425,13 @@ def update_plan_item(
     next_meal_type = _meal_type_enum(spec.meal_type if spec.meal_type is not None else item.meal_type)
     next_status = spec.status if spec.status is not None else item.status
 
+    current_meal_type = _meal_type_enum(item.meal_type)
+    slot_changed = (
+        next_food_id != item.food_id
+        or next_plan_date != item.plan_date
+        or next_meal_type != current_meal_type
+    )
+
     # Protect completed plans linked to a MealLog from status reversion or slot/food mutation.
     if item.meal_log_id is not None:
         if spec.status is not None:
@@ -391,18 +440,14 @@ def update_plan_item(
                 "该菜单计划已关联餐食记录，不能直接修改状态，请先撤销对应餐食记录",
                 meal_log_id=item.meal_log_id,
             )
-        if (
-            next_food_id != item.food_id
-            or next_plan_date != item.plan_date
-            or next_meal_type != _meal_type_enum(item.meal_type)
-        ):
+        if slot_changed:
             raise FoodPlanConflict(
                 "food_plan_item_linked_to_meal_log",
                 "该菜单计划已关联餐食记录，不能直接修改食物、日期或餐次，请先撤销对应餐食记录",
                 meal_log_id=item.meal_log_id,
             )
 
-    if next_status == "planned":
+    if next_status == "planned" and (item.status != "planned" or slot_changed):
         _assert_no_duplicate_planned_slot(
             db,
             family_id=family_id,
@@ -412,7 +457,7 @@ def update_plan_item(
             exclude_item_id=item.id,
         )
 
-    before_material = (item.food_id, item.plan_date, _meal_type_enum(item.meal_type))
+    before_material = (item.food_id, item.plan_date, current_meal_type)
     if spec.food_id is not None:
         item.food = next_food
         item.food_id = next_food.id
@@ -427,7 +472,7 @@ def update_plan_item(
         item.completed_at = None
         item.meal_log_id = None
     item.updated_by = user_id
-    db.flush()
+    _flush_or_raise_stale(db)
 
     after_material = (item.food_id, item.plan_date, _meal_type_enum(item.meal_type))
     materially_changed = before_material != after_material
@@ -508,23 +553,24 @@ def delete_plan_item(
     food_name = item.food.name if item.food else "食物"
     snapshot = serialize_food_plan_item(item)
     summary_text = _resolve_summary(activity_summary, item, f"移除菜单计划 {food_name}")
+    deleted_item_id = item.id
+    db.delete(item)
+    _flush_or_raise_stale(db)
     delete_search_document(
         db,
         family_id=family_id,
         entity_type="meal_plan",
-        entity_id=item.id,
+        entity_id=deleted_item_id,
         delete_vector=True,
         user_id=user_id,
     )
-    db.delete(item)
-    db.flush()
     log_activity(
         db,
         family_id=family_id,
         actor_id=user_id,
         action=ActivityAction.UPDATE,
         entity_type="FoodPlanItem",
-        entity_id=item.id,
+        entity_id=deleted_item_id,
         summary=summary_text,
         highlight=(
             ActivityHighlight(
@@ -598,21 +644,52 @@ def restore_plan_items_to_planned(
     family_id: str,
     user_id: str,
     plan_items: Sequence[FoodPlanItem],
+    foods_by_id: Mapping[str, Food] | None = None,
 ) -> None:
-    """Restore already-locked cooked FoodPlanItem rows back to planned during meal-record revert."""
+    """Restore already-locked cooked FoodPlanItem rows back to planned during meal-record revert.
+
+    Validates the entire batch against OPEN-001 under the held Food locks before mutating
+    any row so a revert never recreates duplicate planned items in an occupied slot.
+    """
+    if not plan_items:
+        return
+    seen_slots: set[tuple[date, MealType, str]] = set()
+    resolved_foods: list[Food] = []
     for plan_item in plan_items:
+        food = (foods_by_id.get(plan_item.food_id) if foods_by_id else None) or plan_item.food
+        if food is None:
+            raise FoodPlanConflict("food_plan_food_not_found", "菜单计划关联的食物不存在")
+        meal_type = _meal_type_enum(plan_item.meal_type)
+        slot_key = (plan_item.plan_date, meal_type, food.id)
+        if slot_key in seen_slots:
+            meal_label = MEAL_TYPE_LABELS.get(meal_type.value, meal_type.value)
+            raise FoodPlanConflict(
+                "food_plan_duplicate_planned",
+                f"{plan_item.plan_date.isoformat()} {meal_label}已存在「{food.name}」的待做计划，无法还原",
+            )
+        _assert_no_duplicate_planned_slot(
+            db,
+            family_id=family_id,
+            plan_date=plan_item.plan_date,
+            meal_type=meal_type,
+            food=food,
+            exclude_item_id=plan_item.id,
+        )
+        seen_slots.add(slot_key)
+        resolved_foods.append(food)
+
+    for plan_item, food in zip(plan_items, resolved_foods, strict=True):
         plan_item.status = "planned"
         plan_item.completed_at = None
         plan_item.meal_log_id = None
         plan_item.updated_by = user_id
-        food_name = plan_item.food.name if plan_item.food is not None else "餐食计划"
         enqueue_search_index_job(
             db,
             family_id=family_id,
             user_id=user_id,
             entity_type="meal_plan",
             entity_id=plan_item.id,
-            target_name=food_name,
+            target_name=food.name,
         )
 
 
@@ -625,16 +702,17 @@ def enqueue_meal_plan_reindex_for_food(
     target_name: str,
 ) -> int:
     """Cascade search reindex jobs to all FoodPlanItems referencing a renamed/updated Food."""
-    plan_ids = list(
-        db.scalars(
-            select(FoodPlanItem.id)
-            .where(
-                FoodPlanItem.family_id == family_id,
-                FoodPlanItem.food_id == food_id,
-            )
-            .order_by(FoodPlanItem.id.asc())
+    stmt = (
+        select(FoodPlanItem.id)
+        .where(
+            FoodPlanItem.family_id == family_id,
+            FoodPlanItem.food_id == food_id,
         )
+        .order_by(FoodPlanItem.id.asc())
     )
+    session_ids = [str(plan_id) for plan_id in db.scalars(stmt).all()]
+    committed_ids = _probe_committed_mysql_ids(db, stmt)
+    plan_ids = sorted(set(session_ids) | set(committed_ids))
     for plan_id in plan_ids:
         enqueue_search_index_job(
             db,

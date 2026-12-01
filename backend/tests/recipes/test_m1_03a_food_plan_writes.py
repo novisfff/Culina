@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from datetime import date
+from unittest.mock import patch
+
 from sqlalchemy import select
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.ai.tools.draft_validation import normalize_meal_plan_draft
-from app.core.enums import ActivityHighlightKind
-from app.models.domain import ActivityLog, Food, FoodPlanItem, SearchDocument, SearchIndexJob
+from app.core.enums import ActivityHighlightKind, MealType
+from app.models.domain import ActivityLog, Food, FoodPlanItem, MealLog, SearchDocument, SearchIndexJob
+from app.services import food_plan_writes
 from app.services.ai_operations.draft_specs.common import DRAFT_APPROVAL_BASE_CONFIGS
 from app.services.ai_operations.draft_specs.planning import _approval_config_for_meal_plan
 from app.services.ai_operations.meal_logs import execute_meal_log_draft
@@ -557,3 +563,145 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
         self.assertNotIn("未关联食物的条目会先创建", DRAFT_APPROVAL_BASE_CONFIGS["meal_plan"]["instruction"])
         op_cfg = _approval_config_for_meal_plan({"operations": [{"action": "create"}]})
         self.assertNotIn("未关联食物的条目会先创建", op_cfg["instruction"])
+
+    def test_revert_meal_record_blocked_when_slot_reoccupied_by_new_planned_item(self) -> None:
+        food = self._create_instant_food("鲜虾云吞面")
+        plan_a = self._create_plan(food["id"], plan_date="2026-07-20", meal_type="dinner", note="原计划")
+
+        record_res = self.client.post(
+            "/api/meal-logs/record",
+            json={
+                "client_request_id": "m1-03a-revert-slot-occupied",
+                "date": "2026-07-20",
+                "meal_type": "dinner",
+                "target": {"kind": "new"},
+                "entries": [{"food_id": food["id"], "servings": 1}],
+                "plan_item_completions": [
+                    {
+                        "food_plan_item_id": plan_a["id"],
+                        "food_plan_item_base_updated_at": plan_a["updated_at"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(record_res.status_code, 200, record_res.text)
+        meal_log_id = record_res.json()["meal_log"]["id"]
+        operation_id = record_res.json()["operation"]["id"]
+
+        # Because plan_a is now cooked, creating plan_b in the same slot succeeds.
+        plan_b = self._create_plan(food["id"], plan_date="2026-07-20", meal_type="dinner", note="新计划")
+
+        # Reverting the meal record must fail with 409 instead of restoring a second planned item.
+        revert_res = self.client.post(f"/api/meal-logs/record-operations/{operation_id}/revert")
+        self.assertEqual(revert_res.status_code, 409, revert_res.text)
+        self.assertEqual(revert_res.json()["detail"]["code"], "meal_record_plan_changed")
+
+        with self.SessionLocal() as db:
+            row_a = db.get(FoodPlanItem, plan_a["id"])
+            row_b = db.get(FoodPlanItem, plan_b["id"])
+            meal = db.get(MealLog, meal_log_id)
+            self.assertIsNotNone(meal)
+            self.assertEqual(row_a.status, "cooked")
+            self.assertEqual(row_a.meal_log_id, meal_log_id)
+            self.assertEqual(row_b.status, "planned")
+
+    def test_legacy_duplicate_planned_items_allow_note_only_patch_and_block_slot_change(self) -> None:
+        food = self._create_instant_food("番茄牛腩")
+        with self.SessionLocal() as db:
+            p1 = FoodPlanItem(
+                id="legacy-dup-p1",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                food_id=food["id"],
+                plan_date=date(2026, 7, 21),
+                meal_type=MealType.DINNER,
+                note="历史1",
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            p2 = FoodPlanItem(
+                id="legacy-dup-p2",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                food_id=food["id"],
+                plan_date=date(2026, 7, 21),
+                meal_type=MealType.DINNER,
+                note="历史2",
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([p1, p2])
+            db.commit()
+
+        # Pure note edit on a legacy duplicate planned row succeeds.
+        note_res = self.client.patch(
+            "/api/food-plan/legacy-dup-p1",
+            json={"note": "少油少盐", "expected_row_version": 1},
+        )
+        self.assertEqual(note_res.status_code, 200, note_res.text)
+        self.assertEqual(note_res.json()["note"], "少油少盐")
+        self.assertEqual(note_res.json()["row_version"], 2)
+
+        # Marking p1 skipped and trying to restore it back to planned is still blocked by p2.
+        skip_res = self.client.patch(
+            "/api/food-plan/legacy-dup-p1",
+            json={"status": "skipped", "expected_row_version": 2},
+        )
+        self.assertEqual(skip_res.status_code, 200, skip_res.text)
+        restore_res = self.client.patch(
+            "/api/food-plan/legacy-dup-p1",
+            json={"status": "planned", "expected_row_version": skip_res.json()["row_version"]},
+        )
+        self.assertEqual(restore_res.status_code, 409, restore_res.text)
+        self.assertEqual(restore_res.json()["detail"]["code"], "food_plan_duplicate_planned")
+
+    def test_flush_stale_data_error_maps_to_409_on_patch_and_delete(self) -> None:
+        food = self._create_instant_food("咖喱鸡饭")
+        plan = self._create_plan(food["id"], plan_date="2026-07-22", meal_type="lunch")
+
+        original_flush = Session.flush
+
+        def fail_food_plan_flush(session_self: Session, *args, **kwargs):
+            if any(
+                isinstance(obj, FoodPlanItem)
+                for obj in (*session_self.dirty, *session_self.deleted)
+            ):
+                raise StaleDataError("simulated concurrent version mismatch")
+            return original_flush(session_self, *args, **kwargs)
+
+        with patch.object(Session, "flush", autospec=True, side_effect=fail_food_plan_flush):
+            patch_res = self.client.patch(
+                f"/api/food-plan/{plan['id']}",
+                json={"note": "触发 flush 冲突", "expected_row_version": plan["row_version"]},
+            )
+            self.assertEqual(patch_res.status_code, 409, patch_res.text)
+            self.assertEqual(patch_res.json()["detail"]["code"], "food_plan_item_stale")
+
+            delete_res = self.client.delete(
+                f"/api/food-plan/{plan['id']}?expected_row_version={plan['row_version']}"
+            )
+            self.assertEqual(delete_res.status_code, 409, delete_res.text)
+            self.assertEqual(delete_res.json()["detail"]["code"], "food_plan_item_stale")
+
+        # Verify plan row remained intact after both rolled-back 409 conflicts.
+        current = self.client.get(f"/api/food-plan/{plan['id']}")
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["note"], "默认备注")
+
+    def test_mysql_probe_unavailable_fails_closed_with_retryable_409(self) -> None:
+        food = self._create_instant_food("葱油拌面")
+        with (
+            patch.object(food_plan_writes, "_is_mysql_session", return_value=True),
+            patch.object(food_plan_writes, "_probe_committed_mysql_row", return_value=(False, None)),
+        ):
+            res = self.client.post(
+                "/api/food-plan",
+                json={"food_id": food["id"], "plan_date": "2026-07-23", "meal_type": "dinner", "note": "池满测试"},
+            )
+        self.assertEqual(res.status_code, 409, res.text)
+        self.assertEqual(res.json()["detail"]["code"], "food_plan_targets_changed")
+        with self.SessionLocal() as db:
+            rows = list(db.scalars(select(FoodPlanItem).where(FoodPlanItem.food_id == food["id"])))
+            self.assertEqual(rows, [])

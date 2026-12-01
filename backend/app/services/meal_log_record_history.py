@@ -29,6 +29,7 @@ from app.schemas.meal_recording import (
     RevertMealRecordResponse,
 )
 from app.services.activity import ActivityHighlight, log_activity
+from app.services.food_plan_locking import FoodPlanConflict
 from app.services.food_plan_writes import restore_plan_items_to_planned
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
 from app.services.meal_log_foods import can_delete_record_created_food
@@ -584,9 +585,21 @@ def revert_record_operation(
     created_food_ids = _created_food_ids(operation)
     completed_plan_item_ids = _completed_plan_item_ids(operation)
 
-    # Pre-read effect entry Food IDs without row locks, then lock Foods then MealLog.
+    # Pre-read effect entry and completed plan Food IDs without row locks, then lock Foods then MealLog.
     effect_food_ids = _discover_effect_entry_food_ids(db, entry_ids=effect_entry_ids)
-    ordered_food_ids = _unique_sorted_ids([*effect_food_ids, *created_food_ids])
+    plan_food_ids = (
+        list(
+            db.scalars(
+                select(FoodPlanItem.food_id).where(
+                    FoodPlanItem.family_id == family_id,
+                    FoodPlanItem.id.in_(completed_plan_item_ids),
+                )
+            )
+        )
+        if completed_plan_item_ids
+        else []
+    )
+    ordered_food_ids = _unique_sorted_ids([*effect_food_ids, *created_food_ids, *plan_food_ids])
 
     locked_foods: dict[str, Food] = {}
     if ordered_food_ids:
@@ -617,6 +630,7 @@ def revert_record_operation(
                 .options(selectinload(FoodPlanItem.food))
                 .order_by(FoodPlanItem.id.asc())
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         if completed_plan_item_ids
@@ -636,19 +650,31 @@ def revert_record_operation(
             status_code=409,
         )
     for plan_item in completed_plan_items:
-        if plan_item.status != "cooked" or plan_item.meal_log_id != operation.meal_log_id:
+        if (
+            plan_item.status != "cooked"
+            or plan_item.meal_log_id != operation.meal_log_id
+            or plan_item.food_id not in locked_foods
+        ):
             raise MealRecordHistoryError(
                 "meal_record_plan_changed",
                 "本次记录关联的菜单计划已变化，无法撤销",
                 status_code=409,
             )
     if completed_plan_items:
-        restore_plan_items_to_planned(
-            db,
-            family_id=family_id,
-            user_id=actor_user_id,
-            plan_items=completed_plan_items,
-        )
+        try:
+            restore_plan_items_to_planned(
+                db,
+                family_id=family_id,
+                user_id=actor_user_id,
+                plan_items=completed_plan_items,
+                foods_by_id=locked_foods,
+            )
+        except FoodPlanConflict as exc:
+            raise MealRecordHistoryError(
+                "meal_record_plan_changed",
+                exc.message,
+                status_code=409,
+            ) from exc
 
     remaining_meal_log_payload: dict[str, Any] | None = None
     removed_food_ids: list[str] = []
