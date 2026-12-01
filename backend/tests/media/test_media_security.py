@@ -22,7 +22,9 @@ from app.db.session import get_db
 from app.main import app
 from app.models.domain import AIImageGenerationJob, Base, Family, Food, MediaAsset, Membership, User
 from app.ai.images.jobs import (
+    JOB_LOCK_STALE_AFTER,
     MAX_ATTEMPTS,
+    ImageGenerationWorker,
     claim_pending_image_generation_jobs,
     process_image_generation_job,
     recover_interrupted_image_generation_jobs,
@@ -588,8 +590,16 @@ class MediaSecurityTestCase(unittest.TestCase):
         retry_response = self.client.post(f"/api/media/ai-render/{job_id}/retry")
         self.assertEqual(retry_response.status_code, 400)
 
-    def test_startup_recovery_marks_interrupted_provider_attempt_uncertain(self) -> None:
-        response = self.client.post(
+    def test_startup_recovery_preserves_fresh_running_job_and_marks_stale_attempt_uncertain(self) -> None:
+        fresh_response = self.client.post(
+            "/api/media/ai-render",
+            json={
+                "mode": ImageGenerationMode.TEXT.value,
+                "entity_type": MediaEntityType.FOOD.value,
+                "title": "新鲜运行中番茄炒蛋",
+            },
+        )
+        stale_response = self.client.post(
             "/api/media/ai-render",
             json={
                 "mode": ImageGenerationMode.TEXT.value,
@@ -597,34 +607,47 @@ class MediaSecurityTestCase(unittest.TestCase):
                 "title": "番茄炒蛋",
             },
         )
-        self.assertEqual(response.status_code, 202)
-        job_id = response.json()["job_id"]
-        locked_at = utcnow()
+        self.assertEqual(fresh_response.status_code, 202)
+        self.assertEqual(stale_response.status_code, 202)
+        fresh_job_id = fresh_response.json()["job_id"]
+        stale_job_id = stale_response.json()["job_id"]
+        fresh_locked_at = utcnow()
+        stale_locked_at = utcnow() - JOB_LOCK_STALE_AFTER - timedelta(minutes=1)
         with self.SessionLocal() as db:
-            job = db.get(AIImageGenerationJob, job_id)
-            self.assertIsNotNone(job)
-            assert job is not None
-            job.status = "running"
-            job.error = "worker interrupted"
-            job.attempt_count = 1
-            job.locked_at = locked_at
-            job.started_at = locked_at
+            fresh_job = db.get(AIImageGenerationJob, fresh_job_id)
+            stale_job = db.get(AIImageGenerationJob, stale_job_id)
+            self.assertIsNotNone(fresh_job)
+            self.assertIsNotNone(stale_job)
+            assert fresh_job is not None and stale_job is not None
+            fresh_job.status = "running"
+            fresh_job.attempt_count = 1
+            fresh_job.locked_at = fresh_locked_at
+            fresh_job.started_at = fresh_locked_at
+
+            stale_job.status = "running"
+            stale_job.error = "worker interrupted"
+            stale_job.attempt_count = 1
+            stale_job.locked_at = stale_locked_at
+            stale_job.started_at = stale_locked_at
             db.commit()
 
-        with self.SessionLocal() as db:
-            recovered_count = recover_interrupted_image_generation_jobs(db, include_all_running=True)
-            self.assertEqual(recovered_count, 1)
+        worker = ImageGenerationWorker(session_factory=self.SessionLocal)
+        worker._recover_startup_jobs()
 
         with self.SessionLocal() as db:
-            job = db.get(AIImageGenerationJob, job_id)
-            self.assertIsNotNone(job)
-            assert job is not None
-            self.assertEqual(job.status, "failed")
-            self.assertEqual(job.error_code, "image_provider_outcome_uncertain")
-            self.assertEqual(job.provider_execution_status, "uncertain")
-            self.assertEqual(job.attempt_count, 1)
-            self.assertIsNone(job.locked_at)
-            self.assertIsNotNone(job.completed_at)
+            fresh_job = db.get(AIImageGenerationJob, fresh_job_id)
+            stale_job = db.get(AIImageGenerationJob, stale_job_id)
+            assert fresh_job is not None and stale_job is not None
+            self.assertEqual(fresh_job.status, "running")
+            self.assertIsNotNone(fresh_job.locked_at)
+            self.assertIsNone(fresh_job.error_code)
+
+            self.assertEqual(stale_job.status, "failed")
+            self.assertEqual(stale_job.error_code, "image_provider_outcome_uncertain")
+            self.assertEqual(stale_job.provider_execution_status, "uncertain")
+            self.assertEqual(stale_job.attempt_count, 1)
+            self.assertIsNone(stale_job.locked_at)
+            self.assertIsNotNone(stale_job.completed_at)
             claimed_ids = claim_pending_image_generation_jobs(db)
             self.assertEqual(claimed_ids, [])
 

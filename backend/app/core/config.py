@@ -20,8 +20,8 @@ class Settings(BaseSettings):
     mysql_database: str = "culina"
     mysql_user: str = "culina"
     mysql_password: str = ""
-    db_pool_size: int = 20
-    db_max_overflow: int = 30
+    db_pool_size: int = 8
+    db_max_overflow: int = 12
     db_pool_timeout_seconds: int = 15
     db_pool_recycle_seconds: int = 1800
     jwt_secret: str = LOCAL_DEVELOPMENT_JWT_SECRET

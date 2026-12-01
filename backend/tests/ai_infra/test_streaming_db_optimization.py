@@ -145,6 +145,10 @@ def test_in_process_cancel_signal_lifecycle() -> None:
 
 
 def test_engine_pool_kwargs_for_mysql_and_sqlite_and_validation() -> None:
+    default_kwargs = engine_pool_kwargs(Settings(_env_file=None))
+    assert default_kwargs["pool_size"] == 8
+    assert default_kwargs["max_overflow"] == 12
+
     mysql_settings = Settings(_env_file=None, db_pool_size=24, db_max_overflow=36, db_pool_timeout_seconds=12, db_pool_recycle_seconds=900)
     kwargs = engine_pool_kwargs(mysql_settings)
     assert kwargs["pool_pre_ping"] is True
