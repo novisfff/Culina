@@ -56,12 +56,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["recipes"])
 
 
-def _load_recipe(db: Session, *, family_id: str, recipe_id: str) -> Recipe:
-    recipe = db.scalar(
+def _load_recipe(db: Session, *, family_id: str, recipe_id: str, for_update: bool = False) -> Recipe:
+    statement = (
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == recipe_id)
         .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.steps), selectinload(Recipe.foods), selectinload(Recipe.cook_logs))
     )
+    if for_update:
+        statement = statement.execution_options(populate_existing=True).with_for_update()
+    recipe = db.scalar(statement)
     if recipe is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
     return recipe
@@ -386,7 +389,7 @@ def update_recipe(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    recipe = _load_recipe(db, family_id=membership.family_id, recipe_id=recipe_id)
+    recipe = _load_recipe(db, family_id=membership.family_id, recipe_id=recipe_id, for_update=True)
     previous_recipe_scene_tags = list(recipe.scene_tags or [])
     recipe.title = payload.title
     recipe.servings = payload.servings

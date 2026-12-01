@@ -62,6 +62,7 @@ def execute_recipe_draft(
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == str(payload.get("targetId")))
         .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.steps), selectinload(Recipe.foods), selectinload(Recipe.cook_logs))
+        .execution_options(populate_existing=True)
         .with_for_update()
     )
     if recipe is None:

@@ -175,20 +175,22 @@ def ensure_food_for_recipe(
                 prev_recipe_tags = merge_food_tags(previous_recipe_scene_tags)
                 prev_recipe_tag_set = set(prev_recipe_tags)
                 new_recipe_tag_set = set(new_recipe_tags)
-                removed_recipe_tags = prev_recipe_tag_set - new_recipe_tag_set
-                added_recipe_tags = [tag for tag in new_recipe_tags if tag not in prev_recipe_tag_set]
-                profile_tags = set(
-                    merge_food_tags(
-                        food.scene.split("、") if food.scene and food.scene != "日常" else [],
-                        food.flavor_tags,
+                if prev_recipe_tag_set == new_recipe_tag_set:
+                    next_scene_tags = current_scene_tags
+                else:
+                    removed_recipe_tags = prev_recipe_tag_set - new_recipe_tag_set
+                    profile_tags = set(
+                        merge_food_tags(
+                            food.scene.split("、") if food.scene and food.scene != "日常" else [],
+                            food.flavor_tags,
+                        )
                     )
-                )
-                preserved_tags = [
-                    tag
-                    for tag in current_scene_tags
-                    if tag not in removed_recipe_tags or tag in profile_tags
-                ]
-                next_scene_tags = merge_food_tags(preserved_tags, added_recipe_tags)
+                    preserved_tags = [
+                        tag
+                        for tag in current_scene_tags
+                        if tag not in removed_recipe_tags or tag in profile_tags
+                    ]
+                    next_scene_tags = merge_food_tags(preserved_tags, new_recipe_tags)
             else:
                 next_scene_tags = merge_food_tags(current_scene_tags, new_recipe_tags)
 

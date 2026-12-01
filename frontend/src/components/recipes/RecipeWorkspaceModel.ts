@@ -310,7 +310,7 @@ export function buildFormFromRecipe(recipe: Recipe): { form: RecipeFormState; in
       difficulty: recipe.difficulty,
       steps: recipe.steps.length > 0 ? recipe.steps.map(buildRecipeStepDraft) : [createEmptyRecipeStepDraft('step-1')],
       tips: recipe.tips,
-      sceneTags: '',
+      sceneTags: (recipe.scene_tags ?? []).join('、'),
       images: recipe.images[0] ? { generatedAsset: recipe.images[0] } : emptyImages(),
       autoCreateFood: false,
     },

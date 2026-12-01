@@ -981,3 +981,57 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 )
             )
             self.assertEqual([asset.id for asset in bound_assets], [approval_ai_media.id])
+
+    def test_legacy_recipe_with_empty_food_scene_tags_syncs_all_current_tags_when_appending(self) -> None:
+        recipe = self.create_recipe(auto_create_food=True)
+        recipe_id = recipe["id"]
+
+        # Simulate a pre-upgrade DB state where recipe had ["工作日晚餐"] while linked food had [].
+        with self.SessionLocal() as db:
+            linked_food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.recipe_id == recipe_id))
+            assert linked_food is not None
+            linked_food.scene_tags = []
+            db.commit()
+
+        append_resp = self.client.patch(
+            f"/api/recipes/{recipe_id}",
+            json={
+                "title": recipe["title"],
+                "servings": 2,
+                "prep_minutes": 15,
+                "difficulty": "easy",
+                "ingredient_items": recipe["ingredient_items"],
+                "steps": [{"text": "先炒蛋"}, {"text": "合炒"}],
+                "tips": "追加场景标签",
+                "scene_tags": ["工作日晚餐", "周末"],
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(append_resp.status_code, 200, append_resp.text)
+        synced = next(item for item in self.client.get("/api/foods").json() if item["recipe_id"] == recipe_id)
+        self.assertEqual(synced["scene_tags"], ["工作日晚餐", "周末"])
+
+        # Repeat with a pre-upgrade food that already had a custom tag ["带饭"] but missed the old recipe tag.
+        with self.SessionLocal() as db:
+            linked_food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.recipe_id == recipe_id))
+            assert linked_food is not None
+            linked_food.scene_tags = ["带饭"]
+            db.commit()
+
+        append_again = self.client.patch(
+            f"/api/recipes/{recipe_id}",
+            json={
+                "title": recipe["title"],
+                "servings": 2,
+                "prep_minutes": 15,
+                "difficulty": "easy",
+                "ingredient_items": recipe["ingredient_items"],
+                "steps": [{"text": "先炒蛋"}, {"text": "合炒"}],
+                "tips": "再次追加场景标签",
+                "scene_tags": ["工作日晚餐", "周末", "快手"],
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(append_again.status_code, 200, append_again.text)
+        synced_again = next(item for item in self.client.get("/api/foods").json() if item["recipe_id"] == recipe_id)
+        self.assertEqual(synced_again["scene_tags"], ["带饭", "工作日晚餐", "周末", "快手"])

@@ -232,3 +232,107 @@ def test_recipe_update_refreshes_preloaded_food_version_after_concurrent_favorit
         assert final_food.favorite is True
         assert final_food.scene_tags == ["聚餐"]
         assert final_food.type == FoodType.SELF_MADE.value
+
+
+def test_concurrent_recipe_tag_updates_do_not_leave_replaced_tag_on_food(
+    mysql_recipe_sync_context: dict[str, Any],
+) -> None:
+    from app.api.recipes import _load_recipe
+
+    SessionLocal = mysql_recipe_sync_context["SessionLocal"]
+    family_id = mysql_recipe_sync_context["family_id"]
+    user_id = mysql_recipe_sync_context["user_id"]
+
+    with SessionLocal() as db:
+        recipe = Recipe(
+            id="recipe-concurrent-tags",
+            family_id=family_id,
+            title="宫保鸡丁",
+            servings=2,
+            prep_minutes=20,
+            difficulty=Difficulty.MEDIUM,
+            tips="",
+            scene_tags=["工作日晚餐"],
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add(recipe)
+        db.flush()
+        food, _ = ensure_food_for_recipe(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            recipe=recipe,
+            sync_media=False,
+        )
+        db.commit()
+        food_id = food.id
+
+    a_locked = threading.Event()
+    b_snapshot_ready = threading.Event()
+    errors: list[BaseException] = []
+
+    def _worker_a() -> None:
+        try:
+            with SessionLocal() as db_a:
+                recipe_a = _load_recipe(db_a, family_id=family_id, recipe_id="recipe-concurrent-tags", for_update=True)
+                a_locked.set()
+                assert b_snapshot_ready.wait(timeout=15.0)
+                prev_tags = list(recipe_a.scene_tags or [])
+                recipe_a.scene_tags = ["周末"]
+                ensure_food_for_recipe(
+                    db_a,
+                    family_id=family_id,
+                    user_id=user_id,
+                    recipe=recipe_a,
+                    sync_media=False,
+                    previous_recipe_scene_tags=prev_tags,
+                )
+                db_a.commit()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    def _worker_b() -> None:
+        try:
+            with SessionLocal() as db_b:
+                # Open a REPEATABLE READ snapshot seeing the original ["工作日晚餐"]
+                # before worker A commits ["周末"].
+                snapshot_tags = db_b.scalar(
+                    select(Recipe.scene_tags).where(Recipe.family_id == family_id, Recipe.id == "recipe-concurrent-tags")
+                )
+                assert snapshot_tags == ["工作日晚餐"]
+                assert a_locked.wait(timeout=15.0)
+                b_snapshot_ready.set()
+                # Locking read with populate_existing=True must observe A's committed ["周末"].
+                recipe_b = _load_recipe(db_b, family_id=family_id, recipe_id="recipe-concurrent-tags", for_update=True)
+                prev_tags = list(recipe_b.scene_tags or [])
+                assert prev_tags == ["周末"]
+                recipe_b.scene_tags = ["带饭"]
+                ensure_food_for_recipe(
+                    db_b,
+                    family_id=family_id,
+                    user_id=user_id,
+                    recipe=recipe_b,
+                    sync_media=False,
+                    previous_recipe_scene_tags=prev_tags,
+                )
+                db_b.commit()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t_a = threading.Thread(target=_worker_a, daemon=True)
+    t_b = threading.Thread(target=_worker_b, daemon=True)
+    t_a.start()
+    t_b.start()
+    t_a.join(timeout=25.0)
+    t_b.join(timeout=25.0)
+    assert not t_a.is_alive() and not t_b.is_alive()
+    if errors:
+        raise errors[0]
+
+    with SessionLocal() as verify_db:
+        final_recipe = verify_db.get(Recipe, "recipe-concurrent-tags")
+        final_food = verify_db.get(Food, food_id)
+        assert final_recipe is not None and final_food is not None
+        assert final_recipe.scene_tags == ["带饭"]
+        assert final_food.scene_tags == ["带饭"]
