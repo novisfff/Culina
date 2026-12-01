@@ -438,6 +438,7 @@ class Recipe(AuditMixin, Base):
     difficulty: Mapped[Difficulty] = mapped_column(SqlEnum(Difficulty, native_enum=False), nullable=False)
     tips: Mapped[str] = mapped_column(Text, default="", nullable=False)
     scene_tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     family: Mapped["Family"] = relationship(back_populates="recipes")
     ingredient_items: Mapped[list["RecipeIngredient"]] = relationship(
@@ -456,6 +457,8 @@ class Recipe(AuditMixin, Base):
         cascade="all, delete-orphan",
         order_by=lambda: RecipeCookLog.created_at.desc(),
     )
+
+    __mapper_args__ = {"version_id_col": row_version}
 
 
 class RecipeIngredient(Base):

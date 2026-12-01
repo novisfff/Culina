@@ -74,6 +74,7 @@ class RecipeOut(BaseModel):
     scene_tags: list[str] = Field(default_factory=list)
     images: list[MediaAssetOut]
     cook_logs: list[RecipeCookLogOut] = Field(default_factory=list)
+    row_version: int = 1
     created_at: datetime
     updated_at: datetime
     created_by: str | None = None
