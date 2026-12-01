@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     refresh_rotation_grace_seconds: int = 10
     media_max_upload_bytes: int = 30 * 1024 * 1024
     media_max_image_pixels: int = 36_000_000
+    media_family_quota_bytes: int = 2 * 1024 * 1024 * 1024
+    media_gc_enabled: bool = True
+    media_gc_interval_seconds: int = 3600
+    media_gc_orphan_ttl_hours: int = 24
+    media_gc_batch_size: int = 100
     media_access_url_ttl_seconds: int = 3600
     media_storage_backend: str = "minio"
     media_local_root: str = "storage/media"
@@ -178,6 +183,14 @@ class Settings(BaseSettings):
             raise ValueError("FAMILY_MODEL_REALTIME_SESSION_MAX_SECONDS must be positive")
         if self.media_max_image_pixels <= 0:
             raise ValueError("MEDIA_MAX_IMAGE_PIXELS must be positive")
+        if self.media_family_quota_bytes < 0:
+            raise ValueError("MEDIA_FAMILY_QUOTA_BYTES must be non-negative")
+        if self.media_gc_interval_seconds <= 0:
+            raise ValueError("MEDIA_GC_INTERVAL_SECONDS must be positive")
+        if self.media_gc_orphan_ttl_hours <= 0:
+            raise ValueError("MEDIA_GC_ORPHAN_TTL_HOURS must be positive")
+        if self.media_gc_batch_size <= 0:
+            raise ValueError("MEDIA_GC_BATCH_SIZE must be positive")
         media_storage_backend = self.media_storage_backend.strip().lower()
         if media_storage_backend not in {"minio", "local"}:
             raise ValueError("MEDIA_STORAGE_BACKEND must be minio or local")

@@ -563,6 +563,7 @@ def _bind_generated_asset_to_target(
     if append_to_existing:
         generated.entity_type = job.target_entity_type
         generated.entity_id = job.target_entity_id
+        generated.detached_at = None
         if job.target_entity_type == "recipe":
             _sync_recipe_image_to_food(db, job=job, generated=generated, append_to_existing=True)
         if locked_meal_log is not None and bump_parent:
@@ -570,11 +571,14 @@ def _bind_generated_asset_to_target(
         job.bind_status = "bound"
         return "bound"
 
+    detached_at = utcnow()
     for asset in current_assets:
         asset.entity_type = None
         asset.entity_id = None
+        asset.detached_at = detached_at
     generated.entity_type = job.target_entity_type
     generated.entity_id = job.target_entity_id
+    generated.detached_at = None
     if job.target_entity_type == "recipe":
         _sync_recipe_image_to_food(db, job=job, generated=generated)
     if locked_meal_log is not None and bump_parent:
@@ -605,9 +609,11 @@ def _sync_recipe_image_to_food(db: Session, *, job: AIImageGenerationJob, genera
         current_food_assets = []
     if any(asset.source != MediaSource.AI for asset in current_food_assets):
         return
+    detached_at = utcnow()
     for asset in current_food_assets:
         asset.entity_type = None
         asset.entity_id = None
+        asset.detached_at = detached_at
     db.add(
         MediaAsset(
             id=create_id("photo"),

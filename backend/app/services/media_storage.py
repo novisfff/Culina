@@ -321,10 +321,18 @@ class LocalMediaStorage:
 
     def remove_object(self, object_key: str) -> None:
         try:
+            root_resolved = self._validated_root(create=False)
             target = self._safe_target_path(object_key, create_parents=False)
         except (ValueError, RuntimeError):
             return
         try:
             target.unlink(missing_ok=True)
         except OSError:
-            pass
+            return
+        current = target.parent
+        while current != root_resolved and current.is_relative_to(root_resolved):
+            try:
+                current.rmdir()
+            except OSError:
+                break
+            current = current.parent

@@ -123,3 +123,11 @@ def test_media_storage_backend_validation_and_local_production_mode() -> None:
         Settings(_env_file=None, media_storage_backend="local", media_local_root="   ")
     with pytest.raises(ValueError, match="MEDIA_MAX_IMAGE_PIXELS"):
         Settings(_env_file=None, media_max_image_pixels=0)
+    with pytest.raises(ValueError, match="MEDIA_FAMILY_QUOTA_BYTES"):
+        Settings(_env_file=None, media_family_quota_bytes=-1)
+    with pytest.raises(ValueError, match="MEDIA_GC_INTERVAL_SECONDS"):
+        Settings(_env_file=None, media_gc_interval_seconds=0)
+    with pytest.raises(ValueError, match="MEDIA_GC_ORPHAN_TTL_HOURS"):
+        Settings(_env_file=None, media_gc_orphan_ttl_hours=0)
+    with pytest.raises(ValueError, match="MEDIA_GC_BATCH_SIZE"):
+        Settings(_env_file=None, media_gc_batch_size=0)

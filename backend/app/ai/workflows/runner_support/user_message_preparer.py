@@ -344,6 +344,7 @@ class UserMessagePreparer:
         for asset in attachment_assets:
             asset.entity_type = "ai_message"
             asset.entity_id = message_id
+            asset.detached_at = None
         if attachment_assets:
             self.db.flush()
 

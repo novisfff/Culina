@@ -30,6 +30,7 @@ from app.db.session import SessionLocal
 from app.services.model_usage.maintenance import ModelUsageMaintenanceWorker
 from app.services.model_usage.preflight import run_model_usage_preflight
 from app.services.media import ensure_media_bucket
+from app.services.media_gc import MediaGarbageCollector
 from app.services.family_model_settings.maintenance import (
     FamilyModelSettingsMaintenanceWorker,
 )
@@ -150,10 +151,12 @@ async def lifespan(app: FastAPI):
                 current_settings=settings,
             )
     ensure_media_bucket()
+    media_gc_enabled = bool(getattr(settings, "media_gc_enabled", False))
     image_worker = ImageGenerationWorker()
     search_index_worker = SearchIndexWorker()
     model_usage_worker = ModelUsageMaintenanceWorker()
     family_model_settings_worker = FamilyModelSettingsMaintenanceWorker()
+    media_gc_worker = MediaGarbageCollector()
     run_recovery_worker = RunRecoveryWorker()
     run_recovery_worker.start()
     image_worker.start()
@@ -162,13 +165,20 @@ async def lifespan(app: FastAPI):
         model_usage_worker.start()
     if settings.family_model_maintenance_enabled:
         family_model_settings_worker.start()
+    if media_gc_enabled:
+        media_gc_worker.start()
     logger.info("AI image generation worker started")
     logger.info("Search index worker started")
     if settings.model_usage_maintenance_enabled:
         logger.info("Model usage maintenance worker started")
     if settings.family_model_maintenance_enabled:
         logger.info("Family model settings maintenance worker started")
+    if media_gc_enabled:
+        logger.info("Media garbage collector started")
     yield
+    if media_gc_enabled:
+        media_gc_worker.stop()
+        logger.info("Media garbage collector stopped")
     run_recovery_worker.stop()
     if settings.family_model_maintenance_enabled:
         family_model_settings_worker.stop()

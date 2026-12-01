@@ -83,6 +83,8 @@ def purge_ai_conversation_user_data(
     )
 
     if message_ids:
+        from app.core.utils import utcnow
+
         db.execute(
             update(MediaAsset)
             .where(
@@ -90,7 +92,7 @@ def purge_ai_conversation_user_data(
                 MediaAsset.entity_type == "ai_message",
                 MediaAsset.entity_id.in_(message_ids),
             )
-            .values(entity_type=None, entity_id=None)
+            .values(entity_type=None, entity_id=None, detached_at=utcnow())
         )
     if approval_ids:
         db.execute(

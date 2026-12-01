@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import HTTPException, UploadFile, status
 from minio import Minio
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -25,6 +25,7 @@ from app.services.media_storage import (
 )
 
 DEFAULT_MEDIA_MAX_IMAGE_PIXELS = 36_000_000
+DEFAULT_MEDIA_FAMILY_QUOTA_BYTES = 2 * 1024 * 1024 * 1024
 # Bound Pillow's global decompression bomb limit alongside per-request checks.
 Image.MAX_IMAGE_PIXELS = max(DEFAULT_MEDIA_MAX_IMAGE_PIXELS, 64_000_000)
 
@@ -406,6 +407,54 @@ def _read_validated_upload(upload: UploadFile, max_bytes: int) -> tuple[bytes, s
     return payload, detected_type, decoded_image
 
 
+def _variants_total_bytes(variants: dict[str, Any] | None) -> int:
+    if not variants:
+        return 0
+    total = 0
+    for value in variants.values():
+        if isinstance(value, dict):
+            byte_size = value.get("byte_size")
+            if isinstance(byte_size, int) and byte_size > 0:
+                total += byte_size
+    return total
+
+
+def _configured_family_quota_bytes() -> int:
+    settings = get_settings()
+    raw = getattr(settings, "media_family_quota_bytes", DEFAULT_MEDIA_FAMILY_QUOTA_BYTES)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MEDIA_FAMILY_QUOTA_BYTES
+    return max(0, value)
+
+
+def get_family_media_usage_bytes(db: Session, *, family_id: str) -> int:
+    used = db.scalar(
+        select(func.coalesce(func.sum(MediaAsset.size_bytes), 0)).where(
+            MediaAsset.family_id == family_id
+        )
+    )
+    return int(used or 0)
+
+
+def _enforce_family_media_quota(
+    db: Session,
+    *,
+    family_id: str,
+    incoming_bytes: int,
+) -> None:
+    quota_bytes = _configured_family_quota_bytes()
+    if quota_bytes <= 0 or incoming_bytes <= 0:
+        return
+    used_bytes = get_family_media_usage_bytes(db, family_id=family_id)
+    if used_bytes + incoming_bytes > quota_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+            detail="家庭媒体存储空间已达到上限，请清理不需要的图片后再试",
+        )
+
+
 def save_upload(
     db: Session,
     *,
@@ -417,11 +466,20 @@ def save_upload(
 ) -> MediaAsset:
     settings = get_settings()
     payload, content_type, decoded_image = _read_validated_upload(upload, settings.media_max_upload_bytes)
+    try:
+        _enforce_family_media_quota(db, family_id=family_id, incoming_bytes=len(payload))
+    except Exception:
+        decoded_image.close()
+        raise
     suffix = ALLOWED_CONTENT_TYPES[content_type]
 
     file_name = f"{_sanitize_basename(Path(upload.filename or 'media').stem)}_{uuid4().hex}{suffix}"
     object_key = _object_key(family_id=family_id, file_name=file_name)
-    _put_media_object(object_key=object_key, payload=payload, content_type=content_type)
+    try:
+        _put_media_object(object_key=object_key, payload=payload, content_type=content_type)
+    except Exception:
+        decoded_image.close()
+        raise
 
     asset_id = create_id("photo")
     try:
@@ -434,6 +492,7 @@ def save_upload(
     finally:
         decoded_image.close()
 
+    total_bytes = len(payload) + _variants_total_bytes(variants)
     asset = MediaAsset(
         id=asset_id,
         family_id=family_id,
@@ -443,10 +502,12 @@ def save_upload(
         source=source,
         alt=alt or (upload.filename or file_name),
         variants=variants or None,
+        size_bytes=total_bytes,
         created_at=utcnow(),
         created_by=user_id,
     )
     try:
+        _enforce_family_media_quota(db, family_id=family_id, incoming_bytes=total_bytes)
         db.add(asset)
         db.flush()
     except Exception:
@@ -469,9 +530,11 @@ def save_svg_asset(
     style_key: str | None = None,
     prompt_version: str | None = None,
 ) -> MediaAsset:
+    svg_bytes = svg_markup.encode("utf-8")
+    _enforce_family_media_quota(db, family_id=family_id, incoming_bytes=len(svg_bytes))
     file_name = f"{_sanitize_basename(title)}_{uuid4().hex}.svg"
     object_key = _object_key(family_id=family_id, file_name=file_name)
-    _put_media_object(object_key=object_key, payload=svg_markup.encode("utf-8"), content_type="image/svg+xml")
+    _put_media_object(object_key=object_key, payload=svg_bytes, content_type="image/svg+xml")
 
     asset = MediaAsset(
         id=create_id("photo"),
@@ -485,6 +548,7 @@ def save_svg_asset(
         reference_media_id=reference_media_id,
         style_key=style_key,
         prompt_version=prompt_version,
+        size_bytes=len(svg_bytes),
         created_at=utcnow(),
         created_by=user_id,
     )
@@ -537,11 +601,17 @@ def save_generated_asset(
         if content_type in ALLOWED_CONTENT_TYPES
         else None
     )
-    _put_media_object(
-        object_key=object_key,
-        payload=binary_payload,
-        content_type=content_type,
-    )
+    try:
+        _enforce_family_media_quota(db, family_id=family_id, incoming_bytes=len(binary_payload))
+        _put_media_object(
+            object_key=object_key,
+            payload=binary_payload,
+            content_type=content_type,
+        )
+    except Exception:
+        if decoded_image is not None:
+            decoded_image.close()
+        raise
 
     asset_id = create_id("photo")
     try:
@@ -558,6 +628,7 @@ def save_generated_asset(
     finally:
         if decoded_image is not None:
             decoded_image.close()
+    total_bytes = len(binary_payload) + _variants_total_bytes(variants)
     asset = MediaAsset(
         id=asset_id,
         family_id=family_id,
@@ -571,10 +642,12 @@ def save_generated_asset(
         style_key=style_key,
         prompt_version=prompt_version,
         variants=variants or None,
+        size_bytes=total_bytes,
         created_at=utcnow(),
         created_by=user_id,
     )
     try:
+        _enforce_family_media_quota(db, family_id=family_id, incoming_bytes=total_bytes)
         db.add(asset)
         db.flush()
     except Exception:
@@ -649,6 +722,7 @@ def bind_media_assets(
     for asset in assets:
         asset.entity_type = entity_type
         asset.entity_id = entity_id
+        asset.detached_at = None
     if assets:
         db.flush()
     return assets
@@ -663,6 +737,7 @@ def replace_media_assets(
     entity_id: str,
 ) -> list[MediaAsset]:
     assets = _validated_binding_assets(db, family_id=family_id, media_ids=media_ids)
+    keep_ids = {asset.id for asset in assets}
     current_assets = list(
         db.scalars(
             select(MediaAsset).where(
@@ -672,13 +747,18 @@ def replace_media_assets(
             )
         )
     )
+    detached_at = utcnow()
     for asset in current_assets:
+        if asset.id in keep_ids:
+            continue
         asset.entity_type = None
         asset.entity_id = None
+        asset.detached_at = detached_at
 
     for asset in assets:
         asset.entity_type = entity_type
         asset.entity_id = entity_id
+        asset.detached_at = None
     # An empty selection still detaches existing media, but leaves flushing to
     # the caller so unrelated entity edits do not advance their version early.
     if assets:
