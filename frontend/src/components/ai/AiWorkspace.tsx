@@ -696,6 +696,7 @@ export function AiWorkspace({
       description: [ingredient.category, ingredient.default_unit].filter(Boolean).join(' · '),
       imageUrl: resolveMediaUrl(ingredient.image, 'thumb') ?? '/assets/ai-food-ingredient-placeholder.png',
       unit: ingredient.default_unit,
+      quantityTrackingMode: ingredient.quantity_tracking_mode,
     }));
   }, []);
   useEffect(() => {

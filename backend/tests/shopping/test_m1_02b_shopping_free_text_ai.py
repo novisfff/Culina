@@ -289,3 +289,282 @@ def test_ai_free_text_shopping_draft_executes_create_and_update_cleanly(
             )
         )
         assert len(logs) == 2
+
+
+def test_ai_free_text_restore_requires_manual_confirmation_even_in_mixed_batch(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        bound_done = ShoppingListItem(
+            id="shopping-bound-done",
+            family_id=shopping_api_context.family_id,
+            ingredient_id=shopping_api_context.ingredient_id,
+            food_id=None,
+            title="鸡蛋",
+            quantity=Decimal("1.00"),
+            unit="盒",
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            display_label=None,
+            reason="早餐",
+            done=True,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        free_done = ShoppingListItem(
+            id="shopping-free-done",
+            family_id=shopping_api_context.family_id,
+            ingredient_id=None,
+            food_id=None,
+            title="保鲜膜",
+            quantity=Decimal("1.00"),
+            unit="卷",
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            display_label=None,
+            reason="厨房耗材",
+            done=True,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        db.add_all([bound_done, free_done])
+        db.commit()
+
+        auth = EffectiveAuthorization(
+            enabled=True,
+            source="catalog_default",
+            snapshot={"source": "catalog_default"},
+            reason_codes=(),
+        )
+        trusted_sources = {
+            "art-restore": TrustedResolutionSource(
+                kind="conversation_artifact",
+                reference_id="art-restore",
+                family_id=shopping_api_context.family_id,
+                entity_versions={
+                    bound_done.id: bound_done.updated_at.isoformat(),
+                    free_done.id: free_done.updated_at.isoformat(),
+                },
+                entity_values={
+                    bound_done.id: {"title": "鸡蛋", "done": True},
+                    free_done.id: {"title": "保鲜膜", "done": True},
+                },
+            )
+        }
+
+        # Single free-text restore and mixed (bound + free-text) restore must both route to manual_confirmation.
+        for targets in ([free_done], [bound_done, free_done]):
+            restore_payload = normalize_shopping_list_draft(
+                db,
+                family_id=shopping_api_context.family_id,
+                conversation_id="conv-free-restore",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": f"op-restore-{row.id}",
+                            "action": "set_done",
+                            "targetId": row.id,
+                            "baseUpdatedAt": row.updated_at.isoformat(),
+                            "payload": {"done": False, "reason": ""},
+                        }
+                        for row in targets
+                    ],
+                },
+            )
+            _, decision = auto_execution_policy_registry.evaluate_draft(
+                db=db,
+                family_id=shopping_api_context.family_id,
+                actor_user_id=shopping_api_context.user_id,
+                draft_type="shopping_list",
+                payload=restore_payload,
+                evidence_input={
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [
+                        {
+                            "fields": [f"operations[{i}].action", f"operations[{i}].payload.done"],
+                            "text": "恢复待买",
+                        }
+                        for i in range(len(targets))
+                    ],
+                    "resolutionSources": [
+                        {"field": f"operations[{i}].targetId", "source": "art-restore", "entityId": row.id}
+                        for i, row in enumerate(targets)
+                    ],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                current_message="把鸡蛋和保鲜膜恢复待买",
+                trusted_resolution_sources=trusted_sources,
+                authorization=auth,
+                auto_execution_attempted=False,
+                has_continuation=False,
+                is_composite=False,
+                has_external_side_effect=False,
+                registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
+            )
+            assert decision.route == "manual_confirmation"
+
+        # Manual execution of a mixed restore batch containing free-text must not capture auto-revert context.
+        mixed_payload = normalize_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            conversation_id="conv-free-restore",
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-restore-bound",
+                        "action": "set_done",
+                        "targetId": bound_done.id,
+                        "baseUpdatedAt": bound_done.updated_at.isoformat(),
+                        "payload": {"done": False, "reason": ""},
+                    },
+                    {
+                        "operationId": "op-restore-free",
+                        "action": "set_done",
+                        "targetId": free_done.id,
+                        "baseUpdatedAt": free_done.updated_at.isoformat(),
+                        "payload": {"done": False, "reason": ""},
+                    },
+                ],
+            },
+        )
+        restore_receipt = execute_shopping_list_draft_receipt(
+            DraftExecuteContext(
+                db=db,
+                family_id=shopping_api_context.family_id,
+                user_id=shopping_api_context.user_id,
+                draft_type="shopping_list",
+                payload=mixed_payload,
+                assert_updated_at_matches=_noop_updated_at,
+                concurrency_strategy="entity_version",
+                operation_idempotency_key="op-mixed-restore",
+                conversation_id="conv-free-restore",
+                committed_at=utcnow(),
+                revertible_until=utcnow(),
+            )
+        )
+        db.commit()
+        assert restore_receipt.revert_adapter_key is None
+        assert restore_receipt.revert_context is None
+        assert db.get(ShoppingListItem, free_done.id).done is False
+        assert db.get(ShoppingListItem, bound_done.id).done is False
+
+
+def test_ai_shopping_update_preserves_omitted_fields_and_honors_explicit_unbind(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        free_item = ShoppingListItem(
+            id="shopping-free-patch",
+            family_id=shopping_api_context.family_id,
+            ingredient_id=None,
+            food_id=None,
+            title="保鲜膜",
+            quantity=Decimal("3.00"),
+            unit="卷",
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            display_label=None,
+            reason="厨房用",
+            done=False,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        db.add(free_item)
+        db.commit()
+
+        # Partial free-text update: only changing title preserves quantity, unit, and reason.
+        free_patch = normalize_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            conversation_id="conv-patch",
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-patch-free",
+                        "action": "update",
+                        "targetId": free_item.id,
+                        "baseUpdatedAt": free_item.updated_at.isoformat(),
+                        "payload": {"title": "加厚保鲜膜"},
+                    }
+                ],
+            },
+        )
+        assert free_patch["operations"][0]["payload"] == {
+            "title": "加厚保鲜膜",
+            "quantity": 3.0,
+            "unit": "卷",
+            "ingredient_id": None,
+            "food_id": None,
+            "quantity_mode": "track_quantity",
+            "display_label": None,
+            "reason": "厨房用",
+        }
+
+        # Partial bound ingredient update: omitting ingredient_id & reason preserves binding and reason.
+        bound_item = db.get(ShoppingListItem, shopping_api_context.item_id)
+        assert bound_item is not None
+        bound_item.reason = "做番茄炒蛋"
+        db.commit()
+
+        bound_patch = normalize_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            conversation_id="conv-patch",
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-patch-bound",
+                        "action": "update",
+                        "targetId": bound_item.id,
+                        "baseUpdatedAt": bound_item.updated_at.isoformat(),
+                        "payload": {"quantity": 5},
+                    }
+                ],
+            },
+        )
+        assert bound_patch["operations"][0]["payload"]["ingredient_id"] == shopping_api_context.ingredient_id
+        assert bound_patch["operations"][0]["payload"]["food_id"] is None
+        assert bound_patch["operations"][0]["payload"]["quantity"] == 5.0
+        assert bound_patch["operations"][0]["payload"]["unit"] == bound_item.unit
+        assert bound_patch["operations"][0]["payload"]["reason"] == "做番茄炒蛋"
+
+        # Explicit unbind (ingredient_id=None, food_id=None) and explicit reason="" both take effect.
+        unbind_patch = normalize_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            conversation_id="conv-patch",
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-unbind-bound",
+                        "action": "update",
+                        "targetId": bound_item.id,
+                        "baseUpdatedAt": bound_item.updated_at.isoformat(),
+                        "payload": {
+                            "ingredient_id": None,
+                            "food_id": None,
+                            "title": "散装小番茄",
+                            "reason": "",
+                        },
+                    }
+                ],
+            },
+        )
+        assert unbind_patch["operations"][0]["payload"] == {
+            "title": "散装小番茄",
+            "quantity": float(bound_item.quantity),
+            "unit": bound_item.unit,
+            "ingredient_id": None,
+            "food_id": None,
+            "quantity_mode": bound_item.quantity_mode.value,
+            "display_label": bound_item.display_label,
+            "reason": "",
+        }

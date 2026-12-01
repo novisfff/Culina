@@ -330,20 +330,41 @@ export function AiShoppingListDraftView(props: {
             disabled={props.readonly}
             selectedOption={selectedIngredient}
             loadOptions={props.onLoadResourceOptions}
-            onSelect={(option) => patchItem({
-              ingredientId: option.id,
-              ingredient_id: option.id,
-              foodId: '',
-              food_id: null,
-              title: option.label,
-              unit: option.unit || record.unit,
-            })}
+            onSelect={(option) => {
+              const nextMode = option.quantityTrackingMode;
+              const modePatch = nextMode === 'not_track_quantity'
+                ? {
+                    quantityMode: 'not_track_quantity',
+                    quantity_mode: 'not_track_quantity',
+                    quantity: 1,
+                    displayLabel: record.displayLabel || '需要补充',
+                    display_label: record.displayLabel || '需要补充',
+                  }
+                : nextMode === 'track_quantity'
+                  ? {
+                      quantityMode: 'track_quantity',
+                      quantity_mode: 'track_quantity',
+                      quantity: typeof record.quantity === 'number' && record.quantity > 0 ? record.quantity : 1,
+                      displayLabel: null,
+                      display_label: null,
+                    }
+                  : {};
+              patchItem({
+                ingredientId: option.id,
+                ingredient_id: option.id,
+                foodId: '',
+                food_id: null,
+                title: option.label,
+                unit: option.unit || record.unit,
+                ...modePatch,
+              });
+            }}
           />
         )}
         <ApprovalSelectField
           label="数量填写方式"
           value={record.quantityMode}
-          disabled={props.readonly}
+          disabled={props.readonly || isBoundFood || Boolean(selectedIngredient?.quantityTrackingMode)}
           options={QUANTITY_MODE_OPTIONS}
           onChange={(next) => patchItem({ quantityMode: next, quantity_mode: next })}
         />

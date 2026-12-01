@@ -27,6 +27,7 @@ export type AiResourceOption = {
   description?: string;
   imageUrl?: string;
   unit?: string;
+  quantityTrackingMode?: 'track_quantity' | 'not_track_quantity';
   foodType?: string;
   stockQuantity?: number | null;
 };

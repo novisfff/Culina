@@ -1154,6 +1154,66 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
+  it('syncs quantityMode from the selected ingredient profile when binding a free-text shopping item', async () => {
+    const pending = shoppingApproval({
+      initial_values: {
+        draft: {
+          draftType: 'shopping_list',
+          schemaVersion: 'shopping_list.v1',
+          items: [{ title: '海盐', quantityMode: 'track_quantity', quantity: 3, unit: '袋', reason: '调味' }],
+        },
+      },
+    });
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const ingredients = [
+      {
+        id: 'ingredient-salt',
+        name: '食盐',
+        category: '调味',
+        default_unit: '袋',
+        quantity_tracking_mode: 'not_track_quantity',
+      },
+    ] as Ingredient[];
+    const rendered = await renderWithQuery(<ApprovalPanel approval={pending} ingredients={ingredients} onDecision={decideSpy} />);
+
+    expect(rendered.container.querySelector('.ai-shopping-list-item-card input[type="number"]')?.getAttribute('value')).toBe('3');
+    const ingredientInput = rendered.container.querySelector<HTMLInputElement>('.ai-shopping-list-draft-editor .ai-resource-field-ingredient input');
+    await act(async () => {
+      ingredientInput?.focus();
+    });
+    await waitForAsync();
+
+    const saltOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button'))
+      .find((button) => button.textContent?.includes('食盐'));
+    expect(saltOption).toBeTruthy();
+    await act(async () => {
+      saltOption?.click();
+    });
+
+    expect(rendered.container.querySelector('.ai-shopping-list-summary-card')?.textContent).toContain('只记录是否有库存1 项');
+    expect(rendered.container.querySelector('.ai-shopping-list-item-card input[type="number"]')).toBeNull();
+    expect(rendered.container.querySelector('.ai-shopping-list-item-card')?.textContent).toContain('需要补充');
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    expect(decideSpy.mock.calls[0]?.[2]?.draft).toMatchObject({
+      items: [
+        expect.objectContaining({
+          ingredient_id: 'ingredient-salt',
+          title: '食盐',
+          quantity_mode: 'not_track_quantity',
+          quantity: 1,
+          display_label: '需要补充',
+        }),
+      ],
+    });
+    rendered.unmount();
+  });
+
   it('shows resolved shopping list approvals as compact summaries without disabled forms', async () => {
     const resolved = shoppingApproval({
       status: 'approved',

@@ -400,10 +400,14 @@ def _apply_shopping_item_operations(
                 )
             except ShoppingItemNotFoundError as exc:
                 raise AIConflictError("购物项不存在或已被删除") from exc
-            if eligible_mode == "restore" and before_done and not done:
-                captured_items.append(
-                    _shopping_revert_item(item, before={"done": True}, mode="restore")
-                )
+            if eligible_mode == "restore":
+                if bool(item.ingredient_id) != bool(item.food_id) and before_done and not done:
+                    captured_items.append(
+                        _shopping_revert_item(item, before={"done": True}, mode="restore")
+                    )
+                else:
+                    eligible_mode = None
+                    captured_items.clear()
             results.append(
                 {
                     "operationId": operation.get("operationId"),

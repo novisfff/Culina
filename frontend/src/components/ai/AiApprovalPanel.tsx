@@ -780,6 +780,7 @@ export function ApprovalPanel({
         description: [ingredient.category, ingredient.default_unit].filter(Boolean).join(' · '),
         imageUrl: resolveMediaUrl(ingredient.image, 'thumb') ?? AI_RESOURCE_IMAGE_FALLBACK,
         unit: ingredient.default_unit,
+        quantityTrackingMode: ingredient.quantity_tracking_mode,
       })),
     [ingredients],
   );
