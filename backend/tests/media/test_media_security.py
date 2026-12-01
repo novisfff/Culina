@@ -852,26 +852,60 @@ class MediaSecurityTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_signed_media_id_url_reads_selected_asset_without_exposing_object_key(self) -> None:
-        access_response = self.client.get("/api/media/photo-private/access")
+        fixed_now = utcnow()
+        with patch("app.services.access_tickets.utcnow", return_value=fixed_now):
+            access_response = self.client.get("/api/media/photo-private/access")
+            second_access = self.client.get("/api/media/photo-private/access")
 
         self.assertEqual(access_response.status_code, 200)
+        self.assertEqual(second_access.status_code, 200)
         payload = access_response.json()
+        self.assertEqual(second_access.json()["url"], payload["url"])
         self.assertIn("/api/media/photo-private/content", payload["url"])
         self.assertNotIn("family-test/private.png", payload["url"])
         self.assertIn("variant=card", payload["variants"]["card"]["url"])
+        from app.services.media_storage import MediaContentStream
+
         with patch(
-            "app.api.media.read_media_asset_content",
-            return_value=(b"png", "image/png"),
-            create=True,
-        ) as read_object:
+            "app.api.media.open_media_object_stream",
+            return_value=MediaContentStream(
+                chunks=iter((b"p", b"ng")),
+                content_type="image/png",
+                content_length=3,
+            ),
+        ) as open_stream:
             response = self.client.get(payload["url"])
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"png")
         self.assertEqual(response.headers["content-type"], "image/png")
-        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual(response.headers["content-length"], "3")
+        cache_control = response.headers["cache-control"]
+        self.assertTrue(cache_control.startswith("private, max-age="), cache_control)
+        self.assertTrue(cache_control.endswith(", immutable"), cache_control)
+        self.assertNotIn("public", cache_control)
+        etag = response.headers["etag"]
+        self.assertTrue(etag.startswith('"') and etag.endswith('"'), etag)
+        self.assertNotIn("family-test/private.png", etag)
         self.assertEqual(response.headers["x-content-type-options"], "nosniff")
-        read_object.assert_called_once()
+        open_stream.assert_called_once_with("family-test/private.png")
+
+        with patch("app.api.media.open_media_object_stream") as stream_on_304:
+            not_modified = self.client.get(payload["url"], headers={"If-None-Match": etag})
+            weak_not_modified = self.client.get(payload["url"], headers={"If-None-Match": f"W/{etag}"})
+        self.assertEqual(not_modified.status_code, 304)
+        self.assertEqual(not_modified.headers["etag"], etag)
+        self.assertEqual(weak_not_modified.status_code, 304)
+        stream_on_304.assert_not_called()
+
+        # Deleting the DB asset immediately revokes even conditional 304 requests.
+        with self.SessionLocal() as db:
+            asset = db.get(MediaAsset, "photo-private")
+            assert asset is not None
+            db.delete(asset)
+            db.commit()
+        revoked = self.client.get(payload["url"], headers={"If-None-Match": etag})
+        self.assertEqual(revoked.status_code, 404)
 
 
 if __name__ == "__main__":

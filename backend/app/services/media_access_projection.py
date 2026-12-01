@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.models.domain import MediaAsset
+from app.services.media import active_media_asset_condition
 from app.services.media_references import media_reference_id
 from app.services.serializers import serialize_media
 
@@ -68,6 +69,7 @@ def rehydrate_media_access(db: Session, *, family_id: str, payload: Any) -> Any:
             select(MediaAsset).where(
                 MediaAsset.family_id == family_id,
                 MediaAsset.id.in_(media_ids),
+                active_media_asset_condition(),
             )
         )
     )
@@ -99,6 +101,7 @@ def rehydrate_media_access_ephemeral(bind: Any, *, family_id: str, payload: Any)
                     select(MediaAsset).where(
                         MediaAsset.family_id == family_id,
                         MediaAsset.id.in_(media_ids),
+                        active_media_asset_condition(),
                     )
                 )
             )

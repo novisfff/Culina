@@ -12,6 +12,7 @@ from app.ai.images.jobs import enqueue_image_generation
 from app.core.enums import ImageGenerationMode, MediaEntityType, MediaSource
 from app.models.domain import AIImageGenerationJob, MediaAsset
 from app.services.family_model_settings.errors import FamilyModelSettingsError
+from app.services.media import active_media_asset_condition, has_family_media_quota_available
 
 AI_IMAGE_BIND_STRATEGY_APPEND = "append"
 _OPTIONAL_IMAGE_CAPABILITY_UNAVAILABLE_CODES = frozenset(
@@ -33,6 +34,7 @@ def _first_uploaded_reference_media_id(db: Session, *, family_id: str, media_ids
                 MediaAsset.family_id == family_id,
                 MediaAsset.id.in_(ids),
                 MediaAsset.source == MediaSource.UPLOAD,
+                active_media_asset_condition(),
             )
         )
     )
@@ -53,6 +55,8 @@ def enqueue_ai_entity_image_generation(
     target_entity_type: str | None = None,
     target_entity_id: str | None = None,
 ) -> AIImageGenerationJob | None:
+    if not has_family_media_quota_available(db, family_id=family_id):
+        return None
     reference_media_id = _first_uploaded_reference_media_id(db, family_id=family_id, media_ids=media_ids)
     request_mode = ImageGenerationMode.REFERENCE if reference_media_id else ImageGenerationMode.TEXT
     try:
