@@ -16,7 +16,6 @@ from app.models.domain import (
     AIOperation,
     Food,
     FoodPlanItem,
-    InventoryDeductionSuggestion,
     InventoryItem,
     MealLog,
     MealLogFood,
@@ -388,16 +387,6 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                     meal_log_id=meal_id,
                     created_by=self.user.id,
                     updated_by=self.user.id,
-                )
-            ),
-            "inventory": lambda db, meal_id: db.add(
-                InventoryDeductionSuggestion(
-                    id="suggestion-simple-meal-dependent",
-                    meal_log_id=meal_id,
-                    ingredient_name="番茄",
-                    suggested_amount=Decimal("1"),
-                    unit="个",
-                    based_on_food_name="番茄小炒",
                 )
             ),
             "cook": self._add_cook_dependency,

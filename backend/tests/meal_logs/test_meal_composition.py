@@ -317,7 +317,7 @@ def test_stale_version_is_first_business_check_after_locks(seed: CompositionSeed
     assert detail["current"]["row_version"] == 2
     assert detail["current"]["food_entries"][0]["id"] in {seed.entry_keep_id, seed.entry_extra_id}
     assert "food_name" in detail["current"]["food_entries"][0]
-    assert "deduction_suggestions" in detail["current"]
+    assert "deduction_suggestions" not in detail["current"]
     assert detail["recovery_hint"] == "refresh_and_review"
 
 
@@ -554,7 +554,7 @@ def test_stale_data_error_returns_complete_current_payload(seed: CompositionSeed
     assert detail["current"] is not None
     assert detail["current"]["id"] == seed.meal_log_id
     assert "food_entries" in detail["current"]
-    assert "deduction_suggestions" in detail["current"]
+    assert "deduction_suggestions" not in detail["current"]
     assert "photos" in detail["current"]
     assert detail["recovery_hint"] == "refresh_and_review"
 

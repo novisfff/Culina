@@ -58,7 +58,7 @@ def load_meal_log_current_value(db: Session, *, family_id: str, target_id: str) 
     item = db.scalar(
         select(MealLog)
         .where(MealLog.family_id == family_id, MealLog.id == target_id)
-        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food), selectinload(MealLog.deduction_suggestions))
+        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food))
     )
     if item is None:
         return {"id": target_id, "label": "当前餐食记录已不存在", "summary": "该记录可能已被删除", "payload": None}

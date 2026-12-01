@@ -12,14 +12,6 @@ export interface MealFoodEntry {
   rating?: number | null;
 }
 
-export interface DeductionSuggestion {
-  id: string;
-  ingredient_name: string;
-  suggested_amount: number;
-  unit: string;
-  based_on_food_name: string;
-}
-
 export interface MealLog {
   id: string;
   family_id: string;
@@ -30,7 +22,6 @@ export interface MealLog {
   notes: string;
   mood: string;
   photos: MediaAsset[];
-  deduction_suggestions: DeductionSuggestion[];
   row_version: number;
   created_at: string;
   updated_at: string;

@@ -1624,7 +1624,7 @@ def _load_meal_log_target(db: Session, *, family_id: str, meal_log_id: str) -> A
     meal_log = db.scalar(
         select(MealLog)
         .where(MealLog.family_id == family_id, MealLog.id == meal_log_id)
-        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food), selectinload(MealLog.deduction_suggestions))
+        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food))
     )
     if meal_log is None:
         raise ValueError("餐食记录不存在或不属于当前家庭")

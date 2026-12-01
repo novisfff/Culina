@@ -12,7 +12,6 @@ from app.core.enums import ActivityAction, ActivityHighlightKind, MealLogRecordS
 from app.models.domain import (
     Food,
     FoodPlanItem,
-    InventoryDeductionSuggestion,
     MealLog,
     MealLogFood,
     MealLogRecordOperation,
@@ -406,18 +405,12 @@ def _assert_pristine_record_target(
             MediaAsset.entity_id == meal_log.id,
         ).order_by(MediaAsset.id.asc()).limit(1).with_for_update()
     )
-    dependent_inventory = db.scalar(
-        select(InventoryDeductionSuggestion.id).where(
-            InventoryDeductionSuggestion.meal_log_id == meal_log.id,
-        ).order_by(InventoryDeductionSuggestion.id.asc()).limit(1).with_for_update()
-    )
     expected_entry_ids = set(_effect_entry_ids(operation))
     current_entry_ids = {entry.id for entry in meal_log.food_entries}
     if (
         dependent_plan is not None
         or dependent_cook is not None
         or dependent_media is not None
-        or dependent_inventory is not None
         or current_entry_ids - expected_entry_ids
     ):
         raise MealRecordHistoryError(
@@ -614,7 +607,6 @@ def revert_record_operation(
         .where(MealLog.id == operation.meal_log_id, MealLog.family_id == family_id)
         .options(
             selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-            selectinload(MealLog.deduction_suggestions),
         )
         .with_for_update()
     )
