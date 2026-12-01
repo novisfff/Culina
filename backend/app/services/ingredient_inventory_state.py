@@ -306,34 +306,53 @@ def _lock_tracking_transition_children(
     # ingredient. Discover candidate shopping IDs via non-locking session + committed
     # MySQL reads, then lock strictly by PK to avoid secondary-index/gap locks on
     # shopping_list_items that would block or deadlock unrelated ingredients.
-    candidate_shopping_ids = sorted(
-        {
-            *(str(item_id) for item_id in db.scalars(open_shopping_ids_stmt) if item_id),
-            *probe_committed_mysql_ids(db, open_shopping_ids_stmt),
-        }
-    )
-    if candidate_shopping_ids:
-        locked_candidates = list(
+    # If the MySQL pool has no spare capacity for the committed-read probe, fall back
+    # to a current locking read so newly committed rows are never silently missed.
+    probed, probed_shopping_ids = probe_committed_mysql_ids(db, open_shopping_ids_stmt)
+    if probed:
+        candidate_shopping_ids = sorted(
+            {
+                *(str(item_id) for item_id in db.scalars(open_shopping_ids_stmt) if item_id),
+                *probed_shopping_ids,
+            }
+        )
+        if candidate_shopping_ids:
+            locked_candidates = list(
+                db.scalars(
+                    select(ShoppingListItem)
+                    .where(
+                        ShoppingListItem.family_id == family_id,
+                        ShoppingListItem.id.in_(candidate_shopping_ids),
+                    )
+                    .order_by(ShoppingListItem.id.asc())
+                    .execution_options(populate_existing=True)
+                    .with_for_update()
+                )
+            )
+            pending_shopping_items = [
+                item
+                for item in locked_candidates
+                if item.ingredient_id == ingredient_id
+                and item.food_id is None
+                and not item.done
+            ]
+        else:
+            pending_shopping_items = []
+    else:
+        pending_shopping_items = list(
             db.scalars(
                 select(ShoppingListItem)
                 .where(
                     ShoppingListItem.family_id == family_id,
-                    ShoppingListItem.id.in_(candidate_shopping_ids),
+                    ShoppingListItem.ingredient_id == ingredient_id,
+                    ShoppingListItem.food_id.is_(None),
+                    ShoppingListItem.done.is_(False),
                 )
                 .order_by(ShoppingListItem.id.asc())
                 .execution_options(populate_existing=True)
                 .with_for_update()
             )
         )
-        pending_shopping_items = [
-            item
-            for item in locked_candidates
-            if item.ingredient_id == ingredient_id
-            and item.food_id is None
-            and not item.done
-        ]
-    else:
-        pending_shopping_items = []
     return state, items, pending_shopping_items
 
 

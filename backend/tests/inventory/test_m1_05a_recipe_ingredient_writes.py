@@ -57,12 +57,13 @@ from app.schemas.recipes import (
 from app.schemas.shopping import UpdateShoppingListItemRequest
 from app.services.ai_auto_execution.policies.shopping_safe_write import (
     ShoppingPolicyViolation,
-    ShoppingServerTargets,
+    _load_server_targets,
     shopping_critical_requirements,
 )
 from app.services.ai_operations.common import assert_updated_at_matches
 from app.services.ai_operations.ingredients import execute_ingredient_profile_draft
 from app.services.ai_operations.recipes import execute_recipe_draft
+from app.services.ai_operations.shopping import execute_shopping_list_draft
 from app.services.ingredient_inventory_state import transition_ingredient_tracking_mode
 from app.services.ingredient_writes import update_ingredient
 from app.services.inventory_intake import apply_inventory_intake
@@ -957,30 +958,92 @@ def test_reopening_done_shopping_item_after_tracking_transition_resyncs_and_gate
     assert open_presence_item.unit == "克"
     assert open_presence_item.display_label is None
 
-    # Auto-execution policy must refuse mode-drifted set_done:false (degrading to manual confirmation).
-    with pytest.raises(ShoppingPolicyViolation):
-        shopping_critical_requirements(
-            {
-                "draftType": "shopping_list",
-                "schemaVersion": "shopping_list_operation.v1",
-                "operations": [
-                    {
-                        "action": "set_done",
-                        "targetId": done_via_ai.id,
-                        "baseUpdatedAt": done_via_ai.updated_at.replace(tzinfo=timezone.utc).isoformat(),
-                        "before": {"done": True},
-                        "payload": {"done": False, "reason": ""},
-                    }
-                ],
-            },
-            ShoppingServerTargets(
-                ingredients={ingredient.id: ingredient},
-                foods={},
-                shopping_items={done_via_ai.id: done_via_ai},
-            ),
-        )
+    # Positive control: an aligned completed shopping item passes _load_server_targets +
+    # shopping_critical_requirements cleanly.
+    aligned_done_item = ShoppingListItem(
+        id="shop-done-aligned",
+        family_id="family-1",
+        ingredient_id=ingredient.id,
+        food_id=None,
+        title=ingredient.name,
+        quantity=Decimal("200"),
+        unit="克",
+        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        display_label=None,
+        reason="上次买完",
+        done=True,
+        created_by="user-1",
+        updated_by="user-1",
+    )
+    db.add(aligned_done_item)
+    db.commit()
 
-    # Reopening via REST done-only PATCH and AI set_shopping_item_done both resync mode & unit.
+    def _restore_payload(target: ShoppingListItem) -> dict[str, object]:
+        return {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list_operation.v1",
+            "sourceDraftId": None,
+            "operations": [
+                {
+                    "operationId": "op-restore-1",
+                    "action": "set_done",
+                    "targetId": target.id,
+                    "baseUpdatedAt": target.updated_at.replace(tzinfo=timezone.utc).isoformat(),
+                    "before": {"done": True},
+                    "payload": {"done": False, "reason": ""},
+                }
+            ],
+        }
+
+    aligned_payload = _restore_payload(aligned_done_item)
+    aligned_targets = _load_server_targets(db, family_id="family-1", payload=aligned_payload)
+    assert ingredient.id in aligned_targets.ingredients
+    reqs = shopping_critical_requirements(aligned_payload, aligned_targets)
+    assert len(reqs) == 3
+
+    # Auto-execution policy must refuse mode-drifted set_done:false (degrading to manual confirmation).
+    drifted_payload = _restore_payload(done_via_ai)
+    drifted_targets = _load_server_targets(db, family_id="family-1", payload=drifted_payload)
+    assert ingredient.id in drifted_targets.ingredients
+    with pytest.raises(ShoppingPolicyViolation):
+        shopping_critical_requirements(drifted_payload, drifted_targets)
+
+    # Policy auto-execution TOCTOU guard: concurrency_strategy="idempotent_set" must reject a
+    # mode-drifted set_done:false restore with AIConflictError rather than mutating fields silently.
+    with pytest.raises(AIConflictError):
+        execute_shopping_list_draft(
+            db,
+            family_id="family-1",
+            user_id="user-1",
+            payload=drifted_payload,
+            assert_updated_at_matches=assert_updated_at_matches,
+            concurrency_strategy="idempotent_set",
+            revert_capture={},
+        )
+    db.rollback()
+
+    # Manual-confirmation restore succeeds, resyncs mode/unit, and drops the lossy done-only
+    # revert capture (revert_capture remains empty) so reverting cannot corrupt historical values.
+    manual_revert_capture: dict[str, object] = {}
+    execute_shopping_list_draft(
+        db,
+        family_id="family-1",
+        user_id="user-1",
+        payload=drifted_payload,
+        assert_updated_at_matches=assert_updated_at_matches,
+        concurrency_strategy="entity_version",
+        revert_capture=manual_revert_capture,
+    )
+    assert manual_revert_capture == {}
+    db.commit()
+    db.refresh(done_via_ai)
+    assert done_via_ai.done is False
+    assert done_via_ai.quantity_mode is IngredientQuantityTrackingMode.TRACK_QUANTITY
+    assert done_via_ai.display_label is None
+    assert done_via_ai.unit == "克"
+    assert done_via_ai.quantity == Decimal("1.00")
+
+    # Reopening via REST done-only PATCH also resyncs mode & unit.
     reopened_rest = update_shopping_item(
         db,
         family_id="family-1",
@@ -992,23 +1055,13 @@ def test_reopening_done_shopping_item_after_tracking_transition_resyncs_and_gate
         ),
         expected_row_version=done_via_rest.row_version,
     )
-    reopened_ai, before_done = set_shopping_item_done(
-        db,
-        family_id="family-1",
-        user_id="user-1",
-        item_id=done_via_ai.id,
-        done=False,
-        expected_row_version=done_via_ai.row_version,
-    )
     db.commit()
 
-    assert before_done is True
-    for reopened in (reopened_rest, reopened_ai):
-        assert reopened.done is False
-        assert reopened.quantity_mode is IngredientQuantityTrackingMode.TRACK_QUANTITY
-        assert reopened.display_label is None
-        assert reopened.unit == "克"
-        assert reopened.quantity == Decimal("1.00")
+    assert reopened_rest.done is False
+    assert reopened_rest.quantity_mode is IngredientQuantityTrackingMode.TRACK_QUANTITY
+    assert reopened_rest.display_label is None
+    assert reopened_rest.unit == "克"
+    assert reopened_rest.quantity == Decimal("1.00")
 
     # Stocking in the reopened item succeeds cleanly without 422 incompatible_unit.
     intake = apply_inventory_intake(
@@ -1100,3 +1153,51 @@ def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -
                 },
                 assert_updated_at_matches=assert_updated_at_matches,
             )
+
+
+def test_tracking_transition_falls_back_to_locking_read_when_mysql_probe_unavailable(
+    db: Session,
+) -> None:
+    ingredient = db.get(Ingredient, "ingredient-pork")
+    assert ingredient is not None
+    open_item = ShoppingListItem(
+        id="shop-fallback-1",
+        family_id="family-1",
+        ingredient_id=ingredient.id,
+        food_id=None,
+        title=ingredient.name,
+        quantity=Decimal("200"),
+        unit="克",
+        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        display_label=None,
+        reason="",
+        done=False,
+        created_by="user-1",
+        updated_by="user-1",
+    )
+    db.add(open_item)
+    db.commit()
+
+    with patch(
+        "app.services.ingredient_inventory_state.probe_committed_mysql_ids",
+        return_value=(False, []),
+    ):
+        transition_ingredient_tracking_mode(
+            db,
+            family_id="family-1",
+            user_id="user-1",
+            ingredient_id=ingredient.id,
+            request=IngredientTrackingModeTransitionRequest(
+                expected_ingredient_row_version=ingredient.row_version,
+                target_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+                observed_batches=[],
+                presence_resolution=PresenceTransitionResolution(
+                    availability_level=InventoryAvailabilityLevel.ABSENT,
+                    inventory_status=InventoryStatus.FRESH,
+                ),
+            ),
+        )
+    db.commit()
+    db.refresh(open_item)
+    assert open_item.quantity_mode is IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
+    assert open_item.display_label == "需要补充"

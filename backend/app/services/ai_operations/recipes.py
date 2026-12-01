@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.errors import AIConflictError
-from app.models.domain import Food, Recipe
+from app.models.domain import Recipe
 from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.ai_operations.image_jobs import (
     build_recipe_image_request,

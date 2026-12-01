@@ -284,6 +284,7 @@ def shopping_critical_requirements(
                         raise ShoppingPolicyViolation() from exc
                 else:
                     _require(decimal_equal(target.quantity, 1))
+                    _require(bool((target.unit or "").strip()))
                     _require(bool((target.display_label or "").strip()))
             requirements.extend((
                 CriticalEvidenceRequirement(f"operations[{index}].action", "set_done:false", "explicit_action"),

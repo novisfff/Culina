@@ -17,29 +17,31 @@ from app.models.domain import (
 )
 
 
-def probe_committed_mysql_ids(db: Session, statement: Any) -> list[str]:
+def probe_committed_mysql_ids(db: Session, statement: Any) -> tuple[bool, list[str]]:
     """Read committed scalar IDs on MySQL without taking gap locks or resetting the session snapshot.
 
-    Intended only AFTER the owning parent entity PK is already locked ``FOR UPDATE`` so
-    concurrent writers targeting that parent have already committed and released the lock.
+    Returns ``(True, ids)`` when the caller can safely rely on session + probed IDs (including
+    non-MySQL dialects where no separate committed-read probe is required), or ``(False, [])``
+    when on MySQL without spare pool capacity so the caller can fall back to a current locking read.
+    Intended only AFTER the owning parent entity PK is already locked ``FOR UPDATE``.
     """
     bind = db.get_bind()
     engine = getattr(bind, "engine", bind)
     dialect = getattr(engine, "dialect", None)
     if getattr(dialect, "name", None) != "mysql":
-        return []
+        return True, []
     pool = getattr(engine, "pool", None)
     if isinstance(pool, QueuePool):
         max_overflow = getattr(pool, "_max_overflow", 0)
         if max_overflow >= 0:
             capacity = pool.size() + max_overflow
             if capacity <= 1 or pool.checkedout() >= capacity:
-                return []
+                return False, []
     elif not isinstance(pool, NullPool):
-        return []
+        return False, []
     with engine.connect() as probe_conn:
         try:
-            return [str(value) for value in probe_conn.execute(statement).scalars().all() if value]
+            return True, [str(value) for value in probe_conn.execute(statement).scalars().all() if value]
         finally:
             probe_conn.rollback()
 

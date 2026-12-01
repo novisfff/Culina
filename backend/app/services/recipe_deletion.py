@@ -87,25 +87,37 @@ def lock_recipe_deletion_target(
         Food.family_id == family_id,
         Food.recipe_id == recipe.id,
     )
-    candidate_food_ids = sorted(
-        {
-            *(str(food_id) for food_id in db.scalars(linked_food_ids_stmt) if food_id),
-            *probe_committed_mysql_ids(db, linked_food_ids_stmt),
-        }
-    )
-    locked_foods = (
-        list(
+    probed, probed_food_ids = probe_committed_mysql_ids(db, linked_food_ids_stmt)
+    if probed:
+        candidate_food_ids = sorted(
+            {
+                *(str(food_id) for food_id in db.scalars(linked_food_ids_stmt) if food_id),
+                *probed_food_ids,
+            }
+        )
+        locked_foods = (
+            list(
+                db.scalars(
+                    select(Food)
+                    .where(Food.family_id == family_id, Food.id.in_(candidate_food_ids))
+                    .order_by(Food.id.asc())
+                    .execution_options(populate_existing=True)
+                    .with_for_update()
+                )
+            )
+            if candidate_food_ids
+            else []
+        )
+    else:
+        locked_foods = list(
             db.scalars(
                 select(Food)
-                .where(Food.family_id == family_id, Food.id.in_(candidate_food_ids))
+                .where(Food.family_id == family_id, Food.recipe_id == recipe.id)
                 .order_by(Food.id.asc())
                 .execution_options(populate_existing=True)
                 .with_for_update()
             )
         )
-        if candidate_food_ids
-        else []
-    )
     foods_by_id = {food.id: food for food in locked_foods if food.recipe_id == recipe.id}
     food_ids = sorted(foods_by_id.keys())
 
