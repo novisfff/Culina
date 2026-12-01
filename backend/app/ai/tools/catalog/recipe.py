@@ -158,9 +158,22 @@ RECIPE_READ_OUTPUT = {
     "properties": {
         "item": {
             "type": "object",
-            "required": ["id", "title", "rowVersion"],
+            "required": ["id", "title", "rowVersion", "linkedFoods"],
             "properties": {
                 "rowVersion": {"type": "integer", "minimum": 1},
+                "linkedFoods": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "name", "favorite", "rowVersion"],
+                        "properties": {
+                            "id": {"type": "string"},
+                            "name": {"type": "string"},
+                            "favorite": {"type": "boolean"},
+                            "rowVersion": {"type": "integer", "minimum": 1},
+                        },
+                    },
+                },
             },
         }
     },

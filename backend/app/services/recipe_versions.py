@@ -33,7 +33,10 @@ class RecipeConflictError(ValueError):
 
 def require_expected_recipe_version(recipe: Recipe, expected_row_version: int) -> None:
     """Compare integer Recipe.row_version and raise a structured conflict on mismatch."""
-    current_version = int(recipe.row_version)
+    current = getattr(recipe, "row_version", None)
+    if current is None:
+        raise ValueError("recipe missing row_version")
+    current_version = int(current)
     expected_version = int(expected_row_version)
     if current_version != expected_version:
         raise RecipeConflictError(
@@ -48,6 +51,8 @@ def require_expected_recipe_version(recipe: Recipe, expected_row_version: int) -
 
 def bump_recipe_collection(recipe: Recipe, *, user_id: str | None = None) -> None:
     """Advance the parent Recipe collection token for child/media mutations."""
+    if getattr(recipe, "row_version", None) is None:
+        raise ValueError("recipe missing row_version")
     recipe.row_version += 1
     if user_id is not None:
         recipe.updated_by = user_id

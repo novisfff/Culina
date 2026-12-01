@@ -7,6 +7,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.pool import StaticPool
 
+from app.ai.errors import AIConflictError
 from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.ai.tools.base import ToolContext
 from app.ai.tools.executor import ToolExecutor
@@ -62,7 +64,15 @@ from app.schemas.recipes import (
     RecipeStepIn,
     UpdateRecipeRequest,
 )
+from app.services.ai_auto_execution.intent_evidence import (
+    trusted_sources_from_tool_output,
+    validate_intent_evidence,
+)
+from app.services.ai_auto_execution.policy_types import CriticalEvidenceRequirement
+from app.services.ai_operations.recipes import execute_recipe_draft
 from app.services.clock import today_for_family
+from app.services.inventory_versions import bump_ingredient_collection
+from app.services.meal_log_versions import bump_meal_log_collection
 from app.services.recipe_versions import (
     RECIPE_STALE_CODE,
     RecipeConflictError,
@@ -346,6 +356,21 @@ def test_bump_recipe_collection_and_version_conflict_semantics(
         with pytest.raises(StaleDataError):
             db2.commit()
         db2.rollback()
+
+    transient = Recipe(
+        id="recipe-transient",
+        family_id="family-06a",
+        title="未落库菜谱",
+        servings=1,
+        prep_minutes=5,
+        difficulty=Difficulty.EASY,
+        tips="",
+        scene_tags=[],
+    )
+    with pytest.raises(ValueError, match="missing row_version"):
+        require_expected_recipe_version(transient, 1)
+    with pytest.raises(ValueError, match="missing row_version"):
+        bump_recipe_collection(transient, user_id="user-06a")
 
 
 def test_recipe_writes_advance_row_version_exactly_once_across_all_mutation_modes(
@@ -778,12 +803,38 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
     )
     db.commit()
 
-    # Bump a couple versions to confirm tools read real DB row_version rather than hardcoded 1.
+    # Bump ALL entity versions beyond 1 so every read tool is verified against real DB row_version.
     bump_recipe_collection(recipe, user_id="user-06a")
+    bump_ingredient_collection(egg, user_id="user-06a")
+    bump_ingredient_collection(salt, user_id="user-06a")
+    bump_ingredient_collection(depleted_milk, user_id="user-06a")
+    bump_meal_log_collection(meal_log, user_id="user-06a")
+    expiring_batch.notes = "批次已核对"
+    expired_batch.notes = "待清理"
+    presence_state.notes = "余量偏低"
+    ready_food.notes = "冷冻备餐"
     synced_food.notes = "已修改"
     plan_item.note = "微调备注"
     shopping_item.reason = "急需补货"
     db.commit()
+
+    # Bump a few one more time for distinct non-trivial versions (2 and 3).
+    bump_recipe_collection(recipe, user_id="user-06a")
+    bump_ingredient_collection(depleted_milk, user_id="user-06a")
+    expiring_batch.notes = "二次核对"
+    db.commit()
+
+    assert recipe.row_version == 3
+    assert egg.row_version == 2
+    assert depleted_milk.row_version == 3
+    assert expiring_batch.row_version == 3
+    assert expired_batch.row_version == 2
+    assert presence_state.row_version == 2
+    assert ready_food.row_version == 2
+    assert synced_food.row_version == 2
+    assert plan_item.row_version == 2
+    assert shopping_item.row_version == 2
+    assert meal_log.row_version == 2
 
     executor = ToolExecutor(
         build_workspace_tool_registry(),
@@ -798,51 +849,61 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
 
     # 1. food.search & food.read_by_id
     food_search_out = executor.call("food.search", {"ids": [synced_food.id]})
-    assert food_search_out["items"][0]["rowVersion"] == int(synced_food.row_version) == 2
+    assert food_search_out["items"][0]["rowVersion"] == 2
     food_read_out = executor.call("food.read_by_id", {"id": synced_food.id})
-    assert food_read_out["item"]["rowVersion"] == int(synced_food.row_version) == 2
+    assert food_read_out["item"]["rowVersion"] == 2
 
     # 2. ingredient.search & ingredient.read_by_id
     ing_search_out = executor.call("ingredient.search", {"ids": [egg.id]})
-    assert ing_search_out["items"][0]["rowVersion"] == int(egg.row_version)
+    assert ing_search_out["items"][0]["rowVersion"] == 2
     ing_read_out = executor.call("ingredient.read_by_id", {"id": egg.id})
-    assert ing_read_out["item"]["rowVersion"] == int(egg.row_version)
+    assert ing_read_out["item"]["rowVersion"] == 2
 
     # 3. meal_plan.read_existing & meal_plan.read_by_id
     plan_list_out = executor.call("meal_plan.read_existing", {"ids": [plan_item.id]})
-    assert plan_list_out["items"][0]["rowVersion"] == int(plan_item.row_version) == 2
+    assert plan_list_out["items"][0]["rowVersion"] == 2
     plan_read_out = executor.call("meal_plan.read_by_id", {"id": plan_item.id})
-    assert plan_read_out["item"]["rowVersion"] == int(plan_item.row_version) == 2
+    assert plan_read_out["item"]["rowVersion"] == 2
 
     # 4. recipe.search, recipe.read_by_id, recipe.preview_cook (with & without planItemId)
     recipe_search_out = executor.call("recipe.search", {"ids": [recipe.id]})
-    assert recipe_search_out["items"][0]["rowVersion"] == int(recipe.row_version) == 2
+    assert recipe_search_out["items"][0]["rowVersion"] == 3
     recipe_read_out = executor.call("recipe.read_by_id", {"id": recipe.id})
-    assert recipe_read_out["item"]["rowVersion"] == int(recipe.row_version) == 2
-    assert recipe_read_out["item"]["row_version"] == int(recipe.row_version) == 2
-    assert recipe_read_out["item"]["linkedFoods"][0]["rowVersion"] == int(synced_food.row_version) == 2
+    assert recipe_read_out["item"]["rowVersion"] == 3
+    assert recipe_read_out["item"]["row_version"] == 3
+    assert recipe_read_out["item"]["linkedFoods"][0]["rowVersion"] == 2
 
     cook_preview_with_plan = executor.call(
         "recipe.preview_cook",
         {"recipeId": recipe.id, "servings": 2, "planItemId": plan_item.id},
     )
-    assert cook_preview_with_plan["recipe"]["rowVersion"] == int(recipe.row_version) == 2
-    assert cook_preview_with_plan["planItem"]["rowVersion"] == int(plan_item.row_version) == 2
+    assert cook_preview_with_plan["recipe"]["rowVersion"] == 3
+    assert cook_preview_with_plan["planItem"]["rowVersion"] == 2
 
     cook_preview_no_plan = executor.call(
         "recipe.preview_cook",
         {"recipeId": recipe.id, "servings": 2},
     )
-    assert cook_preview_no_plan["recipe"]["rowVersion"] == int(recipe.row_version) == 2
+    assert cook_preview_no_plan["recipe"]["rowVersion"] == 3
     assert cook_preview_no_plan["planItem"] is None
 
     # 5. shopping.read_pending & shopping.read_by_id
     shop_list_out = executor.call("shopping.read_pending", {"ids": [shopping_item.id]})
-    assert shop_list_out["items"][0]["rowVersion"] == int(shopping_item.row_version) == 2
+    assert shop_list_out["items"][0]["rowVersion"] == 2
     shop_read_out = executor.call("shopping.read_by_id", {"id": shopping_item.id})
-    assert shop_read_out["item"]["rowVersion"] == int(shopping_item.row_version) == 2
+    assert shop_read_out["item"]["rowVersion"] == 2
 
     # 6. inventory read tools (available / expiring / expired / low_stock / summary)
+    expected_inventory_versions = {
+        expiring_batch.id: 3,
+        f"ingredient:{expiring_batch.id}": 3,
+        expired_batch.id: 2,
+        f"ingredient:{expired_batch.id}": 2,
+        f"ingredient-state:{presence_state.id}": 2,
+        f"food:{ready_food.id}": 2,
+        f"ingredient:{depleted_milk.id}": 3,
+    }
+    low_stock_seen_depleted = False
     for tool_name, args in (
         ("inventory.read_available_items", {"limit": 20}),
         ("inventory.read_expiring_items", {"days": 7, "limit": 20}),
@@ -853,23 +914,360 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
         inv_out = executor.call(tool_name, args)
         assert inv_out["items"], f"{tool_name} expected non-empty items"
         for item in inv_out["items"]:
-            assert isinstance(item["rowVersion"], int) and item["rowVersion"] >= 1
-        assert depleted_milk.id is not None
+            assert item["id"] in expected_inventory_versions, f"Unexpected item id {item['id']} in {tool_name}"
+            assert item["rowVersion"] == expected_inventory_versions[item["id"]]
+            if tool_name == "inventory.read_low_stock_items" and item["id"] == f"ingredient:{depleted_milk.id}":
+                low_stock_seen_depleted = True
+    assert low_stock_seen_depleted
 
     # 7. resolution tools
     ing_res_out = executor.call(
         "ingredient.resolve_candidates",
         {"items": [{"clientKey": "k1", "name": "鸡蛋"}]},
     )
-    assert ing_res_out["results"][0]["candidates"][0]["rowVersion"] == int(egg.row_version)
+    assert ing_res_out["results"][0]["candidates"][0]["rowVersion"] == 2
     purchasable_res_out = executor.call(
         "purchasable.resolve_candidates",
         {"items": [{"clientKey": "k2", "name": "冷冻饺子"}]},
     )
-    assert purchasable_res_out["results"][0]["candidates"][0]["rowVersion"] == int(ready_food.row_version)
+    assert purchasable_res_out["results"][0]["candidates"][0]["rowVersion"] == 2
 
     # 8. meal_log parity check
     meal_recent_out = executor.call("meal_log.read_recent", {"ids": [meal_log.id]})
-    assert meal_recent_out["items"][0]["rowVersion"] == int(meal_log.row_version)
+    assert meal_recent_out["items"][0]["rowVersion"] == 2
     meal_read_out = executor.call("meal_log.read_by_id", {"id": meal_log.id})
-    assert meal_read_out["item"]["rowVersion"] == int(meal_log.row_version)
+    assert meal_read_out["item"]["rowVersion"] == 2
+
+
+def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) -> None:
+    egg = _seed_ingredient(db, ingredient_id="ing-06a-ie", name="鸡蛋")
+    ready_food = Food(
+        id="food-06a-ie",
+        family_id="family-06a",
+        name="全麦吐司",
+        type=FoodType.READY_MADE,
+        category="主食",
+        stock_quantity=Decimal("1"),
+        stock_unit="袋",
+        storage_location="常温",
+        created_by="user-06a",
+        updated_by="user-06a",
+    )
+    db.add(ready_food)
+    db.commit()
+    bump_ingredient_collection(egg, user_id="user-06a")
+    ready_food.notes = "常备"
+    db.commit()
+    assert egg.row_version == 2
+    assert ready_food.row_version == 2
+
+    executor = ToolExecutor(
+        build_workspace_tool_registry(),
+        ToolContext(
+            db=db,
+            family_id="family-06a",
+            user_id="user-06a",
+            conversation_id="conv-06a-ie",
+            run_id="run-06a-ie",
+        ),
+    )
+    purchasable_output = executor.call(
+        "purchasable.resolve_candidates",
+        {"items": [{"clientKey": "bread", "name": "全麦吐司"}]},
+    )
+    trusted = trusted_sources_from_tool_output(
+        tool_name="purchasable.resolve_candidates",
+        tool_call_id="call-res-1",
+        family_id="family-06a",
+        output=purchasable_output,
+    )
+    assert trusted["call-res-1"].entity_versions[ready_food.id] == 2
+
+    requirement = CriticalEvidenceRequirement(
+        field="targetId",
+        expected_value=ready_food.id,
+        matcher_key="entity_id",
+    )
+
+    # 1. Echoing the exact rowVersion from resolution succeeds.
+    echoed_validation = validate_intent_evidence(
+        evidence={
+            "clarity": "explicit_context_resolved",
+            "sourceQuotes": [],
+            "resolutionSources": [
+                {
+                    "kind": "tool_result",
+                    "referenceId": "call-res-1",
+                    "entityId": ready_food.id,
+                    "rowVersion": 2,
+                    "fields": ["targetId"],
+                }
+            ],
+            "ambiguityCodes": [],
+        },
+        current_message="买一袋全麦吐司",
+        family_id="family-06a",
+        trusted_sources=trusted,
+        requirements=(requirement,),
+    )
+    assert "targetId" in echoed_validation.verified_fields
+    assert "resolution_source_untrusted" not in echoed_validation.reason_codes
+
+    # 2. Omitting rowVersion remains accepted and backfills the server version.
+    omitted_validation = validate_intent_evidence(
+        evidence={
+            "clarity": "explicit_context_resolved",
+            "sourceQuotes": [],
+            "resolutionSources": [
+                {
+                    "kind": "tool_result",
+                    "referenceId": "call-res-1",
+                    "entityId": ready_food.id,
+                    "fields": ["targetId"],
+                }
+            ],
+            "ambiguityCodes": [],
+        },
+        current_message="买一袋全麦吐司",
+        family_id="family-06a",
+        trusted_sources=trusted,
+        requirements=(requirement,),
+    )
+    assert "targetId" in omitted_validation.verified_fields
+    assert omitted_validation.normalized_evidence["resolutionSources"][0]["rowVersion"] == 2
+
+    # 3. Forging a mismatched rowVersion is rejected.
+    forged_validation = validate_intent_evidence(
+        evidence={
+            "clarity": "explicit_context_resolved",
+            "sourceQuotes": [],
+            "resolutionSources": [
+                {
+                    "kind": "tool_result",
+                    "referenceId": "call-res-1",
+                    "entityId": ready_food.id,
+                    "rowVersion": 99,
+                    "fields": ["targetId"],
+                }
+            ],
+            "ambiguityCodes": [],
+        },
+        current_message="买一袋全麦吐司",
+        family_id="family-06a",
+        trusted_sources=trusted,
+        requirements=(requirement,),
+    )
+    assert "targetId" not in forged_validation.verified_fields
+    assert "resolution_source_untrusted" in forged_validation.reason_codes
+
+
+def test_attach_image_job_replay_is_idempotent_with_replace_anchor(db: Session) -> None:
+    egg = _seed_ingredient(db, ingredient_id="ing-06a-replay")
+    old_ai_photo = _create_media_asset(db, asset_id="photo-ai-old-anchor", source=MediaSource.AI)
+    created = create_recipe(
+        db,
+        family_id="family-06a",
+        user_id="user-06a",
+        payload=CreateRecipeRequest(
+            **_base_recipe_payload(
+                ingredient_id=egg.id,
+                media_ids=[old_ai_photo.id],
+            )
+        ),
+    )
+    db.commit()
+    recipe = created.recipe
+    synced_food = created.synced_food
+    assert recipe.row_version == 1
+
+    new_ai_photo = _create_media_asset(db, asset_id="photo-ai-new-cover", source=MediaSource.AI)
+    ai_job = _create_succeeded_image_job(
+        db,
+        job_id="job-replay-idempotent",
+        generated_media_id=new_ai_photo.id,
+    )
+    db.commit()
+
+    attach_image_generation_job_to_entity(
+        db,
+        family_id="family-06a",
+        job_id=ai_job.id,
+        entity_type="recipe",
+        entity_id=recipe.id,
+        replace_anchor_media_id=old_ai_photo.id,
+        bump_parent=True,
+    )
+    db.commit()
+    db.refresh(recipe)
+    assert ai_job.bind_status == "bound"
+    assert recipe.row_version == 2
+    food_assets_first = list(
+        db.scalars(
+            select(MediaAsset).where(
+                MediaAsset.family_id == "family-06a",
+                MediaAsset.entity_type == "food",
+                MediaAsset.entity_id == synced_food.id,
+            )
+        )
+    )
+    assert len(food_assets_first) == 1
+
+    # Replaying attach on an already-bound job with replace_anchor_media_id must stay
+    # "bound", keep row_version unchanged, and avoid cloning another Food media row.
+    attach_image_generation_job_to_entity(
+        db,
+        family_id="family-06a",
+        job_id=ai_job.id,
+        entity_type="recipe",
+        entity_id=recipe.id,
+        replace_anchor_media_id=old_ai_photo.id,
+        bump_parent=True,
+    )
+    db.commit()
+    db.refresh(recipe)
+    assert ai_job.bind_status == "bound"
+    assert recipe.row_version == 2
+    food_assets_second = list(
+        db.scalars(
+            select(MediaAsset).where(
+                MediaAsset.family_id == "family-06a",
+                MediaAsset.entity_type == "food",
+                MediaAsset.entity_id == synced_food.id,
+            )
+        )
+    )
+    assert [asset.id for asset in food_assets_second] == [asset.id for asset in food_assets_first]
+
+
+def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as db:
+        egg = _seed_ingredient(db, ingredient_id="ing-06a-stale")
+        created = create_recipe(
+            db,
+            family_id="family-06a",
+            user_id="user-06a",
+            payload=CreateRecipeRequest(**_base_recipe_payload(ingredient_id=egg.id)),
+        )
+        recipe_id = created.recipe.id
+        user = db.scalar(select(User).where(User.id == "user-06a"))
+        membership = db.scalar(select(Membership).where(Membership.id == "member-06a-owner"))
+        assert user is not None and membership is not None
+        db.commit()
+
+    # 1. AI delete without SearchDocument still flushes inside try and maps StaleDataError -> AIConflictError.
+    with session_factory() as db1, session_factory() as db2:
+        stale_recipe = db1.scalar(select(Recipe).where(Recipe.id == recipe_id))
+        assert stale_recipe is not None
+
+        # Simulate another session bumping Recipe.row_version behind db1's loaded identity.
+        db2.execute(
+            sa.text("UPDATE recipes SET row_version = row_version + 1 WHERE id = :rid"),
+            {"rid": recipe_id},
+        )
+        db2.commit()
+
+        # Patch execute_recipe_draft's delete lock query to return stale_recipe without refreshing version.
+        with patch.object(
+            db1,
+            "flush",
+            side_effect=StaleDataError("stale recipe delete"),
+        ):
+            with pytest.raises(AIConflictError):
+                execute_recipe_draft(
+                    db1,
+                    family_id="family-06a",
+                    user_id="user-06a",
+                    payload={
+                        "action": "delete",
+                        "targetId": recipe_id,
+                        "baseUpdatedAt": stale_recipe.updated_at.isoformat(),
+                    },
+                    assert_updated_at_matches=lambda **_kwargs: None,
+                )
+        db1.rollback()
+
+    # 2. AI create maps StaleDataError -> AIConflictError.
+    with session_factory() as db:
+        with patch(
+            "app.services.ai_operations.recipes.create_recipe",
+            side_effect=StaleDataError("stale synced food"),
+        ):
+            with pytest.raises(AIConflictError):
+                execute_recipe_draft(
+                    db,
+                    family_id="family-06a",
+                    user_id="user-06a",
+                    payload={
+                        "action": "create",
+                        "payload": {
+                            "title": "并发新建菜谱",
+                            "servings": 2,
+                            "prep_minutes": 10,
+                            "difficulty": "easy",
+                            "ingredient_items": [
+                                {
+                                    "ingredient_id": egg.id,
+                                    "ingredient_name": "鸡蛋",
+                                    "quantity": 2,
+                                    "unit": "个",
+                                    "note": "",
+                                }
+                            ],
+                            "steps": [{"text": "翻炒"}],
+                            "tips": "",
+                            "scene_tags": [],
+                            "media_ids": [],
+                        },
+                    },
+                    assert_updated_at_matches=lambda **_kwargs: None,
+                )
+
+    # 3. REST PATCH & DELETE map StaleDataError -> 409 recipe_stale.
+    def _override_db():
+        with session_factory() as session:
+            yield session
+
+    fastapi_app.dependency_overrides[get_db] = _override_db
+    fastapi_app.dependency_overrides[get_current_auth] = lambda: (user, membership)
+    try:
+        client = TestClient(fastapi_app)
+        with patch(
+            "app.api.recipes.update_recipe_record",
+            side_effect=StaleDataError("stale update"),
+        ):
+            patch_resp = client.patch(
+                f"/api/recipes/{recipe_id}",
+                json={
+                    "title": "冲突更新",
+                    "servings": 2,
+                    "prep_minutes": 10,
+                    "difficulty": "easy",
+                    "ingredient_items": [
+                        {
+                            "ingredient_id": egg.id,
+                            "ingredient_name": "鸡蛋",
+                            "quantity": 2,
+                            "unit": "个",
+                            "note": "",
+                        }
+                    ],
+                    "steps": [{"text": "翻炒"}],
+                    "tips": "",
+                    "scene_tags": [],
+                    "media_ids": [],
+                },
+            )
+            assert patch_resp.status_code == 409
+            assert patch_resp.json()["detail"]["code"] == RECIPE_STALE_CODE
+
+        with patch(
+            "app.api.recipes.delete_recipe_with_guard",
+            side_effect=StaleDataError("stale delete"),
+        ):
+            delete_resp = client.delete(f"/api/recipes/{recipe_id}")
+            assert delete_resp.status_code == 409
+            assert delete_resp.json()["detail"]["code"] == RECIPE_STALE_CODE
+    finally:
+        fastapi_app.dependency_overrides.clear()

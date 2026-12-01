@@ -54,6 +54,8 @@ def execute_recipe_draft(
             )
         except (RecipeIngredientReferenceError, RecipeMediaJobNotFoundError) as exc:
             raise ValueError(str(exc)) from exc
+        except StaleDataError as exc:
+            raise AIConflictError(RECIPE_STALE_MESSAGE) from exc
         if not recipe_in.pending_image_job_id:
             enqueue_ai_entity_image_generation(
                 db,
@@ -98,6 +100,9 @@ def execute_recipe_draft(
                 recipe_id=recipe_id,
                 activity_summary=f"AI 删除菜谱 {title}",
             )
+            # Flush delete statements inside the try block so StaleDataError from
+            # Recipe/Food version checks is mapped to AIConflictError under autoflush=False.
+            db.flush()
         except LookupError as exc:
             raise AIConflictError("菜谱不存在或已被删除") from exc
         except RecipeHasHistoryError as exc:

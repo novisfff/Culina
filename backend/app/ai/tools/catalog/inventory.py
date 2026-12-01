@@ -28,31 +28,6 @@ from app.services.inventory_overview import build_inventory_overview
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
 
 
-INVENTORY_SUMMARY_OUTPUT = {
-    "type": "object",
-    "required": ["queryFocus", "availableCount", "expiringCount", "expiredCount", "lowStockCount", "foodStockCount", "items", "card"],
-    "additionalProperties": False,
-    "properties": {
-        "queryFocus": {"type": "string", "enum": ["overview"]},
-        "availableCount": {"type": "integer", "minimum": 0},
-        "expiringCount": {"type": "integer", "minimum": 0},
-        "expiredCount": {"type": "integer", "minimum": 0},
-        "lowStockCount": {"type": "integer", "minimum": 0},
-        "foodStockCount": {"type": "integer", "minimum": 0},
-        "items": {"type": "array", "items": {"type": "object"}},
-        "card": {
-            "type": "object",
-            "required": ["id", "type", "title", "data"],
-            "properties": {
-                "id": {"type": "string"},
-                "type": {"type": "string", "enum": ["inventory_summary"]},
-                "title": {"type": "string"},
-                "data": {"type": "object"},
-            },
-        },
-    },
-}
-
 INVENTORY_ITEM_OUTPUT = {
     "type": "object",
     "required": ["id", "sourceType", "ingredientId", "foodId", "inventoryItemId", "name", "quantity", "unit", "status", "displayStatus", "quantityTrackingMode", "rowVersion"],
@@ -76,6 +51,31 @@ INVENTORY_ITEM_OUTPUT = {
         "storageLocation": {"type": ["string", "null"]},
         "rowVersion": {"type": "integer", "minimum": 1},
         "suggestedAction": {"type": "string", "enum": ["consume", "dispose", "restock"]},
+    },
+}
+
+INVENTORY_SUMMARY_OUTPUT = {
+    "type": "object",
+    "required": ["queryFocus", "availableCount", "expiringCount", "expiredCount", "lowStockCount", "foodStockCount", "items", "card"],
+    "additionalProperties": False,
+    "properties": {
+        "queryFocus": {"type": "string", "enum": ["overview"]},
+        "availableCount": {"type": "integer", "minimum": 0},
+        "expiringCount": {"type": "integer", "minimum": 0},
+        "expiredCount": {"type": "integer", "minimum": 0},
+        "lowStockCount": {"type": "integer", "minimum": 0},
+        "foodStockCount": {"type": "integer", "minimum": 0},
+        "items": {"type": "array", "items": INVENTORY_ITEM_OUTPUT},
+        "card": {
+            "type": "object",
+            "required": ["id", "type", "title", "data"],
+            "properties": {
+                "id": {"type": "string"},
+                "type": {"type": "string", "enum": ["inventory_summary"]},
+                "title": {"type": "string"},
+                "data": {"type": "object"},
+            },
+        },
     },
 }
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import Decimal
+from typing import NoReturn
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -266,6 +267,18 @@ def get_recipe_stats(
     return build_recipe_stats(db, family_id=membership.family_id, date_from=date_from, date_to=date_to, limit=limit)
 
 
+def _raise_recipe_stale_http(db: Session, exc: StaleDataError) -> NoReturn:
+    db.rollback()
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": RECIPE_STALE_CODE,
+            "message": RECIPE_STALE_MESSAGE,
+            "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+        },
+    ) from exc
+
+
 @router.post("/api/recipes", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
 def create_recipe(
     payload: CreateRecipeRequest,
@@ -294,29 +307,13 @@ def create_recipe(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except StaleDataError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": RECIPE_STALE_CODE,
-                "message": RECIPE_STALE_MESSAGE,
-                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
-            },
-        ) from exc
+        _raise_recipe_stale_http(db, exc)
 
     recipe = result.recipe
     try:
         commit_session(db)
     except StaleDataError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": RECIPE_STALE_CODE,
-                "message": RECIPE_STALE_MESSAGE,
-                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
-            },
-        ) from exc
+        _raise_recipe_stale_http(db, exc)
     db.refresh(recipe)
     media_map = build_media_map(
         get_media_assets_for_entities(
@@ -362,29 +359,13 @@ def update_recipe(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except StaleDataError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": RECIPE_STALE_CODE,
-                "message": RECIPE_STALE_MESSAGE,
-                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
-            },
-        ) from exc
+        _raise_recipe_stale_http(db, exc)
 
     recipe = result.recipe
     try:
         commit_session(db)
     except StaleDataError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": RECIPE_STALE_CODE,
-                "message": RECIPE_STALE_MESSAGE,
-                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
-            },
-        ) from exc
+        _raise_recipe_stale_http(db, exc)
     db.refresh(recipe)
     media_map = build_media_map(
         get_media_assets_for_entities(
@@ -425,27 +406,11 @@ def delete_recipe(
             detail=recipe_has_history_detail(exc),
         ) from exc
     except StaleDataError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": RECIPE_STALE_CODE,
-                "message": RECIPE_STALE_MESSAGE,
-                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
-            },
-        ) from exc
+        _raise_recipe_stale_http(db, exc)
     try:
         commit_session(db)
     except StaleDataError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": RECIPE_STALE_CODE,
-                "message": RECIPE_STALE_MESSAGE,
-                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
-            },
-        ) from exc
+        _raise_recipe_stale_http(db, exc)
     return None
 
 

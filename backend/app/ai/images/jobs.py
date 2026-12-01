@@ -48,6 +48,7 @@ from app.models.domain import (
     Recipe,
     User,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.meal_log_versions import (
     MealLogConflictError,
     bump_meal_log_collection,
@@ -267,8 +268,20 @@ def image_binding_for_job(
     )
 
 
-def get_image_generation_job(db: Session, *, family_id: str, job_id: str) -> AIImageGenerationJob | None:
-    return db.scalar(select(AIImageGenerationJob).where(AIImageGenerationJob.family_id == family_id, AIImageGenerationJob.id == job_id))
+def get_image_generation_job(
+    db: Session,
+    *,
+    family_id: str,
+    job_id: str,
+    for_update: bool = False,
+) -> AIImageGenerationJob | None:
+    statement = select(AIImageGenerationJob).where(
+        AIImageGenerationJob.family_id == family_id,
+        AIImageGenerationJob.id == job_id,
+    )
+    if for_update:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    return db.scalar(statement)
 
 
 def retry_failed_image_generation_job(db: Session, *, family_id: str, job_id: str) -> AIImageGenerationJob | None:
@@ -424,7 +437,9 @@ def attach_image_generation_job_to_entity(
 ) -> AIImageGenerationJob | None:
     if not job_id:
         return None
-    job = get_image_generation_job(db, family_id=family_id, job_id=job_id)
+    # Lock AIImageGenerationJob first (AIImageGenerationJob -> MealLog/Recipe -> Food -> MediaAsset)
+    # with populate_existing=True so MySQL REPEATABLE READ sees latest status/generated_media_id.
+    job = get_image_generation_job(db, family_id=family_id, job_id=job_id, for_update=True)
     if job is None:
         raise ValueError("AI image render job not found")
     if job.target_entity_type and job.target_entity_type != entity_type:
@@ -482,16 +497,85 @@ def _save_render_result(db: Session, *, job: AIImageGenerationJob, request: Imag
     )
 
 
-def _list_target_assets(db: Session, *, family_id: str, entity_type: str, entity_id: str) -> list[MediaAsset]:
-    return list(
-        db.scalars(
-            select(MediaAsset).where(
-                MediaAsset.family_id == family_id,
-                MediaAsset.entity_type == entity_type,
-                MediaAsset.entity_id == entity_id,
+def _list_target_assets(
+    db: Session,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+    for_update: bool = False,
+) -> list[MediaAsset]:
+    statement = (
+        select(MediaAsset)
+        .where(
+            MediaAsset.family_id == family_id,
+            MediaAsset.entity_type == entity_type,
+            MediaAsset.entity_id == entity_id,
+        )
+        .order_by(MediaAsset.id.asc())
+    )
+    if for_update:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    return list(db.scalars(statement))
+
+
+def _is_already_bound_idempotently(
+    *,
+    job: AIImageGenerationJob,
+    current_assets: list[MediaAsset],
+    append_to_existing: bool,
+) -> bool:
+    if job.bind_status != "bound" or not job.generated_media_id:
+        return False
+    if not any(asset.id == job.generated_media_id for asset in current_assets):
+        return False
+    if append_to_existing:
+        return True
+    return all(asset.id == job.generated_media_id for asset in current_assets)
+
+
+def _lock_linked_food_for_recipe(
+    db: Session,
+    *,
+    family_id: str,
+    recipe_id: str,
+) -> Food | None:
+    linked_food_stmt = select(Food.id).where(
+        Food.family_id == family_id,
+        Food.recipe_id == recipe_id,
+    )
+    probed, probed_food_ids = probe_committed_mysql_ids(db, linked_food_stmt)
+    if probed:
+        candidate_food_ids = sorted(
+            {
+                *(str(food_id) for food_id in db.scalars(linked_food_stmt) if food_id),
+                *probed_food_ids,
+            }
+        )
+        locked_foods = (
+            list(
+                db.scalars(
+                    select(Food)
+                    .where(Food.family_id == family_id, Food.id.in_(candidate_food_ids))
+                    .order_by(Food.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if candidate_food_ids
+            else []
+        )
+    else:
+        locked_foods = list(
+            db.scalars(
+                select(Food)
+                .where(Food.family_id == family_id, Food.recipe_id == recipe_id)
+                .order_by(Food.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
-    )
+    return next((food for food in locked_foods if food.recipe_id == recipe_id), None)
 
 
 def _should_skip_late_bind(
@@ -526,8 +610,10 @@ def _bind_generated_asset_to_target(
         job.bind_status = "skipped"
         return "skipped"
 
-    # Late skip decisions run before any MealLog locks: pure skip paths take no
-    # MealLog locks and do not bump. Only the actual bind path locks Food+MealLog.
+    # Late skip decisions run before parent locks for not-yet-bound jobs: pure skip
+    # paths take no MealLog/Recipe locks and do not bump. Already-bound jobs proceed
+    # to locked idempotency verification so replace_anchor_media_id cannot falsely
+    # flip a bound job to skipped on replay.
     append_to_existing = (job.request_payload or {}).get("bind_strategy") == IMAGE_BIND_STRATEGY_APPEND
     current_assets = _list_target_assets(
         db,
@@ -535,7 +621,7 @@ def _bind_generated_asset_to_target(
         entity_type=job.target_entity_type,
         entity_id=job.target_entity_id,
     )
-    if _should_skip_late_bind(
+    if job.bind_status != "bound" and _should_skip_late_bind(
         current_assets=current_assets,
         append_to_existing=append_to_existing,
         replace_anchor_media_id=job.replace_anchor_media_id,
@@ -545,6 +631,7 @@ def _bind_generated_asset_to_target(
 
     locked_meal_log = None
     locked_recipe = None
+    linked_food: Food | None = None
     if job.target_entity_type == "meal_log":
         try:
             locked_meal_log = lock_meal_log_write_targets(
@@ -555,14 +642,21 @@ def _bind_generated_asset_to_target(
         except MealLogConflictError:
             job.bind_status = "skipped"
             return "skipped"
-        # Revalidate under the lock so concurrent non-AI attaches / anchor changes
-        # cannot be bypassed by a stale pre-lock asset list.
+        # Current locking read under MealLog lock prevents stale MySQL REPEATABLE READ
+        # snapshots from missing concurrent non-AI uploads or anchor changes.
         current_assets = _list_target_assets(
             db,
             family_id=job.family_id,
             entity_type=job.target_entity_type,
             entity_id=job.target_entity_id,
+            for_update=True,
         )
+        if _is_already_bound_idempotently(
+            job=job,
+            current_assets=current_assets,
+            append_to_existing=append_to_existing,
+        ):
+            return "bound"
         if _should_skip_late_bind(
             current_assets=current_assets,
             append_to_existing=append_to_existing,
@@ -580,14 +674,28 @@ def _bind_generated_asset_to_target(
         if locked_recipe is None:
             job.bind_status = "skipped"
             return "skipped"
-        # Revalidate under the Recipe lock so concurrent non-AI attaches / anchor changes
-        # cannot be bypassed by a stale pre-lock asset list.
+        # Lock linked Food BEFORE any MediaAsset row locks to maintain the global
+        # AIImageGenerationJob -> Recipe -> Food -> MediaAsset order without gap locks.
+        linked_food = _lock_linked_food_for_recipe(
+            db,
+            family_id=job.family_id,
+            recipe_id=locked_recipe.id,
+        )
+        # Current locking read under Recipe lock prevents stale MySQL REPEATABLE READ
+        # snapshots from missing concurrent non-AI uploads or anchor changes.
         current_assets = _list_target_assets(
             db,
             family_id=job.family_id,
             entity_type=job.target_entity_type,
             entity_id=job.target_entity_id,
+            for_update=True,
         )
+        if _is_already_bound_idempotently(
+            job=job,
+            current_assets=current_assets,
+            append_to_existing=append_to_existing,
+        ):
+            return "bound"
         if _should_skip_late_bind(
             current_assets=current_assets,
             append_to_existing=append_to_existing,
@@ -595,9 +703,23 @@ def _bind_generated_asset_to_target(
         ):
             job.bind_status = "skipped"
             return "skipped"
+    elif job.bind_status == "bound":
+        current_assets = _list_target_assets(
+            db,
+            family_id=job.family_id,
+            entity_type=job.target_entity_type,
+            entity_id=job.target_entity_id,
+            for_update=True,
+        )
+        if _is_already_bound_idempotently(
+            job=job,
+            current_assets=current_assets,
+            append_to_existing=append_to_existing,
+        ):
+            return "bound"
 
-    # Lock the generated asset AFTER any MealLog/Recipe target locks (preserving the
-    # strict lock order AIImageGenerationJob -> MealLog/Recipe -> MediaAsset) and
+    # Lock the generated asset AFTER any MealLog/Recipe/Food target locks (preserving the
+    # strict lock order AIImageGenerationJob -> Recipe/MealLog -> Food -> MediaAsset) and
     # atomically require active_media_asset_condition() so a concurrent GC
     # tombstone can never be overwritten back to a live entity binding.
     generated = get_media_asset(
@@ -645,6 +767,7 @@ def _bind_generated_asset_to_target(
             db,
             job=job,
             generated=generated,
+            linked_food=linked_food,
             append_to_existing=append_to_existing,
         )
     if locked_meal_log is not None and bump_parent:
@@ -660,20 +783,29 @@ def _bind_generated_asset_to_target(
     return "bound"
 
 
-def _sync_recipe_image_to_food(db: Session, *, job: AIImageGenerationJob, generated: MediaAsset, append_to_existing: bool = False) -> None:
+def _sync_recipe_image_to_food(
+    db: Session,
+    *,
+    job: AIImageGenerationJob,
+    generated: MediaAsset,
+    linked_food: Food | None = None,
+    append_to_existing: bool = False,
+) -> None:
     if not job.target_entity_id:
         return
-    food = db.scalar(select(Food).where(Food.family_id == job.family_id, Food.recipe_id == job.target_entity_id))
+    food = linked_food
+    if food is None:
+        food = db.scalar(
+            select(Food).where(Food.family_id == job.family_id, Food.recipe_id == job.target_entity_id)
+        )
     if food is None:
         return
-    current_food_assets = list(
-        db.scalars(
-            select(MediaAsset).where(
-                MediaAsset.family_id == job.family_id,
-                MediaAsset.entity_type == "food",
-                MediaAsset.entity_id == food.id,
-            )
-        )
+    current_food_assets = _list_target_assets(
+        db,
+        family_id=job.family_id,
+        entity_type="food",
+        entity_id=food.id,
+        for_update=True,
     )
     if append_to_existing:
         current_food_assets = []

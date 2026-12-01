@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import ActivityAction
 from app.core.utils import create_id, utcnow
-from app.models.domain import Food, Recipe, RecipeIngredient, RecipeStep
+from app.models.domain import AIImageGenerationJob, Food, Recipe, RecipeIngredient, RecipeStep
 from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.activity import log_activity
 from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
@@ -297,10 +297,21 @@ def update_recipe(
     activity_summary: str | Callable[[Recipe], str] | None = None,
     synced_food_activity_summary: str | Callable[[Food, bool], str] | None = None,
 ) -> RecipeWriteResult:
-    """Lock Recipe FOR UPDATE (Recipe -> Food order), update fields/children/media/food, and reindex.
+    """Lock AIImageGenerationJob (if any) -> Recipe -> Food, update fields/children/media/food, and reindex.
 
     Never commits; caller owns the surrounding transaction boundary.
     """
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Recipe FOR UPDATE to preserve the
+        # global AIImageGenerationJob -> Recipe -> Food -> MediaAsset lock order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     recipe = db.scalar(
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == recipe_id)
