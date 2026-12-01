@@ -26,6 +26,7 @@ from app.ai.images.jobs import (
 )
 from app.services.media import (
     delete_media_file,
+    ensure_family_media_quota_available,
     get_media_asset,
     open_media_object_stream,
     read_media_object,
@@ -175,6 +176,7 @@ def render_ai_image(
     user, membership = auth
     if (payload.target_entity_type and not payload.target_entity_id) or (payload.target_entity_id and not payload.target_entity_type):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Image render target is incomplete")
+    ensure_family_media_quota_available(db, family_id=membership.family_id)
     request, _reference_asset = _build_image_generation_request(payload=payload, family_id=membership.family_id, db=db)
     try:
         job = enqueue_image_generation(
@@ -307,6 +309,35 @@ def _media_cache_control(expires_at) -> str:
     return f"private, max-age={remaining_seconds}, immutable"
 
 
+class _ClosableStreamingResponse(StreamingResponse):
+    """Ensure the underlying media stream is closed even if the ASGI client
+    disconnects before the first chunk is iterated or raises ClientDisconnect.
+    """
+
+    def __init__(
+        self,
+        content,
+        *,
+        close_callback,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+        media_type: str | None = None,
+    ) -> None:
+        super().__init__(
+            content,
+            status_code=status_code,
+            headers=headers,
+            media_type=media_type,
+        )
+        self._close_callback = close_callback
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._close_callback()
+
+
 @router.get("/api/media/{media_id}/content")
 def get_media_content(
     media_id: str,
@@ -354,8 +385,9 @@ def get_media_content(
     headers = dict(cache_headers)
     if stream.content_length is not None:
         headers["Content-Length"] = str(stream.content_length)
-    return StreamingResponse(
+    return _ClosableStreamingResponse(
         stream.chunks,
+        close_callback=stream.close,
         media_type=stream.content_type,
         headers=headers,
     )

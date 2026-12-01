@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,8 +10,9 @@ from fastapi import HTTPException, UploadFile
 from minio.error import S3Error
 from PIL import Image
 import pytest
+from starlette.requests import ClientDisconnect
 
-from app.api.media import _release_db_session_before_stream
+from app.api.media import _ClosableStreamingResponse, _release_db_session_before_stream
 from app.core.enums import MediaSource
 from app.models.domain import MediaAsset
 import app.services.media as media_service
@@ -265,3 +267,82 @@ def test_upload_and_generated_asset_reject_corrupt_images_and_pixel_bombs() -> N
             )
     assert gen_exc.value.status_code == 400
     put_object.assert_not_called()
+
+
+def test_closable_streaming_response_releases_minio_stream_on_early_disconnect_before_first_chunk() -> None:
+    asset = MediaAsset(
+        id="photo-early-disconnect",
+        family_id="fam-1",
+        name="dish.png",
+        url="/media/fam-1/dish.png",
+        file_path="fam-1/dish.png",
+        source=MediaSource.UPLOAD,
+        alt="dish",
+    )
+
+    def _open_mock_stream():
+        fake_response = MagicMock()
+        fake_response.headers = {"Content-Type": "image/png", "Content-Length": "10"}
+        fake_response.stream.return_value = iter((b"hello", b"world"))
+        client = MagicMock()
+        client.get_object.return_value = fake_response
+        with (
+            patch(
+                "app.services.media.get_settings",
+                return_value=SimpleNamespace(minio_bucket="culina-media", media_storage_backend="minio"),
+            ),
+            patch("app.services.media._storage_client", return_value=client),
+        ):
+            stream = open_media_asset_stream(asset, "original")
+        return stream, fake_response
+
+    # Case 1: ASGI < 2.4 client disconnects immediately before the first chunk is iterated.
+    stream_23, response_23 = _open_mock_stream()
+    asgi_response_23 = _ClosableStreamingResponse(
+        stream_23.chunks,
+        close_callback=stream_23.close,
+        media_type=stream_23.content_type,
+    )
+
+    async def _run_disconnect_asgi_23() -> None:
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(_message):
+            await asyncio.sleep(0.05)
+
+        await asgi_response_23(
+            {"type": "http", "asgi": {"spec_version": "2.3"}},
+            receive,
+            send,
+        )
+
+    asyncio.run(_run_disconnect_asgi_23())
+    response_23.close.assert_called_once()
+    response_23.release_conn.assert_called_once()
+
+    # Case 2: ASGI >= 2.4 send raises OSError (translated to ClientDisconnect).
+    stream_24, response_24 = _open_mock_stream()
+    asgi_response_24 = _ClosableStreamingResponse(
+        stream_24.chunks,
+        close_callback=stream_24.close,
+        media_type=stream_24.content_type,
+    )
+
+    async def _run_disconnect_asgi_24() -> None:
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(_message):
+            raise OSError("broken pipe")
+
+        with pytest.raises(ClientDisconnect):
+            await asgi_response_24(
+                {"type": "http", "asgi": {"spec_version": "2.4"}},
+                receive,
+                send,
+            )
+
+    asyncio.run(_run_disconnect_asgi_24())
+    response_24.close.assert_called_once()
+    response_24.release_conn.assert_called_once()

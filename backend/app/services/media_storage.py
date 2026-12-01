@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+from threading import Lock
 from typing import Any, Protocol
 
 from fastapi import HTTPException, status
@@ -59,7 +60,7 @@ class MediaStorageBackend(Protocol):
 
     def open_stream(self, object_key: str, *, not_found_detail: str) -> MediaContentStream: ...
 
-    def remove_object(self, object_key: str) -> None: ...
+    def remove_object(self, object_key: str) -> bool: ...
 
 
 class MinioMediaStorage:
@@ -138,12 +139,14 @@ class MinioMediaStorage:
             headers.get("Content-Length") if "Content-Length" in headers else headers.get("content-length")
         )
         closed = False
+        close_lock = Lock()
 
         def _close() -> None:
             nonlocal closed
-            if closed:
-                return
-            closed = True
+            with close_lock:
+                if closed:
+                    return
+                closed = True
             try:
                 response.close()
             finally:
@@ -174,11 +177,14 @@ class MinioMediaStorage:
             close=_close,
         )
 
-    def remove_object(self, object_key: str) -> None:
+    def remove_object(self, object_key: str) -> bool:
         try:
             self._client_factory().remove_object(self._bucket, object_key)
-        except S3Error:
-            pass
+        except S3Error as exc:
+            if exc.code in {"NoSuchKey", "NoSuchBucket"}:
+                return False
+            raise
+        return True
 
 
 def _validate_object_key_parts(object_key: str) -> tuple[str, ...]:
@@ -294,12 +300,14 @@ class LocalMediaStorage:
             ) from exc
 
         closed = False
+        close_lock = Lock()
 
         def _close() -> None:
             nonlocal closed
-            if closed:
-                return
-            closed = True
+            with close_lock:
+                if closed:
+                    return
+                closed = True
             handle.close()
 
         def _iter_chunks() -> Iterator[bytes]:
@@ -319,16 +327,16 @@ class LocalMediaStorage:
             close=_close,
         )
 
-    def remove_object(self, object_key: str) -> None:
+    def remove_object(self, object_key: str) -> bool:
         try:
             root_resolved = self._validated_root(create=False)
             target = self._safe_target_path(object_key, create_parents=False)
         except (ValueError, RuntimeError):
-            return
+            return False
         try:
-            target.unlink(missing_ok=True)
-        except OSError:
-            return
+            target.unlink()
+        except FileNotFoundError:
+            return False
         current = target.parent
         while current != root_resolved and current.is_relative_to(root_resolved):
             try:
@@ -336,3 +344,4 @@ class LocalMediaStorage:
             except OSError:
                 break
             current = current.parent
+        return True

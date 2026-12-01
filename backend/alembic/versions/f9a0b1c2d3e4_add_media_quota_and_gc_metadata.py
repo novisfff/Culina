@@ -4,6 +4,8 @@ Revision ID: f9a0b1c2d3e4
 Revises: e8f9a0b1c2d3
 """
 
+from datetime import UTC, datetime
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -28,6 +30,24 @@ def upgrade() -> None:
         op.add_column(
             "media_assets",
             sa.Column("detached_at", sa.DateTime(timezone=True), nullable=True),
+        )
+        # Preserve a full grace period for rows already detached before this
+        # migration so the first startup GC sweep never deletes recently
+        # detached legacy media based on historical created_at.
+        media_assets = sa.table(
+            "media_assets",
+            sa.column("entity_type", sa.String()),
+            sa.column("entity_id", sa.String()),
+            sa.column("detached_at", sa.DateTime(timezone=True)),
+        )
+        op.execute(
+            media_assets.update()
+            .where(
+                media_assets.c.entity_type.is_(None),
+                media_assets.c.entity_id.is_(None),
+                media_assets.c.detached_at.is_(None),
+            )
+            .values(detached_at=datetime.now(UTC))
         )
 
     if "ix_media_assets_family_file_path" not in indexes:

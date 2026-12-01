@@ -52,7 +52,15 @@ from app.services.meal_log_versions import (
     bump_meal_log_collection,
     lock_meal_log_write_targets,
 )
-from app.services.media import delete_media_file, get_media_asset, read_media_object, save_generated_asset, save_svg_asset
+from app.services.media import (
+    MediaQuotaExceededError,
+    delete_media_file,
+    ensure_family_media_quota_available,
+    get_media_asset,
+    read_media_object,
+    save_generated_asset,
+    save_svg_asset,
+)
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
 from app.services.family_model_settings.transport import ProviderTransport
@@ -96,6 +104,8 @@ _IMAGE_JOB_ERROR_MESSAGES: dict[str, str] = {
     "image_provider_outcome_uncertain": "图片生成服务的执行结果暂时无法确认；为避免重复生成，本次不会自动重试。",
     "image_usage_settlement_failed": "图片生成已发送，但用量记录未能确认；为避免重复生成，本次不会自动重试。",
     "image_post_provider_persistence_failed": "图片已生成，但保存生成图时失败；为避免重复生成，本次不能直接重试。",
+    "image_storage_quota_exceeded": "家庭媒体存储空间已达到上限，请清理不需要的图片后再重试。",
+    "image_post_provider_storage_quota_exceeded": "图片已生成，但家庭媒体存储空间已达到上限，无法保存；为避免重复生成，请清理空间后重新发起生成。",
     "image_bind_failed": "图片已生成，但暂时无法绑定到目标资料；可以重试绑定。",
     "image_request_unavailable": "图片生成所需的资料暂时不可用，请检查后重新发起生成。",
     "family_model_settings_not_configured": "该图片生成能力尚未由家庭主理人配置。",
@@ -278,6 +288,8 @@ def retry_failed_image_generation_job(db: Session, *, family_id: str, job_id: st
         raise ValueError("Only failed AI image render jobs can be retried")
 
     mode = retry_mode_for_image_job(job)
+    if mode == "new_provider_attempt":
+        ensure_family_media_quota_available(db, family_id=family_id)
 
     now = utcnow()
     job.status = "queued"
@@ -764,6 +776,8 @@ def _prepare_image_job_request(
         ):
             return ("bind_only", None, None, None, None, None)
 
+        ensure_family_media_quota_available(db, family_id=job.family_id)
+
         request = normalize_image_generation_request(
             _request_from_payload(
                 db,
@@ -1028,6 +1042,14 @@ def process_image_generation_job(
             session_factory=session_factory,
             resolver_factory=resolver_factory,
         )
+    except MediaQuotaExceededError:
+        _mark_image_job_failure(
+            job_id,
+            error_code="image_storage_quota_exceeded",
+            provider_execution_status="confirmed_not_executed",
+            session_factory=session_factory,
+        )
+        return
     except FamilyModelSettingsError as exc:
         # The job snapshot can become unusable after a profile is disabled or
         # retained history is removed. No provider boundary has been crossed,
@@ -1285,6 +1307,15 @@ def process_image_generation_job(
             session_factory=session_factory,
         ):
             return
+    except MediaQuotaExceededError:
+        _mark_image_job_failure(
+            job_id,
+            error_code="image_post_provider_storage_quota_exceeded",
+            provider_execution_status="confirmed",
+            session_factory=session_factory,
+        )
+        logger.warning("AI image post-provider persistence exceeded family media quota job_id=%s", job_id)
+        return
     except Exception:
         _mark_image_job_failure(
             job_id,

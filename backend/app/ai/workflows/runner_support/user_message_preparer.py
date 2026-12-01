@@ -30,6 +30,7 @@ from app.services.ai_operations.run_cancellation import (
     consume_precreated_run_cancellation,
     finalize_run_cancellation,
 )
+from app.services.media import active_media_asset_condition
 
 logger = logging.getLogger("app.ai.workflows.runner")
 
@@ -270,6 +271,7 @@ class UserMessagePreparer:
                 select(MediaAsset).where(
                     MediaAsset.family_id == family_id,
                     MediaAsset.id.in_(media_ids),
+                    active_media_asset_condition(),
                 )
             )
         )

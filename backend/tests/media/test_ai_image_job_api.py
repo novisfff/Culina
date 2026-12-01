@@ -494,6 +494,131 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
             self.assertEqual(existing_ai.entity_type, "meal_log")
             self.assertEqual(existing_ai.entity_id, "meal-bind-target")
 
+    def test_ai_render_and_worker_enforce_family_media_quota_before_provider_call(self) -> None:
+        with self.SessionLocal() as db:
+            db.add(
+                MediaAsset(
+                    id="photo-quota-filled",
+                    family_id="family-test",
+                    name="filled.png",
+                    url="/media/family-test/filled.png",
+                    file_path="family-test/filled.png",
+                    source=MediaSource.UPLOAD,
+                    alt="filled",
+                    size_bytes=500,
+                    created_by="user-test",
+                )
+            )
+            db.commit()
+
+        quota_settings = SimpleNamespace(
+            media_family_quota_bytes=500,
+            media_storage_backend="local",
+            media_local_root="/tmp/culina-quota-unused",
+        )
+        with (
+            patch("app.services.media.get_settings", return_value=quota_settings),
+            patch("app.ai.images.jobs.FamilyModelConfigurationResolver", FakeFamilyImageResolver),
+        ):
+            render_res = self.client.post(
+                "/api/media/ai-render",
+                json={
+                    "entity_type": "food",
+                    "mode": "text",
+                    "title": "红烧肉",
+                },
+            )
+        self.assertEqual(render_res.status_code, 507)
+
+        # Optional AI-draft entity artwork skips cleanly when quota is already full.
+        from app.services.ai_operations.image_jobs import (
+            build_food_image_request,
+            enqueue_ai_entity_image_generation,
+        )
+
+        with (
+            patch("app.services.media.get_settings", return_value=quota_settings),
+            patch("app.ai.images.jobs.FamilyModelConfigurationResolver", FakeFamilyImageResolver),
+            self.SessionLocal() as db,
+        ):
+            skipped_job = enqueue_ai_entity_image_generation(
+                db,
+                family_id="family-test",
+                user_id="user-test",
+                request=build_food_image_request({"name": "番茄炒蛋"}),
+                media_ids=[],
+                target_entity_type="food",
+                target_entity_id="food-1",
+            )
+        self.assertIsNone(skipped_job)
+
+        # A job enqueued before quota filled must fail before calling the paid provider,
+        # remain retryable (confirmed_not_executed), and reject retry while still over quota.
+        with self.SessionLocal() as db:
+            job = AIImageGenerationJob(
+                id=create_id("image-job"),
+                family_id="family-test",
+                config_revision_id="image-test-revision",
+                user_id="user-test",
+                status="queued",
+                request_payload={
+                    "mode": ImageGenerationMode.TEXT.value,
+                    "entity_type": MediaEntityType.FOOD.value,
+                    "title": "清蒸鲈鱼",
+                },
+                bind_status="unbound",
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+            db.add(job)
+            db.commit()
+            job_id = job.id
+
+        provider_called = False
+
+        def fail_if_provider_called():
+            nonlocal provider_called
+            provider_called = True
+            return FakeImageGenerationClient()
+
+        with patch("app.services.media.get_settings", return_value=quota_settings):
+            process_image_generation_job(
+                job_id,
+                session_factory=self.SessionLocal,
+                client_factory=fail_if_provider_called,
+                usage_adapter_factory=lambda _req: None,
+                resolver_factory=FakeFamilyImageResolver,
+            )
+
+        self.assertFalse(provider_called)
+        with self.SessionLocal() as db:
+            failed_job = db.get(AIImageGenerationJob, job_id)
+            assert failed_job is not None
+            self.assertEqual(failed_job.status, "failed")
+            self.assertEqual(failed_job.error_code, "image_storage_quota_exceeded")
+            self.assertEqual(failed_job.provider_execution_status, "confirmed_not_executed")
+
+        with patch("app.services.media.get_settings", return_value=quota_settings):
+            job_res = self.client.get(f"/api/media/ai-render/{job_id}")
+            self.assertEqual(job_res.status_code, 200)
+            self.assertTrue(job_res.json()["can_retry"])
+            self.assertEqual(job_res.json()["error_code"], "image_storage_quota_exceeded")
+
+            retry_blocked = self.client.post(f"/api/media/ai-render/{job_id}/retry")
+            self.assertEqual(retry_blocked.status_code, 507)
+
+        # Once storage space is freed, retrying the confirmed_not_executed job succeeds.
+        with self.SessionLocal() as db:
+            filled = db.get(MediaAsset, "photo-quota-filled")
+            assert filled is not None
+            db.delete(filled)
+            db.commit()
+
+        with patch("app.services.media.get_settings", return_value=quota_settings):
+            retry_ok = self.client.post(f"/api/media/ai-render/{job_id}/retry")
+            self.assertEqual(retry_ok.status_code, 202)
+            self.assertEqual(retry_ok.json()["status"], "queued")
+
 
 if __name__ == "__main__":
     unittest.main()

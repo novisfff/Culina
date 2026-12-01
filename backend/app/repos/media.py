@@ -6,10 +6,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.domain import MediaAsset
+from app.services.media import active_media_asset_condition
 
 
 def get_media_assets_for_family(db: Session, family_id: str) -> list[MediaAsset]:
-    statement = select(MediaAsset).where(MediaAsset.family_id == family_id)
+    statement = select(MediaAsset).where(
+        MediaAsset.family_id == family_id,
+        active_media_asset_condition(),
+    )
     return list(db.scalars(statement))
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 from io import BytesIO
+import logging
 from pathlib import Path
 from threading import Lock
 from typing import Any, Iterable
@@ -9,13 +10,13 @@ from uuid import uuid4
 from fastapi import HTTPException, UploadFile, status
 from minio import Minio
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.enums import ImageGenerationMode, MediaSource
 from app.core.utils import create_id, utcnow
-from app.models.domain import MediaAsset
+from app.models.domain import Family, MediaAsset
 from app.services.access_tickets import MediaVariantName, create_media_access_ticket
 from app.services.media_storage import (
     LocalMediaStorage,
@@ -26,6 +27,24 @@ from app.services.media_storage import (
 
 DEFAULT_MEDIA_MAX_IMAGE_PIXELS = 36_000_000
 DEFAULT_MEDIA_FAMILY_QUOTA_BYTES = 2 * 1024 * 1024 * 1024
+MEDIA_GC_DELETING_ENTITY_TYPE = "__gc_deleting__"
+MEDIA_QUOTA_EXCEEDED_DETAIL = "家庭媒体存储空间已达到上限，请清理不需要的图片后再试"
+logger = logging.getLogger(__name__)
+
+
+class MediaQuotaExceededError(HTTPException):
+    def __init__(self, detail: str = MEDIA_QUOTA_EXCEEDED_DETAIL) -> None:
+        super().__init__(
+            status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+            detail=detail,
+        )
+
+
+def active_media_asset_condition():
+    return or_(
+        MediaAsset.entity_type.is_(None),
+        MediaAsset.entity_type != MEDIA_GC_DELETING_ENTITY_TYPE,
+    )
 # Bound Pillow's global decompression bomb limit alongside per-request checks.
 Image.MAX_IMAGE_PIXELS = max(DEFAULT_MEDIA_MAX_IMAGE_PIXELS, 64_000_000)
 
@@ -167,8 +186,14 @@ def _put_media_object(*, object_key: str, payload: bytes, content_type: str) -> 
     )
 
 
-def _remove_object(object_key: str) -> None:
-    _media_storage().remove_object(object_key)
+def _remove_object(object_key: str, *, ignore_errors: bool = True) -> bool:
+    try:
+        return _media_storage().remove_object(object_key)
+    except Exception:
+        if not ignore_errors:
+            raise
+        logger.warning("Best-effort media object cleanup failed key=%s", object_key, exc_info=True)
+        return False
 
 
 def _object_key_from_public_url(url: str) -> str | None:
@@ -429,13 +454,55 @@ def _configured_family_quota_bytes() -> int:
     return max(0, value)
 
 
-def get_family_media_usage_bytes(db: Session, *, family_id: str) -> int:
-    used = db.scalar(
-        select(func.coalesce(func.sum(MediaAsset.size_bytes), 0)).where(
-            MediaAsset.family_id == family_id
-        )
+def get_family_media_usage_bytes(
+    db: Session,
+    *,
+    family_id: str,
+    for_share: bool = False,
+) -> int:
+    statement = select(func.coalesce(func.sum(MediaAsset.size_bytes), 0)).where(
+        MediaAsset.family_id == family_id,
+        active_media_asset_condition(),
     )
+    if for_share:
+        statement = statement.with_for_update(read=True)
+    used = db.scalar(statement)
     return int(used or 0)
+
+
+def has_family_media_quota_available(
+    db: Session,
+    *,
+    family_id: str,
+    incoming_bytes: int = 1,
+) -> bool:
+    quota_bytes = _configured_family_quota_bytes()
+    if quota_bytes <= 0 or incoming_bytes <= 0:
+        return True
+    used_bytes = get_family_media_usage_bytes(db, family_id=family_id)
+    return used_bytes + incoming_bytes <= quota_bytes
+
+
+def ensure_family_media_quota_available(
+    db: Session,
+    *,
+    family_id: str,
+    incoming_bytes: int = 1,
+    lock_family: bool = False,
+) -> None:
+    quota_bytes = _configured_family_quota_bytes()
+    if quota_bytes <= 0 or incoming_bytes <= 0:
+        return
+    if lock_family:
+        # Serialize concurrent quota-enforced inserts per family and force an
+        # InnoDB current read (LOCK IN SHARE MODE) so REPEATABLE READ sessions
+        # with an earlier read view observe commits from prior uploaders.
+        db.scalar(select(Family.id).where(Family.id == family_id).with_for_update())
+        used_bytes = get_family_media_usage_bytes(db, family_id=family_id, for_share=True)
+    else:
+        used_bytes = get_family_media_usage_bytes(db, family_id=family_id)
+    if used_bytes + incoming_bytes > quota_bytes:
+        raise MediaQuotaExceededError()
 
 
 def _enforce_family_media_quota(
@@ -443,16 +510,14 @@ def _enforce_family_media_quota(
     *,
     family_id: str,
     incoming_bytes: int,
+    lock_family: bool = False,
 ) -> None:
-    quota_bytes = _configured_family_quota_bytes()
-    if quota_bytes <= 0 or incoming_bytes <= 0:
-        return
-    used_bytes = get_family_media_usage_bytes(db, family_id=family_id)
-    if used_bytes + incoming_bytes > quota_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
-            detail="家庭媒体存储空间已达到上限，请清理不需要的图片后再试",
-        )
+    ensure_family_media_quota_available(
+        db,
+        family_id=family_id,
+        incoming_bytes=incoming_bytes,
+        lock_family=lock_family,
+    )
 
 
 def save_upload(
@@ -507,7 +572,12 @@ def save_upload(
         created_by=user_id,
     )
     try:
-        _enforce_family_media_quota(db, family_id=family_id, incoming_bytes=total_bytes)
+        _enforce_family_media_quota(
+            db,
+            family_id=family_id,
+            incoming_bytes=total_bytes,
+            lock_family=True,
+        )
         db.add(asset)
         db.flush()
     except Exception:
@@ -553,6 +623,12 @@ def save_svg_asset(
         created_by=user_id,
     )
     try:
+        _enforce_family_media_quota(
+            db,
+            family_id=family_id,
+            incoming_bytes=len(svg_bytes),
+            lock_family=True,
+        )
         db.add(asset)
         db.flush()
     except Exception:
@@ -647,7 +723,12 @@ def save_generated_asset(
         created_by=user_id,
     )
     try:
-        _enforce_family_media_quota(db, family_id=family_id, incoming_bytes=total_bytes)
+        _enforce_family_media_quota(
+            db,
+            family_id=family_id,
+            incoming_bytes=total_bytes,
+            lock_family=True,
+        )
         db.add(asset)
         db.flush()
     except Exception:
@@ -662,7 +743,11 @@ def get_media_asset(
     family_id: str,
     media_id: str,
 ) -> MediaAsset | None:
-    statement = select(MediaAsset).where(MediaAsset.family_id == family_id, MediaAsset.id == media_id)
+    statement = select(MediaAsset).where(
+        MediaAsset.family_id == family_id,
+        MediaAsset.id == media_id,
+        active_media_asset_condition(),
+    )
     return db.scalar(statement)
 
 
@@ -701,7 +786,15 @@ def _validated_binding_assets(db: Session, *, family_id: str, media_ids: Iterabl
     ids = list(dict.fromkeys(media_ids))
     if not ids:
         return []
-    assets = list(db.scalars(select(MediaAsset).where(MediaAsset.family_id == family_id, MediaAsset.id.in_(ids))))
+    assets = list(
+        db.scalars(
+            select(MediaAsset).where(
+                MediaAsset.family_id == family_id,
+                MediaAsset.id.in_(ids),
+                active_media_asset_condition(),
+            )
+        )
+    )
     if len(assets) != len(ids):
         # Missing and cross-family IDs have the same response. Validate the
         # entire selection before changing any existing binding.

@@ -4,26 +4,43 @@ from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 from fastapi import HTTPException, UploadFile
+from fastapi.encoders import jsonable_encoder
+from minio.error import S3Error
 from PIL import Image
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.enums import MediaSource
+from app.ai.workflows.runner_support.attachments import build_user_message_parts
+from app.core.enums import AiMode, MediaSource
 from app.core.utils import utcnow
-from app.models.domain import AIImageGenerationJob, Base, Family, MediaAsset, User
+from app.models.domain import (
+    AIConversation,
+    AIImageGenerationJob,
+    AIMessage,
+    Base,
+    Family,
+    MediaAsset,
+    User,
+)
 from app.services.media import (
+    MEDIA_GC_DELETING_ENTITY_TYPE,
     bind_media_assets,
     get_family_media_usage_bytes,
+    get_media_asset,
     replace_media_assets,
     save_generated_asset,
     save_svg_asset,
     save_upload,
 )
+from app.services.media_access_projection import rehydrate_media_access
 from app.services.media_gc import collect_orphan_media_assets
 
 
@@ -390,3 +407,525 @@ def test_media_gc_respects_grace_period_shared_file_paths_and_active_image_jobs(
     assert second_sweep.deleted_objects == 2
     assert not shared_file.exists()
     assert not shared_card.exists()
+
+
+def test_media_gc_preserves_chat_message_attachments_detached_from_entity_and_advances_cursor(
+    media_gc_env,
+) -> None:
+    SessionLocal, storage_root = media_gc_env
+    now = utcnow()
+    settings = _local_settings(storage_root)
+
+    def _seed_file(rel_path: str) -> Path:
+        full = storage_root / rel_path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(b"img-bytes")
+        return full
+
+    chat_file = _seed_file("fam-a/chat-photo.png")
+    chat_thumb = _seed_file("fam-a/variants/photo-chat/thumb.webp")
+    after_file = _seed_file("fam-a/after-orphan.png")
+
+    with SessionLocal() as db:
+        chat_asset = MediaAsset(
+            id="photo-chat",
+            family_id="fam-a",
+            name="chat.png",
+            url="/media/fam-a/chat-photo.png",
+            file_path="fam-a/chat-photo.png",
+            source=MediaSource.UPLOAD,
+            alt="聊天上传图",
+            variants={"thumb": {"url": "/media/fam-a/variants/photo-chat/thumb.webp", "byte_size": 10}},
+            size_bytes=19,
+            created_at=now - timedelta(hours=72),
+            detached_at=now - timedelta(hours=25),
+        )
+        conversation = AIConversation(
+            id="conv-chat-1",
+            family_id="fam-a",
+            owner_user_id="user-a",
+            mode=AiMode.FOOD_QA,
+            prompt="帮我记一下这个食物",
+            response="",
+            title="聊天附件",
+            created_by="user-a",
+        )
+        message = AIMessage(
+            id="msg-chat-1",
+            family_id="fam-a",
+            conversation_id=conversation.id,
+            role="user",
+            content="帮我记一下这个食物",
+            content_type="parts",
+            parts=jsonable_encoder(build_user_message_parts("帮我记一下这个食物", [chat_asset])),
+            created_by="user-a",
+        )
+        after_asset = MediaAsset(
+            id="photo-after",
+            family_id="fam-a",
+            name="after.png",
+            url="/media/fam-a/after-orphan.png",
+            file_path="fam-a/after-orphan.png",
+            source=MediaSource.UPLOAD,
+            alt="孤儿图",
+            created_at=now - timedelta(hours=48),
+            detached_at=now - timedelta(hours=30),
+        )
+        db.add_all([chat_asset, conversation, message, after_asset])
+        db.commit()
+
+    # Even with batch_size=1, GC must skip photo-chat (referenced by AIMessage)
+    # and advance to reclaim photo-after without starving the batch.
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+    ):
+        sweep = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=1, now=now)
+
+    assert sweep.deleted_assets == 1
+    assert sweep.deleted_objects == 1
+    assert chat_file.exists()
+    assert chat_thumb.exists()
+    assert not after_file.exists()
+
+    with SessionLocal() as db:
+        assert db.get(MediaAsset, "photo-chat") is not None
+        assert db.get(MediaAsset, "photo-after") is None
+        saved_msg = db.get(AIMessage, "msg-chat-1")
+        assert saved_msg is not None
+        rehydrated_parts = rehydrate_media_access(db, family_id="fam-a", payload=saved_msg.parts)
+        image_parts = [part for part in rehydrated_parts if part.get("type") == "image"]
+        assert len(image_parts) == 1
+        assert image_parts[0]["image"]["asset"]["id"] == "photo-chat"
+
+        # Once the chat message is deleted, subsequent GC collects photo-chat.
+        db.delete(saved_msg)
+        db.commit()
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+    ):
+        cleanup_sweep = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=1, now=now)
+
+    assert cleanup_sweep.deleted_assets == 1
+    assert cleanup_sweep.deleted_objects == 2
+    assert not chat_file.exists()
+    assert not chat_thumb.exists()
+
+
+def test_media_gc_protects_confirmed_not_executed_jobs_and_avoids_batch_starvation(
+    media_gc_env,
+) -> None:
+    SessionLocal, storage_root = media_gc_env
+    now = utcnow()
+    settings = _local_settings(storage_root)
+
+    def _seed_file(rel_path: str) -> Path:
+        full = storage_root / rel_path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_bytes(b"img")
+        return full
+
+    retryable_ref_file = _seed_file("fam-a/retryable-ref.png")
+    bind_failed_file = _seed_file("fam-a/bind-failed.png")
+    non_retryable_usage_file = _seed_file("fam-a/non-retryable-usage.png")
+    tail_orphan_file = _seed_file("fam-a/tail-orphan.png")
+
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                MediaAsset(
+                    id="photo-01-retryable-ref",
+                    family_id="fam-a",
+                    name="ref.png",
+                    url="/media/fam-a/retryable-ref.png",
+                    file_path="fam-a/retryable-ref.png",
+                    source=MediaSource.UPLOAD,
+                    alt="ref",
+                    created_at=now - timedelta(hours=72),
+                ),
+                MediaAsset(
+                    id="photo-02-bind-failed",
+                    family_id="fam-a",
+                    name="gen.png",
+                    url="/media/fam-a/bind-failed.png",
+                    file_path="fam-a/bind-failed.png",
+                    source=MediaSource.AI,
+                    alt="gen",
+                    created_at=now - timedelta(hours=60),
+                ),
+                MediaAsset(
+                    id="photo-03-model-usage-blocked",
+                    family_id="fam-a",
+                    name="usage.png",
+                    url="/media/fam-a/non-retryable-usage.png",
+                    file_path="fam-a/non-retryable-usage.png",
+                    source=MediaSource.UPLOAD,
+                    alt="usage",
+                    created_at=now - timedelta(hours=50),
+                ),
+                MediaAsset(
+                    id="photo-04-tail-orphan",
+                    family_id="fam-a",
+                    name="tail.png",
+                    url="/media/fam-a/tail-orphan.png",
+                    file_path="fam-a/tail-orphan.png",
+                    source=MediaSource.UPLOAD,
+                    alt="tail",
+                    created_at=now - timedelta(hours=40),
+                ),
+                AIImageGenerationJob(
+                    id="job-confirmed-not-executed",
+                    family_id="fam-a",
+                    user_id="user-a",
+                    status="failed",
+                    error_code="image_provider_request_rejected",
+                    provider_execution_status="confirmed_not_executed",
+                    reference_media_id="photo-01-retryable-ref",
+                ),
+                AIImageGenerationJob(
+                    id="job-bind-failed-head",
+                    family_id="fam-a",
+                    user_id="user-a",
+                    status="failed",
+                    error_code="image_bind_failed",
+                    provider_execution_status="confirmed",
+                    generated_media_id="photo-02-bind-failed",
+                ),
+                AIImageGenerationJob(
+                    id="job-model-usage-non-retryable",
+                    family_id="fam-a",
+                    user_id="user-a",
+                    status="failed",
+                    error_code="model_usage_budget_exceeded",
+                    provider_execution_status="confirmed_not_executed",
+                    reference_media_id="photo-03-model-usage-blocked",
+                ),
+            ]
+        )
+        db.commit()
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+    ):
+        sweep1 = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=1, now=now)
+        sweep2 = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=1, now=now)
+
+    assert sweep1.deleted_assets == 1
+    assert sweep2.deleted_assets == 1
+    assert retryable_ref_file.exists()
+    assert bind_failed_file.exists()
+    assert not non_retryable_usage_file.exists()
+    assert not tail_orphan_file.exists()
+
+    with SessionLocal() as db:
+        assert db.get(MediaAsset, "photo-01-retryable-ref") is not None
+        assert db.get(MediaAsset, "photo-02-bind-failed") is not None
+        assert db.get(MediaAsset, "photo-03-model-usage-blocked") is None
+        assert db.get(MediaAsset, "photo-04-tail-orphan") is None
+
+
+def test_media_gc_hands_off_shared_size_bytes_to_surviving_sibling(media_gc_env) -> None:
+    SessionLocal, storage_root = media_gc_env
+    now = utcnow()
+    settings = _local_settings(storage_root)
+
+    shared_file = storage_root / "fam-a/shared-quota.png"
+    shared_file.parent.mkdir(parents=True, exist_ok=True)
+    shared_file.write_bytes(b"x" * 200)
+    shared_variant = storage_root / "fam-a/variants/photo-recipe-orig/thumb.webp"
+    shared_variant.parent.mkdir(parents=True, exist_ok=True)
+    shared_variant.write_bytes(b"y" * 75)
+
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                MediaAsset(
+                    id="photo-recipe-orig",
+                    family_id="fam-a",
+                    name="dish.png",
+                    url="/media/fam-a/shared-quota.png",
+                    file_path="fam-a/shared-quota.png",
+                    source=MediaSource.UPLOAD,
+                    alt="dish",
+                    variants={
+                        "thumb": {
+                            "url": "/media/fam-a/variants/photo-recipe-orig/thumb.webp",
+                            "byte_size": 75,
+                        }
+                    },
+                    size_bytes=275,
+                    created_at=now - timedelta(days=5),
+                    detached_at=now - timedelta(hours=30),
+                ),
+                MediaAsset(
+                    id="photo-food-copy",
+                    family_id="fam-a",
+                    name="dish.png",
+                    url="/media/fam-a/shared-quota.png",
+                    file_path="fam-a/shared-quota.png",
+                    source=MediaSource.UPLOAD,
+                    alt="dish",
+                    variants={
+                        "thumb": {
+                            "url": "/media/fam-a/variants/photo-recipe-orig/thumb.webp",
+                            "byte_size": 75,
+                        }
+                    },
+                    size_bytes=0,
+                    entity_type="food",
+                    entity_id="food-1",
+                    created_at=now - timedelta(days=5),
+                ),
+            ]
+        )
+        db.commit()
+        assert get_family_media_usage_bytes(db, family_id="fam-a") == 275
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+    ):
+        sweep1 = collect_orphan_media_assets(session_factory=SessionLocal, now=now)
+
+    assert sweep1.deleted_assets == 1
+    assert sweep1.deleted_objects == 0
+    assert sweep1.skipped_shared_objects == 2
+    assert shared_file.exists()
+    assert shared_variant.exists()
+
+    with SessionLocal() as db:
+        assert db.get(MediaAsset, "photo-recipe-orig") is None
+        sibling = db.get(MediaAsset, "photo-food-copy")
+        assert sibling is not None
+        assert sibling.size_bytes == 275
+        assert get_family_media_usage_bytes(db, family_id="fam-a") == 275
+
+        sibling.entity_type = None
+        sibling.entity_id = None
+        sibling.detached_at = now - timedelta(hours=30)
+        db.commit()
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+    ):
+        sweep2 = collect_orphan_media_assets(session_factory=SessionLocal, now=now)
+
+    assert sweep2.deleted_assets == 1
+    assert sweep2.deleted_objects == 2
+    assert not shared_file.exists()
+    assert not shared_variant.exists()
+    with SessionLocal() as db:
+        assert get_family_media_usage_bytes(db, family_id="fam-a") == 0
+
+
+def test_media_gc_minio_service_unavailable_keeps_tombstone_revokes_access_and_retries(
+    media_gc_env,
+) -> None:
+    SessionLocal, _ = media_gc_env
+    now = utcnow()
+    minio_settings = SimpleNamespace(
+        media_storage_backend="minio",
+        minio_bucket="culina-media",
+        media_family_quota_bytes=2 * 1024 * 1024 * 1024,
+        media_gc_orphan_ttl_hours=24,
+        media_gc_batch_size=100,
+    )
+    unavailable_error = S3Error(
+        code="ServiceUnavailable",
+        message="MinIO temporarily unavailable",
+        resource="/culina-media/fam-a/s3-orphan.png",
+        request_id="req-1",
+        host_id="host-1",
+        response=MagicMock(),
+    )
+    fake_client = MagicMock()
+    fake_client.remove_object.side_effect = [unavailable_error, None]
+
+    with SessionLocal() as db:
+        db.add(
+            MediaAsset(
+                id="photo-s3-retry",
+                family_id="fam-a",
+                name="s3.png",
+                url="/media/fam-a/s3-orphan.png",
+                file_path="fam-a/s3-orphan.png",
+                source=MediaSource.UPLOAD,
+                alt="s3",
+                size_bytes=512,
+                created_at=now - timedelta(hours=48),
+            )
+        )
+        db.commit()
+
+    with (
+        patch("app.services.media.get_settings", return_value=minio_settings),
+        patch("app.services.media_gc.get_settings", return_value=minio_settings),
+        patch("app.services.media._storage_client", return_value=fake_client),
+    ):
+        sweep1 = collect_orphan_media_assets(session_factory=SessionLocal, now=now)
+
+    assert sweep1.deleted_assets == 0
+    assert sweep1.deleted_objects == 0
+    assert sweep1.failed_objects == 1
+
+    with SessionLocal() as db:
+        # Access and quota immediately hide the tombstoned asset while keeping it
+        # in the DB for retry once MinIO recovers.
+        assert get_media_asset(db, family_id="fam-a", media_id="photo-s3-retry") is None
+        assert get_family_media_usage_bytes(db, family_id="fam-a") == 0
+        raw_row = db.get(MediaAsset, "photo-s3-retry")
+        assert raw_row is not None
+        assert raw_row.entity_type == MEDIA_GC_DELETING_ENTITY_TYPE
+
+    with (
+        patch("app.services.media.get_settings", return_value=minio_settings),
+        patch("app.services.media_gc.get_settings", return_value=minio_settings),
+        patch("app.services.media._storage_client", return_value=fake_client),
+    ):
+        sweep2 = collect_orphan_media_assets(session_factory=SessionLocal, now=now)
+        sweep3 = collect_orphan_media_assets(session_factory=SessionLocal, now=now)
+
+    assert sweep2.deleted_assets == 1
+    assert sweep2.deleted_objects == 1
+    assert sweep2.failed_objects == 0
+    assert sweep3.scanned_candidates == 0
+    assert sweep3.deleted_assets == 0
+    with SessionLocal() as db:
+        assert db.get(MediaAsset, "photo-s3-retry") is None
+
+
+def test_media_gc_isolates_transient_db_lock_errors_per_candidate(media_gc_env) -> None:
+    SessionLocal, storage_root = media_gc_env
+    now = utcnow()
+    settings = _local_settings(storage_root)
+
+    f1 = storage_root / "fam-a/lock-err-1.png"
+    f2 = storage_root / "fam-a/lock-err-2.png"
+    f1.parent.mkdir(parents=True, exist_ok=True)
+    f1.write_bytes(b"1")
+    f2.write_bytes(b"2")
+
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                MediaAsset(
+                    id="photo-lock-1",
+                    family_id="fam-a",
+                    name="1.png",
+                    url="/media/fam-a/lock-err-1.png",
+                    file_path="fam-a/lock-err-1.png",
+                    source=MediaSource.UPLOAD,
+                    alt="1",
+                    created_at=now - timedelta(hours=50),
+                ),
+                MediaAsset(
+                    id="photo-lock-2",
+                    family_id="fam-a",
+                    name="2.png",
+                    url="/media/fam-a/lock-err-2.png",
+                    file_path="fam-a/lock-err-2.png",
+                    source=MediaSource.UPLOAD,
+                    alt="2",
+                    created_at=now - timedelta(hours=40),
+                ),
+            ]
+        )
+        db.commit()
+
+    from app.services import media_gc
+
+    real_claim = media_gc._claim_single_orphan
+
+    def flaky_claim(session_factory, **kwargs):
+        if kwargs["asset_id"] == "photo-lock-1":
+            raise OperationalError("SELECT ... FOR UPDATE", {}, Exception("Deadlock found"))
+        return real_claim(session_factory, **kwargs)
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+        patch.object(media_gc, "_claim_single_orphan", side_effect=flaky_claim),
+    ):
+        sweep = collect_orphan_media_assets(session_factory=SessionLocal, now=now)
+
+    assert sweep.deleted_assets == 1
+    assert sweep.deleted_objects == 1
+    assert f1.exists()
+    assert not f2.exists()
+
+
+def test_alembic_f9a0b1c2d3e4_backfills_detached_at_for_preupgrade_orphans(tmp_path: Path) -> None:
+    backend_root = Path(__file__).resolve().parents[2]
+    db_path = tmp_path / "migration_grace.db"
+    db_url = f"sqlite+pysqlite:///{db_path}"
+    storage_root = tmp_path / "media"
+    storage_root.mkdir()
+    orphan_file = storage_root / "fam-mig/legacy-detached.png"
+    orphan_file.parent.mkdir(parents=True, exist_ok=True)
+    orphan_file.write_bytes(b"legacy-bytes")
+
+    alembic_cfg = AlembicConfig(str(backend_root / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_root / "alembic"))
+    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+
+    engine = create_engine(db_url, future=True)
+    try:
+        # Build the full ORM schema and drop the columns/indexes introduced by
+        # f9a0b1c2d3e4 to represent a real pre-upgrade database at e8f9a0b1c2d3.
+        Base.metadata.create_all(engine)
+        with patch("app.core.config.get_settings", return_value=SimpleNamespace(database_url=db_url)):
+            alembic_command.stamp(alembic_cfg, "f9a0b1c2d3e4")
+            alembic_command.downgrade(alembic_cfg, "e8f9a0b1c2d3")
+
+        old_created = utcnow() - timedelta(days=30)
+        with Session(engine) as seed_db:
+            seed_db.add(Family(id="fam-mig", name="迁移家庭", motto="", location="", created_at=old_created))
+            seed_db.commit()
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO media_assets "
+                    "(id, family_id, name, url, file_path, source, alt, entity_type, entity_id, created_at) "
+                    "VALUES "
+                    "('photo-legacy-orphan', 'fam-mig', 'legacy.png', '/media/fam-mig/legacy-detached.png', "
+                    "'fam-mig/legacy-detached.png', 'UPLOAD', 'legacy', NULL, NULL, :created_at), "
+                    "('photo-legacy-bound', 'fam-mig', 'bound.png', '/media/fam-mig/bound.png', "
+                    "'fam-mig/bound.png', 'UPLOAD', 'bound', 'food', 'food-1', :created_at)"
+                ),
+                {"created_at": old_created.replace(tzinfo=None).isoformat(sep=" ")},
+            )
+
+        with patch("app.core.config.get_settings", return_value=SimpleNamespace(database_url=db_url)):
+            alembic_command.upgrade(alembic_cfg, "f9a0b1c2d3e4")
+
+        SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True, class_=Session)
+        with SessionLocal() as db:
+            legacy_orphan = db.get(MediaAsset, "photo-legacy-orphan")
+            legacy_bound = db.get(MediaAsset, "photo-legacy-bound")
+            assert legacy_orphan is not None and legacy_bound is not None
+            assert legacy_orphan.detached_at is not None
+            assert legacy_bound.detached_at is None
+
+        settings = _local_settings(storage_root)
+        now = utcnow()
+        with (
+            patch("app.services.media.get_settings", return_value=settings),
+            patch("app.services.media_gc.get_settings", return_value=settings),
+        ):
+            immediate_sweep = collect_orphan_media_assets(session_factory=SessionLocal, now=now)
+            assert immediate_sweep.deleted_assets == 0
+            assert orphan_file.exists()
+
+            after_grace_sweep = collect_orphan_media_assets(
+                session_factory=SessionLocal,
+                now=now + timedelta(hours=25),
+            )
+            assert after_grace_sweep.deleted_assets == 1
+            assert after_grace_sweep.deleted_objects == 1
+            assert not orphan_file.exists()
+    finally:
+        engine.dispose()
