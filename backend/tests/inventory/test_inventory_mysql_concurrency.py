@@ -2032,6 +2032,8 @@ def test_recipe_delete_versus_ai_food_plan_rebind_serializes(mysql_concurrency_c
             updated_by=ctx["user_id"],
         )
         db.add(plan)
+        db.flush()
+        plan_row_version = int(plan.row_version)
         db.commit()
 
     results = _run_barriered(
@@ -2040,6 +2042,7 @@ def test_recipe_delete_versus_ai_food_plan_rebind_serializes(mysql_concurrency_c
             lambda: ctx["rebind_ai_plan_in_new_session"](
                 "plan-mysql-delete-ai-rebind",
                 food_id,
+                expected_row_version=plan_row_version,
             ),
         ],
         timeout=30.0,
