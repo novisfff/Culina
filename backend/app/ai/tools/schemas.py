@@ -823,6 +823,7 @@ MEAL_LOG_RATING_PAYLOAD_SCHEMA = {
     "required": ["foodEntryRatings"],
     "properties": {"foodEntryRatings": {**MEAL_LOG_DRAFT_SCHEMA["properties"]["payload"]["properties"]["foodEntryRatings"], "minItems": 1}},
 }
+MEAL_LOG_DRAFT_SCHEMA["properties"]["payload"] = {"type": "object"}
 MEAL_LOG_COMPOSITION_PAYLOAD_SCHEMA = {
     "type": "object",
     "additionalProperties": False,

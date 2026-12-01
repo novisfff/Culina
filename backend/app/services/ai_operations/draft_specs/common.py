@@ -148,8 +148,17 @@ def _version_identity(value: Any) -> tuple[type, Any]:
 def _validate_operation_list_value(original: Any, submitted: Any) -> None:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         raise ValueError("操作草稿格式不正确")
-    if not isinstance(original.get("operations"), list) or not isinstance(submitted.get("operations"), list):
+    original_has_ops = isinstance(original.get("operations"), list)
+    submitted_has_ops = isinstance(submitted.get("operations"), list)
+    if not original_has_ops:
+        if submitted_has_ops:
+            raise ValueError("确认阶段不能修改草稿结构类型")
         return
+    if not submitted_has_ops:
+        raise ValueError("确认阶段不能修改草稿结构类型")
+    for key in ("draftType", "schemaVersion"):
+        if original.get(key) is not None and str(original.get(key) or "") != str(submitted.get(key) or ""):
+            raise ValueError("确认阶段不能修改草稿结构类型")
 
     def operation_key(operation: Any) -> tuple[str, str, str, tuple[type, Any], tuple[type, Any]]:
         if not isinstance(operation, dict):

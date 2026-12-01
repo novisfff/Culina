@@ -15,6 +15,8 @@ from app.core.enums import MealType
 from app.models.domain import Recipe, RecipeCookLog
 from app.services.ai_operations.common import (
     assert_row_version_matches,
+    extract_supplied_row_version,
+    parse_expected_row_version,
     parse_optional_expected_row_version,
 )
 from app.services.clock import today_for_family
@@ -33,12 +35,6 @@ from app.services.serializers import serialize_recipe_cook_log
 logger = logging.getLogger(__name__)
 
 SHORTAGE_CONFLICT_MESSAGE = "当前库存不足，不能直接完成做菜，请刷新预览或先补采购"
-
-
-def _extract_version_field(payload: dict[str, Any], camel_key: str, snake_key: str) -> Any:
-    if camel_key in payload and payload[camel_key] is not None:
-        return payload[camel_key]
-    return payload.get(snake_key)
 
 
 def _map_completion_conflict(exc: CompletionConflict) -> AIConflictError:
@@ -131,13 +127,19 @@ def recipe_cook_command_from_ai_payload(
     if not participants:
         participants = (user_id,)
 
+    plan_item_id = payload.get("planItemId") or payload.get("plan_item_id") or payload.get("food_plan_item_id")
+    plan_item_id = str(plan_item_id) if plan_item_id else None
     for legacy_key in ("baseUpdatedAt", "base_updated_at", "planItemBaseUpdatedAt", "plan_item_base_updated_at"):
         if legacy_key in payload:
-            raise ValueError(f"不再支持旧时间戳并发字段 {legacy_key}，请改用整数版本字段")
+            if (
+                legacy_key in {"planItemBaseUpdatedAt", "plan_item_base_updated_at"}
+                and payload[legacy_key] is None
+                and not plan_item_id
+            ):
+                continue
+            raise ValueError("该做菜草稿生成于系统版本校验升级前，请刷新后重新生成草稿")
 
-    plan_item_id = payload.get("planItemId") or payload.get("food_plan_item_id")
-    plan_item_id = str(plan_item_id) if plan_item_id else None
-    raw_plan_item_version = _extract_version_field(
+    raw_plan_item_version = extract_supplied_row_version(
         payload,
         "expectedPlanItemRowVersion",
         "expected_plan_item_row_version",
@@ -166,8 +168,13 @@ def recipe_cook_command_from_ai_payload(
         shortages=tuple(item for item in shortages if isinstance(item, dict)),
     )
 
-    expected_recipe_row_version = parse_optional_expected_row_version(
-        _extract_version_field(payload, "expectedRowVersion", "expected_row_version"),
+    raw_recipe_version = extract_supplied_row_version(
+        payload, "expectedRowVersion", "expected_row_version"
+    )
+    if raw_recipe_version is None:
+        raise AIConflictError("做菜草稿缺少菜谱版本校验信息 expectedRowVersion，请重新生成后确认")
+    expected_recipe_row_version = parse_expected_row_version(
+        raw_recipe_version,
         field_name="expectedRowVersion",
     )
 
@@ -176,7 +183,9 @@ def recipe_cook_command_from_ai_payload(
         target_meal_log_id_raw = payload.get("target_meal_log_id")
     target_meal_log_id = str(target_meal_log_id_raw).strip() if target_meal_log_id_raw else None
     expected_meal_log_row_version = parse_optional_expected_row_version(
-        _extract_version_field(payload, "expectedMealLogRowVersion", "expected_meal_log_row_version"),
+        extract_supplied_row_version(
+            payload, "expectedMealLogRowVersion", "expected_meal_log_row_version"
+        ),
         field_name="expectedMealLogRowVersion",
     )
     if target_meal_log_id and expected_meal_log_row_version is None:
@@ -224,13 +233,16 @@ def execute_recipe_cook_draft(
         raise AIConflictError("菜谱不存在或已被删除")
     # Soft pre-check for early conflict messaging; hard re-check happens after
     # FOR UPDATE inside lock_recipe_for_completion via expected_recipe_row_version.
-    raw_recipe_version = _extract_version_field(payload, "expectedRowVersion", "expected_row_version")
-    if raw_recipe_version is not None:
-        assert_row_version_matches(
-            actual=recipe.row_version,
-            expected=raw_recipe_version,
-            label=f"菜谱 {recipe.title}",
-        )
+    raw_recipe_version = extract_supplied_row_version(
+        payload, "expectedRowVersion", "expected_row_version"
+    )
+    if raw_recipe_version is None:
+        raise AIConflictError("做菜草稿缺少菜谱版本校验信息 expectedRowVersion，请重新生成后确认")
+    assert_row_version_matches(
+        actual=recipe.row_version,
+        expected=raw_recipe_version,
+        label=f"菜谱 {recipe.title}",
+    )
 
     command = recipe_cook_command_from_ai_payload(
         family_id=family_id,

@@ -1634,7 +1634,7 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
             with self.assertRaises(ValidationError):
                 CookRecipeRequest(servings=2)
 
-        def test_final_plan_cook_requires_base_updated_at(self) -> None:
+        def test_final_plan_cook_requires_expected_row_version(self) -> None:
             from pydantic import ValidationError
             from app.schemas.recipes import CookRecipeRequest
 

@@ -99,13 +99,29 @@ class CreateIngredientRequest(IngredientPayloadRequest):
     pass
 
 
+def _reject_bool_row_version(value: object) -> object:
+    if isinstance(value, bool):
+        raise ValueError("版本号必须是大于等于 1 的整数")
+    return value
+
+
 class UpdateIngredientRequest(IngredientPayloadRequest):
     expected_row_version: int = Field(ge=1)
+
+    @field_validator("expected_row_version", mode="before")
+    @classmethod
+    def validate_expected_row_version_not_bool(cls, value: object) -> object:
+        return _reject_bool_row_version(value)
 
 
 class VersionedInventoryItemRef(BaseModel):
     inventory_item_id: str
     expected_row_version: int = Field(ge=1)
+
+    @field_validator("expected_row_version", mode="before")
+    @classmethod
+    def validate_expected_row_version_not_bool(cls, value: object) -> object:
+        return _reject_bool_row_version(value)
 
 
 class PresenceTransitionResolution(BaseModel):
@@ -190,6 +206,11 @@ class IngredientTrackingModeTransitionRequest(BaseModel):
     observed_batches: list[VersionedInventoryItemRef] = Field(default_factory=list)
     presence_resolution: PresenceTransitionResolution | None = None
     exact_resolution: ExactTransitionResolution | None = None
+
+    @field_validator("expected_ingredient_row_version", "expected_state_row_version", mode="before")
+    @classmethod
+    def validate_row_versions_not_bool(cls, value: object) -> object:
+        return _reject_bool_row_version(value)
 
     @model_validator(mode="after")
     def validate_transition_payload(self) -> "IngredientTrackingModeTransitionRequest":

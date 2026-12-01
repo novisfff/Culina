@@ -13,7 +13,11 @@ from app.models.domain import ShoppingListItem
 from app.schemas.shopping import CreateShoppingListItemRequest, UpdateShoppingListItemRequest
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
-from app.services.ai_operations.common import assert_row_version_matches, parse_expected_row_version
+from app.services.ai_operations.common import (
+    assert_row_version_matches,
+    extract_supplied_row_version,
+    parse_expected_row_version,
+)
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.ingredient_units import quantize_quantity
 from app.services.inventory_operation_locking import (
@@ -308,6 +312,15 @@ def _apply_shopping_item_operations(
         item_payloads=op_payloads,
         mutation_target_ids=mutation_target_ids,
     )
+    initial_row_versions: dict[str, int] = (
+        {
+            item_id: int(row.row_version)
+            for item_id, row in locked_targets.shopping_items.items()
+        }
+        if locked_targets is not None
+        else {}
+    )
+    deleted_target_ids: set[str] = set()
 
     for operation in operations:
         action = str(operation.get("action") or "")
@@ -351,6 +364,8 @@ def _apply_shopping_item_operations(
             continue
 
         target_id = str(operation.get("targetId") or "")
+        if target_id in deleted_target_ids:
+            raise AIConflictError("购物项不存在或已被删除")
         relaxed_concurrency = (
             action == "update" and concurrency_strategy == "field_patch"
         ) or (
@@ -359,13 +374,17 @@ def _apply_shopping_item_operations(
         expected_row_version = (
             None
             if relaxed_concurrency
-            else parse_expected_row_version(operation.get("expectedRowVersion"))
+            else parse_expected_row_version(
+                extract_supplied_row_version(
+                    operation, "expectedRowVersion", "expected_row_version"
+                )
+            )
         )
 
         def _check_row_version(row: ShoppingListItem) -> None:
             if expected_row_version is not None:
                 assert_row_version_matches(
-                    actual=row.row_version,
+                    actual=initial_row_versions.get(row.id, row.row_version),
                     expected=expected_row_version,
                     label=f"购物项 {row.title}",
                 )
@@ -385,6 +404,7 @@ def _apply_shopping_item_operations(
                 raise AIConflictError("购物项不存在或已被删除") from exc
             except (InventoryConflictError, StaleDataError) as exc:
                 raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
+            deleted_target_ids.add(target_id)
             results.append({"operationId": operation.get("operationId"), "action": "delete", "item": snapshot})
             entity_ids.append(target_id)
             continue
@@ -465,11 +485,7 @@ def _apply_shopping_item_operations(
         item_in = UpdateShoppingListItemRequest.model_validate(
             {
                 **raw_update,
-                "expected_row_version": (
-                    expected_row_version
-                    if expected_row_version is not None
-                    else int(existing_item.row_version)
-                ),
+                "expected_row_version": int(existing_item.row_version),
             }
         )
         try:

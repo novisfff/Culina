@@ -10,7 +10,11 @@ from app.models.domain import Food
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
-from app.services.ai_operations.common import assert_row_version_matches, parse_expected_row_version
+from app.services.ai_operations.common import (
+    assert_row_version_matches,
+    extract_supplied_row_version,
+    parse_expected_row_version,
+)
 from app.services.ai_operations.image_jobs import build_food_image_request, enqueue_ai_entity_image_generation
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.food_writes import (
@@ -53,7 +57,9 @@ def execute_food_profile_draft(
     expected_row_version = (
         None
         if relaxed_concurrency
-        else parse_expected_row_version(payload.get("expectedRowVersion"))
+        else parse_expected_row_version(
+            extract_supplied_row_version(payload, "expectedRowVersion", "expected_row_version")
+        )
     )
 
     def _check_row_version(food: Food) -> None:

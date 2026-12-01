@@ -12,7 +12,11 @@ from app.schemas.ingredients import (
     IngredientPayloadRequest,
     IngredientTrackingModeTransitionRequest,
 )
-from app.services.ai_operations.common import assert_row_version_matches, parse_expected_row_version
+from app.services.ai_operations.common import (
+    assert_row_version_matches,
+    extract_supplied_row_version,
+    parse_expected_row_version,
+)
 from app.services.ai_operations.image_jobs import (
     build_ingredient_image_request,
     enqueue_ai_entity_image_generation,
@@ -93,7 +97,9 @@ def execute_ingredient_profile_draft(
             ingredient_in=ingredient_in,
         )
 
-    expected_row_version = parse_expected_row_version(payload.get("expectedRowVersion"))
+    expected_row_version = parse_expected_row_version(
+        extract_supplied_row_version(payload, "expectedRowVersion", "expected_row_version")
+    )
 
     if action == "transition_tracking_mode":
         request = IngredientTrackingModeTransitionRequest.model_validate(payload.get("payload") or {})

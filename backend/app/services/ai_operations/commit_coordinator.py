@@ -43,7 +43,14 @@ from app.services.ai_operations.artifacts import (
     approval_decision_artifacts,
     build_approval_result_card,
 )
-from app.services.ai_operations.common import is_database_lock_conflict
+from app.services.ai_operations.common import (
+    extract_supplied_row_version,
+    is_database_lock_conflict,
+)
+from app.services.food_plan_locking import FoodPlanConflict
+from app.services.inventory_versions import InventoryConflictError
+from app.services.meal_log_versions import MealLogConflictError
+from app.services.recipe_versions import RecipeConflictError
 from app.services.ai_operations.executor import execute_ai_operation_draft
 from app.services.ai_operations.highlights import classify_approval_highlight
 from app.services.ai_operations.result_projection import (
@@ -695,7 +702,13 @@ class DraftCommitCoordinator:
                 error_code=DATABASE_FAILURE_ERROR_CODE,
                 error_message=DATABASE_FAILURE_ERROR_MESSAGE,
             )
-        except AIConflictError as exc:
+        except (
+            AIConflictError,
+            MealLogConflictError,
+            InventoryConflictError,
+            RecipeConflictError,
+            FoodPlanConflict,
+        ) as exc:
             if request.execution_mode == "manual_approval" and locked_run is not None:
                 if cancellation_wins(db, run=locked_run):
                     raise
@@ -706,15 +719,21 @@ class DraftCommitCoordinator:
                 operation.id,
                 request.execution_mode,
             )
+            error_code = (
+                exc.code
+                if isinstance(exc, AIConflictError) and exc.code
+                else DOMAIN_CONFLICT_ERROR_CODE
+            )
+            recovery_hint = exc.recovery_hint if isinstance(exc, AIConflictError) else None
             return cls._persist_failed_execution(
                 db,
                 request=request,
                 operation=operation,
                 draft=draft,
                 receipt=receipt,
-                error_code=exc.code or DOMAIN_CONFLICT_ERROR_CODE,
+                error_code=error_code,
                 error_message=DOMAIN_CONFLICT_ERROR_MESSAGE,
-                recovery_hint=exc.recovery_hint,
+                recovery_hint=recovery_hint,
             )
         except Exception:
             if request.execution_mode == "manual_approval" and locked_run is not None:
@@ -1106,9 +1125,12 @@ class DraftCommitCoordinator:
             return True
 
         def extract_expected_version(mapping: dict[str, Any]) -> Any:
-            if "expectedRowVersion" in mapping and mapping["expectedRowVersion"] is not None:
-                return mapping["expectedRowVersion"]
-            return mapping.get("expected_row_version")
+            try:
+                return extract_supplied_row_version(
+                    mapping, "expectedRowVersion", "expected_row_version"
+                )
+            except ValueError:
+                return None
 
         def target_matches(target_id: Any, expected: Any) -> bool:
             if (

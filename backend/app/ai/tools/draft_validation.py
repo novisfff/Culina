@@ -19,6 +19,7 @@ from app.schemas.meal_logs import CreateMealLogRequest, UpdateMealCompositionReq
 from app.schemas.recipes import CookRecipeDraftFields, CreateRecipeRequest
 from app.schemas.shopping import CreateShoppingListItemRequest
 from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.services.ai_operations.common import extract_supplied_row_version
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import validate_food_plan_status_update
 from app.services.food_stock_quantity import normalize_food_stock_quantity, validate_food_stock_quantity_precision
@@ -76,6 +77,7 @@ def _bound_media_ids(db: Session, *, family_id: str, entity_type: str, entity_id
 def normalize_shopping_list_draft(db: Session, *, family_id: str, conversation_id: str, payload: Any, phase: str = "proposal") -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("购物清单草稿格式不正确")
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     if isinstance(payload.get("operations"), list):
         return _normalize_shopping_list_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
     items = payload.get("items")
@@ -255,6 +257,7 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
     for operation in operations:
         if not isinstance(operation, dict):
             raise ValueError("购物清单操作项格式不正确")
+        _reject_legacy_timestamp_occ(operation, phase=phase)
         action = str(operation.get("action") or "")
         if action not in {"create", "update", "set_done", "delete"}:
             raise ValueError("购物清单操作类型不正确")
@@ -271,7 +274,6 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                 }
             )
             continue
-        _reject_legacy_timestamp_occ(operation)
         target_id = str(operation.get("targetId") or operation.get("target_id") or "")
         target = shopping_by_id.get(target_id)
         if target is None:
@@ -314,11 +316,12 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
     }
 
 
-def normalize_meal_plan_draft(db: Session, *, family_id: str, user_id: str | None = None, payload: Any) -> dict[str, Any]:
+def normalize_meal_plan_draft(db: Session, *, family_id: str, user_id: str | None = None, payload: Any, phase: str = "proposal") -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("餐食计划草稿格式不正确")
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     if isinstance(payload.get("operations"), list):
-        return _normalize_meal_plan_operation_draft(db, family_id=family_id, user_id=user_id, payload=payload)
+        return _normalize_meal_plan_operation_draft(db, family_id=family_id, user_id=user_id, payload=payload, phase=phase)
     items = payload.get("items")
     if not isinstance(items, list) or not items:
         raise ValueError("餐食计划草稿不能为空")
@@ -379,6 +382,7 @@ def _normalize_meal_plan_operation_draft(
     family_id: str,
     user_id: str | None,
     payload: dict[str, Any],
+    phase: str = "proposal",
 ) -> dict[str, Any]:
     operations = payload.get("operations")
     if not isinstance(operations, list) or not operations:
@@ -395,6 +399,7 @@ def _normalize_meal_plan_operation_draft(
     for operation in operations:
         if not isinstance(operation, dict):
             raise ValueError("餐食计划操作项格式不正确")
+        _reject_legacy_timestamp_occ(operation, phase=phase)
         action = str(operation.get("action") or "")
         if action not in {"create", "update", "set_status", "delete"}:
             raise ValueError("餐食计划操作类型不正确")
@@ -407,7 +412,6 @@ def _normalize_meal_plan_operation_draft(
                 }
             )
             continue
-        _reject_legacy_timestamp_occ(operation)
         target_id = str(operation.get("targetId") or operation.get("target_id") or "")
         target = plan_items_by_id.get(target_id)
         if target is None:
@@ -615,7 +619,7 @@ def normalize_meal_log_draft(
             )
         normalized_foods.append(normalized_food)
 
-    _reject_legacy_timestamp_occ(payload)
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     plan_item_id = str(payload.get("planItemId") or payload.get("plan_item_id") or "") or None
     supplied_plan_version = _extract_supplied_version(
         payload,
@@ -658,7 +662,7 @@ def _normalize_meal_log_operation_draft(
     payload: dict[str, Any],
     phase: str = "proposal",
 ) -> dict[str, Any]:
-    _reject_legacy_timestamp_occ(payload)
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     action = str(payload.get("action") or "")
     if action not in {"create", "update_details", "rate_food", "update_composition"}:
         raise ValueError("餐食记录操作类型不正确")
@@ -802,9 +806,11 @@ def _normalize_meal_log_operation_draft(
     }
 
 
-def normalize_recipe_draft_for_tools(db: Session, *, family_id: str, payload: Any) -> dict[str, Any]:
-    if isinstance(payload, dict) and payload.get("action"):
-        return _normalize_recipe_operation_draft(db, family_id=family_id, payload=payload)
+def normalize_recipe_draft_for_tools(db: Session, *, family_id: str, payload: Any, phase: str = "proposal") -> dict[str, Any]:
+    if isinstance(payload, dict):
+        _reject_legacy_timestamp_occ(payload, phase=phase)
+        if payload.get("action"):
+            return _normalize_recipe_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
     recipe = _strip_transport_fields(CreateRecipeRequest.model_validate(payload).model_dump(mode="json"))
     return {
         **recipe,
@@ -826,7 +832,7 @@ def normalize_recipe_cook_draft(
 ) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("做菜草稿格式不正确")
-    _reject_legacy_timestamp_occ(payload)
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     schema_version = require_recipe_cook_schema_version(payload)
     if "createMealLog" in payload or "create_meal_log" in payload:
         raise ValueError("recipe_cook_operation.v2 不支持 createMealLog 字段")
@@ -923,13 +929,13 @@ def normalize_recipe_cook_draft(
     return jsonable_encoder(normalized)
 
 
-def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    _reject_legacy_timestamp_occ(payload)
+def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any], phase: str = "proposal") -> dict[str, Any]:
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "delete"}:
         raise ValueError("菜谱操作类型不正确")
     if action == "create":
-        normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=payload.get("payload") or {})
+        normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=payload.get("payload") or {}, phase=phase)
         return {
             "draftType": "recipe",
             "schemaVersion": "recipe_operation.v1",
@@ -1048,8 +1054,10 @@ def normalize_food_profile_draft_for_tools(
     phase: str = "proposal",
     existing_food: Food | None = None,
 ) -> dict[str, Any]:
-    if isinstance(payload, dict) and payload.get("action"):
-        return _normalize_food_profile_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
+    if isinstance(payload, dict):
+        _reject_legacy_timestamp_occ(payload, phase=phase)
+        if payload.get("action"):
+            return _normalize_food_profile_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
     if not isinstance(payload, dict):
         raise ValueError("食物资料草稿格式不正确")
 
@@ -1076,12 +1084,12 @@ def normalize_food_profile_draft_for_tools(
 
 
 def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any], phase: str = "proposal") -> dict[str, Any]:
-    _reject_legacy_timestamp_occ(payload)
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "set_favorite"}:
         raise ValueError("食物资料操作类型不正确")
     if action == "create":
-        normalized = normalize_food_profile_draft_for_tools(db, family_id=family_id, payload=payload.get("payload") or {})
+        normalized = normalize_food_profile_draft_for_tools(db, family_id=family_id, payload=payload.get("payload") or {}, phase=phase)
         return {
             "draftType": "food_profile",
             "schemaVersion": "food_profile_operation.v1",
@@ -1148,6 +1156,7 @@ def normalize_ingredient_profile_draft(
 ) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("食材档案草稿格式不正确")
+    _reject_legacy_timestamp_occ(payload, phase=phase)
     operations = payload.get("operations")
     if isinstance(operations, list):
         if len(operations) < 2:
@@ -1159,6 +1168,7 @@ def normalize_ingredient_profile_draft(
         for operation in operations:
             if not isinstance(operation, dict):
                 raise ValueError("食材档案批量操作项格式不正确")
+            _reject_legacy_timestamp_occ(operation, phase=phase)
             action = str(operation.get("action") or "")
             if action != "create":
                 raise ValueError("食材档案批量草稿只支持新增食材")
@@ -1181,7 +1191,6 @@ def normalize_ingredient_profile_draft(
             "schemaVersion": "ingredient_profile_operation.v1",
             "operations": normalized_operations,
         }
-    _reject_legacy_timestamp_occ(payload)
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "transition_tracking_mode"}:
         raise ValueError("食材档案操作类型不正确")
@@ -1212,8 +1221,13 @@ def normalize_ingredient_profile_draft(
         )
         incoming = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
         incoming_ingredient_version = incoming.get("expected_ingredient_row_version")
-        if incoming_ingredient_version is not None and incoming_ingredient_version != expected_row_version:
-            raise ValueError("食材版本基线与切换请求不一致")
+        if incoming_ingredient_version is not None:
+            parsed_incoming_ingredient_version = _normalize_expected_row_version(
+                incoming_ingredient_version,
+                field_name="expected_ingredient_row_version",
+            )
+            if parsed_incoming_ingredient_version != expected_row_version:
+                raise ValueError("食材版本基线与切换请求不一致")
         target_mode = incoming.get("target_mode") or incoming.get("targetMode")
         current_mode = (
             ingredient.quantity_tracking_mode.value
@@ -1618,27 +1632,29 @@ _LEGACY_TIMESTAMP_OCC_FIELDS = (
 )
 
 
-def _reject_legacy_timestamp_occ(mapping: dict[str, Any]) -> None:
+def _reject_legacy_timestamp_occ(mapping: dict[str, Any], *, phase: str = "proposal") -> None:
+    has_plan_link = bool(
+        mapping.get("planItemId")
+        or mapping.get("plan_item_id")
+        or mapping.get("food_plan_item_id")
+    )
     for legacy_key in _LEGACY_TIMESTAMP_OCC_FIELDS:
-        if legacy_key in mapping:
-            raise ValueError(f"不再支持旧时间戳并发字段 {legacy_key}，请改用整数版本字段")
+        if legacy_key not in mapping:
+            continue
+        if (
+            phase == "approval"
+            and legacy_key in {"planItemBaseUpdatedAt", "plan_item_base_updated_at"}
+            and mapping[legacy_key] is None
+            and not has_plan_link
+        ):
+            continue
+        if phase == "approval":
+            raise ValueError("该草稿生成于系统版本校验升级前，请刷新后重新生成草稿")
+        raise ValueError(f"不再支持旧时间戳并发字段 {legacy_key}，请改用整数版本字段")
 
 
 def _extract_supplied_version(mapping: dict[str, Any], camel_key: str, snake_key: str) -> Any:
-    camel_present = camel_key in mapping and mapping[camel_key] is not None
-    snake_present = snake_key in mapping and mapping[snake_key] is not None
-    if camel_present and snake_present:
-        if (
-            mapping[camel_key] != mapping[snake_key]
-            or type(mapping[camel_key]) is not type(mapping[snake_key])
-        ):
-            raise ValueError(f"{camel_key} 与 {snake_key} 不一致")
-        return mapping[camel_key]
-    if camel_present:
-        return mapping[camel_key]
-    if snake_present:
-        return mapping[snake_key]
-    return None
+    return extract_supplied_row_version(mapping, camel_key, snake_key)
 
 
 def _normalize_expected_row_version(value: Any, *, field_name: str = "expectedRowVersion") -> int:

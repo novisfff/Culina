@@ -18,13 +18,20 @@ from app.schemas.meal_recording import RecordMealRequest
 from app.services.activity import log_activity
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import AICacheScope, ConcurrencyStrategy, DraftExecutionReceipt
-from app.services.ai_operations.common import assert_row_version_matches, parse_expected_row_version
+from app.services.ai_operations.common import (
+    assert_row_version_matches,
+    extract_supplied_row_version,
+    parse_expected_row_version,
+)
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.food_stock import apply_food_stock_consume
 from app.services.meal_log_references import MealLogReferenceError, lock_and_validate_meal_log_references
 from app.services.meal_log_composition import MealCompositionValidationError, update_meal_composition
 from app.services.meal_log_versions import (
+    MEAL_LOG_STALE_CODE,
+    MEAL_LOG_STALE_MESSAGE,
+    MEAL_LOG_STALE_RECOVERY_HINT,
     MealLogConflictError,
     bump_meal_log_collection,
     lock_meal_log_write_targets,
@@ -249,7 +256,9 @@ def execute_meal_log_draft(
     if action == "update_composition":
         if (payload.get("payload") or {}).get("inventoryAdjustment") != "none":
             raise ValueError("餐食组成纠错不能调整历史库存")
-        expected_row_version = parse_expected_row_version(payload.get("expectedRowVersion"))
+        expected_row_version = parse_expected_row_version(
+            extract_supplied_row_version(payload, "expectedRowVersion", "expected_row_version")
+        )
         request = UpdateMealCompositionRequest.model_validate(
             {
                 "expected_row_version": expected_row_version,
@@ -276,6 +285,12 @@ def execute_meal_log_draft(
             )
         except MealCompositionValidationError as exc:
             raise ValueError(exc.message) from exc
+        except StaleDataError as exc:
+            raise MealLogConflictError(
+                code=MEAL_LOG_STALE_CODE,
+                message=MEAL_LOG_STALE_MESSAGE,
+                recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
+            ) from exc
         return _serialize_meal_log(db, family_id=family_id, meal_log_id=meal_log.id), [meal_log.id]
     if action in {"update_details", "rate_food"}:
         meal_log_id = str(payload.get("targetId") or "")
@@ -285,7 +300,9 @@ def execute_meal_log_draft(
         expected_row_version = (
             None
             if relaxed_concurrency
-            else parse_expected_row_version(payload.get("expectedRowVersion"))
+            else parse_expected_row_version(
+                extract_supplied_row_version(payload, "expectedRowVersion", "expected_row_version")
+            )
         )
         try:
             # Task 2 order: discover entry Foods unlocked → sorted Food locks → MealLog lock → revalidate.
@@ -529,11 +546,10 @@ def execute_meal_log_draft(
             entity_id=meal_log.id,
         )
     plan_item_id = effective_payload.get("planItemId")
-    raw_plan_version = (
-        effective_payload["expectedPlanItemRowVersion"]
-        if "expectedPlanItemRowVersion" in effective_payload
-        and effective_payload["expectedPlanItemRowVersion"] is not None
-        else effective_payload.get("expected_plan_item_row_version")
+    raw_plan_version = extract_supplied_row_version(
+        effective_payload,
+        "expectedPlanItemRowVersion",
+        "expected_plan_item_row_version",
     )
     if plan_item_id:
         # Match plan_item against any food included in this meal; create path

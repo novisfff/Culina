@@ -124,11 +124,24 @@ def _intent_from_operation(operation: Mapping[str, Any]) -> FoodPlanWriteIntent:
                 f"不再支持 {legacy_key}，请使用 expectedRowVersion",
             )
     action = _operation_action(operation)
-    raw_version = (
-        operation["expectedRowVersion"]
-        if "expectedRowVersion" in operation and operation["expectedRowVersion"] is not None
-        else operation.get("expected_row_version")
-    )
+    camel_present = "expectedRowVersion" in operation and operation["expectedRowVersion"] is not None
+    snake_present = "expected_row_version" in operation and operation["expected_row_version"] is not None
+    if camel_present and snake_present:
+        if (
+            operation["expectedRowVersion"] != operation["expected_row_version"]
+            or type(operation["expectedRowVersion"]) is not type(operation["expected_row_version"])
+        ):
+            raise FoodPlanConflict(
+                "food_plan_expected_row_version_invalid",
+                "expectedRowVersion 与 expected_row_version 不一致",
+            )
+        raw_version = operation["expectedRowVersion"]
+    elif camel_present:
+        raw_version = operation["expectedRowVersion"]
+    elif snake_present:
+        raw_version = operation["expected_row_version"]
+    else:
+        raw_version = None
     expected_row_version = _parse_expected_row_version(raw_version)
     if action != "create" and expected_row_version is None:
         raise FoodPlanConflict(

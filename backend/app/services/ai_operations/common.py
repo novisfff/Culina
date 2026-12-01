@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from app.ai.errors import AIConflictError
@@ -11,6 +12,27 @@ DATABASE_LOCK_CONFLICT_MARKERS = (
     "deadlock found",
     "nowait",
 )
+
+
+def extract_supplied_row_version(
+    mapping: Mapping[str, Any],
+    camel_key: str,
+    snake_key: str,
+) -> Any:
+    camel_present = camel_key in mapping and mapping[camel_key] is not None
+    snake_present = snake_key in mapping and mapping[snake_key] is not None
+    if camel_present and snake_present:
+        if (
+            mapping[camel_key] != mapping[snake_key]
+            or type(mapping[camel_key]) is not type(mapping[snake_key])
+        ):
+            raise ValueError(f"{camel_key} 与 {snake_key} 不一致")
+        return mapping[camel_key]
+    if camel_present:
+        return mapping[camel_key]
+    if snake_present:
+        return mapping[snake_key]
+    return None
 
 
 def parse_expected_row_version(

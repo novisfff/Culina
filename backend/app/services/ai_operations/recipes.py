@@ -9,7 +9,10 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.ai.errors import AIConflictError
 from app.models.domain import Recipe
 from app.schemas.recipes import CreateRecipeRequest
-from app.services.ai_operations.common import parse_expected_row_version
+from app.services.ai_operations.common import (
+    extract_supplied_row_version,
+    parse_expected_row_version,
+)
 from app.services.ai_operations.image_jobs import (
     build_recipe_image_request,
     enqueue_ai_entity_image_generation,
@@ -69,7 +72,9 @@ def execute_recipe_draft(
         return result.recipe
 
     target_id = str(payload.get("targetId") or "")
-    expected_row_version = parse_expected_row_version(payload.get("expectedRowVersion"))
+    expected_row_version = parse_expected_row_version(
+        extract_supplied_row_version(payload, "expectedRowVersion", "expected_row_version")
+    )
     if action == "delete":
         recipe = db.scalar(
             select(Recipe)

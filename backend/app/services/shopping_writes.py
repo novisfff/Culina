@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool, QueuePool
 
@@ -564,7 +564,10 @@ def _lock_shopping_item_with_parents(
     locked_targets: LockedInventoryTargets | None = None,
 ) -> tuple[ShoppingListItem, LockedInventoryTargets | None]:
     if locked_targets is not None and item_id in locked_targets.shopping_items:
-        return locked_targets.shopping_items[item_id], locked_targets
+        candidate = locked_targets.shopping_items[item_id]
+        if not sa_inspect(candidate).deleted:
+            return candidate, locked_targets
+        locked_targets.shopping_items.pop(item_id, None)
 
     discovered = db.scalar(
         select(ShoppingListItem).where(
@@ -934,4 +937,6 @@ def delete_shopping_item(
     )
     db.delete(item)
     db.flush()
+    if locked_targets is not None:
+        locked_targets.shopping_items.pop(item.id, None)
     return snapshot

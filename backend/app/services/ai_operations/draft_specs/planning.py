@@ -68,8 +68,14 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
     if isinstance(orig_inner, dict) and isinstance(sub_inner, dict) and (
         not isinstance(original, dict) or original.get("action") in {None, "", "create"}
     ):
-        orig_plan_id = str(orig_inner.get("planItemId") or orig_inner.get("plan_item_id") or "") or None
-        sub_plan_id = str(sub_inner.get("planItemId") or sub_inner.get("plan_item_id") or "") or None
+        orig_plan_id = (
+            str(orig_inner.get("planItemId") or orig_inner.get("plan_item_id") or orig_inner.get("food_plan_item_id") or "")
+            or None
+        )
+        sub_plan_id = (
+            str(sub_inner.get("planItemId") or sub_inner.get("plan_item_id") or sub_inner.get("food_plan_item_id") or "")
+            or None
+        )
         if orig_plan_id != sub_plan_id:
             raise ValueError("确认阶段不能修改关联菜单计划")
         if orig_plan_id is not None and (
@@ -77,6 +83,8 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
             != _version_identity(sub_inner.get("expectedPlanItemRowVersion"))
             or _version_identity(orig_inner.get("expected_plan_item_row_version"))
             != _version_identity(sub_inner.get("expected_plan_item_row_version"))
+            or _version_identity(orig_inner.get("expected_food_plan_item_row_version"))
+            != _version_identity(sub_inner.get("expected_food_plan_item_row_version"))
         ):
             raise ValueError("确认阶段不能修改关联菜单计划的版本基线")
     validate_submitted_attachment_subset(
@@ -190,6 +198,7 @@ def _normalize_meal_plan(context: DraftNormalizeContext) -> dict[str, Any]:
         family_id=context.family_id,
         user_id=context.user_id,
         payload=context.payload,
+        phase=context.phase,
     )
 
 

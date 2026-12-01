@@ -884,3 +884,489 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
         )
         plan_canonical = canonicalize_completion_command(plan_cmd)
         self.assertEqual(plan_canonical["expected_food_plan_item_row_version"], 4)
+
+    def test_commit_coordinator_classifies_meal_log_and_ingredient_conflicts_as_domain_conflict(self) -> None:
+        from sqlalchemy.orm.exc import StaleDataError
+
+        with self.SessionLocal() as db:
+            food, ingredient, _recipe, _plan, _shopping, meal_log, entry = self._seed_entities(db)
+            db.commit()
+
+            # 1. Stale meal_log.update_composition through real approval -> commit_coordinator
+            service, draft, approval = self._create_ai_approval_for_test(
+                db,
+                draft_type="meal_log",
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "update_composition",
+                    "targetId": meal_log.id,
+                    "expectedRowVersion": int(meal_log.row_version) + 99,
+                    "before": {"foods": []},
+                    "payload": {
+                        "foods": [{"entryId": entry.id, "foodId": food.id, "servings": 1, "note": ""}],
+                        "inventoryAdjustment": "none",
+                    },
+                },
+                suffix="coord-meal-comp-stale",
+            )
+            result = self._approve_ai_approval_for_test(service, draft=draft, approval=approval)
+            self.assertEqual(result["operation"]["error_code"], "draft_commit_domain_conflict")
+            self.assertEqual(result["draft"]["status"], "pending_retry")
+            self.assertTrue(result["approval"]["approval_type"].endswith(".retry"))
+
+            # 2. StaleDataError inside update_meal_composition maps to domain conflict, NOT database error
+            service2, draft2, approval2 = self._create_ai_approval_for_test(
+                db,
+                draft_type="meal_log",
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "update_composition",
+                    "targetId": meal_log.id,
+                    "expectedRowVersion": int(meal_log.row_version),
+                    "before": {"foods": []},
+                    "payload": {
+                        "foods": [{"entryId": entry.id, "foodId": food.id, "servings": 1, "note": ""}],
+                        "inventoryAdjustment": "none",
+                    },
+                },
+                suffix="coord-meal-comp-staledata",
+            )
+            with patch(
+                "app.services.ai_operations.meal_logs.update_meal_composition",
+                side_effect=StaleDataError("stale row"),
+            ):
+                result2 = self._approve_ai_approval_for_test(service2, draft=draft2, approval=approval2)
+            self.assertEqual(result2["operation"]["error_code"], "draft_commit_domain_conflict")
+            self.assertEqual(result2["draft"]["status"], "pending_retry")
+
+            # 3. Stale ingredient_profile.transition_tracking_mode through real approval -> commit_coordinator
+            service3, draft3, approval3 = self._create_ai_approval_for_test(
+                db,
+                draft_type="ingredient_profile",
+                payload={
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "action": "transition_tracking_mode",
+                    "targetId": ingredient.id,
+                    "expectedRowVersion": int(ingredient.row_version) + 99,
+                    "before": {"quantity_tracking_mode": "track_quantity"},
+                    "payload": {
+                        "target_mode": "not_track_quantity",
+                        "expected_ingredient_row_version": int(ingredient.row_version) + 99,
+                        "expected_state_row_version": None,
+                        "observed_batches": [],
+                        "presence_resolution": {
+                            "availability_level": "sufficient",
+                            "inventory_status": "fresh",
+                            "storage_location": "冷藏",
+                        },
+                        "exact_resolution": None,
+                    },
+                },
+                suffix="coord-ing-transition-stale",
+            )
+            result3 = self._approve_ai_approval_for_test(service3, draft=draft3, approval=approval3)
+            self.assertEqual(result3["operation"]["error_code"], "draft_commit_domain_conflict")
+            self.assertEqual(result3["draft"]["status"], "pending_retry")
+
+    def test_shopping_list_multi_op_same_target_succeeds_and_delete_then_update_fails_closed(self) -> None:
+        with self.SessionLocal() as db:
+            _food, ingredient, _recipe, _plan, shopping, _meal_log, _entry = self._seed_entities(db)
+            shopping.done = True
+            db.flush()
+            start_version = int(shopping.row_version)
+
+            # 1. [set_done, update] on same targetId using same pre-batch expectedRowVersion succeeds atomically.
+            receipt = execute_ai_operation_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-1",
+                            "action": "set_done",
+                            "targetId": shopping.id,
+                            "expectedRowVersion": start_version,
+                            "payload": {"done": False},
+                        },
+                        {
+                            "operationId": "op-2",
+                            "action": "update",
+                            "targetId": shopping.id,
+                            "expectedRowVersion": start_version,
+                            "payload": {
+                                "title": shopping.title,
+                                "ingredient_id": ingredient.id,
+                                "food_id": None,
+                                "quantity": 6,
+                                "unit": shopping.unit,
+                                "reason": "多步同项更新",
+                            },
+                        },
+                    ],
+                },
+                operation_idempotency_key="m1-06c-shop-multi-op-ok",
+            )
+            db.flush()
+            self.assertFalse(shopping.done)
+            self.assertEqual(shopping.quantity, Decimal("6"))
+            self.assertEqual(len(receipt.business_entity["operations"]), 2)
+
+            # 2. [delete, update] on same targetId must fail closed instead of updating a deleted ghost ORM object.
+            current_version = int(shopping.row_version)
+            with self.assertRaisesRegex(AIConflictError, "不存在或已被删除"):
+                execute_ai_operation_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    draft_type="shopping_list",
+                    payload={
+                        "draftType": "shopping_list",
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {
+                                "operationId": "op-del",
+                                "action": "delete",
+                                "targetId": shopping.id,
+                                "expectedRowVersion": current_version,
+                                "payload": {"reason": "删除"},
+                            },
+                            {
+                                "operationId": "op-upd-after-del",
+                                "action": "update",
+                                "targetId": shopping.id,
+                                "expectedRowVersion": current_version,
+                                "payload": {
+                                    "title": shopping.title,
+                                    "ingredient_id": ingredient.id,
+                                    "food_id": None,
+                                    "quantity": 9,
+                                    "unit": shopping.unit,
+                                    "reason": "删后更新不应成功",
+                                },
+                            },
+                        ],
+                    },
+                    operation_idempotency_key="m1-06c-shop-del-then-upd",
+                )
+            db.rollback()
+
+    def test_upgrade_window_pre_deploy_unlinked_meal_log_draft_approves_and_legacy_conflict_hides_internal_keys(self) -> None:
+        with self.SessionLocal() as db:
+            food, _ingredient, _recipe, _plan, _shopping, _meal_log, _entry = self._seed_entities(db)
+
+            # Pre-deploy unlinked meal_log create draft stored `"planItemBaseUpdatedAt": None`.
+            legacy_unlinked_create = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log.v1",
+                "date": date.today().isoformat(),
+                "mealType": "dinner",
+                "participantUserIds": [self.user.id],
+                "foods": [{"foodId": food.id, "name": food.name, "servings": 1}],
+                "notes": "升级前草稿",
+                "mood": "",
+                "mediaIds": [],
+                "planItemId": None,
+                "planItemBaseUpdatedAt": None,
+            }
+            # Proposal phase still fails closed; approval phase smoothly upgrades null placeholder.
+            with self.assertRaisesRegex(ValueError, "不再支持旧时间戳并发字段"):
+                normalize_meal_log_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload=legacy_unlinked_create,
+                    phase="proposal",
+                )
+            normalized = normalize_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=legacy_unlinked_create,
+                phase="approval",
+            )
+            self.assertIsNone(normalized["planItemId"])
+            self.assertIsNone(normalized["expectedPlanItemRowVersion"])
+            self.assertNotIn("planItemBaseUpdatedAt", normalized)
+
+            # Non-null legacy timestamp in approval phase fails closed WITHOUT leaking internal English key name.
+            with self.assertRaises(ValueError) as raised:
+                normalize_food_profile_draft_for_tools(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "action": "set_favorite",
+                        "targetId": food.id,
+                        "baseUpdatedAt": food.updated_at.isoformat(),
+                        "payload": {"favorite": True},
+                    },
+                    phase="approval",
+                )
+            self.assertNotIn("baseUpdatedAt", str(raised.exception))
+            self.assertIn("重新生成草稿", str(raised.exception))
+
+    def test_recipe_cook_requires_expected_row_version_and_blocks_food_plan_item_id_alias(self) -> None:
+        from app.services.ai_operations.recipe_cook import (
+            execute_recipe_cook_draft,
+            recipe_cook_command_from_ai_payload,
+        )
+
+        # 1. Approval validator blocks food_plan_item_id and expected_food_plan_item_row_version injection.
+        cook = {
+            "draftType": "recipe_cook",
+            "schemaVersion": "recipe_cook_operation.v2",
+            "recipeId": "recipe-1",
+            "title": "番茄炒蛋",
+            "expectedRowVersion": 1,
+            "before": {},
+            "servings": 2,
+            "participantUserIds": ["user-1"],
+            "planItemId": None,
+            "expectedPlanItemRowVersion": None,
+            "previewItems": [],
+            "shortages": [],
+            "inventoryBoundaries": [],
+        }
+        for alias, value in (
+            ("food_plan_item_id", "plan-injected"),
+            ("expected_food_plan_item_row_version", 1),
+        ):
+            with self.assertRaisesRegex(ValueError, "不能在确认阶段修改"):
+                draft_operation_registry.validate_approval_value(
+                    "recipe_cook", cook, {**cook, alias: value}
+                )
+
+        # 2. Command builder and executor reject missing expectedRowVersion instead of skipping recipe OCC.
+        with self.assertRaisesRegex(AIConflictError, "expectedRowVersion"):
+            recipe_cook_command_from_ai_payload(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                completion_request_id="req-missing-recipe-ver",
+                payload={
+                    "recipeId": "recipe-any",
+                    "servings": 2,
+                    "inventoryBoundaries": [],
+                    "previewItems": [],
+                    "shortages": [],
+                },
+            )
+        with self.SessionLocal() as db:
+            _food, _ingredient, recipe, _plan, _shopping, _meal_log, _entry = self._seed_entities(db)
+            with self.assertRaisesRegex(AIConflictError, "expectedRowVersion"):
+                execute_recipe_cook_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "recipe_cook",
+                        "schemaVersion": "recipe_cook_operation.v2",
+                        "recipeId": recipe.id,
+                        "servings": 1,
+                        "date": date.today().isoformat(),
+                        "mealType": "dinner",
+                        "inventoryBoundaries": [],
+                        "previewItems": [],
+                        "shortages": [],
+                    },
+                    operation_idempotency_key="req-exec-missing-recipe-ver",
+                )
+
+    def test_operation_list_shape_switch_double_key_conflicts_and_transition_bool_rejected(self) -> None:
+        from pydantic import ValidationError
+        from app.schemas.ingredients import IngredientTrackingModeTransitionRequest
+        from app.services.ai_operations.recipe_cook import recipe_cook_command_from_ai_payload
+        from app.services.food_plan_locking import FoodPlanConflict, _intent_from_operation
+
+        # 1. _validate_operation_list_value rejects switching operations <-> items.
+        op_draft = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-1",
+                    "action": "set_done",
+                    "targetId": "item-1",
+                    "expectedRowVersion": 1,
+                    "payload": {"done": True},
+                }
+            ],
+        }
+        items_draft = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list.v1",
+            "items": [{"title": "鸡蛋", "quantity": 1, "unit": "盒"}],
+        }
+        with self.assertRaisesRegex(ValueError, "草稿结构"):
+            draft_operation_registry.validate_approval_value("shopping_list", op_draft, items_draft)
+        with self.assertRaisesRegex(ValueError, "草稿结构"):
+            draft_operation_registry.validate_approval_value("shopping_list", items_draft, op_draft)
+
+        # 2. Conflicting camel/snake double keys rejected across execution/locking/retry paths.
+        with self.assertRaisesRegex(ValueError, "不一致"):
+            recipe_cook_command_from_ai_payload(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                completion_request_id="req-double-key",
+                payload={
+                    "recipeId": "recipe-any",
+                    "expectedRowVersion": 1,
+                    "expected_row_version": 999,
+                    "servings": 1,
+                    "inventoryBoundaries": [],
+                    "previewItems": [],
+                    "shortages": [],
+                },
+            )
+        with self.assertRaises(FoodPlanConflict):
+            _intent_from_operation(
+                {
+                    "action": "set_status",
+                    "targetId": "plan-1",
+                    "expectedRowVersion": 1,
+                    "expected_row_version": 999,
+                    "payload": {"status": "skipped"},
+                }
+            )
+        with self.SessionLocal() as db:
+            food, ingredient, _recipe, _plan, _shopping, _meal_log, _entry = self._seed_entities(db)
+            fake_draft = AITaskDraft(
+                id="draft-double-key-retry",
+                family_id=self.family.id,
+                conversation_id="conv-1",
+                draft_type="food_profile",
+                payload={
+                    "action": "set_favorite",
+                    "targetId": food.id,
+                    "expectedRowVersion": int(food.row_version),
+                    "expected_row_version": int(food.row_version) + 99,
+                },
+                preview_summary="",
+                status="pending_retry",
+                version=1,
+                schema_version="food_profile_operation.v1",
+                validation_errors=[],
+                ai_metadata={},
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            self.assertFalse(DraftCommitCoordinator._retry_target_versions_match(db, draft=fake_draft))
+
+            # 3. transition_tracking_mode rejects bool (True == 1) in schema, normalizer, and approval validator.
+            with self.assertRaises(ValidationError):
+                IngredientTrackingModeTransitionRequest.model_validate(
+                    {
+                        "expected_ingredient_row_version": True,
+                        "target_mode": "not_track_quantity",
+                        "presence_resolution": {
+                            "availability_level": "sufficient",
+                            "inventory_status": "fresh",
+                            "storage_location": "冷藏",
+                        },
+                    }
+                )
+            with self.assertRaises(ValidationError):
+                IngredientTrackingModeTransitionRequest.model_validate(
+                    {
+                        "expected_ingredient_row_version": 1,
+                        "target_mode": "not_track_quantity",
+                        "observed_batches": [
+                            {"inventory_item_id": "inv-1", "expected_row_version": True}
+                        ],
+                        "presence_resolution": {
+                            "availability_level": "sufficient",
+                            "inventory_status": "fresh",
+                            "storage_location": "冷藏",
+                        },
+                    }
+                )
+            with self.assertRaisesRegex(ValueError, "expected_ingredient_row_version"):
+                normalize_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "action": "transition_tracking_mode",
+                        "targetId": ingredient.id,
+                        "expectedRowVersion": int(ingredient.row_version),
+                        "payload": {
+                            "target_mode": "not_track_quantity",
+                            "expected_ingredient_row_version": True,
+                            "presence_resolution": {
+                                "availability_level": "sufficient",
+                                "inventory_status": "fresh",
+                                "storage_location": "冷藏",
+                            },
+                        },
+                    },
+                )
+            original_transition = {
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "action": "transition_tracking_mode",
+                "targetId": ingredient.id,
+                "expectedRowVersion": 1,
+                "before": {"quantity_tracking_mode": "track_quantity"},
+                "payload": {
+                    "target_mode": "not_track_quantity",
+                    "expected_ingredient_row_version": 1,
+                    "expected_state_row_version": 1,
+                    "observed_batches": [{"inventory_item_id": "inv-1", "expected_row_version": 1}],
+                },
+            }
+            for field_name, tampered_payload in (
+                ("expected_ingredient_row_version", {**original_transition["payload"], "expected_ingredient_row_version": True}),
+                ("expected_state_row_version", {**original_transition["payload"], "expected_state_row_version": True}),
+                ("observed_batches", {**original_transition["payload"], "observed_batches": [{"inventory_item_id": "inv-1", "expected_row_version": True}]}),
+            ):
+                with self.subTest(field=field_name):
+                    with self.assertRaisesRegex(ValueError, "并发边界"):
+                        draft_operation_registry.validate_approval_value(
+                            "ingredient_profile",
+                            original_transition,
+                            {**original_transition, "payload": tampered_payload},
+                        )
+
+    def test_meal_log_tool_schema_accepts_operation_create_and_update_composition(self) -> None:
+        from app.ai.tools.validation import validate_json_value
+
+        definition = build_workspace_tool_registry().get("meal_log.create_draft")
+        validate_json_value(
+            {
+                "draft": {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": date.today().isoformat(),
+                        "mealType": "dinner",
+                        "foods": [{"foodId": "food-1", "name": "番茄炒蛋", "servings": 1, "note": ""}],
+                        "planItemId": "plan-1",
+                        "expectedPlanItemRowVersion": 2,
+                    },
+                }
+            },
+            definition.input_schema,
+            location="meal_log.create_draft input",
+        )
+        validate_json_value(
+            {
+                "draft": {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "update_composition",
+                    "targetId": "meal-log-1",
+                    "expectedRowVersion": 3,
+                    "payload": {
+                        "foods": [{"entryId": "entry-1", "foodId": "food-1", "servings": 1.5}],
+                        "inventoryAdjustment": "none",
+                    },
+                }
+            },
+            definition.input_schema,
+            location="meal_log.create_draft input",
+        )
