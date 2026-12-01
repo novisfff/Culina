@@ -82,18 +82,6 @@ def purge_ai_conversation_user_data(
         )
     )
 
-    if message_ids:
-        from app.core.utils import utcnow
-
-        db.execute(
-            update(MediaAsset)
-            .where(
-                MediaAsset.family_id == family_id,
-                MediaAsset.entity_type == "ai_message",
-                MediaAsset.entity_id.in_(message_ids),
-            )
-            .values(entity_type=None, entity_id=None, detached_at=utcnow())
-        )
     if approval_ids:
         db.execute(
             delete(AIOperation).where(
@@ -130,12 +118,27 @@ def purge_ai_conversation_user_data(
             event_scope,
         )
     )
+    # Delete AIMessage rows BEFORE detaching ai_message MediaAssets so the lock
+    # order (AIMessage -> MediaAsset) matches MediaGarbageCollector's re-attach
+    # path and guarantees no asset can be re-attached to a just-deleted message.
     db.execute(
         delete(AIMessage).where(
             AIMessage.conversation_id == conversation_id,
             AIMessage.family_id == family_id,
         )
     )
+    if message_ids:
+        from app.core.utils import utcnow
+
+        db.execute(
+            update(MediaAsset)
+            .where(
+                MediaAsset.family_id == family_id,
+                MediaAsset.entity_type == "ai_message",
+                MediaAsset.entity_id.in_(message_ids),
+            )
+            .values(entity_type=None, entity_id=None, detached_at=utcnow())
+        )
 
     for run in runs:
         run.conversation_id = None

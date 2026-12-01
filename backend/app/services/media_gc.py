@@ -36,6 +36,7 @@ class MediaGcSweepResult:
     deleted_objects: int = 0
     skipped_shared_objects: int = 0
     failed_objects: int = 0
+    reattached_assets: int = 0
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -121,38 +122,81 @@ def _is_referenced_by_protected_image_job(
     return protected_job_id is not None
 
 
-def _message_parts_reference_media_id(parts: object, media_id: str) -> bool:
+def _extract_image_media_ids_from_parts(parts: object) -> set[str]:
     if not isinstance(parts, list):
-        return False
+        return set()
+    ids: set[str] = set()
     for part in parts:
         if not isinstance(part, dict) or part.get("type") != "image":
             continue
         image = part.get("image")
         if not isinstance(image, dict):
             continue
-        if str(image.get("media_id") or "").strip() == media_id:
-            return True
-        if media_reference_id(image.get("asset")) == media_id:
-            return True
-    return False
+        direct_id = str(image.get("media_id") or "").strip()
+        if direct_id:
+            ids.add(direct_id)
+        ref_id = media_reference_id(image.get("asset"))
+        if ref_id:
+            ids.add(ref_id)
+    return ids
 
 
-def _is_referenced_by_ai_message(
+def _message_parts_reference_media_id(parts: object, media_id: str) -> bool:
+    return media_id in _extract_image_media_ids_from_parts(parts)
+
+
+def _family_ai_message_media_refs(db: Session, *, family_id: str) -> dict[str, str]:
+    """Load ``media_id -> message_id`` once per family per GC sweep."""
+    refs: dict[str, str] = {}
+    rows = db.execute(
+        select(AIMessage.id, AIMessage.parts).where(AIMessage.family_id == family_id)
+    ).all()
+    for message_id, parts in rows:
+        for media_id in _extract_image_media_ids_from_parts(parts):
+            refs.setdefault(media_id, message_id)
+    return refs
+
+
+def _lock_confirm_ai_message_reference(
+    db: Session,
+    *,
+    family_id: str,
+    message_id: str,
+    media_id: str,
+) -> str | None:
+    """Acquire a PK ``FOR SHARE`` lock on one candidate AIMessage and verify it
+    still references ``media_id``.
+
+    Locking ``AIMessage`` by primary key BEFORE locking ``MediaAsset`` matches
+    ``purge_ai_conversation_user_data`` (``AIMessage -> MediaAsset``) and never
+    scans ``ix_ai_messages_family_id`` (so it cannot block new message inserts).
+    """
+    row = db.execute(
+        select(AIMessage.id, AIMessage.parts)
+        .where(
+            AIMessage.family_id == family_id,
+            AIMessage.id == message_id,
+        )
+        .with_for_update(read=True)
+    ).first()
+    if row is None:
+        return None
+    confirmed_id, parts = row
+    if _message_parts_reference_media_id(parts, media_id):
+        return confirmed_id
+    return None
+
+
+def _is_referenced_by_any_ai_message(
     db: Session,
     *,
     family_id: str,
     media_id: str,
 ) -> bool:
-    # Plain read (no row lock on AIMessage) avoids lock-order cycles with
-    # user_message_preparer and conversation_cleanup while protecting user chat
-    # attachments that were re-bound to an entity and later detached from it.
     parts_rows = db.scalars(
         select(AIMessage.parts).where(AIMessage.family_id == family_id)
     )
-    for parts in parts_rows:
-        if _message_parts_reference_media_id(parts, media_id):
-            return True
-    return False
+    return any(_message_parts_reference_media_id(parts, media_id) for parts in parts_rows)
 
 
 def _find_orphan_candidates(
@@ -243,12 +287,20 @@ def _claim_single_orphan(
     file_path: str,
     cutoff: datetime,
     already_deleting: bool,
-) -> tuple[Literal["skip", "deleted", "claimed"], list[str], int]:
+    hinted_ai_message_id: str | None = None,
+) -> tuple[Literal["skip", "reattached", "deleted", "claimed"], list[str], int]:
     """Verify and claim one orphan DB row under deterministic locking.
 
-    Lock order is strictly ``AIImageGenerationJob (FOR SHARE) -> MediaAsset (FOR UPDATE)``,
-    matching ``ImageGenerationWorker._bind_persisted_generated_image`` so
-    concurrent bind-only retries and GC never deadlock on MySQL InnoDB.
+    Lock order is strictly
+    ``AIImageGenerationJob (FOR SHARE) -> AIMessage PK (FOR SHARE) -> MediaAsset (FOR UPDATE)``,
+    matching both ``ImageGenerationWorker._bind_persisted_generated_image`` and
+    ``purge_ai_conversation_user_data`` so concurrent retries, conversation
+    cleanups, and GC sweeps never deadlock on MySQL InnoDB.
+
+    When an orphan row is still referenced by a live ``AIMessage`` image part
+    (e.g. a chat attachment bound to a Food and later removed from the Food),
+    GC heals its binding back to ``entity_type="ai_message"`` so it leaves the
+    orphan index permanently and never starves subsequent sweeps.
 
     When storage objects must be removed, the row is transitioned to the
     inaccessible ``MEDIA_GC_DELETING_ENTITY_TYPE`` tombstone and committed
@@ -263,6 +315,7 @@ def _claim_single_orphan(
 
     with session_factory() as db:
         with db.begin():
+            confirmed_ai_message_id: str | None = None
             if not already_deleting:
                 if _is_referenced_by_protected_image_job(
                     db,
@@ -270,6 +323,13 @@ def _claim_single_orphan(
                     media_id=asset_id,
                 ):
                     return "skip", [], 0
+                if hinted_ai_message_id is not None:
+                    confirmed_ai_message_id = _lock_confirm_ai_message_reference(
+                        db,
+                        family_id=family_id,
+                        message_id=hinted_ai_message_id,
+                        media_id=asset_id,
+                    )
 
             # Lock every MediaAsset row sharing (family_id, file_path) in
             # deterministic ascending ID order to make multi-worker ref-counting
@@ -301,11 +361,19 @@ def _claim_single_orphan(
                 effective_orphan_at = candidate.detached_at or candidate.created_at
                 if _as_utc(effective_orphan_at) >= cutoff_utc:
                     return "skip", [], 0
-                if _is_referenced_by_ai_message(
+                if confirmed_ai_message_id is not None:
+                    candidate.entity_type = "ai_message"
+                    candidate.entity_id = confirmed_ai_message_id
+                    candidate.detached_at = None
+                    return "reattached", [], 0
+                if hinted_ai_message_id is not None and _is_referenced_by_any_ai_message(
                     db,
                     family_id=candidate.family_id,
                     media_id=candidate.id,
                 ):
+                    # Hinted message was concurrently purged, but another live
+                    # message still references this asset; skip and let the next
+                    # sweep heal against that message under proper lock order.
                     return "skip", [], 0
 
             other_rows = [row for row in sibling_rows if row.id != candidate.id]
@@ -394,9 +462,11 @@ def collect_orphan_media_assets(
     deleted_objects = 0
     skipped_shared_objects = 0
     failed_objects = 0
+    reattached_assets = 0
     actioned_assets = 0
     max_scans = max(limit * _GC_MAX_SCAN_MULTIPLIER, _GC_MIN_SCAN_CEILING)
     cursor: tuple[datetime, str] | None = None
+    ai_message_refs_by_family: dict[str, dict[str, str]] = {}
 
     while actioned_assets < limit and scanned_candidates < max_scans:
         page_limit = min(limit, max_scans - scanned_candidates)
@@ -407,12 +477,27 @@ def collect_orphan_media_assets(
                 limit=page_limit,
                 after_cursor=cursor,
             )
+            missing_families = {
+                family_id
+                for _asset_id, family_id, _fp, _created_at, already_deleting in candidates
+                if not already_deleting and family_id not in ai_message_refs_by_family
+            }
+            for fam_id in missing_families:
+                ai_message_refs_by_family[fam_id] = _family_ai_message_media_refs(
+                    db,
+                    family_id=fam_id,
+                )
         if not candidates:
             break
 
         for asset_id, family_id, file_path, created_at, already_deleting in candidates:
             cursor = (created_at, asset_id)
             scanned_candidates += 1
+            hinted_message_id = (
+                None
+                if already_deleting
+                else ai_message_refs_by_family.get(family_id, {}).get(asset_id)
+            )
             try:
                 action, keys_to_remove, shared_skipped = _claim_single_orphan(
                     session_factory,
@@ -421,6 +506,7 @@ def collect_orphan_media_assets(
                     file_path=file_path,
                     cutoff=cutoff,
                     already_deleting=already_deleting,
+                    hinted_ai_message_id=hinted_message_id,
                 )
             except SQLAlchemyError:
                 logger.warning(
@@ -431,6 +517,9 @@ def collect_orphan_media_assets(
                 continue
 
             skipped_shared_objects += shared_skipped
+            if action == "reattached":
+                reattached_assets += 1
+                continue
             if action == "skip":
                 continue
 
@@ -479,6 +568,7 @@ def collect_orphan_media_assets(
         deleted_objects=deleted_objects,
         skipped_shared_objects=skipped_shared_objects,
         failed_objects=failed_objects,
+        reattached_assets=reattached_assets,
     )
 
 

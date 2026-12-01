@@ -482,14 +482,22 @@ def test_media_gc_preserves_chat_message_attachments_detached_from_entity_and_ad
     ):
         sweep = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=1, now=now)
 
+    assert sweep.reattached_assets == 1
     assert sweep.deleted_assets == 1
     assert sweep.deleted_objects == 1
     assert chat_file.exists()
     assert chat_thumb.exists()
     assert not after_file.exists()
 
+    from app.services.ai_operations.conversation_cleanup import purge_ai_conversation_user_data
+
     with SessionLocal() as db:
-        assert db.get(MediaAsset, "photo-chat") is not None
+        healed = db.get(MediaAsset, "photo-chat")
+        assert healed is not None
+        # Healed back to ai_message so subsequent sweeps never re-scan it.
+        assert healed.entity_type == "ai_message"
+        assert healed.entity_id == "msg-chat-1"
+        assert healed.detached_at is None
         assert db.get(MediaAsset, "photo-after") is None
         saved_msg = db.get(AIMessage, "msg-chat-1")
         assert saved_msg is not None
@@ -498,20 +506,153 @@ def test_media_gc_preserves_chat_message_attachments_detached_from_entity_and_ad
         assert len(image_parts) == 1
         assert image_parts[0]["image"]["asset"]["id"] == "photo-chat"
 
-        # Once the chat message is deleted, subsequent GC collects photo-chat.
-        db.delete(saved_msg)
+    # A second sweep before conversation purge must scan 0 candidates (no re-scan!).
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+    ):
+        idle_sweep = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=1, now=now)
+    assert idle_sweep.scanned_candidates == 0
+    assert idle_sweep.deleted_assets == 0
+
+    # Once the conversation is purged, photo-chat is detached with a fresh grace period
+    # and collected after 24h.
+    with SessionLocal() as db:
+        assert purge_ai_conversation_user_data(
+            db,
+            family_id="fam-a",
+            conversation_id="conv-chat-1",
+        )
+        db.commit()
+        detached_after_purge = db.get(MediaAsset, "photo-chat")
+        assert detached_after_purge is not None
+        assert detached_after_purge.entity_type is None
+        assert detached_after_purge.detached_at is not None
+
+    with (
+        patch("app.services.media.get_settings", return_value=settings),
+        patch("app.services.media_gc.get_settings", return_value=settings),
+    ):
+        cleanup_sweep = collect_orphan_media_assets(
+            session_factory=SessionLocal,
+            batch_size=1,
+            now=utcnow() + timedelta(hours=25),
+        )
+
+    assert cleanup_sweep.deleted_assets == 1
+    assert cleanup_sweep.deleted_objects == 2
+    assert not chat_file.exists()
+    assert not chat_thumb.exists()
+
+
+def test_media_gc_heals_1000_detached_chat_attachments_without_starving_other_family(
+    media_gc_env,
+) -> None:
+    """Reproduce 1,000 older detached chat attachments sitting ahead of another
+    family's orphan under default batch_size=100: sweep 1 heals all 1,000 rows
+    back to entity_type='ai_message', and sweep 2 immediately reclaims the
+    other family's orphan without ever re-scanning those 1,000 chat images.
+    """
+    SessionLocal, storage_root = media_gc_env
+    now = utcnow()
+    settings = _local_settings(storage_root)
+
+    other_orphan_file = storage_root / "fam-b/other-family-orphan.png"
+    other_orphan_file.parent.mkdir(parents=True, exist_ok=True)
+    other_orphan_file.write_bytes(b"other-family-bytes")
+
+    with SessionLocal() as db:
+        conv = AIConversation(
+            id="conv-bulk-chat",
+            family_id="fam-a",
+            owner_user_id="user-a",
+            mode=AiMode.FOOD_QA,
+            prompt="批量图片",
+            response="",
+            title="批量聊天附件",
+            created_by="user-a",
+        )
+        db.add(conv)
+        db.flush()
+
+        chat_assets: list[MediaAsset] = []
+        base_time = now - timedelta(days=10)
+        for idx in range(1000):
+            chat_assets.append(
+                MediaAsset(
+                    id=f"photo-bulk-{idx:04d}",
+                    family_id="fam-a",
+                    name=f"bulk-{idx}.png",
+                    url=f"/media/fam-a/bulk-{idx:04d}.png",
+                    file_path=f"fam-a/bulk-{idx:04d}.png",
+                    source=MediaSource.UPLOAD,
+                    alt=f"bulk-{idx}",
+                    created_at=base_time + timedelta(seconds=idx),
+                    detached_at=now - timedelta(hours=48),
+                )
+            )
+        db.add_all(chat_assets)
+        # Group into 10 messages of 100 image parts each.
+        for batch_idx in range(10):
+            slice_assets = chat_assets[batch_idx * 100 : (batch_idx + 1) * 100]
+            db.add(
+                AIMessage(
+                    id=f"msg-bulk-{batch_idx}",
+                    family_id="fam-a",
+                    conversation_id=conv.id,
+                    role="user",
+                    content="批量附图",
+                    content_type="parts",
+                    parts=[
+                        {
+                            "id": f"part-{asset.id}",
+                            "type": "image",
+                            "image": {
+                                "media_id": asset.id,
+                                "asset": {"id": asset.id, "media_reference": True},
+                                "alt": asset.alt,
+                            },
+                        }
+                        for asset in slice_assets
+                    ],
+                    created_by="user-a",
+                )
+            )
+        db.add(
+            MediaAsset(
+                id="photo-fam-b-orphan",
+                family_id="fam-b",
+                name="other.png",
+                url="/media/fam-b/other-family-orphan.png",
+                file_path="fam-b/other-family-orphan.png",
+                source=MediaSource.UPLOAD,
+                alt="other",
+                size_bytes=18,
+                created_at=now - timedelta(hours=30),
+                detached_at=now - timedelta(hours=30),
+            )
+        )
         db.commit()
 
     with (
         patch("app.services.media.get_settings", return_value=settings),
         patch("app.services.media_gc.get_settings", return_value=settings),
     ):
-        cleanup_sweep = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=1, now=now)
+        sweep1 = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=100, now=now)
+        sweep2 = collect_orphan_media_assets(session_factory=SessionLocal, batch_size=100, now=now)
 
-    assert cleanup_sweep.deleted_assets == 1
-    assert cleanup_sweep.deleted_objects == 2
-    assert not chat_file.exists()
-    assert not chat_thumb.exists()
+    assert sweep1.reattached_assets == 1000
+    assert sweep2.scanned_candidates == 1
+    assert sweep2.deleted_assets == 1
+    assert sweep2.deleted_objects == 1
+    assert not other_orphan_file.exists()
+
+    with SessionLocal() as db:
+        assert db.get(MediaAsset, "photo-fam-b-orphan") is None
+        first_healed = db.get(MediaAsset, "photo-bulk-0000")
+        assert first_healed is not None
+        assert first_healed.entity_type == "ai_message"
+        assert first_healed.entity_id == "msg-bulk-0"
 
 
 def test_media_gc_protects_confirmed_not_executed_jobs_and_avoids_batch_starvation(
