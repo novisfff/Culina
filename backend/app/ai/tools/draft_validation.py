@@ -40,6 +40,7 @@ from app.services.ingredient_inventory_state import (
 from app.services.inventory_usage import build_cook_inventory_plan, expiry_sort_key, inventory_remaining_in_default, serialize_cook_preview_item, tracks_quantity
 
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
+from app.services.shopping_writes import validate_shopping_quantity_and_unit
 from app.services.serializers import (
     serialize_food,
     serialize_food_plan_item,
@@ -98,7 +99,10 @@ def normalize_shopping_list_draft(db: Session, *, family_id: str, conversation_i
         "draftType": "shopping_list",
         "schemaVersion": payload.get("schemaVersion") or "shopping_list.v1",
         "items": [
-            _normalize_shopping_item_payload(db, family_id=family_id, payload=item).model_dump(mode="json")
+            _normalize_shopping_item_payload(db, family_id=family_id, payload=item).model_dump(
+                mode="json",
+                exclude={"merge_strategy"},
+            )
             for item in items
         ],
         "sourceDraftId": source_draft_id or None,
@@ -120,6 +124,8 @@ def _normalize_shopping_item_payload(
     has_food = isinstance(food_id, str) and bool(food_id.strip())
     if has_ingredient == has_food:
         raise ValueError("购物清单项目必须引用真实食材或成品采购对象")
+    ingredient: Ingredient | None = None
+    food: Food | None = None
     if has_ingredient:
         ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == family_id, Ingredient.id == ingredient_id.strip()))
         if ingredient is None:
@@ -127,7 +133,8 @@ def _normalize_shopping_item_payload(
         normalized["ingredient_id"] = ingredient.id
         normalized["food_id"] = None
         normalized["title"] = ingredient.name
-        normalized["quantity_mode"] = ingredient.quantity_tracking_mode.value if hasattr(ingredient.quantity_tracking_mode, "value") else ingredient.quantity_tracking_mode
+        quantity_mode = ingredient.quantity_tracking_mode
+        normalized["quantity_mode"] = quantity_mode.value if hasattr(quantity_mode, "value") else quantity_mode
     else:
         food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id.strip()))
         if food is None:
@@ -137,15 +144,23 @@ def _normalize_shopping_item_payload(
         normalized["food_id"] = food.id
         normalized["ingredient_id"] = None
         normalized["title"] = food.name
-        normalized["quantity_mode"] = IngredientQuantityTrackingMode.TRACK_QUANTITY.value
-        normalized["unit"] = normalized.get("unit") or food.stock_unit or "份"
+        quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
+        normalized["quantity_mode"] = quantity_mode.value
         normalized["display_label"] = None
-    if normalized["quantity_mode"] == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value:
-        normalized.setdefault("quantity", 1)
-        normalized.setdefault("unit", ingredient.default_unit or "份")
+
+    resolved_qty, resolved_unit = validate_shopping_quantity_and_unit(
+        ingredient=ingredient,
+        food=food,
+        quantity=normalized.get("quantity"),
+        unit=normalized.get("unit"),
+        quantity_mode=quantity_mode,
+    )
+    normalized["quantity"] = float(resolved_qty)
+    normalized["unit"] = resolved_unit
+    if quantity_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
         normalized["display_label"] = normalized.get("display_label") or normalized.get("displayLabel") or "需要补充"
     else:
-        normalized["display_label"] = normalized.get("display_label") or normalized.get("displayLabel")
+        normalized["display_label"] = None
     return CreateShoppingListItemRequest.model_validate(normalized)
 
 
@@ -187,7 +202,7 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                         db,
                         family_id=family_id,
                         payload=operation.get("payload") or {},
-                    ).model_dump(mode="json"),
+                    ).model_dump(mode="json", exclude={"merge_strategy"}),
                 }
             )
             continue
@@ -217,7 +232,7 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                 db,
                 family_id=family_id,
                 payload=operation.get("payload") or {},
-            ).model_dump(mode="json")
+            ).model_dump(mode="json", exclude={"merge_strategy"})
         elif action == "set_done":
             normalized_record["payload"] = {
                 "done": bool((operation.get("payload") or {}).get("done")),

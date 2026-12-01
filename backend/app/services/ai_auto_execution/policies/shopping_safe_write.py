@@ -25,6 +25,10 @@ from app.services.ai_auto_execution.policy_types import (
     CriticalEvidenceRequirement,
 )
 from app.services.inventory_operation_locking import lock_inventory_targets
+from app.services.shopping_writes import (
+    ShoppingWriteValidationError,
+    validate_shopping_quantity_and_unit,
+)
 
 
 _READY_FOOD_TYPES = {
@@ -77,6 +81,16 @@ def _create_target(
             _require(item.get("display_label") is None)
             _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
             _require(isinstance(item.get("unit"), str) and bool(item.get("unit")))
+            try:
+                validate_shopping_quantity_and_unit(
+                    ingredient=ingredient,
+                    food=None,
+                    quantity=item.get("quantity"),
+                    unit=item.get("unit"),
+                    quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                )
+            except ShoppingWriteValidationError as exc:
+                raise ShoppingPolicyViolation() from exc
         else:
             _require(item.get("quantity_mode") == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value)
             _require(decimal_equal(item.get("quantity"), 1))
@@ -90,6 +104,16 @@ def _create_target(
     _require(item.get("display_label") is None)
     _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
     _require(isinstance(item.get("unit"), str) and bool(item.get("unit")))
+    try:
+        validate_shopping_quantity_and_unit(
+            ingredient=None,
+            food=food,
+            quantity=item.get("quantity"),
+            unit=item.get("unit"),
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        )
+    except ShoppingWriteValidationError as exc:
+        raise ShoppingPolicyViolation() from exc
     return "food_id", food, True
 
 
@@ -178,11 +202,14 @@ def shopping_critical_requirements(
         target = server_targets.shopping_items.get(str(operation.get("targetId") or ""))
         _require(target is not None and not target.done)
         _require(bool(target.ingredient_id) != bool(target.food_id))
+        target_ingredient: Ingredient | None = None
+        target_food: Food | None = None
         if target.ingredient_id:
-            _require(target.ingredient_id in server_targets.ingredients)
+            target_ingredient = server_targets.ingredients.get(str(target.ingredient_id))
+            _require(target_ingredient is not None)
         else:
-            food = server_targets.foods.get(str(target.food_id))
-            _require(food is not None and enum_value(food.type) in _READY_FOOD_TYPES)
+            target_food = server_targets.foods.get(str(target.food_id))
+            _require(target_food is not None and enum_value(target_food.type) in _READY_FOOD_TYPES)
         _require(item.get("ingredient_id") == target.ingredient_id and item.get("food_id") == target.food_id)
         _require(item.get("title") == target.title)
         _require(item.get("quantity_mode") == enum_value(target.quantity_mode))
@@ -190,6 +217,17 @@ def shopping_critical_requirements(
         if enum_value(target.quantity_mode) == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value:
             _require(decimal_equal(item.get("quantity"), 1))
             _require(item.get("unit") == target.unit and item.get("display_label") == "需要补充")
+        else:
+            try:
+                validate_shopping_quantity_and_unit(
+                    ingredient=target_ingredient,
+                    food=target_food,
+                    quantity=item.get("quantity"),
+                    unit=item.get("unit"),
+                    quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                )
+            except ShoppingWriteValidationError as exc:
+                raise ShoppingPolicyViolation() from exc
         requirements.extend((
             CriticalEvidenceRequirement("operations[0].action", "update", "explicit_action"),
             CriticalEvidenceRequirement("operations[0].targetId", target.id, "entity_id"),

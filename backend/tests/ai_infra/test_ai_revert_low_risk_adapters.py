@@ -430,6 +430,9 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 }
                 target_id = ""
             elif fixture_name in {"shopping_update", "shopping_restore"}:
+                tomato = db.get(Ingredient, "ingredient-tomato")
+                assert tomato is not None
+                tomato.unit_conversions = [{"unit": "斤", "ratio_to_default": 3}]
                 item = ShoppingListItem(
                     id=f"shopping-task-11-permission-{suffix}",
                     family_id=self.family.id,
@@ -816,6 +819,9 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
 
     def test_shopping_update_handler_receipt_restores_only_safe_fields(self) -> None:
         with self.SessionLocal() as db:
+            tomato = db.get(Ingredient, "ingredient-tomato")
+            assert tomato is not None
+            tomato.unit_conversions = [{"unit": "斤", "ratio_to_default": 3}]
             item = ShoppingListItem(
                 id="shopping-task-11-update",
                 family_id=self.family.id,
@@ -892,6 +898,9 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
 
     def test_shopping_update_decimal_commit_reopens_and_reverts_exactly(self) -> None:
         with self.SessionLocal() as db:
+            tomato = db.get(Ingredient, "ingredient-tomato")
+            assert tomato is not None
+            tomato.unit_conversions = [{"unit": "斤", "ratio_to_default": 3}]
             item = ShoppingListItem(
                 id="shopping-task-11-update-decimal",
                 family_id=self.family.id,

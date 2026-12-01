@@ -90,17 +90,26 @@ class ShoppingSafeWriteRevertAdapter:
         items = locked.shopping_items
 
         if mode == "add":
-            used_ids = set(
-                context.db.scalars(
-                    select(InventoryOperationLine.entity_id)
-                    .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
-                    .where(
-                        InventoryOperation.family_id == context.family_id,
-                        InventoryOperation.status == InventoryOperationStatus.APPLIED,
-                        InventoryOperationLine.entity_type == InventoryOperationEntityType.SHOPPING_LIST_ITEM,
-                        InventoryOperationLine.entity_id.in_(item_ids),
+            delete_item_ids = [
+                record["shopping_item_id"]
+                for record in records
+                if record["before"] is None
+            ]
+            used_ids = (
+                set(
+                    context.db.scalars(
+                        select(InventoryOperationLine.entity_id)
+                        .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
+                        .where(
+                            InventoryOperation.family_id == context.family_id,
+                            InventoryOperation.status == InventoryOperationStatus.APPLIED,
+                            InventoryOperationLine.entity_type == InventoryOperationEntityType.SHOPPING_LIST_ITEM,
+                            InventoryOperationLine.entity_id.in_(delete_item_ids),
+                        )
                     )
                 )
+                if delete_item_ids
+                else set()
             )
             if used_ids:
                 raise AIRevertDependencyExists()
@@ -112,6 +121,8 @@ class ShoppingSafeWriteRevertAdapter:
                 if not isinstance(after, dict) or set(after) != _SAFE_FIELDS | {"done"}:
                     raise AIRevertAdapterVersionUnsupported()
                 quantity, unit, notes = _safe_values({key: after[key] for key in _SAFE_FIELDS})
+                if record["before"] is not None:
+                    _safe_values(record["before"])
                 if (
                     item.done
                     or int(item.row_version) != record["after_row_version"]
@@ -119,7 +130,6 @@ class ShoppingSafeWriteRevertAdapter:
                     or item.unit != unit
                     or item.reason != notes
                     or after["done"] is not False
-                    or record["before"] is not None
                 ):
                     raise AIRevertTargetChanged()
             elif mode == "update":
@@ -140,14 +150,18 @@ class ShoppingSafeWriteRevertAdapter:
                     raise AIRevertTargetChanged()
 
         entities = tuple(
-            {"id": item_id, "label": items[item_id].title, "operation": "delete" if mode == "add" else "update"}
-            for item_id in item_ids
+            {
+                "id": record["shopping_item_id"],
+                "label": items[record["shopping_item_id"]].title,
+                "operation": "delete" if (mode == "add" and record["before"] is None) else "update",
+            }
+            for record in records
         )
         for record in records:
             item = items[record["shopping_item_id"]]
-            if mode == "add":
+            if mode == "add" and record["before"] is None:
                 context.db.delete(item)
-            elif mode == "update":
+            elif mode in {"add", "update"}:
                 before = _safe_values(record["before"])
                 item.quantity, item.unit, item.reason = before
                 item.updated_by = context.actor_user_id
