@@ -4559,6 +4559,39 @@
   line-height: 1.45;
 }
 
+.food-plan-detail-stale-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-xs);
+  background: var(--warning-soft);
+  color: var(--text);
+}
+
+.food-plan-detail-stale-notice > div {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.food-plan-detail-stale-notice strong {
+  color: var(--warning);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.food-plan-detail-stale-notice p {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
 .workspace-modal.food-plan-detail-modal > .workspace-overlay-footer .recipe-plan-detail-actions .ui-form-actions-row {
   display: grid;
   align-items: stretch;

@@ -171,7 +171,17 @@ export function EatPlanTaskBody(props: {
     planDate: props.item.plan_date,
     mealType: props.item.meal_type,
     note: props.item.note ?? '',
+    baseRowVersion: props.item.row_version,
   });
+
+  function snapshotItemForm(item: FoodPlanItem): FoodPlanDetailFormState {
+    return {
+      planDate: item.plan_date,
+      mealType: item.meal_type,
+      note: item.note ?? '',
+      baseRowVersion: item.row_version,
+    };
+  }
 
   const needsPlanCompleteCandidates = Boolean(
     props.item && !props.item.recipe_id && !isFoodPlanRecorded(props.item),
@@ -199,21 +209,13 @@ export function EatPlanTaskBody(props: {
     setIsEditing(false);
     setRecordedMeal(null);
     setCompletionError(null);
-    setForm({
-      planDate: props.item.plan_date,
-      mealType: props.item.meal_type,
-      note: props.item.note ?? '',
-    });
+    setForm(snapshotItemForm(props.item));
   }, [props.item.id]);
 
   useEffect(() => {
     if (isEditing) return;
-    setForm({
-      planDate: props.item.plan_date,
-      mealType: props.item.meal_type,
-      note: props.item.note ?? '',
-    });
-  }, [isEditing, props.item.plan_date, props.item.meal_type, props.item.note]);
+    setForm(snapshotItemForm(props.item));
+  }, [isEditing, props.item.plan_date, props.item.meal_type, props.item.note, props.item.row_version]);
 
   useEffect(() => {
     if (!needsPlanCompleteCandidates) {
@@ -239,12 +241,21 @@ export function EatPlanTaskBody(props: {
 
   function resetEdit() {
     setCompletionError(null);
-    setForm({
-      planDate: props.item.plan_date,
-      mealType: props.item.meal_type,
-      note: props.item.note ?? '',
-    });
+    setForm(snapshotItemForm(props.item));
     setIsEditing(false);
+  }
+
+  function reloadLatestForEdit() {
+    setCompletionError(null);
+    setForm(snapshotItemForm(props.item));
+  }
+
+  function handleEditingChange(editing: boolean) {
+    if (editing) {
+      setCompletionError(null);
+      setForm(snapshotItemForm(props.item));
+    }
+    setIsEditing(editing);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -255,7 +266,7 @@ export function EatPlanTaskBody(props: {
         plan_date: form.planDate,
         meal_type: form.mealType,
         note: form.note.trim(),
-        expected_row_version: props.item.row_version,
+        expected_row_version: form.baseRowVersion,
       });
       setIsEditing(false);
     } catch (reason) {
@@ -319,8 +330,9 @@ export function EatPlanTaskBody(props: {
       completeExtras={planCompleteExtras}
       onClose={props.onClose}
       onChangeForm={setForm}
-      onEditingChange={setIsEditing}
+      onEditingChange={handleEditingChange}
       onResetEdit={resetEdit}
+      onReloadLatest={reloadLatestForEdit}
       onSubmit={(event) => {
         void handleSubmit(event);
       }}
@@ -356,7 +368,7 @@ export function EatPlanTaskBody(props: {
       onDelete={() => {
         setCompletionError(null);
         void props
-          .onDelete(props.item.id, props.item.row_version)
+          .onDelete(props.item.id, isEditing ? form.baseRowVersion : props.item.row_version)
           .then(() => props.onClose())
           .catch((reason) => {
             setCompletionError(resolveErrorMessage(reason, '删除餐食计划失败，请稍后重试。'));

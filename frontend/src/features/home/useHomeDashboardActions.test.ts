@@ -243,7 +243,12 @@ function createActions(overrides: {
     showNotice,
     selectedActionGroup: overrides.selectedActionGroup === undefined ? tomatoGroup : overrides.selectedActionGroup,
     homePlanDetailItem: overrides.homePlanDetailItem ?? null,
-    homePlanDetailForm: overrides.homePlanDetailForm ?? { planDate: '2026-07-11', mealType: 'dinner', note: '' },
+    homePlanDetailForm: overrides.homePlanDetailForm ?? {
+      planDate: '2026-07-11',
+      mealType: 'dinner',
+      note: '',
+      baseRowVersion: 1,
+    },
     homePlanAddFood: null,
     homePlanAddForm: { planDate: '2026-07-11', mealType: 'dinner', note: '' },
     disposeExpiredInventory,
@@ -438,7 +443,7 @@ describe('useHomeDashboardActions plan completion', () => {
       showNotice,
       selectedActionGroup: tomatoGroup,
       homePlanDetailItem: null,
-      homePlanDetailForm: { planDate: '2026-07-11', mealType: 'dinner', note: '' },
+      homePlanDetailForm: { planDate: '2026-07-11', mealType: 'dinner', note: '', baseRowVersion: 1 },
       homePlanAddFood: null,
       homePlanAddForm: { planDate: '2026-07-11', mealType: 'dinner', note: '' },
       disposeExpiredInventory: vi.fn(async () => undefined),
@@ -497,15 +502,15 @@ describe('useHomeDashboardActions plan completion', () => {
     expect(openMealLogEnrichment).toHaveBeenCalledWith({ mealLog: createdMeal, planItem: item });
   });
 
-  it('sends expected_row_version when updating and deleting a home plan detail', async () => {
-    const item = makePlanItem({ row_version: 5 });
+  it('sends draft baseRowVersion (not refreshed item row_version) when updating a home plan detail', async () => {
+    const refreshedItem = makePlanItem({ row_version: 6 });
     const updateFoodPlanItem = vi.fn(async () => undefined);
     const deleteFoodPlanItem = vi.fn(async () => undefined);
     const closeHomePlanDetail = vi.fn();
     const setIsHomePlanDetailEditing = vi.fn();
     const { actions } = createActions({
-      homePlanDetailItem: item,
-      homePlanDetailForm: { planDate: '2026-07-16', mealType: 'lunch', note: '  带饭  ' },
+      homePlanDetailItem: refreshedItem,
+      homePlanDetailForm: { planDate: '2026-07-16', mealType: 'lunch', note: '  带饭  ', baseRowVersion: 5 },
       updateFoodPlanItem,
       deleteFoodPlanItem,
       closeHomePlanDetail,
@@ -513,7 +518,7 @@ describe('useHomeDashboardActions plan completion', () => {
     });
 
     await actions.submitHomePlanDetail({ preventDefault: vi.fn() } as unknown as React.FormEvent<HTMLFormElement>);
-    expect(updateFoodPlanItem).toHaveBeenCalledWith(item.id, {
+    expect(updateFoodPlanItem).toHaveBeenCalledWith(refreshedItem.id, {
       plan_date: '2026-07-16',
       meal_type: 'lunch',
       note: '带饭',
@@ -521,8 +526,8 @@ describe('useHomeDashboardActions plan completion', () => {
     });
     expect(setIsHomePlanDetailEditing).toHaveBeenCalledWith(false);
 
-    await actions.deleteHomePlanDetail(item);
-    expect(deleteFoodPlanItem).toHaveBeenCalledWith(item.id, 5);
+    await actions.deleteHomePlanDetail(refreshedItem);
+    expect(deleteFoodPlanItem).toHaveBeenCalledWith(refreshedItem.id, 6);
     expect(closeHomePlanDetail).toHaveBeenCalledTimes(1);
   });
 });

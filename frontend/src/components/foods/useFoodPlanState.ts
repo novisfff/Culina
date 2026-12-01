@@ -63,9 +63,20 @@ export function useFoodPlanState(input: {
     planDate: todayKey(),
     mealType: 'dinner',
     note: '',
+    baseRowVersion: 1,
   }));
-  const [isPlanDetailEditing, setIsPlanDetailEditing] = useState(false);
+  const [isPlanDetailEditing, setIsPlanDetailEditingState] = useState(false);
   const handledNavigationRequestIdRef = useRef<number | null>(null);
+
+  function buildPlanDetailForm(item: FoodPlanItem): FoodPlanDetailFormState {
+    const today = todayKey();
+    return {
+      planDate: item.plan_date < today ? today : item.plan_date,
+      mealType: item.meal_type,
+      note: item.note ?? '',
+      baseRowVersion: item.row_version,
+    };
+  }
 
   const activePlanItems = input.foodPlanItems.filter((item) => item.status !== 'skipped');
   const activePlanDetailItem = planDetailItemId
@@ -139,8 +150,32 @@ export function useFoodPlanState(input: {
 
   function openPlanDetail(item: FoodPlanItem) {
     setPlanDetailItemId(item.id);
-    setPlanDetailForm({ planDate: item.plan_date < todayKey() ? todayKey() : item.plan_date, mealType: item.meal_type, note: item.note ?? '' });
-    setIsPlanDetailEditing(false);
+    setPlanDetailForm(buildPlanDetailForm(item));
+    setIsPlanDetailEditingState(false);
+  }
+
+  useEffect(() => {
+    if (!activePlanDetailItem || isPlanDetailEditing) return;
+    setPlanDetailForm(buildPlanDetailForm(activePlanDetailItem));
+  }, [
+    isPlanDetailEditing,
+    activePlanDetailItem?.id,
+    activePlanDetailItem?.plan_date,
+    activePlanDetailItem?.meal_type,
+    activePlanDetailItem?.note,
+    activePlanDetailItem?.row_version,
+  ]);
+
+  function setIsPlanDetailEditing(editing: boolean) {
+    if (editing && activePlanDetailItem) {
+      setPlanDetailForm(buildPlanDetailForm(activePlanDetailItem));
+    }
+    setIsPlanDetailEditingState(editing);
+  }
+
+  function reloadPlanDetailForm() {
+    if (!activePlanDetailItem) return;
+    setPlanDetailForm(buildPlanDetailForm(activePlanDetailItem));
   }
 
   useEffect(() => {
@@ -168,17 +203,13 @@ export function useFoodPlanState(input: {
 
   function closePlanDetail() {
     setPlanDetailItemId(null);
-    setIsPlanDetailEditing(false);
+    setIsPlanDetailEditingState(false);
   }
 
   function resetPlanDetailForm() {
     if (!activePlanDetailItem) return;
-    setPlanDetailForm({
-      planDate: activePlanDetailItem.plan_date < todayKey() ? todayKey() : activePlanDetailItem.plan_date,
-      mealType: activePlanDetailItem.meal_type,
-      note: activePlanDetailItem.note ?? '',
-    });
-    setIsPlanDetailEditing(false);
+    setPlanDetailForm(buildPlanDetailForm(activePlanDetailItem));
+    setIsPlanDetailEditingState(false);
   }
 
   async function submitPlanDetail(event: FormEvent<HTMLFormElement>) {
@@ -189,9 +220,9 @@ export function useFoodPlanState(input: {
         plan_date: planDetailForm.planDate,
         meal_type: planDetailForm.mealType,
         note: planDetailForm.note.trim(),
-        expected_row_version: activePlanDetailItem.row_version,
+        expected_row_version: planDetailForm.baseRowVersion,
       });
-      setIsPlanDetailEditing(false);
+      setIsPlanDetailEditingState(false);
     } catch (reason) {
       input.showNotice({
         tone: 'danger',
@@ -203,7 +234,11 @@ export function useFoodPlanState(input: {
 
   async function deletePlanDetail(item: FoodPlanItem) {
     try {
-      await input.deleteFoodPlanItem(item.id, item.row_version);
+      const expectedRowVersion =
+        isPlanDetailEditing && activePlanDetailItem?.id === item.id
+          ? planDetailForm.baseRowVersion
+          : item.row_version;
+      await input.deleteFoodPlanItem(item.id, expectedRowVersion);
       closePlanDetail();
     } catch (reason) {
       input.showNotice({
@@ -268,6 +303,7 @@ export function useFoodPlanState(input: {
     planDetailForm,
     planFoodSearch,
     planForm,
+    reloadPlanDetailForm,
     resetPlanDetailForm,
     selectedPlanFood,
     setIsPlanDetailEditing,

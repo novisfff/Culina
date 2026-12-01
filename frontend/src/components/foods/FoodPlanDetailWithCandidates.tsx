@@ -21,6 +21,7 @@ export type FoodPlanDetailWithCandidatesProps = {
   onChangeForm: (form: FoodPlanDetailFormState) => void;
   onEditingChange: (editing: boolean) => void;
   onResetEdit: () => void;
+  onReloadLatest?: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onComplete: (target?: {
     target_meal_log_id?: string | null;
@@ -110,6 +111,7 @@ export function FoodPlanDetailWithCandidates(props: FoodPlanDetailWithCandidates
       onChangeForm={props.onChangeForm}
       onEditingChange={props.onEditingChange}
       onResetEdit={props.onResetEdit}
+      onReloadLatest={props.onReloadLatest}
       onSubmit={props.onSubmit}
       onComplete={handleComplete}
       onOpenMealRecord={props.onOpenMealRecord}

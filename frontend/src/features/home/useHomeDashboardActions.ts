@@ -16,6 +16,7 @@ import type {
 } from '../../api/types';
 import { isApiError } from '../../api/request';
 import type { NoticeState } from '../../hooks/useNotice';
+import type { FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
 import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
 import type { HomeActionCompletionSummary, HomePlanAddFormState } from './useHomeDashboardState';
 
@@ -88,7 +89,7 @@ export function useHomeDashboardActions(input: {
   showNotice: (notice: NoticeState) => void;
   selectedActionGroup: InventoryActionGroup | null;
   homePlanDetailItem: FoodPlanItem | null;
-  homePlanDetailForm: { planDate: string; mealType: FoodPlanItem['meal_type']; note: string };
+  homePlanDetailForm: FoodPlanDetailFormState;
   homePlanAddFood: Food | null;
   homePlanAddForm: HomePlanAddFormState;
   disposeExpiredInventory: (payload: DisposeExpiredInventoryRequest) => Promise<unknown>;
@@ -426,7 +427,7 @@ export function useHomeDashboardActions(input: {
         plan_date: input.homePlanDetailForm.planDate,
         meal_type: input.homePlanDetailForm.mealType,
         note: input.homePlanDetailForm.note.trim(),
-        expected_row_version: input.homePlanDetailItem.row_version,
+        expected_row_version: input.homePlanDetailForm.baseRowVersion,
       });
       input.setIsHomePlanDetailEditing(false);
     } catch (reason) {

@@ -11,6 +11,7 @@ export type FoodPlanDetailFormState = {
   planDate: string;
   mealType: MealType;
   note: string;
+  baseRowVersion: number;
 };
 
 type Props = {
@@ -28,6 +29,7 @@ type Props = {
   onChangeForm: (form: FoodPlanDetailFormState) => void;
   onEditingChange: (isEditing: boolean) => void;
   onResetEdit: () => void;
+  onReloadLatest?: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onComplete: () => void;
   onRecordEaten?: () => void;
@@ -69,6 +71,9 @@ export function FoodPlanDetailModal(props: Props) {
   const facts = getFoodPlanDetailFacts(props.food, todayDate);
   const isBusy = Boolean(props.isUpdatingPlan || props.isCompleting);
   const isRecorded = isFoodPlanRecorded(props.item);
+  const hasStaleEditDraft = Boolean(
+    props.isEditing && props.form.baseRowVersion !== props.item.row_version,
+  );
 
   function closeIfAllowed() {
     if (!isBusy) {
@@ -83,14 +88,20 @@ export function FoodPlanDetailModal(props: Props) {
       primaryType="submit"
       primaryForm={planDetailFormId}
       primaryPlacement="before-extra"
-      primaryDisabled={isBusy || isRecorded}
+      primaryDisabled={isBusy || isRecorded || hasStaleEditDraft}
       isSubmitting={Boolean(props.isUpdatingPlan)}
     >
       <ActionButton tone="secondary" type="button" onClick={props.onResetEdit} disabled={isBusy}>
         取消修改
       </ActionButton>
       {!isRecorded ? (
-        <ActionButton tone="tertiary" type="button" className="ui-form-actions-danger" onClick={props.onDelete} disabled={isBusy}>
+        <ActionButton
+          tone="tertiary"
+          type="button"
+          className="ui-form-actions-danger"
+          onClick={props.onDelete}
+          disabled={isBusy || hasStaleEditDraft}
+        >
           删除
         </ActionButton>
       ) : null}
@@ -181,8 +192,8 @@ export function FoodPlanDetailModal(props: Props) {
                 <strong>已关联餐食记录</strong>
                 <span>
                   {props.item.completed_at
-                    ? `记录于 ${formatDateTime(props.item.completed_at)} · 如需修改或移除，请先撤销对应餐食记录`
-                    : '已记录这餐 · 如需修改或移除，请先撤销对应餐食记录'}
+                    ? `记录于 ${formatDateTime(props.item.completed_at)} · 可查看这餐详情`
+                    : '已记录这餐，可查看这餐详情'}
                 </span>
               </div>
               <span aria-hidden="true">✓</span>
@@ -210,6 +221,29 @@ export function FoodPlanDetailModal(props: Props) {
 
           {props.isEditing && (
             <>
+              {hasStaleEditDraft ? (
+                <div className="food-plan-detail-stale-notice" role="status">
+                  <div>
+                    <strong>这项计划已被家人更新</strong>
+                    <p>
+                      最新安排：{formatDate(props.item.plan_date)} · {MEAL_TYPE_LABELS[props.item.meal_type]}
+                      {(props.item.note ?? '').trim() ? ` · ${(props.item.note ?? '').trim()}` : ''}。
+                      请先载入最新计划，再核对并保存修改。
+                    </p>
+                  </div>
+                  {props.onReloadLatest ? (
+                    <ActionButton
+                      tone="secondary"
+                      size="compact"
+                      type="button"
+                      onClick={props.onReloadLatest}
+                      disabled={isBusy}
+                    >
+                      载入最新计划
+                    </ActionButton>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="recipe-plan-form-row">
                 <label className="recipe-plan-date-field">
                   <span>计划日期</span>

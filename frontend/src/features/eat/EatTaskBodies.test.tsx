@@ -414,6 +414,63 @@ describe('EatPlanTaskBody record failure', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('菜单计划已被其他修改更新，请刷新后重试');
   });
 
+  it('prevents stale edit draft from overwriting concurrent family note update after refresh', async () => {
+    const v1 = makePlanItem({ recipe_id: null, row_version: 1, meal_type: 'dinner', note: '旧备注' });
+    const v2 = makePlanItem({ recipe_id: null, row_version: 2, meal_type: 'dinner', note: '家人新备注' });
+    const onUpdate = vi.fn(async () => ({ ...v2, meal_type: 'lunch', row_version: 3 }));
+    const food = makeFood({ recipe_id: null });
+
+    const { rerender } = renderWithQuery(
+      <EatPlanTaskBody
+        item={v1}
+        food={food}
+        recipes={[]}
+        members={[]}
+        onClose={vi.fn()}
+        onUpdate={onUpdate}
+        onDelete={vi.fn()}
+        onComplete={vi.fn()}
+        updateMealLog={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '修改' }));
+    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+
+    // Simulate background or 409-triggered refresh delivering v2 while user is editing v1.
+    rerender(
+      <EatPlanTaskBody
+        item={v2}
+        food={food}
+        recipes={[]}
+        members={[]}
+        onClose={vi.fn()}
+        onUpdate={onUpdate}
+        onDelete={vi.fn()}
+        onComplete={vi.fn()}
+        updateMealLog={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('这项计划已被家人更新');
+    expect(screen.getByRole('status')).toHaveTextContent('家人新备注');
+    expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled();
+
+    // User reloads latest plan, re-applies meal type change, and saves with v2 while preserving family note.
+    await userEvent.click(screen.getByRole('button', { name: '载入最新计划' }));
+    expect(screen.getByDisplayValue('家人新备注')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith(v1.id, {
+      plan_date: v2.plan_date,
+      meal_type: 'lunch',
+      note: '家人新备注',
+      expected_row_version: 2,
+    });
+  });
+
   it('routes recorded plans in Eat workspace to the linked meal record without showing delete', async () => {
     const planItem = makePlanItem({
       recipe_id: null,
