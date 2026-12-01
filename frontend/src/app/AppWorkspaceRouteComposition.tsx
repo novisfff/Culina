@@ -194,7 +194,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   previewCookRecipeMutation.mutateAsync({ recipeId, payload }),
                 updateFoodPlanItem: (itemId, payload) =>
                   updateFoodPlanItemMutation.mutateAsync({ itemId, payload }),
-                deleteFoodPlanItem: (itemId) => deleteFoodPlanItemMutation.mutateAsync(itemId),
+                deleteFoodPlanItem: (itemId, expectedRowVersion) =>
+                  deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion }),
                 createFoodPlanItem: (payload) => createFoodPlanItemMutation.mutateAsync(payload),
                 updateFood: (foodId, payload) => updateFoodMutation.mutateAsync({ foodId, payload }),
                 updateRecipe: (recipeId, payload) =>
@@ -274,7 +275,9 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   isCreatingShopping={createShoppingMutation.isPending}
                   createFoodPlanItem={(payload) => createFoodPlanItemMutation.mutateAsync(payload)}
                   updateFoodPlanItem={(itemId, payload) => updateFoodPlanItemMutation.mutateAsync({ itemId, payload })}
-                  deleteFoodPlanItem={(itemId) => deleteFoodPlanItemMutation.mutateAsync(itemId)}
+                  deleteFoodPlanItem={(itemId, expectedRowVersion) =>
+                    deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion })
+                  }
                   createFoodScene={(payload) => createFoodSceneMutation.mutateAsync(payload)}
                   updateFoodScene={(sceneId, payload) => updateFoodSceneMutation.mutateAsync({ sceneId, payload })}
                   deleteFoodScene={(sceneId) => deleteFoodSceneMutation.mutateAsync(sceneId)}

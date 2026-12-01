@@ -183,6 +183,7 @@ function makePlanItem(id: string, foodName: string, mealType: FoodPlanItem['meal
     meal_type: mealType,
     note: '',
     status: 'planned',
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
   };

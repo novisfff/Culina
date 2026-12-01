@@ -4573,7 +4573,7 @@
 }
 
 .workspace-modal.food-plan-detail-modal > .workspace-overlay-footer .recipe-plan-detail-actions.is-recorded .ui-form-actions-row {
-  grid-template-columns: minmax(220px, 280px) minmax(124px, 150px);
+  grid-template-columns: minmax(220px, 280px);
 }
 
 .workspace-modal.food-plan-detail-modal > .workspace-overlay-footer .recipe-plan-detail-actions.is-standard .ui-form-actions-row,

@@ -26,6 +26,7 @@ export type FoodPlanDetailWithCandidatesProps = {
     target_meal_log_id?: string | null;
     expected_meal_log_row_version?: number | null;
   }) => void;
+  onOpenMealRecord?: () => void;
   onDelete: () => void;
   resolveAssetUrl: (url: string) => string;
 };
@@ -111,6 +112,7 @@ export function FoodPlanDetailWithCandidates(props: FoodPlanDetailWithCandidates
       onResetEdit={props.onResetEdit}
       onSubmit={props.onSubmit}
       onComplete={handleComplete}
+      onOpenMealRecord={props.onOpenMealRecord}
       onDelete={props.onDelete}
       resolveAssetUrl={props.resolveAssetUrl}
       overlayRootClassName="food-workspace-overlay-root"

@@ -199,6 +199,11 @@ function createActions(overrides: {
     itemId: string,
     payload: CompleteFoodPlanItemPayload,
   ) => Promise<MealLog>;
+  homePlanDetailItem?: Parameters<typeof useHomeDashboardActions>[0]['homePlanDetailItem'];
+  homePlanDetailForm?: Parameters<typeof useHomeDashboardActions>[0]['homePlanDetailForm'];
+  updateFoodPlanItem?: Parameters<typeof useHomeDashboardActions>[0]['updateFoodPlanItem'];
+  deleteFoodPlanItem?: Parameters<typeof useHomeDashboardActions>[0]['deleteFoodPlanItem'];
+  setIsHomePlanDetailEditing?: (isEditing: boolean) => void;
   closeHomePlanDetail?: ReturnType<typeof vi.fn>;
   startPlanRecipe?: ReturnType<typeof vi.fn>;
   openMealLogEnrichment?: ReturnType<typeof vi.fn>;
@@ -237,8 +242,8 @@ function createActions(overrides: {
   const actions = useHomeDashboardActions({
     showNotice,
     selectedActionGroup: overrides.selectedActionGroup === undefined ? tomatoGroup : overrides.selectedActionGroup,
-    homePlanDetailItem: null,
-    homePlanDetailForm: { planDate: '2026-07-11', mealType: 'dinner', note: '' },
+    homePlanDetailItem: overrides.homePlanDetailItem ?? null,
+    homePlanDetailForm: overrides.homePlanDetailForm ?? { planDate: '2026-07-11', mealType: 'dinner', note: '' },
     homePlanAddFood: null,
     homePlanAddForm: { planDate: '2026-07-11', mealType: 'dinner', note: '' },
     disposeExpiredInventory,
@@ -253,13 +258,13 @@ function createActions(overrides: {
     setActionDialogBusy,
     setActionDialogError,
     setActionDialogConflict,
-    updateFoodPlanItem: vi.fn(async () => undefined),
-    deleteFoodPlanItem: vi.fn(async () => undefined),
+    updateFoodPlanItem: overrides.updateFoodPlanItem ?? vi.fn(async () => undefined),
+    deleteFoodPlanItem: overrides.deleteFoodPlanItem ?? vi.fn(async () => undefined),
     createFoodPlanItem: vi.fn(async () => undefined),
     completeFoodPlanItem,
     closeHomePlanDetail,
     closeHomePlanAddDialog: vi.fn(),
-    setIsHomePlanDetailEditing: vi.fn(),
+    setIsHomePlanDetailEditing: overrides.setIsHomePlanDetailEditing ?? vi.fn(),
     startPlanRecipe,
     openMealLogEnrichment,
     publishRecordResult,
@@ -296,6 +301,7 @@ function makePlanItem(overrides: Partial<{
   meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   updated_at: string;
   status: 'planned' | 'cooked' | 'skipped';
+  row_version: number;
 }> = {}) {
   return {
     id: overrides.id ?? 'plan-1',
@@ -310,6 +316,7 @@ function makePlanItem(overrides: Partial<{
     meal_type: overrides.meal_type ?? ('dinner' as const),
     note: '',
     status: overrides.status ?? ('planned' as const),
+    row_version: overrides.row_version ?? 1,
     created_at: '2026-07-14T00:00:00Z',
     updated_at: overrides.updated_at ?? '2026-07-14T08:00:00.000Z',
   };
@@ -488,6 +495,35 @@ describe('useHomeDashboardActions plan completion', () => {
       food_plan_item_base_updated_at: item.updated_at,
     });
     expect(openMealLogEnrichment).toHaveBeenCalledWith({ mealLog: createdMeal, planItem: item });
+  });
+
+  it('sends expected_row_version when updating and deleting a home plan detail', async () => {
+    const item = makePlanItem({ row_version: 5 });
+    const updateFoodPlanItem = vi.fn(async () => undefined);
+    const deleteFoodPlanItem = vi.fn(async () => undefined);
+    const closeHomePlanDetail = vi.fn();
+    const setIsHomePlanDetailEditing = vi.fn();
+    const { actions } = createActions({
+      homePlanDetailItem: item,
+      homePlanDetailForm: { planDate: '2026-07-16', mealType: 'lunch', note: '  带饭  ' },
+      updateFoodPlanItem,
+      deleteFoodPlanItem,
+      closeHomePlanDetail,
+      setIsHomePlanDetailEditing,
+    });
+
+    await actions.submitHomePlanDetail({ preventDefault: vi.fn() } as unknown as React.FormEvent<HTMLFormElement>);
+    expect(updateFoodPlanItem).toHaveBeenCalledWith(item.id, {
+      plan_date: '2026-07-16',
+      meal_type: 'lunch',
+      note: '带饭',
+      expected_row_version: 5,
+    });
+    expect(setIsHomePlanDetailEditing).toHaveBeenCalledWith(false);
+
+    await actions.deleteHomePlanDetail(item);
+    expect(deleteFoodPlanItem).toHaveBeenCalledWith(item.id, 5);
+    expect(closeHomePlanDetail).toHaveBeenCalledTimes(1);
   });
 });
 

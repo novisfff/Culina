@@ -482,7 +482,7 @@ def update_food_plan_item(
 @router.delete("/api/food-plan/{item_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def delete_food_plan_item(
     item_id: str,
-    expected_row_version: int | None = Query(default=None, ge=1),
+    expected_row_version: int = Query(ge=1),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> None:

@@ -24,6 +24,7 @@ export interface FoodPlanItem {
   updated_at: string;
   created_by?: string | null;
   updated_by?: string | null;
+  row_version: number;
 }
 
 export interface CreateFoodPlanItemPayload {
@@ -39,6 +40,7 @@ export interface UpdateFoodPlanItemPayload {
   meal_type?: MealType;
   note?: string;
   status?: 'planned' | 'skipped';
+  expected_row_version: number;
 }
 
 export interface Food {

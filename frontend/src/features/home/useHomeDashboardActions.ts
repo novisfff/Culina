@@ -120,7 +120,7 @@ export function useHomeDashboardActions(input: {
   setActionDialogError: (message: string | null) => void;
   setActionDialogConflict: (state: 'none' | 'review_again') => void;
   updateFoodPlanItem: (itemId: string, payload: UpdateFoodPlanItemPayload) => Promise<unknown>;
-  deleteFoodPlanItem: (itemId: string) => Promise<unknown>;
+  deleteFoodPlanItem: (itemId: string, expectedRowVersion: number) => Promise<unknown>;
   createFoodPlanItem: (payload: CreateFoodPlanItemPayload) => Promise<unknown>;
   /** Non-Recipe plan completion owner (Task 14). Never publishes ordinary record undo. */
   completeFoodPlanItem: (itemId: string, payload: CompleteFoodPlanItemPayload) => Promise<MealLog>;
@@ -426,6 +426,7 @@ export function useHomeDashboardActions(input: {
         plan_date: input.homePlanDetailForm.planDate,
         meal_type: input.homePlanDetailForm.mealType,
         note: input.homePlanDetailForm.note.trim(),
+        expected_row_version: input.homePlanDetailItem.row_version,
       });
       input.setIsHomePlanDetailEditing(false);
     } catch (reason) {
@@ -435,7 +436,7 @@ export function useHomeDashboardActions(input: {
 
   async function deleteHomePlanDetail(item: FoodPlanItem) {
     try {
-      await input.deleteFoodPlanItem(item.id);
+      await input.deleteFoodPlanItem(item.id, item.row_version);
       input.closeHomePlanDetail();
     } catch (reason) {
       input.showNotice({ tone: 'danger', title: '删除餐食计划失败', message: messageOf(reason, '删除餐食计划失败') });

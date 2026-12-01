@@ -56,6 +56,7 @@ const planItem: FoodPlanItem = {
   meal_type: 'dinner',
   note: '',
   status: 'planned',
+  row_version: 3,
   created_at: '2026-06-01T00:00:00.000Z',
   updated_at: '2026-06-01T00:00:00.000Z',
 };
@@ -338,5 +339,44 @@ describe('useFoodPlanState completion', () => {
 
     expect(onStartRecipe).toHaveBeenCalledWith('recipe-1', 'plan-recipe');
     expect(completeFoodPlanItem).not.toHaveBeenCalled();
+  });
+
+  it('forwards expected_row_version when updating and deleting a plan detail item', async () => {
+    const updateFoodPlanItem = vi.fn(async () => ({ ...planItem, row_version: 4 }));
+    const deleteFoodPlanItem = vi.fn(async () => undefined);
+    renderPlanState({
+      updateFoodPlanItem,
+      deleteFoodPlanItem,
+    });
+
+    act(() => {
+      latestPlanState!.openPlanDetail(planItem);
+    });
+    act(() => {
+      latestPlanState!.setPlanDetailForm({
+        planDate: '2026-07-18',
+        mealType: 'lunch',
+        note: '  少放盐  ',
+      });
+    });
+
+    await act(async () => {
+      await latestPlanState!.submitPlanDetail({
+        preventDefault: vi.fn(),
+      } as unknown as Parameters<PlanState['submitPlanDetail']>[0]);
+    });
+
+    expect(updateFoodPlanItem).toHaveBeenCalledWith(planItem.id, {
+      plan_date: '2026-07-18',
+      meal_type: 'lunch',
+      note: '少放盐',
+      expected_row_version: 3,
+    });
+
+    await act(async () => {
+      await latestPlanState!.deletePlanDetail(planItem);
+    });
+
+    expect(deleteFoodPlanItem).toHaveBeenCalledWith(planItem.id, 3);
   });
 });

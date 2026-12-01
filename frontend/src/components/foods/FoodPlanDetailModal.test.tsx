@@ -39,6 +39,7 @@ function buildPlanItem(): FoodPlanItem {
     meal_type: 'dinner',
     note: '',
     status: 'planned',
+    row_version: 1,
     created_at: '2026-07-07T00:00:00Z',
     updated_at: '2026-07-07T00:00:00Z',
   };
@@ -163,16 +164,21 @@ describe('FoodPlanDetailModal', () => {
     expect(view.querySelector('.recipe-plan-detail-actions.is-standard')).not.toBeNull();
   });
 
-  it('opens the linked meal record after a plan item was recorded', () => {
+  it('opens the linked meal record and hides delete after a plan item was recorded', () => {
     const { view, onOpenMealRecord } = renderModal({
       item: { ...buildPlanItem(), status: 'cooked', meal_log_id: 'meal-1', completed_at: '2026-07-07T12:00:00Z' },
     });
 
-    expect(findButton(view, '餐食记录')).toBeDefined();
+    const actionButtons = Array.from(
+      view.querySelectorAll<HTMLButtonElement>('.workspace-overlay-footer-actions button'),
+    );
+    expect(actionButtons.map((button) => button.textContent?.trim())).toEqual(['餐食记录']);
     expect(findButton(view, '修改')).toBeUndefined();
+    expect(findButton(view, '删除')).toBeUndefined();
     expect(view.querySelector('.recipe-plan-detail-actions.is-recorded')).not.toBeNull();
     expect(view.textContent).toContain('已关联餐食记录');
     expect(view.textContent).toContain('记录于');
+    expect(view.textContent).toContain('先撤销对应餐食记录');
     act(() => findButton(view, '餐食记录')?.click());
     expect(onOpenMealRecord).toHaveBeenCalledTimes(1);
   });

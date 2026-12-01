@@ -19,6 +19,7 @@ import type {
 import type {
   Food,
   FoodPlanItem,
+  UpdateFoodPlanItemPayload,
 } from '../../../api/types/food';
 import type {
   CompleteFoodPlanItemPayload,
@@ -146,8 +147,9 @@ export function EatPlanTaskBody(props: {
   isUpdatingMeal?: boolean;
   members: Member[];
   onClose: () => void;
-  onUpdate: (itemId: string, payload: { plan_date?: string; meal_type?: MealType; note?: string }) => Promise<unknown>;
-  onDelete: (itemId: string) => Promise<unknown>;
+  onUpdate: (itemId: string, payload: UpdateFoodPlanItemPayload) => Promise<unknown>;
+  onDelete: (itemId: string, expectedRowVersion: number) => Promise<unknown>;
+  onOpenMealRecord?: () => void;
   /** Non-recipe plan complete owner (Task 16). Never publishes ordinary record undo. */
   onComplete: (
     item: FoodPlanItem,
@@ -202,7 +204,16 @@ export function EatPlanTaskBody(props: {
       mealType: props.item.meal_type,
       note: props.item.note ?? '',
     });
-  }, [props.item.id, props.item.plan_date, props.item.meal_type, props.item.note]);
+  }, [props.item.id]);
+
+  useEffect(() => {
+    if (isEditing) return;
+    setForm({
+      planDate: props.item.plan_date,
+      mealType: props.item.meal_type,
+      note: props.item.note ?? '',
+    });
+  }, [isEditing, props.item.plan_date, props.item.meal_type, props.item.note]);
 
   useEffect(() => {
     if (!needsPlanCompleteCandidates) {
@@ -227,6 +238,7 @@ export function EatPlanTaskBody(props: {
   ]);
 
   function resetEdit() {
+    setCompletionError(null);
     setForm({
       planDate: props.item.plan_date,
       mealType: props.item.meal_type,
@@ -237,12 +249,18 @@ export function EatPlanTaskBody(props: {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await props.onUpdate(props.item.id, {
-      plan_date: form.planDate,
-      meal_type: form.mealType,
-      note: form.note,
-    });
-    setIsEditing(false);
+    setCompletionError(null);
+    try {
+      await props.onUpdate(props.item.id, {
+        plan_date: form.planDate,
+        meal_type: form.mealType,
+        note: form.note.trim(),
+        expected_row_version: props.item.row_version,
+      });
+      setIsEditing(false);
+    } catch (reason) {
+      setCompletionError(resolveErrorMessage(reason, '更新餐食计划失败，请稍后重试。'));
+    }
   }
 
   const planCompleteDraftFoods: MealComposerFood[] = [
@@ -334,8 +352,15 @@ export function EatPlanTaskBody(props: {
             }
           });
       }}
+      onOpenMealRecord={props.onOpenMealRecord}
       onDelete={() => {
-        void props.onDelete(props.item.id).then(() => props.onClose());
+        setCompletionError(null);
+        void props
+          .onDelete(props.item.id, props.item.row_version)
+          .then(() => props.onClose())
+          .catch((reason) => {
+            setCompletionError(resolveErrorMessage(reason, '删除餐食计划失败，请稍后重试。'));
+          });
       }}
       resolveAssetUrl={resolveUrl}
       overlayRootClassName="eat-task-body-overlay-root"

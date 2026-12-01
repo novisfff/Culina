@@ -35,4 +35,29 @@ describe('foodsApi food plan detail', () => {
     await expect(foodsApi.getFoodPlanItem('plan-1')).resolves.toMatchObject({ id: 'plan-1' });
     expect(mockRequest).toHaveBeenCalledWith('/api/food-plan/plan-1');
   });
+
+  it('sends expected_row_version for food plan update and delete', async () => {
+    mockRequest.mockResolvedValueOnce({ id: 'plan-1', row_version: 3 });
+    await foodsApi.updateFoodPlanItem('plan-1', {
+      plan_date: '2026-07-13',
+      meal_type: 'lunch',
+      note: '改到中午',
+      expected_row_version: 2,
+    });
+    expect(mockRequest).toHaveBeenCalledWith('/api/food-plan/plan-1', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        plan_date: '2026-07-13',
+        meal_type: 'lunch',
+        note: '改到中午',
+        expected_row_version: 2,
+      }),
+    });
+
+    mockRequest.mockResolvedValueOnce(undefined);
+    await foodsApi.deleteFoodPlanItem('plan-1', 3);
+    expect(mockRequest).toHaveBeenCalledWith('/api/food-plan/plan-1?expected_row_version=3', {
+      method: 'DELETE',
+    });
+  });
 });

@@ -3,6 +3,7 @@ import type {
   Food,
   FoodPlanItem,
   MealType,
+  UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
 import type { CompleteFoodPlanItemPayload, MealLog } from '../../api/types/meal';
 import type { FoodPlanNavigationRequest } from '../../app/useAppGlobalSearchNavigation';
@@ -35,8 +36,8 @@ export function useFoodPlanState(input: {
   setFeedback: (message: string) => void;
   getDefaultMealType: (food: Food) => MealType;
   createFoodPlanItem: (payload: { food_id: string; plan_date: string; meal_type: MealType; note: string }) => Promise<FoodPlanItem>;
-  updateFoodPlanItem: (itemId: string, payload: { food_id?: string; plan_date?: string; meal_type?: MealType; note?: string; status?: 'planned' | 'skipped' }) => Promise<FoodPlanItem>;
-  deleteFoodPlanItem: (itemId: string) => Promise<void>;
+  updateFoodPlanItem: (itemId: string, payload: UpdateFoodPlanItemPayload) => Promise<FoodPlanItem>;
+  deleteFoodPlanItem: (itemId: string, expectedRowVersion: number) => Promise<void>;
   /** Non-Recipe plan completion owner (Task 15). Never publishes ordinary record undo. */
   completeFoodPlanItem: (itemId: string, payload: CompleteFoodPlanItemPayload) => Promise<MealLog>;
   onMealRecorded?: (meal: MealLog, planItem: FoodPlanItem) => void;
@@ -188,6 +189,7 @@ export function useFoodPlanState(input: {
         plan_date: planDetailForm.planDate,
         meal_type: planDetailForm.mealType,
         note: planDetailForm.note.trim(),
+        expected_row_version: activePlanDetailItem.row_version,
       });
       setIsPlanDetailEditing(false);
     } catch (reason) {
@@ -201,7 +203,7 @@ export function useFoodPlanState(input: {
 
   async function deletePlanDetail(item: FoodPlanItem) {
     try {
-      await input.deleteFoodPlanItem(item.id);
+      await input.deleteFoodPlanItem(item.id, item.row_version);
       closePlanDetail();
     } catch (reason) {
       input.showNotice({

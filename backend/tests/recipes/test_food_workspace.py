@@ -356,14 +356,14 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
 
             note_only = self.client.patch(
                 f"/api/food-plan/{plan['id']}",
-                json={"note": "带水果"},
+                json={"note": "带水果", "expected_row_version": plan["row_version"]},
             )
             self.assertEqual(note_only.status_code, 200, note_only.text)
             self.assert_highlight_kinds([ActivityHighlightKind.MEAL_PLAN])
 
             update_response = self.client.patch(
                 f"/api/food-plan/{plan['id']}",
-                json={"meal_type": "lunch"},
+                json={"meal_type": "lunch", "expected_row_version": note_only.json()["row_version"]},
             )
             self.assertEqual(update_response.status_code, 200, update_response.text)
             self.assertEqual(update_response.json()["meal_type"], "lunch")
@@ -441,13 +441,16 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
 
             status_only = self.client.patch(
                 f"/api/food-plan/{plan['id']}",
-                json={"status": "skipped"},
+                json={"status": "skipped", "expected_row_version": plan["row_version"]},
             )
             self.assertEqual(status_only.status_code, 200, status_only.text)
             self.assertEqual(status_only.json()["status"], "skipped")
             self.assert_highlight_kinds([ActivityHighlightKind.MEAL_PLAN])
 
-            delete_response = self.client.delete(f"/api/food-plan/{plan['id']}")
+            delete_response = self.client.delete(
+                f"/api/food-plan/{plan['id']}",
+                params={"expected_row_version": status_only.json()["row_version"]},
+            )
             self.assertEqual(delete_response.status_code, 204, delete_response.text)
             self.assert_highlight_kinds([
                 ActivityHighlightKind.MEAL_PLAN,

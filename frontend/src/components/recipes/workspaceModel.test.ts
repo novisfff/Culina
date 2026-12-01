@@ -191,6 +191,7 @@ const planItem: FoodPlanItem = {
   updated_at: '2026-05-12T12:00:00Z',
   created_by: 'user-1',
   updated_by: 'user-1',
+  row_version: 1,
 };
 
 afterEach(() => {

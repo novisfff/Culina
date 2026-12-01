@@ -89,9 +89,11 @@ export function FoodPlanDetailModal(props: Props) {
       <ActionButton tone="secondary" type="button" onClick={props.onResetEdit} disabled={isBusy}>
         取消修改
       </ActionButton>
-      <ActionButton tone="tertiary" type="button" className="ui-form-actions-danger" onClick={props.onDelete} disabled={isBusy}>
-        删除
-      </ActionButton>
+      {!isRecorded ? (
+        <ActionButton tone="tertiary" type="button" className="ui-form-actions-danger" onClick={props.onDelete} disabled={isBusy}>
+          删除
+        </ActionButton>
+      ) : null}
     </FormActions>
   ) : (
     <FormActions
@@ -112,9 +114,11 @@ export function FoodPlanDetailModal(props: Props) {
           修改
         </ActionButton>
       ) : null}
-      <ActionButton tone="tertiary" type="button" className="ui-form-actions-danger" onClick={props.onDelete} disabled={isBusy}>
-        {isRecorded ? '删除计划' : '删除'}
-      </ActionButton>
+      {!isRecorded ? (
+        <ActionButton tone="tertiary" type="button" className="ui-form-actions-danger" onClick={props.onDelete} disabled={isBusy}>
+          删除
+        </ActionButton>
+      ) : null}
     </FormActions>
   );
 
@@ -175,7 +179,11 @@ export function FoodPlanDetailModal(props: Props) {
             <section className="food-plan-detail-record-summary">
               <div>
                 <strong>已关联餐食记录</strong>
-                <span>{props.item.completed_at ? `记录于 ${formatDateTime(props.item.completed_at)}` : '已记录这餐'}</span>
+                <span>
+                  {props.item.completed_at
+                    ? `记录于 ${formatDateTime(props.item.completed_at)} · 如需修改或移除，请先撤销对应餐食记录`
+                    : '已记录这餐 · 如需修改或移除，请先撤销对应餐食记录'}
+                </span>
               </div>
               <span aria-hidden="true">✓</span>
             </section>

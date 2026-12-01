@@ -57,13 +57,19 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
         self.assertEqual([item["id"] for item in listing.json()], [plan["id"]])
         self.assertEqual(self.client.get(f"/api/food-plan/{plan['id']}").status_code, 200)
 
-        updated = self.client.patch(f"/api/food-plan/{plan['id']}", json={"note": "成员调整", "status": "skipped"})
+        updated = self.client.patch(
+            f"/api/food-plan/{plan['id']}",
+            json={"note": "成员调整", "status": "skipped", "expected_row_version": plan["row_version"]},
+        )
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertEqual(updated.json()["created_by"], self.user.id)
         self.assertEqual(updated.json()["updated_by"], actor_id)
         self.assertEqual(updated.json()["user_id"], self.user.id)
 
-        deleted = self.client.delete(f"/api/food-plan/{plan['id']}")
+        deleted = self.client.delete(
+            f"/api/food-plan/{plan['id']}",
+            params={"expected_row_version": updated.json()["row_version"]},
+        )
         self.assertEqual(deleted.status_code, 204, deleted.text)
         with self.SessionLocal() as db:
             self.assertIsNone(db.get(FoodPlanItem, plan["id"]))
@@ -94,8 +100,14 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
         self.assertEqual(listing.json(), [])
         for response in (
             self.client.get(f"/api/food-plan/{plan['id']}"),
-            self.client.patch(f"/api/food-plan/{plan['id']}", json={"note": "越权"}),
-            self.client.delete(f"/api/food-plan/{plan['id']}"),
+            self.client.patch(
+                f"/api/food-plan/{plan['id']}",
+                json={"note": "越权", "expected_row_version": plan["row_version"]},
+            ),
+            self.client.delete(
+                f"/api/food-plan/{plan['id']}",
+                params={"expected_row_version": plan["row_version"]},
+            ),
             self.client.post(f"/api/food-plan/{plan['id']}/complete", json={"food_plan_item_base_updated_at": plan["updated_at"]}),
         ):
             self.assertEqual(response.status_code, 404, response.text)
@@ -215,7 +227,10 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
     def test_member_completion_rejects_stale_version_and_rolls_back_failed_commit(self) -> None:
         plan = self.create_plan()
         self.switch_member()
-        updated = self.client.patch(f"/api/food-plan/{plan['id']}", json={"note": "新安排"})
+        updated = self.client.patch(
+            f"/api/food-plan/{plan['id']}",
+            json={"note": "新安排", "expected_row_version": plan["row_version"]},
+        )
         self.assertEqual(updated.status_code, 200, updated.text)
         stale = self.client.post(f"/api/food-plan/{plan['id']}/complete", json={"food_plan_item_base_updated_at": plan["updated_at"]})
         self.assertEqual(stale.status_code, 409, stale.text)

@@ -551,6 +551,7 @@ const planItemOutsideWeek = {
   note: 'smoke non-current-week plan',
   status: 'planned',
   meal_log_id: null,
+  row_version: 1,
   created_at: now,
   updated_at: now,
 };

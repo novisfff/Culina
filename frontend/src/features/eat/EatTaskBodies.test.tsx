@@ -132,6 +132,7 @@ function makePlanItem(overrides: Partial<FoodPlanItem> = {}): FoodPlanItem {
     meal_type: 'dinner',
     note: '',
     status: 'planned',
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -372,6 +373,93 @@ describe('EatPlanTaskBody record failure', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('网络暂时不可用');
     expect(screen.getByText('餐食计划详情')).toBeInTheDocument();
     expect(screen.queryByText('评价这顿晚餐')).not.toBeInTheDocument();
+  });
+
+  it('forwards expected_row_version on plan update/delete and surfaces 409 errors in modal alert', async () => {
+    const planItem = makePlanItem({ recipe_id: null, row_version: 4, note: '旧备注' });
+    const onUpdate = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('菜单计划已被其他修改更新，请刷新后重试'))
+      .mockResolvedValueOnce({ ...planItem, row_version: 5 });
+    const onDelete = vi.fn().mockRejectedValueOnce(new Error('菜单计划已被其他修改更新，请刷新后重试'));
+    const onClose = vi.fn();
+
+    renderWithQuery(
+      <EatPlanTaskBody
+        item={planItem}
+        food={makeFood({ recipe_id: null })}
+        recipes={[]}
+        members={[]}
+        onClose={onClose}
+        onUpdate={onUpdate}
+        onDelete={onDelete}
+        onComplete={vi.fn()}
+        updateMealLog={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '修改' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(onUpdate).toHaveBeenCalledWith(planItem.id, {
+      plan_date: planItem.plan_date,
+      meal_type: planItem.meal_type,
+      note: '旧备注',
+      expected_row_version: 4,
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('菜单计划已被其他修改更新，请刷新后重试');
+
+    await userEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(onDelete).toHaveBeenCalledWith(planItem.id, 4);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent('菜单计划已被其他修改更新，请刷新后重试');
+  });
+
+  it('routes recorded plans in Eat workspace to the linked meal record without showing delete', async () => {
+    const planItem = makePlanItem({
+      recipe_id: null,
+      status: 'cooked',
+      meal_log_id: 'meal-99',
+      completed_at: '2026-07-15T12:00:00.000Z',
+    });
+    const onViewMealLog = vi.fn();
+    const bodies = buildEatTaskBodies({
+      resolvedTask: {
+        kind: 'plan',
+        item: planItem,
+        week: { start: '2026-07-13', end: '2026-07-19' },
+      },
+      recipes: [makeRecipe()],
+      foods: [makeFood({ recipe_id: null })],
+      ingredients: [],
+      inventoryItems: [],
+      mealLogs: [],
+      foodPlanItems: [planItem],
+      members: [],
+      cookRecipe: vi.fn(),
+      previewCookRecipe: vi.fn(),
+      updateFoodPlanItem: vi.fn(),
+      deleteFoodPlanItem: vi.fn(),
+      createFoodPlanItem: vi.fn(),
+      updateFood: vi.fn(),
+      updateRecipe: vi.fn(),
+      updateMealLog: vi.fn(),
+      createShoppingItem: vi.fn(),
+      recordMeal: vi.fn(),
+      completeFoodPlanItem: vi.fn(),
+      onClose: vi.fn(),
+      onOpenLogs: vi.fn(),
+      onNavigateRecipe: vi.fn(),
+      onStartCook: vi.fn(),
+      onStartCookWithFood: vi.fn(),
+      onQuickAdd: vi.fn(),
+      onCookCompleted: vi.fn(),
+      onViewMealLog,
+    });
+
+    renderWithQuery(<>{bodies.planTaskContent}</>);
+    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '餐食记录' }));
+    expect(onViewMealLog).toHaveBeenCalledWith('meal-99');
   });
 
   it('clears recorded meal state when switching directly to another plan item', async () => {

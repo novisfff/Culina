@@ -35,8 +35,8 @@ export const foodsApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  deleteFoodPlanItem: (itemId: string) =>
-    request<void>(`/api/food-plan/${itemId}`, {
+  deleteFoodPlanItem: (itemId: string, expectedRowVersion: number) =>
+    request<void>(`/api/food-plan/${itemId}?expected_row_version=${expectedRowVersion}`, {
       method: 'DELETE',
     }),
   getFoodScenes: () => request<FoodScene[]>('/api/food-scenes'),

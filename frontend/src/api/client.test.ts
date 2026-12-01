@@ -632,8 +632,8 @@ describe('paged resource lists', () => {
     const fetchSpy = mockJsonFetch({});
 
     await api.createFoodPlanItem({ food_id: 'food-1', plan_date: '2026-06-01', meal_type: 'dinner', note: '加班餐' });
-    await api.updateFoodPlanItem('plan-1', { status: 'skipped', note: '临时取消' });
-    await api.deleteFoodPlanItem('plan-1');
+    await api.updateFoodPlanItem('plan-1', { status: 'skipped', note: '临时取消', expected_row_version: 2 });
+    await api.deleteFoodPlanItem('plan-1', 3);
     await api.createIngredient({
       name: '番茄',
       category: '蔬菜',
@@ -651,7 +651,7 @@ describe('paged resource lists', () => {
     expect(fetchSpy.mock.calls.map((call) => [String(call[0]), (call[1] as RequestInit | undefined)?.method ?? 'GET'])).toEqual([
       [expect.stringContaining('/api/food-plan'), 'POST'],
       [expect.stringContaining('/api/food-plan/plan-1'), 'PATCH'],
-      [expect.stringContaining('/api/food-plan/plan-1'), 'DELETE'],
+      [expect.stringContaining('/api/food-plan/plan-1?expected_row_version=3'), 'DELETE'],
       [expect.stringContaining('/api/ingredients'), 'POST'],
     ]);
     expect(fetchSpy.mock.calls.map((call) => String(call[0])).join('\n')).not.toContain('/api/recipe-plan');
@@ -661,7 +661,11 @@ describe('paged resource lists', () => {
       meal_type: 'dinner',
       note: '加班餐',
     });
-    expect(JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body))).toEqual({ status: 'skipped', note: '临时取消' });
+    expect(JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body))).toEqual({
+      status: 'skipped',
+      note: '临时取消',
+      expected_row_version: 2,
+    });
     expect(JSON.parse(String(fetchSpy.mock.calls[3]?.[1]?.body))).toMatchObject({
       name: '番茄',
       quantity_tracking_mode: 'track_quantity',

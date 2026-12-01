@@ -630,7 +630,8 @@ function App() {
     setActionDialogError,
     setActionDialogConflict,
     updateFoodPlanItem: (itemId, payload) => updateFoodPlanItemMutation.mutateAsync({ itemId, payload }),
-    deleteFoodPlanItem: (itemId) => deleteFoodPlanItemMutation.mutateAsync(itemId),
+    deleteFoodPlanItem: (itemId, expectedRowVersion) =>
+      deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion }),
     createFoodPlanItem: (payload) => createFoodPlanItemMutation.mutateAsync(payload),
     completeFoodPlanItem: (itemId, payload) =>
       completeFoodPlanItemMutation.mutateAsync({ itemId, payload }),
