@@ -391,10 +391,16 @@ function shoppingListItemRecord(value: Record<string, unknown>) {
   const quantityMode = shoppingListQuantityMode(value);
   const quantity = draftNumberInputValue(value.quantity, 1);
   const unit = asText(value.unit, '份');
+  const ingredientId = asText(value.ingredientId) || asText(value.ingredient_id);
+  const foodId = asText(value.foodId) || asText(value.food_id);
+  const title = !ingredientId && !foodId && typeof value.title === 'string'
+    ? value.title
+    : (asText(value.title) || asText(value.ingredientName) || asText(value.ingredient_name) || asText(value.name));
   return {
     ...value,
-    title: asText(value.title) || asText(value.ingredientName) || asText(value.ingredient_name) || asText(value.name),
-    ingredientId: asText(value.ingredientId) || asText(value.ingredient_id),
+    title,
+    ingredientId,
+    foodId,
     quantityMode,
     quantity,
     unit,
@@ -406,8 +412,11 @@ function shoppingListItemRecord(value: Record<string, unknown>) {
 
 function validateShoppingListItemForSubmit(item: Record<string, unknown>) {
   const record = shoppingListItemRecord(item);
-  if (!record.ingredientId.trim() || !record.title.trim()) {
-    return '请选择采购清单中的食材；找不到的食材请先添加';
+  if (record.ingredientId.trim() && record.foodId.trim()) {
+    return '每项采购内容不能同时关联食材和成品';
+  }
+  if (!record.title.trim()) {
+    return '请填写采购名称或选择采购食材';
   }
   if (!SHOPPING_QUANTITY_MODE_OPTIONS.some((option) => option.value === record.quantityMode)) {
     return '请选择采购数量的记录方式';
@@ -771,6 +780,7 @@ export function ApprovalPanel({
         description: [ingredient.category, ingredient.default_unit].filter(Boolean).join(' · '),
         imageUrl: resolveMediaUrl(ingredient.image, 'thumb') ?? AI_RESOURCE_IMAGE_FALLBACK,
         unit: ingredient.default_unit,
+        quantityTrackingMode: ingredient.quantity_tracking_mode,
       })),
     [ingredients],
   );

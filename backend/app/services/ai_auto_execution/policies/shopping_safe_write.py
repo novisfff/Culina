@@ -255,6 +255,7 @@ def shopping_critical_requirements(
             target_id = str(operation.get("targetId") or "")
             target = server_targets.shopping_items.get(target_id)
             _require(target is not None and target_id not in target_ids)
+            _require(bool(target.ingredient_id) != bool(target.food_id))
             target_ids.add(target_id)
             item = operation.get("payload")
             _require(isinstance(item, dict) and set(item) == {"done", "reason"})

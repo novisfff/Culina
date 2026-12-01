@@ -114,20 +114,30 @@ def _normalize_shopping_item_payload(
     *,
     family_id: str,
     payload: Any,
+    existing: ShoppingListItem | None = None,
 ) -> CreateShoppingListItemRequest:
     if not isinstance(payload, dict):
         raise ValueError("购物清单项目格式不正确")
     normalized = dict(payload)
-    ingredient_id = normalized.get("ingredient_id") or normalized.get("ingredientId")
-    food_id = normalized.get("food_id") or normalized.get("foodId")
-    has_ingredient = isinstance(ingredient_id, str) and bool(ingredient_id.strip())
-    has_food = isinstance(food_id, str) and bool(food_id.strip())
-    if has_ingredient == has_food:
-        raise ValueError("购物清单项目必须引用真实食材或成品采购对象")
+    has_ingredient_key = "ingredient_id" in normalized or "ingredientId" in normalized
+    has_food_key = "food_id" in normalized or "foodId" in normalized
+    raw_ingredient_id = normalized.get("ingredient_id") or normalized.get("ingredientId")
+    raw_food_id = normalized.get("food_id") or normalized.get("foodId")
+    ingredient_id = raw_ingredient_id.strip() if isinstance(raw_ingredient_id, str) and raw_ingredient_id.strip() else None
+    food_id = raw_food_id.strip() if isinstance(raw_food_id, str) and raw_food_id.strip() else None
+    if existing is not None:
+        if not has_ingredient_key and food_id is None:
+            ingredient_id = existing.ingredient_id
+        if not has_food_key and ingredient_id is None:
+            food_id = existing.food_id
+    has_ingredient = ingredient_id is not None
+    has_food = food_id is not None
+    if has_ingredient and has_food:
+        raise ValueError("采购项必须且只能选择一个采购对象")
     ingredient: Ingredient | None = None
     food: Food | None = None
     if has_ingredient:
-        ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == family_id, Ingredient.id == ingredient_id.strip()))
+        ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == family_id, Ingredient.id == ingredient_id))
         if ingredient is None:
             raise ValueError("购物清单项目引用了不存在的食材")
         normalized["ingredient_id"] = ingredient.id
@@ -135,8 +145,8 @@ def _normalize_shopping_item_payload(
         normalized["title"] = ingredient.name
         quantity_mode = ingredient.quantity_tracking_mode
         normalized["quantity_mode"] = quantity_mode.value if hasattr(quantity_mode, "value") else quantity_mode
-    else:
-        food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id.strip()))
+    elif has_food:
+        food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
         if food is None:
             raise ValueError("购物清单项目引用了不存在的食物")
         if food.type not in READY_LIKE_FOOD_TYPES:
@@ -147,18 +157,73 @@ def _normalize_shopping_item_payload(
         quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
         normalized["quantity_mode"] = quantity_mode.value
         normalized["display_label"] = None
+    else:
+        if "title" in normalized and normalized.get("title") is not None:
+            raw_title = normalized.get("title")
+        elif existing is not None:
+            raw_title = existing.title
+        else:
+            raw_title = ""
+        title = str(raw_title or "").strip()
+        if not title:
+            raise ValueError("购物项名称不能为空")
+        normalized["ingredient_id"] = None
+        normalized["food_id"] = None
+        normalized["title"] = title
+        has_mode_key = "quantity_mode" in normalized or "quantityMode" in normalized
+        raw_mode = normalized.get("quantity_mode") or normalized.get("quantityMode")
+        if raw_mode is None or raw_mode == "":
+            if not has_mode_key and existing is not None:
+                existing_mode = existing.quantity_mode
+                quantity_mode = (
+                    existing_mode
+                    if isinstance(existing_mode, IngredientQuantityTrackingMode)
+                    else IngredientQuantityTrackingMode(str(existing_mode))
+                )
+            else:
+                quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
+        else:
+            quantity_mode = IngredientQuantityTrackingMode(str(raw_mode))
+        normalized["quantity_mode"] = quantity_mode.value
+
+    if "reason" in normalized and normalized.get("reason") is not None:
+        normalized["reason"] = str(normalized.get("reason") or "").strip()
+    elif existing is not None:
+        normalized["reason"] = str(existing.reason or "").strip()
+    else:
+        normalized["reason"] = ""
+
+    same_target = (
+        existing is not None
+        and ingredient_id == existing.ingredient_id
+        and food_id == existing.food_id
+    )
+    raw_quantity = normalized.get("quantity")
+    if existing is not None and ("quantity" not in normalized or raw_quantity is None):
+        raw_quantity = existing.quantity
+    raw_unit = normalized.get("unit")
+    if (
+        existing is not None
+        and ("unit" not in normalized or raw_unit is None)
+        and (same_target or (ingredient is None and food is None))
+    ):
+        raw_unit = existing.unit
 
     resolved_qty, resolved_unit = validate_shopping_quantity_and_unit(
         ingredient=ingredient,
         food=food,
-        quantity=normalized.get("quantity"),
-        unit=normalized.get("unit"),
+        quantity=raw_quantity,
+        unit=raw_unit,
         quantity_mode=quantity_mode,
     )
     normalized["quantity"] = float(resolved_qty)
     normalized["unit"] = resolved_unit
     if quantity_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
-        normalized["display_label"] = normalized.get("display_label") or normalized.get("displayLabel") or "需要补充"
+        has_display_label_key = "display_label" in normalized or "displayLabel" in normalized
+        raw_display_label = normalized.get("display_label") or normalized.get("displayLabel")
+        if not raw_display_label and not has_display_label_key and existing is not None:
+            raw_display_label = existing.display_label
+        normalized["display_label"] = str(raw_display_label or "").strip() or "需要补充"
     else:
         normalized["display_label"] = None
     return CreateShoppingListItemRequest.model_validate(normalized)
@@ -232,6 +297,7 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                 db,
                 family_id=family_id,
                 payload=operation.get("payload") or {},
+                existing=target,
             ).model_dump(mode="json", exclude={"merge_strategy"})
         elif action == "set_done":
             normalized_record["payload"] = {

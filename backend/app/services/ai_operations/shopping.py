@@ -323,7 +323,7 @@ def _apply_shopping_item_operations(
                     family_id=family_id,
                     user_id=user_id,
                     payload=item_in,
-                    allow_free_text=False,
+                    allow_free_text=True,
                     locked_targets=locked_targets,
                     activity_summary=lambda row, merged: (
                         f"AI 合并购物清单 {row.title}" if merged else f"AI 加入购物清单 {row.title}"
@@ -400,10 +400,14 @@ def _apply_shopping_item_operations(
                 )
             except ShoppingItemNotFoundError as exc:
                 raise AIConflictError("购物项不存在或已被删除") from exc
-            if eligible_mode == "restore" and before_done and not done:
-                captured_items.append(
-                    _shopping_revert_item(item, before={"done": True}, mode="restore")
-                )
+            if eligible_mode == "restore":
+                if bool(item.ingredient_id) != bool(item.food_id) and before_done and not done:
+                    captured_items.append(
+                        _shopping_revert_item(item, before={"done": True}, mode="restore")
+                    )
+                else:
+                    eligible_mode = None
+                    captured_items.clear()
             results.append(
                 {
                     "operationId": operation.get("operationId"),
@@ -438,7 +442,7 @@ def _apply_shopping_item_operations(
                 payload=item_in,
                 expected_row_version=None,
                 before_update_check=_check_base_updated_at,
-                allow_free_text=False,
+                allow_free_text=True,
                 locked_targets=locked_targets,
                 activity_summary=lambda row: f"AI 更新购物项 {row.title}",
             )
@@ -456,7 +460,8 @@ def _apply_shopping_item_operations(
                 item.display_label,
             )
             if (
-                after_identity == before_identity
+                bool(item.ingredient_id) != bool(item.food_id)
+                and after_identity == before_identity
                 and not item.done
                 and _shopping_safe_values(item) != before
             ):
@@ -519,7 +524,7 @@ def _create_shopping_items_from_payload(
                 family_id=family_id,
                 user_id=user_id,
                 payload=item_in,
-                allow_free_text=False,
+                allow_free_text=True,
                 locked_targets=locked_targets,
                 activity_summary=lambda row, merged: (
                     f"AI 合并购物清单 {row.title}" if merged else f"AI 加入购物清单 {row.title}"
