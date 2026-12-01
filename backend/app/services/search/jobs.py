@@ -14,7 +14,6 @@ from app.core.config import get_settings
 from app.core.enums import (
     FamilyModelSearchProfileStatus,
     ModelUsageExecutionCertainty,
-    ModelUsageReservationStatus,
 )
 from app.core.utils import create_id, utcnow
 from app.db.session import SessionLocal
@@ -24,17 +23,8 @@ from app.models.family_model_settings import (
     FamilySearchProfile,
     FamilySearchProfileDocument,
 )
-from app.models.model_usage import ModelUsageEvent, ModelUsageFamilyPolicy, ModelUsageReservation
-from app.services.model_usage.errors import (
-    ModelUsageAttemptAlreadyAccounted,
-    ModelUsageBlocked,
-    ModelUsageError,
-)
-from app.services.model_usage.adapters.embedding import EmbeddingUsageDependencies
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.preflight import decode_receipt_integrity_keyring
-from app.services.model_usage.periods import shanghai_billing_period
-from app.services.model_usage.reservations import release_undispatched_reservation_in_session
+from app.models.model_usage import ModelUsageEvent
+from app.services.model_usage.errors import ModelUsageError
 from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import EmbeddingUsageSnapshot, ResolvedSearchProfile
@@ -518,19 +508,6 @@ def list_active_search_index_jobs(db: Session, *, family_id: str) -> list[Search
     return list(db.scalars(statement))
 
 
-def can_requeue_budget_blocked(
-    job: SearchIndexJob,
-    *,
-    period_start: datetime,
-    policy_version_id: str,
-) -> bool:
-    return (
-        _normalize_period_start(job.budget_blocked_period_start)
-        != _normalize_period_start(period_start)
-        or job.budget_blocked_policy_version_id != policy_version_id
-    )
-
-
 def _normalize_utc_datetime(value: datetime | None) -> datetime | None:
     """Compare persisted datetimes consistently across MySQL/SQLite reloads."""
     if value is None:
@@ -538,99 +515,6 @@ def _normalize_utc_datetime(value: datetime | None) -> datetime | None:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
-
-
-def _normalize_period_start(value: datetime | None) -> datetime | None:
-    return _normalize_utc_datetime(value)
-
-
-def _current_budget_scope(db: Session, *, family_id: str) -> tuple[datetime, str] | None:
-    # Lock the policy pointer before a dependent job row.  That gives a policy
-    # update and a blocked-job recovery one deterministic serialization point.
-    pointer = db.scalar(
-        select(ModelUsageFamilyPolicy)
-        .where(ModelUsageFamilyPolicy.family_id == family_id)
-        .with_for_update()
-    )
-    if pointer is None:
-        return None
-    return (
-        shanghai_billing_period(utcnow()).start_at,
-        pointer.current_policy_version_id,
-    )
-
-
-def _requeue_changed_budget_blocks(db: Session, *, limit: int) -> None:
-    if limit <= 0:
-        return
-    now = utcnow()
-    current_period_start = shanghai_billing_period(now).start_at
-    # Filter at the database boundary first.  Selecting the oldest fixed
-    # window and then discarding unchanged rows starves a later job whose
-    # policy was actually relaxed, because the same old rows are selected on
-    # every worker pass.
-    candidate_rows = db.execute(
-        select(SearchIndexJob.id, SearchIndexJob.family_id)
-        .outerjoin(
-            ModelUsageFamilyPolicy,
-            ModelUsageFamilyPolicy.family_id == SearchIndexJob.family_id,
-        )
-        .where(
-            SearchIndexJob.status == "budget_blocked",
-            or_(
-                ModelUsageFamilyPolicy.family_id.is_(None),
-                SearchIndexJob.budget_blocked_period_start.is_(None),
-                SearchIndexJob.budget_blocked_period_start != current_period_start,
-                SearchIndexJob.budget_blocked_policy_version_id.is_(None),
-                SearchIndexJob.budget_blocked_policy_version_id
-                != ModelUsageFamilyPolicy.current_policy_version_id,
-            ),
-        )
-        .order_by(SearchIndexJob.updated_at, SearchIndexJob.id)
-        .limit(limit)
-    ).all()
-    for job_id, family_id in candidate_rows:
-        # Re-read under pointer -> job locks, because the policy can have
-        # changed between the candidate scan and this worker's decision.
-        scope = _current_budget_scope(db, family_id=family_id)
-        if scope is None:
-            continue
-        job = db.scalar(
-            select(SearchIndexJob)
-            .where(
-                SearchIndexJob.id == job_id,
-                SearchIndexJob.family_id == family_id,
-                SearchIndexJob.status == "budget_blocked",
-            )
-            .with_for_update(skip_locked=True)
-        )
-        if job is None:
-            continue
-        if not can_requeue_budget_blocked(
-            job,
-            period_start=scope[0],
-            policy_version_id=scope[1],
-        ):
-            continue
-        job.status = "queued"
-        job.vector_status = "pending"
-        job.error = None
-        job.error_code = None
-        _set_job_failure_diagnostics(job, None)
-        job.budget_blocked_period_start = None
-        job.budget_blocked_policy_version_id = None
-        job.locked_at = None
-        job.started_at = None
-        job.completed_at = None
-        job.updated_at = now
-        if job.search_profile_id is not None:
-            resolved = _profile_job_document(db, job=job, for_update=True)
-            if resolved is not None:
-                profile, profile_document, _document = resolved
-                if profile_document.status == "budget_blocked":
-                    profile_document.status = "pending"
-                    profile_document.error_code = None
-                refresh_profile_progress(db, profile=profile)
 
 
 def recover_interrupted_search_index_jobs(
@@ -764,11 +648,6 @@ def recover_interrupted_search_index_jobs(
 
 def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]:
     now = utcnow()
-    _requeue_changed_budget_blocks(db, limit=max(limit * 4, 20))
-    # The repository session deliberately uses ``autoflush=False``.  Make
-    # freshly requeued jobs visible to this same worker scan rather than
-    # delaying an already-relaxed budget block until its next interval.
-    db.flush()
     stale_lock_cutoff = now - JOB_LOCK_STALE_AFTER
     failed_vector_retry_cutoff = now - FAILED_VECTOR_RETRY_BACKOFF
     retry_not_cooling_down = or_(
@@ -1479,12 +1358,6 @@ def _process_family_search_profile_job(
                 candidate=job.config_revision_id is None,
             ),
         )
-    except ModelUsageBlocked as exc:
-        _mark_profile_job_budget_blocked(job_id, exc=exc, session_factory=session_factory)
-        return
-    except ModelUsageAttemptAlreadyAccounted:
-        _mark_profile_job_terminal_missing_output(job_id, session_factory=session_factory)
-        return
     except EmbeddingUnavailableError as exc:
         # The exception carries a bounded provider diagnosis.  Persist it on
         # the job before returning so an Owner can understand a failed
@@ -1670,28 +1543,6 @@ def _prepare_profile_embedding_attempt(
             )
             db.commit()
             return None
-        if _attempt_was_never_dispatched(db, job=job):
-            reservation = db.scalar(
-                select(ModelUsageReservation).where(
-                    ModelUsageReservation.family_id == job.family_id,
-                    ModelUsageReservation.attempt_key == job.usage_attempt_key,
-                )
-            )
-            if reservation is None or not release_undispatched_reservation_in_session(
-                db,
-                reservation_id=reservation.id,
-                error_code="search_embedding_superseded_before_dispatch",
-            ):
-                _mark_profile_terminal_missing_output_in_session(
-                    db,
-                    job,
-                    profile_document=profile_document,
-                    profile=profile,
-                    settings=settings,
-                    now=utcnow(),
-                )
-                db.commit()
-                return None
         attempt_key = create_id("search-index-embedding")
         job.usage_attempt_key = attempt_key
         job.usage_event_id = None
@@ -1728,11 +1579,6 @@ def _build_profile_embedding_client(
         binding = resolver.resolve_search_profile(family_id, search_profile_id)
         settings = get_settings()
         transport = ProviderTransport.from_settings(settings, policy=resolver.network_policy)
-        usage_dependencies = EmbeddingUsageDependencies(
-            usage_facade=ModelUsageFacade(session_factory=session_factory),
-            session_factory=session_factory,
-            signer=decode_receipt_integrity_keyring(settings).signer(),
-        )
 
     def resolve_credential(
         search_profile: ResolvedSearchProfile,
@@ -1746,8 +1592,8 @@ def _build_profile_embedding_client(
     return build_embedding_client(
         binding,
         transport=transport,
-        usage_dependencies=usage_dependencies,
         resolve_dispatch_credential=resolve_credential,
+        session_factory=session_factory,
     )
 
 
@@ -2196,36 +2042,6 @@ def _mark_unexpected_search_index_job_failure(
         db.commit()
 
 
-def _mark_profile_job_budget_blocked(
-    job_id: str,
-    *,
-    exc: ModelUsageBlocked,
-    session_factory: Callable[[], Session],
-) -> None:
-    with session_factory() as db:
-        job = db.scalar(select(SearchIndexJob).where(SearchIndexJob.id == job_id).with_for_update())
-        if job is None:
-            return
-        resolved = _profile_job_document(db, job=job, for_update=True)
-        if resolved is not None:
-            profile, profile_document, _document = resolved
-            profile_document.status = "budget_blocked"
-            profile_document.error_code = exc.code
-            clear_profile_pending_vector(profile_document)
-            refresh_profile_progress(db, profile=profile)
-        scope = _current_budget_scope(db, family_id=job.family_id)
-        job.status = "budget_blocked"
-        job.vector_status = "pending"
-        job.error = "模型用量受当前家庭预算限制，稍后会自动重试"
-        job.error_code = exc.code
-        job.budget_blocked_period_start = exc.period_start or (scope[0] if scope else None)
-        job.budget_blocked_policy_version_id = exc.policy_version_id or (scope[1] if scope else None)
-        job.locked_at = None
-        job.completed_at = utcnow()
-        job.updated_at = utcnow()
-        db.commit()
-
-
 def _mark_profile_terminal_missing_output_in_session(
     db: Session,
     job: SearchIndexJob,
@@ -2337,29 +2153,7 @@ def _attempt_output_is_unrecoverable(db: Session, *, job: SearchIndexJob) -> boo
     )
     if event is not None:
         return event.execution_certainty is not ModelUsageExecutionCertainty.CONFIRMED_NOT_EXECUTED
-    reservation = db.scalar(
-        select(ModelUsageReservation).where(
-            ModelUsageReservation.family_id == job.family_id,
-            ModelUsageReservation.attempt_key == job.usage_attempt_key,
-        )
-    )
-    return reservation is not None and reservation.status in {
-        ModelUsageReservationStatus.DISPATCHING,
-        ModelUsageReservationStatus.UNCERTAIN,
-        ModelUsageReservationStatus.SETTLED,
-    }
-
-
-def _attempt_was_never_dispatched(db: Session, *, job: SearchIndexJob) -> bool:
-    if not job.usage_attempt_key:
-        return False
-    reservation = db.scalar(
-        select(ModelUsageReservation).where(
-            ModelUsageReservation.family_id == job.family_id,
-            ModelUsageReservation.attempt_key == job.usage_attempt_key,
-        )
-    )
-    return reservation is not None and reservation.status is ModelUsageReservationStatus.RESERVED
+    return False
 
 
 def _mark_job_failure_in_session(

@@ -1,13 +1,20 @@
 from __future__ import annotations
 
-import hashlib
-import json
+from collections.abc import Callable
 from decimal import Decimal
-from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
 
+from app.core.enums import (
+    ModelUsageAttributionKind,
+    ModelUsageMeter,
+    ModelUsageOperationSource,
+    ModelUsageQuantitySource,
+)
+from app.core.utils import utcnow
+from app.db.session import SessionLocal
 from app.services.ai_audio.config import (
     ResolvedAudioProviderConfig,
     binding_endpoint_url,
@@ -26,10 +33,13 @@ from app.services.ai_audio.speech import sanitize_speech_text
 from app.services.ai_audio.transcription import normalize_transcript
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.transport import ProviderResponse
-from app.services.model_usage.adapters.audio import AudioUsageAdapter
-from app.services.model_usage.adapters.base import MeteredProviderAttempt
-from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
-from app.services.model_usage.types import DispatchPermit
+from app.services.model_usage.errors import ModelUsageContractError
+from app.services.model_usage.simple_recorder import (
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+    simple_meter,
+)
+from app.services.model_usage.types import UsageAttribution
 
 
 _CONFIRMED_NOT_EXECUTED_STATUS_CODES = frozenset(
@@ -54,19 +64,14 @@ class _KnownNoSendAudioFailure(RuntimeError):
 
 
 class OpenAIAudioProvider:
-    """OpenAI-compatible STT/TTS using one immutable family binding.
-
-    No constructor argument can select an endpoint, model, or credential.  A
-    provider call obtains its key only after ``prepare_dispatch`` persists the
-    permit that pins the credential secret version.
-    """
+    """OpenAI-compatible STT/TTS using one immutable family binding."""
 
     def __init__(
         self,
         config: ResolvedAudioProviderConfig,
         *,
         dependencies: AudioProviderDependencies,
-        usage_adapter: AudioUsageAdapter,
+        session_factory: Callable[[], Session] = SessionLocal,
     ) -> None:
         binding = config.binding
         if (
@@ -74,11 +79,9 @@ class OpenAIAudioProvider:
             or binding.capability not in {"stt", "tts"}
         ):
             raise ModelUsageContractError("audio_binding_adapter_unsupported")
-        if usage_adapter.binding is not binding and usage_adapter.binding != binding:
-            raise ModelUsageContractError("audio_binding_required")
         self.config = config
         self.dependencies = dependencies
-        self.usage_adapter = usage_adapter
+        self.session_factory = session_factory
 
     @property
     def binding(self):
@@ -98,51 +101,44 @@ class OpenAIAudioProvider:
             payload=request.audio_bytes,
             media_type=request.content_type,
         )
-        attempt = self.usage_adapter.begin_stt(
-            request,
-            duration_seconds=duration,
-            fingerprint=self.usage_adapter.request_fingerprint(
-                _stt_fingerprint_payload(
-                    binding=self.binding,
-                    request=request,
-                    language=language,
-                )
-            ),
-            binding=self.binding,
-        )
-        permit = attempt.prepare_dispatch()
+        dispatched_at = utcnow()
         try:
             response = self._request(
                 suffix="audio/transcriptions",
                 headers={"Accept": "application/json", "Content-Type": content_type},
                 body=body,
-                permit=permit,
             )
         except _KnownNoSendAudioFailure as exc:
-            self._settle_confirmed_not_executed(attempt, permit, 0)
             raise exc.cause
         except _ConfirmedAudioProviderFailure as exc:
-            self._settle_confirmed_not_executed(attempt, permit, exc.status_code)
             raise audio_provider_error(code="audio_transcription_rejected") from exc
         except _AmbiguousAudioProviderFailure as exc:
-            self._mark_uncertain(attempt)
             raise audio_provider_error(code="audio_transcription_unavailable") from exc
 
-        # A 2xx response represents a provider execution even if its body
-        # later proves malformed.  Persist its receipt before parsing content.
-        try:
-            attempt.settle(
-                self.usage_adapter.stt_receipt(
-                    permit,
-                    duration_seconds=duration,
-                    reported_model=self.binding.requested_model,
-                    provider_request_id=_provider_request_id(response),
-                    provider_usage=_response_usage(response),
-                )
-            )
-        except Exception:
-            self._mark_uncertain(attempt)
-            raise
+        record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=self.binding,
+                attribution=UsageAttribution(
+                    family_id=request.family_id,
+                    attribution_kind=ModelUsageAttributionKind.USER,
+                    actor_user_id=request.user_id,
+                    operation_source=ModelUsageOperationSource.INTERACTIVE,
+                    logical_operation_id=request.operation_id or f"stt-{uuid4().hex}",
+                ),
+                meters=(
+                    simple_meter(
+                        ModelUsageMeter.AUDIO_INPUT_SECONDS,
+                        duration,
+                        source=ModelUsageQuantitySource.SERVER_MEASURED,
+                    ),
+                ),
+                reported_model=self.binding.requested_model,
+                provider_request_id=_provider_request_id(response),
+                dispatched_at=dispatched_at,
+                completed_at=utcnow(),
+            ),
+            session_factory=self.session_factory,
+        )
         try:
             payload = response.json()
             if not isinstance(payload, dict):
@@ -177,50 +173,44 @@ class OpenAIAudioProvider:
             "input": text,
             "response_format": output_format,
         }
-        attempt = self.usage_adapter.begin_tts(
-            request,
-            sanitized_text=text,
-            fingerprint=self.usage_adapter.request_fingerprint(
-                _tts_fingerprint_payload(
-                    binding=self.binding,
-                    voice=voice,
-                    audio_format=output_format,
-                    text=text,
-                )
-            ),
-            binding=self.binding,
-        )
-        permit = attempt.prepare_dispatch()
+        dispatched_at = utcnow()
         try:
             response = self._request(
                 suffix="audio/speech",
                 headers={"Accept": "audio/*"},
                 json=payload,
-                permit=permit,
             )
         except _KnownNoSendAudioFailure as exc:
-            self._settle_confirmed_not_executed(attempt, permit, 0)
             raise exc.cause
         except _ConfirmedAudioProviderFailure as exc:
-            self._settle_confirmed_not_executed(attempt, permit, exc.status_code)
             raise audio_provider_error(code="audio_speech_rejected") from exc
         except _AmbiguousAudioProviderFailure as exc:
-            self._mark_uncertain(attempt)
             raise audio_provider_error(code="audio_speech_unavailable") from exc
 
-        try:
-            attempt.settle(
-                self.usage_adapter.tts_receipt(
-                    permit,
-                    sanitized_text=text,
-                    reported_model=self.binding.requested_model,
-                    provider_request_id=_provider_request_id(response),
-                    provider_usage=_response_usage(response),
-                )
-            )
-        except Exception:
-            self._mark_uncertain(attempt)
-            raise
+        record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=self.binding,
+                attribution=UsageAttribution(
+                    family_id=request.family_id,
+                    attribution_kind=ModelUsageAttributionKind.USER,
+                    actor_user_id=request.user_id,
+                    operation_source=ModelUsageOperationSource.INTERACTIVE,
+                    logical_operation_id=request.operation_id or f"tts-{uuid4().hex}",
+                ),
+                meters=(
+                    simple_meter(
+                        ModelUsageMeter.TTS_CHARACTERS,
+                        len(text),
+                        source=ModelUsageQuantitySource.SERVER_MEASURED,
+                    ),
+                ),
+                reported_model=self.binding.requested_model,
+                provider_request_id=_provider_request_id(response),
+                dispatched_at=dispatched_at,
+                completed_at=utcnow(),
+            ),
+            session_factory=self.session_factory,
+        )
         if not response.content:
             raise audio_provider_error(code="audio_speech_invalid")
         return SpeechResult(
@@ -238,21 +228,13 @@ class OpenAIAudioProvider:
         *,
         suffix: str,
         headers: dict[str, str],
-        permit: DispatchPermit,
         json: object | None = None,
         body: bytes | None = None,
     ) -> ProviderResponse:
         credential = None
         try:
-            # Credential resolution happens immediately before the shared,
-            # policy-enforced transport send and after the permit is durable.
-            credential = self.dependencies.resolve_dispatch_credential(
-                self.binding,
-                permit.credential_secret_version_id,
-            )
+            credential = self.dependencies.resolve_dispatch_credential(self.binding, None)
         except (FamilyModelSettingsError, ModelUsageContractError) as exc:
-            # A credential failure occurs before a send; preserving the domain
-            # error lets the service return the correct Member-safe message.
             raise _KnownNoSendAudioFailure(exc) from exc
         try:
             request_headers = dict(headers)
@@ -262,8 +244,6 @@ class OpenAIAudioProvider:
                         ModelUsageContractError("audio_dispatch_credential_required")
                     )
                 request_headers["Authorization"] = f"Bearer {credential.api_key}"
-            if permit.provider_idempotency_key:
-                request_headers["Idempotency-Key"] = permit.provider_idempotency_key
             response = self.dependencies.transport.request(
                 "POST",
                 binding_endpoint_url(self.binding, suffix),
@@ -274,8 +254,6 @@ class OpenAIAudioProvider:
         except _KnownNoSendAudioFailure:
             raise
         except (FamilyModelSettingsError, ModelUsageContractError) as exc:
-            # Once the shared transport has been entered, its failure may have
-            # happened after a remote send.  Preserve the uncertain barrier.
             raise _AmbiguousAudioProviderFailure() from exc
         except Exception as exc:
             raise _AmbiguousAudioProviderFailure() from exc
@@ -286,31 +264,6 @@ class OpenAIAudioProvider:
         if response.status_code in _CONFIRMED_NOT_EXECUTED_STATUS_CODES:
             raise _ConfirmedAudioProviderFailure(status_code=response.status_code)
         raise _AmbiguousAudioProviderFailure()
-
-    @staticmethod
-    def _mark_uncertain(attempt: MeteredProviderAttempt) -> None:
-        try:
-            attempt.mark_uncertain("audio_provider_result_unavailable")
-        except Exception:
-            # Keep the original terminal error; recovery still has the
-            # dispatching reservation as a conservative resend barrier.
-            pass
-
-    def _settle_confirmed_not_executed(
-        self,
-        attempt: MeteredProviderAttempt,
-        permit: DispatchPermit,
-        status_code: int,
-    ) -> None:
-        try:
-            attempt.settle(
-                self.usage_adapter.confirmed_not_executed_receipt(
-                    permit,
-                    stable_provider_request_id=f"http_status_{status_code}",
-                )
-            )
-        except Exception:
-            self._mark_uncertain(attempt)
 
 
 def _multipart_form(
@@ -371,63 +324,6 @@ def _required_measured_duration(request: TranscriptionRequest) -> Decimal:
     return duration
 
 
-def _stt_fingerprint_payload(
-    *,
-    binding: Any,
-    request: TranscriptionRequest,
-    language: str | None,
-) -> bytes:
-    return json.dumps(
-        {
-            "audio_sha256": hashlib.sha256(request.audio_bytes).hexdigest(),
-            "binding_revision": binding.config_revision_id,
-            "content_type": request.content_type,
-            "filename": request.filename,
-            "kind": "stt",
-            "language": language or "",
-            "model": binding.requested_model,
-            "profile": binding.provider_profile_id,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-
-def _tts_fingerprint_payload(
-    *,
-    binding: Any,
-    voice: str,
-    audio_format: str,
-    text: str,
-) -> bytes:
-    return json.dumps(
-        {
-            "audio_format": audio_format,
-            "binding_revision": binding.config_revision_id,
-            "kind": "tts",
-            "model": binding.requested_model,
-            "profile": binding.provider_profile_id,
-            "text": text,
-            "voice": voice,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-
 def _provider_request_id(response: ProviderResponse) -> str | None:
     value = response.header("x-request-id") or response.header("request-id")
     return value if isinstance(value, str) and value else None
-
-
-def _response_usage(response: ProviderResponse) -> object | None:
-    content_type = (response.header("content-type") or "").lower()
-    if "json" not in content_type:
-        return None
-    try:
-        payload = response.json()
-    except Exception:
-        return None
-    return payload.get("usage") if isinstance(payload, dict) else None

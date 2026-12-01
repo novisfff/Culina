@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -12,7 +11,16 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
 
+from app.core.enums import (
+    ModelUsageAttributionKind,
+    ModelUsageMeter,
+    ModelUsageOperationSource,
+    ModelUsageQuantitySource,
+)
+from app.core.utils import utcnow
+from app.db.session import SessionLocal
 from app.services.ai_audio.config import (
     ResolvedAudioProviderConfig,
     binding_endpoint_url,
@@ -24,7 +32,11 @@ from app.services.ai_audio.providers import (
 )
 from app.services.ai_audio import cosyvoice, dashscope_realtime, openai_realtime
 from app.services.ai_audio.dashscope_protocols import audio_binding_issue, is_cosyvoice_model, tts_default_voice
-from app.services.ai_audio.realtime import RealtimeProviderOperation, RealtimeProviderScope
+from app.services.ai_audio.realtime import (
+    MAX_REALTIME_AUDIO_SEGMENT_SECONDS,
+    RealtimeProviderOperation,
+    RealtimeProviderScope,
+)
 from app.services.ai_audio.schemas import (
     SpeechRequest,
     SpeechResult,
@@ -40,12 +52,14 @@ from app.services.ai_audio.transcription import (
 )
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.transport import ProviderResponse
-from app.services.model_usage.adapters.audio import AudioUsageAdapter
-from app.services.model_usage.adapters.base import MeteredProviderAttempt
-from app.services.model_usage.adapters.realtime_audio import LEASE_SECONDS
 from app.services.model_usage.decimal_math import quantize_quantity
 from app.services.model_usage.errors import ModelUsageContractError
-from app.services.model_usage.types import DispatchPermit
+from app.services.model_usage.simple_recorder import (
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+    simple_meter,
+)
+from app.services.model_usage.types import UsageAttribution
 
 
 _CONFIRMED_NOT_EXECUTED_STATUS_CODES = frozenset(
@@ -82,7 +96,7 @@ class DashScopeAudioProvider:
         config: ResolvedAudioProviderConfig,
         *,
         dependencies: AudioProviderDependencies,
-        usage_adapter: AudioUsageAdapter,
+        session_factory: Callable[[], Session] = SessionLocal,
     ) -> None:
         binding = config.binding
         if (
@@ -90,14 +104,12 @@ class DashScopeAudioProvider:
             or binding.capability not in {"stt", "tts"}
         ):
             raise ModelUsageContractError("audio_binding_adapter_unsupported")
-        if usage_adapter.binding is not binding and usage_adapter.binding != binding:
-            raise ModelUsageContractError("audio_binding_required")
         issue = audio_binding_issue(binding.capability, binding.requested_model, binding.options)
         if issue:
             raise FamilyModelSettingsError(issue)
         self.config = config
         self.dependencies = dependencies
-        self.usage_adapter = usage_adapter
+        self.session_factory = session_factory
 
     @property
     def binding(self):
@@ -125,47 +137,40 @@ class DashScopeAudioProvider:
             parameters = payload.setdefault("parameters", {})
             if isinstance(parameters, dict):
                 parameters["hotwords"] = list(self.config.hotwords)
-        attempt = self.usage_adapter.begin_stt(
-            request,
-            duration_seconds=duration,
-            fingerprint=self.usage_adapter.request_fingerprint(
-                _stt_fingerprint_payload(
-                    binding=self.binding,
-                    request=request,
-                    language=language,
-                )
-            ),
-            binding=self.binding,
-        )
-        permit = attempt.prepare_dispatch()
+        dispatched_at = utcnow()
         try:
-            response = self._request_json(payload=payload, permit=permit)
-        except FamilyModelSettingsError:
-            self._settle_before_send_failure(attempt, permit)
-            raise
-        except ModelUsageContractError:
-            self._settle_before_send_failure(attempt, permit)
+            response = self._request_json(payload=payload)
+        except (FamilyModelSettingsError, ModelUsageContractError):
             raise
         except _ConfirmedAudioProviderFailure as exc:
-            self._settle_confirmed_not_executed(attempt, permit, exc.status_code)
             raise audio_provider_error(code="audio_transcription_rejected") from exc
         except _AmbiguousAudioProviderFailure as exc:
-            self._mark_uncertain(attempt)
             raise audio_provider_error(code="audio_transcription_unavailable") from exc
 
-        try:
-            attempt.settle(
-                self.usage_adapter.stt_receipt(
-                    permit,
-                    duration_seconds=duration,
-                    reported_model=self.binding.requested_model,
-                    provider_request_id=_provider_request_id(response),
-                    provider_usage=_response_usage(response),
-                )
-            )
-        except Exception:
-            self._mark_uncertain(attempt)
-            raise
+        record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=self.binding,
+                attribution=UsageAttribution(
+                    family_id=request.family_id,
+                    attribution_kind=ModelUsageAttributionKind.USER,
+                    actor_user_id=request.user_id,
+                    operation_source=ModelUsageOperationSource.INTERACTIVE,
+                    logical_operation_id=request.operation_id or f"stt-{uuid4().hex}",
+                ),
+                meters=(
+                    simple_meter(
+                        ModelUsageMeter.AUDIO_INPUT_SECONDS,
+                        duration,
+                        source=ModelUsageQuantitySource.SERVER_MEASURED,
+                    ),
+                ),
+                reported_model=self.binding.requested_model,
+                provider_request_id=_provider_request_id(response),
+                dispatched_at=dispatched_at,
+                completed_at=utcnow(),
+            ),
+            session_factory=self.session_factory,
+        )
         try:
             body = response.json()
             if not isinstance(body, dict):
@@ -202,48 +207,40 @@ class DashScopeAudioProvider:
                 "sample_rate": _DEFAULT_OUTPUT_SAMPLE_RATE,
             },
         }
-        attempt = self.usage_adapter.begin_tts(
-            request,
-            sanitized_text=text,
-            fingerprint=self.usage_adapter.request_fingerprint(
-                _tts_fingerprint_payload(
-                    binding=self.binding,
-                    voice=voice,
-                    audio_format=output_format,
-                    text=text,
-                )
-            ),
-            binding=self.binding,
-        )
-        permit = attempt.prepare_dispatch()
+        dispatched_at = utcnow()
         try:
-            response = self._request_json(payload=payload, permit=permit)
-        except FamilyModelSettingsError:
-            self._settle_before_send_failure(attempt, permit)
-            raise
-        except ModelUsageContractError:
-            self._settle_before_send_failure(attempt, permit)
+            response = self._request_json(payload=payload)
+        except (FamilyModelSettingsError, ModelUsageContractError):
             raise
         except _ConfirmedAudioProviderFailure as exc:
-            self._settle_confirmed_not_executed(attempt, permit, exc.status_code)
             raise audio_provider_error(code="audio_speech_rejected") from exc
         except _AmbiguousAudioProviderFailure as exc:
-            self._mark_uncertain(attempt)
             raise audio_provider_error(code="audio_speech_unavailable") from exc
 
-        try:
-            attempt.settle(
-                self.usage_adapter.tts_receipt(
-                    permit,
-                    sanitized_text=text,
-                    reported_model=self.binding.requested_model,
-                    provider_request_id=_provider_request_id(response),
-                    provider_usage=_response_usage(response),
-                )
-            )
-        except Exception:
-            self._mark_uncertain(attempt)
-            raise
+        record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=self.binding,
+                attribution=UsageAttribution(
+                    family_id=request.family_id,
+                    attribution_kind=ModelUsageAttributionKind.USER,
+                    actor_user_id=request.user_id,
+                    operation_source=ModelUsageOperationSource.INTERACTIVE,
+                    logical_operation_id=request.operation_id or f"tts-{uuid4().hex}",
+                ),
+                meters=(
+                    simple_meter(
+                        ModelUsageMeter.TTS_CHARACTERS,
+                        dashscope_tts_billable_characters(text),
+                        source=ModelUsageQuantitySource.SERVER_MEASURED,
+                    ),
+                ),
+                reported_model=self.binding.requested_model,
+                provider_request_id=_provider_request_id(response),
+                dispatched_at=dispatched_at,
+                completed_at=utcnow(),
+            ),
+            session_factory=self.session_factory,
+        )
         try:
             if is_cosyvoice_model(self.binding.requested_model):
                 return SpeechResult(
@@ -282,29 +279,21 @@ class DashScopeAudioProvider:
         except HTTPException:
             raise
         except Exception as exc:
-            # The actual TTS send is already settled.  A media download or
-            # decode failure must never trigger another provider request.
             raise audio_provider_error(code="audio_speech_invalid") from exc
 
     def _request_json(
         self,
         *,
         payload: dict[str, Any],
-        permit: DispatchPermit,
     ) -> ProviderResponse:
         credential = None
         try:
-            credential = self.dependencies.resolve_dispatch_credential(
-                self.binding,
-                permit.credential_secret_version_id,
-            )
+            credential = self.dependencies.resolve_dispatch_credential(self.binding, None)
         except (FamilyModelSettingsError, ModelUsageContractError):
             raise
         except Exception as exc:
             raise _AmbiguousAudioProviderFailure() from exc
         if self.binding.auth_mode == "api_key" and not credential.api_key:
-            # No transport has been entered yet, so the enclosing operation
-            # can safely settle its dispatch permit as confirmed-no-send.
             raise ModelUsageContractError("audio_dispatch_credential_required")
         headers = {
             "Accept": "application/json",
@@ -313,8 +302,6 @@ class DashScopeAudioProvider:
         }
         if credential.api_key:
             headers["Authorization"] = f"Bearer {credential.api_key}"
-        if permit.provider_idempotency_key:
-            headers["Idempotency-Key"] = permit.provider_idempotency_key
         endpoint_url = binding_endpoint_url(
             self.binding,
             "services/aigc/multimodal-generation/generation",
@@ -334,10 +321,6 @@ class DashScopeAudioProvider:
                     json=payload,
                 )
         except Exception as exc:
-            # Any transport failure is potentially post-send, including
-            # contract errors raised by policy enforcement after the dialer
-            # has begun its work.  It must retain the uncertain resend
-            # barrier rather than be treated as a credential precondition.
             raise _AmbiguousAudioProviderFailure() from exc
         finally:
             credential = None
@@ -346,36 +329,6 @@ class DashScopeAudioProvider:
         if response.status_code in _CONFIRMED_NOT_EXECUTED_STATUS_CODES:
             raise _ConfirmedAudioProviderFailure(status_code=response.status_code)
         raise _AmbiguousAudioProviderFailure()
-
-    @staticmethod
-    def _mark_uncertain(attempt: MeteredProviderAttempt) -> None:
-        try:
-            attempt.mark_uncertain("audio_provider_result_unavailable")
-        except Exception:
-            pass
-
-    def _settle_confirmed_not_executed(
-        self,
-        attempt: MeteredProviderAttempt,
-        permit: DispatchPermit,
-        status_code: int,
-    ) -> None:
-        try:
-            attempt.settle(
-                self.usage_adapter.confirmed_not_executed_receipt(
-                    permit,
-                    stable_provider_request_id=f"http_status_{status_code}",
-                )
-            )
-        except Exception:
-            self._mark_uncertain(attempt)
-
-    def _settle_before_send_failure(
-        self,
-        attempt: MeteredProviderAttempt,
-        permit: DispatchPermit,
-    ) -> None:
-        self._settle_confirmed_not_executed(attempt, permit, 0)
 
 
 class RealtimeAudioProvider:
@@ -494,7 +447,7 @@ class RealtimeAudioProvider:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"code": exc.code, "message": "无法识别实时语音音频参数。"},
             ) from exc
-        if duration > LEASE_SECONDS:
+        if duration > MAX_REALTIME_AUDIO_SEGMENT_SECONDS:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail={
@@ -707,20 +660,13 @@ class RealtimeAudioProvider:
 
     @asynccontextmanager
     async def _websocket(self, operation: RealtimeProviderOperation) -> AsyncIterator[object]:
-        lease = operation.lease
-        if lease is None:
+        if not operation.outcome.may_send_audio:
             raise ModelUsageContractError("realtime_provider_send_not_authorized")
         credential = None
         websocket = None
         try:
-            credential = self.dependencies.resolve_dispatch_credential(
-                self.binding,
-                lease.dispatch_permit.credential_secret_version_id,
-            )
+            credential = self.dependencies.resolve_dispatch_credential(self.binding, None)
         except (FamilyModelSettingsError, ModelUsageContractError) as exc:
-            # Credential resolution occurs before a WebSocket can be opened.
-            # Keep this distinct from policy/dialer failures, which are
-            # potentially post-send and therefore must remain uncertain.
             raise _KnownNoSendRealtimeFailure(exc) from exc
         if self.binding.auth_mode == "api_key" and not credential.api_key:
             raise _KnownNoSendRealtimeFailure(
@@ -737,9 +683,6 @@ class RealtimeAudioProvider:
                 headers=headers,
             )
         except Exception as exc:
-            # A transport policy/dialer error can occur after the remote side
-            # has observed the handshake; preserve the usage uncertainty
-            # barrier instead of treating it as a credential failure.
             raise audio_provider_error(code="realtime_audio_unavailable") from exc
         finally:
             credential = None
@@ -760,11 +703,11 @@ class RealtimeAudioProvider:
 
 
 def _require_realtime_operation(operation: RealtimeProviderOperation) -> None:
-    if operation.decision not in {"active", "renewed"}:
+    if operation.decision != "active":
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={
-                "code": operation.error_code or "model_usage_realtime_unavailable",
+                "code": operation.error_code or "realtime_session_expired",
                 "message": "本次语音会话已结束，可以继续使用文字。",
             },
         )
@@ -951,63 +894,9 @@ def _required_measured_duration(request: TranscriptionRequest) -> Decimal:
     return duration
 
 
-def _stt_fingerprint_payload(
-    *,
-    binding: Any,
-    request: TranscriptionRequest,
-    language: str | None,
-) -> bytes:
-    return json.dumps(
-        {
-            "audio_sha256": hashlib.sha256(request.audio_bytes).hexdigest(),
-            "binding_revision": binding.config_revision_id,
-            "content_type": request.content_type,
-            "filename": request.filename,
-            "kind": "stt",
-            "language": language or "",
-            "model": binding.requested_model,
-            "profile": binding.provider_profile_id,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-
-def _tts_fingerprint_payload(
-    *,
-    binding: Any,
-    voice: str,
-    audio_format: str,
-    text: str,
-) -> bytes:
-    return json.dumps(
-        {
-            "audio_format": audio_format,
-            "binding_revision": binding.config_revision_id,
-            "kind": "tts",
-            "model": binding.requested_model,
-            "profile": binding.provider_profile_id,
-            "text": text,
-            "voice": voice,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-
 def _provider_request_id(response: ProviderResponse) -> str | None:
     value = response.header("x-request-id") or response.header("request-id")
     return value if isinstance(value, str) and value else None
-
-
-def _response_usage(response: ProviderResponse) -> object | None:
-    try:
-        payload = response.json()
-    except Exception:
-        return None
-    return payload.get("usage") if isinstance(payload, dict) else None
 
 
 def _metadata_sample_rate(metadata: dict[str, object], fallback: int) -> int:

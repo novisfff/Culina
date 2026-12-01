@@ -16,7 +16,6 @@ from app.services.family_model_settings.types import (
     DispatchCredential,
     ResolvedCapabilityBinding,
 )
-from app.services.model_usage.types import DispatchPermit
 
 
 class FamilyProviderHttpStatusError(FamilyModelProviderTransportError):
@@ -44,7 +43,6 @@ def binding_endpoint_url(binding: ResolvedCapabilityBinding, suffix: str) -> str
 def _authorization_headers(
     binding: ResolvedCapabilityBinding,
     credential: DispatchCredential,
-    permit: DispatchPermit | None,
     *,
     stream: bool,
 ) -> dict[str, str]:
@@ -56,8 +54,6 @@ def _authorization_headers(
         if not credential.api_key:
             raise FamilyModelProviderTransportError("family_model_secret_unavailable")
         headers["Authorization"] = f"Bearer {credential.api_key}"
-    if permit is not None and permit.provider_idempotency_key:
-        headers["Idempotency-Key"] = permit.provider_idempotency_key
     return headers
 
 
@@ -181,24 +177,19 @@ class DeferredBindingTransport:
         *,
         suffix: str,
         payload: Mapping[str, Any],
-        permit: DispatchPermit | None,
         stream: bool,
     ) -> dict[str, Any] | Iterator[dict[str, Any]]:
         credential: DispatchCredential | None = None
         try:
-            credential = self.resolve_credential(
-                self.binding,
-                permit.credential_secret_version_id if permit is not None else None,
-            )
+            credential = self.resolve_credential(self.binding, None)
             if stream:
-                return self._stream_json(suffix=suffix, payload=payload, permit=permit, credential=credential)
+                return self._stream_json(suffix=suffix, payload=payload, credential=credential)
             response = self.transport.request(
                 "POST",
                 binding_endpoint_url(self.binding, suffix),
                 headers=_authorization_headers(
                     self.binding,
                     credential,
-                    permit,
                     stream=stream,
                 ),
                 json=dict(payload),
@@ -213,13 +204,13 @@ class DeferredBindingTransport:
 
     def _stream_json(
         self, *, suffix: str, payload: Mapping[str, Any],
-        permit: DispatchPermit | None, credential: DispatchCredential,
+        credential: DispatchCredential,
     ) -> Iterator[dict[str, Any]]:
         stack = ExitStack()
         try:
             response = stack.enter_context(self.transport.stream_request(
                 "POST", binding_endpoint_url(self.binding, suffix),
-                headers=_authorization_headers(self.binding, credential, permit, stream=True),
+                headers=_authorization_headers(self.binding, credential, stream=True),
                 json=dict(payload),
             ))
             if not 200 <= response.status_code < 300:

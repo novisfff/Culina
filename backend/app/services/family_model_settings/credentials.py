@@ -21,7 +21,6 @@ from sqlalchemy.orm import Session
 from app.core.enums import (
     FamilyModelProviderStatus,
     FamilyModelSecretStatus,
-    ModelUsageReservationStatus,
 )
 from app.core.enums import ActivityAction, MembershipStatus, UserRole
 from app.core.security import verify_password
@@ -33,7 +32,6 @@ from app.models.family_model_settings import (
     FamilyModelProviderProfileVersion,
     FamilyModelSecretVersion,
 )
-from app.models.model_usage import ModelUsageReservation
 from app.services.family_model_settings.errors import (
     FamilyModelCredentialConfigurationError,
     FamilyModelOperationInProgress,
@@ -655,12 +653,6 @@ def rotate_profile_secret(
     return result
 
 
-_BLOCKING_SECRET_STATUSES = (
-    ModelUsageReservationStatus.DISPATCHING,
-    ModelUsageReservationStatus.UNCERTAIN,
-)
-
-
 def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
@@ -671,20 +663,10 @@ def secret_can_be_destroyed(
     secret: FamilyModelSecretVersion,
     cutoff: datetime,
 ) -> bool:
+    del db
     if secret.status is not FamilyModelSecretStatus.REVOKED or secret.revoked_at is None:
         return False
-    if _as_utc(secret.revoked_at) > _as_utc(cutoff):
-        return False
-    blocking_reservation = db.scalar(
-        select(ModelUsageReservation.id)
-        .where(
-            ModelUsageReservation.family_id == secret.family_id,
-            ModelUsageReservation.credential_secret_version_id == secret.id,
-            ModelUsageReservation.status.in_(_BLOCKING_SECRET_STATUSES),
-        )
-        .limit(1)
-    )
-    return blocking_reservation is None
+    return _as_utc(secret.revoked_at) <= _as_utc(cutoff)
 
 
 def destroy_eligible_revoked_secrets(

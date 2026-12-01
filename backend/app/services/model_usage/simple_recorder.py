@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -78,7 +79,9 @@ class SimpleUsageRecord:
     price_version_id: str | None = None
     meters: tuple[UsageMeterQuantity, ...] = ()
     provider_outcome: ModelUsageProviderOutcome = ModelUsageProviderOutcome.SUCCEEDED
-    execution_certainty: ModelUsageExecutionCertainty = ModelUsageExecutionCertainty.CONFIRMED
+    execution_certainty: ModelUsageExecutionCertainty = (
+        ModelUsageExecutionCertainty.CONFIRMED_EXECUTED
+    )
     measurement_status: ModelUsageMeasurementStatus = ModelUsageMeasurementStatus.EXACT
     provider_request_id: str | None = None
     attempt_key: str | None = None
@@ -94,7 +97,9 @@ def build_simple_usage_record_for_binding(
     attribution: UsageAttribution,
     meters: Sequence[UsageMeterQuantity],
     provider_outcome: ModelUsageProviderOutcome = ModelUsageProviderOutcome.SUCCEEDED,
-    execution_certainty: ModelUsageExecutionCertainty = ModelUsageExecutionCertainty.CONFIRMED,
+    execution_certainty: ModelUsageExecutionCertainty = (
+        ModelUsageExecutionCertainty.CONFIRMED_EXECUTED
+    ),
     measurement_status: ModelUsageMeasurementStatus = ModelUsageMeasurementStatus.EXACT,
     reported_model: str | None = None,
     provider_request_id: str | None = None,
@@ -109,11 +114,11 @@ def build_simple_usage_record_for_binding(
         return SimpleUsageRecord(
             attribution=attribution,
             capability=ModelUsageCapability.EMBEDDING,
-            provider=binding.adapter_kind,
+            provider=binding.provider_profile_id,
             requested_model=binding.embedding_model,
             reported_model=reported_model,
             billing_model=binding.embedding_model,
-            variant_key="default",
+            variant_key="search",
             billing_scheme_key="embedding-token-v1",
             config_revision_id=None,
             provider_profile_id=binding.provider_profile_id,
@@ -134,7 +139,7 @@ def build_simple_usage_record_for_binding(
     return SimpleUsageRecord(
         attribution=attribution,
         capability=ModelUsageCapability(binding.capability),
-        provider=binding.adapter_kind,
+        provider=binding.provider_profile_id,
         requested_model=binding.requested_model,
         reported_model=reported_model,
         billing_model=binding.billing_model or binding.requested_model,
@@ -174,18 +179,30 @@ def _resolve_price_version(
                 FamilySearchProfile.id == record.search_profile_id,
             )
         )
-        if search_profile is not None and search_profile.price_version_id:
+        candidate_price_version_id = (
+            search_profile.candidate_price_version_id
+            if search_profile is not None
+            else None
+        )
+        if candidate_price_version_id:
             candidate = get_candidate_search_price_version(
                 db,
                 family_id=family_id,
                 search_profile_id=record.search_profile_id,
-                price_version_id=search_profile.price_version_id,
+                price_version_id=candidate_price_version_id,
             )
             if candidate is not None:
                 return candidate
-            direct = db.get(ModelUsagePriceVersion, search_profile.price_version_id)
+            direct = db.get(ModelUsagePriceVersion, candidate_price_version_id)
             if direct is not None and direct.family_id == family_id:
                 return direct
+        settings_row = db.scalar(
+            select(FamilyModelSettings).where(FamilyModelSettings.family_id == family_id)
+        )
+        if settings_row is not None and settings_row.active_price_version_id:
+            active_version = db.get(ModelUsagePriceVersion, settings_row.active_price_version_id)
+            if active_version is not None and active_version.family_id == family_id:
+                return active_version
     if record.config_revision_id:
         settings_row = db.scalar(
             select(FamilyModelSettings).where(FamilyModelSettings.family_id == family_id)
@@ -396,11 +413,147 @@ def simple_meter(
     quantity: int | float | Decimal,
     *,
     role: ModelUsageMeterRole = ModelUsageMeterRole.BILLABLE,
-    source: ModelUsageQuantitySource = ModelUsageQuantitySource.PROVIDER_REPORTED,
+    source: ModelUsageQuantitySource = ModelUsageQuantitySource.PROVIDER,
 ) -> UsageMeterQuantity:
     return UsageMeterQuantity(
         meter=meter,
         quantity=quantize_quantity(Decimal(str(quantity))),
         meter_role=role,
         quantity_source=source,
+    )
+
+
+def _extract_non_negative_int(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed < 0 or (isinstance(value, float) and value != parsed):
+        return None
+    return parsed
+
+
+def _usage_field(raw: object, name: str, default: object = None) -> object:
+    if isinstance(raw, Mapping):
+        return raw.get(name, default)
+    return getattr(raw, name, default)
+
+
+def _nested_usage_field(raw: object, name: str, nested: str, default: object = None) -> object:
+    container = _usage_field(raw, name, None)
+    if container is None:
+        return default
+    return _usage_field(container, nested, default)
+
+
+def normalize_llm_token_usage(raw_usage: object) -> tuple[UsageMeterQuantity, ...] | None:
+    """Parse Chat Completions or Responses API token usage into canonical LLM meters."""
+    if raw_usage is None:
+        return None
+    input_raw = _usage_field(raw_usage, "input_tokens")
+    if input_raw is None:
+        input_raw = _usage_field(raw_usage, "prompt_tokens")
+    output_raw = _usage_field(raw_usage, "output_tokens")
+    if output_raw is None:
+        output_raw = _usage_field(raw_usage, "completion_tokens")
+
+    input_tokens = _extract_non_negative_int(input_raw)
+    output_tokens = _extract_non_negative_int(output_raw)
+    if input_tokens is None or output_tokens is None:
+        return None
+
+    cached_raw = _nested_usage_field(raw_usage, "input_tokens_details", "cached_tokens")
+    if cached_raw is None:
+        cached_raw = _nested_usage_field(raw_usage, "input_token_details", "cache_read")
+    if cached_raw is None:
+        cached_raw = _nested_usage_field(raw_usage, "prompt_tokens_details", "cached_tokens")
+    cached_tokens = _extract_non_negative_int(cached_raw) or 0
+    if cached_tokens > input_tokens:
+        cached_tokens = input_tokens
+    uncached_tokens = input_tokens - cached_tokens
+    total_tokens = input_tokens + output_tokens
+    source = ModelUsageQuantitySource.PROVIDER
+    return (
+        simple_meter(
+            ModelUsageMeter.INPUT_TOKENS,
+            input_tokens,
+            role=ModelUsageMeterRole.INFORMATIONAL,
+            source=source,
+        ),
+        simple_meter(
+            ModelUsageMeter.UNCACHED_INPUT_TOKENS,
+            uncached_tokens,
+            role=ModelUsageMeterRole.BILLABLE,
+            source=source,
+        ),
+        simple_meter(
+            ModelUsageMeter.CACHED_INPUT_TOKENS,
+            cached_tokens,
+            role=ModelUsageMeterRole.BILLABLE,
+            source=source,
+        ),
+        simple_meter(
+            ModelUsageMeter.OUTPUT_TOKENS,
+            output_tokens,
+            role=ModelUsageMeterRole.BILLABLE,
+            source=source,
+        ),
+        simple_meter(
+            ModelUsageMeter.TOTAL_TOKENS,
+            total_tokens,
+            role=ModelUsageMeterRole.INFORMATIONAL,
+            source=source,
+        ),
+    )
+
+
+def build_llm_usage_meters(
+    raw_usage: object | None,
+    *,
+    estimated_input_tokens: int,
+    estimated_output_tokens: int,
+) -> tuple[tuple[UsageMeterQuantity, ...], ModelUsageMeasurementStatus, str | None]:
+    exact = normalize_llm_token_usage(raw_usage)
+    if exact is not None:
+        return exact, ModelUsageMeasurementStatus.EXACT, None
+    safe_input = max(1, int(estimated_input_tokens))
+    safe_output = max(0, int(estimated_output_tokens))
+    source = ModelUsageQuantitySource.ESTIMATED
+    return (
+        (
+            simple_meter(
+                ModelUsageMeter.INPUT_TOKENS,
+                safe_input,
+                role=ModelUsageMeterRole.INFORMATIONAL,
+                source=source,
+            ),
+            simple_meter(
+                ModelUsageMeter.UNCACHED_INPUT_TOKENS,
+                safe_input,
+                role=ModelUsageMeterRole.BILLABLE,
+                source=source,
+            ),
+            simple_meter(
+                ModelUsageMeter.CACHED_INPUT_TOKENS,
+                0,
+                role=ModelUsageMeterRole.BILLABLE,
+                source=source,
+            ),
+            simple_meter(
+                ModelUsageMeter.OUTPUT_TOKENS,
+                safe_output,
+                role=ModelUsageMeterRole.BILLABLE,
+                source=source,
+            ),
+            simple_meter(
+                ModelUsageMeter.TOTAL_TOKENS,
+                safe_input + safe_output,
+                role=ModelUsageMeterRole.INFORMATIONAL,
+                source=source,
+            ),
+        ),
+        ModelUsageMeasurementStatus.ESTIMATED,
+        "provider_usage_missing",
     )

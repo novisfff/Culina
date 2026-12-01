@@ -3,11 +3,13 @@ from __future__ import annotations
 from app.ai.runtime.execution_guard import check_dispatch_guard
 
 from dataclasses import dataclass, field
-import hashlib
+from datetime import datetime
 import json
 import logging
 from collections.abc import Iterator
 from typing import Any, Callable
+
+from sqlalchemy.orm import Session
 
 from app.ai.errors import (
     AIExecutionCancelled,
@@ -19,13 +21,10 @@ from app.ai.errors import (
 from app.ai.runtime.messages import field_value, openai_chat_content, openai_chat_messages
 from app.ai.runtime.family_transport import DeferredBindingTransport, closing_provider_stream
 from app.ai.runtime.prompt_cache import (
-    UnsupportedOptionalProviderParameter,
     canonical_json,
-    create_stream_once,
     create_stream_with_unsupported_param_fallback,
     prompt_cache_api_params,
     prompt_cache_request_options,
-    remove_confirmed_unsupported_option,
 )
 from app.ai.runtime.tool_loop import (
     MAX_ROUNDS_FINALIZATION_PROMPT,
@@ -51,9 +50,15 @@ from app.ai.runtime.types import (
     attach_provider_control_flow_metadata,
 )
 from app.ai.tools.base import ToolDefinition
-from app.services.model_usage.adapters.llm import LLMUsageAdapter
-from app.services.model_usage.errors import ModelUsageBlocked, ModelUsageContractError, ModelUsageError
-from app.services.model_usage.types import DispatchPermit, UsageAttribution
+from app.core.utils import utcnow
+from app.db.session import SessionLocal
+from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
+from app.services.model_usage.simple_recorder import (
+    build_llm_usage_meters,
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+)
+from app.services.model_usage.types import UsageAttribution
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import (
     DispatchCredential,
@@ -62,7 +67,6 @@ from app.services.family_model_settings.types import (
 
 logger = logging.getLogger(__name__)
 STREAM_TOOL_CALL_RETRY_COUNT = 3
-MAX_COMPATIBILITY_ATTEMPTS = 3
 
 
 @dataclass(slots=True)
@@ -71,6 +75,8 @@ class _ChatStreamResult:
     chunks: list[str] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     token_usage: dict[str, Any] | None = None
+    reported_model: str | None = None
+    provider_request_id: str | None = None
 
 
 class OpenAICompatibleChatProvider(BaseChatProvider):
@@ -93,8 +99,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         supports_vision: bool | None = None,
         prompt_cache_enabled: bool | None = None,
         max_output_tokens: int | None = None,
-        usage_adapter: LLMUsageAdapter | None = None,
-        model_usage_required: bool = False,
+        usage_session_factory: Callable[[], Session] | None = None,
         fallback_model: str = "",
         fallback_max_output_tokens: int = 0,
         fallback_provider: OpenAICompatibleChatProvider | None = None,
@@ -131,8 +136,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         self.supports_vision = resolved_supports_vision
         self.prompt_cache_enabled = resolved_prompt_cache_enabled
         self.max_output_tokens = resolved_output_cap
-        self.usage_adapter = usage_adapter
-        self.model_usage_required = model_usage_required
+        self.usage_session_factory = usage_session_factory
         self.fallback_model = fallback_model.strip()
         self.fallback_max_output_tokens = fallback_max_output_tokens
         self.fallback_provider = fallback_provider
@@ -149,19 +153,13 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         # providers always use ``_deferred_transport`` after dispatch.
         self.openai_client: Any | None = None
 
-    def _dispatch_chat_request(
-        self,
-        request: dict[str, Any],
-        *,
-        permit: DispatchPermit | None,
-    ) -> Any:
+    def _dispatch_chat_request(self, request: dict[str, Any]) -> Any:
         check_dispatch_guard()
         deferred_transport = getattr(self, "_deferred_transport", None)
         if deferred_transport is not None:
             return deferred_transport.request_json(
                 suffix="chat/completions",
                 payload=request,
-                permit=permit,
                 stream=bool(request.get("stream")),
             )
         client = getattr(self, "openai_client", None)
@@ -243,231 +241,46 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         configured_cap = int(getattr(self, "fallback_max_output_tokens", 0) or 0)
         return fallback_model, configured_cap if configured_cap > 0 else self._output_cap()
 
-    def _metered_attempt(
+    def _send_chat_request(self, *, request: dict[str, Any]) -> Any:
+        return create_stream_with_unsupported_param_fallback(
+            lambda **payload: self._dispatch_chat_request(payload),
+            request,
+        )
+
+    def _record_simple_chat_usage(
         self,
         *,
-        messages: list[dict[str, Any]],
-        request: dict[str, Any],
         usage_attribution: UsageAttribution | None,
-        provider_round: int,
-        attempt_index: int,
-        mode: str,
-        selected_model: str | None = None,
-        output_cap: int | None = None,
-    ) -> Any | None:
-        adapter = getattr(self, "usage_adapter", None)
-        required = bool(getattr(self, "model_usage_required", False))
-        if usage_attribution is None:
-            if required:
-                raise ModelUsageContractError("model_usage_attribution_required")
-            return None
-        if adapter is None:
-            if required:
-                raise ModelUsageContractError("model_usage_adapter_required")
-            return None
-        fingerprint_payload = {
-            "protocol": "chat_completions",
-            "mode": mode,
-            "model": selected_model or self.model_name,
-            "request": request,
-        }
-        if hasattr(adapter, "request_fingerprint"):
-            fingerprint = adapter.request_fingerprint(fingerprint_payload)
-        else:  # lightweight fakes used by non-ledger tests
-            fingerprint = hashlib.sha256(canonical_json(fingerprint_payload).encode("utf-8")).hexdigest()
-        input_estimate = max(1, (len(canonical_json(messages)) + 3) // 4)
-        round_kwargs: dict[str, Any] = {
-            "provider_round": provider_round,
-            "attempt_index": attempt_index,
-            "model": selected_model or self.model_name,
-            "input_estimate": input_estimate,
-            "output_cap": output_cap or self._output_cap(),
-            "fingerprint": fingerprint,
-        }
-        if isinstance(adapter, LLMUsageAdapter):
-            round_kwargs["dispatch_immediately"] = True
-        return adapter.start_round(usage_attribution, **round_kwargs)
-
-    def _send_chat_request(
-        self,
-        *,
-        request: dict[str, Any],
         messages: list[dict[str, Any]],
-        usage_attribution: UsageAttribution | None,
-        provider_round: int,
-        attempt_index: int,
-        mode: str,
-        ambiguous_error_code: str = "provider_chat_transport_ambiguous",
-        selected_model: str | None = None,
-        output_cap: int | None = None,
-    ) -> tuple[Any, Any | None, DispatchPermit | None]:
-        """Send once per metered attempt; compatibility retries get new keys."""
-
-        adapter = getattr(self, "usage_adapter", None)
-        if adapter is None and not bool(getattr(self, "model_usage_required", False)):
-            return (
-                create_stream_with_unsupported_param_fallback(
-                    lambda **payload: self._dispatch_chat_request(payload, permit=None),
-                    request,
-                ),
-                None,
-                None,
-            )
-
-        current_request = dict(request)
-        current_attempt_index = attempt_index
-        for _ in range(MAX_COMPATIBILITY_ATTEMPTS):
-            metered_attempt = self._metered_attempt(
-                messages=messages,
-                request=current_request,
-                usage_attribution=usage_attribution,
-                provider_round=provider_round,
-                attempt_index=current_attempt_index,
-                mode=mode,
-                selected_model=selected_model,
-                output_cap=output_cap,
-            )
-            if metered_attempt is None:
-                # Attribution is intentionally optional in local/non-required
-                # environments.  Preserve the historical fake-provider path.
-                return (
-                    create_stream_with_unsupported_param_fallback(
-                        lambda **payload: self._dispatch_chat_request(payload, permit=None),
-                        current_request,
-                    ),
-                    None,
-                    None,
-                )
-            permit = (
-                getattr(metered_attempt, "dispatch_permit", None)
-                or metered_attempt.prepare_dispatch()
-            )
-            try:
-                response = create_stream_once(
-                    lambda **payload: self._dispatch_chat_request(payload, permit=permit),
-                    current_request,
-                )
-            except UnsupportedOptionalProviderParameter as exc:
-                metered_attempt.settle(
-                    adapter.confirmed_not_executed_receipt(
-                        permit,
-                        stable_provider_request_id=exc.code,
-                    )
-                )
-                current_request = remove_confirmed_unsupported_option(
-                    current_request,
-                    exc.option_group,
-                )
-                current_attempt_index += 1
-                continue
-            except Exception:
-                try:
-                    metered_attempt.mark_uncertain(ambiguous_error_code)
-                except ModelUsageError:
-                    logger.exception("failed to mark ambiguous chat provider attempt")
-                raise
-            return response, metered_attempt, permit
-        raise ModelUsageContractError("provider_optional_parameter_fallback_exhausted")
-
-    def _send_chat_request_with_pre_dispatch_fallback(
-        self,
-        *,
-        request: dict[str, Any],
-        messages: list[dict[str, Any]],
-        usage_attribution: UsageAttribution | None,
-        provider_round: int,
-        attempt_index: int,
-        mode: str,
-        ambiguous_error_code: str,
-    ) -> tuple[Any, Any | None, DispatchPermit | None, str, bool, str | None]:
-        """Use a configured light model only when the primary was never sent."""
-
-        try:
-            response, metered_attempt, permit = self._send_chat_request(
-                request=request,
-                messages=messages,
-                usage_attribution=usage_attribution,
-                provider_round=provider_round,
-                attempt_index=attempt_index,
-                mode=mode,
-                ambiguous_error_code=ambiguous_error_code,
-            )
-            return response, metered_attempt, permit, self.model_name, False, None
-        except ModelUsageBlocked as exc:
-            fallback_provider = getattr(self, "fallback_provider", None)
-            if fallback_provider is not None:
-                fallback_request = dict(request)
-                fallback_request["model"] = fallback_provider.model_name
-                fallback_request["max_tokens"] = fallback_provider._output_cap()
-                response, metered_attempt, permit = fallback_provider._send_chat_request(
-                    request=fallback_request,
-                    messages=messages,
-                    usage_attribution=usage_attribution,
-                    provider_round=provider_round,
-                    attempt_index=attempt_index,
-                    mode=f"{mode}_fallback",
-                    ambiguous_error_code=ambiguous_error_code,
-                    selected_model=fallback_provider.model_name,
-                    output_cap=fallback_provider._output_cap(),
-                )
-                return (
-                    response,
-                    metered_attempt,
-                    permit,
-                    fallback_provider.model_name,
-                    True,
-                    exc.code,
-                )
-            fallback = self._fallback_target()
-            if fallback is None:
-                raise
-            fallback_model, fallback_cap = fallback
-            fallback_request = dict(request)
-            fallback_request["model"] = fallback_model
-            fallback_request["max_tokens"] = fallback_cap
-            response, metered_attempt, permit = self._send_chat_request(
-                request=fallback_request,
-                messages=messages,
-                usage_attribution=usage_attribution,
-                provider_round=provider_round,
-                attempt_index=attempt_index,
-                mode=f"{mode}_fallback",
-                ambiguous_error_code=ambiguous_error_code,
-                selected_model=fallback_model,
-                output_cap=fallback_cap,
-            )
-            return response, metered_attempt, permit, fallback_model, True, exc.code
-
-    def _settle_chat_response(
-        self,
-        *,
-        metered_attempt: Any | None,
-        permit: DispatchPermit | None,
-        response: Any,
-        raw_usage: Any | None = None,
-        reported_model: str | None = None,
-        provider_request_id: str | None = None,
+        raw_usage: Any | None,
+        output_text: str,
+        reported_model: str | None,
+        provider_request_id: str | None,
+        dispatched_at: datetime,
     ) -> None:
-        if metered_attempt is None or permit is None:
+        binding = getattr(self, "binding", None)
+        if usage_attribution is None or binding is None:
             return
-        adapter = getattr(self, "usage_adapter", None)
-        if adapter is None:
-            raise ModelUsageContractError("model_usage_adapter_required")
-        metered_attempt.settle(
-            adapter.receipt_from_openai_usage(
-                permit,
-                raw_usage=(field_value(response, "usage") if raw_usage is None else raw_usage),
-                reported_model=(
-                    reported_model
-                    if reported_model is not None
-                    else (str(field_value(response, "model")) if field_value(response, "model") else None)
-                ),
-                provider_request_id=(
-                    provider_request_id
-                    if provider_request_id is not None
-                    else (str(field_value(response, "id")) if field_value(response, "id") else None)
-                ),
-            )
+        estimated_input = max(1, (len(canonical_json(messages)) + 3) // 4)
+        estimated_output = max(0, (len(output_text) + 3) // 4)
+        meters, measurement_status, estimation_reason = build_llm_usage_meters(
+            raw_usage,
+            estimated_input_tokens=estimated_input,
+            estimated_output_tokens=estimated_output,
+        )
+        record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=binding,
+                attribution=usage_attribution,
+                meters=meters,
+                measurement_status=measurement_status,
+                reported_model=reported_model,
+                provider_request_id=provider_request_id,
+                dispatched_at=dispatched_at,
+                completed_at=utcnow(),
+                estimation_reason=estimation_reason,
+            ),
+            session_factory=getattr(self, "usage_session_factory", None) or SessionLocal,
         )
 
     def _chat_completion_request(
@@ -550,21 +363,14 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         selected_model = self.model_name
         fallback_used = False
         fallback_reason_code: str | None = None
+        dispatched_at = utcnow()
         try:
             request = self._chat_completion_request(
                 messages,
                 temperature=0.5,
                 prompt_cache_options=cache_options,
             )
-            response, metered_attempt, permit, selected_model, fallback_used, fallback_reason_code = self._send_chat_request_with_pre_dispatch_fallback(
-                request=request,
-                messages=messages,
-                usage_attribution=usage_attribution,
-                provider_round=1,
-                attempt_index=1,
-                mode="generate",
-                ambiguous_error_code="provider_chat_transport_ambiguous",
-            )
+            response = self._send_chat_request(request=request)
         except ModelUsageError as exc:
             if exchange is not None:
                 exchange.fail(error_code=exc.code, error_message=str(exc))
@@ -590,37 +396,21 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
                 fallback_used=fallback_used,
                 fallback_reason_code=fallback_reason_code,
             )
-        try:
-            self._settle_chat_response(
-                metered_attempt=metered_attempt,
-                permit=permit,
-                response=response,
-            )
-            message = self._completion_message(response)
-            text = self._content_to_text(field_value(message, "content")).strip()
-        except ModelUsageError as exc:
-            if exchange is not None:
-                exchange.fail(error_code=exc.code, error_message=str(exc))
-            return ChatProviderResult(
-                text=None,
-                status="failed",
-                model=selected_model,
-                error=exc.code,
-                fallback_used=fallback_used,
-                fallback_reason_code=fallback_reason_code,
-            )
-        except Exception as exc:  # pragma: no cover - settlement/provider payload failure
-            if exchange is not None:
-                exchange.fail(error_code="model_usage_settlement_failed", error_message=str(exc))
-            logger.warning("AI provider usage settlement failed model=%s error=%s", self.model_name, exc, exc_info=True)
-            return ChatProviderResult(
-                text=None,
-                status="failed",
-                model=selected_model,
-                error="model_usage_settlement_failed",
-                fallback_used=fallback_used,
-                fallback_reason_code=fallback_reason_code,
-            )
+        message = self._completion_message(response)
+        text = self._content_to_text(field_value(message, "content")).strip()
+        self._record_simple_chat_usage(
+            usage_attribution=usage_attribution,
+            messages=messages,
+            raw_usage=field_value(response, "usage"),
+            output_text=text,
+            reported_model=(
+                str(field_value(response, "model")) if field_value(response, "model") else None
+            ),
+            provider_request_id=(
+                str(field_value(response, "id")) if field_value(response, "id") else None
+            ),
+            dispatched_at=dispatched_at,
+        )
         if text:
             if exchange is not None:
                 token_usage = self._completion_token_usage(trace_recorder, response)
@@ -696,8 +486,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
             exchange = None
             for attempt in range(STREAM_TOOL_CALL_RETRY_COUNT + 1):
                 streamed_text_this_attempt: list[str] = []
-                metered_attempt: Any | None = None
-                permit: DispatchPermit | None = None
+                dispatched_at = utcnow()
                 exchange = (
                     trace_recorder.start_exchange(
                         span_id=None,
@@ -732,35 +521,22 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
                         temperature=0,
                         prompt_cache_options=cache_options,
                     )
-                    stream, metered_attempt, permit, selected_model, round_fallback_used, round_fallback_reason_code = self._send_chat_request_with_pre_dispatch_fallback(
-                        request=stream_request,
-                        messages=request_messages,
-                        usage_attribution=usage_attribution,
-                        provider_round=_round + 1,
-                        attempt_index=attempt + 1,
-                        mode="stream",
-                        ambiguous_error_code="provider_stream_transport_ambiguous",
-                    )
-                    if round_fallback_used:
-                        fallback_used = True
-                        fallback_reason_code = round_fallback_reason_code
+                    stream = self._send_chat_request(request=stream_request)
                     response = self._collect_stream_response(
                         stream,
                         message_handler=message_handler,
                         streamed_text_parts=streamed_text_this_attempt,
                     )
-                    self._settle_chat_response(
-                        metered_attempt=metered_attempt,
-                        permit=permit,
-                        response=response,
+                    self._record_simple_chat_usage(
+                        usage_attribution=usage_attribution,
+                        messages=request_messages,
                         raw_usage=response.token_usage,
+                        output_text=response.text,
+                        reported_model=response.reported_model,
+                        provider_request_id=response.provider_request_id,
+                        dispatched_at=dispatched_at,
                     )
                 except AIExecutionCancelled:
-                    if metered_attempt is not None:
-                        try:
-                            metered_attempt.mark_uncertain("provider_stream_cancelled")
-                        except ModelUsageError:
-                            logger.exception("failed to mark cancelled chat provider attempt")
                     raise
                 except ModelUsageError as exc:
                     if exchange is not None:
@@ -775,16 +551,10 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
                         fallback_reason_code=fallback_reason_code,
                     )
                 except Exception as exc:  # pragma: no cover - network/provider failure
-                    if metered_attempt is not None:
-                        try:
-                            metered_attempt.mark_uncertain("provider_stream_transport_ambiguous")
-                        except ModelUsageError:
-                            logger.exception("failed to mark ambiguous chat provider attempt")
                     if exchange is not None:
                         exchange.fail(error_code="provider_stream_failed", error_message=str(exc), response_message={})
                     retrying = (
-                        metered_attempt is None
-                        and getattr(self, "_deferred_transport", None) is None
+                        getattr(self, "_deferred_transport", None) is None
                         and attempt < STREAM_TOOL_CALL_RETRY_COUNT
                         and not streamed_text_this_attempt
                     )
@@ -958,7 +728,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
             prompt_cache_options=prompt_cache_options,
         )
         return create_stream_with_unsupported_param_fallback(
-            lambda **payload: self._dispatch_chat_request(payload, permit=None),
+            lambda **payload: self._dispatch_chat_request(payload),
             request,
         )
 
@@ -975,7 +745,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
             prompt_cache_options=prompt_cache_options,
         )
         return create_stream_with_unsupported_param_fallback(
-            lambda **payload: self._dispatch_chat_request(payload, permit=None),
+            lambda **payload: self._dispatch_chat_request(payload),
             request,
         )
 
@@ -1010,11 +780,17 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         chunks = streamed_text_parts if streamed_text_parts is not None else []
         tool_chunks: dict[str, dict[str, str]] = {}
         token_usage: dict[str, Any] | None = None
+        reported_model: str | None = None
+        provider_request_id: str | None = None
         with closing_provider_stream(stream):
             for raw_chunk in stream:
                 chunk = raw_chunk.model_dump() if hasattr(raw_chunk, "model_dump") else raw_chunk
                 if not isinstance(chunk, dict):
                     continue
+                if chunk.get("model"):
+                    reported_model = str(chunk["model"])
+                if chunk.get("id"):
+                    provider_request_id = str(chunk["id"])
                 usage = chunk.get("usage")
                 if isinstance(usage, dict):
                     token_usage = usage
@@ -1047,6 +823,8 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
             chunks=list(chunks),
             tool_calls=self._tool_calls_from_chunks(tool_chunks),
             token_usage=token_usage,
+            reported_model=reported_model,
+            provider_request_id=provider_request_id,
         )
 
     def _tool_calls_from_chunks(self, tool_chunks: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
@@ -1147,8 +925,9 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         chunks: list[str] = []
         stream_token_usage: dict[str, Any] | None = None
         provider_stream_usage: dict[str, Any] | None = None
-        metered_attempt: Any | None = None
-        permit: DispatchPermit | None = None
+        reported_model: str | None = None
+        provider_request_id: str | None = None
+        dispatched_at = utcnow()
         try:
             stream_request = self._chat_stream_request(
                 messages,
@@ -1156,20 +935,16 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
                 temperature=0.5,
                 prompt_cache_options=cache_options,
             )
-            stream, metered_attempt, permit, _selected_model, _fallback_used, _fallback_reason_code = self._send_chat_request_with_pre_dispatch_fallback(
-                request=stream_request,
-                messages=messages,
-                usage_attribution=usage_attribution,
-                provider_round=1,
-                attempt_index=1,
-                mode="stream_generate",
-                ambiguous_error_code="provider_stream_transport_ambiguous",
-            )
+            stream = self._send_chat_request(request=stream_request)
             with closing_provider_stream(stream):
                 for raw_chunk in stream:
                     chunk = raw_chunk.model_dump() if hasattr(raw_chunk, "model_dump") else raw_chunk
                     if not isinstance(chunk, dict):
                         continue
+                    if chunk.get("model"):
+                        reported_model = str(chunk["model"])
+                    if chunk.get("id"):
+                        provider_request_id = str(chunk["id"])
                     usage = chunk.get("usage")
                     if isinstance(usage, dict):
                         provider_stream_usage = usage
@@ -1186,36 +961,23 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
                             chunks.append(content)
                             yield content
         except (AIExecutionCancelled, GeneratorExit):
-            if metered_attempt is not None:
-                try:
-                    metered_attempt.mark_uncertain("provider_stream_cancelled")
-                except ModelUsageError:
-                    logger.exception("failed to mark cancelled chat provider stream")
             raise
         except Exception as exc:  # pragma: no cover - network/provider failure
-            if metered_attempt is not None:
-                try:
-                    metered_attempt.mark_uncertain("provider_stream_transport_ambiguous")
-                except ModelUsageError:
-                    logger.exception("failed to mark ambiguous chat provider stream")
             if exchange is not None:
                 exchange.fail(error_code="provider_stream_failed", error_message=str(exc), response_message={})
             if getattr(self, "_deferred_transport", None) is not None:
                 raise
             return
-        try:
-            self._settle_chat_response(
-                metered_attempt=metered_attempt,
-                permit=permit,
-                response={},
-                raw_usage=provider_stream_usage,
-            )
-        except Exception as exc:  # provider succeeded; do not send or stream it again.
-            if exchange is not None:
-                exchange.fail(error_code="model_usage_settlement_failed", error_message=str(exc), response_message={})
-            logger.warning("AI provider stream usage settlement failed model=%s error=%s", self.model_name, exc, exc_info=True)
-            return
         response_text = "".join(chunks).strip()
+        self._record_simple_chat_usage(
+            usage_attribution=usage_attribution,
+            messages=messages,
+            raw_usage=provider_stream_usage,
+            output_text=response_text,
+            reported_model=reported_model,
+            provider_request_id=provider_request_id,
+            dispatched_at=dispatched_at,
+        )
         if exchange is not None:
             exchange.finish(
                 response_message={"role": "assistant", "content": response_text},

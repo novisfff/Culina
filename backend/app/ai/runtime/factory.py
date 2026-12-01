@@ -18,9 +18,6 @@ from app.services.family_model_settings.resolver import (
 )
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import ResolvedCapabilityBinding
-from app.services.model_usage.adapters.llm import LLMUsageAdapter
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.preflight import decode_receipt_integrity_keyring
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,12 +232,6 @@ class FamilyChatProviderFactory:
             if self._transport_factory is not None
             else ProviderTransport.from_settings(settings, policy=resolver.network_policy)
         )
-        usage_adapter = LLMUsageAdapter(
-            usage_facade=ModelUsageFacade(session_factory=self.session_factory),
-            session_factory=self.session_factory,
-            signer=decode_receipt_integrity_keyring(settings).signer(),
-            binding=binding,
-        )
         resolve_dispatch_credential = build_dispatch_credential_resolver(
             resolver,
             session_factory=self.session_factory,
@@ -255,8 +246,7 @@ class FamilyChatProviderFactory:
             return DashScopeChatProvider(
                 binding=binding,
                 resolve_dispatch_credential=resolve_dispatch_credential,
-                usage_adapter=usage_adapter,
-                model_usage_required=settings.model_usage_required,
+                usage_session_factory=self.session_factory,
             )
         if binding.options.get("runtime_protocol") == "responses":
             constructor = OpenAIResponsesChatProvider
@@ -266,8 +256,7 @@ class FamilyChatProviderFactory:
             binding=binding,
             transport=transport,
             resolve_dispatch_credential=resolve_dispatch_credential,
-            usage_adapter=usage_adapter,
-            model_usage_required=settings.model_usage_required,
+            usage_session_factory=self.session_factory,
         )
 
 
