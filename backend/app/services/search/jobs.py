@@ -315,14 +315,12 @@ def enqueue_search_profile_document_job(
             SearchIndexJob.search_profile_id == profile.id,
             SearchIndexJob.entity_type == document.entity_type,
             SearchIndexJob.entity_id == document.entity_id,
-            SearchIndexJob.status.in_(("queued", "running", "budget_blocked")),
+            SearchIndexJob.status.in_(("queued", "running")),
         )
         .order_by(SearchIndexJob.created_at.desc(), SearchIndexJob.id.desc())
         .with_for_update()
     )
     if existing is not None:
-        # A budget block is deliberately retained until its policy/period
-        # changes.  New content must not silently reset that admission gate.
         existing.document_generation = profile_document.generation
         return existing
     now = utcnow()
@@ -449,7 +447,7 @@ def retry_failed_search_index_job(db: Session, *, family_id: str, job_id: str) -
     job = get_search_index_job(db, family_id=family_id, job_id=job_id)
     if job is None:
         return None
-    if job.status != "failed":
+    if job.status not in {"failed", "budget_blocked"}:
         raise ValueError("Only failed search index jobs can be retried")
     now = utcnow()
     vector_status = (
@@ -673,6 +671,17 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
         (SearchIndexJob.status == "running", 3),
         else_=4,
     )
+    is_unrecoverable_dispatch = or_(
+        and_(
+            SearchIndexJob.execution_certainty.is_not(None),
+            SearchIndexJob.execution_certainty
+            != ModelUsageExecutionCertainty.CONFIRMED_NOT_EXECUTED.value,
+        ),
+        and_(
+            SearchIndexJob.execution_certainty.is_(None),
+            SearchIndexJob.request_sent.is_(True),
+        ),
+    )
     jobs = list(
         db.scalars(
             select(SearchIndexJob)
@@ -703,6 +712,7 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
                     and_(
                         SearchIndexJob.status == "failed",
                         ~is_qdrant_retry_state,
+                        ~is_unrecoverable_dispatch,
                         SearchIndexJob.attempt_count < MAX_ATTEMPTS,
                     ),
                     and_(SearchIndexJob.status == "running", SearchIndexJob.locked_at < stale_lock_cutoff),
@@ -1522,6 +1532,9 @@ def _prepare_profile_embedding_attempt(
         )
         if profile_pending_vector_is_current(profile_document, snapshot):
             job.vector_status = "pending"
+            job.error = None
+            job.error_code = None
+            _set_job_failure_diagnostics(job, None)
             job.updated_at = utcnow()
             db.commit()
             return PreparedProfileEmbeddingAttempt(
@@ -1906,7 +1919,10 @@ def _mark_profile_job_failure(
                 increment_provider_attempt=increment_provider_attempt,
                 now=utcnow(),
             )
-            if (job.attempt_count or 0) >= MAX_ATTEMPTS:
+            if (
+                (job.attempt_count or 0) >= MAX_ATTEMPTS
+                or _job_has_unrecoverable_dispatch_state(job)
+            ):
                 _mark_candidate_failure_for_job(
                     db,
                     job=job,
@@ -1930,7 +1946,10 @@ def _mark_profile_job_failure(
         )
         if (
             profile.status is FamilyModelSearchProfileStatus.PROVISIONING
-            and (job.attempt_count or 0) >= MAX_ATTEMPTS
+            and (
+                (job.attempt_count or 0) >= MAX_ATTEMPTS
+                or _job_has_unrecoverable_dispatch_state(job)
+            )
         ):
             _mark_search_candidate_terminal_failure_in_session(
                 db,
@@ -1989,7 +2008,10 @@ def _mark_unexpected_search_index_job_failure(
                 increment_provider_attempt=True,
                 now=utcnow(),
             )
-            if (job.attempt_count or 0) >= MAX_ATTEMPTS:
+            if (
+                (job.attempt_count or 0) >= MAX_ATTEMPTS
+                or _job_has_unrecoverable_dispatch_state(job)
+            ):
                 _mark_candidate_failure_for_job(
                     db,
                     job=job,
@@ -2134,15 +2156,27 @@ def _start_job(
         job.status = "running"
         job.locked_at = now
         job.started_at = job.started_at or now
-        job.error = None
-        job.error_code = None
-        _set_job_failure_diagnostics(job, None)
+        if job.search_profile_id is None:
+            job.error = None
+            job.error_code = None
+            _set_job_failure_diagnostics(job, None)
         job.updated_at = now
         db.commit()
     return True
 
 
+def _job_has_unrecoverable_dispatch_state(job: SearchIndexJob) -> bool:
+    if job.execution_certainty is not None:
+        return (
+            job.execution_certainty
+            != ModelUsageExecutionCertainty.CONFIRMED_NOT_EXECUTED.value
+        )
+    return job.request_sent is True
+
+
 def _attempt_output_is_unrecoverable(db: Session, *, job: SearchIndexJob) -> bool:
+    if _job_has_unrecoverable_dispatch_state(job):
+        return True
     if not job.usage_attempt_key:
         return False
     event = db.scalar(
@@ -2164,13 +2198,15 @@ def _mark_job_failure_in_session(
     increment_provider_attempt: bool,
     vector_status: str = "failed",
     failure: EmbeddingUnavailableError | None = None,
+    preserve_failure_diagnostics: bool = False,
     now: datetime,
 ) -> None:
     job.status = "failed"
     job.vector_status = vector_status
     job.error = error
     job.error_code = error_code
-    _set_job_failure_diagnostics(job, failure)
+    if not preserve_failure_diagnostics:
+        _set_job_failure_diagnostics(job, failure)
     if increment_provider_attempt:
         job.attempt_count = (job.attempt_count or 0) + 1
     job.locked_at = None
@@ -2184,8 +2220,10 @@ def _mark_terminal_missing_output(job: SearchIndexJob, *, now: datetime) -> None
         error="嵌入结果无法恢复，请更新内容后重试",
         error_code=EMBEDDING_OUTPUT_UNAVAILABLE,
         increment_provider_attempt=False,
+        preserve_failure_diagnostics=True,
         now=now,
     )
+    job.attempt_count = max(job.attempt_count or 0, MAX_ATTEMPTS)
 
 
 def _set_job_failure_diagnostics(

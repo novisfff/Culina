@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+import json
 import logging
 from typing import Any, Callable, Literal, Sequence
 
@@ -518,6 +519,32 @@ def normalize_llm_token_usage(raw_usage: object) -> tuple[UsageMeterQuantity, ..
             source=source,
         ),
     )
+
+
+def estimate_llm_output_tokens(
+    output_text: str,
+    tool_calls: Sequence[Mapping[str, Any]] = (),
+) -> int:
+    char_count = len(output_text or "")
+    for call in tool_calls:
+        if not isinstance(call, Mapping):
+            continue
+        name = call.get("name")
+        if name:
+            char_count += len(str(name))
+        raw = call.get("_raw")
+        raw_args = raw.get("arguments") if isinstance(raw, Mapping) else None
+        if isinstance(raw_args, str) and raw_args:
+            char_count += len(raw_args)
+            continue
+        args = call.get("args")
+        if args is not None and args != {}:
+            char_count += len(
+                json.dumps(args, ensure_ascii=False, separators=(",", ":"), sort_keys=True, default=str)
+            )
+    if char_count <= 0:
+        return 0
+    return max(1, (char_count + 3) // 4)
 
 
 def build_llm_usage_meters(

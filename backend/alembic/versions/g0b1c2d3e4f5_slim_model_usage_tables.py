@@ -85,8 +85,43 @@ def _drop_obsolete_event_columns(bind: sa.Connection) -> None:
         op.drop_column("model_usage_events", col)
 
 
+def _unblock_legacy_budget_blocked_search_jobs(bind: sa.Connection) -> None:
+    inspector = sa.inspect(bind)
+    existing_tables = set(inspector.get_table_names())
+    if "search_index_jobs" in existing_tables:
+        job_columns = {col["name"] for col in inspector.get_columns("search_index_jobs")}
+        assignments = [
+            "status = 'queued'",
+            "vector_status = 'pending'",
+            "error = NULL",
+            "error_code = NULL",
+            "locked_at = NULL",
+            "started_at = NULL",
+            "completed_at = NULL",
+        ]
+        if "budget_blocked_period_start" in job_columns:
+            assignments.append("budget_blocked_period_start = NULL")
+        if "budget_blocked_policy_version_id" in job_columns:
+            assignments.append("budget_blocked_policy_version_id = NULL")
+        bind.execute(
+            sa.text(
+                f"UPDATE search_index_jobs SET {', '.join(assignments)} "
+                "WHERE status = 'budget_blocked'"
+            )
+        )
+    if "family_search_profile_documents" in existing_tables:
+        bind.execute(
+            sa.text(
+                "UPDATE family_search_profile_documents "
+                "SET status = 'pending', error_code = NULL "
+                "WHERE status = 'budget_blocked'"
+            )
+        )
+
+
 def upgrade() -> None:
     bind = op.get_bind()
+    _unblock_legacy_budget_blocked_search_jobs(bind)
     _drop_obsolete_event_columns(bind)
 
     inspector = sa.inspect(bind)

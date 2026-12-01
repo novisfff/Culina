@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -393,3 +394,407 @@ def test_normalize_llm_token_usage_handles_chat_and_responses_shapes() -> None:
     est_map = {m.meter: m.quantity for m in est_meters}
     assert est_map[ModelUsageMeter.UNCACHED_INPUT_TOKENS] == Decimal("50.000000")
     assert est_map[ModelUsageMeter.OUTPUT_TOKENS] == Decimal("20.000000")
+
+
+def test_estimate_llm_output_tokens_counts_pure_tool_call_arguments(
+    model_usage_db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider
+    from app.ai.runtime.openai_responses import OpenAIResponsesChatProvider
+    from app.ai.tools.base import ToolDefinition
+    from app.services.family_model_settings.types import (
+        ResolvedCapabilityBinding,
+        ResolvedProviderEndpoint,
+    )
+    from app.services.model_usage.simple_recorder import estimate_llm_output_tokens
+
+    assert estimate_llm_output_tokens("", ()) == 0
+
+    chat_tokens = estimate_llm_output_tokens(
+        "",
+        [{"id": "call_1", "name": "create_recipe_draft", "args": {"notes": "a" * 800}}],
+    )
+    assert chat_tokens >= 200
+
+    responses_tokens = estimate_llm_output_tokens(
+        "",
+        [
+            {
+                "id": "fc_1",
+                "name": "create_recipe_draft",
+                "args": {},
+                "_raw": {"arguments": '{"notes":"' + ("b" * 800) + '"}'},
+            }
+        ],
+    )
+    assert responses_tokens >= 200
+
+    # End-to-end Chat & Responses pure tool-call round with missing provider usage.
+    monkeypatch.setattr(
+        "app.services.model_usage.simple_recorder.get_settings",
+        lambda: SimpleNamespace(model_usage_mode="simple"),
+    )
+    family, user, price_version = _seed_family_and_price(model_usage_db)
+    engine = model_usage_db.get_bind()
+    from sqlalchemy.orm import sessionmaker
+
+    session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    binding = ResolvedCapabilityBinding(
+        family_id=family.id,
+        capability="llm",
+        variant_key="primary",
+        config_revision_id="rev-simple-1",
+        provider_profile_id="profile-openai",
+        provider_profile_version_id="profile-ver-1",
+        adapter_kind="openai_compatible_http",
+        auth_mode="no_auth",
+        endpoint=ResolvedProviderEndpoint(
+            normalized_url="https://provider.example/v1",
+            scheme="https",
+            host="provider.example",
+            port=443,
+            base_path="/v1",
+            resolved_addresses=("93.184.216.34",),
+            private_target=False,
+        ),
+        websocket_endpoint=None,
+        requested_model="gpt-4o",
+        billing_model="gpt-4o",
+        billing_scheme_key="llm-split-v1",
+        options={},
+    )
+    tool_def = ToolDefinition(
+        name="save_note",
+        display_name="Save note",
+        description="Save a note",
+        input_schema={"type": "object", "properties": {"notes": {"type": "string"}}},
+        output_schema={"type": "object"},
+        permission="member",
+        side_effect="read",
+        handler=lambda _ctx, _args: {"ok": True},
+    )
+    big_args = json.dumps({"notes": "x" * 800})
+    attribution = UsageAttribution(
+        family_id=family.id,
+        attribution_kind=ModelUsageAttributionKind.USER,
+        actor_user_id=user.id,
+        operation_source=ModelUsageOperationSource.INTERACTIVE,
+        logical_operation_id="op-tool-only",
+    )
+
+    chat_provider = OpenAICompatibleChatProvider(
+        model_name="gpt-4o",
+        api_key="test-key",
+        binding=binding,
+        transport=SimpleNamespace(),
+        resolve_dispatch_credential=lambda _binding, _session: None,
+        usage_session_factory=session_factory,
+    )
+    chat_rounds = iter(
+        [
+            [
+                {
+                    "id": "chatcmpl-1",
+                    "model": "gpt-4o",
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_chat_1",
+                                        "function": {"name": "save_note", "arguments": big_args},
+                                    }
+                                ]
+                            }
+                        }
+                    ],
+                }
+            ],
+            [
+                {
+                    "id": "chatcmpl-2",
+                    "model": "gpt-4o",
+                    "choices": [{"delta": {"content": "已保存"}}],
+                }
+            ],
+        ]
+    )
+    monkeypatch.setattr(chat_provider, "_send_chat_request", lambda *, request: iter(next(chat_rounds)))
+    chat_result = chat_provider.generate_with_tools(
+        system="sys",
+        user="hi",
+        tools=lambda: [tool_def],
+        tool_handler=lambda name, args: {"ok": True},
+        usage_attribution=attribution,
+    )
+    assert chat_result.status == "completed"
+
+    chat_event = model_usage_db.scalar(
+        select(ModelUsageEvent).where(ModelUsageEvent.provider_request_id == "chatcmpl-1")
+    )
+    assert chat_event is not None
+    chat_output_meter = model_usage_db.scalar(
+        select(ModelUsageEventMeter).where(
+            ModelUsageEventMeter.event_id == chat_event.id,
+            ModelUsageEventMeter.meter == ModelUsageMeter.OUTPUT_TOKENS,
+        )
+    )
+    assert chat_output_meter is not None
+    assert chat_output_meter.quantity >= Decimal("200")
+
+    responses_provider = OpenAIResponsesChatProvider(
+        model_name="gpt-4o",
+        api_key="test-key",
+        binding=binding,
+        transport=SimpleNamespace(),
+        resolve_dispatch_credential=lambda _binding, _session: None,
+        usage_session_factory=session_factory,
+    )
+    resp_rounds = iter(
+        [
+            [
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp-1",
+                        "model": "gpt-4o",
+                        "output": [
+                            {
+                                "type": "function_call",
+                                "call_id": "call_resp_1",
+                                "name": "save_note",
+                                "arguments": big_args,
+                            }
+                        ],
+                    },
+                }
+            ],
+            [
+                {"type": "response.output_text.delta", "delta": "已完成"},
+                {
+                    "type": "response.completed",
+                    "response": {"id": "resp-2", "model": "gpt-4o", "output": []},
+                },
+            ],
+        ]
+    )
+    monkeypatch.setattr(
+        responses_provider,
+        "_send_responses_request",
+        lambda *, request: iter(next(resp_rounds)),
+    )
+    resp_result = responses_provider.generate_with_tools(
+        system="sys",
+        user="hi",
+        tools=lambda: [tool_def],
+        tool_handler=lambda name, args: {"ok": True},
+        usage_attribution=attribution,
+    )
+    assert resp_result.status == "completed"
+
+    resp_event = model_usage_db.scalar(
+        select(ModelUsageEvent).where(ModelUsageEvent.provider_request_id == "resp-1")
+    )
+    assert resp_event is not None
+    resp_output_meter = model_usage_db.scalar(
+        select(ModelUsageEventMeter).where(
+            ModelUsageEventMeter.event_id == resp_event.id,
+            ModelUsageEventMeter.meter == ModelUsageMeter.OUTPUT_TOKENS,
+        )
+    )
+    assert resp_output_meter is not None
+    assert resp_output_meter.quantity >= Decimal("200")
+
+
+def test_off_mode_skips_subject_writes_on_bootstrap_and_member_creation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.api.family import create_member
+    from app.core.enums import UserRole
+    from app.db.base import Base
+    from app.models.domain import Membership, User
+    from app.models.model_usage import ModelUsageSubject
+    from app.schemas.family import CreateMemberRequest
+    from app.services.bootstrap import initialize_configured_admin
+
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        future=True,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    SessionFactory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    fake_settings = SimpleNamespace(
+        model_usage_mode="off",
+        initial_admin_username="admin_off",
+        initial_admin_password="OffPassword123!",
+        initial_admin_display_name="管理员",
+        initial_admin_email="",
+        initial_admin_phone="",
+        initial_family_name="测试家庭",
+        initial_family_motto="",
+        initial_family_location="",
+    )
+    monkeypatch.setattr("app.services.bootstrap.get_settings", lambda: fake_settings)
+    monkeypatch.setattr("app.services.model_usage.simple_recorder.get_settings", lambda: fake_settings)
+
+    try:
+        with SessionFactory() as db:
+            created = initialize_configured_admin(db)
+            assert created is True
+            assert db.query(ModelUsageSubject).count() == 0
+
+            owner = db.scalar(select(User).where(User.username == "admin_off"))
+            owner_membership = db.scalar(select(Membership).where(Membership.user_id == owner.id))
+            assert owner is not None and owner_membership is not None
+
+            create_member(
+                payload=CreateMemberRequest(
+                    username="member_off",
+                    display_name="成员",
+                    password="MemberPassword123!",
+                    role=UserRole.MEMBER,
+                ),
+                auth=(owner, owner_membership),
+                db=db,
+            )
+            assert db.query(ModelUsageSubject).count() == 0
+    finally:
+        engine.dispose()
+
+
+def test_g0b1c2d3e4f5_upgrade_resets_legacy_budget_blocked_search_state_idempotently() -> None:
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session as OrmSession
+    from sqlalchemy.pool import StaticPool
+
+    from app.core.enums import FamilyModelSearchProfileStatus
+    from app.db.base import Base
+    from app.models.domain import Family, SearchDocument, SearchIndexJob
+    from app.models.family_model_settings import (
+        FamilySearchProfile,
+        FamilySearchProfileDocument,
+    )
+
+    migration_path = (
+        Path(__file__).resolve().parents[2]
+        / "alembic"
+        / "versions"
+        / "g0b1c2d3e4f5_slim_model_usage_tables.py"
+    )
+    spec = importlib.util.spec_from_file_location("g0b1c2d3e4f5_mod", migration_path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        future=True,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    try:
+        with OrmSession(engine) as seed_db:
+            seed_db.add(Family(id="fam-mig", name="测试家庭", motto="", location=""))
+            seed_db.flush()
+            seed_db.add(
+                SearchDocument(
+                    id="sdoc-1",
+                    family_id="fam-mig",
+                    entity_type="ingredient",
+                    entity_id="ing-1",
+                    title_text="番茄",
+                    keyword_text="番茄",
+                    detail_text="",
+                    semantic_text="番茄",
+                    metadata_json={},
+                    content_hash="hash-1",
+                    document_builder_version="v1",
+                )
+            )
+            seed_db.add(
+                FamilySearchProfile(
+                    id="sprof-1",
+                    family_id="fam-mig",
+                    provider_profile_id="prof-1",
+                    provider_profile_version_id="pver-1",
+                    adapter_kind="openai_compatible_http",
+                    embedding_model="emb",
+                    dimensions=2,
+                    distance="Cosine",
+                    document_builder_version="v1",
+                    index_identity_checksum="idx-chk",
+                    qdrant_collection="col-1",
+                    status=FamilyModelSearchProfileStatus.ACTIVE,
+                )
+            )
+            seed_db.flush()
+            seed_db.add(
+                FamilySearchProfileDocument(
+                    id="spdoc-1",
+                    family_id="fam-mig",
+                    search_profile_id="sprof-1",
+                    search_document_id="sdoc-1",
+                    content_hash="hash-1",
+                    generation=1,
+                    status="budget_blocked",
+                    error_code="model_usage_budget_exceeded",
+                )
+            )
+            seed_db.add(
+                SearchIndexJob(
+                    id="sjob-1",
+                    family_id="fam-mig",
+                    search_profile_id="sprof-1",
+                    user_id="user-1",
+                    status="budget_blocked",
+                    entity_type="ingredient",
+                    entity_id="ing-1",
+                    target_name="番茄",
+                    vector_status="pending",
+                    error="预算受限",
+                    error_code="model_usage_budget_exceeded",
+                    budget_blocked_period_start=NOW,
+                    budget_blocked_policy_version_id="pol-ver-1",
+                )
+            )
+            seed_db.commit()
+
+        with engine.begin() as conn:
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                migration.upgrade()
+                migration.upgrade()
+
+        with engine.connect() as conn:
+            job_row = conn.execute(
+                text(
+                    "SELECT status, vector_status, error, error_code, "
+                    "budget_blocked_period_start, budget_blocked_policy_version_id "
+                    "FROM search_index_jobs WHERE id = 'sjob-1'"
+                )
+            ).one()
+            assert tuple(job_row) == ("queued", "pending", None, None, None, None)
+
+            doc_row = conn.execute(
+                text(
+                    "SELECT status, error_code FROM family_search_profile_documents "
+                    "WHERE id = 'spdoc-1'"
+                )
+            ).one()
+            assert tuple(doc_row) == ("pending", None)
+    finally:
+        engine.dispose()

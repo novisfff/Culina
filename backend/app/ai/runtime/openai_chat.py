@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, Callable
 
 from sqlalchemy.orm import Session
@@ -56,6 +56,7 @@ from app.services.model_usage.errors import ModelUsageContractError, ModelUsageE
 from app.services.model_usage.simple_recorder import (
     build_llm_usage_meters,
     build_simple_usage_record_for_binding,
+    estimate_llm_output_tokens,
     record_simple_usage,
 )
 from app.services.model_usage.types import UsageAttribution
@@ -254,6 +255,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         messages: list[dict[str, Any]],
         raw_usage: Any | None,
         output_text: str,
+        tool_calls: Sequence[Mapping[str, Any]] = (),
         reported_model: str | None,
         provider_request_id: str | None,
         dispatched_at: datetime,
@@ -262,7 +264,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         if usage_attribution is None or binding is None:
             return
         estimated_input = max(1, (len(canonical_json(messages)) + 3) // 4)
-        estimated_output = max(0, (len(output_text) + 3) // 4)
+        estimated_output = estimate_llm_output_tokens(output_text, tool_calls)
         meters, measurement_status, estimation_reason = build_llm_usage_meters(
             raw_usage,
             estimated_input_tokens=estimated_input,
@@ -532,6 +534,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
                         messages=request_messages,
                         raw_usage=response.token_usage,
                         output_text=response.text,
+                        tool_calls=response.tool_calls,
                         reported_model=response.reported_model,
                         provider_request_id=response.provider_request_id,
                         dispatched_at=dispatched_at,

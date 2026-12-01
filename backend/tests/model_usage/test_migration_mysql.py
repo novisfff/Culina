@@ -477,8 +477,9 @@ def test_mysql_upgrade_to_head_slims_model_usage_tables(
     mysql_alembic_database: MySqlAlembicDatabase,
 ) -> None:
     database = mysql_alembic_database
-    database.upgrade("f9a0b1c2d3e4")
+    database.upgrade("1c2d3e4f5a6b")
     database.seed_existing_families()
+    database.upgrade("f9a0b1c2d3e4")
     context = _claim_context(database)
     _insert_event(
         database,
@@ -486,6 +487,21 @@ def test_mysql_upgrade_to_head_slims_model_usage_tables(
         row_id="event-pre-slim",
         attempt_key="pre-slim-attempt-1",
         client_attempt_id="mua-pre-slim",
+    )
+    database.execute(
+        """
+        INSERT INTO search_index_jobs (
+            id, family_id, user_id, entity_type, entity_id, target_name, status,
+            vector_status, attempt_count, error, error_code,
+            budget_blocked_period_start, budget_blocked_policy_version_id,
+            created_at, updated_at
+        ) VALUES (
+            'job-legacy-blocked', :family_id, 'user-a', 'ingredient', 'ing-legacy', '番茄',
+            'budget_blocked', 'pending', 0, '预算受限', 'model_usage_budget_exceeded',
+            :now, :policy_version_id, :now, :now
+        )
+        """,
+        context,
     )
 
     database.upgrade("head")
@@ -522,3 +538,8 @@ def test_mysql_upgrade_to_head_slims_model_usage_tables(
         assert dropped_col not in event_columns
 
     assert database.scalar("SELECT COUNT(*) FROM model_usage_events WHERE id = 'event-pre-slim'") == 1
+    assert database.rows(
+        "SELECT status, vector_status, error, error_code, "
+        "budget_blocked_period_start, budget_blocked_policy_version_id "
+        "FROM search_index_jobs WHERE id = 'job-legacy-blocked'"
+    ) == [("queued", "pending", None, None, None, None)]

@@ -272,15 +272,6 @@ class FamilyModelConfigurationResolver:
         binding: ResolvedCapabilityBinding | ResolvedSearchProfile,
         credential_secret_version_id: str | None,
     ) -> DispatchCredential:
-        if binding.auth_mode == "no_auth":
-            if credential_secret_version_id is not None:
-                raise FamilyModelSecretUnavailable()
-            return DispatchCredential(
-                family_id=binding.family_id,
-                provider_profile_id=binding.provider_profile_id,
-                secret_version_id=None,
-                api_key=None,
-            )
         profile = require_provider_profile(
             self.db,
             family_id=binding.family_id,
@@ -300,6 +291,16 @@ class FamilyModelConfigurationResolver:
                 or profile_version.credential_scope_checksum != profile.credential_scope_checksum
             ):
                 raise FamilyModelSecretUnavailable()
+        if binding.auth_mode == "no_auth":
+            if credential_secret_version_id is not None:
+                raise FamilyModelSecretUnavailable()
+            return DispatchCredential(
+                family_id=binding.family_id,
+                provider_profile_id=binding.provider_profile_id,
+                secret_version_id=None,
+                api_key=None,
+            )
+        if credential_secret_version_id is None:
             version = get_current_provider_secret_version(
                 self.db,
                 family_id=binding.family_id,

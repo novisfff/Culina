@@ -14,6 +14,7 @@ from app.db.advisory_lock import mysql_advisory_lock_for_session
 from app.db.transactions import commit_session
 from app.models.domain import Family, Membership, User, UserCredential
 from app.models.family_model_settings import FamilyModelSettings
+from app.services.model_usage.simple_recorder import is_model_usage_enabled
 from app.services.model_usage.subjects import ensure_user_subject
 
 BOOTSTRAP_MYSQL_LOCK_NAME = "culina:bootstrap_admin"
@@ -119,11 +120,12 @@ def initialize_configured_admin(db: Session, *, commit: bool = True) -> bool:
                 )
                 db.add_all([credential, membership])
                 db.flush()
-                ensure_user_subject(
-                    db,
-                    family_id=family.id,
-                    user_id=user.id,
-                )
+                if is_model_usage_enabled(settings):
+                    ensure_user_subject(
+                        db,
+                        family_id=family.id,
+                        user_id=user.id,
+                    )
         except IntegrityError:
             if not use_savepoint:
                 db.rollback()

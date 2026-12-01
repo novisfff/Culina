@@ -545,3 +545,240 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
         # must ALL respect the 30s backoff even with attempt_count=1; fresh canonical
         # jobs claim ahead of cooled-down retries.
         self.assertEqual(claimed, ["job-canonical-fresh", "job-qdrant-cooled-down"])
+
+    def test_uncertain_embedding_failure_never_auto_resends_while_confirmed_not_executed_retries(
+        self,
+    ) -> None:
+        from app.services.search.embeddings import EmbeddingUnavailableError
+
+        with self.SessionLocal() as db:
+            profile = FamilySearchProfile(
+                id="profile-uncertain-guard",
+                family_id=self.family.id,
+                provider_profile_id="provider-uncertain-guard",
+                provider_profile_version_id="provider-ver-uncertain-guard",
+                adapter_kind="openai_compatible_http",
+                embedding_model="embed-guard",
+                dimensions=2,
+                distance="Cosine",
+                document_builder_version="v1",
+                index_identity_checksum="checksum-uncertain-guard",
+                qdrant_collection="culina_uncertain_guard",
+                status=FamilyModelSearchProfileStatus.ACTIVE,
+            )
+            db.add(profile)
+            upsert_search_document(
+                db,
+                SearchDocumentPayload(
+                    family_id=self.family.id,
+                    entity_type="ingredient",
+                    entity_id="ing-uncertain",
+                    title_text="番茄",
+                    keyword_text="番茄",
+                    detail_text="",
+                    semantic_text="食材：番茄",
+                    metadata_json={},
+                    content_hash="hash-ing-uncertain",
+                ),
+            )
+            db.flush()
+            doc = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.family_id == self.family.id,
+                    SearchDocument.entity_id == "ing-uncertain",
+                )
+            )
+            assert doc is not None
+            profile_doc = FamilySearchProfileDocument(
+                id="pdoc-uncertain",
+                family_id=self.family.id,
+                search_profile_id=profile.id,
+                search_document_id=doc.id,
+                content_hash=doc.content_hash,
+                generation=1,
+                status="pending",
+            )
+            db.add(profile_doc)
+            job = SearchIndexJob(
+                id="job-uncertain-embedding",
+                family_id=self.family.id,
+                search_profile_id=profile.id,
+                price_version_id="price-ver-uncertain",
+                document_generation=1,
+                user_id=self.user.id,
+                status="queued",
+                entity_type="ingredient",
+                entity_id="ing-uncertain",
+                target_name="番茄",
+                vector_status="pending",
+                attempt_count=0,
+            )
+            db.add(job)
+            db.commit()
+
+        class _FailingEmbeddingClient:
+            def __init__(self, certainty: str) -> None:
+                self.certainty = certainty
+                self.calls: list[str] = []
+
+            def embed_text(self, text: str, **kwargs):
+                self.calls.append(str(kwargs.get("attempt_key")))
+                raise EmbeddingUnavailableError(
+                    "connection dropped",
+                    code="search_embedding_transport_uncertain",
+                    request_sent=True,
+                    execution_certainty=self.certainty,
+                )
+
+        uncertain_client = _FailingEmbeddingClient("unknown")
+        with self.SessionLocal() as db:
+            first_claimed = claim_pending_search_index_jobs(db, limit=5)
+        self.assertEqual(first_claimed, ["job-uncertain-embedding"])
+        process_search_index_job(
+            "job-uncertain-embedding",
+            session_factory=self.SessionLocal,
+            claimed=True,
+            embedding_client=uncertain_client,
+        )
+        self.assertEqual(len(uncertain_client.calls), 1)
+
+        # Next poll must NOT claim the uncertain failed job.
+        with self.SessionLocal() as db:
+            second_claimed = claim_pending_search_index_jobs(db, limit=5)
+            persisted = db.get(SearchIndexJob, "job-uncertain-embedding")
+            assert persisted is not None
+            self.assertEqual(persisted.status, "failed")
+            self.assertIs(persisted.request_sent, True)
+            self.assertEqual(persisted.execution_certainty, "unknown")
+        self.assertEqual(second_claimed, [])
+
+        # Even a direct re-invocation must NOT issue a second provider request.
+        process_search_index_job(
+            "job-uncertain-embedding",
+            session_factory=self.SessionLocal,
+            claimed=False,
+            embedding_client=uncertain_client,
+        )
+        self.assertEqual(len(uncertain_client.calls), 1)
+
+        # Contrast: confirmed_not_executed (e.g. HTTP 429) IS safe to auto-retry.
+        with self.SessionLocal() as db:
+            retryable_job = SearchIndexJob(
+                id="job-confirmed-not-executed",
+                family_id=self.family.id,
+                search_profile_id=profile.id,
+                price_version_id="price-ver-uncertain",
+                document_generation=1,
+                user_id=self.user.id,
+                status="failed",
+                entity_type="ingredient",
+                entity_id="ing-uncertain",
+                target_name="番茄",
+                vector_status="failed",
+                attempt_count=1,
+                request_sent=True,
+                execution_certainty="confirmed_not_executed",
+            )
+            db.add(retryable_job)
+            db.commit()
+        with self.SessionLocal() as db:
+            claimed_safe = claim_pending_search_index_jobs(db, limit=5)
+        self.assertEqual(claimed_safe, ["job-confirmed-not-executed"])
+
+    def test_enqueue_does_not_reuse_legacy_budget_blocked_job_and_manual_retry_unblocks_it(
+        self,
+    ) -> None:
+        from app.services.search.jobs import (
+            enqueue_search_profile_document_job,
+            retry_failed_search_index_job,
+        )
+
+        with self.SessionLocal() as db:
+            profile = FamilySearchProfile(
+                id="profile-legacy-blocked",
+                family_id=self.family.id,
+                provider_profile_id="provider-legacy-blocked",
+                provider_profile_version_id="provider-ver-legacy-blocked",
+                adapter_kind="openai_compatible_http",
+                embedding_model="embed-legacy",
+                dimensions=2,
+                distance="Cosine",
+                document_builder_version="v1",
+                index_identity_checksum="checksum-legacy-blocked",
+                qdrant_collection="culina_legacy_blocked",
+                status=FamilyModelSearchProfileStatus.ACTIVE,
+            )
+            db.add(profile)
+            upsert_search_document(
+                db,
+                SearchDocumentPayload(
+                    family_id=self.family.id,
+                    entity_type="ingredient",
+                    entity_id="ing-legacy-blocked",
+                    title_text="黄瓜",
+                    keyword_text="黄瓜",
+                    detail_text="",
+                    semantic_text="食材：黄瓜",
+                    metadata_json={},
+                    content_hash="hash-ing-legacy-blocked",
+                ),
+            )
+            db.flush()
+            doc = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.family_id == self.family.id,
+                    SearchDocument.entity_id == "ing-legacy-blocked",
+                )
+            )
+            assert doc is not None
+            profile_doc = FamilySearchProfileDocument(
+                id="pdoc-legacy-blocked",
+                family_id=self.family.id,
+                search_profile_id=profile.id,
+                search_document_id=doc.id,
+                content_hash=doc.content_hash,
+                generation=2,
+                status="budget_blocked",
+                error_code="model_usage_budget_exceeded",
+            )
+            db.add(profile_doc)
+            blocked_job = SearchIndexJob(
+                id="job-legacy-budget-blocked",
+                family_id=self.family.id,
+                search_profile_id=profile.id,
+                config_revision_id="rev-legacy",
+                price_version_id="price-legacy",
+                document_generation=1,
+                user_id=self.user.id,
+                status="budget_blocked",
+                entity_type="ingredient",
+                entity_id="ing-legacy-blocked",
+                target_name="黄瓜",
+                vector_status="pending",
+                error_code="model_usage_budget_exceeded",
+            )
+            db.add(blocked_job)
+            db.commit()
+
+            # Re-enqueuing after an edit must create a fresh queued job instead of reusing budget_blocked.
+            fresh = enqueue_search_profile_document_job(
+                db,
+                profile=profile,
+                profile_document=profile_doc,
+                config_revision_id="rev-legacy",
+                price_version_id="price-legacy",
+                user_id=self.user.id,
+                target_name="黄瓜",
+            )
+            self.assertNotEqual(fresh.id, blocked_job.id)
+            self.assertEqual(fresh.status, "queued")
+
+            # Manual retry must also accept legacy budget_blocked jobs.
+            retried = retry_failed_search_index_job(
+                db,
+                family_id=self.family.id,
+                job_id=blocked_job.id,
+            )
+            assert retried is not None
+            self.assertEqual(retried.status, "queued")
+            self.assertEqual(profile_doc.status, "pending")

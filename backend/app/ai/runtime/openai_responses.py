@@ -5,7 +5,7 @@ from app.ai.runtime.execution_guard import check_dispatch_guard
 from datetime import datetime
 import json
 import logging
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from typing import Any, Callable
 
 from sqlalchemy.orm import Session
@@ -55,6 +55,7 @@ from app.services.model_usage.errors import ModelUsageContractError, ModelUsageE
 from app.services.model_usage.simple_recorder import (
     build_llm_usage_meters,
     build_simple_usage_record_for_binding,
+    estimate_llm_output_tokens,
     record_simple_usage,
 )
 from app.services.model_usage.types import UsageAttribution
@@ -356,16 +357,16 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
                 )
 
             response_text = "".join(streamed_text_this_round).strip() or None
+            response_tool_calls = self._dedupe_responses_tool_calls(
+                response_tool_calls + self._responses_function_calls_from_response(completed_response)
+            )
             self._record_simple_responses_usage(
                 usage_attribution=usage_attribution,
                 request_input=request_input,
                 completed_response=completed_response,
                 output_text=response_text or "",
+                tool_calls=response_tool_calls,
                 dispatched_at=dispatched_at,
-            )
-
-            response_tool_calls = self._dedupe_responses_tool_calls(
-                response_tool_calls + self._responses_function_calls_from_response(completed_response)
             )
             if exchange is not None:
                 token_usage = (
@@ -535,6 +536,7 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         request_input: list[dict[str, Any]],
         completed_response: Any | None,
         output_text: str,
+        tool_calls: Sequence[Mapping[str, Any]] = (),
         dispatched_at: datetime,
     ) -> None:
         binding = getattr(self, "binding", None)
@@ -546,7 +548,7 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
             else None
         )
         estimated_input = max(1, (len(canonical_json(request_input)) + 3) // 4)
-        estimated_output = max(0, (len(output_text) + 3) // 4)
+        estimated_output = estimate_llm_output_tokens(output_text, tool_calls)
         meters, measurement_status, estimation_reason = build_llm_usage_meters(
             raw_usage,
             estimated_input_tokens=estimated_input,
