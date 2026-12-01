@@ -16,6 +16,7 @@ import type {
 } from '../../api/types';
 import { isApiError } from '../../api/request';
 import type { NoticeState } from '../../hooks/useNotice';
+import type { FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
 import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
 import type { HomeActionCompletionSummary, HomePlanAddFormState } from './useHomeDashboardState';
 
@@ -88,7 +89,7 @@ export function useHomeDashboardActions(input: {
   showNotice: (notice: NoticeState) => void;
   selectedActionGroup: InventoryActionGroup | null;
   homePlanDetailItem: FoodPlanItem | null;
-  homePlanDetailForm: { planDate: string; mealType: FoodPlanItem['meal_type']; note: string };
+  homePlanDetailForm: FoodPlanDetailFormState;
   homePlanAddFood: Food | null;
   homePlanAddForm: HomePlanAddFormState;
   disposeExpiredInventory: (payload: DisposeExpiredInventoryRequest) => Promise<unknown>;
@@ -120,7 +121,7 @@ export function useHomeDashboardActions(input: {
   setActionDialogError: (message: string | null) => void;
   setActionDialogConflict: (state: 'none' | 'review_again') => void;
   updateFoodPlanItem: (itemId: string, payload: UpdateFoodPlanItemPayload) => Promise<unknown>;
-  deleteFoodPlanItem: (itemId: string) => Promise<unknown>;
+  deleteFoodPlanItem: (itemId: string, expectedRowVersion: number) => Promise<unknown>;
   createFoodPlanItem: (payload: CreateFoodPlanItemPayload) => Promise<unknown>;
   /** Non-Recipe plan completion owner (Task 14). Never publishes ordinary record undo. */
   completeFoodPlanItem: (itemId: string, payload: CompleteFoodPlanItemPayload) => Promise<MealLog>;
@@ -426,6 +427,7 @@ export function useHomeDashboardActions(input: {
         plan_date: input.homePlanDetailForm.planDate,
         meal_type: input.homePlanDetailForm.mealType,
         note: input.homePlanDetailForm.note.trim(),
+        expected_row_version: input.homePlanDetailForm.baseRowVersion,
       });
       input.setIsHomePlanDetailEditing(false);
     } catch (reason) {
@@ -435,7 +437,7 @@ export function useHomeDashboardActions(input: {
 
   async function deleteHomePlanDetail(item: FoodPlanItem) {
     try {
-      await input.deleteFoodPlanItem(item.id);
+      await input.deleteFoodPlanItem(item.id, item.row_version);
       input.closeHomePlanDetail();
     } catch (reason) {
       input.showNotice({ tone: 'danger', title: '删除餐食计划失败', message: messageOf(reason, '删除餐食计划失败') });

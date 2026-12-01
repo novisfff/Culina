@@ -77,7 +77,8 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
         food = self.create_stock_food()
         plan = self.create_plan(food["id"])
         response = self.client.patch(
-            f"/api/food-plan/{plan['id']}", json={"status": "cooked", "note": "不应落库"}
+            f"/api/food-plan/{plan['id']}",
+            json={"status": "cooked", "note": "不应落库", "expected_row_version": plan["row_version"]},
         )
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()["detail"]["code"], "food_plan_completion_required")

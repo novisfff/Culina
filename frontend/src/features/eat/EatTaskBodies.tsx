@@ -18,6 +18,7 @@ import type {
 import type {
   Food,
   FoodPlanItem,
+  UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
 import type {
   CompleteFoodPlanItemPayload,
@@ -168,9 +169,9 @@ export function buildEatTaskBodies(args: {
   previewCookRecipe: (recipeId: string, payload: CookRecipePreviewRequest) => Promise<CookRecipePreviewResponse>;
   updateFoodPlanItem: (
     itemId: string,
-    payload: { plan_date?: string; meal_type?: MealType; note?: string },
+    payload: UpdateFoodPlanItemPayload,
   ) => Promise<unknown>;
-  deleteFoodPlanItem: (itemId: string) => Promise<unknown>;
+  deleteFoodPlanItem: (itemId: string, expectedRowVersion: number) => Promise<unknown>;
   createFoodPlanItem: (payload: {
     food_id: string;
     plan_date: string;
@@ -278,6 +279,14 @@ export function buildEatTaskBodies(args: {
           onClose={args.onClose}
           onUpdate={args.updateFoodPlanItem}
           onDelete={args.deleteFoodPlanItem}
+          onOpenMealRecord={
+            args.onViewMealLog && resolved.item.meal_log_id
+              ? () => {
+                  const mealLogId = resolved.item.meal_log_id;
+                  if (mealLogId) args.onViewMealLog?.(mealLogId);
+                }
+              : undefined
+          }
           onComplete={async (item, target) => {
             // Recipe plan opens cook; non-recipe uses completeFoodPlanItem.
             // Never publishes ordinary record undo (caller may open enrichment).

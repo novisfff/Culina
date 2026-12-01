@@ -265,7 +265,10 @@ class SearchWritePathIndexingTestCase(RecipeApiTestCase):
             self.assertIn("周日晚餐安排", document.semantic_text)
             old_hash = document.content_hash
 
-        update_response = self.client.patch(f"/api/food-plan/{plan['id']}", json={"note": "改成周一晚餐", "status": "planned"})
+        update_response = self.client.patch(
+            f"/api/food-plan/{plan['id']}",
+            json={"note": "改成周一晚餐", "status": "planned", "expected_row_version": plan["row_version"]},
+        )
         self.assertEqual(update_response.status_code, 200, update_response.text)
         self._process_index_job("meal_plan", plan["id"])
         with self.SessionLocal() as db:
@@ -275,7 +278,10 @@ class SearchWritePathIndexingTestCase(RecipeApiTestCase):
             self.assertIn("改成周一晚餐", document.semantic_text)
             self.assertNotEqual(document.content_hash, old_hash)
 
-        delete_response = self.client.delete(f"/api/food-plan/{plan['id']}")
+        delete_response = self.client.delete(
+            f"/api/food-plan/{plan['id']}",
+            params={"expected_row_version": update_response.json()["row_version"]},
+        )
         self.assertEqual(delete_response.status_code, 204, delete_response.text)
         with self.SessionLocal() as db:
             document = db.scalar(select(SearchDocument).where(SearchDocument.entity_type == "meal_plan", SearchDocument.entity_id == plan["id"]))

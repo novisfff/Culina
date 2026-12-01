@@ -21,11 +21,13 @@ export type FoodPlanDetailWithCandidatesProps = {
   onChangeForm: (form: FoodPlanDetailFormState) => void;
   onEditingChange: (editing: boolean) => void;
   onResetEdit: () => void;
+  onReloadLatest?: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onComplete: (target?: {
     target_meal_log_id?: string | null;
     expected_meal_log_row_version?: number | null;
   }) => void;
+  onOpenMealRecord?: () => void;
   onDelete: () => void;
   resolveAssetUrl: (url: string) => string;
 };
@@ -109,8 +111,10 @@ export function FoodPlanDetailWithCandidates(props: FoodPlanDetailWithCandidates
       onChangeForm={props.onChangeForm}
       onEditingChange={props.onEditingChange}
       onResetEdit={props.onResetEdit}
+      onReloadLatest={props.onReloadLatest}
       onSubmit={props.onSubmit}
       onComplete={handleComplete}
+      onOpenMealRecord={props.onOpenMealRecord}
       onDelete={props.onDelete}
       resolveAssetUrl={props.resolveAssetUrl}
       overlayRootClassName="food-workspace-overlay-root"

@@ -49,7 +49,7 @@ describe('MealLogEnrichmentModel', () => {
       planItem: {
         id: 'plan-rice', family_id: 'family-1', user_id: 'user-1', food_id: 'food-rice', food_name: '米饭',
         food_type: 'selfMade', recipe_id: null, recipe_title: '', plan_date: currentMeal.date,
-        meal_type: currentMeal.meal_type, note: '', status: 'planned', created_at: '', updated_at: '2026-07-07T01:00:00Z',
+        meal_type: currentMeal.meal_type, note: '', status: 'planned', row_version: 1, created_at: '', updated_at: '2026-07-07T01:00:00Z',
       },
     })).toEqual({
       client_request_id: 'request-plan', date: currentMeal.date, meal_type: currentMeal.meal_type,

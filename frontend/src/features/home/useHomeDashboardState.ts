@@ -29,18 +29,20 @@ function createDefaultPlanAddForm(businessDateKey: string): HomePlanAddFormState
   };
 }
 
-function createPlanDetailForm(businessDateKey: string, item?: FoodPlanItem | null): FoodPlanDetailFormState {
+export function createHomePlanDetailForm(businessDateKey: string, item?: FoodPlanItem | null): FoodPlanDetailFormState {
   if (!item) {
     return {
       planDate: businessDateKey,
       mealType: 'dinner',
       note: '',
+      baseRowVersion: 1,
     };
   }
   return {
     planDate: item.plan_date < businessDateKey ? businessDateKey : item.plan_date,
     mealType: item.meal_type,
     note: item.note ?? '',
+    baseRowVersion: item.row_version,
   };
 }
 
@@ -93,7 +95,7 @@ export function useHomeDashboardState(input: {
     createDefaultPlanAddForm(businessDateKey),
   );
   const [homePlanDetailForm, setHomePlanDetailForm] = useState<FoodPlanDetailFormState>(() =>
-    createPlanDetailForm(businessDateKey),
+    createHomePlanDetailForm(businessDateKey),
   );
   const [isHomePlanDetailEditing, setIsHomePlanDetailEditing] = useState(false);
   const [selectedActionGroupId, setSelectedActionGroupId] = useState<string | null>(null);
@@ -215,7 +217,7 @@ export function useHomeDashboardState(input: {
 
   function openHomePlanDetail(item: FoodPlanItem) {
     setHomePlanDetailItemId(item.id);
-    setHomePlanDetailForm(createPlanDetailForm(businessDateKey, item));
+    setHomePlanDetailForm(createHomePlanDetailForm(businessDateKey, item));
     setIsHomePlanDetailEditing(false);
   }
 
@@ -226,7 +228,7 @@ export function useHomeDashboardState(input: {
 
   function resetHomePlanDetailForm(item?: FoodPlanItem | null) {
     if (!item) return;
-    setHomePlanDetailForm(createPlanDetailForm(businessDateKey, item));
+    setHomePlanDetailForm(createHomePlanDetailForm(businessDateKey, item));
     setIsHomePlanDetailEditing(false);
   }
 
