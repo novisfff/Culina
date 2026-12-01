@@ -24,9 +24,15 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
-from app.services.inventory_operation_locking import lock_inventory_targets
+from app.services.inventory_operation_locking import (
+    InventoryTargetNotFoundError,
+    lock_inventory_targets,
+)
 from app.services.shopping_writes import (
     ShoppingWriteValidationError,
+    find_open_untracked_merge_candidate,
+    find_open_untracked_merge_candidate_id,
+    merge_shopping_reasons,
     validate_shopping_quantity_and_unit,
 )
 
@@ -305,6 +311,56 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
     )
 
 
+def _extract_create_items(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
+    if payload.get("schemaVersion") == "shopping_list.v1":
+        items = payload.get("items")
+        if isinstance(items, list) and items and all(isinstance(item, dict) for item in items):
+            return list(items)
+        return None
+    if payload.get("schemaVersion") == "shopping_list_operation.v1":
+        operations = payload.get("operations")
+        if (
+            isinstance(operations, list)
+            and operations
+            and all(
+                isinstance(op, dict)
+                and op.get("action") == "create"
+                and isinstance(op.get("payload"), dict)
+                for op in operations
+            )
+        ):
+            return [op["payload"] for op in operations]
+    return None
+
+
+def _create_item_is_already_satisfied(
+    db: Session,
+    *,
+    family_id: str,
+    item: dict[str, Any],
+    targets: ShoppingServerTargets,
+) -> bool:
+    ingredient_id = str(item.get("ingredient_id") or "")
+    if not ingredient_id:
+        return False
+    ingredient = targets.ingredients.get(ingredient_id)
+    if (
+        ingredient is None
+        or enum_value(ingredient.quantity_tracking_mode)
+        != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
+    ):
+        return False
+    existing = find_open_untracked_merge_candidate(
+        db,
+        family_id=family_id,
+        ingredient_id=ingredient.id,
+    )
+    if existing is None:
+        return False
+    incoming_reason = str(item.get("reason") or "").strip()
+    return merge_shopping_reasons(existing.reason, incoming_reason) == existing.reason
+
+
 class ShoppingSafeWritePolicy:
     key = "shopping_list.safe_write"
     version = "shopping_list.safe_write.v1"
@@ -358,6 +414,20 @@ class ShoppingSafeWritePolicy:
             return denied(exc.reason_code)
         if not requirements_verified(context, requirements):
             return denied("intent_evidence_missing")
+        create_items = _extract_create_items(context.payload)
+        if create_items is not None:
+            satisfied = [
+                _create_item_is_already_satisfied(
+                    context.db,
+                    family_id=context.family_id,
+                    item=item,
+                    targets=targets,
+                )
+                for item in create_items
+            ]
+            if any(satisfied) and not all(satisfied):
+                return denied()
+            return allowed(all_targets_satisfied=all(satisfied))
         operations = context.payload.get("operations")
         if not isinstance(operations, list):
             return allowed()
@@ -421,7 +491,58 @@ class ShoppingSafeWritePolicy:
             if food_id:
                 food_ids.add(food_id)
         if not shopping_item_ids:
-            return False
+            create_items = _extract_create_items(context.payload)
+            if not create_items or food_ids or len(ingredient_ids) != len(create_items):
+                return False
+            sorted_ingredient_ids = tuple(sorted(ingredient_ids))
+            try:
+                locked_parents = lock_inventory_targets(
+                    context.db,
+                    family_id=context.family_id,
+                    ingredient_ids=sorted_ingredient_ids,
+                )
+            except InventoryTargetNotFoundError:
+                return False
+            for ingredient_id in sorted_ingredient_ids:
+                ingredient = locked_parents.ingredients.get(ingredient_id)
+                if (
+                    ingredient is None
+                    or enum_value(ingredient.quantity_tracking_mode)
+                    != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
+                ):
+                    return False
+            candidate_ids_by_ingredient: dict[str, str] = {}
+            for ingredient_id in sorted_ingredient_ids:
+                candidate_id = find_open_untracked_merge_candidate_id(
+                    context.db,
+                    family_id=context.family_id,
+                    ingredient_id=ingredient_id,
+                )
+                if candidate_id is None:
+                    return False
+                candidate_ids_by_ingredient[ingredient_id] = candidate_id
+            unique_candidate_ids = tuple(sorted(set(candidate_ids_by_ingredient.values())))
+            if len(unique_candidate_ids) != len(candidate_ids_by_ingredient):
+                return False
+            try:
+                locked_items = lock_inventory_targets(
+                    context.db,
+                    family_id=context.family_id,
+                    shopping_item_ids=unique_candidate_ids,
+                ).shopping_items
+            except InventoryTargetNotFoundError:
+                return False
+            for ingredient_id, candidate_id in candidate_ids_by_ingredient.items():
+                row = locked_items.get(candidate_id)
+                if (
+                    row is None
+                    or row.done
+                    or row.ingredient_id != ingredient_id
+                    or row.food_id is not None
+                    or row.quantity_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
+                ):
+                    return False
+            return True
         locked = lock_inventory_targets(
             context.db,
             family_id=context.family_id,

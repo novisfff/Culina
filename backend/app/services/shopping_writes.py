@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool, QueuePool
 
 from app.core.enums import ActivityAction, FoodType, IngredientQuantityTrackingMode
 from app.core.utils import create_id
@@ -208,6 +209,109 @@ def _resolve_and_lock_target(
     return None, food
 
 
+def _probe_committed_mysql_candidate_id(db: Session, ordered_stmt: Any) -> str | None:
+    """Read the latest committed open candidate ID on MySQL without gap locks or snapshot reset."""
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    dialect = getattr(engine, "dialect", None)
+    if getattr(dialect, "name", None) != "mysql":
+        return None
+    pool = getattr(engine, "pool", None)
+    if isinstance(pool, QueuePool):
+        max_overflow = getattr(pool, "_max_overflow", 0)
+        if max_overflow >= 0:
+            capacity = pool.size() + max_overflow
+            if capacity <= 1 or pool.checkedout() >= capacity:
+                return None
+    elif not isinstance(pool, NullPool):
+        return None
+    with engine.connect() as probe_conn:
+        try:
+            return probe_conn.scalar(ordered_stmt)
+        finally:
+            probe_conn.rollback()
+
+
+def _open_merge_candidate_stmt(
+    *,
+    family_id: str,
+    ingredient_id: str | None,
+    food_id: str | None,
+    unit: str | None,
+    quantity_mode: IngredientQuantityTrackingMode,
+    exclude_ids: set[str] | None = None,
+) -> Any:
+    stmt = select(ShoppingListItem.id).where(
+        ShoppingListItem.family_id == family_id,
+        ShoppingListItem.done.is_(False),
+    )
+    if ingredient_id is not None:
+        stmt = stmt.where(
+            ShoppingListItem.ingredient_id == ingredient_id,
+            ShoppingListItem.food_id.is_(None),
+            ShoppingListItem.quantity_mode == quantity_mode,
+        )
+        if quantity_mode == IngredientQuantityTrackingMode.TRACK_QUANTITY:
+            stmt = stmt.where(ShoppingListItem.unit == unit)
+    else:
+        assert food_id is not None
+        stmt = stmt.where(
+            ShoppingListItem.food_id == food_id,
+            ShoppingListItem.ingredient_id.is_(None),
+            ShoppingListItem.unit == unit,
+        )
+    if exclude_ids:
+        stmt = stmt.where(ShoppingListItem.id.notin_(exclude_ids))
+    return stmt.order_by(ShoppingListItem.created_at.asc(), ShoppingListItem.id.asc()).limit(1)
+
+
+def find_open_untracked_merge_candidate_id(
+    db: Session,
+    *,
+    family_id: str,
+    ingredient_id: str,
+) -> str | None:
+    """Locate the oldest open NOT_TRACK_QUANTITY shopping item ID (probing committed MySQL rows if needed)."""
+    ordered_stmt = _open_merge_candidate_stmt(
+        family_id=family_id,
+        ingredient_id=ingredient_id,
+        food_id=None,
+        unit=None,
+        quantity_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+    )
+    candidate_id = db.scalar(ordered_stmt)
+    if candidate_id is None:
+        candidate_id = _probe_committed_mysql_candidate_id(db, ordered_stmt)
+    return candidate_id
+
+
+def find_open_untracked_merge_candidate(
+    db: Session,
+    *,
+    family_id: str,
+    ingredient_id: str,
+) -> ShoppingListItem | None:
+    """Return the oldest open NOT_TRACK_QUANTITY shopping item visible in db (including locked rows)."""
+    candidate_id = find_open_untracked_merge_candidate_id(
+        db,
+        family_id=family_id,
+        ingredient_id=ingredient_id,
+    )
+    if candidate_id is None:
+        return None
+    candidate = db.get(ShoppingListItem, candidate_id)
+    if (
+        candidate is None
+        or candidate.family_id != family_id
+        or candidate.done
+        or candidate.ingredient_id != ingredient_id
+        or candidate.food_id is not None
+        or candidate.quantity_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
+    ):
+        return None
+    return candidate
+
+
 def _find_and_lock_open_merge_candidate(
     db: Session,
     *,
@@ -223,29 +327,17 @@ def _find_and_lock_open_merge_candidate(
 
     tried_ids: set[str] = set()
     while True:
-        stmt = select(ShoppingListItem.id).where(
-            ShoppingListItem.family_id == family_id,
-            ShoppingListItem.done.is_(False),
+        ordered_stmt = _open_merge_candidate_stmt(
+            family_id=family_id,
+            ingredient_id=ingredient.id if ingredient is not None else None,
+            food_id=food.id if food is not None else None,
+            unit=unit,
+            quantity_mode=quantity_mode,
+            exclude_ids=tried_ids,
         )
-        if ingredient is not None:
-            stmt = stmt.where(
-                ShoppingListItem.ingredient_id == ingredient.id,
-                ShoppingListItem.food_id.is_(None),
-            )
-            if quantity_mode == IngredientQuantityTrackingMode.TRACK_QUANTITY:
-                stmt = stmt.where(ShoppingListItem.unit == unit)
-        else:
-            assert food is not None
-            stmt = stmt.where(
-                ShoppingListItem.food_id == food.id,
-                ShoppingListItem.ingredient_id.is_(None),
-                ShoppingListItem.unit == unit,
-            )
-        if tried_ids:
-            stmt = stmt.where(ShoppingListItem.id.notin_(tried_ids))
-        candidate_id = db.scalar(
-            stmt.order_by(ShoppingListItem.created_at.asc(), ShoppingListItem.id.asc()).limit(1)
-        )
+        candidate_id = db.scalar(ordered_stmt)
+        if candidate_id is None:
+            candidate_id = _probe_committed_mysql_candidate_id(db, ordered_stmt)
         if candidate_id is None:
             return None
         tried_ids.add(candidate_id)
@@ -370,21 +462,22 @@ def create_or_merge_shopping_item(
         if existing is not None:
             before_snapshot = _shopping_snapshot_for_revert(existing)
             changed = False
-            if existing.title != title:
-                existing.title = title
-                changed = True
-            if quantity_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
-                next_label = existing.display_label or display_label or "需要补充"
-                if existing.display_label != next_label:
-                    existing.display_label = next_label
-                    changed = True
-            else:
-                next_quantity = Decimal(str(existing.quantity)) + resolved_quantity
+            if quantity_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
+                existing_quantity = Decimal(str(existing.quantity))
                 if food is not None:
-                    next_quantity = normalize_food_stock_quantity(next_quantity)
+                    try:
+                        validate_food_stock_quantity_precision(
+                            existing_quantity,
+                            field_label="已有采购数量",
+                        )
+                    except ValueError as exc:
+                        raise ShoppingWriteValidationError(str(exc)) from exc
+                    next_quantity = normalize_food_stock_quantity(
+                        existing_quantity + resolved_quantity
+                    )
                 else:
-                    next_quantity = quantize_quantity(next_quantity)
-                if Decimal(str(existing.quantity)) != next_quantity:
+                    next_quantity = quantize_quantity(existing_quantity + resolved_quantity)
+                if existing_quantity != next_quantity:
                     existing.quantity = next_quantity
                     changed = True
             next_reason = merge_shopping_reasons(existing.reason, incoming_reason)

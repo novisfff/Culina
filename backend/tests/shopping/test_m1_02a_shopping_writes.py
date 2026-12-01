@@ -20,6 +20,12 @@ from app.core.enums import (
 )
 from app.core.utils import utcnow
 from app.models.domain import ActivityLog, Food, Ingredient, ShoppingListItem
+from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
+from app.services.ai_auto_execution.policy_types import (
+    AutoExecutionPolicyContext,
+    EffectiveAuthorization,
+    TrustedResolutionSource,
+)
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.ai_operations.shopping import (
     execute_shopping_list_draft,
@@ -484,3 +490,491 @@ def test_reason_merge_truncates_safely_within_255_chars() -> None:
     merged = merge_shopping_reasons(existing, incoming)
     assert len(merged) <= 255
     assert merged.startswith("原因甲")
+
+
+def test_ai_mixed_batch_excludes_unchanged_untracked_merge_from_revert_context(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        salt = Ingredient(
+            id="ingredient-salt-noop",
+            family_id=shopping_api_context.family_id,
+            name="食盐",
+            category="调味",
+            default_unit="袋",
+            unit_conversions=[],
+            quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+            default_storage="常温",
+            default_expiry_mode=IngredientExpiryMode.NONE,
+            notes="",
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        egg = Ingredient(
+            id="ingredient-egg-mixed",
+            family_id=shopping_api_context.family_id,
+            name="鸡蛋",
+            category="蛋奶",
+            default_unit="个",
+            unit_conversions=[],
+            quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            default_storage="冷藏",
+            default_expiry_mode=IngredientExpiryMode.NONE,
+            notes="",
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        existing_salt = ShoppingListItem(
+            id="shopping-salt-existing",
+            family_id=shopping_api_context.family_id,
+            ingredient_id=salt.id,
+            title="食盐",
+            quantity=Decimal("1.00"),
+            unit="袋",
+            quantity_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+            display_label="需要补充",
+            reason="做饭用",
+            done=False,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        db.add_all([salt, egg, existing_salt])
+        db.commit()
+
+        salt_payload = {
+            "title": "食盐",
+            "quantity": 1,
+            "unit": "袋",
+            "ingredient_id": salt.id,
+            "food_id": None,
+            "quantity_mode": "not_track_quantity",
+            "display_label": "需要补充",
+            "reason": "做饭用",
+        }
+        egg_payload = {
+            "title": "鸡蛋",
+            "quantity": 6,
+            "unit": "个",
+            "ingredient_id": egg.id,
+            "food_id": None,
+            "quantity_mode": "track_quantity",
+            "display_label": None,
+            "reason": "早餐",
+        }
+        for index, payload in enumerate(
+            (
+                {
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "sourceDraftId": None,
+                    "items": [salt_payload, egg_payload],
+                },
+                {
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "sourceDraftId": None,
+                    "operations": [
+                        {"operationId": "op-salt", "action": "create", "payload": salt_payload},
+                        {"operationId": "op-egg", "action": "create", "payload": egg_payload},
+                    ],
+                },
+            ),
+            start=1,
+        ):
+            receipt = execute_shopping_list_draft_receipt(
+                DraftExecuteContext(
+                    db=db,
+                    family_id=shopping_api_context.family_id,
+                    user_id=shopping_api_context.user_id,
+                    draft_type="shopping_list",
+                    payload=payload,
+                    assert_updated_at_matches=_noop_updated_at,
+                    concurrency_strategy="insert",
+                    operation_idempotency_key=f"op-mixed-noop-{index}",
+                    conversation_id=f"conv-mixed-noop-{index}",
+                    committed_at=utcnow(),
+                    revertible_until=utcnow(),
+                )
+            )
+            db.commit()
+
+            assert receipt.revert_adapter_key == "shopping_list.safe_write.v1"
+            assert receipt.revert_context is not None
+            revert_ids = [rec["shopping_item_id"] for rec in receipt.revert_context["items"]]
+            assert existing_salt.id not in revert_ids
+            assert len(revert_ids) == 1
+            created_egg_id = revert_ids[0]
+
+            # User checks off pre-existing salt after AI batch; reverting newly added egg still succeeds.
+            salt_row = db.get(ShoppingListItem, existing_salt.id)
+            assert salt_row is not None
+            salt_row.done = True
+            salt_row.updated_by = shopping_api_context.user_id
+            db.commit()
+
+            adapter = ShoppingSafeWriteRevertAdapter()
+            revert_result = adapter.revert(
+                AIRevertContext(
+                    db=db,
+                    operation=SimpleNamespace(revert_context_json=receipt.revert_context),
+                    family_id=shopping_api_context.family_id,
+                    actor_user_id=shopping_api_context.user_id,
+                    actor_role=UserRole.OWNER,
+                    now=utcnow(),
+                )
+            )
+            db.commit()
+
+            assert revert_result.result_json == {"restored": True, "count": 1}
+            assert [entry["id"] for entry in revert_result.entities] == [created_egg_id]
+            assert db.get(ShoppingListItem, created_egg_id) is None
+            salt_revert_logs = list(
+                db.scalars(
+                    select(ActivityLog).where(
+                        ActivityLog.family_id == shopping_api_context.family_id,
+                        ActivityLog.entity_id == existing_salt.id,
+                        ActivityLog.summary == "撤销 AI 购物清单变更",
+                    )
+                )
+            )
+            assert salt_revert_logs == []
+
+            # Reopen salt for second schema iteration
+            salt_row.done = False
+            db.commit()
+
+
+def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_creates(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        salt = Ingredient(
+            id="ingredient-salt-policy",
+            family_id=shopping_api_context.family_id,
+            name="食盐",
+            category="调味",
+            default_unit="袋",
+            unit_conversions=[],
+            quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+            default_storage="常温",
+            default_expiry_mode=IngredientExpiryMode.NONE,
+            notes="",
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        existing_salt = ShoppingListItem(
+            id="shopping-salt-policy",
+            family_id=shopping_api_context.family_id,
+            ingredient_id=salt.id,
+            title="食盐",
+            quantity=Decimal("1.00"),
+            unit="袋",
+            quantity_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+            display_label="需要补充",
+            reason="做饭用",
+            done=False,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        db.add_all([salt, existing_salt])
+        db.commit()
+
+        auth = EffectiveAuthorization(
+            enabled=True,
+            source="catalog_default",
+            snapshot={"source": "catalog_default"},
+            reason_codes=(),
+        )
+        salt_item = {
+            "title": "食盐",
+            "quantity": 1,
+            "unit": "袋",
+            "ingredient_id": salt.id,
+            "food_id": None,
+            "quantity_mode": "not_track_quantity",
+            "display_label": "需要补充",
+            "reason": "做饭用",
+        }
+        tomato_item = {
+            "title": "番茄",
+            "quantity": 3,
+            "unit": "个",
+            "ingredient_id": shopping_api_context.ingredient_id,
+            "food_id": None,
+            "quantity_mode": "track_quantity",
+            "display_label": None,
+            "reason": "炒蛋",
+        }
+
+        def _eval_payload(payload: dict, facts: dict) -> tuple:
+            fact_fields = list(facts.keys())
+            action_fields = (
+                ["action"]
+                if payload["schemaVersion"] == "shopping_list.v1"
+                else [f"operations[{i}].action" for i in range(len(payload["operations"]))]
+            )
+            return auto_execution_policy_registry.evaluate_draft(
+                db=db,
+                family_id=shopping_api_context.family_id,
+                actor_user_id=shopping_api_context.user_id,
+                draft_type="shopping_list",
+                payload=payload,
+                evidence_input={
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [{"fields": action_fields, "text": "加入购物清单"}],
+                    "resolutionSources": [
+                        {
+                            "fields": fact_fields,
+                            "kind": "conversation_artifact",
+                            "referenceId": "art-salt",
+                            "entityId": "subj-salt",
+                            "rowVersion": 1,
+                        }
+                    ],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                current_message="把食盐和番茄加入购物清单",
+                trusted_resolution_sources={
+                    "art-salt": TrustedResolutionSource(
+                        kind="conversation_artifact",
+                        reference_id="art-salt",
+                        family_id=shopping_api_context.family_id,
+                        entity_versions={"subj-salt": 1},
+                        entity_values={"subj-salt": facts},
+                    )
+                },
+                authorization=auth,
+                auto_execution_attempted=False,
+                has_continuation=False,
+                is_composite=False,
+                has_external_side_effect=False,
+                registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
+            )
+
+        # 1. Fully satisfied untracked create -> no_change (confirmed under lock)
+        for payload, facts in (
+            (
+                {
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "sourceDraftId": None,
+                    "items": [salt_item],
+                },
+                {"items[0].ingredient_id": salt.id},
+            ),
+            (
+                {
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "sourceDraftId": None,
+                    "operations": [{"operationId": "op-1", "action": "create", "payload": salt_item}],
+                },
+                {"operations[0].payload.ingredient_id": salt.id},
+            ),
+        ):
+            evidence, decision = _eval_payload(payload, facts)
+            assert decision.route == "no_change"
+            locked_decision = auto_execution_policy_registry.recheck_no_change_under_lock(
+                context=AutoExecutionPolicyContext(
+                    db=db,
+                    family_id=shopping_api_context.family_id,
+                    actor_user_id=shopping_api_context.user_id,
+                    draft_type="shopping_list",
+                    payload=payload,
+                    evidence=evidence,
+                    authorization=auth,
+                    auto_execution_attempted=False,
+                    has_continuation=False,
+                    is_composite=False,
+                    has_external_side_effect=False,
+                    registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
+                ),
+                expected_policy_key=decision.policy_key,
+                expected_policy_version=decision.policy_version,
+            )
+            assert locked_decision.route == "no_change"
+
+        # 2. Partially satisfied batch ([satisfied salt, new tomato]) -> manual_confirmation
+        _, partial_decision = _eval_payload(
+            {
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list.v1",
+                "sourceDraftId": None,
+                "items": [salt_item, tomato_item],
+            },
+            {
+                "items[0].ingredient_id": salt.id,
+                "items[1].ingredient_id": shopping_api_context.ingredient_id,
+                "items[1].quantity": 3,
+                "items[1].unit": "个",
+            },
+        )
+        assert partial_decision.route == "manual_confirmation"
+
+        # 3. Untracked item with a brand-new reason -> auto_execute (will mutate notes)
+        _, new_reason_decision = _eval_payload(
+            {
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list.v1",
+                "sourceDraftId": None,
+                "items": [{**salt_item, "reason": "腌肉用"}],
+            },
+            {"items[0].ingredient_id": salt.id},
+        )
+        assert new_reason_decision.route == "auto_execute"
+
+
+def test_merge_rejects_legacy_two_decimal_ready_food_without_silent_truncation(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        legacy_yogurt = ShoppingListItem(
+            id="shopping-legacy-yogurt",
+            family_id=shopping_api_context.family_id,
+            food_id=shopping_api_context.ready_food_id,
+            title="希腊酸奶",
+            quantity=Decimal("1.25"),
+            unit="盒",
+            quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            reason="历史AI写入",
+            done=False,
+            created_by=shopping_api_context.user_id,
+            updated_by=shopping_api_context.user_id,
+        )
+        db.add(legacy_yogurt)
+        db.commit()
+
+    response = shopping_api_context.client.post(
+        "/api/shopping-list",
+        json={
+            "title": "希腊酸奶",
+            "quantity": 0.1,
+            "unit": "盒",
+            "food_id": shopping_api_context.ready_food_id,
+            "reason": "再补一点",
+        },
+    )
+    assert response.status_code == 422
+    assert "已有采购数量" in response.json()["detail"]
+
+    with shopping_api_context.SessionLocal() as db:
+        preserved = db.get(ShoppingListItem, "shopping-legacy-yogurt")
+        assert preserved is not None
+        assert preserved.quantity == Decimal("1.25")
+        assert preserved.reason == "历史AI写入"
+
+
+def test_merge_preserves_existing_title_so_revert_restores_exact_pre_merge_row(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        tomato = db.get(Ingredient, shopping_api_context.ingredient_id)
+        assert tomato is not None
+        tomato.name = "小番茄"
+        db.commit()
+
+        payload = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list.v1",
+            "sourceDraftId": None,
+            "items": [
+                {
+                    "title": "小番茄",
+                    "quantity": 3,
+                    "unit": "个",
+                    "ingredient_id": shopping_api_context.ingredient_id,
+                    "food_id": None,
+                    "quantity_mode": "track_quantity",
+                    "display_label": None,
+                    "reason": "沙拉",
+                }
+            ],
+        }
+        receipt = execute_shopping_list_draft_receipt(
+            DraftExecuteContext(
+                db=db,
+                family_id=shopping_api_context.family_id,
+                user_id=shopping_api_context.user_id,
+                draft_type="shopping_list",
+                payload=payload,
+                assert_updated_at_matches=_noop_updated_at,
+                concurrency_strategy="insert",
+                operation_idempotency_key="op-title-preserve",
+                conversation_id="conv-title-preserve",
+                committed_at=utcnow(),
+                revertible_until=utcnow(),
+            )
+        )
+        db.commit()
+
+        assert receipt.revert_adapter_key == "shopping_list.safe_write.v1"
+        assert receipt.revert_context is not None
+        merged = db.get(ShoppingListItem, shopping_api_context.item_id)
+        assert merged is not None
+        assert merged.title == "番茄"
+        assert merged.quantity == Decimal("5.00")
+
+        ShoppingSafeWriteRevertAdapter().revert(
+            AIRevertContext(
+                db=db,
+                operation=SimpleNamespace(revert_context_json=receipt.revert_context),
+                family_id=shopping_api_context.family_id,
+                actor_user_id=shopping_api_context.user_id,
+                actor_role=UserRole.OWNER,
+                now=utcnow(),
+            )
+        )
+        db.commit()
+
+        restored = db.get(ShoppingListItem, shopping_api_context.item_id)
+        assert restored is not None
+        assert restored.title == "番茄"
+        assert restored.quantity == Decimal("2.00")
+        assert restored.reason == "晚餐"
+
+
+def test_manual_draft_merging_duplicate_items_deduplicates_receipt_items(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        business_entity, entity_ids = execute_shopping_list_draft(
+            db,
+            family_id=shopping_api_context.family_id,
+            user_id=shopping_api_context.user_id,
+            payload={
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list.v1",
+                "sourceDraftId": None,
+                "items": [
+                    {
+                        "title": "希腊酸奶",
+                        "quantity": 2,
+                        "unit": "盒",
+                        "ingredient_id": None,
+                        "food_id": shopping_api_context.ready_food_id,
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "早餐",
+                    },
+                    {
+                        "title": "希腊酸奶",
+                        "quantity": 3,
+                        "unit": "盒",
+                        "ingredient_id": None,
+                        "food_id": shopping_api_context.ready_food_id,
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "加餐",
+                    },
+                ],
+            },
+            assert_updated_at_matches=_noop_updated_at,
+        )
+        db.commit()
+
+        assert len(entity_ids) == 1
+        assert len(business_entity["items"]) == 1
+        assert business_entity["items"][0]["id"] == entity_ids[0]
+        assert business_entity["items"][0]["quantity"] == 5.0
+        assert business_entity["items"][0]["reason"] == "早餐；加餐"

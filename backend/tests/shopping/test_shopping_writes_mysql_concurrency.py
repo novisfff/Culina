@@ -264,3 +264,80 @@ def test_concurrent_same_ingredient_adds_merge_into_single_row_under_repeatable_
         assert len(rows) == 1
         assert rows[0].quantity == Decimal("5.00")
         assert set(rows[0].reason.split("；")) == {"周三炒蛋", "周四炖汤"}
+
+
+def test_ai_stale_repeatable_read_snapshot_merges_rest_committed_shopping_item(
+    mysql_shopping_context: dict[str, Any],
+) -> None:
+    SessionLocal = mysql_shopping_context["SessionLocal"]
+    family_id = mysql_shopping_context["family_id"]
+    user_id = mysql_shopping_context["user_id"]
+
+    # Interleaved cross-entry sequence under MySQL REPEATABLE READ:
+    # 1. AI approval transaction starts and opens an early Read View (cannot rollback).
+    # 2. REST POST commits 2 tomatoes.
+    # 3. AI approval locks parent Ingredient and adds 3 tomatoes inside its original txn.
+    # Expected: single merged shopping item with quantity 5.00 (no duplicate row).
+    with SessionLocal() as ai_db:
+        # Open AI transaction's REPEATABLE READ snapshot BEFORE REST inserts.
+        tomato = ai_db.get(Ingredient, "ingredient-mysql-tomato")
+        assert tomato is not None
+        assert (
+            ai_db.scalar(
+                select(ShoppingListItem.id).where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.ingredient_id == "ingredient-mysql-tomato",
+                )
+            )
+            is None
+        )
+
+        # Concurrent REST request creates & commits 2 tomatoes on another connection.
+        with SessionLocal() as rest_db:
+            rest_result = create_or_merge_shopping_item(
+                rest_db,
+                family_id=family_id,
+                user_id=user_id,
+                payload=CreateShoppingListItemRequest(
+                    title="番茄",
+                    quantity=2,
+                    unit="个",
+                    ingredient_id="ingredient-mysql-tomato",
+                    reason="REST添加",
+                ),
+            )
+            rest_db.commit()
+            rest_item_id = rest_result.item.id
+
+        # AI transaction now executes without resetting its active transaction.
+        ai_result = create_or_merge_shopping_item(
+            ai_db,
+            family_id=family_id,
+            user_id=user_id,
+            payload=CreateShoppingListItemRequest(
+                title="番茄",
+                quantity=3,
+                unit="个",
+                ingredient_id="ingredient-mysql-tomato",
+                reason="AI审批",
+            ),
+            allow_free_text=False,
+        )
+        ai_db.commit()
+
+        assert ai_result.merged is True
+        assert ai_result.item.id == rest_item_id
+        assert ai_result.before_snapshot == {"quantity": 2.0, "unit": "个", "notes": "REST添加"}
+
+    with SessionLocal() as verify_db:
+        rows = list(
+            verify_db.scalars(
+                select(ShoppingListItem).where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.ingredient_id == "ingredient-mysql-tomato",
+                )
+            )
+        )
+        assert len(rows) == 1
+        assert rows[0].quantity == Decimal("5.00")
+        assert set(rows[0].reason.split("；")) == {"REST添加", "AI审批"}

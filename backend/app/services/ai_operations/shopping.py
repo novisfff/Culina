@@ -153,7 +153,6 @@ def _shopping_create_result_matches_payload(
     if (
         payload.get("ingredient_id") != item.ingredient_id
         or payload.get("food_id") != item.food_id
-        or payload.get("title") != item.title
         or payload.get("quantity_mode") != item_mode
     ):
         return False
@@ -166,7 +165,11 @@ def _shopping_create_result_matches_payload(
                 and payload.get("display_label") == item.display_label
             )
         return True
-    if payload.get("unit") != item.unit or payload.get("display_label") != item.display_label:
+    if (
+        payload.get("title") != item.title
+        or payload.get("unit") != item.unit
+        or payload.get("display_label") != item.display_label
+    ):
         return False
     try:
         raw_qty = payload.get("quantity")
@@ -475,15 +478,20 @@ def _apply_shopping_item_operations(
         and eligible_mode
         and len(captured_items) == len(operations)
         and len({record["shopping_item_id"] for record in captured_items}) == len(captured_items)
-        and (eligible_mode != "add" or any(_shopping_add_has_mutation(record) for record in captured_items))
     ):
-        revert_capture.update(
-            {
-                "schema_version": 1,
-                "mode": eligible_mode,
-                "items": sorted(captured_items, key=lambda record: record["shopping_item_id"]),
-            }
+        revert_items = (
+            [record for record in captured_items if _shopping_add_has_mutation(record)]
+            if eligible_mode == "add"
+            else captured_items
         )
+        if revert_items:
+            revert_capture.update(
+                {
+                    "schema_version": 1,
+                    "mode": eligible_mode,
+                    "items": sorted(revert_items, key=lambda record: record["shopping_item_id"]),
+                }
+            )
     return {"operations": results}, list(dict.fromkeys(entity_ids))
 
 
@@ -529,6 +537,9 @@ def _create_shopping_items_from_payload(
         )
         for write_result in sorted(write_results, key=lambda res: res.item.id)
     ]
+    mutated_add_items = [
+        record for record in captured_add_items if _shopping_add_has_mutation(record)
+    ]
     eligible = (
         eligible_mode == "add"
         and len(item_payloads) == len(write_results)
@@ -537,18 +548,23 @@ def _create_shopping_items_from_payload(
             for item_payload, write_result in zip(item_payloads, write_results, strict=True)
         )
         and len({write_result.item.id for write_result in write_results}) == len(write_results)
-        and any(_shopping_add_has_mutation(record) for record in captured_add_items)
+        and bool(mutated_add_items)
     )
     if revert_capture is not None and write_results and eligible:
         revert_capture.update(
             {
                 "schema_version": 1,
                 "mode": "add",
-                "items": captured_add_items,
+                "items": mutated_add_items,
             }
         )
-    items = [write_result.item for write_result in write_results]
-    return {"items": [serialize_shopping_item(item) for item in items]}, list(dict.fromkeys(item.id for item in items))
+    unique_items = list(
+        {write_result.item.id: write_result.item for write_result in write_results}.values()
+    )
+    return (
+        {"items": [serialize_shopping_item(item) for item in unique_items]},
+        [item.id for item in unique_items],
+    )
 
 
 def _shopping_safe_values(item: ShoppingListItem) -> dict[str, Any]:
