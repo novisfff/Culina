@@ -673,6 +673,7 @@ export interface AiStatus {
   supports_vision: boolean;
   status: 'ready' | 'not_configured' | 'disabled' | 'degraded';
   detail: string;
+  usage_mode?: 'off' | 'simple';
   capabilities: Record<FamilyModelCapability, 'available' | 'unavailable' | 'provisioning' | 'failed' | 'budget_blocked'>;
 }
 

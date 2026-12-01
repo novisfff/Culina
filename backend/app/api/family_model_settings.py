@@ -122,8 +122,6 @@ from app.services.family_model_settings.search_profiles import (
     search_replacement_progress,
 )
 from app.services.family_model_settings.transport import ProviderTransport
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.preflight import decode_receipt_integrity_keyring
 from app.services.family_model_settings.types import (
     CreateProviderProfileCommand,
     DeleteProviderProfileCommand,
@@ -184,8 +182,6 @@ def get_family_model_capability_test_dependencies() -> CapabilityTestDependencie
         cipher=FamilyModelCredentialCipher.from_settings(settings),
         network_policy=ProviderNetworkPolicy.from_settings(settings),
         transport=ProviderTransport.from_settings(settings),
-        usage_facade=ModelUsageFacade(),
-        signer=decode_receipt_integrity_keyring(settings).signer(),
     )
 
 

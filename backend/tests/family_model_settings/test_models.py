@@ -85,14 +85,13 @@ def test_price_and_runtime_snapshot_metadata_contract() -> None:
         "search_document_id",
     }
 
-    reservation = Base.metadata.tables["model_usage_reservations"]
+    event = Base.metadata.tables["model_usage_events"]
     assert {
         "config_revision_id",
         "provider_profile_id",
         "provider_profile_version_id",
-        "credential_secret_version_id",
         "search_profile_id",
-    } <= set(reservation.c.keys())
+    } <= set(event.c.keys())
 
     exchange = Base.metadata.tables["ai_run_llm_exchanges"]
     assert {

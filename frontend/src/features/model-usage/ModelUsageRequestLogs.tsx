@@ -46,13 +46,9 @@ function RequestLogEntry(props: { item: ModelUsagePersonalRequestLog; familyItem
           : <span>{pricingKnown ? '费用待确认' : '未定价'}</span>}
       </div> : null}
       <div className="model-usage-request-record-statuses">
-        {item.provider_outcome === 'succeeded' && item.execution_certainty !== 'unknown' && item.measurement_status === 'exact' && pricingKnown
+        {item.measurement_status === 'exact' && pricingKnown
           ? <StatusBadge tone="success" className="model-usage-request-record-normal">已记录</StatusBadge> : null}
         {item.measurement_status === 'estimated' ? <StatusBadge tone="neutral">估算用量</StatusBadge> : null}
-        {item.provider_outcome === 'failed_billed' ? <StatusBadge tone="warning">失败 · 已计费</StatusBadge>
-          : item.provider_outcome === 'not_billed' ? <StatusBadge tone="neutral">未计费</StatusBadge>
-            : item.provider_outcome !== 'succeeded' || item.execution_certainty === 'unknown'
-              ? <StatusBadge tone="warning">执行待核对</StatusBadge> : null}
         {!familyItem && !pricingKnown ? <StatusBadge tone="warning">未定价</StatusBadge> : null}
       </div>
     </article>

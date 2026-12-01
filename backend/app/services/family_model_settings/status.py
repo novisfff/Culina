@@ -18,6 +18,7 @@ from app.models.family_model_settings import (
     FamilySearchProfile,
 )
 from app.repos.family_model_settings.profiles import get_family_model_settings
+from app.services.model_usage.simple_recorder import get_model_usage_mode
 
 
 MemberCapabilityState = Literal[
@@ -91,6 +92,7 @@ def project_member_safe_ai_status(
         capability: "unavailable" for capability in _CAPABILITIES
     }
     settings = get_family_model_settings(db, family_id=family_id)
+    usage_mode = get_model_usage_mode()
     if settings is None or settings.active_config_revision_id is None:
         return {
             "configured": False,
@@ -99,6 +101,7 @@ def project_member_safe_ai_status(
             "status": "not_configured",
             "detail": "家庭 AI 服务尚未配置。",
             "capabilities": states,
+            "usage_mode": usage_mode,
         }
 
     bindings = tuple(
@@ -156,4 +159,5 @@ def project_member_safe_ai_status(
         "status": status,
         "detail": detail,
         "capabilities": states,
+        "usage_mode": usage_mode,
     }

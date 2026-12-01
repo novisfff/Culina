@@ -34,7 +34,6 @@ def test_lifespan_forces_media_bucket_private_before_workers(monkeypatch) -> Non
     monkeypatch.setattr(main, "ensure_media_bucket", lambda: events.append("media:private"))
     monkeypatch.setattr(main, "ImageGenerationWorker", lambda: RecordingWorker("image"))
     monkeypatch.setattr(main, "SearchIndexWorker", lambda: RecordingWorker("search"))
-    monkeypatch.setattr(main, "ModelUsageMaintenanceWorker", lambda: RecordingWorker("usage"))
     monkeypatch.setattr(
         main,
         "FamilyModelSettingsMaintenanceWorker",
@@ -44,8 +43,6 @@ def test_lifespan_forces_media_bucket_private_before_workers(monkeypatch) -> Non
         main,
         "settings",
         SimpleNamespace(
-            model_usage_required=False,
-            model_usage_maintenance_enabled=False,
             family_model_maintenance_enabled=False,
         ),
     )
@@ -85,7 +82,6 @@ def test_lifespan_starts_and_stops_media_gc_when_enabled(monkeypatch) -> None:
     monkeypatch.setattr(main, "ensure_media_bucket", lambda: events.append("media:private"))
     monkeypatch.setattr(main, "ImageGenerationWorker", lambda: RecordingWorker("image"))
     monkeypatch.setattr(main, "SearchIndexWorker", lambda: RecordingWorker("search"))
-    monkeypatch.setattr(main, "ModelUsageMaintenanceWorker", lambda: RecordingWorker("usage"))
     monkeypatch.setattr(
         main,
         "FamilyModelSettingsMaintenanceWorker",
@@ -97,8 +93,6 @@ def test_lifespan_starts_and_stops_media_gc_when_enabled(monkeypatch) -> None:
         main,
         "settings",
         SimpleNamespace(
-            model_usage_required=False,
-            model_usage_maintenance_enabled=False,
             family_model_maintenance_enabled=False,
             media_gc_enabled=True,
         ),

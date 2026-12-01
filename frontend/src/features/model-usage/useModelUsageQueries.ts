@@ -26,6 +26,7 @@ export interface UseModelUsageQueriesArgs {
   initialPeriod?: string | null;
   initialScope?: ModelUsageScope;
   initialGroupBy?: ModelUsageGroupBy;
+  enabled?: boolean;
 }
 
 function isPersonalGroupBy(groupBy: ModelUsageGroupBy): groupBy is ModelUsagePersonalGroupBy {
@@ -43,7 +44,7 @@ export function useModelUsageQueries(args: UseModelUsageQueriesArgs) {
   const scope: ModelUsageScope = isOwner ? requestedScope : 'me';
   const personalGroupBy: ModelUsagePersonalGroupBy = isPersonalGroupBy(groupBy) ? groupBy : 'capability';
   const effectiveGroupBy: ModelUsageGroupBy = scope === 'me' ? personalGroupBy : groupBy;
-  const enabled = Boolean(args.familyId);
+  const enabled = Boolean(args.familyId) && (args.enabled ?? true);
   const previousFamilyIdRef = useRef(args.familyId || null);
   const currentBusinessDate = businessDateKey(new Date(), 'Asia/Shanghai');
   const trendWindow = useMemo(
@@ -119,16 +120,6 @@ export function useModelUsageQueries(args: UseModelUsageQueriesArgs) {
   const activeBreakdownQuery = effectiveGroupBy === 'daily_capability_cost'
     ? primaryDailyTrendQuery
     : breakdownQuery;
-  const policyQuery = useQuery({
-    queryKey: queryKeys.modelUsagePolicy(args.familyId),
-    queryFn: api.getFamilyModelUsagePolicy,
-    enabled: enabled && isOwner,
-  });
-  const alertsQuery = useQuery({
-    queryKey: queryKeys.modelUsageAlerts(args.familyId),
-    queryFn: api.getModelUsageAlerts,
-    enabled: enabled && isOwner,
-  });
 
   const dailyTrend = useMemo<ModelUsageBreakdown | null>(() => {
     const base = primaryDailyTrendQuery.data ?? supplementalDailyTrendQuery.data;
@@ -139,7 +130,6 @@ export function useModelUsageQueries(args: UseModelUsageQueriesArgs) {
       ...base,
       period,
       items: breakdowns.flatMap((item) => item.items),
-      is_partial_period: breakdowns.some((item) => item.is_partial_period),
     };
   }, [period, primaryDailyTrendQuery.data, supplementalDailyTrendQuery.data]);
   const isSupplementalTrendLoading = Boolean(supplementalTrendPeriod)
@@ -217,16 +207,12 @@ export function useModelUsageQueries(args: UseModelUsageQueriesArgs) {
     breakdown: activeBreakdownQuery.data ?? null,
     dailyTrend: dailyTrendQuery.data ?? null,
     capabilityBreakdown: capabilityBreakdownQuery.data ?? null,
-    policy: policyQuery.data ?? null,
-    alerts: alertsQuery.data ?? [],
     trendWindow,
     overviewQuery,
     breakdownQuery,
     dailyTrendQuery,
     capabilityBreakdownQuery,
     activeBreakdownQuery,
-    policyQuery,
-    alertsQuery,
     viewModel,
     actions: {
       setScope,

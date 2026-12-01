@@ -1,7 +1,6 @@
 import { DashboardIcon } from '../../app/shellIcons';
 import { PageLoadingState, StateBlock } from '../../components/ui-kit';
 import {
-  ModelUsageAttention,
   ModelUsageEmptyState,
   ModelUsageSummary,
 } from './ModelUsageOverviewSections';
@@ -9,7 +8,7 @@ import { ModelUsageBreakdown } from './ModelUsageBreakdown';
 import { ModelUsageInsights } from './ModelUsageInsights';
 import type { ModelUsageWorkspaceViewProps } from './modelUsageWorkspaceViewModel';
 
-function CompactHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'scope' | 'period' | 'actions' | 'onOpenPolicySettings' | 'onBack' | 'onOpenRequestLogs'>) {
+function CompactHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'scope' | 'period' | 'actions' | 'onBack' | 'onOpenRequestLogs'>) {
   return (
     <header className="model-usage-mobile-header">
       <div className="model-usage-mobile-title-row">
@@ -19,13 +18,9 @@ function CompactHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'sc
         <div>
           <h1>{props.scope === 'family' ? '家庭模型用量' : '我的模型用量'}</h1>
         </div>
-
       </div>
       <div className="model-usage-page-actions">
         <button className="secondary-button" type="button" onClick={props.onOpenRequestLogs}>请求记录</button>
-        {props.isOwner && props.onOpenPolicySettings ? (
-          <button className="model-usage-policy-entry" type="button" onClick={props.onOpenPolicySettings}>预算设置</button>
-        ) : null}
       </div>
       <div className="model-usage-mobile-controls">
         {props.isOwner ? (
@@ -52,13 +47,29 @@ function CompactHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'sc
   );
 }
 
-
 export function ModelUsageMobileView(props: ModelUsageWorkspaceViewProps) {
   if (props.model.state === 'loading') {
-    return <PageLoadingState title="模型用量" eyebrow={props.scope === 'family' ? '正在加载家庭' : '正在加载我的'} description="正在核对本统计周期的费用和用量明细。" className="model-usage-page-loading" />;
+    return (
+      <PageLoadingState
+        title="模型用量"
+        eyebrow={props.scope === 'family' ? '正在加载家庭' : '正在加载我的'}
+        description="正在读取本统计周期的费用和用量明细。"
+        className="model-usage-page-loading"
+      />
+    );
   }
   if (props.model.state === 'error') {
-    return <main className="model-usage-workspace model-usage-ledger model-usage-mobile model-usage-mobile-state"><StateBlock status="error" title="模型用量加载失败" description={props.model.errorMessage} actionLabel="重新加载" onAction={props.actions.retry} /></main>;
+    return (
+      <main className="model-usage-workspace model-usage-ledger model-usage-mobile model-usage-mobile-state">
+        <StateBlock
+          status="error"
+          title="模型用量加载失败"
+          description={props.model.errorMessage}
+          actionLabel="重新加载"
+          onAction={props.actions.retry}
+        />
+      </main>
+    );
   }
 
   const { overview, breakdown } = props.model;
@@ -72,11 +83,8 @@ export function ModelUsageMobileView(props: ModelUsageWorkspaceViewProps) {
         </p>
       ) : null}
       <ModelUsageSummary overview={overview} />
-      <ModelUsageAttention alerts={props.alerts} overview={overview} />
       {props.model.state === 'empty' ? (
-        <>
-          <ModelUsageEmptyState />
-        </>
+        <ModelUsageEmptyState usageMode={overview.usage_mode} />
       ) : (
         <>
           <ModelUsageInsights
@@ -95,7 +103,6 @@ export function ModelUsageMobileView(props: ModelUsageWorkspaceViewProps) {
             isBreakdownLoading={props.isBreakdownLoading}
             items={breakdown?.items ?? null}
           />
-
         </>
       )}
     </main>

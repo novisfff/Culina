@@ -7,18 +7,15 @@ import {
   groupAppNotifications,
   type AppNotificationItem,
   type BackgroundTaskNotification,
-  type ModelUsageAlertNotification,
 } from './appNotificationModel';
 import { DashboardIcon, ShellIcon, type ShellIconName } from './shellIcons';
 
 export {
   groupAppNotifications,
-  modelUsageAlertNotification,
   type AppNotificationGroup,
   type AppNotificationGroupKey,
   type AppNotificationItem,
   type BackgroundTaskNotification,
-  type ModelUsageAlertNotification,
 } from './appNotificationModel';
 
 /** @deprecated Prefer PrimaryTabKey; retained for legacy workspace consumers. */
@@ -170,8 +167,6 @@ export function AppNotificationCenter(props: {
   onDismissBackgroundTask?: (notificationId: string) => void;
   onRetryBackgroundTask?: (notificationId: string) => void;
   retryingBackgroundTaskId?: string | null;
-  onOpenModelUsageAlert?: (alert: ModelUsageAlertNotification) => void;
-  onDismissModelUsageAlert?: (alertId: string) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const centerRef = useRef<HTMLDivElement | null>(null);
@@ -267,26 +262,19 @@ export function AppNotificationCenter(props: {
             <section className="app-notification-group" key={group.key} aria-labelledby={`notification-${group.key}`}>
               <h3 className="app-notification-group-title" id={`notification-${group.key}`}>{group.label}</h3>
               {group.items.map((item) => {
-                const isBackgroundTask = item.kind === 'background_task';
-                const isRetrying = isBackgroundTask && props.retryingBackgroundTaskId === item.notification_id;
-                const canRetry = isBackgroundTask && item.can_retry && Boolean(props.onRetryBackgroundTask);
-                const canDismiss = isBackgroundTask
-                  ? item.can_dismiss && Boolean(props.onDismissBackgroundTask)
-                  : Boolean(props.onDismissModelUsageAlert);
-                const statusClass = isBackgroundTask ? `status-${item.status}` : `severity-${item.severity}`;
+                const isRetrying = props.retryingBackgroundTaskId === item.notification_id;
+                const canRetry = item.can_retry && Boolean(props.onRetryBackgroundTask);
+                const canDismiss = item.can_dismiss && Boolean(props.onDismissBackgroundTask);
+                const statusClass = `status-${item.status}`;
                 const mobileStackClass = variant === 'mobileIcon' && (canRetry || canDismiss)
                   ? ' is-mobile-stacked'
                   : '';
-                const rowIcon = isBackgroundTask
-                  ? item.status === 'failed' ? 'bell' : item.status === 'succeeded' ? 'check' : 'circle'
-                  : 'bell';
-                const handleOpenAlert = () => {
-                  if (item.kind !== 'model_usage_alert') return;
-                  closePopover(true);
-                  props.onOpenModelUsageAlert?.(item);
-                };
-                const notificationContent = (
-                  <>
+                const rowIcon = item.status === 'failed' ? 'bell' : item.status === 'succeeded' ? 'check' : 'circle';
+                return (
+                  <div
+                    key={item.notification_id}
+                    className={`app-notification-row ${statusClass}${mobileStackClass}`}
+                  >
                     <span className="app-notification-row-icon" aria-hidden="true">
                       <DashboardIcon name={rowIcon} />
                     </span>
@@ -297,23 +285,6 @@ export function AppNotificationCenter(props: {
                       </span>
                       <small title={item.description}>{item.description}</small>
                     </span>
-                  </>
-                );
-                return (
-                  <div
-                    key={item.notification_id}
-                    className={`app-notification-row ${statusClass}${item.kind === 'model_usage_alert' ? ' is-actionable' : ''}${mobileStackClass}`}
-                  >
-                    {item.kind === 'model_usage_alert' ? (
-                      <button
-                        className="app-notification-open"
-                        type="button"
-                        onClick={handleOpenAlert}
-                        aria-label={`查看${item.title}`}
-                      >
-                        {notificationContent}
-                      </button>
-                    ) : notificationContent}
                     {(canRetry || canDismiss) && (
                       <span className="app-notification-row-actions">
                         {canRetry && (
@@ -337,11 +308,7 @@ export function AppNotificationCenter(props: {
                           type="button"
                           onClick={(event) => {
                             event.stopPropagation();
-                            if (item.kind === 'background_task') {
-                              props.onDismissBackgroundTask?.(item.notification_id);
-                            } else {
-                              props.onDismissModelUsageAlert?.(item.alert_id);
-                            }
+                            props.onDismissBackgroundTask?.(item.notification_id);
                           }}
                           aria-label={`清除${item.title}通知`}
                           title="清除"
@@ -425,8 +392,6 @@ type AppShellProps = {
   onDismissBackgroundTask?: (notificationId: string) => void;
   onRetryBackgroundTask?: (notificationId: string) => void;
   retryingBackgroundTaskId?: string | null;
-  onOpenModelUsageAlert?: (alert: ModelUsageAlertNotification) => void;
-  onDismissModelUsageAlert?: (alertId: string) => void;
   children: ReactNode;
   onTabChange: (tab: PrimaryTabKey) => void;
   onToggleSidebar: () => void;
@@ -453,8 +418,6 @@ export function AppShell({
   onDismissBackgroundTask,
   onRetryBackgroundTask,
   retryingBackgroundTaskId,
-  onOpenModelUsageAlert,
-  onDismissModelUsageAlert,
   children,
   onTabChange,
   onToggleSidebar,
@@ -490,8 +453,6 @@ export function AppShell({
                     onDismissBackgroundTask={onDismissBackgroundTask}
                     onRetryBackgroundTask={onRetryBackgroundTask}
                     retryingBackgroundTaskId={retryingBackgroundTaskId}
-                    onOpenModelUsageAlert={onOpenModelUsageAlert}
-                    onDismissModelUsageAlert={onDismissModelUsageAlert}
                   />
                   <button
                     className="sidebar-toggle"

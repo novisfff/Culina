@@ -29,8 +29,6 @@ from app.services.family_model_settings.credentials import (
 from app.services.family_model_settings.capability_tests import CapabilityTestDependencies
 from app.services.family_model_settings.network_policy import ProviderNetworkPolicy
 from app.services.family_model_settings.transport import ProviderResponse
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.receipts import ProviderUsageReceiptSigner
 
 
 SECRET_MARKER = "sk-family-model-secret-marker"
@@ -294,11 +292,6 @@ def family_model_api() -> Iterator[FamilyModelApiContext]:
         cipher=cipher,
         network_policy=policy,
         transport=transport,  # type: ignore[arg-type]
-        usage_facade=ModelUsageFacade(session_factory=SessionLocal),
-        signer=ProviderUsageReceiptSigner(
-            active_key_id="family-model-capability-test",
-            keys={"family-model-capability-test": b"family-model-capability-test-key"},
-        ),
         session_factory=SessionLocal,
     )
     client = TestClient(app)

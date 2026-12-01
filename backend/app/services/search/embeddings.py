@@ -9,7 +9,16 @@ from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from sqlalchemy.orm import Session
 
+from app.core.enums import (
+    ModelUsageMeasurementStatus,
+    ModelUsageMeter,
+    ModelUsageMeterRole,
+    ModelUsageQuantitySource,
+)
+from app.core.utils import utcnow
+from app.db.session import SessionLocal
 from app.services.family_model_settings.errors import (
     FamilyModelSecretUnavailable,
     FamilyModelSettingsError,
@@ -21,11 +30,12 @@ from app.services.family_model_settings.types import (
     EmbeddingUsageSnapshot,
     ResolvedSearchProfile,
 )
-from app.services.model_usage.adapters.embedding import (
-    EmbeddingUsageAdapter,
-    EmbeddingUsageDependencies,
-)
 from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
+from app.services.model_usage.simple_recorder import (
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+    simple_meter,
+)
 from app.services.model_usage.types import UsageAttribution
 
 logger = logging.getLogger(__name__)
@@ -272,7 +282,11 @@ class DisabledEmbeddingClient:
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
     ) -> MeteredEmbeddingResult:
         del text, attribution, attempt_key, usage_snapshot
-        raise EmbeddingUnavailableError("search embedding provider disabled")
+        raise EmbeddingUnavailableError(
+            "search embedding provider disabled",
+            request_sent=False,
+            execution_certainty="confirmed_not_executed",
+        )
 
     def embed_batch(
         self,
@@ -283,7 +297,11 @@ class DisabledEmbeddingClient:
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
     ) -> MeteredEmbeddingResult:
         del texts, attribution, attempt_key, usage_snapshot
-        raise EmbeddingUnavailableError("search embedding provider disabled")
+        raise EmbeddingUnavailableError(
+            "search embedding provider disabled",
+            request_sent=False,
+            execution_certainty="confirmed_not_executed",
+        )
 
 
 def estimate_embedding_tokens(text: str) -> int:
@@ -308,16 +326,12 @@ class OpenAICompatibleEmbeddingClient:
         model: str,
         dimensions: int,
         timeout_seconds: float,
-        usage_adapter: EmbeddingUsageAdapter | None = None,
-        model_usage_required: bool = False,
     ) -> None:
         self.api_base = api_base.rstrip("/")
         self.api_key = api_key
         self.model = model
         self.dimensions = dimensions
         self.timeout = httpx.Timeout(max(timeout_seconds, 5.0), connect=10.0)
-        self.usage_adapter = usage_adapter
-        self.model_usage_required = model_usage_required
 
     def embed_text(
         self,
@@ -334,7 +348,14 @@ class OpenAICompatibleEmbeddingClient:
             usage_snapshot=usage_snapshot,
         )
         if len(result.vectors) != 1:
-            raise EmbeddingUnavailableError("embedding response count mismatch")
+            raise EmbeddingUnavailableError(
+                "embedding response count mismatch",
+                code="search_embedding_response_invalid",
+                request_sent=True,
+                execution_certainty=(
+                    "confirmed_executed" if result.usage_event_id is not None else "unknown"
+                ),
+            )
         return result
 
     def embed_batch(
@@ -345,6 +366,7 @@ class OpenAICompatibleEmbeddingClient:
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
     ) -> MeteredEmbeddingResult:
+        del attempt_key, usage_snapshot
         if not texts:
             return MeteredEmbeddingResult(vectors=[], usage_event_id=None)
         if any(not isinstance(text, str) for text in texts):
@@ -352,32 +374,8 @@ class OpenAICompatibleEmbeddingClient:
         if attribution is None:
             raise ModelUsageContractError("model_usage_attribution_required")
 
-        adapter = self.usage_adapter
-        if adapter is None and self.model_usage_required:
-            raise ModelUsageContractError("model_usage_adapter_required")
-
-        attempt = None
-        permit = None
-        settlement = None
-        reserve_duration_ms = 0.0
-        dispatch_duration_ms = 0.0
         provider_duration_ms = 0.0
-        settlement_duration_ms = 0.0
         parse_duration_ms = 0.0
-        if adapter is not None:
-            reserve_started_at = perf_counter()
-            attempt = adapter.begin_embedding_batch(
-                attribution=attribution,
-                attempt_key=attempt_key,
-                text_token_estimates=[estimate_embedding_tokens(text) for text in texts],
-                fingerprint=adapter.request_fingerprint(texts=texts),
-                usage_snapshot=usage_snapshot,
-            )
-            reserve_duration_ms = (perf_counter() - reserve_started_at) * 1000
-            dispatch_started_at = perf_counter()
-            permit = attempt.prepare_dispatch()
-            dispatch_duration_ms = (perf_counter() - dispatch_started_at) * 1000
-
         try:
             provider_started_at = perf_counter()
             response = self._post_embeddings(texts)
@@ -400,17 +398,6 @@ class OpenAICompatibleEmbeddingClient:
                     request_sent=True,
                     execution_certainty="unknown",
                 )
-            if adapter is not None and permit is not None:
-                settlement_started_at = perf_counter()
-                settlement = attempt.settle(
-                    adapter.receipt_from_openai_response(
-                        permit,
-                        raw_usage=body.get("usage"),
-                        reported_model=_optional_string(body.get("model")) or self.model,
-                        provider_request_id=_provider_request_id(response, body),
-                    )
-                )
-                settlement_duration_ms = (perf_counter() - settlement_started_at) * 1000
             parse_started_at = perf_counter()
             vectors = _parse_vectors(
                 body,
@@ -419,23 +406,11 @@ class OpenAICompatibleEmbeddingClient:
             )
             parse_duration_ms = (perf_counter() - parse_started_at) * 1000
         except Exception as exc:
-            # A request that reached dispatching but has no durable settlement
-            # must never be automatically sent again.  This includes malformed
-            # provider responses, where a successful remote charge is possible.
-            if attempt is not None and permit is not None and settlement is None:
-                try:
-                    attempt.mark_uncertain("embedding_provider_result_unavailable")
-                except Exception:
-                    # Preserve the original provider/ledger failure; the
-                    # dispatching reservation remains a conservative record.
-                    pass
             if isinstance(exc, EmbeddingUnavailableError):
                 if exc.request_sent is None:
                     exc.request_sent = True
                     exc.request_was_sent = True
-                    exc.execution_certainty = (
-                        "confirmed_executed" if settlement is not None else "unknown"
-                    )
+                    exc.execution_certainty = "unknown"
                 raise
             if isinstance(exc, ModelUsageError):
                 raise
@@ -451,20 +426,16 @@ class OpenAICompatibleEmbeddingClient:
             "Search embedding request completed",
             extra={
                 "embedding_timing": {
-                    "reserve_ms": round(reserve_duration_ms, 3),
-                    "dispatch_ms": round(dispatch_duration_ms, 3),
                     "provider_ms": round(provider_duration_ms, 3),
-                    "settlement_ms": round(settlement_duration_ms, 3),
                     "parse_ms": round(parse_duration_ms, 3),
                     "batch_size": len(texts),
                     "model": self.model,
-                    "metered": adapter is not None,
                 }
             },
         )
         return MeteredEmbeddingResult(
             vectors=vectors,
-            usage_event_id=settlement.event_id if settlement is not None else None,
+            usage_event_id=None,
         )
 
     def _post_embeddings(self, texts: list[str]) -> Any:
@@ -509,12 +480,7 @@ class OpenAICompatibleEmbeddingClient:
 
 
 class FamilyOpenAICompatibleEmbeddingClient:
-    """Embedding client reconstructed from an immutable family search profile.
-
-    The profile owns endpoint/model/dimensions/collection identity, while the
-    caller supplies one persisted usage snapshot for every send.  Credential
-    plaintext is resolved only after the usage permit is durably dispatching.
-    """
+    """Embedding client reconstructed from an immutable family search profile."""
 
     def __init__(
         self,
@@ -524,18 +490,14 @@ class FamilyOpenAICompatibleEmbeddingClient:
         resolve_dispatch_credential: Callable[
             [ResolvedSearchProfile, str | None], DispatchCredential
         ],
-        usage_adapter: EmbeddingUsageAdapter,
-        model_usage_required: bool = True,
+        session_factory: Callable[[], Session] = SessionLocal,
     ) -> None:
         if binding.adapter_kind not in {"openai_compatible_http", "dashscope"}:
             raise ModelUsageContractError("embedding_binding_adapter_unsupported")
-        if usage_adapter.binding is not binding and usage_adapter.binding != binding:
-            raise ModelUsageContractError("embedding_binding_required")
         self.binding = binding
         self.transport = transport
         self.resolve_dispatch_credential = resolve_dispatch_credential
-        self.usage_adapter = usage_adapter
-        self.model_usage_required = model_usage_required
+        self.session_factory = session_factory
         self.model = binding.embedding_model
         self.dimensions = binding.dimensions
 
@@ -554,7 +516,14 @@ class FamilyOpenAICompatibleEmbeddingClient:
             usage_snapshot=usage_snapshot,
         )
         if len(result.vectors) != 1:
-            raise EmbeddingUnavailableError("embedding response count mismatch")
+            raise EmbeddingUnavailableError(
+                "embedding response count mismatch",
+                code="search_embedding_response_invalid",
+                request_sent=True,
+                execution_certainty=(
+                    "confirmed_executed" if result.usage_event_id is not None else "unknown"
+                ),
+            )
         return result
 
     def embed_batch(
@@ -571,29 +540,14 @@ class FamilyOpenAICompatibleEmbeddingClient:
             raise ModelUsageContractError("embedding_text_invalid")
         if attribution is None:
             raise ModelUsageContractError("model_usage_attribution_required")
-        if usage_snapshot is None:
-            raise ModelUsageContractError("embedding_usage_snapshot_required")
-        if not self.model_usage_required:
-            raise ModelUsageContractError("family_embedding_usage_required")
 
-        adapter = self.usage_adapter
-        attempt = adapter.begin_embedding_batch(
-            attribution=attribution,
-            attempt_key=attempt_key,
-            text_token_estimates=[estimate_embedding_tokens(text) for text in texts],
-            fingerprint=adapter.request_fingerprint(texts=texts),
-            usage_snapshot=usage_snapshot,
-        )
-        permit = attempt.prepare_dispatch()
-        settlement = None
+        dispatched_at = utcnow()
         credential: DispatchCredential | None = None
         response: ProviderResponse | None = None
+        usage_event_id: str | None = None
         try:
             try:
-                credential = self.resolve_dispatch_credential(
-                    self.binding,
-                    permit.credential_secret_version_id,
-                )
+                credential = self.resolve_dispatch_credential(self.binding, None)
             except (FamilyModelSecretUnavailable, FamilyModelSettingsError) as exc:
                 raise _KnownNoSendEmbeddingFailure() from exc
             headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -601,8 +555,6 @@ class FamilyOpenAICompatibleEmbeddingClient:
                 if not credential.api_key:
                     raise _KnownNoSendEmbeddingFailure()
                 headers["Authorization"] = f"Bearer {credential.api_key}"
-            if permit.provider_idempotency_key:
-                headers["Idempotency-Key"] = permit.provider_idempotency_key
             response = self.transport.request(
                 "POST",
                 _embedding_endpoint_url(self.binding),
@@ -654,13 +606,43 @@ class FamilyOpenAICompatibleEmbeddingClient:
                     request_sent=True,
                     execution_certainty="unknown",
                 )
-            settlement = attempt.settle(
-                adapter.receipt_from_openai_response(
-                    permit,
-                    raw_usage=body.get("usage"),
+            token_count, measurement_status, estimation_reason = _extract_embedding_tokens(
+                body.get("usage"),
+                texts=texts,
+            )
+            usage_event_id = record_simple_usage(
+                build_simple_usage_record_for_binding(
+                    binding=self.binding,
+                    attribution=attribution,
+                    meters=(
+                        simple_meter(
+                            ModelUsageMeter.EMBEDDING_TOKENS,
+                            token_count,
+                            source=(
+                                ModelUsageQuantitySource.PROVIDER
+                                if measurement_status is ModelUsageMeasurementStatus.EXACT
+                                else ModelUsageQuantitySource.ESTIMATED
+                            ),
+                        ),
+                        simple_meter(
+                            ModelUsageMeter.REQUEST_UNITS,
+                            1,
+                            role=ModelUsageMeterRole.INFORMATIONAL,
+                            source=ModelUsageQuantitySource.SERVER_MEASURED,
+                        ),
+                    ),
+                    measurement_status=measurement_status,
                     reported_model=_optional_string(body.get("model")) or self.model,
                     provider_request_id=_provider_request_id(response, body),
-                )
+                    attempt_key=attempt_key,
+                    dispatched_at=dispatched_at,
+                    completed_at=utcnow(),
+                    estimation_reason=estimation_reason,
+                    price_version_id=(
+                        usage_snapshot.price_version_id if usage_snapshot is not None else None
+                    ),
+                ),
+                session_factory=self.session_factory,
             )
             vectors = _parse_vectors(
                 body,
@@ -669,10 +651,6 @@ class FamilyOpenAICompatibleEmbeddingClient:
                 adapter_kind=self.binding.adapter_kind,
             )
         except _KnownNoSendEmbeddingFailure as exc:
-            # The permit exists but credential decrypt/auth header assembly did
-            # not reach ProviderTransport, so settle a zero, confirmed-no-send
-            # receipt instead of leaving an unnecessary uncertain reservation.
-            settlement = attempt.settle(adapter.confirmed_not_executed_receipt(permit))
             raise EmbeddingUnavailableError(
                 "family_model_secret_unavailable",
                 code="family_model_secret_unavailable",
@@ -681,7 +659,6 @@ class FamilyOpenAICompatibleEmbeddingClient:
                 execution_certainty="confirmed_not_executed",
             ) from exc
         except _ConfirmedEmbeddingProviderFailure as exc:
-            settlement = attempt.settle(adapter.confirmed_not_executed_receipt(permit))
             raise EmbeddingUnavailableError(
                 "embedding provider rejected request",
                 code="search_embedding_provider_rejected",
@@ -697,21 +674,12 @@ class FamilyOpenAICompatibleEmbeddingClient:
                 execution_certainty="confirmed_not_executed",
             ) from exc
         except Exception as exc:
-            if settlement is None:
-                try:
-                    attempt.mark_uncertain("embedding_provider_result_unavailable")
-                except Exception:
-                    pass
             if isinstance(exc, (EmbeddingUnavailableError, ModelUsageError, ModelUsageContractError)):
                 if isinstance(exc, EmbeddingUnavailableError) and exc.request_sent is None:
-                    # A malformed 2xx response or vector payload was reached
-                    # only after the provider call.  A settled usage receipt
-                    # proves execution; otherwise the conservative answer is
-                    # unknown and the reservation has already been guarded.
                     exc.request_sent = True
                     exc.request_was_sent = True
                     exc.execution_certainty = (
-                        "confirmed_executed" if settlement is not None else "unknown"
+                        "confirmed_executed" if usage_event_id is not None else "unknown"
                     )
                 raise
             if isinstance(exc, FamilyModelProviderTransportError):
@@ -733,8 +701,22 @@ class FamilyOpenAICompatibleEmbeddingClient:
 
         return MeteredEmbeddingResult(
             vectors=vectors,
-            usage_event_id=settlement.event_id if settlement is not None else None,
+            usage_event_id=usage_event_id,
         )
+
+
+def _extract_embedding_tokens(
+    raw_usage: object,
+    *,
+    texts: Sequence[str],
+) -> tuple[int, ModelUsageMeasurementStatus, str | None]:
+    if isinstance(raw_usage, dict):
+        for key in ("prompt_tokens", "input_tokens", "total_tokens"):
+            value = raw_usage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value, ModelUsageMeasurementStatus.EXACT, None
+    estimated = sum(estimate_embedding_tokens(text) for text in texts)
+    return max(1, estimated), ModelUsageMeasurementStatus.ESTIMATED, "provider_usage_missing"
 
 def _embedding_endpoint_url(binding: ResolvedSearchProfile) -> str:
     parsed = urlsplit(binding.endpoint.normalized_url)
@@ -820,27 +802,23 @@ def build_embedding_client(
     profile: ResolvedSearchProfile | None = None,
     *,
     transport: ProviderTransport | None = None,
-    usage_dependencies: EmbeddingUsageDependencies | None = None,
     resolve_dispatch_credential: Callable[
         [ResolvedSearchProfile, str | None], DispatchCredential
     ]
     | None = None,
+    session_factory: Callable[[], Session] = SessionLocal,
 ) -> EmbeddingClient:
     """Build a family-bound client or fail closed without a resolved profile."""
 
     if profile is not None:
         if profile.adapter_kind not in {"openai_compatible_http", "dashscope"}:
             raise ModelUsageContractError("embedding_binding_adapter_unsupported")
-        if usage_dependencies is None or resolve_dispatch_credential is None or transport is None:
+        if resolve_dispatch_credential is None or transport is None:
             raise ModelUsageContractError("family_embedding_dependencies_required")
         return FamilyOpenAICompatibleEmbeddingClient(
             binding=profile,
             transport=transport,
             resolve_dispatch_credential=resolve_dispatch_credential,
-            usage_adapter=EmbeddingUsageAdapter.for_search_profile(
-                profile,
-                usage_dependencies,
-            ),
-            model_usage_required=True,
+            session_factory=session_factory,
         )
     return DisabledEmbeddingClient()

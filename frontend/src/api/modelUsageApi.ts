@@ -1,19 +1,15 @@
 import { request } from './request';
 import type {
-  ModelUsageAlert,
-  ModelUsageAlertReceipt,
   ModelUsageFamilyBreakdown,
-  ModelUsageFamilyOverview,
   ModelUsageFamilyGroupBy,
+  ModelUsageFamilyOverview,
   ModelUsageFamilyRequestFilters,
   ModelUsageFamilyRequestLogPage,
-  ModelUsagePersonalGroupBy,
   ModelUsagePersonalBreakdown,
+  ModelUsagePersonalGroupBy,
   ModelUsagePersonalOverview,
   ModelUsagePersonalRequestFilters,
   ModelUsagePersonalRequestLogPage,
-  ModelUsagePolicy,
-  UpdateModelUsagePolicyPayload,
 } from './types';
 
 function periodParams(period: string, groupBy?: ModelUsagePersonalGroupBy | ModelUsageFamilyGroupBy) {
@@ -54,15 +50,4 @@ export const modelUsageApi = {
       filters,
       ['date_from', 'date_to', 'capability', 'provider', 'model', 'status', 'limit', 'offset'],
     )}`),
-  getFamilyModelUsagePolicy: () => request<ModelUsagePolicy>('/api/model-usage/family/policy'),
-  updateFamilyModelUsagePolicy: (payload: UpdateModelUsagePolicyPayload) =>
-    request<ModelUsagePolicy>('/api/model-usage/family/policy', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-  getModelUsageAlerts: () => request<ModelUsageAlert[]>('/api/model-usage/alerts'),
-  markModelUsageAlertSeen: (alertId: string) =>
-    request<ModelUsageAlertReceipt>(`/api/model-usage/alerts/${alertId}/seen`, { method: 'POST' }),
-  dismissModelUsageAlert: (alertId: string) =>
-    request<ModelUsageAlertReceipt>(`/api/model-usage/alerts/${alertId}/dismiss`, { method: 'POST' }),
 };

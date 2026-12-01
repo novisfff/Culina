@@ -4,7 +4,6 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import timedelta
-import hashlib
 import logging
 from threading import Event, Thread
 from typing import Literal
@@ -20,7 +19,6 @@ from app.ai.images.generation import (
     ImageProviderDependencies,
     ImageGenerationRequest,
     ImageGenerationResult,
-    MeteredImageGenerationResult,
     normalize_image_generation_request,
 )
 from app.core.config import get_settings
@@ -31,7 +29,9 @@ from app.core.enums import (
     MediaSource,
     MembershipStatus,
     ModelUsageAttributionKind,
+    ModelUsageMeter,
     ModelUsageOperationSource,
+    ModelUsageQuantitySource,
 )
 from app.core.utils import create_id, utcnow
 from app.db.session import SessionLocal
@@ -67,17 +67,12 @@ from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import ResolvedCapabilityBinding
-from app.services.model_usage.adapters.base import MeteredProviderAttempt
-from app.services.model_usage.adapters.image_generation import ImageGenerationUsageAdapter
-from app.services.model_usage.errors import (
-    ModelUsageAttemptAlreadyAccounted,
-    ModelUsageBlocked,
-    ModelUsageContractError,
-    ModelUsageDispatchRecoveryRequired,
-    ModelUsageError,
+from app.services.model_usage.errors import ModelUsageError
+from app.services.model_usage.simple_recorder import (
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+    simple_meter,
 )
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.preflight import decode_receipt_integrity_keyring
 from app.services.model_usage.types import UsageAttribution
 
 ImageJobStatus = Literal["queued", "running", "succeeded", "failed"]
@@ -679,30 +674,6 @@ def _sync_recipe_image_to_food(db: Session, *, job: AIImageGenerationJob, genera
     )
 
 
-def _image_usage_adapter_for_binding(
-    binding: ResolvedCapabilityBinding,
-    request: ImageGenerationRequest,
-    *,
-    session_factory: Callable[[], Session] = SessionLocal,
-) -> ImageGenerationUsageAdapter:
-    """Build the usage adapter from the persisted family binding identity."""
-
-    settings = get_settings()
-    normalized = normalize_image_generation_request(request)
-    if (
-        binding.capability != "image_generation"
-        or binding.variant_key != normalized.mode.value
-        or not binding.requested_model
-    ):
-        raise ModelUsageContractError("model_usage_image_variant_not_configured")
-    return ImageGenerationUsageAdapter(
-        usage_facade=ModelUsageFacade(session_factory=session_factory),
-        session_factory=session_factory,
-        signer=decode_receipt_integrity_keyring(settings).signer(),
-        binding=binding,
-    )
-
-
 def _image_client_for_binding(
     binding: ResolvedCapabilityBinding,
     *,
@@ -710,12 +681,7 @@ def _image_client_for_binding(
     resolver_factory: Callable[[Session], FamilyModelConfigurationResolver] | None = None,
     transport_factory: Callable[[FamilyModelConfigurationResolver], ProviderTransport] | None = None,
 ) -> ImageGenerationClient:
-    """Build a worker-local client without retaining a session or plaintext key.
-
-    A worker process can outlive the request that queued the job.  The returned
-    credential callback therefore opens a fresh session only after the usage
-    permit has fixed the secret version, then immediately drops that session.
-    """
+    """Build a worker-local client without retaining a session or plaintext key."""
 
     resolver_builder = resolver_factory or (lambda db: FamilyModelConfigurationResolver(db))
     with session_factory() as db:
@@ -788,10 +754,9 @@ def _prepare_image_job_request(
     ImageGenerationRequest | None,
     UsageAttribution | None,
     str | None,
-    dict[str, object] | None,
     ResolvedCapabilityBinding | None,
 ] | None:
-    """Load sensitive request material and durable attempt identity before reserve."""
+    """Load request material and durable attempt identity before provider send."""
 
     with session_factory() as db:
         job = db.scalar(
@@ -806,7 +771,7 @@ def _prepare_image_job_request(
             and job.provider_execution_status == "confirmed"
             and job.bind_status != "bound"
         ):
-            return ("bind_only", None, None, None, None, None)
+            return ("bind_only", None, None, None, None)
 
         ensure_family_media_quota_available(db, family_id=job.family_id)
 
@@ -824,9 +789,6 @@ def _prepare_image_job_request(
             resolver=(resolver_factory(db) if resolver_factory is not None else None),
         )
         attempt_key = f"image-job:{job.id}:attempt:{(job.attempt_count or 0) + 1}"
-        # Persist this before reservation so a process crash can replay the
-        # same reservation; do not increment attempt_count until reserve has
-        # succeeded and the request is about to cross the provider boundary.
         job.usage_attempt_key = attempt_key
         job.usage_reservation_id = None
         job.usage_event_id = None
@@ -840,49 +802,8 @@ def _prepare_image_job_request(
             operation_source=ModelUsageOperationSource.IMAGE_JOB,
             logical_operation_id=job.id,
         )
-        fingerprint_payload: dict[str, object] = {
-            "job_id": job.id,
-            "family_id": job.family_id,
-            "attempt_key": attempt_key,
-            "request_payload": dict(job.request_payload or {}),
-            "reference_media_id": job.reference_media_id,
-            "reference_content_sha256": (
-                hashlib.sha256(request.reference_image_bytes).hexdigest()
-                if request.reference_image_bytes is not None
-                else None
-            ),
-        }
         db.commit()
-    return ("provider", request, attribution, attempt_key, fingerprint_payload, binding)
-
-
-def _mark_image_job_budget_blocked(
-    job_id: str,
-    *,
-    error_code: str,
-    session_factory: Callable[[], Session],
-) -> None:
-    with session_factory() as db:
-        job = db.scalar(
-            select(AIImageGenerationJob)
-            .where(AIImageGenerationJob.id == job_id)
-            .with_for_update()
-        )
-        if job is None:
-            return
-        now = utcnow()
-        job.status = "failed"
-        job.error_code = error_code
-        job.error = _image_job_error_message(error_code)
-        job.usage_attempt_key = None
-        job.usage_reservation_id = None
-        job.usage_event_id = None
-        job.provider_execution_status = "not_started"
-        job.provider_completed_at = None
-        job.locked_at = None
-        job.completed_at = now
-        job.updated_at = now
-        db.commit()
+    return ("provider", request, attribution, attempt_key, binding)
 
 
 def _mark_image_job_failure(
@@ -921,7 +842,6 @@ def _mark_image_job_provider_start(
     job_id: str,
     *,
     attempt_key: str,
-    usage_attempt: MeteredProviderAttempt | None,
     session_factory: Callable[[], Session],
 ) -> bool:
     with session_factory() as db:
@@ -941,7 +861,7 @@ def _mark_image_job_provider_start(
         job.error = None
         job.error_code = None
         job.attempt_count = (job.attempt_count or 0) + 1
-        job.usage_reservation_id = usage_attempt.reservation_id if usage_attempt is not None else None
+        job.usage_reservation_id = None
         job.usage_event_id = None
         job.provider_execution_status = "dispatching"
         job.locked_at = now
@@ -1037,26 +957,11 @@ def _bind_persisted_generated_image(
     return True
 
 
-def _unpack_provider_result(
-    result: object,
-) -> tuple[ImageGenerationResult, str | None] | None:
-    if isinstance(result, MeteredImageGenerationResult):
-        return result.image, result.usage_event_id
-    image = getattr(result, "image", None)
-    usage_event_id = getattr(result, "usage_event_id", None)
-    if isinstance(image, ImageGenerationResult) and isinstance(usage_event_id, str):
-        return image, usage_event_id
-    if isinstance(result, ImageGenerationResult):
-        return result, None
-    return None
-
-
 def process_image_generation_job(
     job_id: str,
     *,
     session_factory: Callable[[], Session] = SessionLocal,
     client_factory: Callable[[], ImageGenerationClient] | None = None,
-    usage_adapter_factory: Callable[[ImageGenerationRequest], ImageGenerationUsageAdapter | None] | None = None,
     resolver_factory: Callable[[Session], FamilyModelConfigurationResolver] | None = None,
     transport_factory: Callable[[FamilyModelConfigurationResolver], ProviderTransport] | None = None,
     claimed: bool = False,
@@ -1107,7 +1012,7 @@ def process_image_generation_job(
         return
     if prepared is None:
         return
-    mode, request, attribution, attempt_key, fingerprint_payload, binding = prepared
+    mode, request, attribution, attempt_key, binding = prepared
     if mode == "bind_only":
         try:
             if not _bind_persisted_generated_image(job_id, session_factory=session_factory):
@@ -1125,117 +1030,16 @@ def process_image_generation_job(
     assert request is not None
     assert attribution is not None
     assert attempt_key is not None
-    assert fingerprint_payload is not None
     assert binding is not None
-    usage_attempt: MeteredProviderAttempt | None = None
-    try:
-        usage_adapter = (
-            _image_usage_adapter_for_binding(
-                binding,
-                request,
-                session_factory=session_factory,
-            )
-            if usage_adapter_factory is None
-            else usage_adapter_factory(request)
-        )
-        if usage_adapter is not None:
-            fingerprint = usage_adapter.request_fingerprint(fingerprint_payload)
-            if usage_adapter_factory is None and hasattr(usage_adapter, "begin_image"):
-                usage_attempt = usage_adapter.begin_image(
-                    attribution=attribution,
-                    binding=binding,
-                    attempt_key=attempt_key,
-                    request=request,
-                    image_count=1,
-                    fingerprint=fingerprint,
-                )
-            else:
-                # Explicit focused-test adapters predate the family binding
-                # interface. They never enter production construction, but
-                # retaining this narrow injection seam keeps recovery tests
-                # able to exercise the worker state machine in isolation.
-                usage_attempt = usage_adapter.begin(
-                    attribution=attribution,
-                    attempt_key=attempt_key,
-                    mode=request.mode.value,
-                    image_count=1,
-                    size=request.size,
-                    quality=request.quality,
-                    fingerprint=fingerprint,
-                )
-    except ModelUsageBlocked as exc:
-        _mark_image_job_budget_blocked(
-            job_id,
-            error_code=exc.code,
-            session_factory=session_factory,
-        )
-        return
-    except ModelUsageAttemptAlreadyAccounted as exc:
-        _mark_image_job_failure(
-            job_id,
-            error_code=exc.code,
-            provider_execution_status="uncertain",
-            session_factory=session_factory,
-        )
-        return
-    except ModelUsageError as exc:
-        _mark_image_job_failure(
-            job_id,
-            error_code=exc.code,
-            provider_execution_status="not_started",
-            session_factory=session_factory,
-        )
-        return
-    except Exception:
-        _mark_image_job_failure(
-            job_id,
-            error_code="model_usage_contract_error",
-            provider_execution_status="not_started",
-            session_factory=session_factory,
-        )
-        logger.warning("AI image usage preparation failed job_id=%s", job_id)
-        return
-
-    try:
-        if usage_attempt is not None:
-            # Dispatch authorization is the final ledger gate before a real
-            # provider attempt.  It intentionally precedes both the durable
-            # attempt counter and the provider call.
-            usage_attempt.prepare_dispatch()
-    except ModelUsageDispatchRecoveryRequired as exc:
-        _mark_image_job_failure(
-            job_id,
-            error_code=exc.code,
-            provider_execution_status="uncertain",
-            session_factory=session_factory,
-        )
-        return
-    except ModelUsageError as exc:
-        _mark_image_job_failure(
-            job_id,
-            error_code=exc.code,
-            provider_execution_status="not_started",
-            session_factory=session_factory,
-        )
-        return
-    except Exception:
-        _mark_image_job_failure(
-            job_id,
-            error_code="model_usage_contract_error",
-            provider_execution_status="not_started",
-            session_factory=session_factory,
-        )
-        logger.warning("AI image usage dispatch preparation failed job_id=%s", job_id)
-        return
 
     if not _mark_image_job_provider_start(
         job_id,
         attempt_key=attempt_key,
-        usage_attempt=usage_attempt,
         session_factory=session_factory,
     ):
         return
 
+    dispatched_at = utcnow()
     try:
         client = (
             client_factory()
@@ -1247,13 +1051,7 @@ def process_image_generation_job(
                 transport_factory=transport_factory,
             )
         )
-        if usage_attempt is not None:
-            provider_result = client.generate(
-                request,
-                usage_attempt=usage_attempt,
-                usage_adapter=usage_adapter,
-            )
-        elif hasattr(client, "generate"):
+        if hasattr(client, "generate"):
             provider_result = client.generate(request)
         elif request.mode == ImageGenerationMode.REFERENCE:
             provider_result = client.generate_from_reference(request)
@@ -1264,8 +1062,15 @@ def process_image_generation_job(
             job_id,
             error_code=exc.code,
             provider_execution_status="confirmed_not_executed",
-            usage_event_id=exc.usage_event_id,
             provider_completed=True,
+            session_factory=session_factory,
+        )
+        return
+    except FamilyModelSettingsError as exc:
+        _mark_image_job_failure(
+            job_id,
+            error_code=exc.code,
+            provider_execution_status="confirmed_not_executed",
             session_factory=session_factory,
         )
         return
@@ -1295,8 +1100,7 @@ def process_image_generation_job(
         logger.warning("AI image provider outcome uncertain job_id=%s", job_id)
         return
 
-    unpacked = _unpack_provider_result(provider_result)
-    if unpacked is None:
+    if not isinstance(provider_result, ImageGenerationResult):
         _mark_image_job_failure(
             job_id,
             error_code="image_provider_outcome_uncertain",
@@ -1304,25 +1108,26 @@ def process_image_generation_job(
             session_factory=session_factory,
         )
         return
-    result, usage_event_id = unpacked
-    if usage_attempt is not None and not usage_event_id:
-        # A metered provider result is only safe to persist after its receipt
-        # has become a durable ledger event.  A custom provider boundary that
-        # returns bytes without settlement may have generated an image, so
-        # preserve the reservation as uncertain and never save or resend it.
-        try:
-            usage_attempt.mark_uncertain("image_usage_settlement_failed")
-        except Exception:
-            # The terminal job still prevents a duplicate provider call if the
-            # ledger transition itself is unavailable.
-            pass
-        _mark_image_job_failure(
-            job_id,
-            error_code="image_usage_settlement_failed",
-            provider_execution_status="uncertain",
-            session_factory=session_factory,
-        )
-        return
+    result = provider_result
+    usage_event_id = record_simple_usage(
+        build_simple_usage_record_for_binding(
+            binding=binding,
+            attribution=attribution,
+            meters=(
+                simple_meter(
+                    ModelUsageMeter.GENERATED_IMAGES,
+                    1,
+                    source=ModelUsageQuantitySource.SERVER_MEASURED,
+                ),
+            ),
+            reported_model=result.reported_model or binding.requested_model,
+            provider_request_id=result.provider_request_id,
+            attempt_key=attempt_key,
+            dispatched_at=dispatched_at,
+            completed_at=utcnow(),
+        ),
+        session_factory=session_factory,
+    )
     if not _mark_image_job_provider_completed(
         job_id,
         attempt_key=attempt_key,

@@ -23,7 +23,55 @@ from app.services.model_usage.types import UsageAttribution, UsageContext
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 
 from tests.family_model_settings._support import FamilyModelApiContext, family_model_api
-from tests.model_usage.test_family_price_linearization import _publish_initial
+
+
+def _publish_initial(context: FamilyModelApiContext) -> dict[str, object]:
+    profile = context.create_profile(idempotency_key="family-prices-profile-1")
+    draft = context.client.put(
+        "/api/family/model-settings/draft",
+        json={
+            "bindings": [
+                {
+                    "capability": "llm",
+                    "variant_key": "primary",
+                    "enabled": True,
+                    "provider_profile_id": profile["id"],
+                    "requested_model": "family-prices-model",
+                    "max_output_tokens": 1024,
+                }
+            ],
+            "price_rates": [
+                {
+                    "capability": "llm",
+                    "variant_key": "primary",
+                    "meter": meter,
+                    "unit_quantity": "1000",
+                    "unit_price": "0.01",
+                    "source_currency": "CNY",
+                    "fx_to_cny": "1",
+                }
+                for meter in (
+                    "uncached_input_tokens",
+                    "cached_input_tokens",
+                    "output_tokens",
+                )
+            ],
+            "change_note": "初始化家庭价格测试",
+            "base_draft_version_number": 0,
+            "idempotency_key": "family-prices-draft-1",
+        },
+    )
+    assert draft.status_code == 200, draft.text
+    settings = context.client.get("/api/family/model-settings")
+    assert settings.status_code == 200, settings.text
+    active = settings.json()
+    assert active["active_config_revision_id"] is not None
+    assert active["active_price_version_id"] is not None
+    return {
+        "config_revision_id": active["active_config_revision_id"],
+        "price_version_id": active["active_price_version_id"],
+        "settings_version_number": active["version_number"],
+    }
 
 
 def test_active_snapshot_and_candidate_price_scope_are_family_bound(

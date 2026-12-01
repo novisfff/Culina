@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.core.enums import ActivityAction, ModelUsageReservationStatus
+from app.core.enums import ActivityAction
 from app.core.utils import utcnow
 from app.models.domain import AIRunLLMExchange
 from app.models.family_model_settings import (
@@ -14,7 +14,7 @@ from app.models.family_model_settings import (
     FamilyModelSecretVersion,
     FamilySearchProfile,
 )
-from app.models.model_usage import ModelUsageEvent, ModelUsageReservation
+from app.models.model_usage import ModelUsageEvent
 from app.repos.family_model_settings.profiles import (
     get_family_model_settings,
     lock_family_model_settings,
@@ -56,10 +56,6 @@ _VARIANT_LABELS = {
     "search": "搜索模型",
     "default": "默认模型",
 }
-_BLOCKING_RESERVATION_STATUSES = (
-    ModelUsageReservationStatus.DISPATCHING,
-    ModelUsageReservationStatus.UNCERTAIN,
-)
 
 
 def _reference(
@@ -160,22 +156,6 @@ def provider_profile_deletion_check(
             )
         )
 
-    if db.scalar(
-        select(ModelUsageReservation.id).where(
-            ModelUsageReservation.family_id == family_id,
-            ModelUsageReservation.provider_profile_id == profile_id,
-            ModelUsageReservation.status.in_(_BLOCKING_RESERVATION_STATUSES),
-        ).limit(1)
-    ) is not None:
-        references.append(
-            _reference(
-                type="active_operation",
-                name="正在执行的模型调用",
-                description="该服务当前仍有未完成的模型请求，请稍后重试。",
-                resource_id=family_id,
-            )
-        )
-
     return ProviderProfileDeletionCheck(
         can_delete=not references,
         blocking_references=_dedupe(references),
@@ -204,18 +184,6 @@ def _detach_historical_references(
         update(FamilyModelCapabilityBinding)
         .where(*capability_where)
         .values(provider_profile_id=None, provider_profile_version_id=None)
-    )
-    db.execute(
-        update(ModelUsageReservation)
-        .where(
-            ModelUsageReservation.family_id == family_id,
-            ModelUsageReservation.provider_profile_id == profile_id,
-        )
-        .values(
-            provider_profile_id=None,
-            provider_profile_version_id=None,
-            credential_secret_version_id=None,
-        )
     )
     db.execute(
         update(ModelUsageEvent)

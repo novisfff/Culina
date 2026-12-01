@@ -32,7 +32,6 @@ def _production_settings(**overrides: object) -> Settings:
     values: dict[str, object] = {
         "environment": "production",
         "frontend_origin": "https://culina.example.com",
-        "model_usage_required": True,
         "mysql_password": "test-mysql-password",
         "jwt_secret": "test-jwt-secret-with-at-least-32-bytes",
         "minio_secret_key": "test-minio-secret",

@@ -27,8 +27,6 @@ from app.core.config import LOCAL_ENVIRONMENTS, Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.advisory_lock import mysql_advisory_locked_session
 from app.db.session import SessionLocal
-from app.services.model_usage.maintenance import ModelUsageMaintenanceWorker
-from app.services.model_usage.preflight import run_model_usage_preflight
 from app.services.media import ensure_media_bucket
 from app.services.media_gc import MediaGarbageCollector
 from app.services.family_model_settings.maintenance import (
@@ -144,8 +142,6 @@ async def lifespan(app: FastAPI):
     ) as db:
         with db.begin():
             initialize_configured_admin(db, commit=False)
-            if settings.model_usage_required:
-                run_model_usage_preflight(settings, session_factory=SessionLocal, db=db)
             validate_family_model_credential_keyring_references(
                 db,
                 current_settings=settings,
@@ -154,23 +150,18 @@ async def lifespan(app: FastAPI):
     media_gc_enabled = bool(getattr(settings, "media_gc_enabled", False))
     image_worker = ImageGenerationWorker()
     search_index_worker = SearchIndexWorker()
-    model_usage_worker = ModelUsageMaintenanceWorker()
     family_model_settings_worker = FamilyModelSettingsMaintenanceWorker()
     media_gc_worker = MediaGarbageCollector()
     run_recovery_worker = RunRecoveryWorker()
     run_recovery_worker.start()
     image_worker.start()
     search_index_worker.start()
-    if settings.model_usage_maintenance_enabled:
-        model_usage_worker.start()
     if settings.family_model_maintenance_enabled:
         family_model_settings_worker.start()
     if media_gc_enabled:
         media_gc_worker.start()
     logger.info("AI image generation worker started")
     logger.info("Search index worker started")
-    if settings.model_usage_maintenance_enabled:
-        logger.info("Model usage maintenance worker started")
     if settings.family_model_maintenance_enabled:
         logger.info("Family model settings maintenance worker started")
     if media_gc_enabled:
@@ -183,9 +174,6 @@ async def lifespan(app: FastAPI):
     if settings.family_model_maintenance_enabled:
         family_model_settings_worker.stop()
         logger.info("Family model settings maintenance worker stopped")
-    if settings.model_usage_maintenance_enabled:
-        model_usage_worker.stop()
-        logger.info("Model usage maintenance worker stopped")
     search_index_worker.stop()
     image_worker.stop()
     logger.info("Search index worker stopped")

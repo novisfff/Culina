@@ -6,11 +6,11 @@ from collections.abc import Iterator
 from typing import Any, Callable
 
 import openai
+from sqlalchemy.orm import Session
 
 from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider
 from app.ai.runtime.types import ProviderUserContent
 from app.services.family_model_settings.types import DispatchCredential, ResolvedCapabilityBinding
-from app.services.model_usage.types import DispatchPermit
 from app.services.model_usage.errors import ModelUsageContractError
 
 
@@ -20,8 +20,8 @@ DASHSCOPE_COMPATIBLE_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/
 class DashScopeChatProvider(OpenAICompatibleChatProvider):
     """DashScope chat provider using one OpenAI-compatible chat protocol.
 
-    The inherited orchestration keeps Culina's tool-loop, tracing and usage
-    settlement behavior for text, image, tool and streaming requests. The
+    The inherited orchestration keeps Culina's tool-loop, tracing and lightweight
+    usage recording behavior for text, image, tool and streaming requests. The
     dispatch credential is resolved immediately before the provider call and
     is never stored on the provider.
     """
@@ -31,8 +31,7 @@ class DashScopeChatProvider(OpenAICompatibleChatProvider):
         *,
         binding: ResolvedCapabilityBinding,
         resolve_dispatch_credential: Callable[[ResolvedCapabilityBinding, str | None], DispatchCredential] | None = None,
-        usage_adapter: Any | None = None,
-        model_usage_required: bool = False,
+        usage_session_factory: Callable[[], Session] | None = None,
     ) -> None:
         super().__init__(
             binding=None,
@@ -44,20 +43,16 @@ class DashScopeChatProvider(OpenAICompatibleChatProvider):
                 if isinstance(binding.options.get("max_output_tokens"), int)
                 else 1024
             ),
-            usage_adapter=usage_adapter,
-            model_usage_required=model_usage_required,
+            usage_session_factory=usage_session_factory,
         )
         self.binding = binding
         self._resolve_dispatch_credential = resolve_dispatch_credential
         self._deferred_transport = None
 
-    def _credential(self, permit: DispatchPermit | None) -> str | None:
+    def _credential(self) -> str | None:
         if self._resolve_dispatch_credential is None:
             return None
-        credential = self._resolve_dispatch_credential(
-            self.binding,
-            permit.credential_secret_version_id if permit is not None else None,
-        )
+        credential = self._resolve_dispatch_credential(self.binding, None)
         if not credential.api_key:
             raise ModelUsageContractError("family_model_secret_unavailable")
         return credential.api_key
@@ -86,9 +81,9 @@ class DashScopeChatProvider(OpenAICompatibleChatProvider):
         ) as client:
             return client.chat.completions.create(**request)
 
-    def _dispatch_chat_request(self, request: dict[str, Any], *, permit: DispatchPermit | None) -> Any:
+    def _dispatch_chat_request(self, request: dict[str, Any]) -> Any:
         check_dispatch_guard()
-        api_key = self._credential(permit)
+        api_key = self._credential()
         return self._dispatch_openai_request(request, api_key=api_key)
 
     def _request_openai_messages(self, system: str, user: ProviderUserContent) -> list[dict[str, Any]]:

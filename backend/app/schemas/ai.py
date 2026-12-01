@@ -67,6 +67,7 @@ class AIStatusResponse(BaseModel):
         ],
         Literal["available", "unavailable", "provisioning", "failed", "budget_blocked"],
     ]
+    usage_mode: Literal["off", "simple"] = "simple"
     recipe_cook_contracts: RecipeCookContractsProbe | None = None
 
 

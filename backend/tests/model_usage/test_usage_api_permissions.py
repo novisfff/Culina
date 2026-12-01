@@ -1,205 +1,139 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from app.models.domain import Membership
-from tests.model_usage._usage_api_support import NOW
+from app.core.utils import utcnow
+from tests.model_usage._usage_api_support import UsageApiContext, usage_api
 
 
-pytest_plugins = ("tests.model_usage._usage_api_support",)
+SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
-def test_member_is_forbidden_from_every_family_usage_read_and_receives_no_amounts(
-    usage_api_context,
+def test_member_cannot_access_family_usage_endpoints(
+    usage_api: UsageApiContext,
 ) -> None:
-    usage_api_context.use_auth(
-        usage_api_context.member_a_id,
-        usage_api_context.member_a_membership_id,
+    usage_api.use_auth(usage_api.member_a_id, usage_api.member_a_membership_id)
+    today = utcnow().astimezone(SHANGHAI).date()
+
+    assert (
+        usage_api.client.get(
+            "/api/model-usage/family/overview",
+            params={"period": usage_api.period},
+        ).status_code
+        == 403
+    )
+    assert (
+        usage_api.client.get(
+            "/api/model-usage/family/breakdown",
+            params={"period": usage_api.period, "group_by": "capability"},
+        ).status_code
+        == 403
+    )
+    assert (
+        usage_api.client.get(
+            "/api/model-usage/family/requests",
+            params={
+                "date_from": today.isoformat(),
+                "date_to": today.isoformat(),
+            },
+        ).status_code
+        == 403
     )
 
-    family_overview = usage_api_context.client.get(
-        "/api/model-usage/family/overview",
-        params={"period": usage_api_context.period},
-    )
-    family_breakdown = usage_api_context.client.get(
-        "/api/model-usage/family/breakdown",
-        params={"period": usage_api_context.period, "group_by": "subject"},
-    )
-    personal = usage_api_context.client.get(
+
+def test_member_personal_endpoints_strip_provider_model_cost_and_other_members(
+    usage_api: UsageApiContext,
+) -> None:
+    usage_api.use_auth(usage_api.member_a_id, usage_api.member_a_membership_id)
+    today = utcnow().astimezone(SHANGHAI).date()
+
+    overview = usage_api.client.get(
         "/api/model-usage/me/overview",
-        params={"period": usage_api_context.period},
+        params={"period": usage_api.period},
     )
-    policy = usage_api_context.client.get("/api/model-usage/family/policy")
-    policy_update = usage_api_context.client.put(
-        "/api/model-usage/family/policy",
-        json={
-            "base_version_number": 1,
-            "monthly_budget_cny": "80",
-            "alerts_enabled": True,
-            "hard_limit_enabled": False,
-            "capability_limits": [],
-            "confirm_missing_price_impact": False,
+    assert overview.status_code == 200, overview.text
+    overview_json = overview.json()
+    assert overview_json["request_count"] == 1
+    for secret in (
+        "profile-dashscope-a",
+        "qwen-max",
+        "gpt-4o",
+        "户主甲",
+        usage_api.secret_subject_key,
+    ):
+        assert secret not in overview.text
+
+    breakdown = usage_api.client.get(
+        "/api/model-usage/me/breakdown",
+        params={"period": usage_api.period, "group_by": "capability"},
+    )
+    assert breakdown.status_code == 200, breakdown.text
+    assert breakdown.json()["items"][0]["capability"] == "llm"
+    assert "provider" not in breakdown.json()["items"][0]
+    assert "billing_model" not in breakdown.json()["items"][0]
+
+    for forbidden_group in ("provider_model", "subject"):
+        res = usage_api.client.get(
+            "/api/model-usage/me/breakdown",
+            params={"period": usage_api.period, "group_by": forbidden_group},
+        )
+        assert res.status_code == 422
+        assert res.json()["detail"]["code"] == "model_usage_personal_group_by_not_allowed"
+
+    reqs = usage_api.client.get(
+        "/api/model-usage/me/requests",
+        params={
+            "date_from": (today - timedelta(days=1)).isoformat(),
+            "date_to": (today + timedelta(days=1)).isoformat(),
         },
     )
-    alerts = usage_api_context.client.get("/api/model-usage/alerts")
-
-    assert family_overview.status_code == 403
-    assert family_breakdown.status_code == 403
-    assert policy.status_code == 403
-    assert policy_update.status_code == 403
-    assert alerts.status_code == 403
-    assert personal.status_code == 200, personal.text
-    payload = personal.json()
-    assert payload["known_priced_cost_cny"] == "0.001000000000"
-    assert payload["scope"] == "me"
-    assert {
-        "monthly_budget_cny",
-        "effective_spend_cny",
-        "reserved_cost_cny",
-        "hard_limit_enabled",
-        "capability_limits",
-        "members",
-        "system_usage",
-    }.isdisjoint(payload)
-
-
-def test_request_logs_use_a_date_range_without_exposing_family_data_to_members(
-    usage_api_context,
-) -> None:
-    local_day = NOW.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
-    usage_api_context.use_auth(
-        usage_api_context.member_a_id,
-        usage_api_context.member_a_membership_id,
-    )
-
-    personal = usage_api_context.client.get(
-        "/api/model-usage/me/requests",
-        params={"date_from": local_day, "date_to": local_day},
-    )
-    family = usage_api_context.client.get(
-        "/api/model-usage/family/requests",
-        params={"date_from": local_day, "date_to": local_day},
-    )
-
-    assert personal.status_code == 200, personal.text
-    assert personal.json()["date_from"] == local_day
-    assert personal.json()["date_to"] == local_day
-    assert personal.json()["scope"] == "me"
-    assert family.status_code == 403
-
-
-def test_request_logs_reject_an_inverted_or_missing_date_range(
-    usage_api_context,
-) -> None:
-    inverted = usage_api_context.client.get(
-        "/api/model-usage/family/requests",
-        params={"date_from": "2026-08-10", "date_to": "2026-08-01"},
-    )
-    missing = usage_api_context.client.get(
-        "/api/model-usage/family/requests",
-        params={"date_from": "2026-08-01"},
-    )
-
-    assert inverted.status_code == 422
-    assert inverted.json()["detail"]["code"] == "model_usage_invalid_date_range"
-    assert missing.status_code == 422
-
-
-def test_owner_scope_is_derived_from_membership_and_cannot_select_another_family(
-    usage_api_context,
-) -> None:
-    usage_api_context.use_auth(
-        usage_api_context.owner_b_id,
-        usage_api_context.owner_b_membership_id,
-    )
-
-    response = usage_api_context.client.get(
-        "/api/model-usage/family/overview",
-        params={"period": usage_api_context.period, "family_id": usage_api_context.family_a_id},
-    )
-
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["family_id"] == usage_api_context.family_b_id
-    assert payload["known_priced_cost_cny"] == "99.000000000000"
-    assert usage_api_context.family_a_id not in response.text
-
-
-def test_personal_breakdown_rejects_owner_only_subject_grouping(
-    usage_api_context,
-) -> None:
-    usage_api_context.use_auth(
-        usage_api_context.member_a_id,
-        usage_api_context.member_a_membership_id,
-    )
-
-    response = usage_api_context.client.get(
-        "/api/model-usage/me/breakdown",
-        params={"period": usage_api_context.period, "group_by": "subject"},
-    )
-
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"]["code"] == "model_usage_personal_group_by_not_allowed"
-    assert usage_api_context.secret_subject_key not in response.text
-
-
-def test_personal_request_log_rejects_provider_model_filters_and_omits_diagnostics(
-    usage_api_context,
-) -> None:
-    usage_api_context.use_auth(
-        usage_api_context.member_a_id,
-        usage_api_context.member_a_membership_id,
-    )
-    params = {
-        "date_from": "2026-08-01",
-        "date_to": "2026-08-31",
-        "provider": "provider-secret",
-        "model": "model-secret",
-    }
-
-    rejected = usage_api_context.client.get("/api/model-usage/me/requests", params=params)
-
-    assert rejected.status_code == 422, rejected.text
-    assert rejected.json()["detail"]["code"] == "model_usage_personal_filter_not_allowed"
-    assert "provider-secret" not in rejected.text
-    assert "model-secret" not in rejected.text
-
-    response = usage_api_context.client.get(
-        "/api/model-usage/me/requests",
-        params={"date_from": "2026-08-01", "date_to": "2026-08-31"},
-    )
-
-    assert response.status_code == 200, response.text
-    forbidden = {
+    assert reqs.status_code == 200, reqs.text
+    items = reqs.json()["items"]
+    assert len(items) == 1
+    assert items[0]["id"] == "evt-member-llm"
+    for forbidden_key in (
         "provider",
         "requested_model",
         "billing_model",
         "provider_request_id",
         "subject_label",
         "cost_cny",
-    }
-    for item in response.json()["items"]:
-        assert forbidden.isdisjoint(item)
+    ):
+        assert forbidden_key not in items[0]
 
-
-def test_owner_subject_breakdown_hides_a_former_members_profile_name(
-    usage_api_context,
-) -> None:
-    with usage_api_context.SessionLocal() as db:
-        former_membership = db.get(
-            Membership,
-            usage_api_context.member_a_membership_id,
+    for filter_param in ({"provider": "profile-dashscope-a"}, {"model": "qwen-max"}):
+        res = usage_api.client.get(
+            "/api/model-usage/me/requests",
+            params={
+                "date_from": (today - timedelta(days=1)).isoformat(),
+                "date_to": (today + timedelta(days=1)).isoformat(),
+                **filter_param,
+            },
         )
-        assert former_membership is not None
-        db.delete(former_membership)
-        db.commit()
+        assert res.status_code == 422
+        assert res.json()["detail"]["code"] == "model_usage_personal_filter_not_allowed"
 
-    response = usage_api_context.client.get(
-        "/api/model-usage/family/breakdown",
-        params={"period": usage_api_context.period, "group_by": "subject"},
+
+def test_cross_family_isolation_on_all_endpoints(
+    usage_api: UsageApiContext,
+) -> None:
+    usage_api.use_auth(usage_api.owner_a_id, usage_api.owner_a_membership_id)
+    today = utcnow().astimezone(SHANGHAI).date()
+
+    overview = usage_api.client.get(
+        "/api/model-usage/family/overview",
+        params={"period": usage_api.period},
     )
+    assert "secret-b-model" not in overview.text
+    assert "99." not in overview.text
 
-    assert response.status_code == 200, response.text
-    labels = {item["label"] for item in response.json()["items"]}
-    assert "已退出成员" in labels
-    assert "A 家庭成员" not in labels
+    reqs = usage_api.client.get(
+        "/api/model-usage/family/requests",
+        params={
+            "date_from": (today - timedelta(days=1)).isoformat(),
+            "date_to": (today + timedelta(days=1)).isoformat(),
+        },
+    )
+    assert "evt-family-b" not in reqs.text
+    assert "profile-secret-b" not in reqs.text

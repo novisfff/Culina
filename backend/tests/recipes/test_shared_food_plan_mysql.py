@@ -100,13 +100,13 @@ def test_shared_plan_migration_preserves_legacy_data_and_creator_deletion(shared
 
 def test_shared_plan_migration_round_trip_keeps_existing_plan(shared_plan_database) -> None:
     database, sessions, engine = shared_plan_database
-    database.upgrade("head")
+    database.upgrade("d6e7f8a9b0c1")
     database.downgrade("c5d6e7f8a9b0")
     creator_column = next(column for column in inspect(engine).get_columns("food_plan_items") if column["name"] == "user_id")
     assert not creator_column["nullable"]
     with sessions() as db:
         assert db.get(FoodPlanItem, "shared-plan").user_id == "creator"
-    database.upgrade("head")
+    database.upgrade("d6e7f8a9b0c1")
 
 
 def test_two_family_members_completing_one_plan_never_create_two_meals(shared_plan_database) -> None:

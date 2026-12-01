@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from app.ai.runtime.execution_guard import check_dispatch_guard
 
-import hashlib
+from datetime import datetime
 import json
 import logging
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from typing import Any, Callable
+
+from sqlalchemy.orm import Session
 
 from app.ai.errors import (
     AIExecutionCancelled,
@@ -18,13 +20,10 @@ from app.ai.errors import (
 from app.ai.runtime.messages import dump_value, field_value, responses_input, responses_system_message, responses_text_message
 from app.ai.runtime.family_transport import DeferredBindingTransport, closing_provider_stream
 from app.ai.runtime.prompt_cache import (
-    UnsupportedOptionalProviderParameter,
     canonical_json,
-    create_stream_once,
     create_stream_with_unsupported_param_fallback,
     prompt_cache_api_params,
     prompt_cache_request_options,
-    remove_confirmed_unsupported_option,
 )
 from app.ai.runtime.tool_loop import (
     MAX_ROUNDS_FINALIZATION_PROMPT,
@@ -50,9 +49,16 @@ from app.ai.runtime.types import (
     ToolProvider,
     attach_provider_control_flow_metadata,
 )
-from app.services.model_usage.adapters.llm import LLMUsageAdapter
-from app.services.model_usage.errors import ModelUsageBlocked, ModelUsageContractError, ModelUsageError
-from app.services.model_usage.types import DispatchPermit, UsageAttribution
+from app.core.utils import utcnow
+from app.db.session import SessionLocal
+from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
+from app.services.model_usage.simple_recorder import (
+    build_llm_usage_meters,
+    build_simple_usage_record_for_binding,
+    estimate_llm_output_tokens,
+    record_simple_usage,
+)
+from app.services.model_usage.types import UsageAttribution
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import (
     DispatchCredential,
@@ -60,7 +66,6 @@ from app.services.family_model_settings.types import (
 )
 
 logger = logging.getLogger(__name__)
-MAX_COMPATIBILITY_ATTEMPTS = 3
 
 
 class OpenAIResponsesChatProvider(BaseChatProvider):
@@ -82,8 +87,7 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         supports_vision: bool | None = None,
         prompt_cache_enabled: bool | None = None,
         max_output_tokens: int | None = None,
-        usage_adapter: LLMUsageAdapter | None = None,
-        model_usage_required: bool = False,
+        usage_session_factory: Callable[[], Session] | None = None,
         fallback_model: str = "",
         fallback_max_output_tokens: int = 0,
         fallback_provider: OpenAIResponsesChatProvider | None = None,
@@ -120,8 +124,7 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         self.supports_vision = resolved_supports_vision
         self.prompt_cache_enabled = resolved_prompt_cache_enabled
         self.max_output_tokens = resolved_output_cap
-        self.usage_adapter = usage_adapter
-        self.model_usage_required = model_usage_required
+        self.usage_session_factory = usage_session_factory
         self.fallback_model = fallback_model.strip()
         self.fallback_max_output_tokens = fallback_max_output_tokens
         self.fallback_provider = fallback_provider
@@ -136,19 +139,13 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         )
         self.client: Any | None = None
 
-    def _dispatch_responses_request(
-        self,
-        request: dict[str, Any],
-        *,
-        permit: DispatchPermit | None,
-    ) -> Any:
+    def _dispatch_responses_request(self, request: dict[str, Any]) -> Any:
         check_dispatch_guard()
         deferred_transport = getattr(self, "_deferred_transport", None)
         if deferred_transport is not None:
             return deferred_transport.request_json(
                 suffix="responses",
                 payload=request,
-                permit=permit,
                 stream=bool(request.get("stream")),
             )
         client = getattr(self, "client", None)
@@ -275,32 +272,14 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
             completed_response: Any | None = None
             response_tool_calls: list[dict[str, Any]] = []
             streamed_text_this_round: list[str] = []
-            metered_attempt: Any | None = None
-            permit: DispatchPermit | None = None
+            dispatched_at = utcnow()
             try:
                 request = self._responses_stream_request(request_input, temperature=0)
                 cache_params = self._prompt_cache_api_params(request_options)
                 request.update(cache_params)
                 if model_tools:
                     request["tools"] = model_tools
-                (
-                    stream,
-                    metered_attempt,
-                    permit,
-                    selected_model,
-                    round_fallback_used,
-                    round_fallback_reason_code,
-                ) = self._send_responses_request_with_pre_dispatch_fallback(
-                    request=request,
-                    request_input=request_input,
-                    usage_attribution=usage_attribution,
-                    provider_round=_round + 1,
-                    attempt_index=1,
-                    mode="responses_stream",
-                )
-                if round_fallback_used:
-                    fallback_used = True
-                    fallback_reason_code = round_fallback_reason_code
+                stream = self._send_responses_request(request=request)
                 with closing_provider_stream(stream):
                     for event in stream:
                         event_type = self._event_type(event)
@@ -335,11 +314,6 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
                 HumanInputRequired,
                 ToolBudgetHardStop,
             ) as exc:
-                if metered_attempt is not None:
-                    try:
-                        metered_attempt.mark_uncertain("provider_responses_stream_cancelled")
-                    except ModelUsageError:
-                        logger.exception("failed to mark cancelled Responses provider attempt")
                 if isinstance(exc, (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop)):
                     attach_provider_control_flow_metadata(
                         exc,
@@ -361,11 +335,6 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
                     fallback_reason_code=fallback_reason_code,
                 )
             except Exception as exc:  # pragma: no cover - network/provider failure
-                if metered_attempt is not None:
-                    try:
-                        metered_attempt.mark_uncertain("provider_responses_stream_transport_ambiguous")
-                    except ModelUsageError:
-                        logger.exception("failed to mark ambiguous Responses provider attempt")
                 if exchange is not None:
                     exchange.fail(error_code="provider_stream_failed", error_message=str(exc), response_message=completed_response)
                 logger.warning(
@@ -387,46 +356,18 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
                     fallback_reason_code=fallback_reason_code,
                 )
 
-            try:
-                self._settle_responses_response(
-                    metered_attempt=metered_attempt,
-                    permit=permit,
-                    completed_response=completed_response,
-                )
-            except ModelUsageError as exc:
-                if exchange is not None:
-                    exchange.fail(error_code=exc.code, error_message=str(exc), response_message=completed_response)
-                return ChatProviderResult(
-                    text=None,
-                    status="failed",
-                    model=selected_model,
-                    error=exc.code,
-                    tool_calls=requested_calls,
-                    fallback_used=fallback_used,
-                    fallback_reason_code=fallback_reason_code,
-                )
-            except Exception as exc:
-                if exchange is not None:
-                    exchange.fail(
-                        error_code="model_usage_settlement_failed",
-                        error_message=str(exc),
-                        response_message=completed_response,
-                    )
-                logger.warning("AI Responses usage settlement failed model=%s error=%s", self.model_name, exc, exc_info=True)
-                return ChatProviderResult(
-                    text=None,
-                    status="failed",
-                    model=selected_model,
-                    error="model_usage_settlement_failed",
-                    tool_calls=requested_calls,
-                    fallback_used=fallback_used,
-                    fallback_reason_code=fallback_reason_code,
-                )
-
+            response_text = "".join(streamed_text_this_round).strip() or None
             response_tool_calls = self._dedupe_responses_tool_calls(
                 response_tool_calls + self._responses_function_calls_from_response(completed_response)
             )
-            response_text = "".join(streamed_text_this_round).strip() or None
+            self._record_simple_responses_usage(
+                usage_attribution=usage_attribution,
+                request_input=request_input,
+                completed_response=completed_response,
+                output_text=response_text or "",
+                tool_calls=response_tool_calls,
+                dispatched_at=dispatched_at,
+            )
             if exchange is not None:
                 token_usage = (
                     trace_recorder.extract_token_usage(completed_response)
@@ -582,216 +523,60 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         configured_cap = int(getattr(self, "fallback_max_output_tokens", 0) or 0)
         return fallback_model, configured_cap if configured_cap > 0 else self._output_cap()
 
-    def _metered_attempt(
-        self,
-        *,
-        request_input: list[dict[str, Any]],
-        request: dict[str, Any],
-        usage_attribution: UsageAttribution | None,
-        provider_round: int,
-        attempt_index: int,
-        mode: str,
-        selected_model: str | None = None,
-        output_cap: int | None = None,
-    ) -> Any | None:
-        adapter = getattr(self, "usage_adapter", None)
-        required = bool(getattr(self, "model_usage_required", False))
-        if usage_attribution is None:
-            if required:
-                raise ModelUsageContractError("model_usage_attribution_required")
-            return None
-        if adapter is None:
-            if required:
-                raise ModelUsageContractError("model_usage_adapter_required")
-            return None
-        fingerprint_payload = {
-            "protocol": "responses",
-            "mode": mode,
-            "model": selected_model or self.model_name,
-            "request": request,
-        }
-        if hasattr(adapter, "request_fingerprint"):
-            fingerprint = adapter.request_fingerprint(fingerprint_payload)
-        else:
-            fingerprint = hashlib.sha256(canonical_json(fingerprint_payload).encode("utf-8")).hexdigest()
-        input_estimate = max(1, (len(canonical_json(request_input)) + 3) // 4)
-        round_kwargs: dict[str, Any] = {
-            "provider_round": provider_round,
-            "attempt_index": attempt_index,
-            "model": selected_model or self.model_name,
-            "input_estimate": input_estimate,
-            "output_cap": output_cap or self._output_cap(),
-            "fingerprint": fingerprint,
-        }
-        if isinstance(adapter, LLMUsageAdapter):
-            round_kwargs["dispatch_immediately"] = True
-        return adapter.start_round(usage_attribution, **round_kwargs)
+    def _send_responses_request(self, *, request: dict[str, Any]) -> Any:
+        return create_stream_with_unsupported_param_fallback(
+            lambda **payload: self._dispatch_responses_request(payload),
+            request,
+        )
 
-    def _send_responses_request(
+    def _record_simple_responses_usage(
         self,
         *,
-        request: dict[str, Any],
-        request_input: list[dict[str, Any]],
         usage_attribution: UsageAttribution | None,
-        provider_round: int,
-        attempt_index: int,
-        mode: str,
-        selected_model: str | None = None,
-        output_cap: int | None = None,
-    ) -> tuple[Any, Any | None, DispatchPermit | None]:
-        adapter = getattr(self, "usage_adapter", None)
-        if adapter is None and not bool(getattr(self, "model_usage_required", False)):
-            return (
-                create_stream_with_unsupported_param_fallback(
-                    lambda **payload: self._dispatch_responses_request(payload, permit=None),
-                    request,
-                ),
-                None,
-                None,
-            )
-        current_request = dict(request)
-        current_attempt_index = attempt_index
-        for _ in range(MAX_COMPATIBILITY_ATTEMPTS):
-            metered_attempt = self._metered_attempt(
-                request_input=request_input,
-                request=current_request,
-                usage_attribution=usage_attribution,
-                provider_round=provider_round,
-                attempt_index=current_attempt_index,
-                mode=mode,
-                selected_model=selected_model,
-                output_cap=output_cap,
-            )
-            if metered_attempt is None:
-                return (
-                    create_stream_with_unsupported_param_fallback(
-                        lambda **payload: self._dispatch_responses_request(payload, permit=None),
-                        current_request,
-                    ),
-                    None,
-                    None,
-                )
-            permit = (
-                getattr(metered_attempt, "dispatch_permit", None)
-                or metered_attempt.prepare_dispatch()
-            )
-            try:
-                stream = create_stream_once(
-                    lambda **payload: self._dispatch_responses_request(payload, permit=permit),
-                    current_request,
-                )
-            except UnsupportedOptionalProviderParameter as exc:
-                metered_attempt.settle(
-                    adapter.confirmed_not_executed_receipt(
-                        permit,
-                        stable_provider_request_id=exc.code,
-                    )
-                )
-                current_request = remove_confirmed_unsupported_option(
-                    current_request,
-                    exc.option_group,
-                )
-                current_attempt_index += 1
-                continue
-            except Exception:
-                try:
-                    metered_attempt.mark_uncertain("provider_responses_stream_transport_ambiguous")
-                except ModelUsageError:
-                    logger.exception("failed to mark ambiguous Responses provider attempt")
-                raise
-            return stream, metered_attempt, permit
-        raise ModelUsageContractError("provider_optional_parameter_fallback_exhausted")
-
-    def _send_responses_request_with_pre_dispatch_fallback(
-        self,
-        *,
-        request: dict[str, Any],
         request_input: list[dict[str, Any]],
-        usage_attribution: UsageAttribution | None,
-        provider_round: int,
-        attempt_index: int,
-        mode: str,
-    ) -> tuple[Any, Any | None, DispatchPermit | None, str, bool, str | None]:
-        try:
-            stream, metered_attempt, permit = self._send_responses_request(
-                request=request,
-                request_input=request_input,
-                usage_attribution=usage_attribution,
-                provider_round=provider_round,
-                attempt_index=attempt_index,
-                mode=mode,
-            )
-            return stream, metered_attempt, permit, self.model_name, False, None
-        except ModelUsageBlocked as exc:
-            fallback_provider = getattr(self, "fallback_provider", None)
-            if fallback_provider is not None:
-                fallback_request = dict(request)
-                fallback_request["model"] = fallback_provider.model_name
-                fallback_request["max_output_tokens"] = fallback_provider._output_cap()
-                stream, metered_attempt, permit = fallback_provider._send_responses_request(
-                    request=fallback_request,
-                    request_input=request_input,
-                    usage_attribution=usage_attribution,
-                    provider_round=provider_round,
-                    attempt_index=attempt_index,
-                    mode=f"{mode}_fallback",
-                    selected_model=fallback_provider.model_name,
-                    output_cap=fallback_provider._output_cap(),
-                )
-                return (
-                    stream,
-                    metered_attempt,
-                    permit,
-                    fallback_provider.model_name,
-                    True,
-                    exc.code,
-                )
-            fallback = self._fallback_target()
-            if fallback is None:
-                raise
-            fallback_model, fallback_cap = fallback
-            fallback_request = dict(request)
-            fallback_request["model"] = fallback_model
-            fallback_request["max_output_tokens"] = fallback_cap
-            stream, metered_attempt, permit = self._send_responses_request(
-                request=fallback_request,
-                request_input=request_input,
-                usage_attribution=usage_attribution,
-                provider_round=provider_round,
-                attempt_index=attempt_index,
-                mode=f"{mode}_fallback",
-                selected_model=fallback_model,
-                output_cap=fallback_cap,
-            )
-            return stream, metered_attempt, permit, fallback_model, True, exc.code
-
-    def _settle_responses_response(
-        self,
-        *,
-        metered_attempt: Any | None,
-        permit: DispatchPermit | None,
         completed_response: Any | None,
+        output_text: str,
+        tool_calls: Sequence[Mapping[str, Any]] = (),
+        dispatched_at: datetime,
     ) -> None:
-        if metered_attempt is None or permit is None:
+        binding = getattr(self, "binding", None)
+        if usage_attribution is None or binding is None:
             return
-        adapter = getattr(self, "usage_adapter", None)
-        if adapter is None:
-            raise ModelUsageContractError("model_usage_adapter_required")
-        metered_attempt.settle(
-            adapter.receipt_from_openai_usage(
-                permit,
-                raw_usage=(self._field_value(completed_response, "usage") if completed_response is not None else None),
-                reported_model=(
-                    str(self._field_value(completed_response, "model"))
-                    if completed_response is not None and self._field_value(completed_response, "model")
-                    else None
-                ),
-                provider_request_id=(
-                    str(self._field_value(completed_response, "id"))
-                    if completed_response is not None and self._field_value(completed_response, "id")
-                    else None
-                ),
-            )
+        raw_usage = (
+            self._field_value(completed_response, "usage")
+            if completed_response is not None
+            else None
+        )
+        estimated_input = max(1, (len(canonical_json(request_input)) + 3) // 4)
+        estimated_output = estimate_llm_output_tokens(output_text, tool_calls)
+        meters, measurement_status, estimation_reason = build_llm_usage_meters(
+            raw_usage,
+            estimated_input_tokens=estimated_input,
+            estimated_output_tokens=estimated_output,
+        )
+        reported_model = (
+            str(self._field_value(completed_response, "model"))
+            if completed_response is not None and self._field_value(completed_response, "model")
+            else None
+        )
+        provider_request_id = (
+            str(self._field_value(completed_response, "id"))
+            if completed_response is not None and self._field_value(completed_response, "id")
+            else None
+        )
+        record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=binding,
+                attribution=usage_attribution,
+                meters=meters,
+                measurement_status=measurement_status,
+                reported_model=reported_model,
+                provider_request_id=provider_request_id,
+                dispatched_at=dispatched_at,
+                completed_at=utcnow(),
+                estimation_reason=estimation_reason,
+            ),
+            session_factory=getattr(self, "usage_session_factory", None) or SessionLocal,
         )
 
     def _responses_stream_request(
@@ -887,7 +672,7 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
 
     def _create_responses_stream(self, request: dict[str, Any]) -> Any:
         return create_stream_with_unsupported_param_fallback(
-            lambda **payload: self._dispatch_responses_request(payload, permit=None),
+            lambda **payload: self._dispatch_responses_request(payload),
             request,
         )
 

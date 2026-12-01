@@ -9,7 +9,6 @@ import type {
   ModelUsageBreakdown,
   ModelUsageFamilyOverview,
   ModelUsagePersonalOverview,
-  ModelUsagePolicy,
 } from '../../api/types';
 import { currentModelUsagePeriod, useModelUsageQueries } from './useModelUsageQueries';
 
@@ -18,27 +17,9 @@ const modelUsageApi = vi.hoisted(() => ({
   getMyModelUsageBreakdown: vi.fn(),
   getFamilyModelUsageOverview: vi.fn(),
   getFamilyModelUsageBreakdown: vi.fn(),
-  getFamilyModelUsagePolicy: vi.fn(),
-  getModelUsageAlerts: vi.fn(),
 }));
 
 vi.mock('../../api/client', () => ({ api: modelUsageApi }));
-
-function health() {
-  return {
-    exact_event_count: 1,
-    estimated_event_count: 0,
-    unpriced_event_count: 0,
-    uncertain_attempt_count: 0,
-    pending_attempt_count: 0,
-    unresolved_unknown_execution_attempt_count: 0,
-    conservative_estimated_cost_cny: null,
-    known_unmeasured_attempt_count: 0,
-    measurement_gap: false,
-    measurement_gap_scope: [],
-    gap_intervals: [],
-  };
-}
 
 function personalOverview(overrides: Partial<ModelUsagePersonalOverview> = {}): ModelUsagePersonalOverview {
   return {
@@ -46,14 +27,13 @@ function personalOverview(overrides: Partial<ModelUsagePersonalOverview> = {}): 
     scope: 'me',
     period: '2026-07',
     source: 'raw',
-    is_partial_period: false,
+    usage_mode: 'simple',
+    request_count: 1,
     known_priced_cost_cny: '1.000000000000',
     pricing_complete: true,
     unpriced_event_count: 0,
     total_cost_cny: '1.000000000000',
     meter_totals: [{ meter: 'input_tokens', quantity: '10.000000000000' }],
-    measurement_health: health(),
-    family_budget_state: 'sufficient',
     ...overrides,
   };
 }
@@ -62,10 +42,6 @@ function familyOverview(overrides: Partial<ModelUsageFamilyOverview> = {}): Mode
   return {
     ...personalOverview(),
     scope: 'family',
-    monthly_budget_cny: '80.000000000000',
-    effective_spend_cny: '1.000000000000',
-    reserved_cost_cny: '0.000000000000',
-    hard_limit_enabled: false,
     ...overrides,
   };
 }
@@ -76,21 +52,9 @@ function breakdown(scope: 'me' | 'family' = 'family'): ModelUsageBreakdown {
     scope,
     period: '2026-07',
     source: 'raw',
-    is_partial_period: false,
+    usage_mode: 'simple',
     group_by: 'capability',
     items: [],
-  };
-}
-
-function policy(): ModelUsagePolicy {
-  return {
-    version_number: 1,
-    monthly_budget_cny: '80.000000000000',
-    alerts_enabled: true,
-    hard_limit_enabled: false,
-    budget_alert_revision: 1,
-    capability_limits: [],
-    effective_at: '2026-07-01T00:00:00Z',
   };
 }
 
@@ -112,8 +76,6 @@ function wrapper(queryClient: QueryClient) {
 function resolveOwnerQueries(overview: ModelUsageFamilyOverview = familyOverview()) {
   modelUsageApi.getFamilyModelUsageOverview.mockResolvedValue(overview);
   modelUsageApi.getFamilyModelUsageBreakdown.mockResolvedValue(breakdown('family'));
-  modelUsageApi.getFamilyModelUsagePolicy.mockResolvedValue(policy());
-  modelUsageApi.getModelUsageAlerts.mockResolvedValue([]);
 }
 
 describe('useModelUsageQueries', () => {
@@ -135,8 +97,6 @@ describe('useModelUsageQueries', () => {
     expect(result.current.scope).toBe('family');
     expect(modelUsageApi.getFamilyModelUsageOverview).toHaveBeenCalledWith('2026-07');
     expect(modelUsageApi.getFamilyModelUsageBreakdown).toHaveBeenCalledWith('2026-07', 'capability');
-    expect(modelUsageApi.getFamilyModelUsagePolicy).toHaveBeenCalledTimes(1);
-    expect(modelUsageApi.getModelUsageAlerts).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryData(queryKeys.modelUsageOverview('family-a', 'family', '2026-07')))
       .toMatchObject({ family_id: 'family-a', scope: 'family' });
   });
@@ -163,8 +123,6 @@ describe('useModelUsageQueries', () => {
     expect(modelUsageApi.getMyModelUsageBreakdown).toHaveBeenCalledWith('2026-07', 'capability');
     expect(modelUsageApi.getFamilyModelUsageOverview).not.toHaveBeenCalled();
     expect(modelUsageApi.getFamilyModelUsageBreakdown).not.toHaveBeenCalled();
-    expect(modelUsageApi.getFamilyModelUsagePolicy).not.toHaveBeenCalled();
-    expect(modelUsageApi.getModelUsageAlerts).not.toHaveBeenCalled();
   });
 
   it('changes owner scope, historical period and grouping with distinct query identities', async () => {
@@ -284,8 +242,6 @@ describe('useModelUsageQueries', () => {
       .mockResolvedValueOnce(breakdown('family'))
       .mockResolvedValueOnce({ ...breakdown('family'), group_by: 'daily_capability_cost' })
       .mockImplementation(() => familyBBreakdown);
-    modelUsageApi.getFamilyModelUsagePolicy.mockResolvedValue(policy());
-    modelUsageApi.getModelUsageAlerts.mockResolvedValue([]);
 
     const { result, rerender } = renderHook(
       ({ familyId }) => useModelUsageQueries({ familyId, role: 'Owner', initialPeriod: '2026-07' }),
@@ -337,7 +293,7 @@ describe('useModelUsageQueries', () => {
     }));
   });
 
-  it('returns an alert-supplied period to the current Beijing month when the navigation period is cleared', async () => {
+  it('returns an explicit period to the current Beijing month when the navigation period is cleared', async () => {
     const queryClient = makeQueryClient();
     resolveOwnerQueries();
     const { result, rerender } = renderHook(

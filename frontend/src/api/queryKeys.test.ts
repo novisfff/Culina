@@ -95,8 +95,6 @@ describe('queryKeys', () => {
     expect(familyBOverview).not.toEqual(familyAOverview);
     expect(personalOverview).not.toEqual(familyAOverview);
     expect(capabilityBreakdown).not.toEqual(meterBreakdown);
-    expect(queryKeys.modelUsagePolicy('family-a')).toEqual(['model-usage', 'family-a', 'policy']);
-    expect(queryKeys.modelUsageAlerts('family-a')).toEqual(['model-usage', 'family-a', 'alerts']);
   });
 
   it('scopes every family model settings key by family', () => {

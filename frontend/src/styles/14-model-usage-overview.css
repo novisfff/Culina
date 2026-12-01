@@ -1,4 +1,4 @@
-/* Overview-only ledger layout. Request logs and policy overlays retain their own styles. */
+/* Overview-only ledger layout. Request logs retain their own styles. */
 .model-usage-ledger {
   max-width: var(--content-width);
   margin-inline: auto;
@@ -75,49 +75,55 @@
   font-weight: 400;
 }
 
-.model-usage-ledger .model-usage-summary-budget {
+.model-usage-ledger .model-usage-summary-stats {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: var(--space-3);
   padding: var(--space-7);
-  gap: var(--space-3);
+  border-left: 1px solid var(--line-soft);
   background: var(--surface);
-  border-top: 0;
 }
 
-.model-usage-ledger .model-usage-summary-budget-head {
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  font-size: var(--text-meta);
-}
-
-.model-usage-ledger .model-usage-summary-budget-title {
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.model-usage-ledger .model-usage-budget-balance {
-  margin-top: var(--space-3);
-}
-
-.model-usage-ledger .model-usage-budget-progress {
-  margin: var(--space-3) 0 0;
-  height: var(--space-3);
-}
-
-.model-usage-ledger .model-usage-budget-progress-fill {
-  background: var(--info);
-}
-
-.model-usage-ledger .model-usage-budget-progress-fill.is-warning { background: var(--warning); }
-.model-usage-ledger .model-usage-budget-progress-fill.is-danger { background: var(--danger); }
-
-.model-usage-budget-caption {
+.model-usage-ledger .model-usage-summary-stats-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
   color: var(--text-soft);
-  font-size: var(--text-sm);
+  font-size: var(--text-meta);
+  font-weight: 600;
 }
 
-.model-usage-budget-caption strong { font-weight: 600; }
+.model-usage-ledger .model-usage-summary-request-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.model-usage-ledger .model-usage-summary-request-count > span {
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.model-usage-ledger .model-usage-summary-request-count > strong {
+  color: var(--text);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.model-usage-ledger .model-usage-summary-caption {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
 
 .model-usage-disclosure > summary {
   display: flex;
@@ -149,54 +155,6 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-
-.model-usage-budget-details {
-  grid-column: 1 / -1;
-  padding-inline: var(--space-7);
-  border-top: 1px solid var(--line-soft);
-}
-.model-usage-budget-details[open] { padding-bottom: var(--space-5); }
-.model-usage-ledger .model-usage-budget-details .model-usage-summary-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: var(--space-3) 0 var(--space-4);
-}
-.model-usage-ledger .model-usage-budget-details .model-usage-summary-metric {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.model-usage-health-disclosure {
-  padding: var(--space-2) var(--space-5);
-  border: 1px solid var(--warning-line);
-  border-radius: var(--radius-sm);
-  background: var(--warning-soft);
-}
-.model-usage-health-label { color: var(--text); flex-shrink: 0; }
-.model-usage-health-counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  min-width: 0;
-  font-weight: 400;
-}
-.model-usage-ledger .model-usage-health-list {
-  margin: 0;
-  gap: 0;
-  grid-template-columns: minmax(0, 1fr);
-}
-.model-usage-ledger .model-usage-health-list li {
-  padding: var(--space-4) 0;
-  border: 0;
-  border-top: 1px solid var(--warning-line);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.model-usage-ledger .model-usage-health-list p { font-size: var(--text-sm); }
 
 .model-usage-ledger .model-usage-insights-head { padding: 0; }
 .model-usage-ledger .model-usage-insights-grid {
@@ -330,10 +288,17 @@
   .model-usage-ledger .model-usage-distribution-empty { min-height: 160px; }
 }
 
+@container model-usage-host (max-width: 640px) {
+  .model-usage-ledger .model-usage-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .model-usage-ledger .model-usage-summary-stats {
+    border-left: 0;
+    border-top: 1px solid var(--line-soft);
+  }
+}
+
 @container model-usage-host (max-width: 520px) {
-  .model-usage-health-disclosure > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
-  .model-usage-health-disclosure > summary::after { grid-column: 2; grid-row: 1 / 3; }
-  .model-usage-health-counts { grid-column: 1; }
   .model-usage-ledger .model-usage-trend-label,
   .model-usage-ledger .model-usage-trend-axis-label,
   .model-usage-ledger .model-usage-trend-val-badge { font-size: var(--text-lg); }
@@ -363,48 +328,15 @@
   .model-usage-ledger .model-usage-mobile-controls > label > span { display: none; }
   .model-usage-ledger .model-usage-period-input-wrapper input { height: var(--control-height-touch); font-size: var(--text-meta); }
   .model-usage-ledger .model-usage-page-actions > button { min-height: var(--control-height-touch); }
-  .model-usage-ledger .model-usage-summary-family { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .model-usage-ledger .model-usage-summary,
+  .model-usage-ledger .model-usage-summary-family,
   .model-usage-ledger .model-usage-summary-personal { grid-template-columns: minmax(0, 1fr); }
-  .model-usage-ledger .model-usage-summary-primary { padding: var(--space-5); gap: var(--space-2); }
-  .model-usage-ledger .model-usage-summary-budget { display: contents; }
-  .model-usage-ledger .model-usage-summary-budget-head {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    margin: var(--space-4) var(--space-5) 0;
-    gap: var(--space-2);
-  }
-  .model-usage-ledger .model-usage-summary-budget-head .ui-status-badge { font-size: var(--text-xs); }
-  .model-usage-ledger .model-usage-budget-balance {
-    grid-column: 2;
-    grid-row: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
+  .model-usage-ledger .model-usage-summary-primary { padding: var(--space-5); gap: var(--space-2); align-content: start; }
+  .model-usage-ledger .model-usage-summary-stats {
     padding: var(--space-5);
-    margin: 0;
-    gap: var(--space-2);
-    border-left: 1px solid var(--line-soft);
-    background: var(--surface-warm);
+    border-left: 0;
+    border-top: 1px solid var(--line-soft);
   }
-  .model-usage-ledger .model-usage-budget-balance strong { font-size: var(--text-2xl); overflow-wrap: anywhere; max-width: 100%; }
-  .model-usage-ledger .model-usage-summary-primary { align-content: start; }
-  .model-usage-ledger .model-usage-summary-budget > .model-usage-budget-progress {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    margin: var(--space-4) var(--space-5) 0;
-    width: auto;
-  }
-  .model-usage-ledger .model-usage-budget-caption {
-    grid-column: 1 / -1;
-    grid-row: 4;
-    margin: var(--space-3) var(--space-5) var(--space-4);
-  }
-  .model-usage-budget-details { padding-inline: var(--space-5); }
-  .model-usage-health-disclosure { padding: var(--space-3) var(--space-4); }
-  .model-usage-health-disclosure > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
-  .model-usage-health-disclosure > summary::after { grid-column: 2; grid-row: 1 / 3; }
-  .model-usage-health-counts { grid-column: 1; font-size: var(--text-xs); }
   .model-usage-ledger .model-usage-insights-head { gap: var(--space-1); }
   .model-usage-ledger .model-usage-insights-head > p { text-align: left; }
   .model-usage-ledger .model-usage-insights-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }

@@ -57,11 +57,7 @@ from app.services.inventory_usage import (
     tracks_quantity,
 )
 from app.services.model_usage.errors import ModelUsageContractError, ModelUsageError
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.preflight import decode_receipt_integrity_keyring
 from app.services.model_usage.pricing import lock_active_model_price_snapshot
-from app.services.model_usage.adapters.embedding import EmbeddingUsageDependencies
-from app.services.model_usage.adapters.rerank import RerankUsageDependencies
 from app.services.model_usage.types import UsageAttribution
 from app.services.search.embeddings import (
     EmbeddingClient,
@@ -246,20 +242,11 @@ def resolve_family_search_runtime(
 
 def _family_search_client_dependencies(
     resolver: FamilyModelConfigurationResolver,
-    *,
-    price_version_id: str,
-) -> tuple[
-    ProviderTransport,
-    EmbeddingUsageDependencies,
-    RerankUsageDependencies,
-    object,
-]:
+) -> tuple[ProviderTransport, object]:
     """Build fresh-session provider dependencies for the threaded query path."""
 
     settings = get_settings()
     transport = ProviderTransport.from_settings(settings, policy=resolver.network_policy)
-    usage_facade = ModelUsageFacade(session_factory=SessionLocal)
-    signer = decode_receipt_integrity_keyring(settings).signer()
 
     def resolve_credential(binding, secret_version_id):
         with SessionLocal() as credential_db:
@@ -269,21 +256,7 @@ def _family_search_client_dependencies(
                 cipher=resolver.cipher,
             ).resolve_dispatch_credential(binding, secret_version_id)
 
-    return (
-        transport,
-        EmbeddingUsageDependencies(
-            usage_facade=usage_facade,
-            session_factory=SessionLocal,
-            signer=signer,
-        ),
-        RerankUsageDependencies(
-            usage_facade=usage_facade,
-            session_factory=SessionLocal,
-            signer=signer,
-            price_version_id=price_version_id,
-        ),
-        resolve_credential,
-    )
+    return transport, resolve_credential
 
 
 def _pending_write_search_runtime() -> FamilySearchRuntime:
@@ -465,34 +438,15 @@ def hybrid_search(
     )
     degradation_code: str | None = family_runtime.embedding_degradation_code
 
-    family_dependencies: tuple[
-        ProviderTransport,
-        EmbeddingUsageDependencies,
-        RerankUsageDependencies,
-        object,
-    ] | None = None
+    family_dependencies: tuple[ProviderTransport, object] | None = None
 
-    def get_family_dependencies() -> tuple[
-        ProviderTransport,
-        EmbeddingUsageDependencies,
-        RerankUsageDependencies,
-        object,
-    ]:
+    def get_family_dependencies() -> tuple[ProviderTransport, object]:
         nonlocal family_dependencies
         if family_dependencies is not None:
             return family_dependencies
-        price_version_id = family_runtime.rerank_price_version_id
-        if (
-            price_version_id is None
-            and family_runtime.embedding_usage_snapshot is not None
-        ):
-            price_version_id = family_runtime.embedding_usage_snapshot.price_version_id
-        if resolved_family is None or price_version_id is None:
+        if resolved_family is None:
             raise ModelUsageContractError("family_search_runtime_snapshot_invalid")
-        family_dependencies = _family_search_client_dependencies(
-            resolved_family,
-            price_version_id=price_version_id,
-        )
+        family_dependencies = _family_search_client_dependencies(resolved_family)
         return family_dependencies
 
     exact_started_at = perf_counter()
@@ -514,14 +468,12 @@ def hybrid_search(
                 or family_runtime.embedding_usage_snapshot is None
             ):
                 raise ModelUsageContractError("family_search_runtime_snapshot_invalid")
-            transport, embedding_usage, _rerank_usage, resolve_credential = (
-                get_family_dependencies()
-            )
+            transport, resolve_credential = get_family_dependencies()
             embedding_client = embedding_client or build_embedding_client(
                 family_runtime.embedding,
                 transport=transport,
-                usage_dependencies=embedding_usage,
                 resolve_dispatch_credential=resolve_credential,  # type: ignore[arg-type]
+                session_factory=SessionLocal,
             )
             vector_store = vector_store or build_vector_store(
                 settings,
@@ -590,15 +542,14 @@ def hybrid_search(
             rerank_client = None
         elif rerank_client is None:
             try:
-                transport, _embedding_usage, rerank_usage, resolve_credential = (
-                    get_family_dependencies()
-                )
+                transport, resolve_credential = get_family_dependencies()
                 rerank_client = build_rerank_client(
                     family_runtime.rerank,
                     dependencies=RerankDependencies(
                         transport=transport,
-                        usage=rerank_usage,
                         resolve_dispatch_credential=resolve_credential,  # type: ignore[arg-type]
+                        session_factory=SessionLocal,
+                        price_version_id=family_runtime.rerank_price_version_id,
                     ),
                 )
             except (

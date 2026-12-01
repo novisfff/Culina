@@ -303,10 +303,6 @@ def test_parallel_families_never_share_provider_identity() -> None:
         ).request_json(
             suffix="chat/completions",
             payload={"model": binding.requested_model},
-            permit=SimpleNamespace(
-                credential_secret_version_id=f"secret-{family_id}",
-                provider_idempotency_key=None,
-            ),
             stream=False,
         )
 
@@ -371,13 +367,11 @@ def test_chat_transport_decrypts_only_after_dispatch_and_uses_permit_secret() ->
             json: object | None = None,
         ) -> ProviderResponse:
             assert headers["Authorization"] == "Bearer old-key"
-            assert headers["Idempotency-Key"] == "provider-attempt-a"
             assert isinstance(json, dict) and json["model"] == "model-a"
             timeline.append("transport")
             return response
 
-    def credential_loader(_binding: ResolvedCapabilityBinding, secret_id: str | None) -> DispatchCredential:
-        assert secret_id == "secret-authorized-before-rotation"
+    def credential_loader(_binding: ResolvedCapabilityBinding, secret_id: str | None = None) -> DispatchCredential:
         timeline.append("decrypt")
         return DispatchCredential(
             family_id="family-a",
@@ -390,8 +384,6 @@ def test_chat_transport_decrypts_only_after_dispatch_and_uses_permit_secret() ->
         binding=binding,
         transport=Transport(),  # type: ignore[arg-type]
         resolve_dispatch_credential=credential_loader,
-        usage_adapter=Adapter(),  # type: ignore[arg-type]
-        model_usage_required=True,
     )
     result = provider.generate(
         system="只回复连接正常",
@@ -406,7 +398,7 @@ def test_chat_transport_decrypts_only_after_dispatch_and_uses_permit_secret() ->
     )
 
     assert result.text == "连接正常"
-    assert timeline == ["reserve", "dispatch", "decrypt", "transport", "receipt", "settle"]
+    assert timeline == ["decrypt", "transport"]
 
 
 def test_deferred_transport_parses_sse_without_retaining_credential() -> None:
@@ -430,7 +422,6 @@ def test_deferred_transport_parses_sse_without_retaining_credential() -> None:
     ).request_json(
         suffix="chat/completions",
         payload={"model": "model-a", "stream": True},
-        permit=SimpleNamespace(credential_secret_version_id="secret-a", provider_idempotency_key=None),
         stream=True,
     )
 

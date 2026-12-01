@@ -177,21 +177,11 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
             return_value=SimpleNamespace(media_max_upload_bytes=128),
         )
         self.settings_patcher.start()
-        self.image_job_settings_patcher = patch(
-            "app.ai.images.jobs.get_settings",
-            return_value=SimpleNamespace(model_usage_required=False),
-        )
-        self.image_job_settings_patcher.start()
         self.family_model_resolver_patcher = patch(
             "app.ai.images.jobs.FamilyModelConfigurationResolver",
             FakeFamilyImageResolver,
         )
         self.family_model_resolver_patcher.start()
-        self.image_usage_adapter_patcher = patch(
-            "app.ai.images.jobs._image_usage_adapter_for_binding",
-            return_value=None,
-        )
-        self.image_usage_adapter_patcher.start()
         self.put_object_patcher = patch("app.services.media._put_media_object")
         self.put_object_patcher.start()
         self.delete_object_patcher = patch("app.services.media.delete_media_file")
@@ -204,9 +194,7 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
         app.dependency_overrides.clear()
         self.delete_object_patcher.stop()
         self.put_object_patcher.stop()
-        self.image_usage_adapter_patcher.stop()
         self.family_model_resolver_patcher.stop()
-        self.image_job_settings_patcher.stop()
         self.settings_patcher.stop()
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
@@ -586,7 +574,6 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
                 job_id,
                 session_factory=self.SessionLocal,
                 client_factory=fail_if_provider_called,
-                usage_adapter_factory=lambda _req: None,
                 resolver_factory=FakeFamilyImageResolver,
             )
 

@@ -46,6 +46,7 @@ export type FamilySettingsProps = {
   currentUser: UserSummary | null;
   membership?: MembershipSummary | null;
   isOwner: boolean;
+  showModelUsageEntry?: boolean;
   isLoading?: boolean;
   errorMessage?: string | null;
   familyHeroImageUrl?: string;
@@ -146,6 +147,7 @@ function FamilyActivityPreview(props: {
 }
 
 export function FamilySettings(props: FamilySettingsProps) {
+  const showModelUsageEntry = props.showModelUsageEntry ?? true;
   const closeOverlay = () => props.onOverlayChange(null);
   const activityPhase = props.activityPhase
     ?? (props.activityQuery.data !== undefined
@@ -198,6 +200,7 @@ export function FamilySettings(props: FamilySettingsProps) {
         currentUser={props.currentUser}
         membership={props.membership}
         isOwner={props.isOwner}
+        showModelUsageEntry={showModelUsageEntry}
         familyStatCards={props.familyStatCards}
         familyOwnerMember={props.familyOwnerMember}
         activityLogs={previewLogs}
@@ -338,41 +341,45 @@ export function FamilySettings(props: FamilySettingsProps) {
           </div>
         </section>
 
-        <section className="family-model-usage-entry-card" aria-labelledby="family-model-usage-heading">
-          <h2 id="family-model-usage-heading" className="family-model-usage-entry-heading">家庭 AI 服务</h2>
-          <button
-            className="family-model-usage-entry"
-            type="button"
-            onClick={() => props.onNavigate({ workspace: 'family', view: 'modelUsage' })}
-          >
-            <span className="family-model-usage-entry-icon" aria-hidden="true">
-              <DashboardIcon name="model-usage" />
-            </span>
-            <span className="family-model-usage-entry-copy">
-              <strong>模型用量</strong>
-              <small>
-                {props.isOwner
-                  ? '查看本周期费用、额度和明细'
-                : '查看个人费用和家庭额度'}
-              </small>
-            </span>
-          </button>
-          {props.isOwner ? (
-            <button
-              className="family-model-usage-entry family-ai-services-entry"
-              type="button"
-              onClick={() => props.onNavigate({ workspace: 'family', view: 'aiServices' })}
-            >
-              <span className="family-model-usage-entry-icon" aria-hidden="true">
-                <DashboardIcon name="ai-service" />
-              </span>
-              <span className="family-model-usage-entry-copy">
-                <strong>AI 服务</strong>
-                <small>管理家庭的模型服务、密钥、功能与价格</small>
-              </span>
-            </button>
-          ) : null}
-        </section>
+        {(showModelUsageEntry || props.isOwner) ? (
+          <section className="family-model-usage-entry-card" aria-labelledby="family-model-usage-heading">
+            <h2 id="family-model-usage-heading" className="family-model-usage-entry-heading">家庭 AI 服务</h2>
+            {showModelUsageEntry ? (
+              <button
+                className="family-model-usage-entry"
+                type="button"
+                onClick={() => props.onNavigate({ workspace: 'family', view: 'modelUsage' })}
+              >
+                <span className="family-model-usage-entry-icon" aria-hidden="true">
+                  <DashboardIcon name="model-usage" />
+                </span>
+                <span className="family-model-usage-entry-copy">
+                  <strong>模型用量</strong>
+                  <small>
+                    {props.isOwner
+                      ? '查看本周期费用与使用明细'
+                      : '查看个人模型费用与使用明细'}
+                  </small>
+                </span>
+              </button>
+            ) : null}
+            {props.isOwner ? (
+              <button
+                className="family-model-usage-entry family-ai-services-entry"
+                type="button"
+                onClick={() => props.onNavigate({ workspace: 'family', view: 'aiServices' })}
+              >
+                <span className="family-model-usage-entry-icon" aria-hidden="true">
+                  <DashboardIcon name="ai-service" />
+                </span>
+                <span className="family-model-usage-entry-copy">
+                  <strong>AI 服务</strong>
+                  <small>管理家庭的模型服务、密钥、功能与价格</small>
+                </span>
+              </button>
+            ) : null}
+          </section>
+        ) : null}
 
         <section className="family-section">
           <div className="family-section-head">

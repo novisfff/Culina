@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.core.enums import FamilyModelSecretStatus
+from app.core.enums import FamilyModelProviderStatus, FamilyModelSecretStatus
 from app.models.family_model_settings import (
     FamilyModelProviderProfile,
     FamilyModelSecretVersion,
@@ -252,3 +252,70 @@ def test_resolve_dispatch_credential_rejects_destroyed_secret(
             resolver.resolve_dispatch_credential(binding, secret.id)
 
     assert raised.value.code == "family_model_secret_unavailable"
+
+
+def test_resolve_dispatch_credential_supports_direct_active_secret_without_reservation(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    prepared = _save_active_llm(family_model_api)
+    profile_id = str(prepared["profile"]["id"])
+    with family_model_api.session_factory() as db:
+        resolver = _resolver(family_model_api, db)
+        binding = resolver.resolve_active("family-a", "llm", "primary")
+        direct = resolver.resolve_dispatch_credential(binding, None)
+
+        assert direct.api_key == "sk-family-model-secret-marker"
+        assert direct.secret_version_id is not None
+
+        profile = db.get(FamilyModelProviderProfile, profile_id)
+        assert profile is not None
+        profile.credential_scope_checksum = "changed-scope-checksum"
+        db.commit()
+
+        with pytest.raises(FamilyModelSettingsError) as scope_err:
+            resolver.resolve_dispatch_credential(binding, None)
+        assert scope_err.value.code == "family_model_secret_unavailable"
+
+
+def test_resolve_dispatch_credential_rejects_disabled_no_auth_profile(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    from app.models.family_model_settings import FamilyModelProviderProfileVersion
+
+    prepared = _save_active_llm(family_model_api, model="local-no-auth-model")
+    profile_id = str(prepared["profile"]["id"])
+    with family_model_api.session_factory() as db:
+        provider_row = db.get(FamilyModelProviderProfile, profile_id)
+        assert provider_row is not None
+        provider_row.auth_mode = "no_auth"
+        provider_row.current_secret_version_id = None
+        for version_row in db.scalars(
+            select(FamilyModelProviderProfileVersion).where(
+                FamilyModelProviderProfileVersion.profile_id == profile_id
+            )
+        ):
+            version_row.auth_mode = "no_auth"
+        db.commit()
+
+        resolver = _resolver(family_model_api, db)
+        binding = resolver.resolve_active("family-a", "llm", "primary")
+        assert binding.auth_mode == "no_auth"
+
+        cred = resolver.resolve_dispatch_credential(binding, None)
+        assert cred.api_key is None
+        assert cred.secret_version_id is None
+
+        provider_row.status = FamilyModelProviderStatus.DISABLED
+        db.commit()
+
+        with pytest.raises(FamilyModelSettingsError) as disabled_err:
+            resolver.resolve_dispatch_credential(binding, None)
+        assert disabled_err.value.code == "family_model_provider_disabled"
+
+        provider_row.status = FamilyModelProviderStatus.ACTIVE
+        provider_row.credential_scope_checksum = "changed-no-auth-scope"
+        db.commit()
+
+        with pytest.raises(FamilyModelSettingsError) as scope_err:
+            resolver.resolve_dispatch_credential(binding, None)
+        assert scope_err.value.code == "family_model_secret_unavailable"

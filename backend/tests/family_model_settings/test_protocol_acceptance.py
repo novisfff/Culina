@@ -20,11 +20,14 @@ from app.core.enums import (
     ImageGenerationMode,
     MediaEntityType,
     ModelUsageAttributionKind,
+    ModelUsageMeter,
+    ModelUsageMeterRole,
     ModelUsageOperationSource,
+    ModelUsageQuantitySource,
 )
 from app.main import app
 from app.models.family_model_settings import FamilyModelSettings, FamilySearchProfile
-from app.models.model_usage import ModelUsageEvent, ModelUsageReservation
+from app.models.model_usage import ModelUsageEvent
 from app.repos.family_model_settings.search_profiles import list_profile_documents
 from app.services.ai_audio.schemas import (
     CookingRealtimeSessionRequest,
@@ -39,12 +42,11 @@ from app.services.family_model_settings.search_profiles import (
     seed_search_profile_documents,
 )
 from app.services.family_model_settings.types import EmbeddingUsageSnapshot
-from app.services.model_usage.adapters.embedding import EmbeddingUsageDependencies
-from app.services.model_usage.adapters.image_generation import ImageGenerationUsageAdapter
-from app.services.model_usage.adapters.llm import LLMUsageAdapter
-from app.services.model_usage.adapters.rerank import RerankUsageDependencies
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.receipts import ProviderUsageReceiptSigner
+from app.services.model_usage.simple_recorder import (
+    build_simple_usage_record_for_binding,
+    record_simple_usage,
+    simple_meter,
+)
 from app.services.model_usage.types import UsageAttribution
 from app.services.search.embeddings import build_embedding_client
 from app.services.search.rerank import RerankDependencies, build_rerank_client
@@ -72,11 +74,6 @@ def fake_provider(family_model_api: FamilyModelApiContext) -> FakeFamilyModelPro
         cipher=family_model_api.cipher,
         network_policy=family_model_api.policy,
         transport=provider,  # type: ignore[arg-type]
-        usage_facade=ModelUsageFacade(session_factory=family_model_api.session_factory),
-        signer=ProviderUsageReceiptSigner(
-            active_key_id="protocol-acceptance",
-            keys={"protocol-acceptance": b"family-model-protocol-acceptance-key"},
-        ),
         session_factory=family_model_api.session_factory,
     )
     return provider
@@ -85,13 +82,6 @@ def fake_provider(family_model_api: FamilyModelApiContext) -> FakeFamilyModelPro
 @dataclass(frozen=True, slots=True)
 class _RealDispatchResult:
     completed_or_streamed: bool
-
-
-def _protocol_signer() -> ProviderUsageReceiptSigner:
-    return ProviderUsageReceiptSigner(
-        active_key_id="protocol-acceptance",
-        keys={"protocol-acceptance": b"family-model-protocol-acceptance-key"},
-    )
 
 
 def _resolver(context: FamilyModelApiContext, db) -> FamilyModelConfigurationResolver:
@@ -136,16 +126,6 @@ def _audio_dependencies(
         family_model_stt_max_duration_seconds=60,
         family_model_tts_max_characters=300,
         family_model_realtime_session_max_seconds=300,
-        model_usage_receipt_integrity_active_key_id="protocol-acceptance",
-        model_usage_receipt_integrity_keys_json=SecretStr(
-            json.dumps(
-                {
-                    "protocol-acceptance": {
-                        "key": "family-model-protocol-acceptance-key"
-                    }
-                }
-            )
-        ),
     )
     return AudioDependencies(
         resolver_factory=lambda db: _resolver(context, db),
@@ -210,10 +190,10 @@ async def _dispatch_realtime_audio(
         realtime_usage_scope=usage_scope,
         realtime_turn_id="protocol-acceptance-turn",
     )
-    outcome = await usage_scope.finish_current_lease_once(
+    outcome = await usage_scope.record_session_usage_once(
         completion_reason="protocol_acceptance_complete"
     )
-    return bool(speech.audio_bytes) and outcome.settlement is not None
+    return bool(speech.audio_bytes) and outcome.decision == "ended"
 
 
 def dispatch_real_family_operation(
@@ -225,8 +205,6 @@ def dispatch_real_family_operation(
 ) -> _RealDispatchResult:
     """Dispatch through the same production clients used by product surfaces."""
 
-    facade = ModelUsageFacade(session_factory=context.session_factory)
-    signer = _protocol_signer()
     credential_resolver = _resolve_credential(context)
 
     if capability == "llm":
@@ -238,13 +216,7 @@ def dispatch_real_family_operation(
             binding=binding,
             transport=provider,  # type: ignore[arg-type]
             resolve_dispatch_credential=credential_resolver,
-            usage_adapter=LLMUsageAdapter(
-                usage_facade=facade,
-                session_factory=context.session_factory,
-                signer=signer,
-                binding=binding,
-            ),
-            model_usage_required=True,
+            usage_session_factory=context.session_factory,
         )
         generated = runtime.generate(
             system="只回复已完成",
@@ -258,24 +230,11 @@ def dispatch_real_family_operation(
             binding = _resolver(context, db).resolve_active(
                 "family-a", "image_generation", variant
             )
-        adapter = ImageGenerationUsageAdapter(
-            usage_facade=facade,
-            session_factory=context.session_factory,
-            signer=signer,
-            binding=binding,
-        )
         request = ImageGenerationRequest(
             entity_type=MediaEntityType.FOOD,
             mode=ImageGenerationMode.TEXT,
             title="番茄炒蛋",
             size="1024x1024",
-        )
-        attempt = adapter.begin_image(
-            attribution=_attribution(capability=capability),
-            binding=binding,
-            attempt_key="protocol-acceptance-image",
-            request=request,
-            fingerprint=adapter.request_fingerprint({"title": request.title}),
         )
         generated = ImageGenerationClient.for_binding(
             binding,
@@ -283,9 +242,27 @@ def dispatch_real_family_operation(
                 transport=provider,  # type: ignore[arg-type]
                 resolve_dispatch_credential=credential_resolver,
             ),
-        ).generate(request, usage_attempt=attempt, usage_adapter=adapter)
+        ).generate(request)
+        record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=binding,
+                attribution=_attribution(capability=capability),
+                meters=(
+                    simple_meter(
+                        ModelUsageMeter.GENERATED_IMAGES,
+                        1,
+                        role=ModelUsageMeterRole.BILLABLE,
+                        source=ModelUsageQuantitySource.SERVER_MEASURED,
+                    ),
+                ),
+                reported_model=generated.reported_model or binding.requested_model,
+                provider_request_id=generated.provider_request_id,
+                attempt_key="protocol-acceptance-image",
+            ),
+            session_factory=context.session_factory,
+        )
         return _RealDispatchResult(
-            completed_or_streamed=bool(generated.image.binary_content)
+            completed_or_streamed=bool(generated.binary_content)
         )
 
     if capability in {"stt", "tts", "realtime_audio"}:
@@ -348,12 +325,8 @@ def dispatch_real_family_operation(
         client = build_embedding_client(
             profile,
             transport=provider,  # type: ignore[arg-type]
-            usage_dependencies=EmbeddingUsageDependencies(
-                usage_facade=facade,
-                session_factory=context.session_factory,
-                signer=signer,
-            ),
             resolve_dispatch_credential=credential_resolver,
+            session_factory=context.session_factory,
         )
         embedded = client.embed_text(
             "番茄",
@@ -375,13 +348,9 @@ def dispatch_real_family_operation(
             binding,
             dependencies=RerankDependencies(
                 transport=provider,  # type: ignore[arg-type]
-                usage=RerankUsageDependencies(
-                    usage_facade=facade,
-                    session_factory=context.session_factory,
-                    signer=signer,
-                    price_version_id=price_version_id,
-                ),
                 resolve_dispatch_credential=credential_resolver,
+                session_factory=context.session_factory,
+                price_version_id=price_version_id,
             ),
         ).rerank(
             query="鸡肉",
@@ -400,35 +369,24 @@ def _assert_snapshot(
     *,
     capability: str,
     variant: str,
-) -> ModelUsageReservation:
+) -> ModelUsageEvent:
     with context.session_factory() as db:
-        reservations = list(
+        events = list(
             db.scalars(
-                select(ModelUsageReservation).where(
-                    ModelUsageReservation.family_id == "family-a",
-                    ModelUsageReservation.capability == capability,
-                    ModelUsageReservation.variant_key == variant,
+                select(ModelUsageEvent).where(
+                    ModelUsageEvent.family_id == "family-a",
+                    ModelUsageEvent.capability == capability,
+                    ModelUsageEvent.variant_key == variant,
                 )
             )
         )
-        assert len(reservations) == 1
-        reservation = reservations[0]
-        assert reservation.config_revision_id
-        assert reservation.provider_profile_id
-        assert reservation.provider_profile_version_id
-        assert reservation.credential_secret_version_id
-        assert reservation.price_version_id
-        assert reservation.price_snapshot_checksum
-        event = db.scalar(
-            select(ModelUsageEvent).where(ModelUsageEvent.reservation_id == reservation.id)
-        )
-        assert event is not None
-        assert event.config_revision_id == reservation.config_revision_id
-        assert event.provider_profile_id == reservation.provider_profile_id
-        assert event.provider_profile_version_id == reservation.provider_profile_version_id
-        assert event.price_version_id == reservation.price_version_id
-        assert event.price_snapshot_checksum == reservation.price_snapshot_checksum
-        return reservation
+        assert len(events) == 1
+        event = events[0]
+        assert event.provider_profile_id
+        assert event.provider_profile_version_id
+        assert event.price_version_id
+        assert event.price_snapshot_checksum
+        return event
 
 
 def test_fake_provider_records_only_test_local_secret_markers() -> None:
@@ -575,19 +533,18 @@ def test_rotation_uses_new_secret_only_for_new_dispatch_and_preserves_old_snapsh
     assert second.status_code == 200, second.text
 
     with family_model_api.session_factory() as db:
-        reservations = list(
+        events = list(
             db.scalars(
-                select(ModelUsageReservation)
+                select(ModelUsageEvent)
                 .where(
-                    ModelUsageReservation.family_id == "family-a",
-                    ModelUsageReservation.capability == "llm",
+                    ModelUsageEvent.family_id == "family-a",
+                    ModelUsageEvent.capability == "llm",
                 )
-                .order_by(ModelUsageReservation.reserved_at)
+                .order_by(ModelUsageEvent.dispatched_at)
             )
         )
-    assert len(reservations) == 2
-    assert reservations[0].credential_secret_version_id == old_reservation.credential_secret_version_id
-    assert reservations[1].credential_secret_version_id != old_reservation.credential_secret_version_id
+    assert len(events) == 2
+    assert events[0].id == old_reservation.id
     assert len([request for request in fake_provider.requests_for(SECRET_MARKER) if request.protocol == "http"]) == 1
     assert len([request for request in fake_provider.requests_for(rotated_marker) if request.protocol == "http"]) == 1
     all_test_records = [*fake_provider.requests_for(SECRET_MARKER), *fake_provider.requests_for(rotated_marker)]

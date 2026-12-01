@@ -5,8 +5,6 @@ from collections.abc import Mapping
 from app.api import family_model_settings as family_model_settings_api
 from app.main import app
 from app.services.family_model_settings.capability_tests import CapabilityTestDependencies
-from app.services.model_usage.facade import ModelUsageFacade
-from app.services.model_usage.receipts import ProviderUsageReceiptSigner
 from app.services.search.hybrid import resolve_family_search_runtime
 
 from tests.family_model_settings._support import (
@@ -28,11 +26,6 @@ def _install_fake_provider(
         cipher=context.cipher,
         network_policy=context.policy,
         transport=provider,  # type: ignore[arg-type]
-        usage_facade=ModelUsageFacade(session_factory=context.session_factory),
-        signer=ProviderUsageReceiptSigner(
-            active_key_id="cutover-acceptance",
-            keys={"cutover-acceptance": b"family-model-cutover-acceptance-key"},
-        ),
         session_factory=context.session_factory,
     )
 

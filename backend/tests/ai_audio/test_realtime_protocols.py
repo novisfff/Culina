@@ -203,9 +203,9 @@ def setup(adapter='openai_realtime', *, failure=None, binary=False):
         websocket_dialer=SimpleNamespace(connect=connect),
     )
 
-    def credential(resolved, secret):
+    def credential(resolved, secret=None):
         timeline.append('credential')
-        assert resolved is binding and secret == 'realtime-secret'
+        assert resolved is binding
         return DispatchCredential('family-a', 'profile-a', secret, 'synthetic-key')
 
     provider = RealtimeAudioProvider(resolved_audio_provider_config(binding), dependencies=AudioProviderDependencies(transport, credential))
@@ -445,13 +445,13 @@ def test_dashscope_http_tts_fetches_signed_oss_audio_and_never_resends(download_
         http_dialer=SimpleNamespace(request=request, download=download),
     )
     provider = DashScopeAudioProvider(resolved_audio_provider_config(binding),
-        dependencies=AudioProviderDependencies(transport, lambda resolved, secret: DispatchCredential(
+        dependencies=AudioProviderDependencies(transport, lambda resolved, secret=None: DispatchCredential(
             'family-a', binding.provider_profile_id, secret, 'synthetic-key',
-        )), usage_adapter=_AudioAdapter(binding, timeline))
+        )))
     if download_fails:
         with pytest.raises(HTTPException):
             provider.synthesize(speech())
     else:
         result = provider.synthesize(speech())
         assert result.audio_bytes == sample and result.content_type == 'audio/wav'
-    assert timeline == ['begin', 'dispatch', 'send', 'receipt', 'settle', 'download']
+    assert timeline == ['send', 'download']

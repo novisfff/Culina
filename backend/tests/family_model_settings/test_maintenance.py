@@ -303,7 +303,6 @@ def test_lifespan_starts_and_stops_family_model_maintenance_worker(monkeypatch) 
     )
     monkeypatch.setattr(main, "ImageGenerationWorker", lambda: RecordingWorker("image"))
     monkeypatch.setattr(main, "SearchIndexWorker", lambda: RecordingWorker("search"))
-    monkeypatch.setattr(main, "ModelUsageMaintenanceWorker", lambda: RecordingWorker("usage"))
     monkeypatch.setattr(
         main,
         "FamilyModelSettingsMaintenanceWorker",
@@ -313,8 +312,6 @@ def test_lifespan_starts_and_stops_family_model_maintenance_worker(monkeypatch) 
         main,
         "settings",
         SimpleNamespace(
-            model_usage_required=False,
-            model_usage_maintenance_enabled=False,
             family_model_maintenance_enabled=True,
         ),
     )
