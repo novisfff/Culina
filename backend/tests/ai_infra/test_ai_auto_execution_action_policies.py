@@ -965,6 +965,14 @@ def test_non_tracked_shopping_uses_server_fixed_representation_without_quantity_
         payload=payload,
     )
     assert {item.field for item in requirements} == {"action", "items[0].ingredient_id"}
+    _, already_open_decision = _evaluate(policy_seed, draft_type="shopping_list", payload=payload)
+    assert already_open_decision.route == "no_change"
+
+    existing = policy_seed.db.get(ShoppingListItem, policy_seed.shopping_non_tracked_id)
+    assert existing is not None
+    existing.done = True
+    policy_seed.db.commit()
+
     _, decision = _evaluate(policy_seed, draft_type="shopping_list", payload=payload)
     tampered = deepcopy(payload)
     tampered["items"][0]["display_label"] = "模型默认"
