@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     refresh_rotation_grace_seconds: int = 10
     media_max_upload_bytes: int = 30 * 1024 * 1024
     media_max_image_pixels: int = 36_000_000
-    media_access_url_ttl_seconds: int = 300
+    media_access_url_ttl_seconds: int = 3600
     media_storage_backend: str = "minio"
     media_local_root: str = "storage/media"
     realtime_websocket_ticket_ttl_seconds: int = 45
@@ -184,8 +184,8 @@ class Settings(BaseSettings):
         self.media_storage_backend = media_storage_backend
         if media_storage_backend == "local" and not self.media_local_root.strip():
             raise ValueError("MEDIA_LOCAL_ROOT is required when MEDIA_STORAGE_BACKEND=local")
-        if not 30 <= self.media_access_url_ttl_seconds <= 900:
-            raise ValueError("MEDIA_ACCESS_URL_TTL_SECONDS must be between 30 and 900")
+        if not 30 <= self.media_access_url_ttl_seconds <= 7200:
+            raise ValueError("MEDIA_ACCESS_URL_TTL_SECONDS must be between 30 and 7200")
         if not 30 <= self.realtime_websocket_ticket_ttl_seconds <= 60:
             raise ValueError(
                 "REALTIME_WEBSOCKET_TICKET_TTL_SECONDS must be between 30 and 60"

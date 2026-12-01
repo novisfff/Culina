@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+import hashlib
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -8,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.deps import get_current_auth
 from app.core.enums import ImageGenerationMode, MediaSource
+from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.schemas.media import AiRenderResponse, CreateAiRenderRequest, MediaAssetOut, UploadMediaResponse
@@ -276,11 +279,40 @@ def _release_db_session_before_stream(db: Session) -> None:
         db.close()
 
 
+def _build_media_etag(*, media_id: str, variant: MediaVariantName, object_key: str) -> str:
+    digest = hashlib.sha256(f"{media_id}:{variant}:{object_key}".encode("utf-8")).hexdigest()[:32]
+    return f'"{digest}"'
+
+
+def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
+    if not header_value:
+        return False
+    for raw_candidate in header_value.split(","):
+        candidate = raw_candidate.strip()
+        if not candidate:
+            continue
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:].strip()
+        if candidate == etag:
+            return True
+    return False
+
+
+def _media_cache_control(expires_at) -> str:
+    remaining_seconds = max(0, int((expires_at - utcnow()).total_seconds()))
+    if remaining_seconds <= 0:
+        return "private, no-store"
+    return f"private, max-age={remaining_seconds}, immutable"
+
+
 @router.get("/api/media/{media_id}/content")
 def get_media_content(
     media_id: str,
     variant: MediaVariantName = Query(default="original"),
     ticket: str | None = Query(default=None),
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
     db: Session = Depends(get_db),
 ) -> Response:
     try:
@@ -306,12 +338,20 @@ def get_media_content(
             detail="Media asset not found",
         )
     object_key = resolve_media_asset_object_key(asset, variant)
-    _release_db_session_before_stream(db)
-    stream = open_media_object_stream(object_key)
-    headers = {
-        "Cache-Control": "private, no-store",
+    etag = _build_media_etag(media_id=asset.id, variant=variant, object_key=object_key)
+    cache_headers = {
+        "Cache-Control": _media_cache_control(claims.expires_at),
+        "ETag": etag,
         "X-Content-Type-Options": "nosniff",
     }
+    _release_db_session_before_stream(db)
+    if _if_none_match_matches(if_none_match, etag):
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers=cache_headers,
+        )
+    stream = open_media_object_stream(object_key)
+    headers = dict(cache_headers)
     if stream.content_length is not None:
         headers["Content-Length"] = str(stream.content_length)
     return StreamingResponse(
