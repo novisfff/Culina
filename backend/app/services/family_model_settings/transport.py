@@ -637,6 +637,11 @@ class PinnedWebSocketDialer:
                     (endpoint.resolved_addresses[0], endpoint.port),
                     timeout=deadline.timeout(),
                 )
+            # Clear the connect-phase timeout before handing the socket to websockets:
+            # connect_websocket skips settimeout(None) when sock is pre-opened and only
+            # resets it for wss:// TLS handshakes, which would otherwise leak the short
+            # connect timeout into long-lived ws:// recv loops.
+            raw_socket.settimeout(None)
             return connect_websocket(
                 endpoint.normalized_url,
                 sock=raw_socket,

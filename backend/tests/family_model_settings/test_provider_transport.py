@@ -293,7 +293,18 @@ def test_pinned_websocket_dialer_pins_authorized_ip_through_egress_proxy(
 
     proxy_captured: dict[str, object] = {}
     connect_captured: dict[str, object] = {}
-    tunnel_socket = object()
+
+    class _FakeTunnelSocket:
+        def __init__(self) -> None:
+            self.timeouts: list[float | None] = []
+
+        def settimeout(self, value: float | None) -> None:
+            self.timeouts.append(value)
+
+        def close(self) -> None:
+            return None
+
+    tunnel_socket = _FakeTunnelSocket()
 
     def fake_connect_http_proxy(proxy, ws_uri, deadline, *, ssl=None, **kwargs):
         proxy_captured["proxy"] = proxy
@@ -337,6 +348,7 @@ def test_pinned_websocket_dialer_pins_authorized_ip_through_egress_proxy(
     kwargs = connect_captured["kwargs"]
     assert isinstance(kwargs, dict)
     assert kwargs["sock"] is tunnel_socket
+    assert tunnel_socket.timeouts == [None]
     assert kwargs["proxy"] is None
     assert kwargs["proxy_ssl"] is proxy_captured["ssl"]
     assert kwargs["server_hostname"] == "provider.example"

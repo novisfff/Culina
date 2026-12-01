@@ -562,6 +562,71 @@ describe('shoppingIntakeModel', () => {
     expect(linkedFood.plannedUnit).toBe('盒');
   });
 
+  it('converts actual quantity into plannedUnit before computing purchase difference summaries', () => {
+    const flour = makeIngredient({
+      id: 'ing-flour',
+      name: '高筋面粉',
+      default_unit: '千克',
+      unit_conversions: [{ unit: '克', ratio_to_default: 0.001 }],
+    });
+    const draft = buildShoppingIntakeDraft({
+      shoppingItems: [
+        makeShoppingItem({
+          id: 's-flour',
+          title: '高筋面粉',
+          target_type: 'ingredient',
+          ingredient_id: flour.id,
+          quantity: 2,
+          unit: '千克',
+        }),
+      ],
+      ingredients: [flour],
+      foods: [],
+      selectedItemId: 's-flour',
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+      clientRequestId: 'client-cross-unit-summary',
+    });
+    const flourItem = draft.items[0] as ExactIngredientDraft;
+
+    const partial = summarizePurchaseQuantity({
+      actualQuantity: '500',
+      plannedQuantity: flourItem.plannedQuantity,
+      unit: '克',
+      plannedUnit: flourItem.plannedUnit,
+      unitConversionBase: flourItem.unitConversionBase,
+    });
+    expect(partial).toEqual({
+      kind: 'partial',
+      actual: 500,
+      planned: 2,
+      remaining: 1.5,
+      unit: '克',
+      plannedUnit: '千克',
+    });
+    expect(formatPurchaseQuantitySummary(partial)).toBe('加入库存 500 克，还差 1.5 千克');
+
+    const full = summarizePurchaseQuantity({
+      actualQuantity: '2000',
+      plannedQuantity: flourItem.plannedQuantity,
+      unit: '克',
+      plannedUnit: flourItem.plannedUnit,
+      unitConversionBase: flourItem.unitConversionBase,
+    });
+    expect(full.kind).toBe('full');
+    expect(formatPurchaseQuantitySummary(full)).toBeNull();
+
+    const over = summarizePurchaseQuantity({
+      actualQuantity: '2500',
+      plannedQuantity: flourItem.plannedQuantity,
+      unit: '克',
+      plannedUnit: flourItem.plannedUnit,
+      unitConversionBase: flourItem.unitConversionBase,
+    });
+    expect(over.kind).toBe('over');
+    expect(formatPurchaseQuantitySummary(over)).toBe('按实际 2500 克 全部加入库存（计划 2 千克）');
+  });
+
   it('legacy rows without stable target bind by exact title only', () => {
     const draft = buildShoppingIntakeDraft({
       shoppingItems: [

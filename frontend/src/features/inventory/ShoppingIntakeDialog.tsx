@@ -825,6 +825,8 @@ function ExceptionEditor(props: {
     actualQuantity: item.actualQuantity,
     plannedQuantity: item.plannedQuantity,
     unit: item.unit,
+    plannedUnit: item.plannedUnit,
+    unitConversionBase: item.kind === 'exact_ingredient' ? item.unitConversionBase : undefined,
   });
   const summaryCopy = formatPurchaseQuantitySummary(summary);
 
@@ -846,6 +848,7 @@ function ExceptionEditor(props: {
         unit={item.unit}
         unitOptions={unitOptions}
         quantityDisabled={props.busy}
+        unitDisabled={props.busy}
         quantityStep="1"
         quantityFieldKey={`${item.shoppingItemId}:actualQuantity`}
         unitFieldKey={`${item.shoppingItemId}:unit`}

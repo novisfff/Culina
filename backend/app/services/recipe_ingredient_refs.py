@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -87,6 +88,11 @@ def normalize_recipe_ingredient_items(
                 unresolved.append(_unresolved_item(index, item, reason="quantity_below_precision"))
                 continue
             quantity = float(quantized)
+        else:
+            # Presence-only ingredients do not track recipe quantities; canonicalize
+            # to placeholder 1.0 (matching RecipeWorkspaceModel) so sub-0.01 inputs
+            # never underflow to Numeric(10, 2) 0.00 and break RecipeIngredientOut.
+            quantity = 1.0
         normalized.append(
             {
                 **item,
@@ -135,7 +141,7 @@ def _normalized_quantity(item: dict[str, Any], ingredient: Ingredient) -> float 
         quantity = float(raw_quantity)
     except (TypeError, ValueError):
         quantity = 0
-    if quantity > 0:
+    if math.isfinite(quantity) and quantity > 0:
         return quantity
     if not _tracks_quantity(ingredient):
         return 1

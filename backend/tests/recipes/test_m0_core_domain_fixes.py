@@ -366,6 +366,132 @@ class M0CoreDomainFixesTestCase(RecipeApiTestCase):
         self.assertEqual(listing.status_code, 200, listing.text)
         self.assertEqual(listing.json(), [])
 
+    def test_presence_only_recipe_ingredient_canonicalizes_sub_precision_quantity(self) -> None:
+        salt = self.client.post(
+            "/api/ingredients",
+            json={
+                "name": "精制盐",
+                "category": "调料",
+                "default_unit": "千克",
+                "unit_conversions": [],
+                "quantity_tracking_mode": "not_track_quantity",
+                "default_storage": "常温",
+                "default_expiry_mode": "none",
+                "default_expiry_days": None,
+                "default_low_stock_threshold": None,
+                "notes": "",
+                "media_ids": [],
+            },
+        ).json()
+
+        created = self.client.post(
+            "/api/recipes",
+            json={
+                "title": "清炒时蔬",
+                "servings": 2,
+                "prep_minutes": 10,
+                "difficulty": "easy",
+                "tips": "",
+                "scene_tags": [],
+                "ingredient_items": [
+                    {
+                        "ingredient_id": salt["id"],
+                        "ingredient_name": salt["name"],
+                        "quantity": 0.003,
+                        "unit": "千克",
+                        "note": "少许",
+                    }
+                ],
+                "steps": [{"text": "调味"}],
+                "media_ids": [],
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json()["ingredient_items"][0]["quantity"], 1.0)
+
+        listing = self.client.get("/api/recipes")
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(len(listing.json()), 1)
+
+    def test_free_text_cross_unit_settlement_preserves_planned_unit_and_remainder(self) -> None:
+        flour = self._create_ingredient(
+            name="高筋面粉",
+            default_unit="千克",
+            unit_conversions=[{"unit": "克", "ratio_to_default": 0.001}],
+        )
+        # Case 1: Placeholder "1 份" adopts canonical default_unit "千克"; stocking 500 克 leaves 0.5 千克 open.
+        placeholder_item = self.client.post(
+            "/api/shopping-list",
+            json={"title": "高筋面粉", "quantity": 1, "unit": "份", "reason": "手写"},
+        ).json()
+        partial_res = self.client.post(
+            "/api/shopping-list/intakes",
+            json={
+                "client_request_id": "m0-free-text-cross-unit-partial",
+                "purchase_date": "2026-11-09",
+                "items": [
+                    {
+                        "shopping_item_id": placeholder_item["id"],
+                        "expected_shopping_item_row_version": placeholder_item["row_version"],
+                        "action": "stock_and_fulfill",
+                        "target_kind": "exact_ingredient",
+                        "target_id": flour["id"],
+                        "expected_ingredient_row_version": flour["row_version"],
+                        "actual_quantity": 500,
+                        "unit": "克",
+                        "inventory_status": "fresh",
+                        "storage_location": "常温",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(partial_res.status_code, 200, partial_res.text)
+        self.assertEqual(partial_res.json()["items"][0]["result"], "partial")
+        shopping_after_partial = next(
+            row for row in self.client.get("/api/shopping-list").json() if row["id"] == placeholder_item["id"]
+        )
+        self.assertFalse(shopping_after_partial["done"])
+        self.assertAlmostEqual(shopping_after_partial["quantity"], 0.5, places=4)
+        self.assertEqual(shopping_after_partial["unit"], "千克")
+
+        # Case 2: Explicit "2 千克" stocked as 2000 克 completes and preserves "2 千克" (never corrupted to "2 克").
+        explicit_item = self.client.post(
+            "/api/shopping-list",
+            json={"title": "高筋面粉", "quantity": 2, "unit": "千克", "reason": "手写"},
+        ).json()
+        flour_latest = next(
+            row for row in self.client.get("/api/ingredients").json() if row["id"] == flour["id"]
+        )
+        completed_res = self.client.post(
+            "/api/shopping-list/intakes",
+            json={
+                "client_request_id": "m0-free-text-cross-unit-complete",
+                "purchase_date": "2026-11-09",
+                "items": [
+                    {
+                        "shopping_item_id": explicit_item["id"],
+                        "expected_shopping_item_row_version": explicit_item["row_version"],
+                        "action": "stock_and_fulfill",
+                        "target_kind": "exact_ingredient",
+                        "target_id": flour["id"],
+                        "expected_ingredient_row_version": flour_latest["row_version"],
+                        "actual_quantity": 2000,
+                        "unit": "克",
+                        "inventory_status": "fresh",
+                        "storage_location": "常温",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(completed_res.status_code, 200, completed_res.text)
+        self.assertEqual(completed_res.json()["items"][0]["result"], "completed")
+        shopping_after_complete = next(
+            row for row in self.client.get("/api/shopping-list").json() if row["id"] == explicit_item["id"]
+        )
+        self.assertTrue(shopping_after_complete["done"])
+        self.assertAlmostEqual(shopping_after_complete["quantity"], 2.0, places=4)
+        self.assertEqual(shopping_after_complete["unit"], "千克")
+
     def test_editing_notes_on_presence_ingredient_with_fen_shopping_item_succeeds(self) -> None:
         salt_res = self.client.post(
             "/api/ingredients",

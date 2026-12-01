@@ -87,6 +87,28 @@ export function convertQuantityFromDefaultUnit(
   return Number((quantity / ratio).toFixed(2));
 }
 
+export function convertQuantityBetweenUnits(
+  ingredient: Pick<Ingredient, 'default_unit' | 'unit_conversions'> | null | undefined,
+  quantity: number,
+  fromUnit: string,
+  toUnit: string
+) {
+  const normalizedFrom = normalizeIngredientUnit(fromUnit);
+  const normalizedTo = normalizeIngredientUnit(toUnit);
+  if (!Number.isFinite(quantity)) {
+    return null;
+  }
+  if (!normalizedFrom || !normalizedTo || normalizedFrom === normalizedTo) {
+    return Number(quantity.toFixed(4));
+  }
+  const fromRatio = resolveIngredientUnitRatio(ingredient, normalizedFrom);
+  const toRatio = resolveIngredientUnitRatio(ingredient, normalizedTo);
+  if (fromRatio === null || toRatio === null || toRatio === 0) {
+    return null;
+  }
+  return Number(((quantity * fromRatio) / toRatio).toFixed(4));
+}
+
 export function getInventoryRemainingQuantity(item: Pick<InventoryItem, 'quantity' | 'remaining_quantity'>) {
   return Math.max(item.remaining_quantity ?? item.quantity, 0);
 }

@@ -141,7 +141,6 @@ def _resolve_exact_ingredient_planned_unit(
     ingredient: Ingredient,
     shopping: ShoppingListItem | None,
     is_free_text_shopping: bool,
-    actual_unit: str | None,
 ) -> str:
     if shopping is None:
         return ingredient.default_unit
@@ -154,7 +153,11 @@ def _resolve_exact_ingredient_planned_unit(
         and _is_free_text_placeholder_unit(shopping_unit)
         and shopping_unit not in supported_units
     ):
-        return normalize_unit_label(actual_unit) or ingredient.default_unit
+        # Free-text shopping items default to generic placeholder "份"; when binding
+        # to a tracked ingredient whose supported units do not include it, adopt the
+        # ingredient's canonical default_unit (matching frontend buildExactIngredientDraft)
+        # instead of reinterpreting the plan quantity in actual_unit.
+        return ingredient.default_unit
     return shopping_unit or ingredient.default_unit
 
 
@@ -603,7 +606,6 @@ def apply_inventory_intake(
                 ingredient=ingredient,
                 shopping=shopping,
                 is_free_text_shopping=prepared_item.is_free_text_shopping,
-                actual_unit=item.unit,
             )
             try:
                 convert_actual_to_planned_unit(
@@ -867,7 +869,6 @@ def apply_inventory_intake(
                 ingredient=ingredient,
                 shopping=shopping,
                 is_free_text_shopping=prepared_item.is_free_text_shopping,
-                actual_unit=item.unit,
             )
             planned_quantity = Decimal(str(shopping.quantity or 0)) if shopping is not None else Decimal("0")
 
@@ -908,10 +909,9 @@ def apply_inventory_intake(
 
                 if prepared_item.is_free_text_shopping:
                     _bind_free_text_to_ingredient(shopping, ingredient)
-                    if result_label == "completed":
-                        shopping.unit = normalize_unit_label(item.unit) or ingredient.default_unit
-                    else:
-                        shopping.unit = planned_unit
+                    # Keep shopping.quantity and shopping.unit paired in planned_unit
+                    # for both partial remainders and completed records.
+                    shopping.unit = planned_unit
                 shopping.updated_by = user_id
             else:
                 result_label = "direct_stocked"

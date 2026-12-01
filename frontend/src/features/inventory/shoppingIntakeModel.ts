@@ -11,7 +11,7 @@ import type {
 import { addCalendarDaysToDateKey } from '../../lib/date';
 import { parseFoodStockQuantity } from '../../lib/foodStockQuantity';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
-import { getIngredientUnitOptions } from '../../lib/ingredientUnits';
+import { convertQuantityBetweenUnits, getIngredientUnitOptions } from '../../lib/ingredientUnits';
 
 export const FREE_TEXT_PLACEHOLDER_UNIT = '份';
 
@@ -44,6 +44,8 @@ export interface ExactIngredientDraft extends ShoppingIntakeDraftBase {
   plannedUnit: string;
   /** Supported units of the bound ingredient for intake unit selection. */
   supportedUnits?: string[];
+  /** Unit conversion table of the bound ingredient for cross-unit summaries. */
+  unitConversionBase?: Pick<Ingredient, 'default_unit' | 'unit_conversions'>;
   /** Ingredient default expiry mode used for validation. */
   requiresManualExpiry: boolean;
 }
@@ -109,10 +111,10 @@ export type ShoppingIntakeFieldError = {
 };
 
 export type PurchaseQuantitySummary =
-  | { kind: 'full'; actual: number; planned: number; unit: string }
-  | { kind: 'partial'; actual: number; planned: number; remaining: number; unit: string }
-  | { kind: 'over'; actual: number; planned: number; unit: string }
-  | { kind: 'zero'; planned: number; unit: string }
+  | { kind: 'full'; actual: number; planned: number; unit: string; plannedUnit?: string }
+  | { kind: 'partial'; actual: number; planned: number; remaining: number; unit: string; plannedUnit?: string }
+  | { kind: 'over'; actual: number; planned: number; unit: string; plannedUnit?: string }
+  | { kind: 'zero'; planned: number; unit: string; plannedUnit?: string }
   | { kind: 'invalid'; raw: string };
 
 export type FreeTextLinkTarget =
@@ -330,6 +332,10 @@ function buildExactIngredientDraft(args: {
     plannedQuantity: args.shoppingItem.quantity,
     plannedUnit: unit,
     supportedUnits: unitChoices,
+    unitConversionBase: {
+      default_unit: args.ingredient.default_unit,
+      unit_conversions: args.ingredient.unit_conversions,
+    },
     requiresManualExpiry,
   };
 }
@@ -835,6 +841,8 @@ export function summarizePurchaseQuantity(args: {
   actualQuantity: string;
   plannedQuantity: number;
   unit: string;
+  plannedUnit?: string;
+  unitConversionBase?: Pick<Ingredient, 'default_unit' | 'unit_conversions'> | null;
 }): PurchaseQuantitySummary {
   const trimmed = args.actualQuantity.trim();
   if (!trimmed) {
@@ -844,24 +852,55 @@ export function summarizePurchaseQuantity(args: {
   if (!Number.isFinite(actual) || actual < 0) {
     return { kind: 'invalid', raw: args.actualQuantity };
   }
+  const normalizedActualUnit = args.unit.trim();
+  const normalizedPlannedUnit = args.plannedUnit?.trim() || normalizedActualUnit;
+  const hasDifferentPlannedUnit = Boolean(
+    normalizedPlannedUnit && normalizedActualUnit && normalizedPlannedUnit !== normalizedActualUnit,
+  );
+  const plannedUnitExtra = hasDifferentPlannedUnit ? { plannedUnit: normalizedPlannedUnit } : {};
+
   if (actual === 0) {
-    return { kind: 'zero', planned: args.plannedQuantity, unit: args.unit };
+    return { kind: 'zero', planned: args.plannedQuantity, unit: args.unit, ...plannedUnitExtra };
   }
-  if (actual < args.plannedQuantity) {
+
+  let comparableActual = actual;
+  if (hasDifferentPlannedUnit) {
+    const converted = convertQuantityBetweenUnits(
+      args.unitConversionBase,
+      actual,
+      normalizedActualUnit,
+      normalizedPlannedUnit,
+    );
+    if (converted === null) {
+      return {
+        kind: 'full',
+        actual,
+        planned: args.plannedQuantity,
+        unit: args.unit,
+        ...plannedUnitExtra,
+      };
+    }
+    comparableActual = converted;
+  }
+
+  const diff = Number((args.plannedQuantity - comparableActual).toFixed(4));
+  if (diff > 0) {
     return {
       kind: 'partial',
       actual,
       planned: args.plannedQuantity,
-      remaining: Number((args.plannedQuantity - actual).toFixed(4)),
+      remaining: diff,
       unit: args.unit,
+      ...plannedUnitExtra,
     };
   }
-  if (actual > args.plannedQuantity) {
+  if (diff < 0) {
     return {
       kind: 'over',
       actual,
       planned: args.plannedQuantity,
       unit: args.unit,
+      ...plannedUnitExtra,
     };
   }
   return {
@@ -869,15 +908,18 @@ export function summarizePurchaseQuantity(args: {
     actual,
     planned: args.plannedQuantity,
     unit: args.unit,
+    ...plannedUnitExtra,
   };
 }
 
 export function formatPurchaseQuantitySummary(summary: PurchaseQuantitySummary): string | null {
   if (summary.kind === 'partial') {
-    return `加入库存 ${formatQuantityString(summary.actual)} ${summary.unit}，还差 ${formatQuantityString(summary.remaining)} ${summary.unit}`;
+    const plannedUnit = summary.plannedUnit || summary.unit;
+    return `加入库存 ${formatQuantityString(summary.actual)} ${summary.unit}，还差 ${formatQuantityString(summary.remaining)} ${plannedUnit}`;
   }
   if (summary.kind === 'over') {
-    return `按实际 ${formatQuantityString(summary.actual)} ${summary.unit} 全部加入库存（计划 ${formatQuantityString(summary.planned)} ${summary.unit}）`;
+    const plannedUnit = summary.plannedUnit || summary.unit;
+    return `按实际 ${formatQuantityString(summary.actual)} ${summary.unit} 全部加入库存（计划 ${formatQuantityString(summary.planned)} ${plannedUnit}）`;
   }
   if (summary.kind === 'zero') {
     return '数量为 0，将视为本次未买到';
@@ -920,6 +962,8 @@ export function validateShoppingIntakeDraft(draft: ShoppingIntakeDraft): Shoppin
         actualQuantity: item.actualQuantity,
         plannedQuantity: item.plannedQuantity,
         unit: item.unit,
+        plannedUnit: item.plannedUnit,
+        unitConversionBase: item.kind === 'exact_ingredient' ? item.unitConversionBase : undefined,
       });
       if (summary.kind === 'invalid') {
         errors.push({
@@ -1103,6 +1147,8 @@ export function collectReviewExceptions(draft: ShoppingIntakeDraft): ShoppingInt
         actualQuantity: item.actualQuantity,
         plannedQuantity: item.plannedQuantity,
         unit: item.unit,
+        plannedUnit: item.plannedUnit,
+        unitConversionBase: item.kind === 'exact_ingredient' ? item.unitConversionBase : undefined,
       });
       if (summary.kind !== 'full') {
         return true;
