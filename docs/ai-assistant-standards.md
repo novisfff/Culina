@@ -394,7 +394,7 @@ Script 约束：
 
 ### 8.5 一小时 AI 撤销合同
 
-支持的 AI Operation 在 commit 时记录不可变 revert adapter key、版本化 revert context 和 `revertible_until = committed_at + 1 小时`。边界为 inclusive：`now == revertible_until` 仍可撤销，只有 `now > revertible_until` 才返回过期。该窗口只属于统一 AI Operation 撤销；普通页面的领域 undo 仍为 15 分钟，不得借 AI 一小时规则延长页面 undo。
+支持的 AI Operation 在 commit 时记录不可变 revert adapter key、版本化 revert context 和 `revertible_until = committed_at + 1 小时`。边界为 inclusive：`now == revertible_until` 仍可撤销，只有 `now > revertible_until` 才返回过期。普通页面的库存与餐食快速记录领域 undo 同样统一使用 `DOMAIN_REVERT_WINDOW = 1 小时`（历史已写入记录保留各自持久化的 `revertible_until`）。
 
 撤销 API 只能读取当前家庭中的 Operation，并在锁下重新读取当前有效 membership。允许原执行人或当前 Owner；请求传入或缓存的角色不构成授权，跨家庭、已离开家庭、普通 Member 撤销他人操作均拒绝。`client_request_id` 是全局幂等键：同键同 Operation 重放已保存的公开结果并返回 `replayed=true`，同键指向不同 Operation 必须冲突，不能第二次执行 adapter。
 

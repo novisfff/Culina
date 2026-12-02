@@ -347,10 +347,10 @@ def test_all_eight_direct_rest_inventory_writes_record_and_revert_ledgers(ctx: M
     replay1 = ctx.client.post("/api/inventory", json=create_payload)
     assert replay1.status_code == 201, replay1.text
     assert replay1.json()["id"] == created_item["id"]
-    # Different payload + same client_request_id -> 409 idempotency_key_reused.
+    # Different payload + same client_request_id -> structured 409 idempotency_key_reused.
     conflict1 = ctx.client.post("/api/inventory", json={**create_payload, "quantity": 9})
     assert conflict1.status_code == 409, conflict1.text
-    assert "相同请求标识" in str(conflict1.json()["detail"])
+    assert conflict1.json()["detail"]["code"] == "idempotency_key_reused"
 
     with ctx.SessionLocal() as db:
         op = _latest_op(db, ctx.family_id)
@@ -1324,7 +1324,302 @@ def test_simple_meal_adapter_non_permanent_errors_and_simple_plan_no_n_plus_1(
             event.remove(ctx.engine, "before_cursor_execute", _capture_plan)
 
         assert plan_result.result_json == {"restored": True, "count": 2}
-        # Expect at most 2 SELECT FROM foods queries (1 lock_inventory_targets + 1 selectinload batch),
-        # NEVER one SELECT per FoodPlanItem row.
+        # Expect exactly 1 SELECT FROM foods query (from lock_inventory_targets);
+        # FoodPlanItem.food must be attached via set_committed_value with zero extra SELECTs.
         food_selects = [s for s in plan_sql if "FROM foods" in s]
-        assert len(food_selects) <= 2
+        assert len(food_selects) == 1
+
+
+def test_r1_audit_fixes_food_profile_restore_empty_meal_preserve_ai_sync_and_replay_snapshots(
+    ctx: M204ACtx,
+) -> None:
+    today = date.today()
+    now = utcnow()
+
+    # 1. RESTOCK changing Food default_unit/default_storage/purchase_source restores all 3 on revert!
+    with ctx.SessionLocal() as db:
+        food = db.get(Food, ctx.food_id)
+        assert food is not None
+        food.default_unit = "袋"
+        food.default_storage = ""
+        food.purchase_source = ""
+        db.commit()
+        rv = int(food.row_version)
+
+    res_restock = ctx.client.post(
+        f"/api/foods/{ctx.food_id}/stock/restock",
+        json={
+            "quantity": 3,
+            "unit": "盒",
+            "storage_location": "冷藏",
+            "purchase_source": "山姆",
+            "expected_row_version": rv,
+            "client_request_id": "r1-restock-profile",
+        },
+    )
+    assert res_restock.status_code == 200, res_restock.text
+    with ctx.SessionLocal() as db:
+        food = db.get(Food, ctx.food_id)
+        assert food is not None
+        assert food.default_unit == "盒"
+        assert food.default_storage == "冷藏"
+        assert food.purchase_source == "山姆"
+        restock_op_id = _latest_op(db, ctx.family_id).id
+
+    assert ctx.client.post(f"/api/inventory/operations/{restock_op_id}/revert").status_code == 200
+    with ctx.SessionLocal() as db:
+        food = db.get(Food, ctx.food_id)
+        assert food is not None
+        assert food.default_unit == "袋"
+        assert food.default_storage == ""
+        assert food.purchase_source == ""
+
+    # 2. Empty ingredient_id returns 404 (not 500) & consume without unit returns 400!
+    assert (
+        ctx.client.post(
+            "/api/inventory",
+            json={
+                "ingredient_id": "",
+                "quantity": 1,
+                "unit": "个",
+                "status": "fresh",
+                "purchase_date": today.isoformat(),
+                "storage_location": "冷藏",
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        ctx.client.post(
+            "/api/inventory/consume",
+            json={"ingredient_id": "", "quantity": 1, "unit": "个"},
+        ).status_code
+        == 404
+    )
+    assert (
+        ctx.client.post(
+            "/api/inventory/consume",
+            json={"ingredient_id": ctx.ingredient_id, "quantity": 1},
+        ).status_code
+        == 400
+    )
+
+    # 3. Immutable first-response snapshot on replay (even after subsequent consume) + quantized entered_quantity!
+    create_payload = {
+        "ingredient_id": ctx.ingredient_id,
+        "quantity": 6.123,
+        "unit": "个",
+        "status": "fresh",
+        "purchase_date": today.isoformat(),
+        "storage_location": "冷藏",
+        "client_request_id": "r1-immutable-create",
+    }
+    first_create = ctx.client.post("/api/inventory", json=create_payload)
+    assert first_create.status_code == 201, first_create.text
+    assert first_create.json()["consumed_quantity"] == 0.0
+    assert first_create.json()["entered_quantity"] == 6.12
+
+    assert (
+        ctx.client.post(
+            "/api/inventory/consume",
+            json={"ingredient_id": ctx.ingredient_id, "quantity": 1, "unit": "个"},
+        ).status_code
+        == 200
+    )
+    replay_create = ctx.client.post("/api/inventory", json=create_payload)
+    assert replay_create.status_code == 201
+    assert replay_create.json()["consumed_quantity"] == 0.0
+
+    # 4. Reverting an append to a pre-existing EMPTY MealLog preserves the MealLog and its photo!
+    with ctx.SessionLocal() as db:
+        empty_meal = MealLog(
+            id="meal-empty-existing",
+            family_id=ctx.family_id,
+            date=today,
+            meal_type=MealType.SNACK,
+            participant_user_ids=[ctx.owner_id],
+            notes="历史空餐备注",
+            mood="平静",
+            created_by=ctx.owner_id,
+            updated_by=ctx.owner_id,
+        )
+        db.add(empty_meal)
+        db.flush()
+        db.add(
+            MediaAsset(
+                id="empty-meal-photo",
+                family_id=ctx.family_id,
+                name="empty.jpg",
+                url="/media/empty.jpg",
+                file_path="empty.jpg",
+                source=MediaSource.UPLOAD,
+                alt="snack",
+                entity_type="meal_log",
+                entity_id=empty_meal.id,
+                created_by=ctx.owner_id,
+            )
+        )
+        db.commit()
+        empty_meal_rv = int(empty_meal.row_version)
+
+    append_empty = ctx.client.post(
+        "/api/meal-logs/record",
+        json={
+            "client_request_id": "r1-append-empty-meal",
+            "date": today.isoformat(),
+            "meal_type": "snack",
+            "target": {
+                "kind": "existing",
+                "meal_log_id": "meal-empty-existing",
+                "expected_row_version": empty_meal_rv,
+            },
+            "entries": [{"food_id": ctx.second_food_id, "servings": 1}],
+        },
+    )
+    assert append_empty.status_code == 200, append_empty.text
+    append_op_id = append_empty.json()["operation"]["id"]
+
+    rev_empty = ctx.client.post(f"/api/meal-logs/record-operations/{append_op_id}/revert")
+    assert rev_empty.status_code == 200, rev_empty.text
+    assert rev_empty.json()["meal_log"] is not None
+    assert rev_empty.json()["meal_log"]["id"] == "meal-empty-existing"
+    assert rev_empty.json()["meal_log"]["food_entries"] == []
+    with ctx.SessionLocal() as db:
+        assert db.get(MealLog, "meal-empty-existing") is not None
+        photo = db.get(MediaAsset, "empty-meal-photo")
+        assert photo is not None and photo.entity_id == "meal-empty-existing"
+
+    # 5. list_active_record_operations prunes edited/rated meals so stale undo bars vanish!
+    rec_rated = ctx.client.post(
+        "/api/meal-logs/record",
+        json={
+            "client_request_id": "r1-rated-active-check",
+            "date": today.isoformat(),
+            "meal_type": "lunch",
+            "target": {"kind": "new"},
+            "entries": [{"food_id": ctx.second_food_id, "servings": 1}],
+        },
+    )
+    assert rec_rated.status_code == 200
+    rated_op_id = rec_rated.json()["operation"]["id"]
+    rated_meal_id = rec_rated.json()["meal_log"]["id"]
+    active_before = ctx.client.get("/api/meal-logs/record-operations", params={"active": "true"})
+    assert any(item["id"] == rated_op_id for item in active_before.json())
+
+    with ctx.SessionLocal() as db:
+        meal = db.get(MealLog, rated_meal_id)
+        assert meal is not None
+        meal.row_version += 1
+        db.commit()
+    active_after = ctx.client.get("/api/meal-logs/record-operations", params={"active": "true"})
+    assert all(item["id"] != rated_op_id for item in active_after.json())
+
+    # 6. Reverting an AI-created InventoryOperation via Inventory History syncs AIOperation & AITaskDraft!
+    with ctx.SessionLocal() as db:
+        batch = InventoryItem(
+            id="inv-ai-sync-1",
+            family_id=ctx.family_id,
+            target_type=InventoryTargetType.INGREDIENT.value,
+            ingredient_id=ctx.ingredient_id,
+            quantity=Decimal("5"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="个",
+            status=InventoryStatus.FRESH,
+            purchase_date=today,
+            storage_location="冷藏",
+            created_by=ctx.owner_id,
+            updated_by=ctx.owner_id,
+        )
+        db.add(batch)
+        db.flush()
+        ai_key = "ai-draft:sync-test-key-1"
+        inv_op = apply_inventory_quantity_operation(
+            db,
+            family_id=ctx.family_id,
+            actor_user_id=ctx.owner_id,
+            operation_type="consume",
+            ingredient_id=ctx.ingredient_id,
+            inventory_item_id=batch.id,
+            quantity=Decimal("1"),
+            unit="个",
+            client_request_id=ai_key,
+            now=now,
+            revertible_until=now + DOMAIN_REVERT_WINDOW,
+        )
+        conv = AIConversation(
+            id="conv-sync-1",
+            family_id=ctx.family_id,
+            owner_user_id=ctx.owner_id,
+            mode=AiMode.INVENTORY_QA,
+            prompt="消耗鸡蛋",
+            response="已记录",
+            title="同步测试",
+        )
+        msg = AIMessage(
+            id="msg-sync-1",
+            family_id=ctx.family_id,
+            conversation_id=conv.id,
+            role="assistant",
+            content="已记录",
+            parts=[
+                {
+                    "type": "card",
+                    "id": "operation-result:draft-sync-1",
+                    "title": "消耗库存",
+                    "data": {
+                        "draft_id": "draft-sync-1",
+                        "draftId": "draft-sync-1",
+                        "operation_id": "aiop-sync-1",
+                        "operationId": "aiop-sync-1",
+                        "workspaceLabel": "库存",
+                        "entities": [],
+                    },
+                }
+            ],
+        )
+        draft = AITaskDraft(
+            id="draft-sync-1",
+            family_id=ctx.family_id,
+            conversation_id=conv.id,
+            message_id=msg.id,
+            draft_type="inventory_operation",
+            status="committed",
+            payload={},
+            payload_hash="hash-draft-sync-1",
+            idempotency_key="idem-draft-sync-1",
+        )
+        ai_op = AIOperation(
+            id="aiop-sync-1",
+            family_id=ctx.family_id,
+            draft_id=draft.id,
+            actor_user_id=ctx.owner_id,
+            operation_type="inventory_operation",
+            status="completed",
+            execution_mode="policy_auto",
+            authorization_source="server_policy",
+            authorization_snapshot_json={},
+            policy_key="inventory_consume",
+            policy_version="1",
+            policy_reason_codes=[],
+            committed_payload_json={},
+            result_json={"cache_scopes": ["inventory", "ai_conversation"]},
+            business_entity_type="inventory_operation",
+            business_entity_ids=[batch.id],
+            idempotency_key=ai_key,
+            revert_adapter_key="inventory.operation_ref.v1",
+            revert_context_json={"schema_version": 1, "inventory_operation_id": inv_op.id},
+            revertible_until=now + DOMAIN_REVERT_WINDOW,
+            completed_at=now,
+        )
+        db.add_all([conv, msg, draft, ai_op])
+        db.commit()
+        sync_inv_op_id = inv_op.id
+
+    sync_rev = ctx.client.post(f"/api/inventory/operations/{sync_inv_op_id}/revert")
+    assert sync_rev.status_code == 200, sync_rev.text
+    assert sync_rev.json()["status"] == "reverted"
+    with ctx.SessionLocal() as db:
+        assert db.get(AIOperation, "aiop-sync-1").status == "reverted"
+        assert db.get(AITaskDraft, "draft-sync-1").status == "reverted"
+        assert db.get(InventoryItem, "inv-ai-sync-1").consumed_quantity == Decimal("0")

@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { isApiError } from '../../api/request';
 import {
   invalidateAfterFoodPlanChanged,
+  invalidateAfterInventoryChanged,
   invalidateAfterMealCompositionChanged,
   invalidateAfterMealLogChanged,
   invalidateAfterMealRecorded,
@@ -17,6 +18,16 @@ export function useMealMutations() {
       await Promise.all([
         invalidateAfterMealLogChanged(queryClient),
         invalidateAfterFoodPlanChanged(queryClient),
+        queryClient.invalidateQueries({ queryKey: queryKeys.mealRecordOperations(true) }),
+      ]);
+    }
+  };
+  const refreshMealAndInventoryOnRevertConflict = async (reason: unknown) => {
+    if (isApiError(reason) && reason.status === 409) {
+      await Promise.all([
+        invalidateAfterMealLogChanged(queryClient),
+        invalidateAfterFoodPlanChanged(queryClient),
+        invalidateAfterInventoryChanged(queryClient),
         queryClient.invalidateQueries({ queryKey: queryKeys.mealRecordOperations(true) }),
       ]);
     }
@@ -59,7 +70,7 @@ export function useMealMutations() {
         revertedStock ? { removedFood, revertedStock } : { removedFood },
       );
     },
-    onError: refreshMealAndPlanOnConflict,
+    onError: refreshMealAndInventoryOnRevertConflict,
   });
   return { updateMealMutation, recordMealMutation, updateMealCompositionMutation, revertMealRecordMutation };
 }

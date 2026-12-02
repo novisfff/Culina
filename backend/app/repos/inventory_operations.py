@@ -37,18 +37,20 @@ def find_idempotent_operation(
     family_id: str,
     client_request_id: str,
     request_hash: str,
+    for_update: bool = False,
 ) -> InventoryOperation | None:
     """Return the existing family-scoped operation when the hash matches.
 
     Raises InventoryConflictError(code=idempotency_key_reused) when the same
     client_request_id exists with a different request_hash.
     """
-    existing = db.scalar(
-        select(InventoryOperation).where(
-            InventoryOperation.family_id == family_id,
-            InventoryOperation.client_request_id == client_request_id,
-        )
+    stmt = select(InventoryOperation).where(
+        InventoryOperation.family_id == family_id,
+        InventoryOperation.client_request_id == client_request_id,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    existing = db.scalar(stmt)
     if existing is None:
         return None
     if existing.request_hash != request_hash:
@@ -99,19 +101,32 @@ def claim_inventory_operation(
         summary_json=summary.model_dump(mode="json"),
     )
 
-    db.add(operation)
+    # On transactional server dialects (e.g. MySQL) or when already inside a
+    # SAVEPOINT (e.g. DraftCommitCoordinator), wrap the claim INSERT in a
+    # savepoint so IntegrityError only rolls back the claim and keeps outer
+    # caller transactions/savepoints intact. On a root SQLite transaction,
+    # pysqlite can turn RELEASE SAVEPOINT into an outer commit if no DML
+    # preceded it, so keep the claim in the root transaction instead.
+    bind = db.get_bind()
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
+    use_savepoint = db.in_nested_transaction() or dialect_name != "sqlite"
     try:
-        db.flush()
+        if use_savepoint:
+            with db.begin_nested():
+                db.add(operation)
+                db.flush()
+        else:
+            db.add(operation)
+            db.flush()
     except IntegrityError:
-        # Claim is always the first write in inventory maintenance transactions.
-        # Rolling back the whole session is safe and avoids SQLite SAVEPOINT quirks
-        # that can leave released savepoint rows durable under StaticPool tests.
-        db.rollback()
+        if not use_savepoint:
+            db.rollback()
         winner = find_idempotent_operation(
             db,
             family_id=family_id,
             client_request_id=client_request_id,
             request_hash=request_hash,
+            for_update=True,
         )
         if winner is None:
             raise
@@ -149,7 +164,7 @@ def get_family_operation(
         InventoryOperation.id == operation_id,
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return db.scalar(stmt)
 
 
@@ -172,5 +187,5 @@ def get_family_operation_with_lines(
         .options(selectinload(InventoryOperation.lines))
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return db.scalar(stmt)

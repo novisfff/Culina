@@ -38,7 +38,7 @@ export function isOperationStillRevertible(
   if (!operation.can_revert) return false;
   const until = Date.parse(operation.revertible_until);
   if (Number.isNaN(until)) return false;
-  return until > nowMs;
+  return until >= nowMs;
 }
 
 export function selectRecentBannerOperation(

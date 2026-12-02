@@ -21,7 +21,14 @@ from app.core.enums import (
     MealType,
 )
 from app.core.utils import create_id
-from app.models.domain import Food, FoodPlanItem, InventoryItem, MealLog, MealLogRecordOperation
+from app.models.domain import (
+    Food,
+    FoodPlanItem,
+    InventoryItem,
+    MealLog,
+    MealLogRecordOperation,
+    RecipeCookLog,
+)
 from app.repos.meal_log_record_operations import (
     MealRecordIdempotencyError,
     claim_record_operation,
@@ -770,6 +777,26 @@ def record_meal(
 
         meal_log_payload = _serialize_meal_log_payload(db, family_id=family_id, meal_log_id=meal_log.id)
         created_foods_payload = _serialize_created_foods(db, family_id=family_id, foods=created_foods)
+        completed_plan_set = set(completed_plan_item_ids)
+        existing_other_plan_versions = {
+            str(plan.id): int(plan.row_version)
+            for plan in db.scalars(
+                select(FoodPlanItem).where(
+                    FoodPlanItem.family_id == family_id,
+                    FoodPlanItem.meal_log_id == meal_log.id,
+                )
+            )
+            if plan.id not in completed_plan_set
+        }
+        existing_cook_log_ids = sorted(
+            str(cook_id)
+            for cook_id in db.scalars(
+                select(RecipeCookLog.id).where(
+                    RecipeCookLog.family_id == family_id,
+                    RecipeCookLog.meal_log_id == meal_log.id,
+                )
+            )
+        )
         response_payload = {
             "meal_log": meal_log_payload,
             "created_foods": created_foods_payload,
@@ -777,7 +804,12 @@ def record_meal(
             "operation": _build_operation_out(operation, now=now),
             "completed_plan_item_ids": completed_plan_item_ids,
         }
-        operation.result_json = jsonable_encoder(response_payload)
+        stored_result_json = jsonable_encoder(response_payload)
+        stored_result_json["post_state_refs"] = {
+            "other_plan_versions": existing_other_plan_versions,
+            "cook_log_ids": existing_cook_log_ids,
+        }
+        operation.result_json = stored_result_json
 
         log_activity(
             db,

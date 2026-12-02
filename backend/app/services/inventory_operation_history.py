@@ -354,6 +354,7 @@ def record_food_collection_guard(
     food: Food,
     before_row_version: int,
     after_row_version: int,
+    extra_metadata: dict[str, object] | None = None,
 ) -> InventoryOperationLine:
     """Record exactly one parent collection-version guard for a Food."""
     before_snapshot = {
@@ -366,6 +367,9 @@ def record_food_collection_guard(
         "family_id": food.family_id,
         "row_version": int(after_row_version),
     }
+    metadata: dict[str, object] = {"role": "collection_version_guard"}
+    if extra_metadata:
+        metadata.update(extra_metadata)
     return record_operation_line(
         db,
         operation=operation,
@@ -377,7 +381,7 @@ def record_food_collection_guard(
         after_snapshot=after_snapshot,
         before_row_version=before_row_version,
         after_row_version=after_row_version,
-        change_metadata={"role": "collection_version_guard"},
+        change_metadata=metadata,
     )
 
 
@@ -1210,6 +1214,14 @@ def revert_inventory_operation(
             food = locked.foods.get(entity_id)
             if _is_collection_guard(line):
                 assert food is not None
+                before_profile = (line.change_metadata or {}).get("before_profile")
+                if isinstance(before_profile, dict):
+                    if "default_unit" in before_profile:
+                        food.default_unit = str(before_profile["default_unit"] or "")
+                    if "default_storage" in before_profile:
+                        food.default_storage = str(before_profile["default_storage"] or "")
+                    if "purchase_source" in before_profile:
+                        food.purchase_source = str(before_profile["purchase_source"] or "")
                 guarded_food_ids.add(food.id)
                 food_ids_to_reindex.add(food.id)
                 continue

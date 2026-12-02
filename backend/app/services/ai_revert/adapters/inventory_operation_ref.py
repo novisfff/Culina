@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 
 from app.core.enums import (
     InventoryOperationChangeType,
@@ -18,6 +17,7 @@ from app.models.domain import (
     InventoryOperation,
     InventoryOperationLine,
 )
+from app.repos.inventory_operations import get_family_operation_with_lines
 from app.services.ai_auto_execution.policy_types import AICacheScope
 from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
@@ -135,6 +135,9 @@ def _later_inventory_operation_is_dependency(
         key=lambda item: item.value,
     )
     entity_ids = sorted({entity_id for _, entity_id in guarded_versions})
+    # Filter by entity_type + entity_id in SQL; rely on monotonic entity
+    # row_version comparison below rather than applied_at timestamps so clock
+    # skew or concurrent start times never hide a real version dependency.
     stmt = (
         select(InventoryOperationLine)
         .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
@@ -146,8 +149,6 @@ def _later_inventory_operation_is_dependency(
             InventoryOperationLine.entity_id.in_(entity_ids),
         )
     )
-    if operation.applied_at is not None:
-        stmt = stmt.where(InventoryOperation.applied_at >= operation.applied_at)
     later_lines = context.db.scalars(stmt)
     for line in later_lines:
         expected_after = guarded_versions.get((line.entity_type, line.entity_id))
@@ -174,11 +175,14 @@ class InventoryOperationRefAdapter:
         ):
             raise AIRevertAdapterVersionUnsupported()
 
-        operation = context.db.scalar(
-            select(InventoryOperation).where(
-                InventoryOperation.family_id == context.family_id,
-                InventoryOperation.id == payload["inventory_operation_id"],
-            ).options(selectinload(InventoryOperation.lines))
+        # Lock and refresh InventoryOperation on the very first read (FOR UPDATE +
+        # populate_existing=True) so MySQL REPEATABLE READ never caches a stale
+        # APPLIED status ahead of revert_inventory_operation during concurrent reverts.
+        operation = get_family_operation_with_lines(
+            context.db,
+            family_id=context.family_id,
+            operation_id=payload["inventory_operation_id"],
+            for_update=True,
         )
         if operation is None:
             raise AIRevertTargetChanged()

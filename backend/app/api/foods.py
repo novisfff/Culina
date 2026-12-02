@@ -723,7 +723,7 @@ def restock_food_stock(
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
     try:
-        food, _ledger = restock_food_inventory_with_ledger(
+        response_payload, _ledger = restock_food_inventory_with_ledger(
             db,
             family_id=family_id,
             user_id=user_id,
@@ -749,9 +749,7 @@ def restock_food_stock(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
-    return serialize_food(food, media_map, stock_summary=stock_summary)
+    return response_payload
 
 
 @router.post("/api/foods/{food_id}/stock/consume", response_model=FoodStockChangeOut)
@@ -767,7 +765,7 @@ def consume_food_stock(
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
     try:
-        food, _ledger = consume_food_inventory_with_ledger(
+        response_payload, _ledger = consume_food_inventory_with_ledger(
             db,
             family_id=family_id,
             user_id=user_id,
@@ -790,9 +788,7 @@ def consume_food_stock(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
-    return serialize_food(food, media_map, stock_summary=stock_summary)
+    return response_payload
 
 
 @router.post("/api/foods/{food_id}/stock/dispose", response_model=FoodStockChangeOut)
@@ -808,7 +804,7 @@ def dispose_food_stock(
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
     try:
-        food, _ledger = dispose_food_inventory_with_ledger(
+        response_payload, _ledger = dispose_food_inventory_with_ledger(
             db,
             family_id=family_id,
             user_id=user_id,
@@ -831,6 +827,4 @@ def dispose_food_stock(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
-    return serialize_food(food, media_map, stock_summary=stock_summary)
+    return response_payload

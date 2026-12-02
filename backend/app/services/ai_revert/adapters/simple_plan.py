@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.enums import ActivityAction
 from app.models.domain import FoodPlanItem
@@ -55,17 +55,17 @@ class SimplePlanRevertAdapter:
         )
         food_ids = tuple(sorted({item.food_id for item in discovered}))
         try:
-            lock_inventory_targets(context.db, family_id=context.family_id, food_ids=food_ids)
+            locked = lock_inventory_targets(context.db, family_id=context.family_id, food_ids=food_ids)
         except InventoryTargetNotFoundError as exc:
             raise AIRevertTargetChanged() from exc
         items_list = list(
             context.db.scalars(
                 select(FoodPlanItem)
+                .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(
                     FoodPlanItem.family_id == context.family_id,
                     FoodPlanItem.id.in_(item_ids),
                 )
-                .options(selectinload(FoodPlanItem.food))
                 .order_by(FoodPlanItem.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)
@@ -73,6 +73,13 @@ class SimplePlanRevertAdapter:
         )
         if len(items_list) != len(item_ids) or {item.food_id for item in items_list} != set(food_ids):
             raise AIRevertTargetChanged()
+        # Attach already-locked Food rows directly instead of selectinload:
+        # SQLAlchemy propagates populate_existing=True to non-locking selectinload
+        # SELECTs, which would overwrite locked Food rows with a stale snapshot under
+        # MySQL REPEATABLE READ.
+        for item in items_list:
+            if item.food_id in locked.foods:
+                set_committed_value(item, "food", locked.foods[item.food_id])
         items = {item.id: item for item in items_list}
         for record in records:
             item = items[record["food_plan_item_id"]]

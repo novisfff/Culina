@@ -2,6 +2,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/request';
 import type {
   Food,
   MealLog,
@@ -507,5 +508,64 @@ describe('useMealRecordResultState', () => {
       vi.advanceTimersByTime(5000);
     });
     expect(result.current.result).toBeNull();
+  });
+
+  it('disables canRevert after quick rating advances meal row_version or revert receives 409 conflict', async () => {
+    const rateMeal = vi.fn(async (_mealLogId: string, _payload: UpdateMealLogPayload) =>
+      mealLog({ row_version: 4 }),
+    );
+    const revertOperation = vi.fn(async () => {
+      throw new ApiError({
+        status: 409,
+        detail: '餐食记录已变化，无法撤销',
+        path: '/api/meal-logs/record-operations/op-conflict/revert',
+        payload: {
+          detail: {
+            code: 'meal_record_target_changed',
+            message: '餐食记录已变化，无法撤销',
+          },
+        },
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useMealRecordResultState({
+        activeOperations: [],
+        revertOperation,
+        rateMeal,
+      }),
+    );
+
+    act(() => {
+      result.current.publishRecordResult(recordResponse());
+    });
+    expect(result.current.result?.canRevert).toBe(true);
+
+    await act(async () => {
+      await result.current.rate(5);
+    });
+    expect(result.current.result?.rowVersion).toBe(4);
+    expect(result.current.result?.canRevert).toBe(false);
+
+    // Publish another result and simulate 409 conflict on revert.
+    act(() => {
+      result.current.publishRecordResult(
+        recordResponse({
+          operation: {
+            id: 'op-conflict',
+            status: 'applied',
+            revertible_until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            can_revert: true,
+          },
+        }),
+      );
+    });
+    expect(result.current.result?.canRevert).toBe(true);
+
+    await act(async () => {
+      await result.current.revert();
+    });
+    expect(result.current.revertError).toBe('餐食记录已变化，无法撤销');
+    expect(result.current.result?.canRevert).toBe(false);
   });
 });

@@ -65,8 +65,8 @@ def bump_food_collection(food: Food, *, user_id: str) -> None:
 
 
 def conflict_detail(error: InventoryConflictError) -> dict[str, Any] | str:
-    """HTTP-safe conflict payload; keep legacy string detail when no structured conflicts."""
-    if not error.conflicts:
+    """HTTP-safe conflict payload; keep legacy string detail only for bare stale_version."""
+    if not error.conflicts and error.code == STALE_VERSION_CODE:
         return error.message or STALE_INVENTORY_DETAIL
     return {
         "code": error.code,

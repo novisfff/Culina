@@ -37,7 +37,7 @@ from app.schemas.inventory_overview import InventoryOverviewOut, InventoryOvervi
 from app.services.clock import today_for_family
 from app.services.inventory_expiry_actions import (
     InventoryStaleVersionError,
-    correct_inventory_expiry_date,
+    correct_inventory_expiry_date_response,
     dispose_expired_inventory_items,
     snooze_expiry_alerts,
 )
@@ -48,7 +48,7 @@ from app.services.inventory_overview import build_inventory_overview
 from app.services.inventory_operations import (
     apply_inventory_quantity_operations,
     create_inventory_batch_with_ledger,
-    require_inventory_item,
+    dispose_inventory_batch_with_ledger,
 )
 from app.services.search.hybrid import hybrid_search as _default_hybrid_search
 from app.services.serializers import serialize_inventory_item
@@ -255,6 +255,12 @@ def list_inventory(
     return [serialize_inventory_item(item) for item in matched_items]
 
 
+def _reset_readonly_transaction(db: Session) -> None:
+    """Close get_current_auth's read-only transaction so MySQL REPEATABLE READ starts fresh."""
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+
+
 @router.post("/api/inventory", response_model=InventoryItemOut, status_code=status.HTTP_201_CREATED)
 def create_inventory_item(
     payload: CreateInventoryItemRequest,
@@ -262,11 +268,14 @@ def create_inventory_item(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    _reset_readonly_transaction(db)
     try:
-        item, _ledger = create_inventory_batch_with_ledger(
+        response_payload, _ledger = create_inventory_batch_with_ledger(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             ingredient_id=payload.ingredient_id,
             quantity=Decimal(str(payload.quantity)) if payload.quantity is not None else None,
             unit=payload.unit,
@@ -292,9 +301,7 @@ def create_inventory_item(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
-    db.refresh(item)
-    db.refresh(item, attribute_names=["ingredient"])
-    return serialize_inventory_item(item)
+    return response_payload
 
 
 @router.post("/api/inventory/consume", response_model=ConsumeInventoryResponse)
@@ -304,12 +311,15 @@ def consume_inventory(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    _reset_readonly_transaction(db)
     effective_request_id = payload.client_request_id or f"rest-consume-{uuid4().hex}"
     try:
         ledger = apply_inventory_quantity_operations(
             db,
-            family_id=membership.family_id,
-            actor_user_id=user.id,
+            family_id=family_id,
+            actor_user_id=user_id,
             operations=[
                 {
                     "operation_type": "consume",
@@ -317,7 +327,8 @@ def consume_inventory(
                     "inventory_item_id": None,
                     "quantity": Decimal(str(payload.quantity)) if payload.quantity is not None else None,
                     "unit": payload.unit,
-                    "today": today_for_family(membership.family_id),
+                    "allow_default_unit_fallback": False,
+                    "today": today_for_family(family_id),
                 }
             ],
             client_request_id=effective_request_id,
@@ -354,40 +365,21 @@ def dispose_inventory(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    effective_request_id = payload.client_request_id or f"rest-dispose-{uuid4().hex}"
+    user_id = user.id
+    family_id = membership.family_id
+    _reset_readonly_transaction(db)
     try:
-        # Unlocked provisional load only to discover the parent ingredient id;
-        # apply_inventory_quantity_operations claims the ledger first, then locks
-        # Ingredient -> InventoryItem and checks expected_row_version.
-        provisional = require_inventory_item(
+        result, _ledger = dispose_inventory_batch_with_ledger(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
+            user_id=user_id,
             inventory_item_id=payload.inventory_item_id,
-            for_update=False,
-        )
-        if provisional.target_type != InventoryTargetType.INGREDIENT.value or provisional.ingredient_id is None:
-            raise ValueError("库存批次不存在或不属于当前家庭")
-        if provisional.ingredient is None:
-            db.refresh(provisional, attribute_names=["ingredient"])
-        _reject_presence_inventory_item(provisional)
-        ledger = apply_inventory_quantity_operations(
-            db,
-            family_id=membership.family_id,
-            actor_user_id=user.id,
-            operations=[
-                {
-                    "operation_type": "dispose",
-                    "ingredient_id": provisional.ingredient_id,
-                    "inventory_item_id": provisional.id,
-                    "quantity": Decimal(str(payload.quantity)) if payload.quantity is not None else None,
-                    "unit": payload.unit,
-                    "reason": payload.reason,
-                    "expected_row_version": payload.expected_row_version,
-                }
-            ],
-            client_request_id=effective_request_id,
+            expected_row_version=payload.expected_row_version,
+            quantity=Decimal(str(payload.quantity)) if payload.quantity is not None else None,
+            unit=payload.unit,
+            reason=payload.reason,
+            client_request_id=payload.client_request_id,
             now=utcnow(),
-            reject_reverted_replay=True,
         )
     except InventoryTargetNotFoundError as exc:
         db.rollback()
@@ -402,8 +394,6 @@ def dispose_inventory(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
-    result_ops = ((ledger.summary_json or {}).get("result_payload") or {}).get("operations") or []
-    result = result_ops[0]
     return {
         "ingredient_id": result["ingredient_id"],
         "inventory_item_id": result["inventory_item_id"],
@@ -465,22 +455,16 @@ def correct_inventory_item_expiry_date(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    actor_name = _actor_display_name(user)
+    _reset_readonly_transaction(db)
     try:
-        provisional = require_inventory_item(
+        response_payload = correct_inventory_expiry_date_response(
             db,
-            family_id=membership.family_id,
-            inventory_item_id=inventory_item_id,
-            for_update=False,
-        )
-        if provisional.target_type != InventoryTargetType.FOOD.value:
-            if provisional.ingredient is None and provisional.ingredient_id is not None:
-                db.refresh(provisional, attribute_names=["ingredient"])
-            _reject_presence_inventory_item(provisional)
-        item = correct_inventory_expiry_date(
-            db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            actor_display_name=_actor_display_name(user),
+            family_id=family_id,
+            user_id=user_id,
+            actor_display_name=actor_name,
             inventory_item_id=inventory_item_id,
             expiry_date=payload.expiry_date,
             expected_row_version=payload.expected_row_version,
@@ -497,9 +481,7 @@ def correct_inventory_item_expiry_date(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
-    db.refresh(item)
-    db.refresh(item, attribute_names=["ingredient", "food"])
-    return serialize_inventory_item(item)
+    return response_payload
 
 
 @router.post("/api/inventory/dispose-expired", response_model=DisposeExpiredInventoryResponse)
@@ -509,30 +491,20 @@ def dispose_expired_inventory(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    if payload.food_id is not None:
-        food = db.scalar(
-            select(Food).where(Food.family_id == membership.family_id, Food.id == payload.food_id)
-        )
-        if food is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食物不存在或不属于当前家庭")
-    else:
-        ingredient = db.scalar(
-            select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
-        )
-        if ingredient is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食材不存在或不属于当前家庭")
-        if not tracks_quantity(ingredient):
-            raise _presence_state_required_http()
+    user_id = user.id
+    family_id = membership.family_id
+    actor_name = _actor_display_name(user)
+    _reset_readonly_transaction(db)
     try:
         result = dispose_expired_inventory_items(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            actor_display_name=_actor_display_name(user),
+            family_id=family_id,
+            user_id=user_id,
+            actor_display_name=actor_name,
             ingredient_id=payload.ingredient_id,
             food_id=payload.food_id,
             item_refs=payload.items,
-            today=today_for_family(membership.family_id),
+            today=today_for_family(family_id),
             client_request_id=payload.client_request_id,
             now=utcnow(),
         )

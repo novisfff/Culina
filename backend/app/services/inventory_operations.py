@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any, Literal, cast
 from uuid import uuid4
 
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -258,6 +259,7 @@ def create_food_inventory_batch(
         except UnitConversionError as exc:
             raise ValueError(str(exc)) from exc
 
+    entered_quantity = quantize_quantity(quantity)
     item = InventoryItem(
         id=create_id("inventory"),
         family_id=family_id,
@@ -268,7 +270,7 @@ def create_food_inventory_batch(
         consumed_quantity=Decimal("0"),
         disposed_quantity=Decimal("0"),
         unit=canonical_unit,
-        entered_quantity=quantity,
+        entered_quantity=entered_quantity,
         entered_unit=normalized_unit,
         status=resolved_status,
         purchase_date=purchase_date,
@@ -703,7 +705,7 @@ def create_inventory_batch(
             )
         except UnitConversionError as exc:
             raise ValueError(str(exc)) from exc
-    entered_quantity = quantity
+    entered_quantity = quantize_quantity(quantity)
 
     item = InventoryItem(
         id=create_id("inventory"),
@@ -1116,6 +1118,7 @@ def apply_inventory_quantity_operations(
     revertible_until: datetime | None = None,
     lock_and_validate: Callable[[], LockedInventoryTargets] | None = None,
     reject_reverted_replay: bool = False,
+    request_hash_override: str | None = None,
 ) -> InventoryOperation:
     """Apply a consume/dispose (or mixed consume+dispose) batch and record one atomic snapshot ledger."""
     if not operations:
@@ -1150,7 +1153,7 @@ def apply_inventory_quantity_operations(
             description=f"处理 {len(operations)} 项",
             adjusted_count=len(operations),
         )
-    request_hash = compute_quantity_operations_request_hash(operations)
+    request_hash = request_hash_override or compute_quantity_operations_request_hash(operations)
     ledger, created = claim_inventory_operation(
         db,
         family_id=family_id,
@@ -1170,20 +1173,22 @@ def apply_inventory_quantity_operations(
             )
         return ledger
 
-    ingredient_ids = sorted(
-        {
-            str(item["ingredient_id"])
-            for item in operations
-            if _operation_target_type(item) == "ingredient"
-        }
-    )
-    food_ids = sorted(
-        {
-            str(item["food_id"])
-            for item in operations
-            if _operation_target_type(item) == "food"
-        }
-    )
+    requested_ingredient_ids = [
+        str(item.get("ingredient_id") or "")
+        for item in operations
+        if _operation_target_type(item) == "ingredient"
+    ]
+    if any(not item_id.strip() for item_id in requested_ingredient_ids):
+        raise InventoryTargetNotFoundError("食材不存在或不属于当前家庭")
+    requested_food_ids = [
+        str(item.get("food_id") or "")
+        for item in operations
+        if _operation_target_type(item) == "food"
+    ]
+    if any(not item_id.strip() for item_id in requested_food_ids):
+        raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
+    ingredient_ids = sorted(set(requested_ingredient_ids))
+    food_ids = sorted(set(requested_food_ids))
     inventory_item_ids = sorted(
         {str(item["inventory_item_id"]) for item in operations if item.get("inventory_item_id")}
     )
@@ -1198,6 +1203,13 @@ def apply_inventory_quantity_operations(
             food_ids=food_ids,
             inventory_item_ids=inventory_item_ids,
         )
+    # Guard MySQL case-insensitive collation matches: require exact PK match.
+    for ingredient_id in ingredient_ids:
+        if ingredient_id not in locked.ingredients:
+            raise InventoryTargetNotFoundError("食材不存在或不属于当前家庭")
+    for food_id in food_ids:
+        if food_id not in locked.foods:
+            raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
 
     family_today = today_for_family(family_id)
     food_today_by_id: dict[str, date] = {}
@@ -1259,6 +1271,8 @@ def apply_inventory_quantity_operations(
         )
         if target_type == "food":
             food = locked.foods[str(item["food_id"])]
+            raw_unit = item.get("unit")
+            resolved_food_unit = str(raw_unit).strip() if isinstance(raw_unit, str) and raw_unit.strip() else None
             if item_action == "consume":
                 result = consume_food_inventory(
                     db,
@@ -1266,7 +1280,7 @@ def apply_inventory_quantity_operations(
                     user_id=actor_user_id,
                     food=food,
                     quantity=parsed_quantity,
-                    unit=str(item.get("unit") or food_canonical_unit(food) or "份"),
+                    unit=resolved_food_unit,
                     today=item.get("today") or family_today,
                     inventory_item_id=item.get("inventory_item_id"),
                     note=str(item.get("note") or ""),
@@ -1281,7 +1295,7 @@ def apply_inventory_quantity_operations(
                     user_id=actor_user_id,
                     food=food,
                     quantity=parsed_quantity,
-                    unit=str(item.get("unit") or food_canonical_unit(food) or "份"),
+                    unit=resolved_food_unit,
                     reason=str(item["reason"]) if "reason" in item else "库存处理",
                     today=item.get("today") or family_today,
                     inventory_item_id=item.get("inventory_item_id"),
@@ -1294,13 +1308,18 @@ def apply_inventory_quantity_operations(
 
         ingredient = locked.ingredients[str(item["ingredient_id"])]
         if item_action == "consume":
+            raw_ing_unit = item.get("unit")
+            if item.get("allow_default_unit_fallback", True):
+                resolved_ing_unit = str(raw_ing_unit or ingredient.default_unit)
+            else:
+                resolved_ing_unit = str(raw_ing_unit) if raw_ing_unit is not None else None
             result = consume_ingredient_inventory(
                 db,
                 family_id=family_id,
                 user_id=actor_user_id,
                 ingredient=ingredient,
                 quantity=parsed_quantity,
-                unit=str(item.get("unit") or ingredient.default_unit),
+                unit=resolved_ing_unit,
                 today=item.get("today") or now.date(),
                 inventory_item_id=item.get("inventory_item_id"),
                 already_locked=True,
@@ -1444,6 +1463,27 @@ def _effective_rest_client_request_id(prefix: str, client_request_id: str | None
     return f"rest-{prefix}-{uuid4().hex}"
 
 
+def _serialize_food_response_snapshot(
+    db: Session,
+    *,
+    family_id: str,
+    food: Food,
+) -> dict[str, Any]:
+    from app.repos.media import get_food_media_map
+    from app.services.food_inventory import load_food_stock_summary
+    from app.services.serializers import serialize_food
+
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food, current_read=True)
+    return jsonable_encoder(serialize_food(food, media_map, stock_summary=stock_summary))
+
+
+def _serialize_inventory_item_response_snapshot(item: InventoryItem) -> dict[str, Any]:
+    from app.services.serializers import serialize_inventory_item
+
+    return jsonable_encoder(serialize_inventory_item(item))
+
+
 def create_inventory_batch_with_ledger(
     db: Session,
     *,
@@ -1460,7 +1500,7 @@ def create_inventory_batch_with_ledger(
     low_stock_threshold: Decimal | None = None,
     client_request_id: str | None = None,
     now: datetime | None = None,
-) -> tuple[InventoryItem, InventoryOperation]:
+) -> tuple[dict[str, Any], InventoryOperation]:
     """Create one ingredient inventory batch and record an atomic BATCH_CREATE ledger."""
     effective_now = now or utcnow()
     effective_request_id = _effective_rest_client_request_id("batch-create", client_request_id)
@@ -1506,6 +1546,9 @@ def create_inventory_batch_with_ledger(
                 code="operation_reverted",
             )
         payload = (ledger.summary_json or {}).get("result_payload") or {}
+        saved_response = payload.get("response")
+        if isinstance(saved_response, dict):
+            return dict(saved_response), ledger
         created_item_id = payload.get("inventory_item_id")
         if not isinstance(created_item_id, str) or not created_item_id:
             raise InventoryConflictError(
@@ -1522,14 +1565,18 @@ def create_inventory_batch_with_ledger(
                 "该请求对应的库存批次已不存在，请使用新的请求标识",
                 code="operation_target_missing",
             )
-        return existing_item, ledger
+        return _serialize_inventory_item_response_snapshot(existing_item), ledger
 
+    if not ingredient_id or not ingredient_id.strip():
+        raise InventoryTargetNotFoundError("食材不存在或不属于当前家庭")
     locked = lock_inventory_targets(
         db,
         family_id=family_id,
         ingredient_ids=[ingredient_id],
     )
-    ingredient = locked.ingredients[ingredient_id]
+    ingredient = locked.ingredients.get(ingredient_id)
+    if ingredient is None:
+        raise InventoryTargetNotFoundError("食材不存在或不属于当前家庭")
     before_ingredient_version = int(ingredient.row_version)
     item = create_inventory_batch(
         db,
@@ -1568,6 +1615,7 @@ def create_inventory_batch_with_ledger(
         before_row_version=before_ingredient_version,
         after_row_version=int(ingredient.row_version),
     )
+    response_snapshot = _serialize_inventory_item_response_snapshot(item)
     final_summary = InventoryOperationDisplaySummary(
         title="新增库存批次",
         description=f"录入 {ingredient.name} {amount_label}".strip(),
@@ -1576,10 +1624,142 @@ def create_inventory_batch_with_ledger(
     ledger.status = InventoryOperationStatus.APPLIED
     ledger.summary_json = {
         **final_summary.model_dump(mode="json"),
-        "result_payload": {"inventory_item_id": item.id},
+        "result_payload": {
+            "inventory_item_id": item.id,
+            "response": response_snapshot,
+        },
     }
     db.flush()
-    return item, ledger
+    return response_snapshot, ledger
+
+
+def dispose_inventory_batch_with_ledger(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    inventory_item_id: str,
+    expected_row_version: int,
+    quantity: Decimal | None,
+    unit: str | None,
+    reason: str,
+    client_request_id: str | None = None,
+    now: datetime | None = None,
+) -> tuple[dict[str, Any], InventoryOperation]:
+    """Claim ledger FIRST, then discover/lock Ingredient -> InventoryItem and dispose atomically."""
+    effective_now = now or utcnow()
+    effective_request_id = _effective_rest_client_request_id("dispose", client_request_id)
+    normalized_unit = normalize_unit_label(unit or "") or None
+    request_hash = canonical_request_hash(
+        {
+            "operation_type": InventoryOperationType.DISPOSE.value,
+            "inventory_item_id": inventory_item_id,
+            "expected_row_version": int(expected_row_version),
+            "quantity": quantity,
+            "unit": normalized_unit,
+            "reason": reason.strip(),
+        }
+    )
+    summary = build_quantity_operation_summary("dispose", quantity, normalized_unit)
+    ledger, created = claim_inventory_operation(
+        db,
+        family_id=family_id,
+        actor_id=user_id,
+        operation_type=InventoryOperationType.DISPOSE,
+        client_request_id=effective_request_id,
+        request_hash=request_hash,
+        summary=summary,
+        applied_at=effective_now,
+    )
+    if not created:
+        if ledger.status == InventoryOperationStatus.REVERTED:
+            raise InventoryConflictError(
+                "该请求对应的库存变更已被撤销，请使用新的请求标识",
+                code="operation_reverted",
+            )
+        result_ops = ((ledger.summary_json or {}).get("result_payload") or {}).get("operations") or []
+        if result_ops and isinstance(result_ops[0], dict):
+            return dict(result_ops[0]), ledger
+        raise InventoryConflictError(
+            "该请求对应的库存变更记录不完整，请使用新的请求标识",
+            code="operation_target_missing",
+        )
+
+    if not inventory_item_id or not inventory_item_id.strip():
+        raise ValueError("库存批次不存在或不属于当前家庭")
+    provisional = require_inventory_item(
+        db,
+        family_id=family_id,
+        inventory_item_id=inventory_item_id,
+        for_update=False,
+    )
+    if (
+        provisional.id != inventory_item_id
+        or provisional.target_type != InventoryTargetType.INGREDIENT.value
+        or provisional.ingredient_id is None
+    ):
+        raise ValueError("库存批次不存在或不属于当前家庭")
+    locked = lock_inventory_targets(
+        db,
+        family_id=family_id,
+        ingredient_ids=[provisional.ingredient_id],
+        inventory_item_ids=[provisional.id],
+    )
+    ingredient = locked.ingredients.get(provisional.ingredient_id)
+    item = locked.inventory_items.get(provisional.id)
+    if (
+        ingredient is None
+        or item is None
+        or item.target_type != InventoryTargetType.INGREDIENT.value
+        or item.ingredient_id != ingredient.id
+    ):
+        raise ValueError("库存批次不存在或不属于当前家庭")
+    item.ingredient = ingredient
+    before_ingredient_version = int(ingredient.row_version)
+    before_snapshot = snapshot_inventory_item(item)
+    result = dispose_inventory_quantity(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        item=item,
+        quantity=quantity,
+        unit=unit,
+        reason=reason,
+        expected_row_version=expected_row_version,
+        already_locked=True,
+        bump_parent=False,
+    )
+    db.flush([item])
+    after_snapshot = snapshot_inventory_item(item)
+    record_operation_line(
+        db,
+        operation=ledger,
+        sequence=1,
+        entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+        entity_id=item.id,
+        change_type=InventoryOperationChangeType.UPDATE,
+        before_snapshot=before_snapshot,
+        after_snapshot=after_snapshot,
+        before_row_version=int(before_snapshot["row_version"]),
+        after_row_version=int(after_snapshot["row_version"]),
+    )
+    bump_ingredient_collection(ingredient, user_id=user_id)
+    db.flush([ingredient])
+    record_ingredient_collection_guard(
+        db,
+        operation=ledger,
+        sequence=2,
+        ingredient=ingredient,
+        before_row_version=before_ingredient_version,
+        after_row_version=int(ingredient.row_version),
+    )
+    ledger.status = InventoryOperationStatus.APPLIED
+    ledger.summary_json = {
+        **summary.model_dump(mode="json"),
+        "result_payload": {"operations": [result]},
+    }
+    db.flush()
+    return result, ledger
 
 
 def restock_food_inventory_with_ledger(
@@ -1598,11 +1778,13 @@ def restock_food_inventory_with_ledger(
     notes: str = "",
     client_request_id: str | None = None,
     now: datetime | None = None,
-) -> tuple[Food, InventoryOperation]:
+) -> tuple[dict[str, Any], InventoryOperation]:
     """Restock a managed Food via a new batch and record an atomic RESTOCK ledger."""
     effective_now = now or utcnow()
     effective_request_id = _effective_rest_client_request_id("food-restock", client_request_id)
     normalized_unit = normalize_unit_label(unit or "")
+    # Hash only client-supplied fields (never server-derived purchase_date) so
+    # retries across local midnight replay cleanly instead of hitting 409.
     request_hash = canonical_request_hash(
         {
             "operation_type": InventoryOperationType.RESTOCK.value,
@@ -1610,7 +1792,6 @@ def restock_food_inventory_with_ledger(
             "expected_row_version": int(expected_row_version),
             "quantity": quantity,
             "unit": normalized_unit or None,
-            "purchase_date": purchase_date,
             "expiry_date": expiry_date,
             "purchase_source": purchase_source.strip() if isinstance(purchase_source, str) else None,
             "storage_location": storage_location.strip() if isinstance(storage_location, str) else None,
@@ -1638,19 +1819,30 @@ def restock_food_inventory_with_ledger(
                 "该请求对应的库存变更已被撤销，请使用新的请求标识",
                 code="operation_reverted",
             )
+        payload = (ledger.summary_json or {}).get("result_payload") or {}
+        saved_response = payload.get("response")
+        if isinstance(saved_response, dict):
+            return dict(saved_response), ledger
         existing_food = db.scalar(
             select(Food).where(Food.family_id == family_id, Food.id == food_id)
         )
-        if existing_food is None:
-            raise InventoryTargetNotFoundError("food", [food_id])
-        return existing_food, ledger
+        if existing_food is None or existing_food.id != food_id:
+            raise InventoryConflictError(
+                "该请求对应的食物记录已不存在，请使用新的请求标识",
+                code="operation_target_missing",
+            )
+        return _serialize_food_response_snapshot(db, family_id=family_id, food=existing_food), ledger
 
+    if not food_id or not food_id.strip():
+        raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
     locked = lock_inventory_targets(
         db,
         family_id=family_id,
         food_ids=[food_id],
     )
-    food = locked.foods[food_id]
+    food = locked.foods.get(food_id)
+    if food is None:
+        raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
     require_expected_version(
         food,
         expected_row_version,
@@ -1658,6 +1850,11 @@ def restock_food_inventory_with_ledger(
         entity_id=food.id,
     )
     before_food_version = int(food.row_version)
+    before_profile = {
+        "default_unit": food.default_unit or "",
+        "default_storage": food.default_storage or "",
+        "purchase_source": food.purchase_source or "",
+    }
     item = create_food_inventory_batch(
         db,
         family_id=family_id,
@@ -1674,6 +1871,16 @@ def restock_food_inventory_with_ledger(
         bump_parent=True,
     )
     db.flush()
+    after_profile = {
+        "default_unit": food.default_unit or "",
+        "default_storage": food.default_storage or "",
+        "purchase_source": food.purchase_source or "",
+    }
+    guard_extra = (
+        {"before_profile": before_profile, "after_profile": after_profile}
+        if before_profile != after_profile
+        else None
+    )
     record_operation_line(
         db,
         operation=ledger,
@@ -1693,7 +1900,9 @@ def restock_food_inventory_with_ledger(
         food=food,
         before_row_version=before_food_version,
         after_row_version=int(food.row_version),
+        extra_metadata=guard_extra,
     )
+    response_snapshot = _serialize_food_response_snapshot(db, family_id=family_id, food=food)
     effective_unit = normalized_unit or item.entered_unit or item.unit
     final_summary = InventoryOperationDisplaySummary(
         title="补充食物库存",
@@ -1703,10 +1912,14 @@ def restock_food_inventory_with_ledger(
     ledger.status = InventoryOperationStatus.APPLIED
     ledger.summary_json = {
         **final_summary.model_dump(mode="json"),
-        "result_payload": {"food_id": food.id, "inventory_item_id": item.id},
+        "result_payload": {
+            "food_id": food.id,
+            "inventory_item_id": item.id,
+            "response": response_snapshot,
+        },
     }
     db.flush()
-    return food, ledger
+    return response_snapshot, ledger
 
 
 def consume_food_inventory_with_ledger(
@@ -1722,20 +1935,29 @@ def consume_food_inventory_with_ledger(
     note: str = "",
     client_request_id: str | None = None,
     now: datetime | None = None,
-) -> tuple[Food, InventoryOperation]:
+) -> tuple[dict[str, Any], InventoryOperation]:
     """Consume managed Food stock and record an atomic CONSUME ledger."""
     effective_now = now or utcnow()
     effective_request_id = _effective_rest_client_request_id("food-consume", client_request_id)
+    applied_here = False
+    locked_food_ref: dict[str, Food] = {}
 
     def _lock_and_validate() -> LockedInventoryTargets:
+        nonlocal applied_here
+        if not food_id or not food_id.strip():
+            raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
         locked = lock_inventory_targets(db, family_id=family_id, food_ids=[food_id])
-        food = locked.foods[food_id]
+        food = locked.foods.get(food_id)
+        if food is None:
+            raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
         require_expected_version(
             food,
             expected_row_version,
             entity_type="food",
             entity_id=food.id,
         )
+        locked_food_ref["food"] = food
+        applied_here = True
         return locked
 
     ledger = apply_inventory_quantity_operations(
@@ -1761,10 +1983,28 @@ def consume_food_inventory_with_ledger(
         lock_and_validate=_lock_and_validate,
         reject_reverted_replay=True,
     )
-    food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
-    if food is None:
-        raise InventoryTargetNotFoundError("food", [food_id])
-    return food, ledger
+    if not applied_here:
+        payload = (ledger.summary_json or {}).get("result_payload") or {}
+        saved_response = payload.get("response")
+        if isinstance(saved_response, dict):
+            return dict(saved_response), ledger
+        existing_food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
+        if existing_food is None or existing_food.id != food_id:
+            raise InventoryConflictError(
+                "该请求对应的食物记录已不存在，请使用新的请求标识",
+                code="operation_target_missing",
+            )
+        return _serialize_food_response_snapshot(db, family_id=family_id, food=existing_food), ledger
+
+    food = locked_food_ref["food"]
+    response_snapshot = _serialize_food_response_snapshot(db, family_id=family_id, food=food)
+    summary_json = dict(ledger.summary_json or {})
+    result_payload = dict(summary_json.get("result_payload") or {})
+    result_payload["response"] = response_snapshot
+    summary_json["result_payload"] = result_payload
+    ledger.summary_json = summary_json
+    db.flush()
+    return response_snapshot, ledger
 
 
 def dispose_food_inventory_with_ledger(
@@ -1780,20 +2020,29 @@ def dispose_food_inventory_with_ledger(
     today: date,
     client_request_id: str | None = None,
     now: datetime | None = None,
-) -> tuple[Food, InventoryOperation]:
+) -> tuple[dict[str, Any], InventoryOperation]:
     """Dispose managed Food stock and record an atomic DISPOSE ledger."""
     effective_now = now or utcnow()
     effective_request_id = _effective_rest_client_request_id("food-dispose", client_request_id)
+    applied_here = False
+    locked_food_ref: dict[str, Food] = {}
 
     def _lock_and_validate() -> LockedInventoryTargets:
+        nonlocal applied_here
+        if not food_id or not food_id.strip():
+            raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
         locked = lock_inventory_targets(db, family_id=family_id, food_ids=[food_id])
-        food = locked.foods[food_id]
+        food = locked.foods.get(food_id)
+        if food is None:
+            raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
         require_expected_version(
             food,
             expected_row_version,
             entity_type="food",
             entity_id=food.id,
         )
+        locked_food_ref["food"] = food
+        applied_here = True
         return locked
 
     ledger = apply_inventory_quantity_operations(
@@ -1819,7 +2068,25 @@ def dispose_food_inventory_with_ledger(
         lock_and_validate=_lock_and_validate,
         reject_reverted_replay=True,
     )
-    food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
-    if food is None:
-        raise InventoryTargetNotFoundError("food", [food_id])
-    return food, ledger
+    if not applied_here:
+        payload = (ledger.summary_json or {}).get("result_payload") or {}
+        saved_response = payload.get("response")
+        if isinstance(saved_response, dict):
+            return dict(saved_response), ledger
+        existing_food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
+        if existing_food is None or existing_food.id != food_id:
+            raise InventoryConflictError(
+                "该请求对应的食物记录已不存在，请使用新的请求标识",
+                code="operation_target_missing",
+            )
+        return _serialize_food_response_snapshot(db, family_id=family_id, food=existing_food), ledger
+
+    food = locked_food_ref["food"]
+    response_snapshot = _serialize_food_response_snapshot(db, family_id=family_id, food=food)
+    summary_json = dict(ledger.summary_json or {})
+    result_payload = dict(summary_json.get("result_payload") or {})
+    result_payload["response"] = response_snapshot
+    summary_json["result_payload"] = result_payload
+    ledger.summary_json = summary_json
+    db.flush()
+    return response_snapshot, ledger

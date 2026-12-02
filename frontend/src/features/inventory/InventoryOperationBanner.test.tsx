@@ -92,6 +92,8 @@ describe('InventoryOperationBanner helpers', () => {
     );
     expect(selected?.operation_id).toBe('op-new');
     expect(isOperationStillRevertible(newest, Date.parse('2026-07-11T08:11:00.000Z'))).toBe(true);
+    expect(isOperationStillRevertible(newest, Date.parse('2026-07-11T08:25:00.000Z'))).toBe(true);
+    expect(isOperationStillRevertible(newest, Date.parse('2026-07-11T08:25:00.001Z'))).toBe(false);
     expect(isOperationStillRevertible(reverted, Date.parse('2026-07-11T08:11:00.000Z'))).toBe(false);
   });
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isApiError } from '../../api/request';
 import type {
   Food,
   MealLog,
@@ -229,6 +230,13 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
       );
       setRevertError(null);
     } catch (reason) {
+      if (isApiError(reason) && reason.status === 409) {
+        setImmediate((current) =>
+          current && current.operationId === operationId
+            ? { ...current, canRevert: false }
+            : current,
+        );
+      }
       setRevertError(messageFromReason(reason, '撤销失败，请重试'));
     } finally {
       setIsReverting(false);
@@ -276,6 +284,10 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
                 ...current,
                 mealLog: updated,
                 rowVersion: updated.row_version,
+                canRevert:
+                  current.rowVersion != null && updated.row_version !== current.rowVersion
+                    ? false
+                    : current.canRevert,
                 foods: foodsFromMealLog(updated, current.effectEntryIds),
               }
             : current,

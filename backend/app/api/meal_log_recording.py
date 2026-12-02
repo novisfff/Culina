@@ -120,12 +120,17 @@ def post_revert_record_operation(
     db: Session = Depends(get_db),
 ) -> RevertMealRecordResponse:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    user_role = membership.role
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
         result = revert_record_operation(
             db,
-            family_id=membership.family_id,
-            actor_user_id=user.id,
-            user_role=membership.role,
+            family_id=family_id,
+            actor_user_id=user_id,
+            user_role=user_role,
             operation_id=operation_id,
             now=utcnow(),
             require_pristine_target=True,
