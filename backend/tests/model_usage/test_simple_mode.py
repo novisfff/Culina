@@ -483,15 +483,43 @@ def test_estimate_llm_output_tokens_counts_pure_tool_call_arguments(
         logical_operation_id="op-tool-only",
     )
 
-    chat_provider = OpenAICompatibleChatProvider(
-        model_name="gpt-4o",
-        api_key="test-key",
-        binding=binding,
-        transport=SimpleNamespace(),
-        resolve_dispatch_credential=lambda _binding, _session: None,
-        usage_session_factory=session_factory,
-    )
-    chat_rounds = iter(
+    from contextlib import contextmanager
+    from app.services.family_model_settings.streaming import ProviderStreamResponse
+    from app.services.family_model_settings.types import DispatchCredential
+
+    def _sse_transport(rounds_events: list[list[dict[str, object]]], *, append_done: bool = True):
+        remaining = list(rounds_events)
+
+        class _Transport:
+            @contextmanager
+            def stream_request(self, method, url, *, headers, json=None):
+                del method, url, headers, json
+                events = remaining.pop(0)
+                body = b"".join(
+                    f"data: {__import__('json').dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8")
+                    for ev in events
+                )
+                if append_done:
+                    body += b"data: [DONE]\n\n"
+                yield ProviderStreamResponse(
+                    status_code=200,
+                    headers={"content-type": "text/event-stream"},
+                    chunks=iter([body]),
+                    max_bytes=1024 * 1024,
+                    abort=lambda: None,
+                )
+
+        return _Transport()
+
+    def _no_auth_cred(resolved, secret_version_id):
+        return DispatchCredential(
+            family_id=resolved.family_id,
+            provider_profile_id=resolved.provider_profile_id,
+            secret_version_id=secret_version_id,
+            api_key=None,
+        )
+
+    chat_transport = _sse_transport(
         [
             [
                 {
@@ -521,7 +549,13 @@ def test_estimate_llm_output_tokens_counts_pure_tool_call_arguments(
             ],
         ]
     )
-    monkeypatch.setattr(chat_provider, "_send_chat_request", lambda *, request: iter(next(chat_rounds)))
+    chat_provider = OpenAICompatibleChatProvider(
+        model_name="gpt-4o",
+        binding=binding,
+        transport=chat_transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_no_auth_cred,
+        usage_session_factory=session_factory,
+    )
     chat_result = chat_provider.generate_with_tools(
         system="sys",
         user="hi",
@@ -544,15 +578,7 @@ def test_estimate_llm_output_tokens_counts_pure_tool_call_arguments(
     assert chat_output_meter is not None
     assert chat_output_meter.quantity >= Decimal("200")
 
-    responses_provider = OpenAIResponsesChatProvider(
-        model_name="gpt-4o",
-        api_key="test-key",
-        binding=binding,
-        transport=SimpleNamespace(),
-        resolve_dispatch_credential=lambda _binding, _session: None,
-        usage_session_factory=session_factory,
-    )
-    resp_rounds = iter(
+    resp_transport = _sse_transport(
         [
             [
                 {
@@ -578,12 +604,15 @@ def test_estimate_llm_output_tokens_counts_pure_tool_call_arguments(
                     "response": {"id": "resp-2", "model": "gpt-4o", "output": []},
                 },
             ],
-        ]
+        ],
+        append_done=False,
     )
-    monkeypatch.setattr(
-        responses_provider,
-        "_send_responses_request",
-        lambda *, request: iter(next(resp_rounds)),
+    responses_provider = OpenAIResponsesChatProvider(
+        model_name="gpt-4o",
+        binding=binding,
+        transport=resp_transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_no_auth_cred,
+        usage_session_factory=session_factory,
     )
     resp_result = responses_provider.generate_with_tools(
         system="sys",

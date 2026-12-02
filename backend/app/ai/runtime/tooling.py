@@ -60,7 +60,11 @@ def tool_error_message(name: str, exc: Exception) -> dict[str, Any]:
     }
 
 
-def chat_tool_definition_to_model_tool(definition: ToolDefinition) -> dict[str, Any]:
+def chat_tool_definition_to_model_tool(
+    definition: ToolDefinition,
+    *,
+    strict: bool = False,
+) -> dict[str, Any]:
     description = f"{definition.display_name}: {definition.description} original_name={definition.name} side_effect={definition.side_effect}"
     parameters = definition.input_schema
     if definition.side_effect == "draft":
@@ -88,25 +92,32 @@ def chat_tool_definition_to_model_tool(definition: ToolDefinition) -> dict[str, 
             "properties": model_properties,
             "required": ["draft"],
         }
+    function_payload: dict[str, Any] = {
+        "name": model_tool_name(definition.name),
+        "description": description,
+        "parameters": parameters,
+    }
+    if strict:
+        function_payload["strict"] = True
     return {
         "type": "function",
-        "function": {
-            "name": model_tool_name(definition.name),
-            "description": description,
-            "parameters": parameters,
-        },
+        "function": function_payload,
     }
 
 
-def responses_tool_definition_to_model_tool(definition: ToolDefinition) -> dict[str, Any]:
-    chat_tool = chat_tool_definition_to_model_tool(definition)
+def responses_tool_definition_to_model_tool(
+    definition: ToolDefinition,
+    *,
+    strict: bool = False,
+) -> dict[str, Any]:
+    chat_tool = chat_tool_definition_to_model_tool(definition, strict=strict)
     function = chat_tool.get("function") if isinstance(chat_tool.get("function"), dict) else {}
     return {
         "type": "function",
         "name": function.get("name"),
         "description": function.get("description"),
         "parameters": function.get("parameters") or {"type": "object"},
-        "strict": False,
+        "strict": bool(strict),
     }
 
 

@@ -17,6 +17,7 @@ from app.ai.workflows.conversations import (
     get_or_create_conversation,
     normalize_workspace_subject,
 )
+from app.ai.workflows.orchestrator.profiles import ORCHESTRATOR_PROFILE_REGISTRY
 from app.ai.workflows.runner_support.attachments import (
     attachment_summaries,
     build_user_message_parts,
@@ -92,6 +93,16 @@ class UserMessagePreparer:
         # revision is persisted with the run and will be reconstructed by
         # retries, resumes and background stream workers.
         selection = self.provider_factory.for_active_family(self.db, family_id=family_id)
+        profile = ORCHESTRATOR_PROFILE_REGISTRY.resolve(
+            quick_task=quick_task,
+            subject=normalized_subject,
+        )
+        selected_tier = "fast" if profile.key == "recipe_cook_page" else "primary"
+        selected_provider = (
+            selection.provider_for_tier(selected_tier)
+            if hasattr(selection, "provider_for_tier")
+            else selection.primary
+        )
 
         conversation = get_or_create_conversation(
             self.db,
@@ -133,7 +144,7 @@ class UserMessagePreparer:
             subject=normalized_subject,
             attachments=user_attachment_summaries,
             config_revision_id=selection.config_revision_id,
-            model=getattr(selection.primary, "model_name", ""),
+            model=getattr(selected_provider, "model_name", ""),
         )
         # The run must exist before the canonical assistant message can be
         # linked to it.  Both messages, their events and the run still commit

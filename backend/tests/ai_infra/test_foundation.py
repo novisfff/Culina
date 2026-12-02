@@ -87,13 +87,20 @@ def _openai_stream_chunk_from_test_chunk(chunk: Any) -> dict[str, Any]:
     return {"choices": [{"delta": delta}]}
 
 
-def _attach_openai_stream(provider: Any, stream_client: Any) -> None:
-    class FakeCompletions:
-        def create(self, **request):
-            chunks = stream_client.stream(request["messages"])
-            return [_openai_stream_chunk_from_test_chunk(chunk) for chunk in chunks]
-
-    provider.openai_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+def _make_stream_chat_provider(
+    stream_client: Any,
+    *,
+    model_name: str = "compatible-model",
+    supports_vision: bool = False,
+    prompt_cache_enabled: bool = True,
+) -> OpenAICompatibleChatProvider:
+    provider, _transport = make_transport_chat_provider(
+        lambda request: [_openai_stream_chunk_from_test_chunk(chunk) for chunk in stream_client.stream(request["messages"])],
+        model_name=model_name,
+        supports_vision=supports_vision,
+        prompt_cache_enabled=prompt_cache_enabled,
+    )
+    return provider
 
 
 def _contract_tool_registries(
@@ -1004,23 +1011,15 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertNotIn("其他家庭牛排", output_text)
 
         def test_openai_compatible_provider_generate_uses_openai_sdk_plain_text_mode(self) -> None:
-            class FakeCompletions:
-                def __init__(self) -> None:
-                    self.request: dict[str, Any] | None = None
-
-                def create(self, **request):
-                    self.request = request
-                    return SimpleNamespace(
-                        choices=[SimpleNamespace(message=SimpleNamespace(content="普通回复"))],
-                        usage=None,
-                    )
-
-            fake_completions = FakeCompletions()
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
-            provider.supports_vision = False
-            provider.prompt_cache_enabled = True
-            provider.openai_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
+            provider, transport = make_transport_chat_provider(
+                lambda _request: {
+                    "choices": [{"message": {"role": "assistant", "content": "普通回复"}}],
+                    "usage": None,
+                },
+                model_name="compatible-model",
+                supports_vision=False,
+                prompt_cache_enabled=True,
+            )
 
             result = provider.generate(
                 system="直接回复",
@@ -1028,14 +1027,15 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(result.text, "普通回复")
-            assert fake_completions.request is not None
-            self.assertEqual(fake_completions.request["model"], "compatible-model")
-            self.assertNotIn("stream", fake_completions.request)
+            self.assertEqual(len(transport.requests), 1)
+            request = transport.requests[0]
+            self.assertEqual(request["model"], "compatible-model")
+            self.assertNotIn("stream", request)
             self.assertEqual(
-                [message["role"] for message in fake_completions.request["messages"]],
+                [message["role"] for message in request["messages"]],
                 ["system", "user", "user"],
             )
-            self.assertTrue(fake_completions.request["prompt_cache_key"].startswith("culina:"))
+            self.assertTrue(request["prompt_cache_key"].startswith("culina:"))
 
         def test_openai_compatible_provider_does_not_expose_removed_legacy_helpers(self) -> None:
             removed_helpers = [
@@ -1063,28 +1063,19 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 ]
 
-                def __add__(self, other):
-                    return other
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.return_value = [ToolCallChunk()]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("human.request_input")
 
             with self.assertRaises(HumanInputRequired):
                 provider.generate_with_tools(
-                system="s",
-                user="u",
-                tools=lambda: [tool],
-                tool_handler=lambda name, payload: (_ for _ in ()).throw(
-                    HumanInputRequired({"id": "human_input-test", **payload})
-                ),
+                    system="s",
+                    user="u",
+                    tools=lambda: [tool],
+                    tool_handler=lambda name, payload: (_ for _ in ()).throw(
+                        HumanInputRequired({"id": "human_input-test", **payload})
+                    ),
                 )
 
         def test_openai_compatible_provider_returns_tool_error_to_model(self) -> None:
@@ -1098,9 +1089,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 ]
 
-                def __add__(self, other):
-                    return other
-
             class TextChunk:
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
@@ -1108,18 +1096,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, content: str) -> None:
                     self.content = content
 
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [[ToolCallChunk()], [TextChunk("我已根据错误调整处理。")]]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
 
             result = provider.generate_with_tools(
@@ -1171,9 +1150,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 ]
 
-                def __add__(self, other):
-                    return other
-
             class TextChunk:
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
@@ -1181,25 +1157,16 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, content: str) -> None:
                     self.content = content
 
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
+            call_index = 0
 
-            class FakeCompletions:
-                def __init__(self) -> None:
-                    self.requests: list[dict[str, Any]] = []
+            def _handler(_request):
+                nonlocal call_index
+                call_index += 1
+                if call_index == 1:
+                    return [_openai_stream_chunk_from_test_chunk(ToolCallChunk())]
+                return [_openai_stream_chunk_from_test_chunk(TextChunk("我先基于已有结果总结。"))]
 
-                def create(self, **request):
-                    self.requests.append(request)
-                    if len(self.requests) == 1:
-                        return [_openai_stream_chunk_from_test_chunk(ToolCallChunk())]
-                    return [_openai_stream_chunk_from_test_chunk(TextChunk("我先基于已有结果总结。"))]
-
-            fake_completions = FakeCompletions()
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
-            provider.supports_vision = False
-            provider.prompt_cache_enabled = True
-            provider.openai_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
+            provider, transport = make_transport_chat_provider(_handler, model_name="compatible-model")
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
 
             result = provider.generate_with_tools(
@@ -1212,72 +1179,21 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "我先基于已有结果总结。")
-            self.assertEqual(len(fake_completions.requests), 2)
-            self.assertIn("tools", fake_completions.requests[0])
-            self.assertNotIn("tools", fake_completions.requests[1])
-            final_messages = fake_completions.requests[1]["messages"]
+            self.assertEqual(len(transport.requests), 2)
+            self.assertIn("tools", transport.requests[0])
+            self.assertNotIn("tools", transport.requests[1])
+            final_messages = transport.requests[1]["messages"]
             self.assertIn("工具调用轮次已经达到上限", final_messages[-1]["content"])
 
-        def test_openai_compatible_provider_retries_empty_tool_response_before_completion(self) -> None:
+        def test_openai_compatible_provider_fails_without_auto_replaying_empty_tool_response(self) -> None:
             class EmptyChunk:
                 content = ""
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
 
-                def __add__(self, other):
-                    return other
-
-            class TextChunk:
-                tool_calls: list[dict[str, Any]] = []
-                tool_call_chunks: list[dict[str, Any]] = []
-
-                def __init__(self, content: str) -> None:
-                    self.content = content
-
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
-            stream_client.stream.side_effect = [[EmptyChunk()], [TextChunk("重试后有结果。")]]
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
-
-            result = provider.generate_with_tools(
-                system="s",
-                user="u",
-                tools=lambda: [tool],
-                tool_handler=lambda name, payload: self.fail("tool handler should not run"),
-            )
-
-            self.assertEqual(result.status, "completed")
-            self.assertEqual(result.text, "重试后有结果。")
-            self.assertEqual(result.error, None)
-            self.assertEqual(stream_client.stream.call_count, 2)
-
-        def test_openai_compatible_provider_fails_after_empty_tool_response_retries(self) -> None:
-            class EmptyChunk:
-                content = ""
-                tool_calls: list[dict[str, Any]] = []
-                tool_call_chunks: list[dict[str, Any]] = []
-
-                def __add__(self, other):
-                    return other
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
-            stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.return_value = [EmptyChunk()]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
 
             result = provider.generate_with_tools(
@@ -1290,7 +1206,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(result.status, "failed")
             self.assertEqual(result.text, None)
             self.assertEqual(result.error, "empty model response")
-            self.assertEqual(stream_client.stream.call_count, 4)
+            self.assertEqual(stream_client.stream.call_count, 1)
 
         def test_openai_compatible_provider_does_not_duplicate_failed_preview_after_progress_handoff(self) -> None:
             class ToolCallChunk:
@@ -1311,9 +1227,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 ]
 
-                def __add__(self, other):
-                    return other
-
             class TextChunk:
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
@@ -1321,18 +1234,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, content: str) -> None:
                     self.content = content
 
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [[ToolCallChunk()], [TextChunk("我已换一种方式处理。")]]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             previews: list[tuple[str, str, str]] = []
             handler_event_ids: list[str | None] = []
@@ -1372,9 +1276,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 ]
 
-                def __add__(self, other):
-                    return other
-
             class TextChunk:
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
@@ -1382,18 +1283,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, content: str) -> None:
                     self.content = content
 
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [[ToolCallChunk()], [TextChunk("读取完成。")]]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
 
             result = provider.generate_with_tools(
@@ -1418,18 +1310,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 ]
 
-                def __add__(self, other):
-                    return other
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.return_value = [ToolCallChunk()]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("recipe.create_draft")
 
             with self.assertRaises(ApprovalRequired):
@@ -1451,18 +1334,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 ]
 
-                def __add__(self, other):
-                    return other
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.return_value = [ToolCallChunk()]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("recipe.create_draft")
             control_flow = AutoExecutionBlockRequired(
                 error_code="draft_terminalization_failed",
@@ -1480,26 +1354,10 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertIs(raised.exception, control_flow)
 
-        def test_openai_compatible_provider_retries_stream_failure_before_output(self) -> None:
-            class TextChunk:
-                tool_calls: list[dict[str, Any]] = []
-                tool_call_chunks: list[dict[str, Any]] = []
-
-                def __init__(self, content: str) -> None:
-                    self.content = content
-
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
+        def test_openai_compatible_provider_fails_without_auto_replaying_stream_error(self) -> None:
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
-            stream_client.stream.side_effect = [RuntimeError("incomplete chunked read"), [TextChunk("继续处理完成")]]
+            stream_client.stream.side_effect = [RuntimeError("incomplete chunked read")]
+            provider = _make_stream_chat_provider(stream_client)
 
             result = provider.generate_with_tools(
                 system="s",
@@ -1508,9 +1366,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 tool_handler=lambda _name, _payload: {},
             )
 
-            self.assertEqual(result.status, "completed")
-            self.assertEqual(result.text, "继续处理完成")
-            self.assertEqual(stream_client.stream.call_count, 2)
+            self.assertEqual(result.status, "failed")
+            self.assertIn("incomplete chunked read", result.error or "")
+            self.assertEqual(stream_client.stream.call_count, 1)
 
         def test_openai_compatible_provider_previews_tool_name_before_args_complete(self) -> None:
             class StreamChunk:
@@ -1520,9 +1378,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, chunks: list[dict[str, Any]]) -> None:
                     self.tool_call_chunks = chunks
 
-                def __add__(self, other):
-                    return StreamChunk([*self.tool_call_chunks, *getattr(other, "tool_call_chunks", [])])
-
             class TextChunk:
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
@@ -1530,17 +1385,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, content: str) -> None:
                     self.content = content
 
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [
                 [
                     StreamChunk([{"index": 0, "id": "call-read-items", "name": "inventory_read_available_items", "args": ""}]),
@@ -1548,6 +1393,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ],
                 [TextChunk("读取完成")],
             ]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             previews: list[tuple[str, str, str]] = []
             handler_event_ids: list[str | None] = []
@@ -1582,9 +1428,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, chunks: list[dict[str, Any]]) -> None:
                     self.tool_call_chunks = chunks
 
-                def __add__(self, other):
-                    return FinalTextMessage(getattr(other, "content", ""))
-
             class TextChunk:
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
@@ -1592,27 +1435,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, content: str) -> None:
                     self.content = content
 
-                def __add__(self, other):
-                    return FinalTextMessage(f"{self.content}{getattr(other, 'content', '')}")
-
-            class FinalTextMessage:
-                tool_calls: list[dict[str, Any]] = []
-                tool_call_chunks: list[dict[str, Any]] = []
-
-                def __init__(self, content: str) -> None:
-                    self.content = content
-
-                def __add__(self, other):
-                    return FinalTextMessage(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [
                 [
                     PreviewChunk(
@@ -1628,6 +1451,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ],
                 [TextChunk("我会先查看库存。")],
             ]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             previews: list[tuple[str, str, str]] = []
             handled: list[tuple[str, dict[str, Any]]] = []
@@ -1658,28 +1482,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     self.final_content = final_content
                     self.tool_call_chunks = chunks or []
 
-                def __add__(self, other):
-                    current_content = getattr(self, "content", "") or getattr(self, "final_content", "")
-                    next_content = getattr(other, "content", "") or getattr(other, "final_content", "")
-                    return AggregateMessage(
-                        content=f"{current_content}{next_content}",
-                        chunks=[*getattr(self, "tool_call_chunks", []), *getattr(other, "tool_call_chunks", [])],
-                    )
-
-            class AggregateMessage:
-                tool_calls: list[dict[str, Any]] = []
-
-                def __init__(self, *, content: str, chunks: list[dict[str, Any]]) -> None:
-                    self.content = content
-                    self.tool_call_chunks = chunks
-
-                def __add__(self, other):
-                    next_content = getattr(other, "content", "") or getattr(other, "final_content", "")
-                    return AggregateMessage(
-                        content=f"{self.content}{next_content}",
-                        chunks=[*self.tool_call_chunks, *getattr(other, "tool_call_chunks", [])],
-                    )
-
             class TextChunk:
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
@@ -1687,17 +1489,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def __init__(self, content: str) -> None:
                     self.content = content
 
-                def __add__(self, other):
-                    return TextChunk(f"{self.content}{getattr(other, 'content', '')}")
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [
                 [
                     AggregateChunk(final_content="我先看一下库存，再继续整理建议。"),
@@ -1705,6 +1497,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ],
                 [TextChunk("整理完成。")],
             ]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             order: list[str] = []
 
@@ -1736,7 +1529,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
             self.assertEqual(result.text, "我先看一下库存，再继续整理建议。整理完成。")
 
-        def test_openai_compatible_provider_fails_after_stream_retries_when_tool_already_ran(self) -> None:
+        def test_openai_compatible_provider_fails_without_retrying_when_tool_already_ran(self) -> None:
             class ToolCallChunk:
                 content = ""
                 tool_calls = [
@@ -1748,24 +1541,12 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ]
                 tool_call_chunks: list[dict[str, Any]] = []
 
-                def __add__(self, other):
-                    return other
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [
                 [ToolCallChunk()],
                 RuntimeError("incomplete chunked read"),
-                RuntimeError("incomplete chunked read"),
-                RuntimeError("incomplete chunked read"),
-                RuntimeError("incomplete chunked read"),
             ]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
 
             result = provider.generate_with_tools(
@@ -1778,7 +1559,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(result.status, "failed")
             self.assertIn("incomplete chunked read", result.error or "")
             self.assertEqual(result.tool_calls, [{"id": "call-read-items", "name": "inventory.read_available_items", "args": {"limit": 50}}])
-            self.assertEqual(stream_client.stream.call_count, 5)
+            self.assertEqual(stream_client.stream.call_count, 2)
 
         def test_openai_compatible_provider_continues_after_card_tool_output_for_summary(self) -> None:
             class ToolCallChunk:
@@ -1798,26 +1579,14 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ]
                 tool_call_chunks: list[dict[str, Any]] = []
 
-                def __add__(self, other):
-                    return other
-
             class TextChunk:
                 content = "好了，3 分钟倒计时开始了。"
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
 
-                def __add__(self, other):
-                    return other
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.side_effect = [[ToolCallChunk()], [TextChunk()]]
+            provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("ui.propose_actions")
 
             def tool_handler(name: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1858,18 +1627,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 tool_calls: list[dict[str, Any]] = []
                 tool_call_chunks: list[dict[str, Any]] = []
 
-                def __add__(self, other):
-                    return other
-
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
             stream_client = MagicMock()
-            tool_client = MagicMock()
-            tool_client.bind.return_value = stream_client
-            provider.client = MagicMock()
-            provider.client.bind_tools.return_value = tool_client
-            _attach_openai_stream(provider, stream_client)
             stream_client.stream.return_value = [TextChunk()]
+            provider = _make_stream_chat_provider(stream_client)
 
             result = provider.generate_with_tools(
                 system="system prompt",
@@ -1888,19 +1648,11 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(request_messages[2]["content"], [{"type": "text", "text": "runtime turn"}])
 
         def test_openai_sdk_request_keeps_images_on_runtime_user_message(self) -> None:
-            class FakeCompletions:
-                def __init__(self) -> None:
-                    self.request: dict[str, Any] | None = None
-
-                def create(self, **request):
-                    self.request = request
-                    return [{"choices": [{"delta": {"content": "收到。"}}]}]
-
-            fake_completions = FakeCompletions()
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
-            provider.supports_vision = True
-            provider.openai_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
+            provider, transport = make_transport_chat_provider(
+                lambda _req: [{"choices": [{"delta": {"content": "收到。"}}]}],
+                model_name="compatible-model",
+                supports_vision=True,
+            )
 
             chunks = list(
                 provider.stream_generate(
@@ -1914,8 +1666,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(chunks, ["收到。"])
-            assert fake_completions.request is not None
-            request_messages = fake_completions.request["messages"]
+            request_messages = transport.requests[0]["messages"]
             self.assertEqual([message["role"] for message in request_messages], ["system", "user", "user"])
             self.assertEqual(request_messages[1]["content"], "stable primer")
             self.assertEqual(request_messages[2]["content"][0], {"type": "text", "text": "runtime turn"})
@@ -1948,9 +1699,10 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertNotIn("promptCacheKey", options)
 
         def test_openai_compatible_prompt_cache_key_excludes_runtime_user_text(self) -> None:
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
-            provider.prompt_cache_enabled = True
+            provider = OpenAICompatibleChatProvider(
+                model_name="compatible-model",
+                prompt_cache_enabled=True,
+            )
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             model_tools = [provider._tool_definition_to_model_tool(tool)]
 
@@ -1977,20 +1729,12 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(first["runtimePayloadChars"], len("runtime question 1"))
 
         def test_openai_sdk_chat_completions_request_includes_prompt_cache_key(self) -> None:
-            class FakeCompletions:
-                def __init__(self) -> None:
-                    self.request: dict[str, Any] | None = None
-
-                def create(self, **request):
-                    self.request = request
-                    return [{"choices": [{"delta": {"content": "收到。"}}]}]
-
-            fake_completions = FakeCompletions()
-            provider = OpenAICompatibleChatProvider.__new__(OpenAICompatibleChatProvider)
-            provider.model_name = "compatible-model"
-            provider.supports_vision = False
-            provider.prompt_cache_enabled = True
-            provider.openai_client = SimpleNamespace(chat=SimpleNamespace(completions=fake_completions))
+            provider, transport = make_transport_chat_provider(
+                lambda _req: [{"choices": [{"delta": {"content": "收到。"}}]}],
+                model_name="compatible-model",
+                supports_vision=False,
+                prompt_cache_enabled=True,
+            )
 
             chunks = list(
                 provider.stream_generate(
@@ -2000,9 +1744,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(chunks, ["收到。"])
-            assert fake_completions.request is not None
-            self.assertTrue(fake_completions.request["prompt_cache_key"].startswith("culina:"))
-            self.assertEqual(fake_completions.request["prompt_cache_retention"], "24h")
+            self.assertTrue(transport.requests[0]["prompt_cache_key"].startswith("culina:"))
+            self.assertEqual(transport.requests[0]["prompt_cache_retention"], "24h")
 
         def test_openai_responses_provider_uses_explicit_protocol_configuration(self) -> None:
             provider = OpenAIResponsesChatProvider(
@@ -2014,25 +1757,15 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(provider.model_name, "gpt-5-mini")
 
         def test_openai_responses_provider_streams_runtime_after_prefix_and_keeps_images_runtime_only(self) -> None:
-            class FakeResponses:
-                def __init__(self) -> None:
-                    self.requests: list[dict[str, Any]] = []
-
-                def create(self, **request):
-                    self.requests.append(request)
-                    return iter(
-                        [
-                            SimpleNamespace(type="response.output_text.delta", delta="收"),
-                            SimpleNamespace(type="response.output_text.delta", delta="到。"),
-                            SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[], usage=None)),
-                        ]
-                    )
-
-            fake_responses = FakeResponses()
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = True
-            provider.client = SimpleNamespace(responses=fake_responses)
+            provider, transport = make_transport_responses_provider(
+                lambda _req: [
+                    {"type": "response.output_text.delta", "delta": "收"},
+                    {"type": "response.output_text.delta", "delta": "到。"},
+                    {"type": "response.completed", "response": {"output": [], "usage": None}},
+                ],
+                model_name="gpt-5-mini",
+                supports_vision=True,
+            )
             deltas: list[str] = []
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
 
@@ -2051,7 +1784,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "收到。")
             self.assertEqual(deltas, ["收", "到。"])
-            request = fake_responses.requests[0]
+            request = transport.requests[0]
             self.assertNotIn("instructions", request)
             self.assertEqual(request["store"], False)
             self.assertEqual(request["prompt_cache_retention"], "24h")
@@ -2067,9 +1800,10 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertFalse(request["tools"][0]["strict"])
 
         def test_openai_responses_prompt_cache_key_excludes_runtime_user_text(self) -> None:
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = False
+            provider = OpenAIResponsesChatProvider(
+                model_name="gpt-5-mini",
+                supports_vision=False,
+            )
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             model_tools = [provider._tool_definition_to_model_tool(tool)]
 
@@ -2102,32 +1836,22 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 "arguments": "{\"limit\": 5}",
                 "status": "completed",
             }
+            call_count = 0
 
-            class FakeResponses:
-                def __init__(self) -> None:
-                    self.requests: list[dict[str, Any]] = []
+            def _handler(_req):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    return [
+                        {"type": "response.output_item.done", "item": function_call},
+                        {"type": "response.completed", "response": {"output": [function_call], "usage": None}},
+                    ]
+                return [
+                    {"type": "response.output_text.delta", "delta": "库存读取完成。"},
+                    {"type": "response.completed", "response": {"output": [], "usage": None}},
+                ]
 
-                def create(self, **request):
-                    self.requests.append(request)
-                    if len(self.requests) == 1:
-                        return iter(
-                            [
-                                SimpleNamespace(type="response.output_item.done", item=function_call),
-                                SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[function_call], usage=None)),
-                            ]
-                        )
-                    return iter(
-                        [
-                            SimpleNamespace(type="response.output_text.delta", delta="库存读取完成。"),
-                            SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[], usage=None)),
-                        ]
-                    )
-
-            fake_responses = FakeResponses()
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = False
-            provider.client = SimpleNamespace(responses=fake_responses)
+            provider, transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             handled: list[tuple[str, dict[str, Any]]] = []
 
@@ -2145,8 +1869,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "库存读取完成。")
             self.assertEqual(handled, [("inventory.read_available_items", {"limit": 5})])
-            self.assertEqual(len(fake_responses.requests), 2)
-            second_input = fake_responses.requests[1]["input"]
+            self.assertEqual(len(transport.requests), 2)
+            second_input = transport.requests[1]["input"]
             self.assertIn(function_call, second_input)
             output_item = next(item for item in second_input if item.get("type") == "function_call_output")
             self.assertEqual(output_item["call_id"], "call-read-items")
@@ -2161,22 +1885,13 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 "status": "completed",
             }
 
-            class FakeResponses:
-                def create(self, **_request):
-                    return iter(
-                        [
-                            SimpleNamespace(type="response.output_item.done", item=function_call),
-                            SimpleNamespace(
-                                type="response.completed",
-                                response=SimpleNamespace(output=[function_call], usage=None),
-                            ),
-                        ]
-                    )
-
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = False
-            provider.client = SimpleNamespace(responses=FakeResponses())
+            provider, _transport = make_transport_responses_provider(
+                lambda _req: [
+                    {"type": "response.output_item.done", "item": function_call},
+                    {"type": "response.completed", "response": {"output": [function_call], "usage": None}},
+                ],
+                model_name="gpt-5-mini",
+            )
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             control_flow = AutoExecutionBlockRequired(
                 error_code="draft_terminalization_failed",
@@ -2202,32 +1917,22 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 "arguments": "{\"limit\": 5}",
                 "status": "completed",
             }
+            call_count = 0
 
-            class FakeResponses:
-                def __init__(self) -> None:
-                    self.requests: list[dict[str, Any]] = []
+            def _handler(_req):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    return [
+                        {"type": "response.output_item.done", "item": function_call},
+                        {"type": "response.completed", "response": {"output": [function_call], "usage": None}},
+                    ]
+                return [
+                    {"type": "response.output_text.delta", "delta": "我先基于已有结果总结。"},
+                    {"type": "response.completed", "response": {"output": [], "usage": None}},
+                ]
 
-                def create(self, **request):
-                    self.requests.append(request)
-                    if len(self.requests) == 1:
-                        return iter(
-                            [
-                                SimpleNamespace(type="response.output_item.done", item=function_call),
-                                SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[function_call], usage=None)),
-                            ]
-                        )
-                    return iter(
-                        [
-                            SimpleNamespace(type="response.output_text.delta", delta="我先基于已有结果总结。"),
-                            SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[], usage=None)),
-                        ]
-                    )
-
-            fake_responses = FakeResponses()
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = False
-            provider.client = SimpleNamespace(responses=fake_responses)
+            provider, transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
 
             result = provider.generate_with_tools(
@@ -2240,10 +1945,10 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "我先基于已有结果总结。")
-            self.assertEqual(len(fake_responses.requests), 2)
-            self.assertIn("tools", fake_responses.requests[0])
-            self.assertNotIn("tools", fake_responses.requests[1])
-            self.assertIn("工具调用轮次已经达到上限", str(fake_responses.requests[1]["input"]))
+            self.assertEqual(len(transport.requests), 2)
+            self.assertIn("tools", transport.requests[0])
+            self.assertNotIn("tools", transport.requests[1])
+            self.assertIn("工具调用轮次已经达到上限", str(transport.requests[1]["input"]))
 
         def test_openai_responses_provider_preserves_same_name_tool_calls_without_ids(self) -> None:
             first_call = {
@@ -2258,33 +1963,23 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 "arguments": "{\"limit\": 2}",
                 "status": "completed",
             }
+            call_count = 0
 
-            class FakeResponses:
-                def __init__(self) -> None:
-                    self.requests: list[dict[str, Any]] = []
+            def _handler(_req):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    return [
+                        {"type": "response.output_item.done", "item": first_call},
+                        {"type": "response.output_item.done", "item": second_call},
+                        {"type": "response.completed", "response": {"output": [], "usage": None}},
+                    ]
+                return [
+                    {"type": "response.output_text.delta", "delta": "两次读取完成。"},
+                    {"type": "response.completed", "response": {"output": [], "usage": None}},
+                ]
 
-                def create(self, **request):
-                    self.requests.append(request)
-                    if len(self.requests) == 1:
-                        return iter(
-                            [
-                                SimpleNamespace(type="response.output_item.done", item=first_call),
-                                SimpleNamespace(type="response.output_item.done", item=second_call),
-                                SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[], usage=None)),
-                            ]
-                        )
-                    return iter(
-                        [
-                            SimpleNamespace(type="response.output_text.delta", delta="两次读取完成。"),
-                            SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[], usage=None)),
-                        ]
-                    )
-
-            fake_responses = FakeResponses()
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = False
-            provider.client = SimpleNamespace(responses=fake_responses)
+            provider, transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
             tool = build_workspace_tool_registry().get("inventory.read_available_items")
             handled: list[tuple[str, dict[str, Any]]] = []
 
@@ -2308,33 +2003,25 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     ("inventory.read_available_items", {"limit": 2}),
                 ],
             )
-            second_input = fake_responses.requests[1]["input"]
+            second_input = transport.requests[1]["input"]
             outputs = [item for item in second_input if item.get("type") == "function_call_output"]
             self.assertEqual([item["call_id"] for item in outputs], ["call_1", "call_2"])
 
         def test_openai_responses_provider_retries_without_unsupported_cache_and_stream_options(self) -> None:
-            class FakeResponses:
-                def __init__(self) -> None:
-                    self.requests: list[dict[str, Any]] = []
+            seen_requests: list[dict[str, Any]] = []
 
-                def create(self, **request):
-                    self.requests.append(dict(request))
-                    if len(self.requests) == 1:
-                        raise TypeError("unexpected keyword argument 'prompt_cache_key'")
-                    if len(self.requests) == 2:
-                        raise TypeError("unexpected keyword argument 'stream_options'")
-                    return iter(
-                        [
-                            SimpleNamespace(type="response.output_text.delta", delta="已降级。"),
-                            SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[], usage=None)),
-                        ]
-                    )
+            def _handler(request):
+                seen_requests.append(dict(request))
+                if len(seen_requests) == 1:
+                    raise TypeError("unexpected keyword argument 'prompt_cache_key'")
+                if len(seen_requests) == 2:
+                    raise TypeError("unexpected keyword argument 'stream_options'")
+                return [
+                    {"type": "response.output_text.delta", "delta": "已降级。"},
+                    {"type": "response.completed", "response": {"output": [], "usage": None}},
+                ]
 
-            fake_responses = FakeResponses()
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = False
-            provider.client = SimpleNamespace(responses=fake_responses)
+            provider, _transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
 
             result = provider.generate_with_tools(
                 system="system prompt",
@@ -2345,22 +2032,12 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "已降级。")
-            self.assertIn("prompt_cache_key", fake_responses.requests[0])
-            self.assertNotIn("prompt_cache_key", fake_responses.requests[1])
-            self.assertIn("stream_options", fake_responses.requests[1])
-            self.assertNotIn("stream_options", fake_responses.requests[2])
+            self.assertIn("prompt_cache_key", seen_requests[0])
+            self.assertNotIn("prompt_cache_key", seen_requests[1])
+            self.assertIn("stream_options", seen_requests[1])
+            self.assertNotIn("stream_options", seen_requests[2])
 
         def test_openai_responses_generate_preserves_trace_request_options(self) -> None:
-            class FakeResponses:
-                def create(self, **request):
-                    del request
-                    return iter(
-                        [
-                            SimpleNamespace(type="response.output_text.delta", delta="直接回复。"),
-                            SimpleNamespace(type="response.completed", response=SimpleNamespace(output=[], usage=None)),
-                        ]
-                    )
-
             class FakeExchange:
                 def finish(self, **_kwargs) -> None:
                     return None
@@ -2382,10 +2059,13 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def extract_token_usage(self, _message) -> dict[str, Any] | None:
                     return None
 
-            provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-            provider.model_name = "gpt-5-mini"
-            provider.supports_vision = False
-            provider.client = SimpleNamespace(responses=FakeResponses())
+            provider, _transport = make_transport_responses_provider(
+                lambda _req: [
+                    {"type": "response.output_text.delta", "delta": "直接回复。"},
+                    {"type": "response.completed", "response": {"output": [], "usage": None}},
+                ],
+                model_name="gpt-5-mini",
+            )
             recorder = FakeRecorder()
 
             result = provider.generate(

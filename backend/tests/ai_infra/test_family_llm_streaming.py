@@ -6,6 +6,7 @@ from threading import Event
 import pytest
 
 from app.ai.errors import AIExecutionCancelled
+from app.ai.runtime.dashscope_chat import DashScopeChatProvider
 from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider
 from app.ai.runtime.openai_responses import OpenAIResponsesChatProvider
@@ -28,7 +29,12 @@ RESP_TAIL = b'data: {"type":"response.completed","response":{"id":"request-strea
 
 def provider_for(transport, protocol):
     facade = deferred(transport)
-    cls = OpenAICompatibleChatProvider if protocol == "chat" else OpenAIResponsesChatProvider
+    if protocol == "dashscope":
+        cls = DashScopeChatProvider
+    elif protocol == "chat":
+        cls = OpenAICompatibleChatProvider
+    else:
+        cls = OpenAIResponsesChatProvider
     return cls(
         binding=facade.binding,
         transport=transport,
@@ -36,11 +42,11 @@ def provider_for(transport, protocol):
     )
 
 
-@pytest.mark.parametrize("protocol", ["chat", "responses"])
+@pytest.mark.parametrize("protocol", ["chat", "responses", "dashscope"])
 @pytest.mark.parametrize("proxy", [False, True])
 @pytest.mark.parametrize("mode", ["tools", "text"])
 def test_provider_delivers_real_network_delta_before_tail_and_records_final_usage(monkeypatch, protocol, proxy, mode):
-    first, tail = (FIRST, TAIL) if protocol == "chat" else (RESP_FIRST, RESP_TAIL)
+    first, tail = (FIRST, TAIL) if protocol in {"chat", "dashscope"} else (RESP_FIRST, RESP_TAIL)
     recorded = []
     monkeypatch.setattr(
         "app.ai.runtime.openai_chat.record_simple_usage",
@@ -94,10 +100,10 @@ def test_provider_delivers_real_network_delta_before_tail_and_records_final_usag
         assert len(calls) == 1
 
 
-@pytest.mark.parametrize("protocol", ["chat", "responses"])
+@pytest.mark.parametrize("protocol", ["chat", "responses", "dashscope"])
 @pytest.mark.parametrize("partial_text", [False, True])
 def test_network_eof_never_replays_an_ambiguous_call(monkeypatch, protocol, partial_text):
-    first = (FIRST if protocol == "chat" else RESP_FIRST) if partial_text else b": keepalive\n\n"
+    first = (FIRST if protocol in {"chat", "dashscope"} else RESP_FIRST) if partial_text else b": keepalive\n\n"
     recorded = []
     monkeypatch.setattr(
         "app.ai.runtime.openai_chat.record_simple_usage",
@@ -123,10 +129,10 @@ def test_network_eof_never_replays_an_ambiguous_call(monkeypatch, protocol, part
         assert recorded == []
 
 
-@pytest.mark.parametrize("protocol", ["chat", "responses"])
+@pytest.mark.parametrize("protocol", ["chat", "responses", "dashscope"])
 @pytest.mark.parametrize("proxy", [False, True])
 def test_guarded_run_cancels_idle_network_stream(monkeypatch, protocol, proxy):
-    first, tail = (FIRST, TAIL) if protocol == "chat" else (RESP_FIRST, RESP_TAIL)
+    first, tail = (FIRST, TAIL) if protocol in {"chat", "dashscope"} else (RESP_FIRST, RESP_TAIL)
     consumed, cancelled = Event(), Event()
     guard_calls = []
 
@@ -166,9 +172,9 @@ def test_guarded_run_cancels_idle_network_stream(monkeypatch, protocol, proxy):
         assert len(calls) == 1
 
 
-@pytest.mark.parametrize("protocol", ["chat", "responses"])
+@pytest.mark.parametrize("protocol", ["chat", "responses", "dashscope"])
 def test_partial_text_stream_raises_instead_of_ending_successfully(monkeypatch, protocol):
-    with gated_server(first=FIRST if protocol == "chat" else RESP_FIRST, tail=b"") as (
+    with gated_server(first=FIRST if protocol in {"chat", "dashscope"} else RESP_FIRST, tail=b"") as (
         port,
         sent,
         release,
