@@ -29,13 +29,14 @@ SENSITIVE_KEYS = frozenset(
         "credential",
         "credential_secret_version_id",
         "ciphertext",
+        "encrypted_content",
         "nonce",
         "auth_tag",
     }
 )
 
 DATA_URL_RE = re.compile(r"^data:(?P<content_type>[^;,]+)(?:;[^,]+)?,(?P<payload>.*)$", re.DOTALL)
-MESSAGE_CONTENT_KEYS = {"content", "text", "args", "arguments"}
+MESSAGE_CONTENT_KEYS = {"content", "text", "args", "arguments", "reasoning_content", "reasoning"}
 
 
 def redact_for_trace(
@@ -54,7 +55,7 @@ def redact_for_trace(
     encoded = _redact_sensitive_keys(encoded)
     normalized_mode = payload_mode.strip().lower()
     if normalized_mode == "summary":
-        encoded = _summarize(encoded)
+        encoded = _summarize(encoded, capture_message_content=capture_message_content)
     elif normalized_mode != "full":
         encoded = _redact(
             encoded,
@@ -161,18 +162,24 @@ def _redact_data_url(value: str) -> dict[str, Any]:
     }
 
 
-def _summarize(value: Any) -> Any:
+def _summarize(value: Any, *, capture_message_content: bool = False) -> Any:
     if isinstance(value, dict):
+        fields: dict[str, Any] = {}
+        for key, item in value.items():
+            if not capture_message_content and _normalized_key(key) in MESSAGE_CONTENT_KEYS:
+                fields[str(key)] = _summarize_without_preview(item)
+            else:
+                fields[str(key)] = _summarize(item, capture_message_content=capture_message_content)
         return {
             "type": "object",
             "keys": sorted(str(key) for key in value.keys()),
-            "fields": {str(key): _summarize(item) for key, item in value.items()},
+            "fields": fields,
         }
     if isinstance(value, list):
         return {
             "type": "array",
             "count": len(value),
-            "items": [_summarize(item) for item in value[:5]],
+            "items": [_summarize(item, capture_message_content=capture_message_content) for item in value[:5]],
             **({"truncatedItems": len(value) - 5} if len(value) > 5 else {}),
         }
     if isinstance(value, str):

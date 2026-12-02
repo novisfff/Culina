@@ -29,9 +29,11 @@ class GuardedChatProvider:
 
     def __getattr__(self, name):
         value = getattr(self._provider, name)
-        if name not in {"generate", "generate_with_tools", "stream_generate"}:
+        if name == "single_turn":
+            return GuardedChatProvider(value, self._guard, cancel_check=self._cancel_check)
+        if name not in {"generate", "generate_with_tools", "stream_generate", "stream_turn", "complete_turn"}:
             return value
-        if name == "stream_generate":
+        if name in {"stream_generate", "stream_turn"}:
             @wraps(value)
             def stream(*args, **kwargs):
                 token = _dispatch_guard.set(self._guard)

@@ -33,6 +33,7 @@ from app.ai.workflows.orchestrator.tools import (
 from app.ai.workflows.runner_support.run_summary import record_route_selection
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.core.utils import create_id
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.services.model_usage.types import UsageAttribution
 
 logger = logging.getLogger(__name__)
@@ -258,7 +259,7 @@ class WorkspaceOrchestratorAgent:
                 )
             try:
                 provider_result = self.provider.generate_with_tools(**provider_kwargs)
-            except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop, AIExecutionCancelled, AutoExecutionBlockRequired):
+            except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop, AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
                 # These exceptions are control-flow signals raised by the
                 # tool gateway and must continue to the dedicated handlers
                 # below.  A Provider exception, on the other hand, is a
@@ -318,7 +319,7 @@ class WorkspaceOrchestratorAgent:
             )
             log_turn_completed(result)
             return finish_orchestrator_span(result)
-        except (AIExecutionCancelled, AutoExecutionBlockRequired):
+        except (AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
             raise
         except Exception as exc:
             logger.warning(

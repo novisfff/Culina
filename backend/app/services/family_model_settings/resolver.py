@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import logging
+from typing import Literal
 
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -29,6 +31,16 @@ from app.services.family_model_settings.types import (
     FamilyModelCapability,
     ResolvedCapabilityBinding,
     ResolvedSearchProfile,
+)
+
+
+logger = logging.getLogger(__name__)
+LLMTier = Literal["primary", "fast"]
+_OPTIONAL_FAST_FALLBACK_CODES = frozenset(
+    {
+        "family_model_capability_disabled",
+        "family_model_provider_disabled",
+    }
 )
 
 
@@ -131,6 +143,56 @@ class FamilyModelConfigurationResolver:
         if binding is None or not binding.enabled:
             return None
         return self._resolved_binding(binding)
+
+    def optional_llm_fast(
+        self,
+        family_id: str,
+        config_revision_id: str,
+    ) -> ResolvedCapabilityBinding | None:
+        """Resolve optional `llm:fast` binding, falling back to `None` when disabled or its provider is disabled.
+
+        Network/SSRF blocks (`FamilyModelEndpointBlocked`), protocol mismatches,
+        and unexpected DB errors still fail closed.
+        """
+        try:
+            return self.optional_revision_variant(
+                family_id,
+                config_revision_id,
+                "llm",
+                "fast",
+            )
+        except FamilyModelSettingsError as exc:
+            if exc.code in _OPTIONAL_FAST_FALLBACK_CODES:
+                logger.warning(
+                    "Optional llm:fast unavailable; falling back to llm:primary family_id=%s config_revision_id=%s code=%s",
+                    family_id,
+                    config_revision_id,
+                    exc.code,
+                )
+                return None
+            raise
+
+    def resolve_llm_tier(
+        self,
+        family_id: str,
+        *,
+        config_revision_id: str | None = None,
+        tier: LLMTier = "primary",
+    ) -> ResolvedCapabilityBinding:
+        """Resolve an LLM binding for the requested tier, falling back from `fast` to `primary`."""
+        if tier not in {"primary", "fast"}:
+            raise FamilyModelSettingsError("family_model_capability_disabled")
+        if config_revision_id is None:
+            primary = self.resolve_active(family_id, "llm", "primary")
+            revision_id = primary.config_revision_id
+        else:
+            primary = self.resolve_revision(family_id, config_revision_id, "llm", "primary")
+            revision_id = config_revision_id
+        if tier == "fast":
+            fast = self.optional_llm_fast(family_id, revision_id)
+            if fast is not None:
+                return fast
+        return primary
 
     def _resolved_binding(
         self,

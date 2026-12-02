@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.services.family_model_settings.resolver import (
     FamilyModelConfigurationResolver,
+    LLMTier,
     build_dispatch_credential_resolver,
 )
 from app.services.family_model_settings.transport import ProviderTransport
@@ -27,8 +28,20 @@ class FamilyChatProviderSelection:
     config_revision_id: str | None
     primary: BaseChatProvider
     fallback: BaseChatProvider | None = None
+    fast: BaseChatProvider | None = None
     primary_binding: ResolvedCapabilityBinding | None = None
     fallback_binding: ResolvedCapabilityBinding | None = None
+    fast_binding: ResolvedCapabilityBinding | None = None
+
+    def provider_for_tier(self, tier: LLMTier = "primary") -> BaseChatProvider:
+        if tier == "fast" and self.fast is not None:
+            return self.fast
+        return self.primary
+
+    def binding_for_tier(self, tier: LLMTier = "primary") -> ResolvedCapabilityBinding | None:
+        if tier == "fast" and self.fast_binding is not None:
+            return self.fast_binding
+        return self.primary_binding
 
 
 class FixedChatProviderFactory:
@@ -39,12 +52,22 @@ class FixedChatProviderFactory:
     provider through this factory without pretending it is family config.
     """
 
-    def __init__(self, provider: BaseChatProvider) -> None:
+    def __init__(
+        self,
+        provider: BaseChatProvider,
+        *,
+        fast_provider: BaseChatProvider | None = None,
+    ) -> None:
         self.provider = provider
+        self.fast_provider = fast_provider
 
     def for_active_family(self, db: Session, *, family_id: str) -> FamilyChatProviderSelection:
         del db, family_id
-        return FamilyChatProviderSelection(config_revision_id=None, primary=self.provider)
+        return FamilyChatProviderSelection(
+            config_revision_id=None,
+            primary=self.provider,
+            fast=self.fast_provider,
+        )
 
     def for_run_revision(
         self,
@@ -54,7 +77,11 @@ class FixedChatProviderFactory:
         config_revision_id: str,
     ) -> FamilyChatProviderSelection:
         del db, family_id, config_revision_id
-        return FamilyChatProviderSelection(config_revision_id=None, primary=self.provider)
+        return FamilyChatProviderSelection(
+            config_revision_id=None,
+            primary=self.provider,
+            fast=self.fast_provider,
+        )
 
     def for_revision_variant(
         self,
@@ -64,7 +91,9 @@ class FixedChatProviderFactory:
         config_revision_id: str,
         variant_key: str,
     ) -> BaseChatProvider:
-        del db, family_id, config_revision_id, variant_key
+        del db, family_id, config_revision_id
+        if variant_key == "fast" and self.fast_provider is not None:
+            return self.fast_provider
         return self.provider
 
 
@@ -154,7 +183,11 @@ class FamilyChatProviderFactory:
             "llm",
             "fallback",
         )
-        return self._build(resolver, primary=primary, fallback=fallback)
+        fast = resolver.optional_llm_fast(
+            family_id,
+            primary.config_revision_id,
+        )
+        return self._build(resolver, primary=primary, fallback=fallback, fast=fast)
 
     def for_run_revision(
         self,
@@ -176,7 +209,11 @@ class FamilyChatProviderFactory:
             "llm",
             "fallback",
         )
-        return self._build(resolver, primary=primary, fallback=fallback)
+        fast = resolver.optional_llm_fast(
+            family_id,
+            config_revision_id,
+        )
+        return self._build(resolver, primary=primary, fallback=fallback, fast=fast)
 
     def for_revision_variant(
         self,
@@ -201,10 +238,14 @@ class FamilyChatProviderFactory:
         *,
         primary: ResolvedCapabilityBinding,
         fallback: ResolvedCapabilityBinding | None,
+        fast: ResolvedCapabilityBinding | None = None,
     ) -> FamilyChatProviderSelection:
         primary_provider = self._provider_for_binding(resolver, primary)
         fallback_provider = (
             self._provider_for_binding(resolver, fallback) if fallback is not None else None
+        )
+        fast_provider = (
+            self._provider_for_binding(resolver, fast) if fast is not None else None
         )
         if fallback_provider is not None:
             if type(primary_provider) is not type(fallback_provider):
@@ -217,8 +258,10 @@ class FamilyChatProviderFactory:
             config_revision_id=primary.config_revision_id,
             primary=primary_provider,
             fallback=fallback_provider,
+            fast=fast_provider,
             primary_binding=primary,
             fallback_binding=fallback,
+            fast_binding=fast,
         )
 
     def _provider_for_binding(
@@ -245,6 +288,7 @@ class FamilyChatProviderFactory:
         if binding.adapter_kind == "dashscope":
             return DashScopeChatProvider(
                 binding=binding,
+                transport=transport,
                 resolve_dispatch_credential=resolve_dispatch_credential,
                 usage_session_factory=self.session_factory,
             )
