@@ -731,6 +731,18 @@ class WorkspaceGraphRunner:
                 raise
         return execute
 
+    def _llm_tier_for_run(
+        self,
+        *,
+        quick_task: str | None,
+        subject: dict[str, Any] | None,
+    ) -> str:
+        profile = ORCHESTRATOR_PROFILE_REGISTRY.resolve(
+            quick_task=quick_task,
+            subject=subject,
+        )
+        return "fast" if profile.key == "recipe_cook_page" else "primary"
+
     def _bind_provider_for_run(self, *, family_id: str, run_id: str) -> None:
         """Resolve the provider from the run's durable family revision."""
 
@@ -761,6 +773,12 @@ class WorkspaceGraphRunner:
                 and selection.config_revision_id != run.config_revision_id
             ):
                 raise FamilyModelSettingsError("family_model_run_revision_mismatch")
+        run_input = run.input if isinstance(run.input, dict) else {}
+        tier = self._llm_tier_for_run(
+            quick_task=run_input.get("quickTask") if isinstance(run_input.get("quickTask"), str) else None,
+            subject=run_input.get("subject") if isinstance(run_input.get("subject"), dict) else None,
+        )
+        selected_provider = selection.provider_for_tier(tier)  # type: ignore[arg-type]
         # Poll only user cancellation here. The dispatch guard mutates the
         # lease/commits a transaction and must never run on every network chunk.
         def check_stream_cancelled() -> None:
@@ -769,9 +787,9 @@ class WorkspaceGraphRunner:
             self.flush_pending_stream_deltas(only_if_due=True)
 
         self.provider = (
-            GuardedChatProvider(selection.primary, self._execution.before_dispatch,
+            GuardedChatProvider(selected_provider, self._execution.before_dispatch,
                                 cancel_check=check_stream_cancelled)
-            if self._execution is not None else selection.primary
+            if self._execution is not None else selected_provider
         )
         self.approval_followup_streamer.provider = self.provider
         self.runtime_failure_persister.provider = self.provider

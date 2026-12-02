@@ -3086,3 +3086,181 @@ class AIEvalContext:
             ),
             errorCode=error_code,
         )
+
+
+def _serialize_test_wire_value(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _serialize_test_wire_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_serialize_test_wire_value(item) for item in value]
+    if hasattr(value, "model_dump"):
+        try:
+            return _serialize_test_wire_value(value.model_dump())
+        except Exception:
+            pass
+    if hasattr(value, "__dict__") and not isinstance(value, (str, bytes, bytearray)):
+        return {
+            key: _serialize_test_wire_value(item)
+            for key, item in vars(value).items()
+            if not key.startswith("_")
+        }
+    return value
+
+
+class CallableProviderTransport:
+    """In-memory `ProviderTransport` test double for chat & responses unit tests."""
+
+    def __init__(self, handler, *, append_done: bool = True) -> None:
+        self._handler = handler
+        self._append_done = append_done
+        self.requests: list[dict] = []
+
+    def request(self, method: str, url: str, *, headers: dict[str, str], json: object | None = None):
+        from app.services.family_model_settings.transport import ProviderResponse
+
+        del method, url, headers
+        payload = dict(json) if isinstance(json, dict) else {}
+        self.requests.append(payload)
+        result = self._handler(payload)
+        return ProviderResponse(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            content=json_lib.dumps(
+                _serialize_test_wire_value(result),
+                ensure_ascii=False,
+                default=str,
+            ).encode("utf-8"),
+        )
+
+    def stream_request(self, method: str, url: str, *, headers: dict[str, str], json: object | None = None):
+        from contextlib import contextmanager
+        from app.services.family_model_settings.streaming import ProviderStreamResponse
+
+        del method, url, headers
+        payload = dict(json) if isinstance(json, dict) else {}
+        self.requests.append(payload)
+        items = list(self._handler(payload))
+        chunks = [
+            f"data: {json_lib.dumps(_serialize_test_wire_value(item), ensure_ascii=False, default=str)}\n\n".encode("utf-8")
+            for item in items
+        ]
+        if self._append_done:
+            chunks.append(b"data: [DONE]\n\n")
+
+        @contextmanager
+        def _cm():
+            yield ProviderStreamResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                chunks=iter([b"".join(chunks)]),
+                max_bytes=4 * 1024 * 1024,
+                abort=lambda: None,
+            )
+
+        return _cm()
+
+
+json_lib = json
+
+
+def _test_llm_binding(
+    *,
+    model_name: str,
+    supports_vision: bool = False,
+    prompt_cache_enabled: bool = True,
+    max_output_tokens: int = 1024,
+    runtime_protocol: str = "chat",
+):
+    from app.services.family_model_settings.types import (
+        ResolvedCapabilityBinding,
+        ResolvedProviderEndpoint,
+    )
+
+    return ResolvedCapabilityBinding(
+        family_id="family-test",
+        config_revision_id="rev-test",
+        provider_profile_id="prof-test",
+        provider_profile_version_id="pver-test",
+        adapter_kind="openai_compatible_http",
+        auth_mode="no_auth",
+        endpoint=ResolvedProviderEndpoint(
+            normalized_url="https://provider.example/v1",
+            scheme="https",
+            host="provider.example",
+            port=443,
+            base_path="/v1",
+            resolved_addresses=("93.184.216.34",),
+            private_target=False,
+        ),
+        websocket_endpoint=None,
+        requested_model=model_name,
+        billing_model=model_name,
+        capability="llm",
+        variant_key="primary",
+        billing_scheme_key="llm-split-v1",
+        options={
+            "supports_vision": supports_vision,
+            "prompt_cache_enabled": prompt_cache_enabled,
+            "max_output_tokens": max_output_tokens,
+            "runtime_protocol": runtime_protocol,
+        },
+    )
+
+
+def _test_no_auth_credential(binding, secret_version_id):
+    from app.services.family_model_settings.types import DispatchCredential
+
+    return DispatchCredential(
+        family_id=binding.family_id,
+        provider_profile_id=binding.provider_profile_id,
+        secret_version_id=secret_version_id,
+        api_key=None,
+    )
+
+
+def make_transport_chat_provider(
+    handler,
+    *,
+    model_name: str = "compatible-model",
+    supports_vision: bool = False,
+    prompt_cache_enabled: bool = True,
+    max_output_tokens: int = 1024,
+):
+    transport = CallableProviderTransport(handler, append_done=True)
+    provider = OpenAICompatibleChatProvider(
+        binding=_test_llm_binding(
+            model_name=model_name,
+            supports_vision=supports_vision,
+            prompt_cache_enabled=prompt_cache_enabled,
+            max_output_tokens=max_output_tokens,
+            runtime_protocol="chat",
+        ),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_test_no_auth_credential,
+    )
+    return provider, transport
+
+
+def make_transport_responses_provider(
+    handler,
+    *,
+    model_name: str = "gpt-5-mini",
+    supports_vision: bool = False,
+    prompt_cache_enabled: bool = True,
+    max_output_tokens: int = 1024,
+):
+    from app.ai.runtime.openai_responses import OpenAIResponsesChatProvider
+
+    transport = CallableProviderTransport(handler, append_done=False)
+    provider = OpenAIResponsesChatProvider(
+        binding=_test_llm_binding(
+            model_name=model_name,
+            supports_vision=supports_vision,
+            prompt_cache_enabled=prompt_cache_enabled,
+            max_output_tokens=max_output_tokens,
+            runtime_protocol="responses",
+        ),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_test_no_auth_credential,
+    )
+    return provider, transport

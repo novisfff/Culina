@@ -40,6 +40,19 @@ def binding_endpoint_url(binding: ResolvedCapabilityBinding, suffix: str) -> str
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
+def dashscope_compatible_endpoint_url(binding: ResolvedCapabilityBinding, suffix: str) -> str:
+    """Map DashScope native `/api/v1` (or prefixed `.../api/v1`) base paths to `.../compatible-mode/v1` while preserving authorized origin."""
+
+    parsed = urlsplit(binding.endpoint.normalized_url)
+    base_path = parsed.path.rstrip("/")
+    if not base_path or base_path == "/api/v1":
+        base_path = "/compatible-mode/v1"
+    elif base_path.endswith("/api/v1"):
+        base_path = f"{base_path[:-len('/api/v1')]}/compatible-mode/v1"
+    path = f"{base_path}/{suffix.lstrip('/')}"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
+
 def _authorization_headers(
     binding: ResolvedCapabilityBinding,
     credential: DispatchCredential,
@@ -171,6 +184,9 @@ class DeferredBindingTransport:
     resolve_credential: Callable[
         [ResolvedCapabilityBinding, str | None], DispatchCredential
     ]
+    endpoint_url_builder: Callable[
+        [ResolvedCapabilityBinding, str], str
+    ] = binding_endpoint_url
 
     def request_json(
         self,
@@ -186,7 +202,7 @@ class DeferredBindingTransport:
                 return self._stream_json(suffix=suffix, payload=payload, credential=credential)
             response = self.transport.request(
                 "POST",
-                binding_endpoint_url(self.binding, suffix),
+                self.endpoint_url_builder(self.binding, suffix),
                 headers=_authorization_headers(
                     self.binding,
                     credential,
@@ -209,7 +225,7 @@ class DeferredBindingTransport:
         stack = ExitStack()
         try:
             response = stack.enter_context(self.transport.stream_request(
-                "POST", binding_endpoint_url(self.binding, suffix),
+                "POST", self.endpoint_url_builder(self.binding, suffix),
                 headers=_authorization_headers(self.binding, credential, stream=True),
                 json=dict(payload),
             ))
