@@ -60,6 +60,40 @@ def tool_error_message(name: str, exc: Exception) -> dict[str, Any]:
     }
 
 
+def is_strict_tool_schema_compatible(schema: Any) -> bool:
+    """Return True iff `schema` satisfies OpenAI Strict Tool Calling JSON Schema rules recursively."""
+    if not isinstance(schema, dict):
+        return False
+    schema_type = schema.get("type")
+    is_object = schema_type == "object" or (isinstance(schema_type, list) and "object" in schema_type) or "properties" in schema
+    if is_object:
+        if schema.get("additionalProperties") is not False:
+            return False
+        properties = schema.get("properties")
+        if isinstance(properties, dict):
+            required = schema.get("required")
+            if not isinstance(required, list) or set(required) != set(properties.keys()):
+                return False
+            for prop_schema in properties.values():
+                if not is_strict_tool_schema_compatible(prop_schema):
+                    return False
+    items = schema.get("items")
+    if isinstance(items, dict) and not is_strict_tool_schema_compatible(items):
+        return False
+    for combinator in ("anyOf", "oneOf", "allOf"):
+        branches = schema.get(combinator)
+        if isinstance(branches, list):
+            for branch in branches:
+                if not is_strict_tool_schema_compatible(branch):
+                    return False
+    defs = schema.get("$defs") or schema.get("definitions")
+    if isinstance(defs, dict):
+        for def_schema in defs.values():
+            if not is_strict_tool_schema_compatible(def_schema):
+                return False
+    return True
+
+
 def chat_tool_definition_to_model_tool(
     definition: ToolDefinition,
     *,
@@ -92,12 +126,13 @@ def chat_tool_definition_to_model_tool(
             "properties": model_properties,
             "required": ["draft"],
         }
+    effective_strict = bool(strict and is_strict_tool_schema_compatible(parameters))
     function_payload: dict[str, Any] = {
         "name": model_tool_name(definition.name),
         "description": description,
         "parameters": parameters,
     }
-    if strict:
+    if effective_strict:
         function_payload["strict"] = True
     return {
         "type": "function",
@@ -117,7 +152,7 @@ def responses_tool_definition_to_model_tool(
         "name": function.get("name"),
         "description": function.get("description"),
         "parameters": function.get("parameters") or {"type": "object"},
-        "strict": bool(strict),
+        "strict": bool(function.get("strict", False)),
     }
 
 

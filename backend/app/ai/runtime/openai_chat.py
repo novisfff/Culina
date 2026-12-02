@@ -30,6 +30,7 @@ from app.ai.runtime.types import (
     ToolProvider,
 )
 from app.ai.tools.base import ToolDefinition
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import (
     DispatchCredential,
@@ -166,7 +167,7 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
                 model=self.model_name,
                 error=exc.code,
             )
-        except AIExecutionCancelled:
+        except (AIExecutionCancelled, ExecutionLeaseLost):
             raise
         except Exception as exc:  # pragma: no cover - network/provider failure
             logger.warning("AI provider generate failed model=%s error=%s", self.model_name, exc, exc_info=True)

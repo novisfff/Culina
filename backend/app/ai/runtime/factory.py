@@ -183,11 +183,9 @@ class FamilyChatProviderFactory:
             "llm",
             "fallback",
         )
-        fast = resolver.optional_revision_variant(
+        fast = resolver.optional_llm_fast(
             family_id,
             primary.config_revision_id,
-            "llm",
-            "fast",
         )
         return self._build(resolver, primary=primary, fallback=fallback, fast=fast)
 
@@ -211,11 +209,9 @@ class FamilyChatProviderFactory:
             "llm",
             "fallback",
         )
-        fast = resolver.optional_revision_variant(
+        fast = resolver.optional_llm_fast(
             family_id,
             config_revision_id,
-            "llm",
-            "fast",
         )
         return self._build(resolver, primary=primary, fallback=fallback, fast=fast)
 

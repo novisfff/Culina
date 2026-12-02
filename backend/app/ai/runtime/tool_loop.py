@@ -35,6 +35,7 @@ from app.ai.runtime.types import (
     ToolProvider,
     attach_provider_control_flow_metadata,
 )
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.services.model_usage.errors import ModelUsageError
 from app.services.model_usage.types import UsageAttribution
 
@@ -68,7 +69,7 @@ def _model_tools_for_cache_options(
     *,
     strict_tools: bool,
 ) -> list[dict[str, Any]]:
-    effective_strict = single_turn_provider.capabilities.supports_strict_tools and strict_tools
+    effective_strict = single_turn_provider.effective_strict_tools(strict_tools)
     if single_turn_provider.capabilities.protocol == "openai_responses":
         return sorted(
             [responses_tool_definition_to_model_tool(tool, strict=effective_strict) for tool in tools],
@@ -115,6 +116,8 @@ def run_single_turn_tool_loop(
         supports_vision=single_turn_provider.capabilities.supports_vision,
     )
     requested_calls: list[dict[str, Any]] = []
+    used_call_ids: set[str] = set()
+    next_synthetic_seq = 1
     text_parts: list[str] = []
     selected_model = single_turn_provider.model_name
     fallback_used = False
@@ -186,6 +189,7 @@ def run_single_turn_tool_loop(
         except (
             GeneratorExit,
             AIExecutionCancelled,
+            ExecutionLeaseLost,
             ApprovalRequired,
             HumanInputRequired,
             ToolBudgetHardStop,
@@ -257,12 +261,14 @@ def run_single_turn_tool_loop(
         tool_result_messages: list[dict[str, Any]] = []
         id_prefix = "call" if is_responses else "tool_call"
         for index, call in enumerate(turn_result.tool_calls):
-            call_id = call.id or f"{id_prefix}_{len(requested_calls) + 1}"
-            # Keep sequential unique IDs when upstream omitted IDs across multiple rounds
-            if call.id in {f"call_{index + 1}", f"tool_call_{index + 1}"} and call.raw is not None and not (
-                call.raw.get("call_id") or call.raw.get("id") or call.raw.get("item_id")
-            ):
-                call_id = f"{id_prefix}_{len(requested_calls) + 1}"
+            if not call.id or call.synthetic_id or call.id in used_call_ids:
+                while f"{id_prefix}_{next_synthetic_seq}" in used_call_ids:
+                    next_synthetic_seq += 1
+                call_id = f"{id_prefix}_{next_synthetic_seq}"
+                next_synthetic_seq += 1
+            else:
+                call_id = call.id
+            used_call_ids.add(call_id)
             preview_key = str(index)
             progress_event_id = (
                 tool_preview_handler(call.name, preview_key, "running")
@@ -280,7 +286,7 @@ def run_single_turn_tool_loop(
             )
             try:
                 output = invoke_tool_handler(tool_handler, call.name, call.args, progress_event_id, call_id)
-            except (AIExecutionCancelled, AutoExecutionBlockRequired):
+            except (AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
                 raise
             except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop) as exc:
                 attach_provider_control_flow_metadata(

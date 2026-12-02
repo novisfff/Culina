@@ -449,6 +449,8 @@ def test_responses_encrypted_reasoning_items_roundtrip_and_strip_on_other_protoc
     assert result.text == "完成"
     assert len(transport.calls) == 2
     assert "temperature" not in transport.calls[0]["json"]
+    assert "stream_options" not in transport.calls[0]["json"]
+    assert transport.calls[0]["json"]["include"] == ["reasoning.encrypted_content"]
     second_input = transport.calls[1]["json"]["input"]
     reasoning_positions = [idx for idx, item in enumerate(second_input) if item.get("type") == "reasoning"]
     call_positions = [idx for idx, item in enumerate(second_input) if item.get("type") == "function_call"]
@@ -856,3 +858,641 @@ def test_fixed_chat_provider_factory_supports_optional_fast_provider() -> None:
     assert isinstance(selection, FamilyChatProviderSelection)
     assert selection.provider_for_tier("primary") is primary
     assert selection.provider_for_tier("fast") is fast
+
+
+def test_responses_strips_unencrypted_reasoning_items_and_supports_non_streaming() -> None:
+    unencrypted_reasoning = {"type": "reasoning", "id": "rs_no_cipher", "summary": []}
+    function_call = {
+        "type": "function_call",
+        "call_id": "call-no-enc",
+        "name": "inventory_read_available_items",
+        "arguments": '{"limit": 2}',
+        "status": "completed",
+    }
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {"type": "response.output_item.done", "item": unencrypted_reasoning},
+                        {"type": "response.output_item.done", "item": function_call},
+                        {
+                            "type": "response.completed",
+                            "response": {"id": "resp-1", "model": "gpt-5-mini", "output": [unencrypted_reasoning, function_call]},
+                        },
+                    ],
+                    append_done=False,
+                ),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {"type": "response.output_text.delta", "delta": "完成"},
+                        {"type": "response.completed", "response": {"id": "resp-2", "model": "gpt-5-mini", "output": []}},
+                    ],
+                    append_done=False,
+                ),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(
+                    {
+                        "id": "resp-nonstream",
+                        "model": "gpt-5-mini",
+                        "output": [
+                            {
+                                "type": "message",
+                                "role": "assistant",
+                                "content": [{"type": "output_text", "text": "非流式回复"}],
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+            ),
+        ]
+    )
+    provider = OpenAIResponsesChatProvider(
+        binding=_binding(model="gpt-5-mini", options={"runtime_protocol": "responses"}),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    result = provider.generate_with_tools(
+        system="sys",
+        user="hi",
+        tools=lambda: [_sample_tool()],
+        tool_handler=lambda _name, _args: {"items": []},
+    )
+    assert result.status == "completed"
+    # Unencrypted reasoning item must NOT be replayed under store=False
+    assert all(item.get("type") != "reasoning" for item in transport.calls[1]["json"]["input"])
+
+    # Non-streaming Responses single-turn call respects stream=False
+    non_stream = provider.single_turn.complete_turn(
+        SingleTurnRequest(messages=[{"role": "user", "content": "hi"}], stream=False)
+    )
+    assert non_stream.text == "非流式回复"
+    assert transport.calls[2]["stream"] is False
+    assert "stream" not in transport.calls[2]["json"]
+
+
+def test_openai_reasoning_chat_uses_max_completion_tokens_and_request_level_thinking_omits_temp() -> None:
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload([{"choices": [{"delta": {"content": "ok1"}}]}]),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload([{"choices": [{"delta": {"content": "ok2"}}]}]),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload([{"choices": [{"delta": {"content": "ok3"}}]}]),
+            ),
+        ]
+    )
+
+    o3_chat = OpenAIChatSingleTurnProvider(
+        binding=_binding(model="o3-mini"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    o3_chat.complete_turn(SingleTurnRequest(messages=[{"role": "user", "content": "hi"}], temperature=0.0))
+    assert "max_completion_tokens" in transport.calls[0]["json"]
+    assert "max_tokens" not in transport.calls[0]["json"]
+    assert "temperature" not in transport.calls[0]["json"]
+
+    qwen_provider = DashScopeChatSingleTurnProvider(
+        binding=_binding(model="qwen3-max", adapter_kind="dashscope", url="https://dashscope.aliyuncs.com/api/v1"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    # Request-level enable_thinking=True omits temperature
+    qwen_provider.complete_turn(
+        SingleTurnRequest(messages=[{"role": "user", "content": "hi"}], temperature=0.0, enable_thinking=True)
+    )
+    assert transport.calls[1]["json"]["enable_thinking"] is True
+    assert "temperature" not in transport.calls[1]["json"]
+
+    # Explicit enable_thinking=False is forwarded and preserves temperature
+    qwen_provider.complete_turn(
+        SingleTurnRequest(messages=[{"role": "user", "content": "hi"}], temperature=0.0, enable_thinking=False)
+    )
+    assert transport.calls[2]["json"]["enable_thinking"] is False
+    assert transport.calls[2]["json"]["temperature"] == 0.0
+
+    # Empty reasoning_effort string does not misclassify non-reasoning models
+    empty_effort = infer_model_capabilities(
+        protocol="openai_responses",
+        model_name="gpt-4o",
+        options={"reasoning_effort": ""},
+    )
+    assert empty_effort.reasoning_mode == "none"
+    assert empty_effort.supports_temperature is True
+
+
+def test_chat_multi_round_missing_tool_call_ids_are_unique_and_cross_protocol_raw_is_stripped() -> None:
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "function": {"name": "inventory_read_available_items", "arguments": '{"limit": 1}'},
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                ),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "function": {"name": "inventory_read_available_items", "arguments": '{"limit": 2}'},
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                ),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload([{"choices": [{"delta": {"content": "完成两轮"}}]}]),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload([{"choices": [{"delta": {"content": "clean"}}]}]),
+            ),
+        ]
+    )
+    provider = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    seen_call_ids: list[str | None] = []
+
+    def _tool_handler(_name: str, _args: dict[str, Any], _event_id: str | None = None, call_id: str | None = None):
+        seen_call_ids.append(call_id)
+        return {"items": []}
+
+    result = provider.generate_with_tools(
+        system="sys",
+        user="hi",
+        tools=lambda: [_sample_tool()],
+        tool_handler=_tool_handler,
+    )
+    assert result.status == "completed"
+    assert seen_call_ids == ["tool_call_1", "tool_call_2"]
+
+    # Cross-protocol replay strips `_raw` from chat wire payload
+    provider.single_turn.complete_turn(
+        SingleTurnRequest(
+            messages=[
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-x",
+                            "type": "function",
+                            "function": {"name": "inventory_read_available_items", "arguments": '{"limit": 1}'},
+                            "_raw": {"type": "function_call", "item_id": "fc_private"},
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call-x", "content": "{}"},
+            ]
+        )
+    )
+    sent_tool_call = transport.calls[3]["json"]["messages"][1]["tool_calls"][0]
+    assert "_raw" not in sent_tool_call
+    assert set(sent_tool_call.keys()) == {"id", "type", "function"}
+
+
+def test_strict_tools_gates_per_tool_schema_compatibility_and_cache_key_matches_binding_option() -> None:
+    from app.ai.runtime.tooling import is_strict_tool_schema_compatible
+
+    non_strict_tool = ToolDefinition(
+        name="skill.inject",
+        display_name="注入技能",
+        description="按需注入技能",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "skills": {"type": "array", "items": {"type": "string"}},
+                "reason": {"type": "string"},
+            },
+            "required": ["skills"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "object"},
+        permission="ai:read",
+        side_effect="control",
+        handler=lambda _ctx, _args: {},
+    )
+    assert is_strict_tool_schema_compatible(_sample_tool().input_schema) is True
+    assert is_strict_tool_schema_compatible(non_strict_tool.input_schema) is False
+
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload([{"choices": [{"delta": {"content": "ok"}}]}]),
+            )
+        ]
+    )
+    provider = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o", options={"max_output_tokens": 256, "strict_tools": True}),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    provider.generate_with_tools(
+        system="sys",
+        user="hi",
+        tools=lambda: [_sample_tool(), non_strict_tool],
+        tool_handler=lambda _n, _a: {},
+    )
+    sent_tools = {item["function"]["name"]: item["function"] for item in transport.calls[0]["json"]["tools"]}
+    assert sent_tools["inventory_read_available_items"]["strict"] is True
+    assert "strict" not in sent_tools["skill_inject"]
+
+
+def test_execution_lease_lost_propagates_and_dispatch_guard_covers_retries_and_complete_turn() -> None:
+    from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+
+    # 1. ExecutionLeaseLost propagates out of tool_loop and generate without being swallowed
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call-lease",
+                                                "function": {"name": "inventory_read_available_items", "arguments": '{"limit": 1}'},
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                ),
+            )
+        ]
+    )
+    provider = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    with pytest.raises(ExecutionLeaseLost):
+        provider.generate_with_tools(
+            system="sys",
+            user="hi",
+            tools=lambda: [_sample_tool()],
+            tool_handler=lambda _n, _a: (_ for _ in ()).throw(ExecutionLeaseLost("lease lost")),
+        )
+
+    # 2. Dispatch guard runs on every optional-param fallback attempt and on complete_turn
+    attempts = 0
+    guard_hits = 0
+
+    class _RetryingTransport:
+        @contextmanager
+        def stream_request(self, method, url, *, headers, json=None):
+            nonlocal attempts
+            del method, url, headers, json
+            attempts += 1
+            if attempts == 1:
+                raise TypeError("unexpected keyword argument 'prompt_cache_key'")
+            yield ProviderStreamResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                chunks=iter([_sse_payload([{"choices": [{"delta": {"content": "ok"}}]}])]),
+                max_bytes=1024 * 1024,
+                abort=lambda: None,
+            )
+
+    def _guard():
+        nonlocal guard_hits
+        guard_hits += 1
+
+    single = OpenAIChatSingleTurnProvider(
+        binding=_binding(model="gpt-4o"),
+        transport=_RetryingTransport(),  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    guarded_single = GuardedChatProvider(single, _guard)
+    turn_result = guarded_single.complete_turn(
+        SingleTurnRequest(
+            messages=[{"role": "user", "content": "hi"}],
+            prompt_cache_options={"promptCacheKey": "culina:abc"},
+        )
+    )
+    assert turn_result.text == "ok"
+    assert attempts == 2
+    assert guard_hits == 3  # 1 on complete_turn entry + 1 per send attempt (2)
+
+
+def test_trace_redaction_protects_reasoning_content_and_encrypted_content() -> None:
+    from app.ai.observability.redaction import redact_for_trace
+
+    sample = {
+        "role": "assistant",
+        "content": "秘密餐食内容",
+        "reasoning_content": "用户对花生严重过敏，避免花生",
+        "encrypted_content": "enc_secret_ciphertext_999",
+    }
+    redacted = redact_for_trace(sample, payload_mode="redacted", capture_message_content=False)
+    assert redacted["encrypted_content"] == "[REDACTED]"
+    assert isinstance(redacted["reasoning_content"], dict)
+    assert "花生" not in json.dumps(redacted, ensure_ascii=False)
+
+    full_mode = redact_for_trace(sample, payload_mode="full", capture_message_content=True)
+    assert full_mode["encrypted_content"] == "[REDACTED]"
+
+
+def test_responses_incomplete_records_usage_and_aborted_stream_closes_exchange() -> None:
+    recorded: list[Any] = []
+    exchange_events: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeExchange:
+        def finish(self, **kwargs):
+            exchange_events.append(("finish", kwargs))
+
+        def fail(self, **kwargs):
+            exchange_events.append(("fail", kwargs))
+
+    class _FakeRecorder:
+        def start_exchange(self, **_kwargs):
+            return _FakeExchange()
+
+        def stream_chunks_payload(self, chunks):
+            return [{"text": c} for c in chunks]
+
+        def extract_token_usage(self, _resp):
+            return None
+
+    from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
+    from app.services.model_usage.types import UsageAttribution
+
+    attribution = UsageAttribution(
+        family_id="family-1",
+        attribution_kind=ModelUsageAttributionKind.USER,
+        actor_user_id="user-1",
+        operation_source=ModelUsageOperationSource.INTERACTIVE,
+        logical_operation_id="run-inc",
+    )
+
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {
+                            "type": "response.incomplete",
+                            "response": {
+                                "id": "resp-inc-1",
+                                "model": "gpt-5-mini",
+                                "usage": {"input_tokens": 20, "output_tokens": 10},
+                                "incomplete_details": {"reason": "max_output_tokens"},
+                            },
+                        }
+                    ],
+                    append_done=False,
+                ),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {"choices": [{"delta": {"content": "A"}}]},
+                        {"choices": [{"delta": {"content": "B"}}]},
+                    ]
+                ),
+            ),
+        ]
+    )
+    resp_single = OpenAIResponsesSingleTurnProvider(
+        binding=_binding(model="gpt-5-mini", options={"runtime_protocol": "responses"}),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+        usage_recorder=lambda record, **_kw: recorded.append(record) or "evt-1",
+    )
+    with pytest.raises(RuntimeError, match="max_output_tokens"):
+        resp_single.complete_turn(
+            SingleTurnRequest(
+                messages=[{"role": "user", "content": "hi"}],
+                usage_attribution=attribution,
+                trace_recorder=_FakeRecorder(),
+            )
+        )
+    assert len(recorded) == 1
+
+    # Early GeneratorExit marks trace exchange failed instead of leaving it running
+    chat_single = OpenAIChatSingleTurnProvider(
+        binding=_binding(model="gpt-4o"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    stream = chat_single.stream_turn(
+        SingleTurnRequest(messages=[{"role": "user", "content": "hi"}], trace_recorder=_FakeRecorder())
+    )
+    first = next(stream)
+    assert first.kind == "text_delta"
+    stream.close()
+    assert exchange_events[-1][0] == "fail"
+    assert exchange_events[-1][1]["error_code"] == "stream_aborted"
+
+
+def test_disabled_fast_provider_falls_back_to_primary_without_breaking_primary_paths() -> None:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        future=True,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    policy = ProviderNetworkPolicy(resolver=type("_R", (), {"resolve_all": staticmethod(lambda _h: ("93.184.216.34",))})())
+    try:
+        with SessionLocal() as db:
+            db.add(Family(id="fam-fallback", name="回落家庭"))
+            db.add(User(id="user-fallback", username="fb_u", display_name="小厨"))
+            db.add_all(
+                [
+                    FamilyModelProviderProfile(
+                        id="prof-primary",
+                        family_id="fam-fallback",
+                        display_name="Primary Active",
+                        status=FamilyModelProviderStatus.ACTIVE,
+                        credential_scope_checksum="chk-p",
+                    ),
+                    FamilyModelProviderProfile(
+                        id="prof-fast-disabled",
+                        family_id="fam-fallback",
+                        display_name="Fast Disabled",
+                        status=FamilyModelProviderStatus.DISABLED,
+                        credential_scope_checksum="chk-f",
+                    ),
+                ]
+            )
+            db.flush()
+            db.add_all(
+                [
+                    FamilyModelProviderProfileVersion(
+                        id="pver-primary",
+                        family_id="fam-fallback",
+                        profile_id="prof-primary",
+                        version_number=1,
+                        adapter_kind="openai_compatible_http",
+                        auth_mode="api_key",
+                        api_base_url="https://primary.example/v1",
+                        credential_scope_checksum="chk-p",
+                        endpoint_fingerprint="fp-p",
+                    ),
+                    FamilyModelProviderProfileVersion(
+                        id="pver-fast",
+                        family_id="fam-fallback",
+                        profile_id="prof-fast-disabled",
+                        version_number=1,
+                        adapter_kind="openai_compatible_http",
+                        auth_mode="api_key",
+                        api_base_url="https://fast.example/v1",
+                        credential_scope_checksum="chk-f",
+                        endpoint_fingerprint="fp-f",
+                    ),
+                ]
+            )
+            db.add(
+                FamilyModelConfigRevision(
+                    id="rev-fb",
+                    family_id="fam-fallback",
+                    version_number=1,
+                    status=FamilyModelConfigRevisionStatus.PUBLISHED,
+                    config_checksum="s-fb",
+                    published_by="user-fallback",
+                )
+            )
+            db.flush()
+            db.add_all(
+                [
+                    FamilyModelCapabilityBinding(
+                        id="bind-fb-p",
+                        family_id="fam-fallback",
+                        config_revision_id="rev-fb",
+                        capability=ModelUsageCapability.LLM,
+                        variant_key="primary",
+                        enabled=True,
+                        provider_profile_id="prof-primary",
+                        provider_profile_version_id="pver-primary",
+                        requested_model="gpt-5",
+                        billing_scheme_key="llm-split-v1",
+                        options_json={"max_output_tokens": 1024},
+                        identity_checksum="ic-fb-p",
+                    ),
+                    FamilyModelCapabilityBinding(
+                        id="bind-fb-f",
+                        family_id="fam-fallback",
+                        config_revision_id="rev-fb",
+                        capability=ModelUsageCapability.LLM,
+                        variant_key="fast",
+                        enabled=True,
+                        provider_profile_id="prof-fast-disabled",
+                        provider_profile_version_id="pver-fast",
+                        requested_model="gpt-4o-mini",
+                        billing_scheme_key="llm-split-v1",
+                        options_json={"max_output_tokens": 512},
+                        identity_checksum="ic-fb-f",
+                    ),
+                ]
+            )
+            db.add(
+                FamilyModelSettings(
+                    family_id="fam-fallback",
+                    active_config_revision_id="rev-fb",
+                    version_number=1,
+                )
+            )
+            db.commit()
+
+            resolver = FamilyModelConfigurationResolver(db, network_policy=policy)
+            resolved_fast = resolver.resolve_llm_tier("fam-fallback", tier="fast")
+            assert resolved_fast.requested_model == "gpt-5"
+            assert resolved_fast.variant_key == "primary"
+
+            factory = FamilyChatProviderFactory(
+                session_factory=SessionLocal,
+                resolver_factory=lambda s: FamilyModelConfigurationResolver(s, network_policy=policy),
+            )
+            sel_active = factory.for_active_family(db, family_id="fam-fallback")
+            assert sel_active.primary.model_name == "gpt-5"
+            assert sel_active.fast is None
+            assert sel_active.provider_for_tier("fast") is sel_active.primary
+
+            sel_rev = factory.for_run_revision(db, family_id="fam-fallback", config_revision_id="rev-fb")
+            assert sel_rev.primary.model_name == "gpt-5"
+            assert sel_rev.fast is None
+    finally:
+        engine.dispose()
+
+
+def test_dashscope_prefixed_path_mapping_and_runtime_network_constructor_inventory() -> None:
+    from app.services.family_model_settings.transport import provider_network_constructor_inventory
+
+    prefixed = _binding(adapter_kind="dashscope", url="https://gateway.example/tenant/api/v1")
+    assert (
+        dashscope_compatible_endpoint_url(prefixed, "chat/completions")
+        == "https://gateway.example/tenant/compatible-mode/v1/chat/completions"
+    )
+    runtime_dir = Path(__file__).resolve().parents[2] / "app" / "ai" / "runtime"
+    assert provider_network_constructor_inventory(runtime_dir) == []

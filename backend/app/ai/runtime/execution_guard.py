@@ -29,7 +29,7 @@ class GuardedChatProvider:
 
     def __getattr__(self, name):
         value = getattr(self._provider, name)
-        if name not in {"generate", "generate_with_tools", "stream_generate", "stream_turn"}:
+        if name not in {"generate", "generate_with_tools", "stream_generate", "stream_turn", "complete_turn"}:
             return value
         if name in {"stream_generate", "stream_turn"}:
             @wraps(value)

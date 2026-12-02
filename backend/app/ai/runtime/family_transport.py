@@ -41,12 +41,14 @@ def binding_endpoint_url(binding: ResolvedCapabilityBinding, suffix: str) -> str
 
 
 def dashscope_compatible_endpoint_url(binding: ResolvedCapabilityBinding, suffix: str) -> str:
-    """Map DashScope native `/api/v1` base paths to `/compatible-mode/v1` while preserving authorized origin."""
+    """Map DashScope native `/api/v1` (or prefixed `.../api/v1`) base paths to `.../compatible-mode/v1` while preserving authorized origin."""
 
     parsed = urlsplit(binding.endpoint.normalized_url)
     base_path = parsed.path.rstrip("/")
     if not base_path or base_path == "/api/v1":
         base_path = "/compatible-mode/v1"
+    elif base_path.endswith("/api/v1"):
+        base_path = f"{base_path[:-len('/api/v1')]}/compatible-mode/v1"
     path = f"{base_path}/{suffix.lstrip('/')}"
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 

@@ -29,13 +29,14 @@ SENSITIVE_KEYS = frozenset(
         "credential",
         "credential_secret_version_id",
         "ciphertext",
+        "encrypted_content",
         "nonce",
         "auth_tag",
     }
 )
 
 DATA_URL_RE = re.compile(r"^data:(?P<content_type>[^;,]+)(?:;[^,]+)?,(?P<payload>.*)$", re.DOTALL)
-MESSAGE_CONTENT_KEYS = {"content", "text", "args", "arguments"}
+MESSAGE_CONTENT_KEYS = {"content", "text", "args", "arguments", "reasoning_content", "reasoning"}
 
 
 def redact_for_trace(

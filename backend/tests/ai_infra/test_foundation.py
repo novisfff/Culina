@@ -2007,15 +2007,13 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             outputs = [item for item in second_input if item.get("type") == "function_call_output"]
             self.assertEqual([item["call_id"] for item in outputs], ["call_1", "call_2"])
 
-        def test_openai_responses_provider_retries_without_unsupported_cache_and_stream_options(self) -> None:
+        def test_openai_responses_provider_retries_without_unsupported_cache_and_omits_chat_stream_options(self) -> None:
             seen_requests: list[dict[str, Any]] = []
 
             def _handler(request):
                 seen_requests.append(dict(request))
                 if len(seen_requests) == 1:
                     raise TypeError("unexpected keyword argument 'prompt_cache_key'")
-                if len(seen_requests) == 2:
-                    raise TypeError("unexpected keyword argument 'stream_options'")
                 return [
                     {"type": "response.output_text.delta", "delta": "已降级。"},
                     {"type": "response.completed", "response": {"output": [], "usage": None}},
@@ -2033,9 +2031,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "已降级。")
             self.assertIn("prompt_cache_key", seen_requests[0])
+            self.assertNotIn("stream_options", seen_requests[0])
             self.assertNotIn("prompt_cache_key", seen_requests[1])
-            self.assertIn("stream_options", seen_requests[1])
-            self.assertNotIn("stream_options", seen_requests[2])
+            self.assertNotIn("stream_options", seen_requests[1])
 
         def test_openai_responses_generate_preserves_trace_request_options(self) -> None:
             class FakeExchange:

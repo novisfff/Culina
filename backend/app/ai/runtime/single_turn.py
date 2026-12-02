@@ -39,6 +39,7 @@ from app.ai.runtime.types import ProviderUserContent
 from app.ai.tools.base import ToolDefinition
 from app.core.utils import utcnow
 from app.db.session import SessionLocal
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import (
     DispatchCredential,
@@ -109,6 +110,7 @@ class SingleTurnToolCall:
     model_name: str
     args: dict[str, Any]
     raw: dict[str, Any] | None = None
+    synthetic_id: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +162,15 @@ def _positive_int(value: Any, *, default: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return default
     return value if value > 0 else default
+
+
+def _normalized_reasoning_effort(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or cleaned.lower() == "none":
+        return None
+    return cleaned
 
 
 def _normalized_model_basename(model_name: str) -> str:
@@ -225,7 +236,7 @@ def infer_model_capabilities(
     if isinstance(explicit_reasoning_mode, str) and explicit_reasoning_mode in _VALID_REASONING_MODES:
         resolved_reasoning_mode: ReasoningMode = explicit_reasoning_mode  # type: ignore[assignment]
     elif protocol == "openai_responses" and (
-        _is_openai_reasoning_model(model_name) or isinstance(opts.get("reasoning_effort"), str)
+        _is_openai_reasoning_model(model_name) or _normalized_reasoning_effort(opts.get("reasoning_effort")) is not None
     ):
         resolved_reasoning_mode = "openai_reasoning_effort"
     elif protocol in {"openai_chat", "dashscope_chat"} and _is_chat_reasoning_content_model(model_name, opts):
@@ -271,7 +282,7 @@ def filter_reasoning_items_for_protocol(
     *,
     target_protocol: ProviderProtocol,
 ) -> list[dict[str, Any]]:
-    """Return only reasoning items belonging to `target_protocol`, stripping foreign/cross-protocol items."""
+    """Return only replay-safe reasoning items belonging to `target_protocol`, stripping foreign/cross-protocol items."""
     if not items:
         return []
     expected_kind = (
@@ -291,7 +302,10 @@ def filter_reasoning_items_for_protocol(
         if not isinstance(payload, Mapping):
             continue
         if expected_kind == "responses_reasoning":
-            if payload.get("type") != "reasoning":
+            # OpenAI Responses is always called with `store=False`; replaying a
+            # reasoning item without `encrypted_content` causes a 400 error.
+            encrypted = payload.get("encrypted_content")
+            if payload.get("type") != "reasoning" or not isinstance(encrypted, str) or not encrypted.strip():
                 continue
             kept.append(dict(payload))
         elif expected_kind == "chat_reasoning_content":
@@ -380,10 +394,15 @@ def _normalize_responses_user_content(content: Any) -> list[dict[str, Any]]:
     return parts or [{"type": "input_text", "text": ""}]
 
 
-def _effective_temperature(capabilities: ModelCapabilities, requested: float | None) -> float | None:
+def _effective_temperature(
+    capabilities: ModelCapabilities,
+    requested: float | None,
+    *,
+    reasoning_active: bool = False,
+) -> float | None:
     if requested is None:
         return None
-    if not capabilities.supports_temperature or capabilities.reasoning_mode != "none":
+    if reasoning_active or not capabilities.supports_temperature or capabilities.reasoning_mode != "none":
         return None
     return requested
 
@@ -455,24 +474,27 @@ class SingleTurnModelProvider:
             raise ModelUsageContractError("llm_output_cap_required")
         return cap
 
-    def _effective_strict_tools(self, request: SingleTurnRequest) -> bool:
+    def effective_strict_tools(self, strict_tools: bool) -> bool:
         if not self.capabilities.supports_strict_tools:
             return False
         binding_opt = bool(self.binding.options.get("strict_tools", False)) if self.binding is not None else False
-        return bool(request.strict_tools or binding_opt)
+        return bool(strict_tools or binding_opt)
 
     def _dispatch_request(self, *, suffix: str, payload: dict[str, Any]) -> Any:
-        check_dispatch_guard()
         if self._deferred_transport is None:
+            check_dispatch_guard()
             raise ModelUsageContractError("family_model_llm_runtime_binding_required")
-        return create_stream_with_unsupported_param_fallback(
-            lambda **req: self._deferred_transport.request_json(
+        deferred = self._deferred_transport
+
+        def _send(**req: Any) -> Any:
+            check_dispatch_guard()
+            return deferred.request_json(
                 suffix=suffix,
                 payload=req,
                 stream=bool(req.get("stream")),
-            ),
-            payload,
-        )
+            )
+
+        return create_stream_with_unsupported_param_fallback(_send, payload)
 
     def _record_usage(
         self,
@@ -541,6 +563,29 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
     protocol: ProviderProtocol = "openai_chat"
     trace_protocol_name: str = "chat_completions"
 
+    def _sanitize_chat_tool_call(self, call: Mapping[str, Any]) -> dict[str, Any] | None:
+        fn = call.get("function") if isinstance(call.get("function"), Mapping) else {}
+        wire_name = str(fn.get("name") or call.get("name") or "")
+        if not wire_name:
+            return None
+        raw_arguments = fn.get("arguments")
+        if raw_arguments is None:
+            raw_arguments = call.get("arguments")
+        if raw_arguments is None:
+            arguments = json.dumps(call.get("args") or {}, ensure_ascii=False, default=str)
+        elif isinstance(raw_arguments, str):
+            arguments = raw_arguments
+        else:
+            arguments = json.dumps(raw_arguments, ensure_ascii=False, default=str)
+        return {
+            "id": str(call.get("id") or call.get("call_id") or ""),
+            "type": "function",
+            "function": {
+                "name": wire_name,
+                "arguments": arguments,
+            },
+        }
+
     def _to_chat_messages(self, messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         wire: list[dict[str, Any]] = []
         for message in messages:
@@ -568,7 +613,14 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                     item["reasoning_content"] = reasoning_text
                 raw_calls = message.get("tool_calls")
                 if isinstance(raw_calls, list) and raw_calls:
-                    item["tool_calls"] = [dict(call) for call in raw_calls if isinstance(call, Mapping)]
+                    sanitized_calls = [
+                        sanitized
+                        for call in raw_calls
+                        if isinstance(call, Mapping)
+                        and (sanitized := self._sanitize_chat_tool_call(call)) is not None
+                    ]
+                    if sanitized_calls:
+                        item["tool_calls"] = sanitized_calls
                 wire.append(item)
             elif role == "tool":
                 wire.append(
@@ -580,6 +632,13 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                 )
         return wire
 
+    def _effective_enable_thinking(self, request: SingleTurnRequest) -> bool | None:
+        if request.enable_thinking is not None:
+            return bool(request.enable_thinking)
+        if self.binding is not None and isinstance(self.binding.options.get("enable_thinking"), bool):
+            return self.binding.options["enable_thinking"]
+        return None
+
     def _build_payload(
         self,
         *,
@@ -587,24 +646,25 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         model_tools: list[dict[str, Any]],
         request: SingleTurnRequest,
         effective_temperature: float | None,
+        effective_enable_thinking: bool | None,
     ) -> dict[str, Any]:
+        output_cap = self._resolve_output_cap(request.max_output_tokens)
+        token_cap_key = (
+            "max_completion_tokens"
+            if _is_openai_reasoning_model(self.model_name)
+            else "max_tokens"
+        )
         payload: dict[str, Any] = {
             "model": self.model_name,
             "messages": wire_messages,
-            "max_tokens": self._resolve_output_cap(request.max_output_tokens),
+            token_cap_key: output_cap,
         }
         if self.capabilities.supports_prompt_cache and request.prompt_cache_options:
             payload.update(prompt_cache_api_params(request.prompt_cache_options))
         if effective_temperature is not None:
             payload["temperature"] = effective_temperature
-        binding_thinking = (
-            self.binding.options.get("enable_thinking")
-            if self.binding is not None and isinstance(self.binding.options.get("enable_thinking"), bool)
-            else None
-        )
-        enable_thinking = request.enable_thinking if request.enable_thinking is not None else binding_thinking
-        if enable_thinking is True:
-            payload["enable_thinking"] = True
+        if effective_enable_thinking is not None:
+            payload["enable_thinking"] = effective_enable_thinking
         if request.stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
@@ -646,31 +706,43 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             item = tool_chunks[index]
             parsed_args = json_object(item["args"])
             wire_name = item["name"]
+            raw_id = item["id"].strip()
             calls.append(
                 SingleTurnToolCall(
-                    id=item["id"] or f"tool_call_{idx_pos}",
+                    id=raw_id or f"tool_call_{idx_pos}",
                     name=name_map.get(wire_name, wire_name),
                     model_name=wire_name,
                     args=parsed_args if isinstance(parsed_args, dict) else {},
+                    synthetic_id=not bool(raw_id),
                 )
             )
         return calls
 
     def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
         wire_messages = self._to_chat_messages(request.messages)
-        effective_strict = self._effective_strict_tools(request)
+        effective_strict = self.effective_strict_tools(request.strict_tools)
         name_map = {model_tool_name(tool.name): tool.name for tool in request.tools}
         model_tools = [
             chat_tool_definition_to_model_tool(tool, strict=effective_strict)
             for tool in request.tools
         ]
-        effective_temp = _effective_temperature(self.capabilities, request.temperature)
+        effective_enable_thinking = self._effective_enable_thinking(request)
+        effective_temp = _effective_temperature(
+            self.capabilities,
+            request.temperature,
+            reasoning_active=effective_enable_thinking is True,
+        )
+        effective_reasoning_mode = (
+            "chat_reasoning_content"
+            if effective_enable_thinking is True
+            else self.capabilities.reasoning_mode
+        )
         trace_options: dict[str, Any] = {
             "model": self.model_name,
             "mode": request.trace_mode,
             "supportsVision": self.capabilities.supports_vision,
             "maxOutputTokens": self._resolve_output_cap(request.max_output_tokens),
-            "reasoningMode": self.capabilities.reasoning_mode,
+            "reasoningMode": effective_reasoning_mode,
             "supportsTemperature": self.capabilities.supports_temperature,
             "supportsStrictTools": self.capabilities.supports_strict_tools,
             "strictTools": effective_strict,
@@ -679,6 +751,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         }
         if effective_temp is not None:
             trace_options["temperature"] = effective_temp
+        if effective_enable_thinking is not None:
+            trace_options["enableThinking"] = effective_enable_thinking
         if request.stream:
             trace_options["streamOptions"] = {"includeUsage": True}
         if request.trace_request_options:
@@ -704,8 +778,10 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             model_tools=model_tools,
             request=request,
             effective_temperature=effective_temp,
+            effective_enable_thinking=effective_enable_thinking,
         )
         dispatched_at = utcnow()
+        completed = False
         try:
             upstream = self._dispatch_request(suffix="chat/completions", payload=payload)
             if not request.stream:
@@ -716,7 +792,20 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                     yield ModelStreamEvent(kind="text_delta", text=result.text)
             else:
                 result = yield from self._consume_chat_stream(upstream, name_map=name_map)
-        except (AIExecutionCancelled, GeneratorExit):
+        except ExecutionLeaseLost:
+            # An evicted worker must stop immediately without mutating durable trace rows.
+            raise
+        except AIExecutionCancelled as exc:
+            if exchange is not None:
+                exchange.fail(error_code="run_cancelled", error_message=str(exc) or "cancelled", response_message={})
+            raise
+        except GeneratorExit:
+            if not completed and exchange is not None:
+                exchange.fail(
+                    error_code="stream_aborted",
+                    error_message="stream closed before completion",
+                    response_message={},
+                )
             raise
         except ModelUsageError as exc:
             if exchange is not None:
@@ -759,6 +848,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                 ]
                 finish_kwargs["stream_chunks"] = trace_recorder.stream_chunks_payload(result.chunks)
             exchange.finish(**finish_kwargs)
+        completed = True
         yield ModelStreamEvent(kind="turn_completed", result=result)
 
     def _parse_non_streaming_response(
@@ -789,12 +879,14 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                 wire_name = str(fn.get("name") or "")
                 raw_args = fn.get("arguments")
                 args = json_object(raw_args) if isinstance(raw_args, str) else raw_args
+                raw_id = str(item_dict.get("id") or "").strip()
                 parsed_calls.append(
                     SingleTurnToolCall(
-                        id=str(item_dict.get("id") or f"tool_call_{idx}"),
+                        id=raw_id or f"tool_call_{idx}",
                         name=name_map.get(wire_name, wire_name),
                         model_name=wire_name,
                         args=args if isinstance(args, dict) else {},
+                        synthetic_id=not bool(raw_id),
                     )
                 )
         reasoning_items = (
@@ -1045,6 +1137,35 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             return None
         return dict(payload)
 
+    def _responses_output_text(self, response: Any) -> str:
+        direct_text = field_value(response, "output_text")
+        if isinstance(direct_text, str) and direct_text:
+            return direct_text
+        output = field_value(response, "output")
+        if not isinstance(output, list):
+            return ""
+        parts: list[str] = []
+        for item in output:
+            payload = dump_value(item)
+            if not isinstance(payload, Mapping) or payload.get("type") != "message":
+                continue
+            for block in payload.get("content") if isinstance(payload.get("content"), list) else []:
+                if isinstance(block, Mapping) and block.get("type") in {"output_text", "text"}:
+                    text = block.get("text")
+                    if isinstance(text, str) and text:
+                        parts.append(text)
+        return "".join(parts)
+
+    def _responses_reasoning_summary_text(self, reasoning_items: Sequence[Mapping[str, Any]]) -> str:
+        parts: list[str] = []
+        for item in reasoning_items:
+            summary = item.get("summary")
+            if isinstance(summary, list):
+                for entry in summary:
+                    if isinstance(entry, Mapping) and isinstance(entry.get("text"), str):
+                        parts.append(entry["text"])
+        return "".join(parts)
+
     def _merge_reasoning_item(
         self,
         collected: list[dict[str, Any]],
@@ -1066,6 +1187,25 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             return json.dumps(error, ensure_ascii=False, sort_keys=True, default=str)
         return str(event)
 
+    def _effective_reasoning_config(
+        self,
+        request: SingleTurnRequest,
+    ) -> tuple[str | None, bool, bool]:
+        binding_options = self.binding.options if self.binding is not None else {}
+        effort = _normalized_reasoning_effort(request.reasoning_effort) or _normalized_reasoning_effort(
+            binding_options.get("reasoning_effort")
+        )
+        reasoning_active = bool(effort) or self.capabilities.reasoning_mode == "openai_reasoning_effort"
+        if request.include_encrypted_reasoning is not None:
+            include_encrypted = bool(request.include_encrypted_reasoning)
+        elif "include_encrypted_reasoning" in binding_options:
+            include_encrypted = bool(binding_options["include_encrypted_reasoning"])
+        else:
+            # With `store=False`, OpenAI Responses requires requesting encrypted
+            # reasoning items so subsequent turns can roundtrip them safely.
+            include_encrypted = reasoning_active
+        return effort, reasoning_active, include_encrypted
+
     def _build_payload(
         self,
         *,
@@ -1073,43 +1213,33 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         model_tools: list[dict[str, Any]],
         request: SingleTurnRequest,
         effective_temperature: float | None,
+        effective_effort: str | None,
+        reasoning_active: bool,
+        include_encrypted: bool,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.model_name,
             "input": request_input,
-            "stream": True,
-            "stream_options": {"include_usage": True},
             "max_output_tokens": self._resolve_output_cap(request.max_output_tokens),
             "store": False,
         }
+        if request.stream:
+            payload["stream"] = True
         if effective_temperature is not None:
             payload["temperature"] = effective_temperature
         if self.capabilities.supports_prompt_cache and request.prompt_cache_options:
             payload.update(prompt_cache_api_params(request.prompt_cache_options))
         if model_tools:
             payload["tools"] = model_tools
-
-        binding_options = self.binding.options if self.binding is not None else {}
-        effort = request.reasoning_effort or (
-            str(binding_options.get("reasoning_effort"))
-            if isinstance(binding_options.get("reasoning_effort"), str) and binding_options.get("reasoning_effort")
-            else None
-        )
-        if effort and self.capabilities.reasoning_mode == "openai_reasoning_effort":
-            payload["reasoning"] = {"effort": effort}
-
-        include_encrypted = (
-            request.include_encrypted_reasoning
-            if request.include_encrypted_reasoning is not None
-            else bool(binding_options.get("include_encrypted_reasoning", False))
-        )
-        if include_encrypted and self.capabilities.reasoning_mode == "openai_reasoning_effort":
+        if effective_effort:
+            payload["reasoning"] = {"effort": effective_effort}
+        if include_encrypted and reasoning_active:
             payload["include"] = ["reasoning.encrypted_content"]
         return payload
 
     def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
         request_input = self._to_responses_input(request.messages)
-        effective_strict = self._effective_strict_tools(request)
+        effective_strict = self.effective_strict_tools(request.strict_tools)
         name_map = {model_tool_name(tool.name): tool.name for tool in request.tools}
         model_tools = sorted(
             [
@@ -1118,22 +1248,36 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             ],
             key=lambda item: str(item.get("name") or ""),
         )
-        effective_temp = _effective_temperature(self.capabilities, request.temperature)
+        effective_effort, reasoning_active, include_encrypted = self._effective_reasoning_config(request)
+        effective_temp = _effective_temperature(
+            self.capabilities,
+            request.temperature,
+            reasoning_active=reasoning_active,
+        )
+        effective_reasoning_mode = (
+            "openai_reasoning_effort"
+            if reasoning_active
+            else self.capabilities.reasoning_mode
+        )
+        trace_mode = request.trace_mode or ("responses_stream" if request.stream else "responses")
         trace_options: dict[str, Any] = {
             "model": self.model_name,
-            "mode": request.trace_mode or "responses_stream",
+            "mode": trace_mode,
             "supportsVision": self.capabilities.supports_vision,
             "maxOutputTokens": self._resolve_output_cap(request.max_output_tokens),
-            "reasoningMode": self.capabilities.reasoning_mode,
+            "reasoningMode": effective_reasoning_mode,
             "supportsTemperature": self.capabilities.supports_temperature,
             "supportsStrictTools": self.capabilities.supports_strict_tools,
             "strictTools": effective_strict,
             "toolCount": len(request.tools),
-            "streamOptions": {"includeUsage": True},
             **request.prompt_cache_options,
         }
         if effective_temp is not None:
             trace_options["temperature"] = effective_temp
+        if effective_effort is not None:
+            trace_options["reasoningEffort"] = effective_effort
+        if include_encrypted and reasoning_active:
+            trace_options["includeEncryptedReasoning"] = True
         if request.trace_request_options:
             trace_options.update(request.trace_request_options)
 
@@ -1143,7 +1287,7 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                 span_id=None,
                 provider_round=request.trace_round,
                 attempt_index=request.trace_attempt,
-                mode=request.trace_mode or "responses_stream",
+                mode=trace_mode,
                 model=self.model_name,
                 request_messages=request_input,
                 request_tools=model_tools,
@@ -1157,6 +1301,9 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             model_tools=model_tools,
             request=request,
             effective_temperature=effective_temp,
+            effective_effort=effective_effort,
+            reasoning_active=reasoning_active,
+            include_encrypted=include_encrypted,
         )
         completed_response: Any | None = None
         streamed_text_chunks: list[str] = []
@@ -1166,66 +1313,122 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         raw_tool_calls: list[dict[str, Any]] = []
         previewed_calls: set[str] = set()
         dispatched_at = utcnow()
+        completed = False
         try:
-            stream = self._dispatch_request(suffix="responses", payload=payload)
-            with closing_provider_stream(stream):
-                for event in stream:
-                    event_type = str(field_value(event, "type") or "")
-                    if event_type == "response.output_text.delta":
-                        delta = str(field_value(event, "delta") or "")
-                        if delta:
-                            streamed_text_chunks.append(delta)
-                            yield ModelStreamEvent(kind="text_delta", text=delta)
-                    elif event_type in {
-                        "response.reasoning_summary_text.delta",
-                        "response.reasoning_text.delta",
-                    }:
-                        delta = str(field_value(event, "delta") or "")
-                        if delta:
-                            reasoning_chunks.append(delta)
-                            yield ModelStreamEvent(kind="reasoning_delta", text=delta)
-                    elif event_type == "response.output_item.added":
-                        item_dict = dump_value(field_value(event, "item"))
-                        if isinstance(item_dict, Mapping) and item_dict.get("type") == "function_call":
-                            wire_name = str(item_dict.get("name") or "")
-                            call_id = str(item_dict.get("call_id") or item_dict.get("id") or "")
-                            preview_key = call_id or wire_name
-                            if wire_name and preview_key not in previewed_calls:
-                                previewed_calls.add(preview_key)
-                                yield ModelStreamEvent(
-                                    kind="tool_call_preview",
-                                    tool_call_id=call_id or None,
-                                    tool_name=name_map.get(wire_name, wire_name),
+            upstream = self._dispatch_request(suffix="responses", payload=payload)
+            if not request.stream:
+                completed_response = upstream
+                non_stream_text = self._responses_output_text(completed_response)
+                if non_stream_text:
+                    streamed_text_chunks.append(non_stream_text)
+                    yield ModelStreamEvent(kind="text_delta", text=non_stream_text)
+            else:
+                with closing_provider_stream(upstream):
+                    for event in upstream:
+                        event_type = str(field_value(event, "type") or "")
+                        if event_type == "response.output_text.delta":
+                            delta = str(field_value(event, "delta") or "")
+                            if delta:
+                                streamed_text_chunks.append(delta)
+                                yield ModelStreamEvent(kind="text_delta", text=delta)
+                        elif event_type in {
+                            "response.reasoning_summary_text.delta",
+                            "response.reasoning_text.delta",
+                        }:
+                            delta = str(field_value(event, "delta") or "")
+                            if delta:
+                                reasoning_chunks.append(delta)
+                                yield ModelStreamEvent(kind="reasoning_delta", text=delta)
+                        elif event_type == "response.output_item.added":
+                            item_dict = dump_value(field_value(event, "item"))
+                            if isinstance(item_dict, Mapping) and item_dict.get("type") == "function_call":
+                                wire_name = str(item_dict.get("name") or "")
+                                call_id = str(item_dict.get("call_id") or item_dict.get("id") or "")
+                                preview_key = call_id or wire_name
+                                if wire_name and preview_key not in previewed_calls:
+                                    previewed_calls.add(preview_key)
+                                    yield ModelStreamEvent(
+                                        kind="tool_call_preview",
+                                        tool_call_id=call_id or None,
+                                        tool_name=name_map.get(wire_name, wire_name),
+                                    )
+                        elif event_type == "response.output_item.done":
+                            item = field_value(event, "item")
+                            reasoning = self._responses_reasoning_item(item)
+                            if reasoning is not None:
+                                self._merge_reasoning_item(raw_reasoning_items, reasoning_index_by_key, reasoning)
+                            call = self._responses_function_call_from_item(item)
+                            if call is not None:
+                                raw_tool_calls.append(call)
+                                wire_name = str(call.get("name") or "")
+                                call_id = str(call.get("id") or "")
+                                preview_key = call_id or wire_name
+                                if wire_name and preview_key not in previewed_calls:
+                                    previewed_calls.add(preview_key)
+                                    yield ModelStreamEvent(
+                                        kind="tool_call_preview",
+                                        tool_call_id=call_id or None,
+                                        tool_name=name_map.get(wire_name, wire_name),
+                                    )
+                        elif event_type == "response.function_call_arguments.done":
+                            call = self._responses_function_call_from_item(event)
+                            if call is not None:
+                                raw_tool_calls.append(call)
+                        elif event_type == "response.completed":
+                            completed_response = field_value(event, "response") or event
+                        elif event_type == "response.incomplete":
+                            incomplete_response = field_value(event, "response") or event
+                            completed_response = incomplete_response
+                            incomplete_usage = field_value(incomplete_response, "usage")
+                            if incomplete_usage is not None:
+                                partial_result = SingleTurnResult(
+                                    text="".join(streamed_text_chunks),
+                                    reasoning_text="".join(reasoning_chunks),
+                                    token_usage=dump_value(incomplete_usage) if isinstance(dump_value(incomplete_usage), dict) else None,
+                                    reported_model=(
+                                        str(field_value(incomplete_response, "model"))
+                                        if field_value(incomplete_response, "model")
+                                        else None
+                                    ),
+                                    provider_request_id=(
+                                        str(field_value(incomplete_response, "id"))
+                                        if field_value(incomplete_response, "id")
+                                        else None
+                                    ),
+                                    protocol="openai_responses",
+                                    raw_response=incomplete_response,
                                 )
-                    elif event_type == "response.output_item.done":
-                        item = field_value(event, "item")
-                        reasoning = self._responses_reasoning_item(item)
-                        if reasoning is not None:
-                            self._merge_reasoning_item(raw_reasoning_items, reasoning_index_by_key, reasoning)
-                        call = self._responses_function_call_from_item(item)
-                        if call is not None:
-                            raw_tool_calls.append(call)
-                            wire_name = str(call.get("name") or "")
-                            call_id = str(call.get("id") or "")
-                            preview_key = call_id or wire_name
-                            if wire_name and preview_key not in previewed_calls:
-                                previewed_calls.add(preview_key)
-                                yield ModelStreamEvent(
-                                    kind="tool_call_preview",
-                                    tool_call_id=call_id or None,
-                                    tool_name=name_map.get(wire_name, wire_name),
+                                self._record_usage(
+                                    usage_attribution=request.usage_attribution,
+                                    wire_messages=request_input,
+                                    raw_usage=incomplete_usage,
+                                    result=partial_result,
+                                    dispatched_at=dispatched_at,
                                 )
-                    elif event_type == "response.function_call_arguments.done":
-                        call = self._responses_function_call_from_item(event)
-                        if call is not None:
-                            raw_tool_calls.append(call)
-                    elif event_type == "response.completed":
-                        completed_response = field_value(event, "response") or event
-                    elif event_type in {"response.failed", "response.incomplete"}:
-                        raise RuntimeError(self._responses_event_error(event))
-            if completed_response is None:
-                raise RuntimeError("provider_responses_completion_missing")
-        except (AIExecutionCancelled, GeneratorExit):
+                            raise RuntimeError(self._responses_event_error(event))
+                        elif event_type == "response.failed":
+                            completed_response = field_value(event, "response") or event
+                            raise RuntimeError(self._responses_event_error(event))
+                if completed_response is None:
+                    raise RuntimeError("provider_responses_completion_missing")
+        except ExecutionLeaseLost:
+            # An evicted worker must stop immediately without mutating durable trace rows.
+            raise
+        except AIExecutionCancelled as exc:
+            if exchange is not None:
+                exchange.fail(
+                    error_code="run_cancelled",
+                    error_message=str(exc) or "cancelled",
+                    response_message=completed_response,
+                )
+            raise
+        except GeneratorExit:
+            if not completed and exchange is not None:
+                exchange.fail(
+                    error_code="stream_aborted",
+                    error_message="stream closed before completion",
+                    response_message=completed_response,
+                )
             raise
         except ModelUsageError as exc:
             if exchange is not None:
@@ -1234,7 +1437,7 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         except Exception as exc:
             if exchange is not None:
                 exchange.fail(
-                    error_code="provider_stream_failed",
+                    error_code="provider_stream_failed" if request.stream else "provider_unavailable",
                     error_message=str(exc),
                     response_message=completed_response,
                 )
@@ -1251,6 +1454,12 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                 if call is not None:
                     completed_calls.append(call)
 
+        if not request.stream and not reasoning_chunks and raw_reasoning_items:
+            summary_text = self._responses_reasoning_summary_text(raw_reasoning_items)
+            if summary_text:
+                reasoning_chunks.append(summary_text)
+                yield ModelStreamEvent(kind="reasoning_delta", text=summary_text)
+
         deduped_calls = dedupe_responses_tool_calls(raw_tool_calls + completed_calls)
         structured_calls = [
             SingleTurnToolCall(
@@ -1259,6 +1468,7 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                 model_name=str(call.get("name") or ""),
                 args=call.get("args") if isinstance(call.get("args"), dict) else {},
                 raw=call.get("_raw") if isinstance(call.get("_raw"), dict) else None,
+                synthetic_id=not bool(call.get("id")),
             )
             for idx, call in enumerate(deduped_calls, start=1)
         ]
@@ -1318,4 +1528,5 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                 error_code=None if has_output else "provider_empty_response",
                 error_message=None if has_output else "empty model response",
             )
+        completed = True
         yield ModelStreamEvent(kind="turn_completed", result=result)
