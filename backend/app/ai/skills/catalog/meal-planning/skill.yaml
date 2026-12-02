@@ -76,6 +76,8 @@ examples:
 - 删除明天午餐计划。
 - 这周末午晚餐都安排清淡一点。
 - 家里还没建菜谱，先按现有库存给一个可以整理成菜谱的想法。
+- 把棒约翰意面安排为今天晚餐
+- 把这个外卖安排为今天晚餐并记录已吃
 routing:
   modes: [query, create, update]
   include_examples:
@@ -88,6 +90,8 @@ routing:
   - 删除明天午餐计划。
   - 这周末午晚餐都安排清淡一点。
   - 家里还没建菜谱，先按现有库存给一个可以整理成菜谱的想法。
+  - 把棒约翰意面安排为今天晚餐
+  - 把这个外卖安排为今天晚餐并记录已吃
   exclude_examples:
   - 记录昨晚吃了番茄炒蛋。
   - 新增盒装牛奶食物资料。
@@ -99,6 +103,9 @@ routing:
   - with: recipe_cook
     when: 用户要执行计划中的菜并产生库存扣减
     route_to: recipe_cook
+  - with: food_profile
+    when: 用户只维护或新建食物资料，不涉及安排餐食计划
+    route_to: food_profile
 handoffs:
   missing_food:
     target_skill: food_profile

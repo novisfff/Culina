@@ -6,10 +6,13 @@ agent_key: meal_log_agent
 context_policy:
 - foods
 - meal_logs
+- meal_plan
 allowed_tools:
 - family.read_context
 - food.search
 - food.read_by_id
+- meal_plan.read_existing
+- meal_plan.read_by_id
 - human.request_input
 - workspace.read_artifact
 - meal_log.read_recent
@@ -36,6 +39,8 @@ completion_policy:
     family.read_context: 读取家庭饮食偏好后必须继续结合当前任务生成用餐记录草稿或请求补充信息。
     food.search: 食物检索后必须说明候选、请求用户选择，或生成 meal_log 草稿。
     food.read_by_id: 读取食物详情后必须核对成品库存类型、当前数量和单位，再说明是否扣库存、请求补充信息，或生成 meal_log 草稿。
+    meal_plan.read_existing: 读取已有餐食计划后必须核对目标日期与餐别对应的真实计划项，再关联 planItemId、请求补充信息或生成 meal_log 草稿。
+    meal_plan.read_by_id: 读取餐食计划详情后必须核对目标计划项与整数 rowVersion，再生成或更新 meal_log 草稿。
     meal_log.read_recent: 近期用餐读取后必须说明可参考记录、请求补充信息，或生成 meal_log 草稿。
     meal_log.read_by_id: 读取用餐记录后必须总结现有内容、请求补充信息，或生成更新草稿。
     workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容、请求补充信息，或生成/调整 meal_log 草稿。

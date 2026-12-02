@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.draft_contracts import require_recipe_cook_schema_version
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.draft_contracts import require_recipe_cook_schema_version
+from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import MealType
 from app.models.domain import Recipe, RecipeCookLog
 from app.services.ai_operations.common import (

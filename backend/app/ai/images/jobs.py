@@ -48,6 +48,8 @@ from app.models.domain import (
     Recipe,
     User,
 )
+from app.services.ai_contracts.image_requests import request_to_payload as _request_to_payload
+from app.services.ai_image_enqueue import enqueue_image_generation as _enqueue_image_generation
 from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.meal_log_versions import (
     MealLogConflictError,
@@ -157,16 +159,6 @@ def retry_mode_for_image_job(job: AIImageGenerationJob) -> Literal["bind_only", 
     raise ValueError("Image job cannot safely re-run the provider")
 
 
-def _request_to_payload(request: ImageGenerationRequest) -> dict:
-    payload = asdict(request)
-    payload.pop("reference_image_bytes", None)
-    payload.pop("reference_filename", None)
-    payload["entity_type"] = request.entity_type.value
-    payload["mode"] = request.mode.value
-    payload["meal_type"] = request.meal_type.value if request.meal_type else None
-    return payload
-
-
 def _request_from_payload(
     db: Session,
     *,
@@ -218,30 +210,17 @@ def enqueue_image_generation(
     replace_anchor_media_id: str | None = None,
     resolver: FamilyModelConfigurationResolver | None = None,
 ) -> AIImageGenerationJob:
-    binding = (resolver or FamilyModelConfigurationResolver(db)).resolve_active(
-        family_id,
-        "image_generation",
-        request.mode.value,
-    )
-    now = utcnow()
-    job = AIImageGenerationJob(
-        id=create_id("image-job"),
+    return _enqueue_image_generation(
+        db,
         family_id=family_id,
-        config_revision_id=binding.config_revision_id,
         user_id=user_id,
-        status="queued",
-        request_payload=_request_to_payload(request),
+        request=request,
         reference_media_id=reference_media_id,
         target_entity_type=target_entity_type,
         target_entity_id=target_entity_id,
         replace_anchor_media_id=replace_anchor_media_id,
-        bind_status="pending" if target_entity_type and target_entity_id else "unbound",
-        created_at=now,
-        updated_at=now,
+        resolver=resolver or FamilyModelConfigurationResolver(db),
     )
-    db.add(job)
-    db.flush()
-    return job
 
 
 def image_binding_for_job(

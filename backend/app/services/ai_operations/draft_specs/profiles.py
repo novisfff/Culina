@@ -4,8 +4,11 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools, normalize_ingredient_profile_draft
-from app.ai.workflows.runner_support.attachments import validate_submitted_attachment_subset
+from app.services.ai_contracts.attachments import validate_submitted_attachment_subset
+from app.services.ai_contracts.draft_validation import (
+    normalize_food_profile_draft_for_tools,
+    normalize_ingredient_profile_draft,
+)
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.ai_auto_execution.policy_types import DraftExecutionReceipt
 from app.services.ai_operations.foods import execute_food_profile_draft_receipt

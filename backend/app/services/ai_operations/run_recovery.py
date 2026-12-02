@@ -8,8 +8,8 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.ai.workflows.runner_support.human_input_resume_claim import clear_stream_resume_claim
-from app.ai.workflows.runner_support.run_status import TERMINAL_RUN_STATUSES
+from app.services.ai_contracts.resume_claims import clear_stream_resume_claim
+from app.services.ai_contracts.run_status import TERMINAL_RUN_STATUSES
 from app.core.config import get_settings
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIOperation, AIRunCancelRequest, AIRunEvent, AIRunExecutionLease
 from app.services.ai_operations.execution_lease import as_utc, database_now, is_lock_contention

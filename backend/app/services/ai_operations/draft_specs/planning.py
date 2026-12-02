@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.ai.tools.draft_validation import (
+from app.services.ai_contracts.attachments import validate_submitted_attachment_subset
+from app.services.ai_contracts.draft_validation import (
     normalize_meal_log_draft,
     normalize_meal_plan_draft,
     normalize_shopping_list_draft,
@@ -31,7 +32,6 @@ from app.services.ai_operations.draft_specs.common import (
     _validate_single_target_operation_value,
     _version_identity,
 )
-from app.ai.workflows.runner_support.attachments import validate_submitted_attachment_subset
 
 
 def _meal_log_media_ids(payload: Any) -> list[str]:

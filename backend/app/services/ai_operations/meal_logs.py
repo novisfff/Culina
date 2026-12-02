@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import ActivityAction, MealType
 from app.core.utils import utcnow
 from app.models.domain import Food, MealLog, MealLogFood

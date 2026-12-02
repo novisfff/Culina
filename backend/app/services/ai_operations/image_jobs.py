@@ -7,8 +7,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.images.generation import ImageGenerationRequest
-from app.ai.images.jobs import enqueue_image_generation
+from app.services.ai_contracts.image_requests import ImageGenerationRequest
+from app.services.ai_image_enqueue import enqueue_image_generation
 from app.core.enums import ImageGenerationMode, MediaEntityType, MediaSource
 from app.models.domain import AIImageGenerationJob, MediaAsset
 from app.services.family_model_settings.errors import FamilyModelSettingsError
