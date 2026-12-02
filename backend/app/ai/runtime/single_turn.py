@@ -37,6 +37,7 @@ from app.ai.runtime.tooling import (
 )
 from app.ai.runtime.types import ProviderUserContent
 from app.ai.tools.base import ToolDefinition
+from app.core.enums import ModelUsageProviderOutcome
 from app.core.utils import utcnow
 from app.db.session import SessionLocal
 from app.services.ai_operations.execution_lease import ExecutionLeaseLost
@@ -398,11 +399,15 @@ def _effective_temperature(
     capabilities: ModelCapabilities,
     requested: float | None,
     *,
-    reasoning_active: bool = False,
+    reasoning_active: bool | None = None,
 ) -> float | None:
     if requested is None:
         return None
-    if reasoning_active or not capabilities.supports_temperature or capabilities.reasoning_mode != "none":
+    if reasoning_active is True:
+        return None
+    if reasoning_active is False:
+        return requested
+    if not capabilities.supports_temperature or capabilities.reasoning_mode != "none":
         return None
     return requested
 
@@ -469,10 +474,15 @@ class SingleTurnModelProvider:
         )
 
     def _resolve_output_cap(self, override: int | None) -> int:
-        cap = int(override if override is not None else self.max_output_tokens)
-        if cap <= 0:
+        configured = int(self.max_output_tokens)
+        if configured <= 0:
             raise ModelUsageContractError("llm_output_cap_required")
-        return cap
+        if override is None:
+            return configured
+        requested = int(override)
+        if requested <= 0:
+            raise ModelUsageContractError("llm_output_cap_required")
+        return min(requested, configured)
 
     def effective_strict_tools(self, strict_tools: bool) -> bool:
         if not self.capabilities.supports_strict_tools:
@@ -480,14 +490,25 @@ class SingleTurnModelProvider:
         binding_opt = bool(self.binding.options.get("strict_tools", False)) if self.binding is not None else False
         return bool(strict_tools or binding_opt)
 
-    def _dispatch_request(self, *, suffix: str, payload: dict[str, Any]) -> Any:
+    def _dispatch_request(
+        self,
+        *,
+        suffix: str,
+        payload: dict[str, Any],
+        guard_checked_for_first_attempt: bool = False,
+    ) -> Any:
         if self._deferred_transport is None:
-            check_dispatch_guard()
+            if not guard_checked_for_first_attempt:
+                check_dispatch_guard()
             raise ModelUsageContractError("family_model_llm_runtime_binding_required")
         deferred = self._deferred_transport
+        attempt_index = 0
 
         def _send(**req: Any) -> Any:
-            check_dispatch_guard()
+            nonlocal attempt_index
+            if attempt_index > 0 or not guard_checked_for_first_attempt:
+                check_dispatch_guard()
+            attempt_index += 1
             return deferred.request_json(
                 suffix=suffix,
                 payload=req,
@@ -504,6 +525,7 @@ class SingleTurnModelProvider:
         raw_usage: Any | None,
         result: SingleTurnResult,
         dispatched_at: datetime,
+        provider_outcome: ModelUsageProviderOutcome = ModelUsageProviderOutcome.SUCCEEDED,
     ) -> None:
         if usage_attribution is None or self.binding is None:
             return
@@ -530,6 +552,7 @@ class SingleTurnModelProvider:
             binding=self.binding,
             attribution=usage_attribution,
             meters=meters,
+            provider_outcome=provider_outcome,
             measurement_status=measurement_status,
             reported_model=result.reported_model,
             provider_request_id=result.provider_request_id,
@@ -639,6 +662,13 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             return self.binding.options["enable_thinking"]
         return None
 
+    def _effective_chat_reasoning_effort(self, request: SingleTurnRequest) -> str | None:
+        if request.reasoning_effort is not None:
+            return _normalized_reasoning_effort(request.reasoning_effort)
+        if self.binding is not None:
+            return _normalized_reasoning_effort(self.binding.options.get("reasoning_effort"))
+        return None
+
     def _build_payload(
         self,
         *,
@@ -647,6 +677,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         request: SingleTurnRequest,
         effective_temperature: float | None,
         effective_enable_thinking: bool | None,
+        effective_reasoning_effort: str | None,
     ) -> dict[str, Any]:
         output_cap = self._resolve_output_cap(request.max_output_tokens)
         token_cap_key = (
@@ -665,6 +696,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             payload["temperature"] = effective_temperature
         if effective_enable_thinking is not None:
             payload["enable_thinking"] = effective_enable_thinking
+        if effective_reasoning_effort is not None:
+            payload["reasoning_effort"] = effective_reasoning_effort
         if request.stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
@@ -719,6 +752,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         return calls
 
     def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
+        # Check execution lease BEFORE writing any durable trace exchange row.
+        check_dispatch_guard()
         wire_messages = self._to_chat_messages(request.messages)
         effective_strict = self.effective_strict_tools(request.strict_tools)
         name_map = {model_tool_name(tool.name): tool.name for tool in request.tools}
@@ -727,15 +762,34 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             for tool in request.tools
         ]
         effective_enable_thinking = self._effective_enable_thinking(request)
+        effective_reasoning_effort = self._effective_chat_reasoning_effort(request)
+        is_openai_reasoning = _is_openai_reasoning_model(self.model_name)
+        explicit_supports_temp = (
+            self.binding.options.get("supports_temperature")
+            if self.binding is not None and isinstance(self.binding.options.get("supports_temperature"), bool)
+            else None
+        )
+        if effective_enable_thinking is True or effective_reasoning_effort is not None or is_openai_reasoning:
+            reasoning_active: bool | None = True
+            effective_reasoning_mode = (
+                "chat_reasoning_content"
+                if effective_enable_thinking is True
+                else ("openai_reasoning_effort" if effective_reasoning_effort is not None else self.capabilities.reasoning_mode)
+            )
+        elif (
+            effective_enable_thinking is False
+            and explicit_supports_temp is not False
+            and not _is_chat_reasoning_content_model(self.model_name, {})
+        ):
+            reasoning_active = False
+            effective_reasoning_mode = "none"
+        else:
+            reasoning_active = None
+            effective_reasoning_mode = self.capabilities.reasoning_mode
         effective_temp = _effective_temperature(
             self.capabilities,
             request.temperature,
-            reasoning_active=effective_enable_thinking is True,
-        )
-        effective_reasoning_mode = (
-            "chat_reasoning_content"
-            if effective_enable_thinking is True
-            else self.capabilities.reasoning_mode
+            reasoning_active=reasoning_active,
         )
         trace_options: dict[str, Any] = {
             "model": self.model_name,
@@ -753,6 +807,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             trace_options["temperature"] = effective_temp
         if effective_enable_thinking is not None:
             trace_options["enableThinking"] = effective_enable_thinking
+        if effective_reasoning_effort is not None:
+            trace_options["reasoningEffort"] = effective_reasoning_effort
         if request.stream:
             trace_options["streamOptions"] = {"includeUsage": True}
         if request.trace_request_options:
@@ -779,11 +835,16 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             request=request,
             effective_temperature=effective_temp,
             effective_enable_thinking=effective_enable_thinking,
+            effective_reasoning_effort=effective_reasoning_effort,
         )
         dispatched_at = utcnow()
         completed = False
         try:
-            upstream = self._dispatch_request(suffix="chat/completions", payload=payload)
+            upstream = self._dispatch_request(
+                suffix="chat/completions",
+                payload=payload,
+                guard_checked_for_first_attempt=True,
+            )
             if not request.stream:
                 result = self._parse_non_streaming_response(upstream, name_map=name_map)
                 if result.reasoning_text:
@@ -1182,20 +1243,52 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
 
     def _responses_event_error(self, event: Any) -> str:
         payload = dump_value(event)
-        if isinstance(payload, dict):
-            error = payload.get("error") or payload.get("incomplete_details") or payload
-            return json.dumps(error, ensure_ascii=False, sort_keys=True, default=str)
-        return str(event)
+        if not isinstance(payload, dict):
+            return "provider_responses_failed"
+        nested_response = payload.get("response") if isinstance(payload.get("response"), Mapping) else {}
+        raw_error = payload.get("error") or nested_response.get("error")
+        raw_incomplete = payload.get("incomplete_details") or nested_response.get("incomplete_details")
+        safe: dict[str, Any] = {}
+        event_type = payload.get("type")
+        if isinstance(event_type, str) and event_type:
+            safe["type"] = event_type
+        status = payload.get("status") or nested_response.get("status")
+        if isinstance(status, str) and status:
+            safe["status"] = status
+        if isinstance(raw_error, Mapping):
+            err_summary: dict[str, Any] = {}
+            for key in ("code", "type", "param", "message"):
+                val = raw_error.get(key)
+                if isinstance(val, str) and val:
+                    err_summary[key] = val[:240]
+            if err_summary:
+                safe["error"] = err_summary
+        elif isinstance(raw_error, str) and raw_error:
+            safe["error"] = raw_error[:240]
+        if isinstance(raw_incomplete, Mapping):
+            reason = raw_incomplete.get("reason")
+            if isinstance(reason, str) and reason:
+                safe["incomplete_details"] = {"reason": reason}
+        if not safe:
+            return "provider_responses_failed"
+        return json.dumps(safe, ensure_ascii=False, sort_keys=True)
 
     def _effective_reasoning_config(
         self,
         request: SingleTurnRequest,
     ) -> tuple[str | None, bool, bool]:
         binding_options = self.binding.options if self.binding is not None else {}
-        effort = _normalized_reasoning_effort(request.reasoning_effort) or _normalized_reasoning_effort(
-            binding_options.get("reasoning_effort")
-        )
-        reasoning_active = bool(effort) or self.capabilities.reasoning_mode == "openai_reasoning_effort"
+        explicit_none = isinstance(request.reasoning_effort, str) and request.reasoning_effort.strip().lower() == "none"
+        if request.reasoning_effort is not None:
+            effort = _normalized_reasoning_effort(request.reasoning_effort)
+        else:
+            effort = _normalized_reasoning_effort(binding_options.get("reasoning_effort"))
+        if effort is not None:
+            reasoning_active = True
+        elif explicit_none and not _is_openai_reasoning_model(self.model_name):
+            reasoning_active = False
+        else:
+            reasoning_active = self.capabilities.reasoning_mode == "openai_reasoning_effort"
         if request.include_encrypted_reasoning is not None:
             include_encrypted = bool(request.include_encrypted_reasoning)
         elif "include_encrypted_reasoning" in binding_options:
@@ -1238,6 +1331,8 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         return payload
 
     def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
+        # Check execution lease BEFORE writing any durable trace exchange row.
+        check_dispatch_guard()
         request_input = self._to_responses_input(request.messages)
         effective_strict = self.effective_strict_tools(request.strict_tools)
         name_map = {model_tool_name(tool.name): tool.name for tool in request.tools}
@@ -1252,12 +1347,12 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         effective_temp = _effective_temperature(
             self.capabilities,
             request.temperature,
-            reasoning_active=reasoning_active,
+            reasoning_active=True if reasoning_active else None,
         )
         effective_reasoning_mode = (
             "openai_reasoning_effort"
             if reasoning_active
-            else self.capabilities.reasoning_mode
+            else "none"
         )
         trace_mode = request.trace_mode or ("responses_stream" if request.stream else "responses")
         trace_options: dict[str, Any] = {
@@ -1311,13 +1406,69 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         raw_reasoning_items: list[dict[str, Any]] = []
         reasoning_index_by_key: dict[str, int] = {}
         raw_tool_calls: list[dict[str, Any]] = []
+        completed_calls: list[dict[str, Any]] = []
         previewed_calls: set[str] = set()
         dispatched_at = utcnow()
         completed = False
+
+        def _record_incomplete_usage(incomplete_response: Any) -> None:
+            incomplete_usage = field_value(incomplete_response, "usage")
+            if incomplete_usage is None:
+                return
+            dumped_usage = dump_value(incomplete_usage)
+            partial_result = SingleTurnResult(
+                text="".join(streamed_text_chunks),
+                reasoning_text="".join(reasoning_chunks),
+                token_usage=dumped_usage if isinstance(dumped_usage, dict) else None,
+                reported_model=(
+                    str(field_value(incomplete_response, "model"))
+                    if field_value(incomplete_response, "model")
+                    else None
+                ),
+                provider_request_id=(
+                    str(field_value(incomplete_response, "id"))
+                    if field_value(incomplete_response, "id")
+                    else None
+                ),
+                protocol="openai_responses",
+                raw_response=incomplete_response,
+            )
+            self._record_usage(
+                usage_attribution=request.usage_attribution,
+                wire_messages=request_input,
+                raw_usage=incomplete_usage,
+                result=partial_result,
+                dispatched_at=dispatched_at,
+                provider_outcome=ModelUsageProviderOutcome.FAILED_BILLED,
+            )
+
         try:
-            upstream = self._dispatch_request(suffix="responses", payload=payload)
+            upstream = self._dispatch_request(
+                suffix="responses",
+                payload=payload,
+                guard_checked_for_first_attempt=True,
+            )
             if not request.stream:
                 completed_response = upstream
+                resp_status = str(field_value(completed_response, "status") or "").strip().lower()
+                if resp_status == "incomplete":
+                    _record_incomplete_usage(completed_response)
+                    raise RuntimeError(self._responses_event_error(completed_response))
+                if resp_status == "failed":
+                    raise RuntimeError(self._responses_event_error(completed_response))
+                output_items = field_value(completed_response, "output")
+                if isinstance(output_items, list):
+                    for item in output_items:
+                        reasoning = self._responses_reasoning_item(item)
+                        if reasoning is not None:
+                            self._merge_reasoning_item(raw_reasoning_items, reasoning_index_by_key, reasoning)
+                        call = self._responses_function_call_from_item(item)
+                        if call is not None:
+                            completed_calls.append(call)
+                summary_text = self._responses_reasoning_summary_text(raw_reasoning_items)
+                if summary_text:
+                    reasoning_chunks.append(summary_text)
+                    yield ModelStreamEvent(kind="reasoning_delta", text=summary_text)
                 non_stream_text = self._responses_output_text(completed_response)
                 if non_stream_text:
                     streamed_text_chunks.append(non_stream_text)
@@ -1379,38 +1530,22 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                         elif event_type == "response.incomplete":
                             incomplete_response = field_value(event, "response") or event
                             completed_response = incomplete_response
-                            incomplete_usage = field_value(incomplete_response, "usage")
-                            if incomplete_usage is not None:
-                                partial_result = SingleTurnResult(
-                                    text="".join(streamed_text_chunks),
-                                    reasoning_text="".join(reasoning_chunks),
-                                    token_usage=dump_value(incomplete_usage) if isinstance(dump_value(incomplete_usage), dict) else None,
-                                    reported_model=(
-                                        str(field_value(incomplete_response, "model"))
-                                        if field_value(incomplete_response, "model")
-                                        else None
-                                    ),
-                                    provider_request_id=(
-                                        str(field_value(incomplete_response, "id"))
-                                        if field_value(incomplete_response, "id")
-                                        else None
-                                    ),
-                                    protocol="openai_responses",
-                                    raw_response=incomplete_response,
-                                )
-                                self._record_usage(
-                                    usage_attribution=request.usage_attribution,
-                                    wire_messages=request_input,
-                                    raw_usage=incomplete_usage,
-                                    result=partial_result,
-                                    dispatched_at=dispatched_at,
-                                )
+                            _record_incomplete_usage(incomplete_response)
                             raise RuntimeError(self._responses_event_error(event))
                         elif event_type == "response.failed":
                             completed_response = field_value(event, "response") or event
                             raise RuntimeError(self._responses_event_error(event))
                 if completed_response is None:
                     raise RuntimeError("provider_responses_completion_missing")
+                output_items = field_value(completed_response, "output")
+                if isinstance(output_items, list):
+                    for item in output_items:
+                        reasoning = self._responses_reasoning_item(item)
+                        if reasoning is not None:
+                            self._merge_reasoning_item(raw_reasoning_items, reasoning_index_by_key, reasoning)
+                        call = self._responses_function_call_from_item(item)
+                        if call is not None:
+                            completed_calls.append(call)
         except ExecutionLeaseLost:
             # An evicted worker must stop immediately without mutating durable trace rows.
             raise
@@ -1442,23 +1577,6 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                     response_message=completed_response,
                 )
             raise
-
-        output_items = field_value(completed_response, "output")
-        completed_calls: list[dict[str, Any]] = []
-        if isinstance(output_items, list):
-            for item in output_items:
-                reasoning = self._responses_reasoning_item(item)
-                if reasoning is not None:
-                    self._merge_reasoning_item(raw_reasoning_items, reasoning_index_by_key, reasoning)
-                call = self._responses_function_call_from_item(item)
-                if call is not None:
-                    completed_calls.append(call)
-
-        if not request.stream and not reasoning_chunks and raw_reasoning_items:
-            summary_text = self._responses_reasoning_summary_text(raw_reasoning_items)
-            if summary_text:
-                reasoning_chunks.append(summary_text)
-                yield ModelStreamEvent(kind="reasoning_delta", text=summary_text)
 
         deduped_calls = dedupe_responses_tool_calls(raw_tool_calls + completed_calls)
         structured_calls = [

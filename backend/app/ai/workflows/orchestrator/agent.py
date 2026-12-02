@@ -319,7 +319,7 @@ class WorkspaceOrchestratorAgent:
             )
             log_turn_completed(result)
             return finish_orchestrator_span(result)
-        except (AIExecutionCancelled, AutoExecutionBlockRequired):
+        except (AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
             raise
         except Exception as exc:
             logger.warning(

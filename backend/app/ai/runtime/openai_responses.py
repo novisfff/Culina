@@ -14,9 +14,11 @@ from app.ai.runtime.single_turn import (
     OpenAIResponsesSingleTurnProvider,
     SingleTurnModelProvider,
     SingleTurnRequest,
+    SingleTurnResult,
 )
 from app.ai.runtime.tool_loop import run_single_turn_tool_loop
 from app.ai.runtime.tooling import model_tool_name, responses_tool_definition_to_model_tool
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.ai.runtime.types import (
     AssistantMessageHandler,
     BaseChatProvider,
@@ -90,6 +92,9 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
 
     def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
         return self.single_turn.stream_turn(request)
+
+    def complete_turn(self, request: SingleTurnRequest) -> SingleTurnResult:
+        return self.single_turn.complete_turn(request)
 
     def _responses_cache_request_options(
         self,
@@ -203,7 +208,16 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
                     result = completed.value
                     break
                 emitted = True
-                yield delta
+                try:
+                    yield delta
+                except ExecutionLeaseLost as lease_exc:
+                    throw_fn = getattr(events, "throw", None)
+                    if callable(throw_fn):
+                        try:
+                            throw_fn(lease_exc)
+                        except ExecutionLeaseLost:
+                            pass
+                    raise
         if result.status == "failed":
             raise RuntimeError(result.error or "provider_stream_failed")
         if not emitted and result.text:

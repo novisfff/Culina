@@ -181,9 +181,20 @@ def run_single_turn_tool_loop(
                 for event in stream:
                     if event.kind == "text_delta" and event.text:
                         text_parts.append(event.text)
-                        if message_handler is not None:
-                            message_handler(event.text)
-                        yield event.text
+                        try:
+                            if message_handler is not None:
+                                message_handler(event.text)
+                            yield event.text
+                        except ExecutionLeaseLost as lease_exc:
+                            # Propagate ExecutionLeaseLost into the paused generator so it closes
+                            # the upstream socket cleanly without writing `stream_aborted` trace.
+                            throw_fn = getattr(stream, "throw", None)
+                            if callable(throw_fn):
+                                try:
+                                    throw_fn(lease_exc)
+                                except ExecutionLeaseLost:
+                                    pass
+                            raise
                     elif event.kind == "turn_completed" and event.result is not None:
                         turn_result = event.result
         except (

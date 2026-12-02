@@ -29,6 +29,8 @@ class GuardedChatProvider:
 
     def __getattr__(self, name):
         value = getattr(self._provider, name)
+        if name == "single_turn":
+            return GuardedChatProvider(value, self._guard, cancel_check=self._cancel_check)
         if name not in {"generate", "generate_with_tools", "stream_generate", "stream_turn", "complete_turn"}:
             return value
         if name in {"stream_generate", "stream_turn"}:

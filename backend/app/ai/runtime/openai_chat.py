@@ -98,6 +98,9 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
     def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
         return self.single_turn.stream_turn(request)
 
+    def complete_turn(self, request: SingleTurnRequest) -> SingleTurnResult:
+        return self.single_turn.complete_turn(request)
+
     def _human_content(self, user: ProviderUserContent) -> str | list[dict[str, Any]]:
         return openai_chat_content(user, supports_vision=self.supports_vision)
 
@@ -252,4 +255,13 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         with closing_provider_stream(stream):
             for event in stream:
                 if event.kind == "text_delta" and event.text:
-                    yield event.text
+                    try:
+                        yield event.text
+                    except ExecutionLeaseLost as lease_exc:
+                        throw_fn = getattr(stream, "throw", None)
+                        if callable(throw_fn):
+                            try:
+                                throw_fn(lease_exc)
+                            except ExecutionLeaseLost:
+                                pass
+                        raise

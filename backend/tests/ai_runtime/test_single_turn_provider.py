@@ -1496,3 +1496,512 @@ def test_dashscope_prefixed_path_mapping_and_runtime_network_constructor_invento
     )
     runtime_dir = Path(__file__).resolve().parents[2] / "app" / "ai" / "runtime"
     assert provider_network_constructor_inventory(runtime_dir) == []
+
+
+def test_round2_lease_loss_propagates_cleanly_across_orchestrator_tool_loop_and_pre_exchange() -> None:
+    from app.ai.runtime.execution_guard import _dispatch_guard
+    from app.ai.skills.base import SkillContext
+    from app.ai.skills.registry import build_workspace_skill_registry
+    from app.ai.tools.base import ToolContext
+    from app.ai.tools.executor import ToolExecutor
+    from app.ai.tools.registry import build_workspace_tool_registry
+    from app.ai.workflows.orchestrator.agent import WorkspaceOrchestratorAgent
+    from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+
+    # 1. WorkspaceOrchestratorAgent.run() outer except propagates ExecutionLeaseLost directly
+    class _LeaseLostProvider(BaseChatProvider):
+        model_name = "gpt-4o"
+
+        def generate_with_tools(self, **_kwargs):
+            raise ExecutionLeaseLost("lease_evicted")
+
+    span_finished = False
+
+    class _RecordingSpan:
+        span_id = "span-1"
+
+        def finish(self, **_kwargs):
+            nonlocal span_finished
+            span_finished = True
+
+        def fail(self, **_kwargs):
+            nonlocal span_finished
+            span_finished = True
+
+    class _FakeTrace:
+        def start_span(self, *_args, **_kwargs):
+            return _RecordingSpan()
+
+        def finish_span(self, *_args, **_kwargs):
+            nonlocal span_finished
+            span_finished = True
+
+        def record_event(self, *_args, **_kwargs):
+            return None
+
+    agent = WorkspaceOrchestratorAgent(
+        provider=_LeaseLostProvider(),
+        skill_registry=build_workspace_skill_registry(),
+    )
+    tool_executor = ToolExecutor(
+        build_workspace_tool_registry(),
+        ToolContext(
+            db=None,  # type: ignore[arg-type]
+            family_id="fam-1",
+            user_id="user-1",
+            conversation_id="conv-1",
+            run_id="run-1",
+        ),
+    )
+    ctx = SkillContext(
+        db=None,  # type: ignore[arg-type]
+        family_id="fam-1",
+        user_id="user-1",
+        conversation_id="conv-1",
+        run_id="run-1",
+        conversation=[],
+        current_message="帮我规划晚餐",
+        tool_executor=tool_executor,
+        tracer=_FakeTrace(),
+    )
+    with pytest.raises(ExecutionLeaseLost):
+        agent.run(ctx)
+    assert span_finished is False
+
+    # 2. Lease loss in message_handler mid-stream does NOT mark exchange failed with stream_aborted
+    exchange_events: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeExchange:
+        def finish(self, **kwargs):
+            exchange_events.append(("finish", kwargs))
+
+        def fail(self, **kwargs):
+            exchange_events.append(("fail", kwargs))
+
+    class _FakeRecorder:
+        def start_exchange(self, **_kwargs):
+            exchange_events.append(("start", {}))
+            return _FakeExchange()
+
+        def stream_chunks_payload(self, chunks):
+            return [{"text": c} for c in chunks]
+
+        def extract_token_usage(self, _resp):
+            return None
+
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {"choices": [{"delta": {"content": "chunk1"}}]},
+                        {"choices": [{"delta": {"content": "chunk2"}}]},
+                    ]
+                ),
+            ),
+        ]
+    )
+    facade = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+
+    def _evicted_message_handler(_delta: str) -> None:
+        raise ExecutionLeaseLost("lease_lost_mid_stream")
+
+    with pytest.raises(ExecutionLeaseLost):
+        facade.generate_with_tools(
+            system="sys",
+            user="hi",
+            tools=lambda: [],
+            tool_handler=lambda *_args, **_kw: {},
+            message_handler=_evicted_message_handler,
+            trace_recorder=_FakeRecorder(),
+        )
+    assert [name for name, _ in exchange_events] == ["start"]
+
+    # 3. Lease loss BEFORE start_exchange creates zero orphan running exchange rows
+    exchange_events.clear()
+    token = _dispatch_guard.set(lambda: (_ for _ in ()).throw(ExecutionLeaseLost("lease_evicted_before_round")))
+    try:
+        with pytest.raises(ExecutionLeaseLost):
+            facade.complete_turn(
+                SingleTurnRequest(
+                    messages=[{"role": "user", "content": "hi"}],
+                    trace_recorder=_FakeRecorder(),
+                )
+            )
+    finally:
+        _dispatch_guard.reset(token)
+    assert exchange_events == []
+
+
+def test_round2_summary_redaction_and_safe_responses_error_formatting() -> None:
+    from app.ai.observability.redaction import redact_for_trace
+
+    sample = {
+        "role": "assistant",
+        "content": "秘密餐食菜单",
+        "reasoning_content": "绝对机密过敏史",
+        "reasoning": "内部思考秘密",
+        "encrypted_content": "enc_ciphertext_secret",
+    }
+    summary = redact_for_trace(sample, payload_mode="summary", capture_message_content=False)
+    rendered = json.dumps(summary, ensure_ascii=False)
+    assert "秘密餐食菜单" not in rendered
+    assert "绝对机密过敏史" not in rendered
+    assert "内部思考秘密" not in rendered
+    assert "enc_ciphertext_secret" not in rendered
+
+    resp_single = OpenAIResponsesSingleTurnProvider(
+        binding=_binding(model="gpt-5", options={"runtime_protocol": "responses"}),
+        transport=_ScriptedTransport([]),  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    err_str = resp_single._responses_event_error(
+        {
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "error": {"code": "rate_limit", "message": "limit hit"},
+                "output": [
+                    {"type": "reasoning", "encrypted_content": "SUPER_SECRET_ENC"},
+                    {"type": "message", "content": [{"type": "output_text", "text": "PRIVATE_USER_OUTPUT"}]},
+                ],
+            },
+        }
+    )
+    assert "max_output_tokens" in err_str
+    assert "rate_limit" in err_str
+    assert "SUPER_SECRET_ENC" not in err_str
+    assert "PRIVATE_USER_OUTPUT" not in err_str
+
+
+def test_round2_responses_non_streaming_status_billing_order_and_abort() -> None:
+    from app.core.enums import (
+        ModelUsageAttributionKind,
+        ModelUsageOperationSource,
+        ModelUsageProviderOutcome,
+    )
+    from app.services.model_usage.types import UsageAttribution
+
+    recorded: list[Any] = []
+    exchange_events: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeExchange:
+        def finish(self, **kwargs):
+            exchange_events.append(("finish", kwargs))
+
+        def fail(self, **kwargs):
+            exchange_events.append(("fail", kwargs))
+
+    class _FakeRecorder:
+        def start_exchange(self, **_kwargs):
+            return _FakeExchange()
+
+        def stream_chunks_payload(self, chunks):
+            return [{"text": c} for c in chunks]
+
+        def extract_token_usage(self, _resp):
+            return None
+
+    attribution = UsageAttribution(
+        family_id="family-1",
+        attribution_kind=ModelUsageAttributionKind.USER,
+        actor_user_id="user-1",
+        operation_source=ModelUsageOperationSource.INTERACTIVE,
+        logical_operation_id="run-nonstream",
+    )
+
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(
+                    {
+                        "id": "resp-ns-inc",
+                        "model": "gpt-5",
+                        "status": "incomplete",
+                        "incomplete_details": {"reason": "max_output_tokens"},
+                        "usage": {"input_tokens": 15, "output_tokens": 30},
+                        "output": [{"type": "message", "content": [{"type": "output_text", "text": "partial"}]}],
+                    }
+                ).encode("utf-8"),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(
+                    {
+                        "id": "resp-ns-fail",
+                        "model": "gpt-5",
+                        "status": "failed",
+                        "error": {"code": "server_error", "message": "boom"},
+                        "output": [],
+                    }
+                ).encode("utf-8"),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(
+                    {
+                        "id": "resp-ns-ok",
+                        "model": "gpt-5",
+                        "status": "completed",
+                        "usage": {"input_tokens": 10, "output_tokens": 5},
+                        "output": [
+                            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "先看库存"}]},
+                            {"type": "message", "content": [{"type": "output_text", "text": "做番茄炒蛋"}]},
+                        ],
+                    }
+                ).encode("utf-8"),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(
+                    {
+                        "id": "resp-ns-abort",
+                        "model": "gpt-5",
+                        "status": "completed",
+                        "output": [
+                            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "思考中"}]},
+                            {"type": "message", "content": [{"type": "output_text", "text": "结果"}]},
+                        ],
+                    }
+                ).encode("utf-8"),
+            ),
+        ]
+    )
+    resp_single = OpenAIResponsesSingleTurnProvider(
+        binding=_binding(model="gpt-5", options={"runtime_protocol": "responses"}),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+        usage_recorder=lambda record, **_kw: recorded.append(record) or "evt-1",
+    )
+
+    with pytest.raises(RuntimeError, match="max_output_tokens"):
+        resp_single.complete_turn(
+            SingleTurnRequest(
+                messages=[{"role": "user", "content": "hi"}],
+                stream=False,
+                usage_attribution=attribution,
+                trace_recorder=_FakeRecorder(),
+            )
+        )
+    assert len(recorded) == 1
+    assert recorded[0].provider_outcome == ModelUsageProviderOutcome.FAILED_BILLED
+
+    with pytest.raises(RuntimeError, match="server_error"):
+        resp_single.complete_turn(
+            SingleTurnRequest(
+                messages=[{"role": "user", "content": "hi"}],
+                stream=False,
+                trace_recorder=_FakeRecorder(),
+            )
+        )
+
+    events = list(
+        resp_single.stream_turn(
+            SingleTurnRequest(messages=[{"role": "user", "content": "hi"}], stream=False)
+        )
+    )
+    assert [e.kind for e in events] == ["reasoning_delta", "text_delta", "turn_completed"]
+
+    exchange_events.clear()
+    aborted_stream = resp_single.stream_turn(
+        SingleTurnRequest(
+            messages=[{"role": "user", "content": "hi"}],
+            stream=False,
+            trace_recorder=_FakeRecorder(),
+        )
+    )
+    first = next(aborted_stream)
+    assert first.kind == "reasoning_delta"
+    aborted_stream.close()
+    assert exchange_events[-1][0] == "fail"
+    assert exchange_events[-1][1]["error_code"] == "stream_aborted"
+
+
+def test_round2_reasoning_overrides_output_cap_clamp_and_guarded_single_turn() -> None:
+    # 1. Output cap clamps request override to family ceiling
+    chat_transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode("utf-8"),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode("utf-8"),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode("utf-8"),
+            ),
+        ]
+    )
+    qwen_chat = OpenAIChatSingleTurnProvider(
+        binding=_binding(
+            model="qwen3-max",
+            options={"max_output_tokens": 512, "enable_thinking": True},
+        ),
+        transport=chat_transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    # Explicit enable_thinking=False restores temperature; max_output_tokens clamped to 512
+    qwen_chat.complete_turn(
+        SingleTurnRequest(
+            messages=[{"role": "user", "content": "hi"}],
+            stream=False,
+            temperature=0.3,
+            enable_thinking=False,
+            max_output_tokens=4096,
+        )
+    )
+    qwen_payload = chat_transport.calls[0]["json"]
+    assert qwen_payload["max_tokens"] == 512
+    assert qwen_payload["enable_thinking"] is False
+    assert qwen_payload["temperature"] == 0.3
+
+    # Chat forwards reasoning_effort when requested
+    qwen_chat.complete_turn(
+        SingleTurnRequest(
+            messages=[{"role": "user", "content": "hi"}],
+            stream=False,
+            temperature=0.3,
+            reasoning_effort="medium",
+            max_output_tokens=200,
+        )
+    )
+    effort_payload = chat_transport.calls[1]["json"]
+    assert effort_payload["max_tokens"] == 200
+    assert effort_payload["reasoning_effort"] == "medium"
+    assert "temperature" not in effort_payload
+
+    # GuardedChatProvider guards both facade.complete_turn and facade.single_turn.complete_turn
+    guard_hits = 0
+
+    def _guard() -> None:
+        nonlocal guard_hits
+        guard_hits += 1
+
+    facade = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o", options={"max_output_tokens": 512}),
+        transport=chat_transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    guarded = GuardedChatProvider(facade, _guard)
+    guarded.single_turn.complete_turn(
+        SingleTurnRequest(messages=[{"role": "user", "content": "hi"}], stream=False)
+    )
+    assert guard_hits == 2  # outer GuardedChatProvider.complete_turn + inner check_dispatch_guard
+
+    # Responses: explicit reasoning_effort="none" overrides binding reasoning_effort="high"
+    resp_transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(
+                    {
+                        "id": "resp-none",
+                        "model": "gpt-4o",
+                        "status": "completed",
+                        "output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}],
+                    }
+                ).encode("utf-8"),
+            )
+        ]
+    )
+    resp_provider = OpenAIResponsesSingleTurnProvider(
+        binding=_binding(
+            model="gpt-4o",
+            options={"runtime_protocol": "responses", "reasoning_effort": "high"},
+        ),
+        transport=resp_transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    resp_provider.complete_turn(
+        SingleTurnRequest(
+            messages=[{"role": "user", "content": "hi"}],
+            stream=False,
+            reasoning_effort="none",
+        )
+    )
+    resp_payload = resp_transport.calls[0]["json"]
+    assert "reasoning" not in resp_payload
+    assert "include" not in resp_payload
+
+
+def test_round2_strict_tool_schema_guard_and_qualified_openai_constructor_inventory(
+    tmp_path: Path,
+) -> None:
+    from app.ai.runtime.tooling import is_strict_tool_schema_compatible
+    from app.ai.tools.registry import build_workspace_tool_registry
+    from app.services.family_model_settings.transport import provider_network_constructor_inventory
+
+    assert is_strict_tool_schema_compatible(
+        {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+            "additionalProperties": False,
+        }
+    )
+    # Rejects OpenAI strict-unsupported keywords & incomplete schemas
+    assert not is_strict_tool_schema_compatible(
+        {
+            "type": "object",
+            "properties": {"id": {"type": "string", "minLength": 1}},
+            "required": ["id"],
+            "additionalProperties": False,
+        }
+    )
+    assert not is_strict_tool_schema_compatible(
+        {
+            "type": "object",
+            "properties": {"tags": {"type": "array"}},
+            "required": ["tags"],
+            "additionalProperties": False,
+        }
+    )
+    assert not is_strict_tool_schema_compatible(
+        {
+            "type": "object",
+            "additionalProperties": False,
+        }
+    )
+    assert not is_strict_tool_schema_compatible(
+        {
+            "type": "object",
+            "properties": {"choice": {"oneOf": [{"type": "string"}, {"type": "integer"}]}},
+            "required": ["choice"],
+            "additionalProperties": False,
+        }
+    )
+
+    # Real catalog tools using minLength (such as *.read_by_id) must not be falsely flagged strict-compatible
+    registry = build_workspace_tool_registry()
+    for tool_name in ("recipe.read_by_id", "ingredient.read_by_id", "food.read_by_id"):
+        tool = registry.get(tool_name)
+        assert tool is not None
+        assert not is_strict_tool_schema_compatible(tool.input_schema)
+
+    # provider_network_constructor_inventory catches qualified openai.OpenAI / openai.AsyncOpenAI
+    bad_file = tmp_path / "bad_runtime.py"
+    bad_file.write_text(
+        "import openai\nclient = openai.OpenAI(api_key='x')\nasync_c = openai.AsyncOpenAI(api_key='y')\n",
+        encoding="utf-8",
+    )
+    hits = provider_network_constructor_inventory(tmp_path)
+    assert hits == ["bad_runtime.py:openai.AsyncOpenAI", "bad_runtime.py:openai.OpenAI"]

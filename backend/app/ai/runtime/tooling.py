@@ -60,9 +60,37 @@ def tool_error_message(name: str, exc: Exception) -> dict[str, Any]:
     }
 
 
+_OPENAI_STRICT_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "minLength",
+        "maxLength",
+        "pattern",
+        "format",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "minProperties",
+        "maxProperties",
+        "patternProperties",
+        "propertyNames",
+        "dependentRequired",
+        "unevaluatedProperties",
+        "oneOf",
+        "not",
+    }
+)
+
+
 def is_strict_tool_schema_compatible(schema: Any) -> bool:
     """Return True iff `schema` satisfies OpenAI Strict Tool Calling JSON Schema rules recursively."""
     if not isinstance(schema, dict):
+        return False
+    if any(keyword in schema for keyword in _OPENAI_STRICT_UNSUPPORTED_KEYWORDS):
         return False
     schema_type = schema.get("type")
     is_object = schema_type == "object" or (isinstance(schema_type, list) and "object" in schema_type) or "properties" in schema
@@ -70,17 +98,24 @@ def is_strict_tool_schema_compatible(schema: Any) -> bool:
         if schema.get("additionalProperties") is not False:
             return False
         properties = schema.get("properties")
-        if isinstance(properties, dict):
-            required = schema.get("required")
-            if not isinstance(required, list) or set(required) != set(properties.keys()):
+        if not isinstance(properties, dict):
+            return False
+        required = schema.get("required")
+        if not isinstance(required, list) or set(required) != set(properties.keys()):
+            return False
+        for prop_schema in properties.values():
+            if not is_strict_tool_schema_compatible(prop_schema):
                 return False
-            for prop_schema in properties.values():
-                if not is_strict_tool_schema_compatible(prop_schema):
-                    return False
-    items = schema.get("items")
-    if isinstance(items, dict) and not is_strict_tool_schema_compatible(items):
-        return False
-    for combinator in ("anyOf", "oneOf", "allOf"):
+    is_array = schema_type == "array" or (isinstance(schema_type, list) and "array" in schema_type)
+    if is_array:
+        items = schema.get("items")
+        if not isinstance(items, dict) or not is_strict_tool_schema_compatible(items):
+            return False
+    elif "items" in schema:
+        items = schema.get("items")
+        if not isinstance(items, dict) or not is_strict_tool_schema_compatible(items):
+            return False
+    for combinator in ("anyOf", "allOf"):
         branches = schema.get(combinator)
         if isinstance(branches, list):
             for branch in branches:
