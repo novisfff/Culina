@@ -194,4 +194,21 @@ describe('FoodEditorForm', () => {
     expect(findButton(view, '保存食物')).toBeUndefined();
     expect(findButton(view, '返回食物库')).toBeUndefined();
   });
+
+  it('passes native HTML5 form validity when stockQuantity carries a 2-decimal converted value', () => {
+    const { view } = renderForm({
+      form: {
+        ...buildForm(),
+        type: 'readyMade',
+        stockQuantity: '0.25',
+        stockUnit: '升',
+        storageLocation: '冷藏',
+      },
+    });
+    const form = view.querySelector<HTMLFormElement>('form');
+    const stockInput = view.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(stockInput?.value).toBe('0.25');
+    expect(stockInput?.validity.stepMismatch).toBe(false);
+    expect(form?.checkValidity()).toBe(true);
+  });
 });

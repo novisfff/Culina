@@ -201,4 +201,65 @@ describe('submitFoodFormAction', () => {
     expect(onRecipeSaved).toHaveBeenCalledWith(updatedRecipe);
     expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ tone: 'danger', title: '保存菜谱失败' }));
   });
+
+  it('preserves unchanged 2-decimal converted food stock quantities during notes-only edits', async () => {
+    const food: Food = {
+      id: 'food-converted',
+      family_id: 'family-1',
+      name: '冷萃浓缩液',
+      type: 'packaged',
+      category: '饮品',
+      flavor_tags: [],
+      scene_tags: [],
+      suitable_meal_types: ['breakfast'],
+      source_name: '山姆',
+      purchase_source: '山姆',
+      scene: '',
+      notes: '原备注',
+      routine_note: '',
+      price: null,
+      rating: null,
+      repurchase: null,
+      expiry_date: '2026-12-20',
+      stock_quantity: 0.25,
+      stock_unit: '升',
+      storage_location: '冷藏',
+      favorite: false,
+      recipe_id: null,
+      images: [],
+      row_version: 2,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+    };
+
+    const form = { ...foodToForm(food), notes: '只改备注不缩水' };
+    expect(form.stockQuantity).toBe('0.25');
+
+    const submitFood = vi.fn().mockResolvedValue(undefined);
+    const showNotice = vi.fn();
+
+    await submitFoodFormAction({
+      event: { preventDefault: vi.fn() } as never,
+      canSubmit: true,
+      form,
+      initialStockQuantity: food.stock_quantity,
+      isReadyLike: true,
+      isSelfMade: false,
+      recipeForm: {} as never,
+      ingredientRows: [],
+      ingredients: [],
+      recipes: [],
+      selectedRecipeId: null,
+      submitFood,
+      updateRecipe: vi.fn(),
+      createRecipe: vi.fn(),
+      setView: vi.fn(),
+      resetFoodImage: vi.fn(),
+      resetRecipeImage: vi.fn(),
+      showNotice,
+    });
+
+    expect(showNotice).not.toHaveBeenCalled();
+    expect(submitFood).toHaveBeenCalledTimes(1);
+  });
 });

@@ -281,6 +281,10 @@ class FoodReconciliationGroupOut(BaseModel):
     storage_location: str | None
     confirmation_status: ConfirmationStatus
     last_confirmed_at: datetime | None
+    default_unit: str = ""
+    unit_conversions: list[IngredientUnitConversion] = Field(default_factory=list)
+    batches: list[ReconciliationBatchOut] = Field(default_factory=list)
+    pending_shopping_item_id: str | None = None
 
 
 InventoryReconciliationGroupOut = Annotated[
@@ -471,11 +475,14 @@ class FoodReconciliationRequest(BaseModel):
     kind: Literal["food"]
     food_id: str
     expected_row_version: int = Field(ge=1)
-    action: Literal["confirm", "set_stock"]
+    action: Literal["confirm", "set_stock", "confirm_all", "set_absent", "adjust_batches"]
     stock_quantity: Decimal | None = None
     stock_unit: str | None = None
     expiry_date: date | None = None
     storage_location: str | None = None
+    observed_batches: list[VersionedObservedBatch] = Field(default_factory=list)
+    updates: list[InventoryBatchUpdate] = Field(default_factory=list)
+    creates: list[InventoryBatchCreate] = Field(default_factory=list)
 
     @field_validator("food_id")
     @classmethod
@@ -487,6 +494,42 @@ class FoodReconciliationRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_food_group(self) -> "FoodReconciliationRequest":
+        if self.action in {"confirm_all", "set_absent", "adjust_batches"}:
+            if (
+                self.stock_quantity is not None
+                or self.stock_unit is not None
+                or self.expiry_date is not None
+                or self.storage_location is not None
+            ):
+                raise ValueError(f"{self.action} 不能同时使用单槽 stock_* 字段")
+            observed_ids = [batch.inventory_item_id for batch in self.observed_batches]
+            if len(observed_ids) != len(set(observed_ids)):
+                raise ValueError("observed_batches 包含重复批次")
+            observed_versions = {
+                batch.inventory_item_id: batch.expected_row_version
+                for batch in self.observed_batches
+            }
+            update_ids = [item.inventory_item_id for item in self.updates]
+            if len(update_ids) != len(set(update_ids)):
+                raise ValueError("updates 包含重复批次")
+            for update in self.updates:
+                if update.inventory_item_id not in observed_versions:
+                    raise ValueError("update 批次必须出现在 observed_batches 中")
+                if update.expected_row_version != observed_versions[update.inventory_item_id]:
+                    raise ValueError("update 与 observed_batches 的版本必须一致")
+            create_ids = [item.client_line_id for item in self.creates]
+            if len(create_ids) != len(set(create_ids)):
+                raise ValueError("creates 包含重复 client_line_id")
+            if self.action in {"confirm_all", "set_absent"}:
+                if self.updates or self.creates:
+                    raise ValueError(f"{self.action} 不能携带 updates 或 creates")
+            elif not self.updates and not self.creates:
+                raise ValueError("adjust_batches 至少需要一个 update 或 create")
+            return self
+
+        if self.observed_batches or self.updates or self.creates:
+            raise ValueError(f"{self.action} 不能携带批次级 observed_batches/updates/creates")
+
         if self.action == "confirm":
             if (
                 self.stock_quantity is not None

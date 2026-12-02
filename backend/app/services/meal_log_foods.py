@@ -6,9 +6,10 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import FoodType
+from app.core.enums import FoodType, InventoryTargetType
 from app.core.utils import create_id
-from app.models.domain import Food, FoodPlanItem, MealLogFood, MediaAsset, ShoppingListItem
+from app.models.domain import Food, FoodPlanItem, InventoryItem, MealLogFood, MediaAsset, ShoppingListItem
+from app.services.food_inventory import FoodStockSummary
 from app.services.search.jobs import enqueue_search_index_job
 
 QUICK_RECORD_FOOD_TYPES = {
@@ -103,13 +104,27 @@ def create_minimal_meal_food(
     return food
 
 
-def is_food_recommendation_eligible(food: Food, distinct_meal_count: int, *, target_date: date) -> bool:
+def is_food_recommendation_eligible(
+    food: Food,
+    distinct_meal_count: int,
+    *,
+    target_date: date,
+    stock_summary: FoodStockSummary | None = None,
+) -> bool:
     """Return whether a Food may enter homepage recommendations.
 
-    Exclude empty or expired ready-to-eat stock even when it is a favorite.
+    Exclude empty or fully-expired ready-to-eat stock even when it is a favorite.
+    Multi-batch foods remain eligible as long as at least one non-expired batch has remaining stock.
     Unknown quantities remain eligible based on the other current facts.
     """
-    if food.type in {FoodType.READY_MADE.value, FoodType.INSTANT.value, FoodType.PACKAGED.value}:
+    is_ready_like = food.type in {FoodType.READY_MADE.value, FoodType.INSTANT.value, FoodType.PACKAGED.value}
+    if stock_summary is not None:
+        if is_ready_like:
+            if stock_summary.total_quantity is not None and stock_summary.total_quantity <= 0:
+                return False
+            if stock_summary.all_active_expired:
+                return False
+    elif is_ready_like:
         if food.stock_quantity is not None and Decimal(str(food.stock_quantity)) <= 0:
             return False
         if food.expiry_date is not None and food.expiry_date < target_date:
@@ -120,9 +135,13 @@ def is_food_recommendation_eligible(food: Food, distinct_meal_count: int, *, tar
         return True
     if food.recipe_id:
         return True
-    stock_quantity = food.stock_quantity
-    if stock_quantity is not None and Decimal(str(stock_quantity)) > 0:
-        return True
+    if stock_summary is not None and is_ready_like:
+        if stock_summary.usable_quantity > 0:
+            return True
+    else:
+        stock_quantity = food.stock_quantity
+        if stock_quantity is not None and Decimal(str(stock_quantity)) > 0:
+            return True
     if (food.source_name or "").strip() or (food.purchase_source or "").strip():
         return True
     return False
@@ -179,6 +198,28 @@ def can_delete_record_created_food(db: Session, food: Food) -> bool:
     if not _matches_minimal_creation_defaults(food):
         return False
 
+    from app.services.food_inventory import lock_food_inventory_batches
+
+    # Lock in strict global order: Food (caller) -> InventoryItem -> ShoppingListItem -> MealLog -> FoodPlanItem.
+    has_inventory = bool(
+        lock_food_inventory_batches(
+            db,
+            family_id=food.family_id,
+            food_ids=[food.id],
+        )
+    )
+    if has_inventory:
+        return False
+
+    has_shopping = (
+        db.scalar(
+            select(ShoppingListItem.id).where(ShoppingListItem.food_id == food.id).limit(1).with_for_update()
+        )
+        is not None
+    )
+    if has_shopping:
+        return False
+
     has_meal = (
         db.scalar(
             select(MealLogFood.id).where(MealLogFood.food_id == food.id).limit(1).with_for_update()
@@ -193,15 +234,6 @@ def can_delete_record_created_food(db: Session, food: Food) -> bool:
         ) is not None
     )
     if has_plan:
-        return False
-
-    has_shopping = (
-        db.scalar(
-            select(ShoppingListItem.id).where(ShoppingListItem.food_id == food.id).limit(1).with_for_update()
-        )
-        is not None
-    )
-    if has_shopping:
         return False
 
     has_media = (

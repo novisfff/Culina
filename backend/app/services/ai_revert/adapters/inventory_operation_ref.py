@@ -55,6 +55,8 @@ def _changed_inventory_is_dependency(context: AIRevertContext, operation: Invent
             ):
                 return True
         elif line.entity_type == InventoryOperationEntityType.FOOD:
+            if (line.change_metadata or {}).get("role") == "collection_version_guard":
+                continue
             food = context.db.scalar(
                 select(Food).where(
                     Food.family_id == context.family_id,
@@ -236,9 +238,20 @@ class InventoryOperationRefAdapter:
             }
             for line in lines
             if line.entity_type != InventoryOperationEntityType.INGREDIENT
+            and not (
+                line.entity_type == InventoryOperationEntityType.FOOD
+                and (line.change_metadata or {}).get("role") == "collection_version_guard"
+            )
         )
         scopes: list[AICacheScope] = []
-        if any(line.entity_type == InventoryOperationEntityType.FOOD for line in lines):
+        if any(
+            line.entity_type == InventoryOperationEntityType.FOOD
+            or (
+                line.entity_type == InventoryOperationEntityType.INVENTORY_ITEM
+                and bool((line.after_snapshot or line.before_snapshot or {}).get("food_id"))
+            )
+            for line in lines
+        ):
             scopes.append("food")
         if any(line.entity_type == InventoryOperationEntityType.SHOPPING_LIST_ITEM for line in lines):
             scopes.append("shopping_list")

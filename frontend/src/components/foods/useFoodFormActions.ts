@@ -10,6 +10,7 @@ type Args = {
   event: FormEvent<HTMLFormElement>;
   canSubmit: boolean;
   form: Pick<FoodFormState, 'type' | 'stockQuantity' | 'recipeId' | 'name'> & FoodFormState;
+  initialStockQuantity?: number | null;
   isReadyLike: boolean;
   isSelfMade: boolean;
   recipeForm: RecipeFormState;
@@ -32,7 +33,11 @@ export async function submitFoodFormAction(args: Args) {
   args.event.preventDefault();
   if (!args.canSubmit) return;
   if (args.isReadyLike) {
-    const stockQuantity = parseOptionalFoodStockQuantity(args.form.stockQuantity, '剩余数量');
+    const stockQuantity = parseOptionalFoodStockQuantity(
+      args.form.stockQuantity,
+      '剩余数量',
+      args.initialStockQuantity,
+    );
     if (stockQuantity.error) {
       args.showNotice({ tone: 'warning', title: '库存数量格式不对', message: stockQuantity.error });
       return;

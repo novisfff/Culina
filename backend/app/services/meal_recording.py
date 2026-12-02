@@ -174,13 +174,19 @@ def _meal_type_label(meal_type: MealType | str) -> str:
 def _serialize_created_foods(db: Session, *, family_id: str, foods: list[Any]) -> list[dict[str, Any]]:
     if not foods:
         return []
+    from app.services.food_inventory import load_food_stock_summaries
+
     media_map = get_food_media_map(
         db,
         family_id=family_id,
         food_ids=[food.id for food in foods],
         foods=foods,
     )
-    return [serialize_food(food, media_map) for food in foods]
+    stock_summaries = load_food_stock_summaries(db, family_id=family_id, foods=foods)
+    return [
+        serialize_food(food, media_map, stock_summary=stock_summaries.get(food.id))
+        for food in foods
+    ]
 
 
 def _serialize_meal_log_payload(db: Session, *, family_id: str, meal_log_id: str) -> dict[str, Any]:

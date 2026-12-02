@@ -4,7 +4,7 @@ from app.core.deps import get_current_auth
 from app.core.enums import ActivityHighlightKind, InventoryConfirmationSource, MembershipStatus, UserRole
 from app.core.utils import utcnow
 from app.main import app
-from app.models.domain import ActivityLog, FoodPlanItem, Membership, User
+from app.models.domain import ActivityLog, FoodPlanItem, InventoryItem, Membership, User
 from tests._transaction_failure import fail_next_commit
 
 
@@ -118,9 +118,16 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
                 food = db.get(Food, food_id)
                 self.assertIsNotNone(food)
                 assert food is not None
-                food.inventory_last_confirmed_at = utcnow()
+                confirmed_at = utcnow()
+                food.inventory_last_confirmed_at = confirmed_at
                 food.inventory_last_confirmed_by = self.user.id
                 food.inventory_confirmation_source = InventoryConfirmationSource.RECONCILIATION
+                batch = db.scalar(select(InventoryItem).where(InventoryItem.food_id == food_id))
+                self.assertIsNotNone(batch)
+                assert batch is not None
+                batch.last_confirmed_at = confirmed_at
+                batch.last_confirmed_by = self.user.id
+                batch.last_confirmation_source = InventoryConfirmationSource.RECONCILIATION
                 db.commit()
 
             list_response = self.client.get("/api/foods")
