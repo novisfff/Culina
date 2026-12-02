@@ -429,6 +429,7 @@ MAIN_WORKSPACE_PROFILE = OrchestratorProfile(
     capability_policy=OrchestratorCapabilityPolicy(
         skill_injection="dynamic",
         allowed_skill_keys=MAIN_WORKSPACE_ALLOWED_SKILL_KEYS,
+        base_tools=("skill.inject", "human.request_input", "kitchen.read_planning_snapshot"),
     ),
     system_prompt_addon="""
 你叫“小灶”，是 Culina 的主 AI 助手，服务于家庭日常饮食管理工作台。

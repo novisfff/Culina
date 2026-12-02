@@ -17,7 +17,7 @@ from app.ai.tools.registry import ToolRegistry, build_workspace_tool_registry
 from app.ai.tools.schemas import INTENT_CLARITY_MODEL_DESCRIPTION
 from app.ai.tools.executor import ToolContext
 from app.ai.tools.executor import ToolExecutor
-from app.ai.workflows.orchestrator.payloads import OrchestratorPromptPayloadBuilder
+from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.tools import SkillInjectionManager
 from app.services.ai_auto_execution.policy_registry import (
     AutoExecutionPolicyRegistry,
@@ -61,12 +61,26 @@ def _write_skill_manifest(
         encoding="utf-8",
     )
     runtime = {
-        "version": 2,
+        "version": 3,
         "key": "policy_skill",
         "display_name": "Policy Skill",
         "approval_policy": approval_policy,
         "allowed_tools": ["meal_plan.create_draft"],
         "draft_types": [draft_type] if include_draft_type else [],
+        "routing": {
+            "modes": ["create"],
+            "include_examples": ["测试策略技能"],
+            "exclude_examples": [],
+            "conflict_rules": [],
+        },
+        "handoffs": {},
+        "attachment_policy": {
+            "accepted_kinds": [],
+            "usages": [],
+            "bindable_fields": [],
+            "current_message_only": True,
+            "explicit_user_intent_required": True,
+        },
     }
     if include_draft_contract:
         runtime["draft_contract"] = {
@@ -271,7 +285,7 @@ def test_model_visible_policy_prompt_distinguishes_confirm_and_server_policy_rou
             ),
         ),
     )
-    prompt = OrchestratorPromptPayloadBuilder(
+    prompt = ContextAssembler(
         SkillInjectionManager(skill_registry)
     ).system_prompt(context, ["food_profile"])
 

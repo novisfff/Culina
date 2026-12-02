@@ -514,7 +514,10 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                         attempt_index=1,
                         mode="stream",
                         model=self.model_name,
-                        request_messages=[SystemMessage(content=system), HumanMessage(content=user)],
+                        request_messages=[
+                            SystemMessage(content=system),
+                            HumanMessage(content=user.text if isinstance(user, ProviderUserInput) else str(user)),
+                        ],
                         request_tools=[],
                         request_options={"mode": "stream"},
                     )
@@ -1085,7 +1088,10 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                         attempt_index=1,
                         mode="stream",
                         model=self.model_name,
-                        request_messages=[SystemMessage(content=system), HumanMessage(content=user)],
+                        request_messages=[
+                            SystemMessage(content=system),
+                            HumanMessage(content=user.text if isinstance(user, ProviderUserInput) else str(user)),
+                        ],
                         request_tools=[{"name": tool.name} for tool in available_tools],
                         request_options={"mode": "stream"},
                     )

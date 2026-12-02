@@ -214,9 +214,11 @@ def _recipe_cook_policy_tool_registry() -> ToolRegistry:
     register_fake_tool("human.request_input", side_effect="control", handler=read_handler)
     register_fake_tool("workspace.read_artifact", side_effect="read", handler=read_handler)
     register_fake_tool("family.read_context", side_effect="read", handler=read_handler)
+    register_fake_tool("kitchen.read_planning_snapshot", side_effect="read", handler=read_handler)
     register_fake_tool("recipe.search", side_effect="read", handler=read_handler)
     register_fake_tool("recipe.read_by_id", side_effect="read", handler=read_handler)
     register_fake_tool("recipe.preview_cook", side_effect="read", handler=preview_handler)
+    register_fake_tool("recipe.batch_preview_cook", side_effect="read", handler=read_handler)
     register_fake_tool(
         "recipe.create_cook_draft",
         side_effect="draft",
@@ -1645,7 +1647,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             request_messages = stream_client.stream.call_args_list[0].args[0]
             self.assertEqual([message["role"] for message in request_messages[:3]], ["system", "user", "user"])
             self.assertEqual(request_messages[1]["content"], "stable primer")
-            self.assertEqual(request_messages[2]["content"], [{"type": "text", "text": "runtime turn"}])
+            self.assertEqual(request_messages[2]["content"], "runtime turn")
 
         def test_openai_sdk_request_keeps_images_on_runtime_user_message(self) -> None:
             provider, transport = make_transport_chat_provider(
@@ -2162,12 +2164,16 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             ).run(context)
 
             self.assertEqual(result.status, "completed")
-            self.assertEqual(provider.tool_names_by_call[0], ["human.request_input", "skill.inject"])
+            self.assertEqual(
+                provider.tool_names_by_call[0],
+                ["human.request_input", "kitchen.read_planning_snapshot", "skill.inject"],
+            )
             self.assertEqual(provider.skill_inject_enums_by_call[0], sorted(MAIN_WORKSPACE_ALLOWED_SKILL_KEYS))
             self.assertIn("inventory_analysis", provider.skill_inject_enums_by_call[0])
             self.assertNotIn("cooking_assistant", provider.skill_inject_enums_by_call[0])
             self.assertNotIn("inventory-analysis", provider.skill_inject_enums_by_call[0])
-            self.assertEqual(provider.skill_inject_max_items_by_call, [4, 2])
+            # Static skill.inject schema keeps maxItems constant for KV-cache prefix stability
+            self.assertEqual(provider.skill_inject_max_items_by_call, [4, 4])
             self.assertIn("meal_plan.create_draft", provider.tool_names_by_call[1])
             self.assertIn("shopping.create_draft", provider.tool_names_by_call[1])
             self.assertIn("script.validate_meal_plan", provider.tool_names_by_call[1])
@@ -2436,14 +2442,15 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(result.status, "completed")
-            self.assertNotIn("skill.inject", provider.tool_names)
+            # skill.inject stays statically exposed for KV-cache prefix stability; budget is enforced at runtime
+            self.assertIn("skill.inject", provider.tool_names)
             self.assertIn("human.request_input", provider.tool_names)
             self.assertEqual(provider.inject_result["code"], "skill_budget_exhausted")
             self.assertEqual(provider.inject_result["alreadyInjected"], [])
             self.assertEqual(result.context_summary["orchestrator"]["budget"]["maxBusinessSkillsPerRun"], 1)
             self.assertEqual(result.context_summary["orchestrator"]["injectedSkills"], ["meal_plan"])
 
-        def test_skill_inject_result_hides_skill_inject_when_budget_is_filled(self) -> None:
+        def test_skill_inject_result_keeps_stable_tool_prefix_when_budget_is_filled(self) -> None:
             class FilledBudgetProvider(BaseChatProvider):
                 model_name = "orchestrator-filled-skill-budget-model"
 
@@ -2505,8 +2512,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "completed")
             self.assertIn("skill.inject", provider.tool_names_by_call[0])
-            self.assertNotIn("skill.inject", provider.inject_result["availableTools"])
-            self.assertNotIn("skill.inject", provider.tool_names_by_call[1])
+            self.assertIn("skill.inject", provider.inject_result["availableTools"])
+            self.assertIn("skill.inject", provider.tool_names_by_call[1])
             self.assertIn("meal_plan.create_draft", provider.inject_result["availableTools"])
 
         def test_orchestrator_uses_profile_total_tool_budget(self) -> None:
@@ -3023,7 +3030,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ),
             )
 
-            prompt = agent.prompt_payload_builder.system_prompt(context, [])
+            prompt = agent.context_assembler.system_prompt(context, [])
 
             self.assertIn("skill.yaml:key", prompt)
             self.assertIn("必须写 inventory_analysis", prompt)
@@ -3057,7 +3064,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ),
             )
 
-            prompt = agent.prompt_payload_builder.system_prompt(context, [])
+            prompt = agent.context_assembler.system_prompt(context, [])
 
             self.assertIn("适合 Markdown 渲染的轻量结构", prompt)
             self.assertIn("短段落、空行、- 列表、编号步骤和 **关键词**", prompt)
@@ -3176,7 +3183,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 skill_registry=build_workspace_skill_registry(),
             )
 
-            payload = agent.prompt_payload_builder.user_payload(context, ["recipe_draft"], [])
+            payload = agent.context_assembler.runtime_context(context, ["recipe_draft"], [])
             serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
             self.assertIn("draft-compact", serialized)
@@ -3343,7 +3350,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     max_rounds: int = 8,
                 ) -> ChatProviderResult:
                     del max_rounds
-                    self.payloads.append(json.loads(user))
+                    self.payloads.append(decode_provider_user_payload(user))
                     self.systems.append(system)
                     self.tool_names_by_round.append(_tool_names(tools))
                     self.inject_result = tool_handler("skill.inject", {"skills": ["recipe_draft"], "reason": "需要生成菜谱草稿"})
@@ -3425,8 +3432,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertIn("workspace.read_artifact", provider.systems[0])
             self.assertEqual(initial_metadata["allowedDraftTypes"], [])
 
-            active_payload = agent.prompt_payload_builder.user_payload(context, ["recipe_draft"], [])
-            active_prompt = agent.prompt_payload_builder.system_prompt(context, ["recipe_draft"])
+            active_payload = agent.context_assembler.runtime_context(context, ["recipe_draft"], [])
+            active_prompt = agent.context_assembler.system_prompt(context, ["recipe_draft"])
             self.assertEqual(active_payload["allowedDraftTypes"], ["recipe"])
             active_metadata = prompt_contract_metadata(active_prompt)
             self.assertTrue(active_metadata["includeDraftContract"])
@@ -4941,7 +4948,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                                 "resumeHint": {"expectedField": "days"},
                             },
                         )
-                    payload = json.loads(user)
+                    payload = decode_provider_user_payload(user)
                     self.resume_injected_skills = payload.get("injectedSkills") or []
                     self.resume_artifacts = [*(payload.get("artifacts") or []), *(payload.get("currentRunArtifacts") or [])]
                     text = "好的，我按三天继续整理。"
