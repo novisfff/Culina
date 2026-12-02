@@ -38,7 +38,11 @@ describe('Food legacy style cleanup', () => {
 
   it('uses the shared form action layout for quick meal footer buttons', () => {
     const foodStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-workspace.css'), 'utf8');
+    const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
+    expect(foodDetailStyles).toContain('.food-quick-meal-modal.workspace-modal');
+    expect(foodDetailStyles).toContain('.food-quick-meal-date-strip');
+    expect(foodDetailStyles).toContain('.food-quick-meal-segments');
     expect(foodStyles).not.toContain('.food-quick-meal-actions .ui-form-actions-row');
     expect(foodStyles).not.toContain('.food-quick-meal-actions .ui-form-actions-spacer');
     expect(foodStyles).not.toContain('.food-quick-meal-actions .solid-button');

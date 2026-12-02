@@ -79,10 +79,6 @@ function NavigationHarness({
     ingredientNavigationRequestIdRef: nav.ingredientNavigationRequestIdRef,
     setIngredientNavigationRequest: nav.setIngredientNavigationRequest,
     navigate: navigate as never,
-    setHomeRestockShoppingItemId: vi.fn(),
-    setHomeRestockForm: vi.fn(),
-    setHomeMealDetailId: vi.fn(),
-    ingredients: [],
     openIngredientShoppingDialog,
   });
 

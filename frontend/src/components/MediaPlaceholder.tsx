@@ -107,6 +107,7 @@ export function MediaWithPlaceholder(props: {
   const [activeSrc, setActiveSrc] = useState(props.src ?? null);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const renewalAttempted = useRef(false);
   const sourceGeneration = useRef(0);
   const imageLoading = props.loading ?? 'lazy';
@@ -143,9 +144,17 @@ export function MediaWithPlaceholder(props: {
     sourceGeneration.current = generation;
     const source = props.src ?? null;
     renewalAttempted.current = false;
+    const img = imgRef.current;
+    const alreadyLoaded = Boolean(
+      source &&
+        img &&
+        img.getAttribute('src') === source &&
+        img.complete &&
+        img.naturalWidth > 0,
+    );
     setActiveSrc(source);
     setFailed(false);
-    setLoaded(false);
+    setLoaded(alreadyLoaded);
     if (source && imageLoading === 'eager' && shouldRenewMediaUrl(source)) {
       void renewActiveSource(source, generation).then((renewed) => {
         if (!renewed) applyTerminalFailure();
@@ -157,6 +166,21 @@ export function MediaWithPlaceholder(props: {
       }
     };
   }, [imageLoading, props.src]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (
+      activeSrc &&
+      !failed &&
+      !loaded &&
+      img &&
+      img.getAttribute('src') === activeSrc &&
+      img.complete &&
+      img.naturalWidth > 0
+    ) {
+      setLoaded(true);
+    }
+  }, [activeSrc, failed, loaded]);
 
   const state: MediaPlaceholderState | 'loaded' = !activeSrc ? 'empty' : failed ? 'error' : loaded ? 'loaded' : 'loading';
   const label =
@@ -180,6 +204,7 @@ export function MediaWithPlaceholder(props: {
       {state !== 'loaded' && <MediaPlaceholder state={state} label={label} showLabel={props.showLabel} />}
       {activeSrc && !failed && (
         <img
+          ref={imgRef}
           src={activeSrc}
           srcSet={activeSrc === props.src ? props.srcSet : undefined}
           sizes={activeSrc === props.src ? props.sizes : undefined}

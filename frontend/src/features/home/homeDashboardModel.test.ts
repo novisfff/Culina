@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type {
   ActivityHighlight,
   Food,
@@ -17,17 +17,13 @@ import {
   advanceRecommendationCursor,
   buildHomeDashboardViewModel,
   buildHomeHighlightsViewModel,
+  buildHomeRecommendationsState,
   buildHomeRequiredActions,
-  buildHomeRestockForm,
-  findShoppingIngredient,
+  buildHomeWeekPlanState,
   homeHighlightIcon,
   getDashboardPlanProgress,
-  matchIngredientByExactName,
   formatDashboardPlanRange,
-  parsePositiveNumber,
-  resolveExpiryDateFromDays,
   resolveHomeHighlightActor,
-  resolveInventoryStatusForStorage,
   selectCircularWindow,
 } from './homeDashboardModel';
 
@@ -90,97 +86,56 @@ describe('homeDashboardModel', () => {
     expect(getDashboardPlanProgress([{ ...base, status: 'cooked', meal_log_id: null }])).toEqual({ totalCount: 1, recordedCount: 0, pendingCount: 1, label: '1 项安排', state: 'planned' });
   });
 
-  it('builds restock defaults from matched ingredient', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-06-01T08:00:00.000Z'));
+  it('formats dashboard plan week ranges', () => {
+    expect(formatDashboardPlanRange({ start: '2026-06-01', end: '2026-06-07' })).toBe('6月1日 - 6月7日');
+  });
 
-    const form = buildHomeRestockForm(shoppingItem, [ingredient]);
-
-    expect(form).toMatchObject({
-      ingredientId: 'ingredient-1',
-      ingredientQuery: '鸡蛋',
-      quantity: '6',
-      unit: '个',
-      purchaseDate: '2026-06-01',
-      storageLocation: '冷藏',
-      expiryInputMode: 'days',
-      expiryDays: '14',
-      expiryDate: '2026-06-15',
-      status: 'fresh',
-      notes: '来自采购提醒：库存不足',
+  it('derives recommendations and week plan query phases including stale refresh and placeholder switching', () => {
+    expect(buildHomeRecommendationsState({ data: undefined, isLoading: true, isError: false, isFetching: true })).toEqual({
+      phase: 'loading',
+      hasRefreshError: false,
+      isRefreshing: true,
+    });
+    expect(buildHomeRecommendationsState({ data: undefined, isLoading: false, isError: true, isFetching: false })).toEqual({
+      phase: 'error',
+      hasRefreshError: false,
+      isRefreshing: false,
+    });
+    expect(buildHomeRecommendationsState({
+      data: { target_meal_type: 'dinner', target_date: '2026-07-12', items: [] },
+      isLoading: false,
+      isError: true,
+      isFetching: false,
+    })).toEqual({
+      phase: 'empty',
+      hasRefreshError: true,
+      isRefreshing: false,
     });
 
-    vi.useRealTimers();
-  });
-
-  it('handles standalone dashboard helpers', () => {
-    expect(formatDashboardPlanRange({ start: '2026-06-01', end: '2026-06-07' })).toBe('6月1日 - 6月7日');
-    expect(resolveInventoryStatusForStorage(' 冷冻 ')).toBe('frozen');
-    expect(resolveInventoryStatusForStorage('冷藏')).toBe('fresh');
-    expect(resolveExpiryDateFromDays('2026-06-01', '3')).toBe('2026-06-04');
-    expect(resolveExpiryDateFromDays('2026-06-01', '0')).toBe('');
-    expect(parsePositiveNumber(' 1.5 ')).toBe(1.5);
-    expect(parsePositiveNumber('0')).toBeNull();
-  });
-
-  it('resolves shopping ingredients by id first and rejects substring collisions', () => {
-    const milk = { ...ingredient, id: 'ingredient-milk', name: '牛奶' };
-    const cereal = { ...ingredient, id: 'ingredient-cereal', name: '牛奶麦片' };
-    const oil = { ...ingredient, id: 'ingredient-oil', name: '油' };
-    const soy = { ...ingredient, id: 'ingredient-soy', name: '酱油' };
-
-    expect(
-      findShoppingIngredient(
-        { ...shoppingItem, id: 's1', title: '被改过的标题', ingredient_id: milk.id, target_type: 'ingredient' },
-        [milk, cereal]
-      )?.id
-    ).toBe(milk.id);
-    expect(
-      findShoppingIngredient(
-        { ...shoppingItem, id: 's2', title: '牛奶麦片', ingredient_id: null, target_type: 'ingredient' },
-        [milk, cereal]
-      )?.id
-    ).toBe(cereal.id);
-    expect(
-      findShoppingIngredient(
-        { ...shoppingItem, id: 's3', title: '牛奶', ingredient_id: null, target_type: 'ingredient' },
-        [milk, cereal]
-      )?.id
-    ).toBe(milk.id);
-    expect(
-      findShoppingIngredient(
-        { ...shoppingItem, id: 's4', title: '有机鸡蛋', ingredient_id: null, target_type: 'ingredient' },
-        [ingredient]
-      )
-    ).toBeNull();
-    expect(
-      findShoppingIngredient(
-        { ...shoppingItem, id: 's5', title: '酱油', ingredient_id: null, target_type: 'ingredient' },
-        [oil, soy]
-      )?.id
-    ).toBe(soy.id);
-    expect(
-      findShoppingIngredient(
-        { ...shoppingItem, id: 's6', title: '油', ingredient_id: null, target_type: 'ingredient' },
-        [oil, soy]
-      )?.id
-    ).toBe(oil.id);
-  });
-
-  it('matches restock free-text with exact normalized name only (no substring)', () => {
-    const milk = { ...ingredient, id: 'ingredient-milk', name: '牛奶' };
-    const cereal = { ...ingredient, id: 'ingredient-cereal', name: '牛奶麦片' };
-    const oil = { ...ingredient, id: 'ingredient-oil', name: '油' };
-    const soy = { ...ingredient, id: 'ingredient-soy', name: '酱油' };
-
-    expect(matchIngredientByExactName('牛奶', [milk, cereal])?.id).toBe(milk.id);
-    expect(matchIngredientByExactName(' 牛奶 ', [milk, cereal])?.id).toBe(milk.id);
-    expect(matchIngredientByExactName('牛奶麦片', [milk, cereal])?.id).toBe(cereal.id);
-    expect(matchIngredientByExactName('牛', [milk, cereal])).toBeNull();
-    expect(matchIngredientByExactName('有机牛奶', [milk, cereal])).toBeNull();
-    expect(matchIngredientByExactName('油', [oil, soy])?.id).toBe(oil.id);
-    expect(matchIngredientByExactName('酱油', [oil, soy])?.id).toBe(soy.id);
-    expect(matchIngredientByExactName('', [milk])).toBeNull();
+    expect(buildHomeWeekPlanState({ hasData: false, isLoading: true, isError: false, isFetching: true })).toEqual({
+      phase: 'loading',
+      hasRefreshError: false,
+      isRefreshing: true,
+      isPlaceholderData: false,
+    });
+    expect(buildHomeWeekPlanState({ hasData: false, isLoading: false, isError: true, isFetching: false })).toEqual({
+      phase: 'error',
+      hasRefreshError: false,
+      isRefreshing: false,
+      isPlaceholderData: false,
+    });
+    expect(buildHomeWeekPlanState({
+      hasData: true,
+      isLoading: false,
+      isError: false,
+      isFetching: true,
+      isPlaceholderData: true,
+    })).toEqual({
+      phase: 'ready',
+      hasRefreshError: false,
+      isRefreshing: true,
+      isPlaceholderData: true,
+    });
   });
 
   it('builds dashboard view model from prepared inventory action groups', () => {

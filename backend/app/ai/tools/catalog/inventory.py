@@ -14,6 +14,7 @@ from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import (
     DAYS_INPUT,
     DAYS_LIMIT_INPUT,
+    INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA,
     INVENTORY_OPERATION_DRAFT_SCHEMA,
     LIMIT_INPUT,
     draft_input_schema,
@@ -1191,7 +1192,7 @@ def register_inventory_tools(registry: ToolRegistry) -> None:
         description="生成消耗或销毁库存的可编辑草稿，不直接写入库存。统一入库请使用 inventory.create_intake_draft。",
         side_effect="draft",
         handler=inventory_create_operation_draft,
-        input_schema=draft_input_schema(INVENTORY_OPERATION_DRAFT_SCHEMA),
+        input_schema=draft_input_schema(INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA),
         output_schema=draft_output_schema(INVENTORY_OPERATION_DRAFT_SCHEMA),
         draft_types=["inventory_operation"],
     )

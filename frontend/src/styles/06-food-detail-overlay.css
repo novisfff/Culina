@@ -973,3 +973,192 @@
     color: #6c5d53;
   }
 }
+
+/* Shared FoodQuickMealDialog (cook confirmation modal opened from Home, Eat, and Food) */
+.food-quick-meal-modal.workspace-modal {
+  width: min(440px, calc(100vw - 28px));
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-lg);
+}
+
+.food-quick-meal-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.food-quick-meal-hero {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+}
+
+.food-quick-meal-cover {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--surface-strong);
+  color: var(--accent-strong);
+  font-size: var(--text-base);
+  font-weight: 700;
+}
+
+.food-quick-meal-cover img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.food-quick-meal-cover .media-placeholder {
+  gap: 0;
+}
+
+.food-quick-meal-cover .media-placeholder-label,
+.food-quick-meal-cover .media-placeholder-glow,
+.food-quick-meal-cover .media-placeholder-spark {
+  display: none;
+}
+
+.food-quick-meal-copy {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.food-quick-meal-copy strong,
+.food-quick-meal-copy small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.food-quick-meal-copy strong {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.food-quick-meal-copy small {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.food-quick-meal-field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.food-quick-meal-field > span {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.food-quick-meal-date-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.food-quick-meal-date-strip button,
+.food-quick-meal-segments button {
+  appearance: none;
+  min-width: 0;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--text-soft);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.food-quick-meal-date-strip button:hover:not(.active),
+.food-quick-meal-segments button:hover:not(.active) {
+  background: var(--surface-warm);
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.food-quick-meal-date-strip button {
+  display: grid;
+  min-height: 54px;
+  gap: 3px;
+  align-content: center;
+  justify-items: center;
+  padding: 6px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.food-quick-meal-date-strip span {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.food-quick-meal-date-strip strong {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.food-quick-meal-segments {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.food-quick-meal-segments button {
+  min-height: var(--control-height);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+}
+
+.food-quick-meal-date-strip button.active,
+.food-quick-meal-segments button.active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.food-quick-meal-date-strip button:disabled,
+.food-quick-meal-segments button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.food-quick-meal-field .touch-stepper-main {
+  grid-template-columns: var(--tap-min) minmax(0, 1fr) var(--tap-min);
+}
+
+.food-quick-meal-field .touch-stepper-button {
+  width: var(--tap-min);
+  min-width: var(--tap-min);
+}
+
+@media (max-width: 767px) {
+  .food-quick-meal-modal.workspace-modal {
+    width: 100%;
+  }
+
+  .food-quick-meal-date-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .food-quick-meal-segments button {
+    min-height: var(--tap-min);
+  }
+}

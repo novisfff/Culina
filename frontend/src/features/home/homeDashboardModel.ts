@@ -3,10 +3,7 @@ import type {
   ActivityHighlightsResponse,
   FoodPlanItem,
   FoodRecommendations,
-  Ingredient,
-  IngredientExpiryMode,
   InventoryItem,
-  InventoryStatus,
   MealLog,
   MealType,
   Recipe,
@@ -18,24 +15,30 @@ import {
   selectHomeInventoryActionGroups,
   type InventoryActionGroup,
 } from '../inventory/inventoryActionModel';
-import { addDateKeyDays, todayKey } from '../../lib/date';
+import { addDateKeyDays } from '../../lib/date';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
 import { formatDate, getFoodCover } from '../../lib/ui';
 
 export const DASHBOARD_PLAN_MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
-export type HomeRestockFormState = {
-  ingredientId: string;
-  ingredientQuery: string;
-  quantity: string;
-  unit: string;
-  purchaseDate: string;
-  storageLocation: string;
-  expiryInputMode: IngredientExpiryMode;
-  expiryDays: string;
-  expiryDate: string;
-  status: InventoryStatus;
-  notes: string;
+export type HomeInventoryAlert = {
+  id: string;
+  title: string;
+  detail: string;
+  tone: 'warning' | 'danger';
+};
+
+export type HomeRecommendationsState = {
+  phase: 'loading' | 'empty' | 'ready' | 'error';
+  hasRefreshError: boolean;
+  isRefreshing: boolean;
+};
+
+export type HomeWeekPlanState = {
+  phase: 'loading' | 'ready' | 'error';
+  hasRefreshError: boolean;
+  isRefreshing: boolean;
+  isPlaceholderData: boolean;
 };
 
 export type DashboardStat = {
@@ -190,81 +193,55 @@ export function homeHighlightIcon(kind: string): DashboardIconName {
   return HOME_HIGHLIGHT_ICONS[kind] ?? 'family';
 }
 
+export function buildHomeRecommendationsState(input: {
+  data?: FoodRecommendations | null;
+  isLoading: boolean;
+  isError: boolean;
+  isFetching: boolean;
+}): HomeRecommendationsState {
+  if (input.data) {
+    return {
+      phase: input.data.items.length === 0 ? 'empty' : 'ready',
+      hasRefreshError: input.isError,
+      isRefreshing: input.isFetching,
+    };
+  }
+  return {
+    phase: input.isError ? 'error' : input.isLoading || input.isFetching ? 'loading' : 'empty',
+    hasRefreshError: false,
+    isRefreshing: input.isFetching,
+  };
+}
+
+export function buildHomeWeekPlanState(input: {
+  hasData: boolean;
+  isLoading: boolean;
+  isError: boolean;
+  isFetching: boolean;
+  isPlaceholderData?: boolean;
+}): HomeWeekPlanState {
+  if (input.hasData) {
+    return {
+      phase: 'ready',
+      hasRefreshError: input.isError,
+      isRefreshing: input.isFetching,
+      isPlaceholderData: Boolean(input.isPlaceholderData),
+    };
+  }
+  return {
+    phase: input.isError ? 'error' : input.isLoading || input.isFetching ? 'loading' : 'ready',
+    hasRefreshError: false,
+    isRefreshing: input.isFetching,
+    isPlaceholderData: Boolean(input.isPlaceholderData),
+  };
+}
+
 export function formatDashboardPlanRange(range: { start: string; end: string }) {
   const format = (dateKey: string) => {
     const [, month, day] = dateKey.split('-');
     return `${Number(month)}月${Number(day)}日`;
   };
   return `${format(range.start)} - ${format(range.end)}`;
-}
-
-export function resolveInventoryStatusForStorage(storageLocation: string): InventoryStatus {
-  return storageLocation.trim() === '冷冻' ? 'frozen' : 'fresh';
-}
-
-export function resolveExpiryDateFromDays(purchaseDate: string, expiryDays: string) {
-  const safeDays = Number(expiryDays);
-  if (!purchaseDate || !Number.isFinite(safeDays) || safeDays <= 0) {
-    return '';
-  }
-  return addDateKeyDays(purchaseDate, safeDays);
-}
-
-export function parsePositiveNumber(value: string) {
-  const numeric = Number(value.trim());
-  return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
-}
-
-export function findShoppingIngredient(item: ShoppingListItem, ingredients: Ingredient[]) {
-  // Prefer stable target binding. Food/free-text rows never resolve to an ingredient.
-  if (item.target_type === 'food' || item.target_type === 'free_text' || item.food_id) {
-    return null;
-  }
-  if (item.target_type === 'ingredient' && item.ingredient_id) {
-    return ingredients.find((ingredient) => ingredient.id === item.ingredient_id) ?? null;
-  }
-  if (item.ingredient_id) {
-    return ingredients.find((ingredient) => ingredient.id === item.ingredient_id) ?? null;
-  }
-  // Legacy title-only rows: normalized exact-name equality only, never includes/substring.
-  const title = item.title.trim();
-  if (!title) {
-    return null;
-  }
-  return ingredients.find((ingredient) => ingredient.name.trim() === title) ?? null;
-}
-
-/** Exact normalized name match for restock free-text binding (no substring). */
-export function matchIngredientByExactName(query: string, ingredients: Ingredient[]) {
-  const title = query.trim();
-  if (!title) {
-    return null;
-  }
-  return ingredients.find((ingredient) => ingredient.name.trim() === title) ?? null;
-}
-
-export function buildHomeRestockForm(item: ShoppingListItem, ingredients: Ingredient[]): HomeRestockFormState {
-  const ingredient = findShoppingIngredient(item, ingredients);
-  const purchaseDate = todayKey();
-  const expiryInputMode = ingredient?.default_expiry_mode ?? 'none';
-  const expiryDays =
-    expiryInputMode === 'days' && ingredient?.default_expiry_days !== null && ingredient?.default_expiry_days !== undefined
-      ? String(ingredient.default_expiry_days)
-      : '';
-  const storageLocation = ingredient?.default_storage || '冷藏';
-  return {
-    ingredientId: ingredient?.id ?? '',
-    ingredientQuery: ingredient?.name ?? item.title,
-    quantity: String(item.quantity || 1),
-    unit: item.unit || ingredient?.default_unit || '个',
-    purchaseDate,
-    storageLocation,
-    expiryInputMode,
-    expiryDays,
-    expiryDate: expiryInputMode === 'days' ? resolveExpiryDateFromDays(purchaseDate, expiryDays) : '',
-    status: resolveInventoryStatusForStorage(storageLocation),
-    notes: item.reason ? `来自采购提醒：${item.reason}` : '来自首页采购提醒',
-  };
 }
 
 export function buildHomeDashboardViewModel(input: {

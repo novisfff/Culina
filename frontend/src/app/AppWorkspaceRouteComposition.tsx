@@ -34,15 +34,14 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation,
     snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation,
     mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations,
-    dashboardRecommendationItems, homeInventoryActionGroups, hasLaterInventoryActionGroups,
-    hasFullListInventoryActionGroups, homeRequiredActions, hasMoreHomeActions, activeFoodPlanItems,
-    foodRecommendations, pendingShoppingCount, pendingShoppingPreview, homeHighlightsViewModel,
-    selectedDashboardPlanDay, selectedDashboardPlanDateLabel, selectedPlanSummary, homeBusinessDateKey,
+    dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions,
+    foodRecommendations, homeRecommendationsState, homeWeekPlanState, homeHighlightsViewModel,
+    selectedDashboardPlanDay, selectedPlanSummary, homeBusinessDateKey,
     recordMeal, loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation,
-    startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog,
-    openHomePlanAddEmptyDialog, openHomePlanDetail, openHomeRestock, handleOpenActionGroup,
-    openIngredientShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake,
-    openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, openReconciliation,
+    startRecommendedRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog,
+    openHomePlanAddEmptyDialog, openHomePlanDetail, handleOpenActionGroup,
+    openIngredientsCatalog, openIngredientShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake,
+    openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, retryHomeRecommendations, retryHomeFoodPlan, openReconciliation,
     foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen,
     user, membership, family, familyQuery, familyQueryError, currentUser, familyHeroImageUrl, familyStatCards,
     currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner,
@@ -59,6 +58,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
 
           home: (
           <AppHomeWorkspaceRoute
+            isPhoneViewport={isPhoneViewport}
             inventoryFeedback={homeInventoryReadState.canSuggest ? undefined : <HomeInventoryFeedback state={homeInventoryReadState} onRetry={onRetryHomeInventory} />}
             sidebarFamilyName={sidebarFamilyName}
             sidebarMotto={sidebarMotto}
@@ -72,21 +72,13 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             mobileRecommendations={mobileRecommendations}
             recommendationCount={dashboardRecommendationItems.length}
             foodRecommendations={foodRecommendations}
-            homeInventoryActionGroups={homeInventoryActionGroups}
-            hasLaterInventoryActionGroups={hasLaterInventoryActionGroups}
-            hasFullListInventoryActionGroups={hasFullListInventoryActionGroups}
+            recommendationsState={homeRecommendationsState}
+            weekPlanState={homeWeekPlanState}
             requiredActions={homeRequiredActions}
             hasMoreHomeActions={hasMoreHomeActions}
-            activeFoodPlanItems={activeFoodPlanItems}
-            foodPlanItems={foodPlanItems}
-            dashboardPlanDays={dashboardPlanDays}
             compactPlanDays={dashboardPlanDays}
             selectedDashboardPlanDay={selectedDashboardPlanDay}
-            selectedDashboardPlanDateLabel={selectedDashboardPlanDateLabel}
             selectedPlanSummary={selectedPlanSummary}
-            pendingShoppingCount={pendingShoppingCount}
-            pendingShoppingPreview={pendingShoppingPreview}
-            foodPlanWeekRange={foodPlanWeekRange}
             homeHighlights={homeHighlightsViewModel}
             foods={foods}
             recipes={recipes}
@@ -109,19 +101,17 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onViewRecord={() => mealRecordResultState.viewMeal()}
             onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
             onDismissRecord={() => mealRecordResultState.dismiss()}
-            createFoodPlanItem={(payload) => createFoodPlanItemMutation.mutateAsync(payload)}
             onNavigate={navigation.navigate}
             onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
             onNextDesktopRecommendations={showNextDesktopRecommendations}
             onNextMobileRecommendation={showNextMobileRecommendation}
             onStartRecommendedRecipe={startRecommendedRecipe}
-            onStartPlanRecipe={startPlanRecipe}
             onSelectedPlanDateChange={setSelectedDashboardPlanDate}
             onHomePlanAddDialogOpen={openHomePlanAddDialog}
             onHomePlanAddEmptyDialogOpen={openHomePlanAddEmptyDialog}
             onHomePlanDetailOpen={openHomePlanDetail}
-            onHomeRestockOpen={openHomeRestock}
             onOpenActionGroup={handleOpenActionGroup}
+            onOpenIngredientsCatalog={openIngredientsCatalog}
             onOpenIngredientShopping={openIngredientShopping}
             onOpenIngredientCreate={openIngredientCreate}
             onOpenIngredientPriority={openIngredientPriority}
@@ -129,6 +119,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onOpenFamilyActivity={openFamilyActivity}
             onOpenFullWeek={openFoodPlanWeek}
             onRetryHighlights={retryHomeHighlights}
+            onRetryRecommendations={retryHomeRecommendations}
+            onRetryFoodPlan={retryHomeFoodPlan}
             onOpenReconciliation={openReconciliation}
             onFoodPlanPreviousWeek={foodPlanWeekNavigation.previousWeek}
             onFoodPlanCurrentWeek={foodPlanWeekNavigation.currentWeek}

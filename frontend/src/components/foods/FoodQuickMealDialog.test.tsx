@@ -188,7 +188,7 @@ function renderFoodQuickMeal(options: {
 
 describe('FoodQuickMealDialog', () => {
   it('uses a static border-and-fill selection treatment for date and meal choices', () => {
-    const styles = readFileSync(resolve(__dirname, '../../styles/06-food-workspace.css'), 'utf8');
+    const styles = readFileSync(resolve(__dirname, '../../styles/06-food-detail-overlay.css'), 'utf8');
     const activeRule = styles.match(
       /\.food-quick-meal-date-strip button\.active,\n\.food-quick-meal-segments button\.active \{([^}]*)\}/,
     )?.[1];
@@ -324,5 +324,43 @@ describe('FoodQuickMealDialog', () => {
       servings: 4,
       source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemRowVersion: 2 },
     });
+  });
+
+  it('labels relative dates against todayDate instead of index 0 for past-window date lists', () => {
+    const view = attachRoot();
+    act(() => {
+      root?.render(
+        <FoodQuickMealDialog
+          dialog={{
+            action: 'cook',
+            date: '2026-07-12',
+            food: buildFood(),
+            mealType: 'dinner',
+            recipeId: 'recipe-1',
+            servings: 2,
+          }}
+          dateOptions={[
+            '2026-07-06',
+            '2026-07-07',
+            '2026-07-08',
+            '2026-07-09',
+            '2026-07-10',
+            '2026-07-11',
+            '2026-07-12',
+          ]}
+          todayDate="2026-07-12"
+          recipes={[buildRecipe()]}
+          onChange={vi.fn()}
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />,
+      );
+    });
+
+    const buttons = Array.from(view.querySelectorAll<HTMLButtonElement>('.food-quick-meal-date-strip button'));
+    expect(buttons[0]?.textContent).toContain('周一');
+    expect(buttons[0]?.textContent).not.toContain('今天');
+    expect(buttons[5]?.textContent).toContain('昨天');
+    expect(buttons[6]?.textContent).toContain('今天');
   });
 });
