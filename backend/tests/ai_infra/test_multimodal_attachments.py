@@ -24,7 +24,7 @@ from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITa
 from app.services.ai_operations.approval_requests import _initial_draft_payload_hash
 from app.services.ai_operations.registry import draft_operation_registry
 
-from ._support import AIAgentInfraTestCase, FakeChatProvider, patch_ai_workspace_provider
+from ._support import AIAgentInfraTestCase, FakeChatProvider, decode_provider_user_payload, patch_ai_workspace_provider
 
 
 class VisionFakeChatProvider(FakeChatProvider):
@@ -54,10 +54,9 @@ class AttachmentDraftFakeChatProvider(FakeChatProvider):
         trace_recorder=None,
     ) -> ChatProviderResult:
         del system, message_handler, tool_preview_handler, max_rounds, trace_recorder
-        payload_text = user.text if isinstance(user, ProviderUserInput) else str(user)
         if isinstance(user, ProviderUserInput):
             self.received_image_media_ids = [image.media_id for image in user.images]
-        payload = json.loads(payload_text)
+        payload = decode_provider_user_payload(user)
         attachments = payload.get("currentAttachments") if isinstance(payload.get("currentAttachments"), list) else []
         if not attachments:
             raise AssertionError("expected currentAttachments in provider payload")

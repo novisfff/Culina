@@ -38,7 +38,12 @@ _READ_TOOL_NAMES = {
     "shopping.read_pending",
     "shopping.read_by_id",
 }
-_RESOLUTION_TOOL_NAMES = {"ingredient.resolve_candidates", "purchasable.resolve_candidates"}
+_RESOLUTION_TOOL_NAMES = {
+    "ingredient.resolve_candidates",
+    "ingredient.batch_resolve",
+    "food.batch_resolve",
+    "purchasable.resolve_candidates",
+}
 _IDENTITY_ONLY_TOOL_NAMES = {"inventory.read_available_items", "inventory.read_low_stock_items"}
 _NEGATIVE_FAVORITE_PATTERNS = (
     r"(?:取消|不要|别|不再|不)\s*收藏",
@@ -354,28 +359,44 @@ def trusted_sources_from_tool_output(
     if not tool_call_id:
         return {}
     if tool_name in _RESOLUTION_TOOL_NAMES:
+        # Fail closed: narrowed `foodTypes` filters are model-chosen and cannot
+        # disambiguate ambiguous same-name foods on behalf of the user.
+        if output.get("filteredByFoodTypes") is True:
+            return {}
         versions: dict[str, int | str | None] = {}
         values: dict[str, dict[str, Any]] = {}
         for result in output.get("results") or []:
             if not isinstance(result, dict):
                 continue
-            for candidate in result.get("candidates") or []:
-                if not isinstance(candidate, dict):
-                    continue
-                entity_id = str(candidate.get("id") or "").strip()
-                if entity_id:
-                    if "rowVersion" in candidate:
-                        version = candidate.get("rowVersion")
-                    elif "row_version" in candidate:
-                        version = candidate.get("row_version")
-                    else:
-                        version = None
-                    versions[entity_id] = version
-                    candidate_name = normalize_intent_text(candidate.get("name"))
-                    values[entity_id] = {
-                        "entity_id": entity_id,
-                        **({"text": candidate_name} if candidate_name else {}),
-                    }
+            # Fail closed: only unambiguous single exact matches may become
+            # trusted auto-execution identities; semantic/ambiguous candidates
+            # must require explicit user confirmation.
+            if result.get("status") != "exact":
+                continue
+            candidates = [
+                candidate
+                for candidate in (result.get("candidates") or [])
+                if isinstance(candidate, dict)
+            ]
+            if len(candidates) != 1:
+                continue
+            candidate = candidates[0]
+            if candidate.get("matchType") != "exact":
+                continue
+            entity_id = str(candidate.get("id") or "").strip()
+            if entity_id:
+                if "rowVersion" in candidate:
+                    version = candidate.get("rowVersion")
+                elif "row_version" in candidate:
+                    version = candidate.get("row_version")
+                else:
+                    version = None
+                versions[entity_id] = version
+                candidate_name = normalize_intent_text(candidate.get("name"))
+                values[entity_id] = {
+                    "entity_id": entity_id,
+                    **({"text": candidate_name} if candidate_name else {}),
+                }
         return _trusted_tool_source(
             reference_id=str(tool_call_id),
             family_id=family_id,

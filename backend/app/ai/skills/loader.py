@@ -138,13 +138,9 @@ class SkillDirectoryLoader:
             intent=self._text(runtime.get("intent")) or key,
             agent_key=self._text(runtime.get("agent_key")) or f"{key}_agent",
             contract_version=version,
-            routing=self._routing_policy(
-                runtime.get("routing"),
-                version=version,
-                examples=self._runtime_list(runtime, "examples"),
-            ),
-            handoffs=self._handoff_policies(runtime.get("handoffs"), version=version),
-            attachment_policy=self._attachment_policy(runtime.get("attachment_policy"), version=version),
+            routing=self._routing_policy(runtime.get("routing")),
+            handoffs=self._handoff_policies(runtime.get("handoffs")),
+            attachment_policy=self._attachment_policy(runtime.get("attachment_policy")),
         )
         self._validate_manifest(manifest)
         self._validate_manifest_tools(manifest)
@@ -158,8 +154,8 @@ class SkillDirectoryLoader:
         runtime: dict[str, Any],
     ) -> int:
         version = runtime.get("version")
-        if version not in {2, 3, "2", "3"}:
-            raise ValueError(f"Skill {skill_dir.name} skill.yaml must declare version: 2 or 3")
+        if version not in {3, "3"}:
+            raise ValueError(f"Skill {skill_dir.name} skill.yaml must declare version: 3")
         runtime_keys = sorted(set(frontmatter).intersection(SKILL_RUNTIME_FRONTMATTER_KEYS))
         if runtime_keys:
             raise ValueError(
@@ -168,15 +164,7 @@ class SkillDirectoryLoader:
             )
         return int(version)
 
-    def _routing_policy(
-        self,
-        value: Any,
-        *,
-        version: int,
-        examples: list[str],
-    ) -> SkillRoutingPolicy:
-        if version == 2:
-            return SkillRoutingPolicy(modes=("default",), include_examples=tuple(examples))
+    def _routing_policy(self, value: Any) -> SkillRoutingPolicy:
         if not isinstance(value, dict):
             raise ValueError("skill.yaml routing must be a mapping for version 3")
         modes = tuple(self._list(value.get("modes"), field_name="skill.yaml routing.modes"))
@@ -204,9 +192,7 @@ class SkillDirectoryLoader:
             ),
         )
 
-    def _handoff_policies(self, value: Any, *, version: int) -> dict[str, SkillHandoffPolicy]:
-        if version == 2:
-            return {}
+    def _handoff_policies(self, value: Any) -> dict[str, SkillHandoffPolicy]:
         if value is None:
             return {}
         if not isinstance(value, dict):
@@ -241,9 +227,7 @@ class SkillDirectoryLoader:
             )
         return policies
 
-    def _attachment_policy(self, value: Any, *, version: int) -> SkillAttachmentPolicy:
-        if version == 2:
-            return SkillAttachmentPolicy()
+    def _attachment_policy(self, value: Any) -> SkillAttachmentPolicy:
         if not isinstance(value, dict):
             raise ValueError("skill.yaml attachment_policy must be a mapping for version 3")
         return SkillAttachmentPolicy(

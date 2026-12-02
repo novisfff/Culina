@@ -22,7 +22,7 @@ from app.ai.runtime.tooling import chat_tool_definition_to_model_tool, tool_erro
 from app.ai.workflows.orchestrator import SkillInjectionManager
 from app.ai.workflows.orchestrator.continuation import ContinuationValidationError, normalize_continuation
 from app.ai.workflows.orchestrator.draft_capture import prepare_tool_payload
-from app.ai.workflows.orchestrator.payloads import OrchestratorPromptPayloadBuilder
+from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.profiles import OrchestratorBudgetConfig, OrchestratorCapabilityPolicy
 from app.ai.workflows.compact_context import compact_artifacts
 from app.ai.workflows.runner_support.approval_resume import (
@@ -422,7 +422,7 @@ def test_execution_record_contains_machine_contracts() -> None:
 
 def test_prompt_uses_routing_records_before_injection_and_execution_records_after() -> None:
     registry = build_workspace_skill_registry()
-    builder = OrchestratorPromptPayloadBuilder(SkillInjectionManager(registry))
+    builder = ContextAssembler(SkillInjectionManager(registry))
     context = SkillContext(
         db=MagicMock(),
         family_id="family-contract-v3",

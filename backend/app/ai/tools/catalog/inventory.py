@@ -677,9 +677,11 @@ def _load_ingredient_low_stock_batches(context: ToolContext) -> list[InventoryIt
     raw_items = list(
         context.db.scalars(
             select(InventoryItem)
+            .join(Ingredient, InventoryItem.ingredient_id == Ingredient.id)
             .options(selectinload(InventoryItem.ingredient))
             .where(
                 InventoryItem.family_id == context.family_id,
+                Ingredient.family_id == context.family_id,
                 InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                 InventoryItem.ingredient_id.is_not(None),
                 remaining > 0,
@@ -690,7 +692,10 @@ def _load_ingredient_low_stock_batches(context: ToolContext) -> list[InventoryIt
     return [
         item
         for item in raw_items
-        if _is_tracked_inventory_item(item) and _is_low_stock_batch(item)
+        if item.ingredient is not None
+        and item.ingredient.family_id == context.family_id
+        and _is_tracked_inventory_item(item)
+        and _is_low_stock_batch(item)
     ]
 
 

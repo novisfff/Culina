@@ -39,7 +39,7 @@ DEFAULT_ORCHESTRATOR_PROMPT = OrchestratorPromptConfig(
         "不要使用 SKILL.md:name、目录 slug 或短横线形式。例如必须写 inventory_analysis，不能写 inventory-analysis。",
     ),
     tool_contract=(
-        "你不能调用未注入 Skill 的业务工具。",
+        "你不能调用未注入 Skill 的业务工具（基座只读工具如 kitchen.read_planning_snapshot 除外）。",
         "需要输出 result card 时，必须调用已授权且明确返回 card 的工具；不要用普通文本或自造 JSON 代替卡片。",
     ),
     draft_contract=(

@@ -623,7 +623,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     max_rounds: int = 8,
                 ) -> ChatProviderResult:
                     del system, message_handler, max_rounds
-                    payload = json.loads(user)
+                    payload = decode_provider_user_payload(user)
                     tool_handler("skill.inject", {"skills": ["inventory_analysis"], "reason": "需要确认库存单位换算"})
                     tools()
                     human_input_result = next(
@@ -731,7 +731,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     max_rounds: int = 8,
                 ) -> ChatProviderResult:
                     del system, tools, tool_handler, message_handler, max_rounds
-                    payload = json.loads(user)
+                    payload = decode_provider_user_payload(user)
                     assert "pending" + "Clarification" not in payload
                     return ChatProviderResult(
                         text="今晚可以优先安排一道清淡快手菜。",

@@ -23,10 +23,17 @@ from app.ai.workflows.orchestrator.continuation import normalize_continuation
 from app.ai.workflows.orchestrator.product_continuations import ContinuationBuildError, build_recipe_shortage_continuation
 from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
-from app.models.domain import Food, FoodPlanItem, Recipe
+from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.clock import today_for_family
-from app.services.inventory_usage import build_cook_inventory_plan, serialize_cook_preview_item
+from app.services.ingredient_units import UnitConversionError
+from app.services.inventory_usage import (
+    build_cook_inventory_plan,
+    load_available_inventory_by_ingredient,
+    load_presence_states_for_ingredients,
+    serialize_cook_preview_item,
+    tracks_quantity,
+)
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_recipe
 
@@ -372,6 +379,246 @@ def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[s
     return result
 
 
+def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    raw_ids = payload.get("recipeIds") if isinstance(payload.get("recipeIds"), list) else []
+    recipe_ids = list(dict.fromkeys(str(item).strip() for item in raw_ids if str(item).strip()))
+    if not recipe_ids:
+        raise ToolExecutionError("请至少提供一个菜谱 ID。", code="invalid_tool_payload")
+    servings_map = payload.get("servingsMap") if isinstance(payload.get("servingsMap"), dict) else {}
+
+    recipes = list(
+        context.db.scalars(
+            select(Recipe)
+            .options(selectinload(Recipe.ingredient_items))
+            .where(Recipe.family_id == context.family_id, Recipe.id.in_(recipe_ids))
+        )
+    )
+    recipes_by_id = {recipe.id: recipe for recipe in recipes}
+    unresolved_ids = [rid for rid in recipe_ids if rid not in recipes_by_id]
+    if unresolved_ids:
+        foreign_ids = list(
+            context.db.scalars(
+                select(Recipe.id).where(
+                    Recipe.id.in_(unresolved_ids),
+                    Recipe.family_id != context.family_id,
+                )
+            )
+        )
+        if foreign_ids:
+            raise ToolExecutionError(
+                "部分菜谱不属于当前家庭",
+                code="family_scope_violation",
+            )
+        if len(unresolved_ids) == len(recipe_ids):
+            raise ToolExecutionError(
+                "未找到指定菜谱",
+                code="unknown_entity_id",
+            )
+
+    today = today_for_family(context.family_id)
+    # Preload ingredients, available inventory batches, and presence states ONCE
+    # across the entire batch to avoid N+1 SQL queries inside the recipe loop.
+    all_ingredient_ids = sorted(
+        {
+            item.ingredient_id
+            for recipe in recipes
+            for item in recipe.ingredient_items
+            if item.ingredient_id
+        }
+    )
+    ingredients_by_id: dict[str, Ingredient] = (
+        {
+            ingredient.id: ingredient
+            for ingredient in context.db.scalars(
+                select(Ingredient).where(
+                    Ingredient.family_id == context.family_id,
+                    Ingredient.id.in_(all_ingredient_ids),
+                )
+            )
+        }
+        if all_ingredient_ids
+        else {}
+    )
+    inventory_by_ingredient = (
+        load_available_inventory_by_ingredient(
+            context.db,
+            family_id=context.family_id,
+            ingredient_ids=all_ingredient_ids,
+            today=today,
+            ingredients_by_id=ingredients_by_id,
+        )
+        if all_ingredient_ids
+        else {}
+    )
+    presence_ids = [
+        ingredient_id
+        for ingredient_id, ingredient in ingredients_by_id.items()
+        if not tracks_quantity(ingredient)
+    ]
+    presence_states_by_ingredient = (
+        load_presence_states_for_ingredients(
+            context.db,
+            family_id=context.family_id,
+            ingredient_ids=presence_ids,
+        )
+        if presence_ids
+        else {}
+    )
+
+    results: list[dict[str, Any]] = []
+    total_shortage_count = 0
+
+    for rid in recipe_ids:
+        recipe = recipes_by_id.get(rid)
+        if recipe is None:
+            continue
+        raw_servings = servings_map.get(rid)
+        if raw_servings is not None:
+            try:
+                servings = float(raw_servings)
+            except (TypeError, ValueError) as exc:
+                raise ToolExecutionError(f"菜谱 {rid} 的 servings 参数无效", code="invalid_tool_payload") from exc
+            if servings <= 0:
+                raise ToolExecutionError(f"菜谱 {rid} 的 servings 必须大于 0", code="invalid_tool_payload")
+        else:
+            servings = float(recipe.servings)
+
+        try:
+            preview, shortages = build_cook_inventory_plan(
+                context.db,
+                family_id=context.family_id,
+                recipe=recipe,
+                servings=servings,
+                today=today,
+                inventory_by_ingredient=inventory_by_ingredient,
+                presence_states_by_ingredient=presence_states_by_ingredient,
+                ingredients_by_id=ingredients_by_id,
+            )
+        except UnitConversionError as exc:
+            results.append(
+                {
+                    "recipeId": recipe.id,
+                    "title": recipe.title,
+                    "servings": servings,
+                    "defaultServings": recipe.servings,
+                    "rowVersion": row_version_int(recipe.row_version),
+                    "canCookNow": False,
+                    "matchedIngredientCount": 0,
+                    "totalIngredientCount": len(recipe.ingredient_items),
+                    "shortageCount": 0,
+                    "expiringMatchCount": 0,
+                    "expiringPriorityScore": 0,
+                    "shortages": [],
+                    "previewItems": [],
+                    "conversionError": str(exc),
+                }
+            )
+            continue
+        expiring_match_count = 0
+        expiring_priority_score = 0
+        matched_ingredient_count = 0
+        compact_preview: list[dict[str, Any]] = []
+
+        shortage_dicts: list[dict[str, Any]] = [
+            shortage.as_dict() if hasattr(shortage, "as_dict") else dict(shortage)
+            for shortage in shortages
+        ]
+        # `build_cook_inventory_plan` with `allow_partial_deduction=False` appends
+        # to `preview` strictly for satisfied ingredient rows, so counting per
+        # preview row remains accurate even when a recipe references the same
+        # ingredient across multiple rows.
+        for plan_item in preview:
+            uses_expiring = False
+            soonest_expiry_days: int | None = None
+            for deduction in plan_item.deductions:
+                expiry_date = getattr(deduction.item, "expiry_date", None)
+                if expiry_date is not None:
+                    days_left = (expiry_date - today).days
+                    if soonest_expiry_days is None or days_left < soonest_expiry_days:
+                        soonest_expiry_days = days_left
+                    if 0 <= days_left <= 5:
+                        uses_expiring = True
+                        expiring_priority_score += max(1, 6 - days_left)
+            if uses_expiring:
+                expiring_match_count += 1
+            ingredient_id = (
+                plan_item.ingredient.id
+                if plan_item.ingredient is not None and plan_item.ingredient.id in ingredients_by_id
+                else None
+            )
+            ingredient_name = (
+                plan_item.ingredient.name
+                if plan_item.ingredient is not None
+                else str(getattr(plan_item.ingredient_item, "ingredient_name", "") or "")
+            )
+            matched_ingredient_count += 1
+            compact_preview.append(
+                {
+                    "ingredientId": ingredient_id,
+                    "ingredientName": ingredient_name,
+                    "requestedQuantity": float(plan_item.requested_quantity),
+                    "unit": str(getattr(plan_item.ingredient_item, "unit", "") or ""),
+                    "deductionCount": len(plan_item.deductions),
+                    "usesExpiringBatch": uses_expiring,
+                    "soonestExpiryDays": soonest_expiry_days,
+                }
+            )
+
+        encoded_shortages = [
+            {
+                "ingredientId": (
+                    shortage.get("ingredient_id")
+                    if shortage.get("ingredient_id") in ingredients_by_id
+                    else None
+                ),
+                "ingredientName": str(shortage.get("ingredient_name") or ""),
+                "requiredQuantity": float(shortage.get("required_quantity") or 0),
+                "availableQuantity": float(shortage.get("available_quantity") or 0),
+                "missingQuantity": float(shortage.get("missing_quantity") or 0),
+                "unit": str(shortage.get("unit") or ""),
+                "shortageType": str(shortage.get("shortage_type") or "quantity"),
+            }
+            for shortage in shortage_dicts
+        ]
+        total_shortage_count += len(encoded_shortages)
+        total_ingredients = len(recipe.ingredient_items)
+        results.append(
+            {
+                "recipeId": recipe.id,
+                "title": recipe.title,
+                "servings": servings,
+                "defaultServings": recipe.servings,
+                "rowVersion": row_version_int(recipe.row_version),
+                "canCookNow": len(encoded_shortages) == 0,
+                "matchedIngredientCount": matched_ingredient_count,
+                "totalIngredientCount": total_ingredients,
+                "shortageCount": len(encoded_shortages),
+                "expiringMatchCount": expiring_match_count,
+                "expiringPriorityScore": expiring_priority_score,
+                "shortages": encoded_shortages,
+                "previewItems": compact_preview,
+            }
+        )
+
+    results.sort(
+        key=lambda item: (
+            1 if item.get("conversionError") else 0,
+            0 if item["canCookNow"] else 1,
+            -int(item["expiringPriorityScore"]),
+            int(item["shortageCount"]),
+            str(item["title"]),
+            str(item["recipeId"]),
+        )
+    )
+    return {
+        "count": len(results),
+        "rankedRecipeIds": [item["recipeId"] for item in results],
+        "missingRecipeIds": unresolved_ids,
+        "totalShortageCount": total_shortage_count,
+        "items": results,
+    }
+
+
 def recipe_create_cook_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     import logging
 
@@ -493,6 +740,45 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         output_types=["recipe_shortage"],
         requires_followup=True,
         followup_hint="做菜预览后必须说明库存扣减和缺料情况、请求补充信息，或生成 recipe_cook 草稿。",
+    )
+    register_tool(
+        registry,
+        name="recipe.batch_preview_cook",
+        display_name="批量做菜库存匹配预览",
+        description="单次批量预览最多 20 道候选菜谱的库存匹配、精确缺料与临期消耗优先分，适合多菜筛选和周计划汇总缺料。",
+        side_effect="read",
+        handler=recipe_batch_preview_cook,
+        input_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["recipeIds"],
+            "properties": {
+                "recipeIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {"type": "string", "minLength": 1},
+                },
+                "servingsMap": {
+                    "type": "object",
+                    "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
+                },
+            },
+        },
+        output_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["count", "rankedRecipeIds", "missingRecipeIds", "totalShortageCount", "items"],
+            "properties": {
+                "count": {"type": "integer", "minimum": 0},
+                "rankedRecipeIds": {"type": "array", "items": {"type": "string"}},
+                "missingRecipeIds": {"type": "array", "items": {"type": "string"}},
+                "totalShortageCount": {"type": "integer", "minimum": 0},
+                "items": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+        requires_followup=True,
+        followup_hint="批量做菜预览后必须结合临期优先分与缺料情况做筛选、说明缺料，或继续生成计划/做菜/购物草稿。",
     )
     register_tool(
         registry,

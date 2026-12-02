@@ -197,7 +197,7 @@ def get_ai_registry(auth: tuple = Depends(get_current_auth)) -> dict:
                 "draft_contract": manifest.draft_contract,
                 "route_hints": manifest.route_hints,
                 "tool_budget": manifest.tool_budget,
-                "completion_policy": manifest.completion_policy.to_catalog_record(),
+                "completion_policy": manifest.completion_policy.to_record(),
                 "approval_policy": manifest.approval_policy,
                 "intent": manifest.intent,
                 "agent_key": manifest.agent_key,

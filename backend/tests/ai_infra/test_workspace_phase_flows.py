@@ -38,7 +38,7 @@ class SourceOwnedFoodPlanContinuationProvider(BaseChatProvider):
         max_rounds: int = 8,
     ) -> ChatProviderResult:
         del system, max_rounds
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         self.active_calls += 1
         if self.active_calls == 1:
             tool_handler(

@@ -4,9 +4,9 @@ from typing import Any
 
 from app.ai.skills.base import SkillContext
 from app.ai.tools.base import ToolDefinition
+from app.ai.workflows.orchestrator.context_assembler import visible_tools
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionBundle, SkillInjectionManager
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
-from app.ai.workflows.orchestrator.tool_schemas import provider_visible_tools
 
 
 def skill_injection_request(payload: dict[str, Any]) -> tuple[list[str], str | None]:
@@ -70,29 +70,38 @@ def execute_skill_injection(
     requested_existing = [key for key in requested if key in state.active_skill_keys]
     requested_new_all = [key for key in requested if key not in state.active_skill_keys]
     max_business_skills = state.budget_config.max_business_skills_per_run
-    if requested_new_all and len(state.active_skill_keys) >= max_business_skills:
+    available_slots = max(0, max_business_skills - len(state.active_skill_keys))
+    if requested_new_all and len(requested_new_all) > available_slots:
         _record_skill_injection_trace(
             context=context,
             state=state,
             status="failed",
             payload={
                 "requested": requested,
+                "requestedNew": requested_new_all,
                 "activeSkillCount": len(state.active_skill_keys),
                 "maxBusinessSkills": max_business_skills,
+                "remainingSlots": available_slots,
             },
             error_code="skill_budget_exhausted",
             error_message="skill budget exhausted",
         )
+        error_text = (
+            f"本次任务最多注入 {max_business_skills} 个业务 Skill。"
+            if available_slots == 0
+            else f"本次任务最多注入 {max_business_skills} 个业务 Skill，当前剩余 {available_slots} 个槽位，无法一次注入 {len(requested_new_all)} 个新 Skill。"
+        )
         return {
-            "error": f"本次任务最多注入 {max_business_skills} 个业务 Skill。",
+            "error": error_text,
             "code": "skill_budget_exhausted",
+            "remainingSlots": available_slots,
+            "requestedNew": requested_new_all,
             "injectedSkills": [],
             "alreadyInjected": requested_existing,
             "availableTools": sorted(state.current_tool_names),
         }
 
-    available_slots = max(0, max_business_skills - len(state.active_skill_keys))
-    requested_new = requested_new_all[:available_slots]
+    requested_new = requested_new_all
     state.active_skill_keys, added = injection_manager.inject(state.active_skill_keys, requested_new)
     state.budget_config = injection_manager.budget_config_for(
         state.active_skill_keys,
@@ -118,7 +127,7 @@ def execute_skill_injection(
         context,
         state.capability_policy,
     )
-    next_tools = provider_visible_tools(next_tools, injection_manager=injection_manager, state=state)
+    next_tools = visible_tools(next_tools, injection_manager=injection_manager, state=state)
     return {
         "injectedSkills": [_injected_skill_payload(bundle) for bundle in added],
         "alreadyInjected": requested_existing,

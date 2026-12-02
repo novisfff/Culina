@@ -9,11 +9,13 @@ context_policy:
 - meal_plan
 allowed_tools:
 - family.read_context
+- kitchen.read_planning_snapshot
 - human.request_input
 - workspace.read_artifact
 - recipe.search
 - recipe.read_by_id
 - recipe.preview_cook
+- recipe.batch_preview_cook
 - recipe.create_cook_draft
 - inventory.read_available_items
 - meal_plan.read_existing
@@ -37,9 +39,11 @@ tool_budget:
 completion_policy:
   followup_required_tools:
     family.read_context: 读取家庭饮食偏好后必须继续结合当前任务预览做菜、请求补充信息或生成做菜草稿。
+    kitchen.read_planning_snapshot: 读取规划快照后必须结合可用/临期库存继续筛选菜谱、预览做菜或生成做菜草稿。
     recipe.search: 菜谱检索后必须说明候选、请求用户选择，或继续读取/预览做菜。
     recipe.read_by_id: 读取菜谱后必须说明可做性、请求补充信息，或调用 recipe.preview_cook。
     recipe.preview_cook: 预览后必须继续说明缺料、请求补充信息，或在库存充足时生成 recipe_cook 草稿。
+    recipe.batch_preview_cook: 批量做菜预览后必须说明可做性与缺料排序、请求用户选择，或生成 recipe_cook 草稿。
     inventory.read_available_items: 可用库存读取后必须说明库存是否足够、请求补充信息，或继续预览/生成 recipe_cook 草稿。
     meal_plan.read_existing: 读取已有计划后必须说明匹配的计划项、请求补充信息，或继续预览/生成 recipe_cook 草稿。
     workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容、请求补充信息，或继续做菜确认流程。

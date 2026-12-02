@@ -294,7 +294,7 @@ class ProgressiveMultiDraftProvider(BaseChatProvider):
         max_rounds: int = 8,
     ) -> ChatProviderResult:
         del system, max_rounds
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         tool_handler("skill.inject", {"skills": ["meal_plan", "shopping_list"], "reason": "需要先安排餐食，确认后继续购物清单"})
         tool_names = _tool_names(tools)
         assert "meal_plan.create_draft" in tool_names

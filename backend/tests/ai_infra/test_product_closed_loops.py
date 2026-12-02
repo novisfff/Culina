@@ -29,7 +29,7 @@ class ShoppingStockContinuationProvider(BaseChatProvider):
         max_rounds: int = 8,
     ) -> ChatProviderResult:
         del system, max_rounds
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         self.calls += 1
         if self.calls == 1:
             tool_handler(
@@ -141,7 +141,7 @@ class ShoppingFoodStockContinuationProvider(BaseChatProvider):
         max_rounds: int = 8,
     ) -> ChatProviderResult:
         del system, max_rounds
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         self.calls += 1
         if self.calls == 1:
             tool_handler(
@@ -257,7 +257,7 @@ class RecipeShortageShoppingProvider(BaseChatProvider):
         max_rounds: int = 8,
     ) -> ChatProviderResult:
         del system, max_rounds
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         self.calls += 1
         if self.calls == 1:
             tool_handler("skill.inject", {"skills": ["recipe_cook"], "reason": "预览菜谱缺料"})

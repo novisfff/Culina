@@ -23,7 +23,7 @@ class SkillCompletionPolicy:
     terminal_tools: dict[str, str] = field(default_factory=dict)
     followup_required_tools: dict[str, str] = field(default_factory=dict)
 
-    def to_catalog_record(self) -> dict[str, Any]:
+    def to_record(self) -> dict[str, Any]:
         return {
             "requiresTerminalOutput": self.requires_terminal_output,
             "terminalTextAllowed": self.terminal_text_allowed,
@@ -52,7 +52,7 @@ class SkillManifest:
     approval_policy: SkillApprovalPolicy = "none"
     intent: str = ""
     agent_key: str = ""
-    contract_version: int = 2
+    contract_version: int = 3
     routing: SkillRoutingPolicy = field(default_factory=SkillRoutingPolicy)
     handoffs: dict[str, SkillHandoffPolicy] = field(default_factory=dict)
     attachment_policy: SkillAttachmentPolicy = field(default_factory=SkillAttachmentPolicy)
@@ -85,15 +85,12 @@ class SkillManifest:
             "allowedTools": self.tools,
             "scriptFiles": self.script_files,
             "toolBudget": self.tool_budget,
-            "completionPolicy": self.completion_policy.to_catalog_record(),
+            "completionPolicy": self.completion_policy.to_record(),
             "draftContract": self.draft_contract,
             "approvalPolicy": self.approval_policy,
             "handoffs": self.handoffs_record(),
             "attachmentPolicy": self.attachment_policy.to_record(),
         }
-
-    def to_catalog_record(self) -> dict[str, Any]:
-        return self.to_execution_record()
 
 
 @dataclass(slots=True)

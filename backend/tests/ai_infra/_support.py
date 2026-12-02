@@ -40,7 +40,11 @@ from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registr
 from app.ai.tools.draft_validation import normalize_inventory_operation_draft
 from app.ai.workspace_service import AIApplicationService
 from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
-from app.ai.workflows.orchestrator import SkillInjectionManager, WorkspaceOrchestratorAgent
+from app.ai.workflows.orchestrator import ContextAssembler, SkillInjectionManager, WorkspaceOrchestratorAgent
+from app.ai.workflows.orchestrator.context_assembler import (
+    extract_current_user_text,
+    parse_runtime_context,
+)
 from app.ai.workflows.runner import WorkspaceGraphRunner
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.deps import get_current_auth
@@ -230,6 +234,16 @@ def configure_family_image_generation(
     db.flush()
 
 
+def decode_provider_user_payload(user: Any) -> dict[str, Any]:
+    """Decode structured test view from ContextAssembler's native multi-turn ProviderUserInput."""
+    payload = dict(parse_runtime_context(user))
+    if "currentMessage" not in payload:
+        payload["currentMessage"] = extract_current_user_text(user)
+    if isinstance(user, ProviderUserInput) and user.messages and "conversation" not in payload:
+        payload["conversation"] = [dict(message) for message in user.messages[:-1]]
+    return payload
+
+
 def prompt_contract_metadata(system_prompt: str) -> dict[str, Any]:
     marker = "Prompt contract metadata:\n"
     if marker not in system_prompt:
@@ -249,7 +263,7 @@ class FakeChatProvider(BaseChatProvider):
 
     def generate(self, *, system: str, user: str) -> ChatProviderResult:
         if "餐食计划 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             message = str(payload.get("currentMessage") or "")
             artifacts = [
                 artifact
@@ -321,7 +335,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
             )
         if "购物清单 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             artifacts = payload.get("availableArtifacts", [])
             plans = [artifact for artifact in artifacts if artifact.get("type") == "meal_plan"]
             source_id = plans[-1]["id"] if plans else None
@@ -347,7 +361,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
             )
         if "餐食记录 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             message = str(payload.get("currentMessage") or "")
             foods = payload.get("foods", [])
             matched = next((food for food in foods if food.get("name") and food["name"] in message), None)
@@ -391,7 +405,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
             )
         if "食物资料 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             message = str(payload.get("currentMessage") or "")
             foods = payload.get("foods", [])
             name = message
@@ -486,7 +500,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
                 tool_calls=[{"name": "recipe.create_draft", "args": {"draft": draft}, "output": output}],
             )
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         message = str(payload.get("currentMessage") or "")
         quick_task = payload.get("quickTask")
         tool_names: list[str] = []
@@ -1133,7 +1147,7 @@ class CapturingGeneralChatProvider(BaseChatProvider):
         raise AssertionError("general chat should use stream_generate")
 
     def stream_generate(self, *, system: str, user: str):
-        self.general_payloads.append(json.loads(user))
+        self.general_payloads.append(decode_provider_user_payload(user))
         yield "收到，我会接着前文回答。"
 
     def generate_with_tools(
@@ -1175,7 +1189,7 @@ class CapturingToolSubjectProvider(FakeChatProvider):
         message_handler=None,
         max_rounds: int = 8,
     ) -> ChatProviderResult:
-        self.tool_payloads.append(json.loads(user))
+        self.tool_payloads.append(decode_provider_user_payload(user))
         return super().generate_with_tools(
             system=system,
             user=user,
