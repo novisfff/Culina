@@ -151,15 +151,22 @@ def food_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str, 
             "食物不存在或不属于当前家庭",
             code="unknown_entity_id" if owner_family_id is None else "family_scope_violation",
         )
+    from app.services.food_inventory import load_food_stock_summary
+
     media_map = get_food_media_map(
         context.db,
         family_id=context.family_id,
         food_ids=[food.id],
         foods=[food],
     )
+    stock_summary = load_food_stock_summary(
+        context.db,
+        family_id=context.family_id,
+        food=food,
+    )
     return {
         "item": {
-            **jsonable_encoder(serialize_food(food, media_map)),
+            **jsonable_encoder(serialize_food(food, media_map, stock_summary=stock_summary)),
             "rowVersion": row_version_int(food.row_version),
         }
     }

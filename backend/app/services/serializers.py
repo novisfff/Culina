@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.services.food_inventory import FoodStockSummary
 
 from app.core.utils import utcnow
 from app.models.domain import (
@@ -34,7 +38,7 @@ from app.models.domain import (
 from app.services.ai_contracts.result_hydration import hydrate_operation_result_server_now
 from app.services.ai_contracts.status import normalize_draft_status, normalize_operation_status
 from app.services.food_stock_quantity import normalize_food_stock_quantity
-from app.services.ingredient_units import serialize_unit_conversions
+from app.services.ingredient_units import quantize_quantity, serialize_unit_conversions
 from app.services.media import signed_media_content_access, signed_media_variants
 
 
@@ -388,12 +392,43 @@ def serialize_food_plan_item(item: FoodPlanItem) -> dict:
 serialize_recipe_plan_item = serialize_food_plan_item
 
 
-def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]]) -> dict:
+def serialize_food(
+    food: Food,
+    media_map: dict[tuple[str, str], list[MediaAsset]],
+    *,
+    stock_summary: FoodStockSummary | None = None,
+) -> dict:
     food_media = media_map.get(("food", food.id))
     if not food_media and food.recipe_id:
         food_media = media_map.get(("recipe", food.recipe_id))
-    default_unit = (food.default_unit or "").strip() or (food.stock_unit or "").strip()
-    default_storage = (food.default_storage or "").strip() or (food.storage_location or "").strip()
+
+    if stock_summary is not None and stock_summary.has_batches:
+        stock_quantity = (
+            float(quantize_quantity(stock_summary.total_quantity))
+            if stock_summary.total_quantity is not None
+            else None
+        )
+        stock_unit = stock_summary.unit
+        storage_location = stock_summary.primary_storage_location
+        expiry_date = stock_summary.earliest_expiry_date
+        last_confirmed_at = _utc_datetime(stock_summary.last_confirmed_at)
+        last_confirmed_by = stock_summary.last_confirmed_by
+        confirmation_source = stock_summary.last_confirmation_source
+    else:
+        stock_quantity = (
+            float(normalize_food_stock_quantity(food.stock_quantity))
+            if food.stock_quantity is not None
+            else None
+        )
+        stock_unit = food.stock_unit
+        storage_location = food.storage_location
+        expiry_date = food.expiry_date
+        last_confirmed_at = _utc_datetime(food.inventory_last_confirmed_at)
+        last_confirmed_by = food.inventory_last_confirmed_by
+        confirmation_source = food.inventory_confirmation_source
+
+    default_unit = (food.default_unit or "").strip() or (stock_unit or "").strip()
+    default_storage = (food.default_storage or "").strip() or (storage_location or "").strip()
     return {
         "id": food.id,
         "family_id": food.family_id,
@@ -412,10 +447,10 @@ def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]
         "price": float(food.price) if food.price is not None else None,
         "rating": food.rating,
         "repurchase": food.repurchase,
-        "expiry_date": food.expiry_date,
-        "stock_quantity": float(normalize_food_stock_quantity(food.stock_quantity)) if food.stock_quantity is not None else None,
-        "stock_unit": food.stock_unit,
-        "storage_location": food.storage_location,
+        "expiry_date": expiry_date,
+        "stock_quantity": stock_quantity,
+        "stock_unit": stock_unit,
+        "storage_location": storage_location,
         "default_unit": default_unit,
         "default_storage": default_storage,
         "linked_ingredient_id": food.linked_ingredient_id,
@@ -428,9 +463,9 @@ def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]
         "created_by": food.created_by,
         "updated_by": food.updated_by,
         "row_version": food.row_version,
-        "inventory_last_confirmed_at": _utc_datetime(food.inventory_last_confirmed_at),
-        "inventory_last_confirmed_by": food.inventory_last_confirmed_by,
-        "inventory_confirmation_source": food.inventory_confirmation_source,
+        "inventory_last_confirmed_at": last_confirmed_at,
+        "inventory_last_confirmed_by": last_confirmed_by,
+        "inventory_confirmation_source": confirmation_source,
     }
 
 

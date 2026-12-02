@@ -25,7 +25,7 @@ export function useIngredientFoodStockActions(args: Args) {
     event.preventDefault();
     const current = args.inventoryFollowUp;
     if (!current || args.foodStockSubmitting) return;
-    const parsed = parseUnifiedFoodStockQuantity(current.stockQuantity, '扣减数量');
+    const parsed = parseUnifiedFoodStockQuantity(current.stockQuantity, '扣减数量', current.item.quantity);
     if (parsed.error || parsed.quantity === null) {
       args.setInventoryFollowUp({ ...current, error: parsed.error ?? '请输入大于 0 的扣减数量。' });
       return;
@@ -52,7 +52,7 @@ export function useIngredientFoodStockActions(args: Args) {
     event.preventDefault();
     const current = args.foodStockDeductDialog;
     if (!current || args.foodStockSubmitting) return;
-    const parsed = parseUnifiedFoodStockQuantity(current.stockQuantity, '扣减数量');
+    const parsed = parseUnifiedFoodStockQuantity(current.stockQuantity, '扣减数量', current.item.quantity);
     if (parsed.error || parsed.quantity === null) {
       args.setFoodStockDeductDialog({ ...current, error: parsed.error ?? '请输入大于 0 的扣减数量。' });
       return;

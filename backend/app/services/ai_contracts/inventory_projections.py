@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import InventoryAvailabilityLevel
+from app.core.enums import InventoryAvailabilityLevel, InventoryTargetType
 from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem, MediaAsset
 from app.repos.media import populate_food_media_fallback
 from app.services.clock import today_for_family
@@ -69,15 +69,71 @@ def first_entity_media(
     return media
 
 
+def _effective_item_low_stock_threshold(item: InventoryItem) -> Decimal | None:
+    if item.low_stock_threshold is not None and item.low_stock_threshold > 0:
+        return item.low_stock_threshold
+    if (
+        item.target_type == InventoryTargetType.FOOD.value
+        and item.food is not None
+        and item.food.default_low_stock_threshold is not None
+        and item.food.default_low_stock_threshold > 0
+    ):
+        return item.food.default_low_stock_threshold
+    return item.low_stock_threshold
+
+
 def inventory_record(
     item: InventoryItem,
     media_map: dict | None = None,
     *,
     today=None,
     suggested_action: str | None = None,
+    food_low_stock_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     status = item.status.value if hasattr(item.status, "value") else str(item.status)
     remaining = remaining_quantity(item)
+    resolved_today = today or today_for_family(item.family_id)
+    days_until_expiry = (item.expiry_date - resolved_today).days if item.expiry_date else None
+
+    if item.target_type == InventoryTargetType.FOOD.value:
+        threshold = _effective_item_low_stock_threshold(item)
+        if food_low_stock_ids is not None:
+            is_low_stock = bool(item.food_id and item.food_id in food_low_stock_ids)
+        else:
+            is_low_stock = threshold is not None and threshold > 0 and remaining <= threshold
+        display_status = (
+            "expired"
+            if days_until_expiry is not None and days_until_expiry < 0
+            else "expiring"
+            if days_until_expiry is not None and days_until_expiry <= 7
+            else "low_stock"
+            if is_low_stock
+            else "available"
+        )
+        record = {
+            "id": item.id,
+            "sourceType": "food",
+            "foodId": item.food_id,
+            "ingredientId": None,
+            "inventoryItemId": item.id,
+            "name": item.food.name if item.food else (item.food_id or ""),
+            "image": first_entity_media(media_map or {}, "food", item.food_id) if item.food_id else None,
+            "quantity": decimal_text(remaining),
+            "unit": item.unit,
+            "quantityTrackingMode": "track_quantity",
+            "status": status,
+            "displayStatus": display_status,
+            "expiryDate": item.expiry_date.isoformat() if item.expiry_date else None,
+            "daysUntilExpiry": days_until_expiry,
+            "lowStockThreshold": decimal_text(threshold) if threshold is not None else None,
+            "purchaseDate": item.purchase_date.isoformat(),
+            "storageLocation": item.storage_location,
+            "rowVersion": row_version_int(item.row_version),
+        }
+        if suggested_action:
+            record["suggestedAction"] = suggested_action
+        return record
+
     quantity_tracking_mode = (
         item.ingredient.quantity_tracking_mode.value
         if item.ingredient and hasattr(item.ingredient.quantity_tracking_mode, "value")
@@ -92,8 +148,6 @@ def inventory_record(
         and item.low_stock_threshold > 0
         and remaining <= item.low_stock_threshold
     )
-    resolved_today = today or today_for_family(item.family_id)
-    days_until_expiry = (item.expiry_date - resolved_today).days if item.expiry_date else None
     display_status = (
         "expired"
         if days_until_expiry is not None and days_until_expiry < 0

@@ -19,6 +19,7 @@ from app.core.enums import (
     InventoryOperationEntityType,
     InventoryOperationStatus,
     InventoryOperationType,
+    InventoryTargetType,
     UserRole,
 )
 from app.core.utils import utcnow
@@ -49,7 +50,18 @@ from app.schemas.inventory_operations import (
 )
 from app.schemas.inventory_states import IngredientInventoryStateOut
 from app.services.activity import ActivityHighlight, log_activity
-from app.services.food_stock import apply_food_inventory_confirm, apply_food_inventory_set_stock
+from app.services.food_inventory import (
+    convert_food_default_to_item_unit,
+    ensure_legacy_food_stock_materialized,
+    food_batch_status_for_storage,
+    food_canonical_unit,
+    is_food_stock_managed,
+    is_stale_m2_backfill_batch,
+    lock_food_inventory_batches,
+    reconcile_stale_m2_backfill_batch,
+    summarize_food_from_batches,
+    sync_food_legacy_stock_cache,
+)
 from app.services.food_stock_quantity import normalize_food_stock_quantity, validate_food_stock_quantity_precision
 from app.services.ingredient_inventory_state import (
     state_is_physically_present,
@@ -58,6 +70,8 @@ from app.services.ingredient_inventory_state import (
 from app.services.ingredient_units import (
     UnitConversionError,
     convert_quantity_to_default_unit,
+    normalize_unit_label,
+    quantize_quantity,
     serialize_unit_conversions,
 )
 from app.services.inventory_confirmation import (
@@ -71,6 +85,7 @@ from app.services.inventory_confirmation import (
 from app.services.inventory_operation_history import (
     canonical_request_hash,
     compute_can_revert,
+    record_food_collection_guard,
     record_ingredient_collection_guard,
     record_operation_line,
     snapshot_food_inventory,
@@ -78,10 +93,15 @@ from app.services.inventory_operation_history import (
     snapshot_inventory_state,
 )
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
-from app.services.inventory_operations import create_inventory_batch
-from app.services.inventory_overview import is_ready_like_food
+from app.services.inventory_operations import create_food_inventory_batch, create_inventory_batch
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
-from app.services.inventory_versions import InventoryConflictError, bump_ingredient_collection, require_expected_version
+from app.services.inventory_versions import (
+    InventoryConflictError,
+    bump_food_collection,
+    bump_ingredient_collection,
+    require_expected_version,
+)
+from app.services.search.jobs import enqueue_search_index_job
 from app.services.serializers import serialize_ingredient_inventory_state
 
 
@@ -231,11 +251,17 @@ def _batch_out(
     *,
     generated_at: datetime,
     business_date: date,
+    stale_after_days: int | None = None,
 ) -> ReconciliationBatchOut:
+    del business_date
     status = confirmation_status(
         item.last_confirmed_at,
         generated_at=generated_at,
-        stale_after_days=stale_after_days_for_storage_location(item.storage_location),
+        stale_after_days=(
+            stale_after_days
+            if stale_after_days is not None
+            else stale_after_days_for_storage_location(item.storage_location)
+        ),
     )
     return ReconciliationBatchOut(
         inventory_item_id=item.id,
@@ -281,6 +307,7 @@ def build_inventory_reconciliation(
             select(InventoryItem)
             .where(
                 InventoryItem.family_id == family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                 InventoryItem.ingredient_id.in_(tracked_ids) if tracked_ids else False,
             )
             .options(selectinload(InventoryItem.ingredient))
@@ -289,7 +316,8 @@ def build_inventory_reconciliation(
     ) if tracked_ids else []
     items_by_ingredient: dict[str, list[InventoryItem]] = {}
     for item in inventory_items:
-        items_by_ingredient.setdefault(item.ingredient_id, []).append(item)
+        if item.ingredient_id is not None:
+            items_by_ingredient.setdefault(item.ingredient_id, []).append(item)
 
     states = list(
         db.scalars(
@@ -310,6 +338,26 @@ def build_inventory_reconciliation(
             .order_by(Food.name.asc(), Food.id.asc())
         )
     )
+    ready_food_ids = [
+        food.id
+        for food in foods
+        if is_food_stock_managed(food) and food.type in READY_LIKE_FOOD_TYPES
+    ]
+    food_inventory_items = list(
+        db.scalars(
+            select(InventoryItem)
+            .where(
+                InventoryItem.family_id == family_id,
+                InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                InventoryItem.food_id.in_(ready_food_ids) if ready_food_ids else False,
+            )
+            .order_by(InventoryItem.id.asc())
+        )
+    ) if ready_food_ids else []
+    items_by_food: dict[str, list[InventoryItem]] = {}
+    for item in food_inventory_items:
+        if item.food_id is not None:
+            items_by_food.setdefault(item.food_id, []).append(item)
     pending_by_ingredient, pending_by_food = _pending_shopping_by_target(db, family_id=family_id)
 
     groups: list[
@@ -401,8 +449,72 @@ def build_inventory_reconciliation(
         )
 
     for food in foods:
-        if not is_ready_like_food(food) or food.type not in READY_LIKE_FOOD_TYPES:
+        if not is_food_stock_managed(food) or food.type not in READY_LIKE_FOOD_TYPES:
             continue
+        canonical_unit = food_canonical_unit(food)
+        conversions = (
+            serialize_unit_conversions(canonical_unit, food.unit_conversions or [])
+            if canonical_unit
+            else []
+        )
+        food_batches = items_by_food.get(food.id, [])
+        if food_batches and not is_stale_m2_backfill_batch(food, food_batches):
+            scoped_batches = physical_remaining_batches(
+                food_batches,
+                scope_location=batch_scope_location,
+            )
+            if scope not in {"all", "suggested"} and not physical_remaining_batches(
+                food_batches,
+                scope_location=scope_location,
+            ):
+                continue
+            if not scoped_batches:
+                continue
+            batch_outs = [
+                _batch_out(
+                    item,
+                    generated_at=generated_at,
+                    business_date=business_date,
+                    stale_after_days=FOOD_STALE_AFTER_DAYS,
+                )
+                for item in scoped_batches
+            ]
+            for item in scoped_batches:
+                if item.expiry_date is not None and item.expiry_date < business_date:
+                    expired_physical_batches += 1
+            group_status = aggregate_confirmation_status(
+                [batch.confirmation_status for batch in batch_outs]
+            )
+            group_last = earliest_confirmation([batch.last_confirmed_at for batch in batch_outs])
+            if scope == "suggested" and group_status == "current":
+                continue
+            scoped_summary = summarize_food_from_batches(
+                food,
+                scoped_batches,
+                today=business_date,
+                check_stale_m2_backfill=False,
+            )
+            groups.append(
+                FoodReconciliationGroupOut(
+                    kind="food",
+                    food_id=food.id,
+                    food_name=food.name,
+                    row_version=int(food.row_version),
+                    stock_quantity=quantize_quantity(scoped_summary.total_quantity or Decimal("0")),
+                    stock_unit=scoped_summary.unit or canonical_unit or "",
+                    expiry_date=scoped_summary.earliest_expiry_date,
+                    storage_location=scoped_summary.primary_storage_location or None,
+                    confirmation_status=group_status,  # type: ignore[arg-type]
+                    last_confirmed_at=group_last,
+                    default_unit=canonical_unit,
+                    unit_conversions=conversions,
+                    batches=batch_outs,
+                    pending_shopping_item_id=pending_by_food.get(food.id),
+                )
+            )
+            continue
+
+        # Expand-phase fallback only for foods with zero rows in inventory_items.
         stock = normalize_food_stock_quantity(Decimal(str(food.stock_quantity or 0)))
         if stock <= 0:
             continue
@@ -422,11 +534,15 @@ def build_inventory_reconciliation(
                 food_name=food.name,
                 row_version=int(food.row_version),
                 stock_quantity=stock,
-                stock_unit=food.stock_unit or "",
+                stock_unit=canonical_unit or "",
                 expiry_date=food.expiry_date,
                 storage_location=food.storage_location or None,
                 confirmation_status=status,  # type: ignore[arg-type]
                 last_confirmed_at=_as_aware(food.inventory_last_confirmed_at),
+                default_unit=canonical_unit,
+                unit_conversions=conversions,
+                batches=[],
+                pending_shopping_item_id=pending_by_food.get(food.id),
             )
         )
 
@@ -479,7 +595,10 @@ class _PreparedPresence:
 class _PreparedFood:
     request: FoodReconciliationRequest
     food: Food
+    food_before_version: int
     food_before_snapshot: dict[str, object]
+    observed_items: list[InventoryItem] = field(default_factory=list)
+    batch_before_snapshots: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
 def _result_from_operation(
@@ -614,6 +733,98 @@ def _validate_exact_batch_adjustments(
             )
 
 
+def _reconciliation_request_hash(request: InventoryReconciliationRequest) -> str:
+    """Compute a backwards-compatible request hash for reconciliation idempotency.
+
+    Excludes newly added empty batch-native fields on legacy food actions (`confirm`,
+    `set_stock`) so pre-M2-02A client_request_id replays produce an identical SHA-256.
+    """
+    payload = request.model_dump(mode="python")
+    groups = payload.get("groups")
+    if isinstance(groups, list):
+        for group in groups:
+            if (
+                isinstance(group, dict)
+                and group.get("kind") == "food"
+                and group.get("action") in {"confirm", "set_stock"}
+                and not group.get("observed_batches")
+                and not group.get("updates")
+                and not group.get("creates")
+            ):
+                group.pop("observed_batches", None)
+                group.pop("updates", None)
+                group.pop("creates", None)
+    return canonical_request_hash(payload)
+
+
+def _validate_food_batch_adjustments(
+    group: FoodReconciliationRequest,
+    *,
+    group_index: int,
+    food: Food,
+) -> None:
+    """Validate batch-native food reconciliation updates/creates before any mutation."""
+    canonical_unit = food_canonical_unit(food)
+    for update_index, update in enumerate(group.updates):
+        if update.expiry_date is not None and update.expiry_date < update.purchase_date:
+            _raise_validation(
+                "到期日不能早于采购日",
+                code="invalid_date_range",
+                field=f"groups.{group_index}.updates.{update_index}.expiry_date",
+                entity_id=food.id,
+            )
+        if update.actual_remaining_quantity != quantize_quantity(update.actual_remaining_quantity):
+            _raise_validation(
+                "库存数量最多保留 2 位小数",
+                code="invalid_quantity",
+                field=f"groups.{group_index}.updates.{update_index}.actual_remaining_quantity",
+                entity_id=food.id,
+            )
+
+    effective_canonical_unit = canonical_unit
+    for create_index, create in enumerate(group.creates):
+        if create.expiry_date is not None and create.expiry_date < create.purchase_date:
+            _raise_validation(
+                "到期日不能早于采购日",
+                code="invalid_date_range",
+                field=f"groups.{group_index}.creates.{create_index}.expiry_date",
+                entity_id=food.id,
+            )
+        if create.actual_remaining_quantity != quantize_quantity(create.actual_remaining_quantity):
+            _raise_validation(
+                "库存数量最多保留 2 位小数",
+                code="invalid_quantity",
+                field=f"groups.{group_index}.creates.{create_index}.actual_remaining_quantity",
+                entity_id=food.id,
+            )
+        create_unit = normalize_unit_label(create.unit)
+        if not effective_canonical_unit:
+            effective_canonical_unit = create_unit
+            continue
+        if create_unit != effective_canonical_unit:
+            try:
+                normalized_quantity = convert_quantity_to_default_unit(
+                    create.actual_remaining_quantity,
+                    effective_canonical_unit,
+                    food.unit_conversions or [],
+                    create_unit,
+                )
+            except UnitConversionError as exc:
+                _raise_validation(
+                    str(exc),
+                    code="incompatible_unit",
+                    field=f"groups.{group_index}.creates.{create_index}.unit",
+                    entity_id=food.id,
+                )
+            if normalized_quantity <= 0:
+                _raise_validation(
+                    "新增批次换算后的数量必须大于 0",
+                    code="invalid_quantity",
+                    field=f"groups.{group_index}.creates.{create_index}.actual_remaining_quantity",
+                    entity_id=food.id,
+                )
+
+
 def apply_inventory_reconciliation(
     db: Session,
     *,
@@ -626,7 +837,6 @@ def apply_inventory_reconciliation(
     revertible_until: datetime | None = None,
 ) -> InventoryOperationResult:
     """Validate and mutate the full reconciliation; never commit."""
-    del business_date  # reserved for callers; scope validation uses locked current rows
 
     # Service-level duplicate guard (schema also checks).
     exact_ids = [
@@ -647,7 +857,7 @@ def apply_inventory_reconciliation(
     ):
         _raise_validation("请求中包含重复目标", code="duplicate_request_item")
 
-    request_hash = canonical_request_hash(request)
+    request_hash = _reconciliation_request_hash(request)
     provisional_summary = InventoryOperationDisplaySummary(
         title="完成了一次库存盘点",
         description="处理中",
@@ -696,6 +906,9 @@ def apply_inventory_reconciliation(
         if isinstance(group, ExactIngredientReconciliationRequest):
             inventory_item_ids.extend(batch.inventory_item_id for batch in group.observed_batches)
             inventory_item_ids.extend(update.inventory_item_id for update in group.updates)
+        elif isinstance(group, FoodReconciliationRequest) and group.observed_batches:
+            inventory_item_ids.extend(batch.inventory_item_id for batch in group.observed_batches)
+            inventory_item_ids.extend(update.inventory_item_id for update in group.updates)
 
     try:
         locked = lock_inventory_targets(
@@ -724,7 +937,7 @@ def apply_inventory_reconciliation(
     prepared_presence: list[_PreparedPresence] = []
     prepared_food: list[_PreparedFood] = []
 
-    # Prefetch all physical batches for exact ingredients to rebuild observed sets.
+    # Prefetch all physical batches for exact ingredients and ready-like foods to rebuild observed sets.
     exact_ingredient_ids = list(dict.fromkeys(exact_ids))
     all_items_for_exact: dict[str, list[InventoryItem]] = {ingredient_id: [] for ingredient_id in exact_ingredient_ids}
     if exact_ingredient_ids:
@@ -733,6 +946,7 @@ def apply_inventory_reconciliation(
                 select(InventoryItem)
                 .where(
                     InventoryItem.family_id == family_id,
+                    InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                     InventoryItem.ingredient_id.in_(exact_ingredient_ids),
                 )
                 .order_by(InventoryItem.id.asc())
@@ -740,9 +954,23 @@ def apply_inventory_reconciliation(
             )
         )
         for item in all_items:
-            all_items_for_exact.setdefault(item.ingredient_id, []).append(item)
+            if item.ingredient_id is not None:
+                all_items_for_exact.setdefault(item.ingredient_id, []).append(item)
             # Ensure locked map has them for mutation.
             locked.inventory_items.setdefault(item.id, item)
+
+    unique_food_ids = list(dict.fromkeys(food_ids))
+    all_items_for_food: dict[str, list[InventoryItem]] = {food_id: [] for food_id in unique_food_ids}
+    if unique_food_ids:
+        all_food_items = lock_food_inventory_batches(
+            db,
+            family_id=family_id,
+            food_ids=unique_food_ids,
+        )
+        for item in all_food_items:
+            if item.food_id is not None:
+                all_items_for_food.setdefault(item.food_id, []).append(item)
+            locked.inventory_items[item.id] = item
 
     for group_index, group in enumerate(request.groups):
         if isinstance(group, ExactIngredientReconciliationRequest):
@@ -935,46 +1163,226 @@ def apply_inventory_reconciliation(
                         }
                     ],
                 )
-            if not is_ready_like_food(food) or food.type not in READY_LIKE_FOOD_TYPES:
+            if not is_food_stock_managed(food) or food.type not in READY_LIKE_FOOD_TYPES:
                 _raise_validation(
                     "只有成品、速食或包装食品可以盘点",
                     code="invalid_target",
                     field="food_id",
                     entity_id=food.id,
                 )
-            require_expected_version(
-                food,
-                group.expected_row_version,
-                entity_type="food",
-                entity_id=food.id,
+
+            observed_food_items: list[InventoryItem] = []
+            food_batch_before: dict[str, dict[str, object]] = {}
+            food_batches = all_items_for_food.get(food.id, [])
+            is_stale_backfill = is_stale_m2_backfill_batch(food, food_batches)
+            effective_food_batches = [] if is_stale_backfill else food_batches
+            has_unmaterialized_legacy_stock = (
+                (not effective_food_batches)
+                and food.stock_quantity is not None
+                and Decimal(str(food.stock_quantity)) > 0
             )
-            if group.action == "set_stock":
-                assert group.stock_quantity is not None
-                try:
-                    validate_food_stock_quantity_precision(group.stock_quantity)
-                except ValueError as exc:
+            if group.action in {"confirm_all", "set_absent", "adjust_batches"}:
+                if has_unmaterialized_legacy_stock:
+                    raise InventoryConflictError(
+                        "该食物仍为历史汇总库存，请先刷新或使用按总量盘点完成迁移",
+                        code="scope_changed",
+                        conflicts=[
+                            {
+                                "entity_type": "food",
+                                "entity_id": food.id,
+                                "reason": "unmaterialized_legacy_stock",
+                            }
+                        ],
+                    )
+                if group.action in {"confirm_all", "set_absent"} and not group.observed_batches:
                     _raise_validation(
-                        str(exc),
-                        code="invalid_quantity",
-                        field="stock_quantity",
+                        f"{group.action} 至少需要一个在库批次",
+                        code="invalid_target",
+                        field=f"groups.{group_index}.observed_batches",
                         entity_id=food.id,
                     )
-                if (
-                    group.stock_quantity > 0
-                    and food.stock_unit
-                    and group.stock_unit != food.stock_unit
-                ):
-                    _raise_validation(
-                        f"当前食物库存单位是 {food.stock_unit}，不能按 {group.stock_unit} 盘点",
-                        code="incompatible_unit",
-                        field="stock_unit",
-                        entity_id=food.id,
+                current_scope_items = physical_remaining_batches(
+                    effective_food_batches,
+                    scope_location=observed_scope_location,
+                )
+                current_ids = {item.id for item in current_scope_items}
+                submitted_ids = {batch.inventory_item_id for batch in group.observed_batches}
+                if current_ids != submitted_ids:
+                    raise InventoryConflictError(
+                        "盘点范围内的批次集合已变化，请刷新后重试",
+                        code="scope_changed",
+                        conflicts=[
+                            {
+                                "entity_type": "food",
+                                "entity_id": food.id,
+                                "expected_batch_ids": sorted(submitted_ids),
+                                "current_batch_ids": sorted(current_ids),
+                                "reason": "scope_changed",
+                            }
+                        ],
                     )
+                require_expected_version(
+                    food,
+                    group.expected_row_version,
+                    entity_type="food",
+                    entity_id=food.id,
+                )
+                for observed in group.observed_batches:
+                    item = locked.inventory_items.get(observed.inventory_item_id)
+                    if (
+                        item is None
+                        or item.target_type != InventoryTargetType.FOOD.value
+                        or item.food_id != food.id
+                    ):
+                        raise InventoryConflictError(
+                            "库存批次不存在或不属于当前家庭",
+                            code="stale_version",
+                            conflicts=[
+                                {
+                                    "entity_type": "inventory_item",
+                                    "entity_id": observed.inventory_item_id,
+                                    "reason": "missing",
+                                }
+                            ],
+                        )
+                    require_expected_version(
+                        item,
+                        observed.expected_row_version,
+                        entity_type="inventory_item",
+                        entity_id=item.id,
+                    )
+                    observed_food_items.append(item)
+                    food_batch_before[item.id] = snapshot_inventory_item(item)
+                _validate_food_batch_adjustments(
+                    group,
+                    group_index=group_index,
+                    food=food,
+                )
+            else:
+                require_expected_version(
+                    food,
+                    group.expected_row_version,
+                    entity_type="food",
+                    entity_id=food.id,
+                )
+                scoped_food_items = physical_remaining_batches(
+                    effective_food_batches,
+                    scope_location=observed_scope_location,
+                )
+                has_any_active_batches = any(
+                    remaining_quantity(item) > 0 for item in effective_food_batches
+                )
+                is_legacy_zero_or_confirm = group.action == "confirm" or (
+                    group.action == "set_stock"
+                    and group.stock_quantity is not None
+                    and normalize_food_stock_quantity(group.stock_quantity) == 0
+                )
+                if is_legacy_zero_or_confirm:
+                    if has_any_active_batches and not scoped_food_items:
+                        raise InventoryConflictError(
+                            "盘点范围内已无在库批次，请刷新后重试",
+                            code="scope_changed",
+                            conflicts=[
+                                {
+                                    "entity_type": "food",
+                                    "entity_id": food.id,
+                                    "reason": "scope_changed",
+                                }
+                            ],
+                        )
+                    if has_unmaterialized_legacy_stock and not food_matches_scope_location(
+                        food,
+                        scope_location=observed_scope_location,
+                    ):
+                        raise InventoryConflictError(
+                            "盘点范围内已无在库库存，请刷新后重试",
+                            code="scope_changed",
+                            conflicts=[
+                                {
+                                    "entity_type": "food",
+                                    "entity_id": food.id,
+                                    "reason": "scope_changed",
+                                }
+                            ],
+                        )
+                if group.action == "set_stock":
+                    assert group.stock_quantity is not None
+                    current_food_summary = summarize_food_from_batches(
+                        food,
+                        effective_food_batches,
+                        today=business_date,
+                    )
+                    is_exact_two_decimal_echo = (
+                        group.stock_quantity > 0
+                        and group.stock_quantity == quantize_quantity(group.stock_quantity)
+                        and current_food_summary.total_quantity is not None
+                        and quantize_quantity(group.stock_quantity)
+                        == quantize_quantity(current_food_summary.total_quantity)
+                    )
+                    if not is_exact_two_decimal_echo:
+                        try:
+                            validate_food_stock_quantity_precision(group.stock_quantity)
+                        except ValueError as exc:
+                            _raise_validation(
+                                str(exc),
+                                code="invalid_quantity",
+                                field="stock_quantity",
+                                entity_id=food.id,
+                            )
+                    canonical_unit = food_canonical_unit(food)
+                    submitted_unit = normalize_unit_label(group.stock_unit) or canonical_unit or "份"
+                    has_active_stock = has_any_active_batches or has_unmaterialized_legacy_stock
+                    if group.stock_quantity > 0:
+                        qty_in_default = (
+                            quantize_quantity(group.stock_quantity)
+                            if is_exact_two_decimal_echo
+                            else normalize_food_stock_quantity(group.stock_quantity)
+                        )
+                        if (
+                            canonical_unit
+                            and submitted_unit != canonical_unit
+                            and (has_active_stock or bool(food.unit_conversions))
+                        ):
+                            try:
+                                qty_in_default = convert_quantity_to_default_unit(
+                                    qty_in_default,
+                                    canonical_unit,
+                                    food.unit_conversions or [],
+                                    submitted_unit,
+                                )
+                            except UnitConversionError as exc:
+                                _raise_validation(
+                                    (
+                                        f"当前食物库存单位是 {canonical_unit}，不能按 {group.stock_unit} 盘点"
+                                        if not food.unit_conversions
+                                        else str(exc)
+                                    ),
+                                    code="incompatible_unit",
+                                    field="stock_unit",
+                                    entity_id=food.id,
+                                )
+                        if len(scoped_food_items) == 1:
+                            try:
+                                convert_food_default_to_item_unit(
+                                    qty_in_default,
+                                    scoped_food_items[0],
+                                    food,
+                                )
+                            except UnitConversionError as exc:
+                                _raise_validation(
+                                    str(exc),
+                                    code="incompatible_unit",
+                                    field="stock_unit",
+                                    entity_id=food.id,
+                                )
             prepared_food.append(
                 _PreparedFood(
                     request=group,
                     food=food,
+                    food_before_version=int(food.row_version),
                     food_before_snapshot=snapshot_food_inventory(food),
+                    observed_items=observed_food_items,
+                    batch_before_snapshots=food_batch_before,
                 )
             )
 
@@ -982,6 +1390,7 @@ def apply_inventory_reconciliation(
     confirmed_count = 0
     adjusted_count = 0
     touched_ingredient_guards: dict[str, tuple[Ingredient, int]] = {}
+    touched_food_guards: dict[str, tuple[Food, int]] = {}
 
     for prepared in prepared_exact:
         group = prepared.request
@@ -1202,44 +1611,536 @@ def apply_inventory_reconciliation(
     for prepared in prepared_food:
         group = prepared.request
         food = prepared.food
-        if group.action == "confirm":
-            apply_food_inventory_confirm(
+        used_batch_ledger = False
+
+        if group.action == "confirm_all":
+            used_batch_ledger = True
+            for item in prepared.observed_items:
+                before = prepared.batch_before_snapshots[item.id]
+                _confirm_batch(item, user_id=user_id)
+                db.flush([item])
+                record_operation_line(
+                    db,
+                    operation=operation,
+                    sequence=sequence,
+                    entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                    entity_id=item.id,
+                    change_type=InventoryOperationChangeType.UPDATE,
+                    before_snapshot=before,
+                    after_snapshot=snapshot_inventory_item(item),
+                    before_row_version=int(before["row_version"]),
+                    after_row_version=item.row_version,
+                    change_metadata={"action": "confirm_all"},
+                )
+                sequence += 1
+            sync_food_legacy_stock_cache(
+                db,
+                food=food,
+                today=business_date,
+                locked_batches=all_items_for_food.get(food.id, []),
+            )
+            bump_food_collection(food, user_id=user_id)
+            enqueue_search_index_job(
                 db,
                 family_id=family_id,
                 user_id=user_id,
-                food=food,
-                record_activity=False,
+                entity_type="food",
+                entity_id=food.id,
+                target_name=food.name,
             )
+            db.flush()
             confirmed_count += 1
-        else:
-            assert group.stock_quantity is not None
-            apply_food_inventory_set_stock(
+
+        elif group.action == "set_absent":
+            used_batch_ledger = True
+            for item in prepared.observed_items:
+                before = prepared.batch_before_snapshots[item.id]
+                _apply_batch_remaining(
+                    item,
+                    actual_remaining_quantity=Decimal("0"),
+                    inventory_status=item.status,
+                    purchase_date=item.purchase_date,
+                    expiry_date=item.expiry_date,
+                    storage_location=item.storage_location,
+                    notes=item.notes or "",
+                    user_id=user_id,
+                )
+                db.flush([item])
+                record_operation_line(
+                    db,
+                    operation=operation,
+                    sequence=sequence,
+                    entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                    entity_id=item.id,
+                    change_type=InventoryOperationChangeType.UPDATE,
+                    before_snapshot=before,
+                    after_snapshot=snapshot_inventory_item(item),
+                    before_row_version=int(before["row_version"]),
+                    after_row_version=item.row_version,
+                    change_metadata={"action": "set_absent"},
+                )
+                sequence += 1
+            sync_food_legacy_stock_cache(
+                db,
+                food=food,
+                today=business_date,
+                locked_batches=all_items_for_food.get(food.id, []),
+                clear_storage_when_empty=True,
+            )
+            bump_food_collection(food, user_id=user_id)
+            enqueue_search_index_job(
                 db,
                 family_id=family_id,
                 user_id=user_id,
-                food=food,
-                stock_quantity=group.stock_quantity,
-                stock_unit=group.stock_unit,
-                expiry_date=group.expiry_date,
-                storage_location=group.storage_location,
-                record_activity=False,
+                entity_type="food",
+                entity_id=food.id,
+                target_name=food.name,
             )
+            db.flush()
             adjusted_count += 1
-        db.flush()
-        record_operation_line(
-            db,
-            operation=operation,
-            sequence=sequence,
-            entity_type=InventoryOperationEntityType.FOOD,
-            entity_id=food.id,
-            change_type=InventoryOperationChangeType.UPDATE,
-            before_snapshot=prepared.food_before_snapshot,
-            after_snapshot=snapshot_food_inventory(food),
-            before_row_version=int(prepared.food_before_snapshot["row_version"]),
-            after_row_version=food.row_version,
-            change_metadata={"action": group.action},
-        )
-        sequence += 1
+
+        elif group.action == "adjust_batches":
+            used_batch_ledger = True
+            observed_by_id = {item.id: item for item in prepared.observed_items}
+            updated_ids = {update.inventory_item_id for update in group.updates}
+            for update in group.updates:
+                item = observed_by_id[update.inventory_item_id]
+                before = prepared.batch_before_snapshots[item.id]
+                _apply_batch_remaining(
+                    item,
+                    actual_remaining_quantity=update.actual_remaining_quantity,
+                    inventory_status=update.inventory_status,
+                    purchase_date=update.purchase_date,
+                    expiry_date=update.expiry_date,
+                    storage_location=update.storage_location,
+                    notes=update.notes,
+                    user_id=user_id,
+                )
+                db.flush([item])
+                record_operation_line(
+                    db,
+                    operation=operation,
+                    sequence=sequence,
+                    entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                    entity_id=item.id,
+                    change_type=InventoryOperationChangeType.UPDATE,
+                    before_snapshot=before,
+                    after_snapshot=snapshot_inventory_item(item),
+                    before_row_version=int(before["row_version"]),
+                    after_row_version=item.row_version,
+                    change_metadata={"action": "adjust_batches", "client_line_id": None},
+                )
+                sequence += 1
+
+            for item in prepared.observed_items:
+                if item.id in updated_ids:
+                    continue
+                before = prepared.batch_before_snapshots[item.id]
+                _confirm_batch(item, user_id=user_id)
+                db.flush([item])
+                record_operation_line(
+                    db,
+                    operation=operation,
+                    sequence=sequence,
+                    entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                    entity_id=item.id,
+                    change_type=InventoryOperationChangeType.UPDATE,
+                    before_snapshot=before,
+                    after_snapshot=snapshot_inventory_item(item),
+                    before_row_version=int(before["row_version"]),
+                    after_row_version=item.row_version,
+                    change_metadata={"action": "confirm_observed"},
+                )
+                sequence += 1
+
+            created_items: list[InventoryItem] = []
+            for create in group.creates:
+                inventory_item = create_food_inventory_batch(
+                    db,
+                    family_id=family_id,
+                    user_id=user_id,
+                    food=food,
+                    quantity=create.actual_remaining_quantity,
+                    unit=create.unit,
+                    purchase_date=create.purchase_date,
+                    expiry_date=create.expiry_date,
+                    storage_location=create.storage_location,
+                    status=create.inventory_status,
+                    notes=create.notes,
+                    confirmation_source=InventoryConfirmationSource.RECONCILIATION,
+                    confirmed_at=utcnow(),
+                    record_activity=False,
+                    already_locked=True,
+                    bump_parent=False,
+                    enforce_one_decimal=False,
+                )
+                created_items.append(inventory_item)
+                record_operation_line(
+                    db,
+                    operation=operation,
+                    sequence=sequence,
+                    entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                    entity_id=inventory_item.id,
+                    change_type=InventoryOperationChangeType.CREATE,
+                    before_snapshot=None,
+                    after_snapshot=snapshot_inventory_item(inventory_item),
+                    before_row_version=None,
+                    after_row_version=inventory_item.row_version,
+                    change_metadata={
+                        "action": "adjust_batches",
+                        "client_line_id": create.client_line_id,
+                    },
+                )
+                sequence += 1
+
+            if group.creates and not (food.default_unit or "").strip():
+                food.default_unit = normalize_unit_label(group.creates[0].unit)
+            sync_food_legacy_stock_cache(
+                db,
+                food=food,
+                today=business_date,
+                locked_batches=[*all_items_for_food.get(food.id, []), *created_items],
+            )
+            bump_food_collection(food, user_id=user_id)
+            enqueue_search_index_job(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                entity_type="food",
+                entity_id=food.id,
+                target_name=food.name,
+            )
+            db.flush()
+            adjusted_count += 1
+
+        elif group.action == "confirm":
+            current_items = list(all_items_for_food.get(food.id, []))
+            if is_stale_m2_backfill_batch(food, current_items):
+                reconcile_stale_m2_backfill_batch(
+                    db,
+                    food=food,
+                    existing_batches=current_items,
+                    user_id=user_id,
+                )
+            elif not current_items and food_matches_scope_location(
+                food,
+                scope_location=observed_scope_location,
+            ):
+                materialized = ensure_legacy_food_stock_materialized(
+                    db,
+                    food=food,
+                    user_id=user_id,
+                    today=business_date,
+                )
+                if materialized is not None:
+                    current_items.append(materialized)
+            scoped_items = physical_remaining_batches(
+                current_items,
+                scope_location=observed_scope_location,
+            )
+            if scoped_items:
+                used_batch_ledger = True
+                for item in scoped_items:
+                    before = snapshot_inventory_item(item)
+                    _confirm_batch(item, user_id=user_id)
+                    db.flush([item])
+                    record_operation_line(
+                        db,
+                        operation=operation,
+                        sequence=sequence,
+                        entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                        entity_id=item.id,
+                        change_type=InventoryOperationChangeType.UPDATE,
+                        before_snapshot=before,
+                        after_snapshot=snapshot_inventory_item(item),
+                        before_row_version=int(before["row_version"]),
+                        after_row_version=item.row_version,
+                        change_metadata={"action": "confirm"},
+                    )
+                    sequence += 1
+                sync_food_legacy_stock_cache(
+                    db,
+                    food=food,
+                    today=business_date,
+                    locked_batches=current_items,
+                )
+                bump_food_collection(food, user_id=user_id)
+                enqueue_search_index_job(
+                    db,
+                    family_id=family_id,
+                    user_id=user_id,
+                    entity_type="food",
+                    entity_id=food.id,
+                    target_name=food.name,
+                )
+                db.flush()
+            else:
+                food.inventory_last_confirmed_at = utcnow()
+                food.inventory_last_confirmed_by = user_id
+                food.inventory_confirmation_source = InventoryConfirmationSource.RECONCILIATION
+                food.updated_by = user_id
+                enqueue_search_index_job(
+                    db,
+                    family_id=family_id,
+                    user_id=user_id,
+                    entity_type="food",
+                    entity_id=food.id,
+                    target_name=food.name,
+                )
+                db.flush()
+                record_operation_line(
+                    db,
+                    operation=operation,
+                    sequence=sequence,
+                    entity_type=InventoryOperationEntityType.FOOD,
+                    entity_id=food.id,
+                    change_type=InventoryOperationChangeType.UPDATE,
+                    before_snapshot=prepared.food_before_snapshot,
+                    after_snapshot=snapshot_food_inventory(food),
+                    before_row_version=int(prepared.food_before_snapshot["row_version"]),
+                    after_row_version=food.row_version,
+                    change_metadata={"action": group.action},
+                )
+                sequence += 1
+            confirmed_count += 1
+
+        else:  # group.action == "set_stock"
+            assert group.stock_quantity is not None
+            qty = quantize_quantity(group.stock_quantity)
+            current_items = list(all_items_for_food.get(food.id, []))
+            if is_stale_m2_backfill_batch(food, current_items):
+                reconcile_stale_m2_backfill_batch(
+                    db,
+                    food=food,
+                    existing_batches=current_items,
+                    user_id=user_id,
+                )
+            elif not current_items and (
+                qty > 0 or food_matches_scope_location(food, scope_location=observed_scope_location)
+            ):
+                materialized = ensure_legacy_food_stock_materialized(
+                    db,
+                    food=food,
+                    user_id=user_id,
+                    today=business_date,
+                )
+                if materialized is not None:
+                    current_items.append(materialized)
+            scoped_items = physical_remaining_batches(
+                current_items,
+                scope_location=observed_scope_location,
+            )
+            if qty == 0:
+                if scoped_items:
+                    used_batch_ledger = True
+                    for item in scoped_items:
+                        before = snapshot_inventory_item(item)
+                        _apply_batch_remaining(
+                            item,
+                            actual_remaining_quantity=Decimal("0"),
+                            inventory_status=item.status,
+                            purchase_date=item.purchase_date,
+                            expiry_date=item.expiry_date,
+                            storage_location=item.storage_location,
+                            notes=item.notes or "",
+                            user_id=user_id,
+                        )
+                        db.flush([item])
+                        record_operation_line(
+                            db,
+                            operation=operation,
+                            sequence=sequence,
+                            entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                            entity_id=item.id,
+                            change_type=InventoryOperationChangeType.UPDATE,
+                            before_snapshot=before,
+                            after_snapshot=snapshot_inventory_item(item),
+                            before_row_version=int(before["row_version"]),
+                            after_row_version=item.row_version,
+                            change_metadata={"action": "set_stock"},
+                        )
+                        sequence += 1
+                    sync_food_legacy_stock_cache(
+                        db,
+                        food=food,
+                        today=business_date,
+                        locked_batches=current_items,
+                        clear_storage_when_empty=True,
+                        explicit_empty_storage=group.storage_location,
+                    )
+                    bump_food_collection(food, user_id=user_id)
+                    enqueue_search_index_job(
+                        db,
+                        family_id=family_id,
+                        user_id=user_id,
+                        entity_type="food",
+                        entity_id=food.id,
+                        target_name=food.name,
+                    )
+                    db.flush()
+                else:
+                    food.stock_quantity = Decimal("0.00")
+                    food.expiry_date = None
+                    food.storage_location = (group.storage_location or "").strip()
+                    food.inventory_last_confirmed_at = utcnow()
+                    food.inventory_last_confirmed_by = user_id
+                    food.inventory_confirmation_source = InventoryConfirmationSource.RECONCILIATION
+                    food.updated_by = user_id
+                    enqueue_search_index_job(
+                        db,
+                        family_id=family_id,
+                        user_id=user_id,
+                        entity_type="food",
+                        entity_id=food.id,
+                        target_name=food.name,
+                    )
+                    db.flush()
+                    record_operation_line(
+                        db,
+                        operation=operation,
+                        sequence=sequence,
+                        entity_type=InventoryOperationEntityType.FOOD,
+                        entity_id=food.id,
+                        change_type=InventoryOperationChangeType.UPDATE,
+                        before_snapshot=prepared.food_before_snapshot,
+                        after_snapshot=snapshot_food_inventory(food),
+                        before_row_version=int(prepared.food_before_snapshot["row_version"]),
+                        after_row_version=food.row_version,
+                        change_metadata={"action": group.action},
+                    )
+                    sequence += 1
+            else:
+                used_batch_ledger = True
+                canonical_unit = food_canonical_unit(food)
+                submitted_unit = normalize_unit_label(group.stock_unit) or canonical_unit or "份"
+                location = (group.storage_location or "").strip()
+                if len(scoped_items) == 1:
+                    item = scoped_items[0]
+                    before = snapshot_inventory_item(item)
+                    qty_in_default = (
+                        convert_quantity_to_default_unit(
+                            qty,
+                            canonical_unit,
+                            food.unit_conversions or [],
+                            submitted_unit,
+                        )
+                        if canonical_unit and submitted_unit != canonical_unit
+                        else qty
+                    )
+                    target_in_item_unit = convert_food_default_to_item_unit(qty_in_default, item, food)
+                    _apply_batch_remaining(
+                        item,
+                        actual_remaining_quantity=target_in_item_unit,
+                        inventory_status=food_batch_status_for_storage(location),
+                        purchase_date=item.purchase_date,
+                        expiry_date=group.expiry_date,
+                        storage_location=location,
+                        notes=item.notes or "",
+                        user_id=user_id,
+                    )
+                    db.flush([item])
+                    record_operation_line(
+                        db,
+                        operation=operation,
+                        sequence=sequence,
+                        entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                        entity_id=item.id,
+                        change_type=InventoryOperationChangeType.UPDATE,
+                        before_snapshot=before,
+                        after_snapshot=snapshot_inventory_item(item),
+                        before_row_version=int(before["row_version"]),
+                        after_row_version=item.row_version,
+                        change_metadata={"action": "set_stock"},
+                    )
+                    sequence += 1
+                else:
+                    for item in scoped_items:
+                        before = snapshot_inventory_item(item)
+                        _apply_batch_remaining(
+                            item,
+                            actual_remaining_quantity=Decimal("0"),
+                            inventory_status=item.status,
+                            purchase_date=item.purchase_date,
+                            expiry_date=item.expiry_date,
+                            storage_location=item.storage_location,
+                            notes=item.notes or "",
+                            user_id=user_id,
+                        )
+                        db.flush([item])
+                        record_operation_line(
+                            db,
+                            operation=operation,
+                            sequence=sequence,
+                            entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                            entity_id=item.id,
+                            change_type=InventoryOperationChangeType.UPDATE,
+                            before_snapshot=before,
+                            after_snapshot=snapshot_inventory_item(item),
+                            before_row_version=int(before["row_version"]),
+                            after_row_version=item.row_version,
+                            change_metadata={"action": "set_stock"},
+                        )
+                        sequence += 1
+                    new_item = create_food_inventory_batch(
+                        db,
+                        family_id=family_id,
+                        user_id=user_id,
+                        food=food,
+                        quantity=qty,
+                        unit=submitted_unit,
+                        purchase_date=business_date,
+                        expiry_date=group.expiry_date,
+                        storage_location=location,
+                        status=food_batch_status_for_storage(location),
+                        notes="",
+                        confirmation_source=InventoryConfirmationSource.RECONCILIATION,
+                        confirmed_at=utcnow(),
+                        record_activity=False,
+                        already_locked=True,
+                        bump_parent=False,
+                        enforce_one_decimal=False,
+                    )
+                    current_items.append(new_item)
+                    record_operation_line(
+                        db,
+                        operation=operation,
+                        sequence=sequence,
+                        entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                        entity_id=new_item.id,
+                        change_type=InventoryOperationChangeType.CREATE,
+                        before_snapshot=None,
+                        after_snapshot=snapshot_inventory_item(new_item),
+                        before_row_version=None,
+                        after_row_version=new_item.row_version,
+                        change_metadata={"action": "set_stock"},
+                    )
+                    sequence += 1
+                if not (food.default_unit or "").strip():
+                    food.default_unit = submitted_unit
+                if location:
+                    food.storage_location = location
+                    if not (food.default_storage or "").strip():
+                        food.default_storage = location
+                sync_food_legacy_stock_cache(
+                    db,
+                    food=food,
+                    today=business_date,
+                    locked_batches=current_items,
+                )
+                bump_food_collection(food, user_id=user_id)
+                enqueue_search_index_job(
+                    db,
+                    family_id=family_id,
+                    user_id=user_id,
+                    entity_type="food",
+                    entity_id=food.id,
+                    target_name=food.name,
+                )
+                db.flush()
+            adjusted_count += 1
+
+        if used_batch_ledger and food.id not in touched_food_guards:
+            touched_food_guards[food.id] = (food, prepared.food_before_version)
 
     for ingredient_id in sorted(touched_ingredient_guards):
         ingredient, before_version = touched_ingredient_guards[ingredient_id]
@@ -1250,6 +2151,18 @@ def apply_inventory_reconciliation(
             ingredient=ingredient,
             before_row_version=before_version,
             after_row_version=ingredient.row_version,
+        )
+        sequence += 1
+
+    for food_id in sorted(touched_food_guards):
+        food, before_version = touched_food_guards[food_id]
+        record_food_collection_guard(
+            db,
+            operation=operation,
+            sequence=sequence,
+            food=food,
+            before_row_version=before_version,
+            after_row_version=food.row_version,
         )
         sequence += 1
 

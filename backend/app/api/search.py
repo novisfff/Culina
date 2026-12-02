@@ -147,6 +147,8 @@ def _load_entities(db: Session, *, family_id: str, user_id: str, hits: list[Hybr
         payloads.update({("ingredient", item.id): serialize_ingredient(item, media_map) for item in ingredients})
 
     if ids_by_type["food"]:
+        from app.services.food_inventory import load_food_stock_summaries
+
         foods = list(
             db.scalars(
                 select(Food).where(
@@ -161,7 +163,17 @@ def _load_entities(db: Session, *, family_id: str, user_id: str, hits: list[Hybr
             food_ids=[item.id for item in foods],
             foods=foods,
         )
-        payloads.update({("food", item.id): serialize_food(item, media_map) for item in foods})
+        stock_summaries = load_food_stock_summaries(db, family_id=family_id, foods=foods)
+        payloads.update(
+            {
+                ("food", item.id): serialize_food(
+                    item,
+                    media_map,
+                    stock_summary=stock_summaries.get(item.id),
+                )
+                for item in foods
+            }
+        )
 
     if ids_by_type["recipe"]:
         recipes = list(

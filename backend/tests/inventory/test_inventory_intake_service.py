@@ -1452,7 +1452,7 @@ def test_failure_after_first_row_rolls_back_inventory_shopping_history_and_activ
         }
     )
     with patch(
-        "app.services.inventory_intake.apply_food_stock_intake",
+        "app.services.inventory_intake.create_food_inventory_batch",
         side_effect=RuntimeError("injected failure after first row"),
     ):
         with pytest.raises(RuntimeError, match="injected failure after first row"):

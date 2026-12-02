@@ -550,6 +550,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       event,
       canSubmit,
       form,
+      initialStockQuantity: editingFood?.stock_quantity ?? null,
       isReadyLike: isReadyLikeType(form.type),
       isSelfMade,
       recipeForm: recipeEditor.form,

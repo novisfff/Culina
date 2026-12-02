@@ -135,8 +135,8 @@ export type IngredientHubPageProps = {
   openShoppingIntake?: (args?: { selectedItemId?: string }) => void;
   openReconciliation?: (args?: { scope?: 'suggested' | 'refrigerated' | 'frozen' | 'room_temperature' | 'all' }) => void;
   operationBanner?: ReactNode;
-  openFoodStockMeal: (foodId: string) => void;
-  openFoodStockEditor: (foodId: string) => void;
+  openFoodStockMeal: (foodId: string, item?: InventoryOverviewItem) => void;
+  openFoodStockEditor: (foodId: string, item?: InventoryOverviewItem) => void;
   openFoodShopping: (foodId: string) => void;
   buildPriorityStatus: (summary: IngredientSummaryViewModel) => InventoryCardStatusViewModel;
   buildCatalogStatus: (summary: IngredientSummaryViewModel) => {

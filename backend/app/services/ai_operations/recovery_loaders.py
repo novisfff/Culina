@@ -73,11 +73,14 @@ def load_meal_log_current_value(db: Session, *, family_id: str, target_id: str) 
 
 
 def load_food_profile_current_value(db: Session, *, family_id: str, target_id: str) -> dict[str, Any] | None:
+    from app.services.food_inventory import load_food_stock_summary
+
     item = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == target_id))
     if item is None:
         return {"id": target_id, "label": "当前食物资料已不存在", "summary": "该食物可能已被删除", "payload": None}
     media_map = get_food_media_map(db, family_id=family_id, food_ids=[item.id], foods=[item])
-    payload = serialize_food(item, media_map)
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=item)
+    payload = serialize_food(item, media_map, stock_summary=stock_summary)
     return {
         "id": item.id,
         "label": str(payload.get("name") or "当前食物"),

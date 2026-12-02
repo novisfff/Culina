@@ -128,6 +128,8 @@ def _food_candidate(
     match_type: str,
     reasons: list[str],
 ) -> dict[str, Any]:
+    from app.services.food_inventory import food_canonical_storage, food_canonical_unit
+
     return {
         "id": food.id,
         "name": food.name,
@@ -136,8 +138,8 @@ def _food_candidate(
         "matchReason": reasons,
         "rowVersion": row_version_int(food.row_version),
         "foodType": food.type.value if hasattr(food.type, "value") else str(food.type),
-        "stockUnit": food.stock_unit,
-        "storageLocation": food.storage_location,
+        "stockUnit": food_canonical_unit(food),
+        "storageLocation": food_canonical_storage(food),
     }
 
 

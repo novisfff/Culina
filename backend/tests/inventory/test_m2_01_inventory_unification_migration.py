@@ -794,7 +794,8 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
     body = resp.json()
     assert [row["id"] for row in body] == [ids["ing_batch_id"]]
 
-    # 2. Inventory overview, AI kitchen context, and all AI inventory read tools ignore food batches cleanly.
+    # 2. Inventory overview, AI kitchen context, and AI inventory read tools surface unified
+    # ingredient + food batches cleanly without misclassifying food batches as ingredients.
     with factory() as db:
         overview = build_inventory_overview(
             db,
@@ -809,6 +810,12 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
             if row["source_type"] == "ingredient"
         ]
         assert ingredient_row_ids == [ids["ing_batch_id"]]
+        food_row_ids = {
+            row["inventory_item_id"]
+            for row in overview["items"]
+            if row["source_type"] == "food"
+        }
+        assert ids["food_batch_id"] in food_row_ids
 
         agent_ctx = load_agent_context(
             db,
@@ -818,7 +825,11 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
             include_inventory=True,
             include_meal_logs=False,
         )
-        assert [item.id for item in agent_ctx.inventory_items] == [ids["ing_batch_id"]]
+        assert {item.id for item in agent_ctx.inventory_items} == {
+            ids["ing_batch_id"],
+            ids["food_batch_id"],
+            "inv-m2-01-food-expired",
+        }
 
         tool_ctx = ToolContext(
             db=db,
@@ -827,7 +838,11 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
             conversation_id="conv-m2-01",
             run_id="run-m2-01",
         )
-        assert [item.id for item in read_inventory(tool_ctx)] == [ids["ing_batch_id"]]
+        assert {item.id for item in read_inventory(tool_ctx)} == {
+            ids["ing_batch_id"],
+            ids["food_batch_id"],
+            "inv-m2-01-food-expired",
+        }
 
         with patch("app.ai.tools.catalog.inventory.today_for_family", return_value=date(2026, 12, 2)):
             avail = inventory_read_available_items(tool_ctx, {"limit": 20})
@@ -841,6 +856,9 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
                 if rec["sourceType"] == "ingredient":
                     assert rec["inventoryItemId"] != ids["food_batch_id"]
                     assert rec["ingredientId"] is not None
+                elif rec["sourceType"] == "food":
+                    assert rec["foodId"] is not None
+                    assert rec["ingredientId"] is None
 
         # 3. Ingredient-only batch mutations cleanly reject food batch IDs instead of crashing on None ingredient_id.
         with pytest.raises(ValueError, match="库存批次不存在或不属于当前家庭"):
@@ -1200,7 +1218,9 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
     )
     assert dual_resp.status_code == 201, dual_resp.text
     dual = dual_resp.json()
-    assert dual["stock_unit"] == "箱"
+    # Initial 1 箱 converts into canonical default_unit 盒 (12 盒) on InventoryItem(target_type='food').
+    assert dual["stock_quantity"] == 12
+    assert dual["stock_unit"] == "盒"
     assert dual["default_unit"] == "盒"
     assert dual["storage_location"] == "常温"
     assert dual["default_storage"] == "冷藏"
@@ -1222,7 +1242,8 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
     assert legacy_note_edit.status_code == 200, legacy_note_edit.text
     edited_dual = legacy_note_edit.json()
     assert edited_dual["notes"] == "仅修改备注"
-    assert edited_dual["stock_unit"] == "箱"
+    assert edited_dual["stock_quantity"] == 12
+    assert edited_dual["stock_unit"] == "盒"
     assert edited_dual["default_unit"] == "盒"
     assert edited_dual["storage_location"] == "常温"
     assert edited_dual["default_storage"] == "冷藏"

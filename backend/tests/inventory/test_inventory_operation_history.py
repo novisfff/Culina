@@ -254,7 +254,9 @@ def test_snapshots_are_whitelist_only(db: Session) -> None:
     assert set(item_snap) == {
         "id",
         "family_id",
+        "target_type",
         "ingredient_id",
+        "food_id",
         "quantity",
         "consumed_quantity",
         "disposed_quantity",

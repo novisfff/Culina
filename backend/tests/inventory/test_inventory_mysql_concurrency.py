@@ -2183,3 +2183,222 @@ def test_ai_batch_reversed_food_plan_order_no_deadlock(mysql_concurrency_context
     kinds = [kind for kind, _ in results]
     assert all(kind in {"ok", "conflict"} for kind in kinds), results
     assert kinds.count("ok") >= 1, results
+
+
+def test_mysql_concurrent_restock_two_zero_batch_foods_no_gap_lock_deadlock(
+    mysql_concurrency_context: dict,
+) -> None:
+    """Concurrent first-batch restocks on two different 0-batch foods must never hit InnoDB 1213 gap-lock deadlocks."""
+    from app.services.inventory_operations import create_food_inventory_batch
+
+    ctx = mysql_concurrency_context
+    SessionLocal = ctx["SessionLocal"]
+    family_id = ctx["family_id"]
+    user_id = ctx["user_id"]
+    today = ctx["today"]
+
+    for round_index in range(6):
+        food_a_id = f"food-zero-gap-a-{round_index}"
+        food_b_id = f"food-zero-gap-b-{round_index}"
+        with SessionLocal() as db:
+            db.add_all(
+                [
+                    Food(
+                        id=food_a_id,
+                        family_id=family_id,
+                        name=f"零批食品A-{round_index}",
+                        type=FoodType.PACKAGED.value,
+                        category="零食",
+                        default_unit="盒",
+                        stock_unit="盒",
+                        default_storage="常温",
+                        storage_location="常温",
+                        created_by=user_id,
+                        updated_by=user_id,
+                    ),
+                    Food(
+                        id=food_b_id,
+                        family_id=family_id,
+                        name=f"零批食品B-{round_index}",
+                        type=FoodType.PACKAGED.value,
+                        category="零食",
+                        default_unit="盒",
+                        stock_unit="盒",
+                        default_storage="常温",
+                        storage_location="常温",
+                        created_by=user_id,
+                        updated_by=user_id,
+                    ),
+                ]
+            )
+            db.commit()
+
+        def restock_one(target_food_id: str) -> str:
+            with SessionLocal() as db:
+                food = db.get(Food, target_food_id)
+                assert food is not None
+                item = create_food_inventory_batch(
+                    db,
+                    family_id=family_id,
+                    user_id=user_id,
+                    food=food,
+                    quantity=Decimal("2"),
+                    unit="盒",
+                    purchase_date=today,
+                    storage_location="常温",
+                )
+                db.commit()
+                return item.id
+
+        created_ids = _run_barriered(
+            [
+                lambda fid=food_a_id: restock_one(fid),
+                lambda fid=food_b_id: restock_one(fid),
+            ],
+            timeout=25.0,
+        )
+        assert len(set(created_ids)) == 2
+
+        with SessionLocal() as db:
+            for fid in (food_a_id, food_b_id):
+                food = db.get(Food, fid)
+                assert food is not None
+                assert food.stock_quantity == Decimal("2.00")
+                batches = list(
+                    db.scalars(select(InventoryItem).where(InventoryItem.food_id == fid))
+                )
+                assert len(batches) == 1
+                assert remaining_quantity(batches[0]) == Decimal("2.00")
+
+
+def test_mysql_repeatable_read_food_batch_mirror_consistency(
+    mysql_concurrency_context: dict,
+) -> None:
+    """Under MySQL REPEATABLE READ, a session whose snapshot opened at T0 must include T1-committed batches in foods.stock_quantity."""
+    from app.core.enums import InventoryTargetType
+    from app.services.inventory_operations import (
+        apply_inventory_quantity_operations,
+        create_food_inventory_batch,
+    )
+
+    ctx = mysql_concurrency_context
+    SessionLocal = ctx["SessionLocal"]
+    family_id = ctx["family_id"]
+    user_id = ctx["user_id"]
+    today = ctx["today"]
+
+    food_id = "food-mysql-rr-mirror"
+    batch1_id = "inv-mysql-rr-batch-1"
+    with SessionLocal() as db:
+        food = Food(
+            id=food_id,
+            family_id=family_id,
+            name="快照一致性牛奶",
+            type=FoodType.PACKAGED.value,
+            category="乳制品",
+            default_unit="盒",
+            stock_unit="盒",
+            stock_quantity=Decimal("5.00"),
+            default_storage="冷藏",
+            storage_location="冷藏",
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        batch1 = InventoryItem(
+            id=batch1_id,
+            family_id=family_id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=food_id,
+            quantity=Decimal("5.00"),
+            consumed_quantity=Decimal("0.00"),
+            disposed_quantity=Decimal("0.00"),
+            unit="盒",
+            entered_quantity=Decimal("5.00"),
+            entered_unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=today - timedelta(days=1),
+            expiry_date=today + timedelta(days=3),
+            storage_location="冷藏",
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add_all([food, batch1])
+        db.commit()
+
+    snapshot_opened = threading.Event()
+    batch2_committed = threading.Event()
+
+    def worker_a() -> None:
+        with SessionLocal() as db:
+            # Open REPEATABLE READ snapshot at T0 (like get_current_auth / claim_inventory_operation)
+            _ = db.scalar(select(Food.id).where(Food.id == food_id))
+            snapshot_opened.set()
+            assert batch2_committed.wait(timeout=15.0)
+            apply_inventory_quantity_operations(
+                db,
+                family_id=family_id,
+                actor_user_id=user_id,
+                operations=[
+                    {
+                        "operation_type": "consume",
+                        "target_type": "food",
+                        "food_id": food_id,
+                        "inventory_item_id": batch1_id,
+                        "quantity": Decimal("1"),
+                        "unit": "盒",
+                        "today": today,
+                    }
+                ],
+                client_request_id="mysql-rr-mirror-consume",
+                now=utcnow(),
+            )
+            db.commit()
+
+    def worker_b() -> None:
+        assert snapshot_opened.wait(timeout=15.0)
+        with SessionLocal() as db:
+            food = db.get(Food, food_id)
+            assert food is not None
+            create_food_inventory_batch(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                food=food,
+                quantity=Decimal("3"),
+                unit="盒",
+                purchase_date=today,
+                expiry_date=today + timedelta(days=10),
+                storage_location="冷藏",
+            )
+            db.commit()
+        batch2_committed.set()
+
+    errors: list[BaseException] = []
+
+    def _run(fn: Callable[[], None]) -> None:
+        try:
+            fn()
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+            snapshot_opened.set()
+            batch2_committed.set()
+
+    t_a = threading.Thread(target=_run, args=(worker_a,), daemon=True)
+    t_b = threading.Thread(target=_run, args=(worker_b,), daemon=True)
+    t_a.start()
+    t_b.start()
+    t_a.join(timeout=25.0)
+    t_b.join(timeout=25.0)
+    assert not errors, errors
+
+    with SessionLocal() as db:
+        food_after = db.get(Food, food_id)
+        assert food_after is not None
+        batches = list(
+            db.scalars(select(InventoryItem).where(InventoryItem.food_id == food_id))
+        )
+        assert len(batches) == 2
+        live_sum = sum((remaining_quantity(b) for b in batches), Decimal("0"))
+        assert live_sum == Decimal("7.00")
+        assert food_after.stock_quantity == Decimal("7.00")

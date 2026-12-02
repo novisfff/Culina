@@ -324,8 +324,8 @@ type UnifiedInventoryPanelContextValue = {
   unifiedInventorySummary: UnifiedInventorySummary;
   unifiedInventoryEntrySummary: UnifiedInventorySummary;
   isInventoryOverviewFetching?: boolean;
-  onOpenFoodStock: (foodId: string) => void;
-  onRecordFoodStockMeal: (foodId: string) => void;
+  onOpenFoodStock: (foodId: string, item?: InventoryOverviewItem) => void;
+  onRecordFoodStockMeal: (foodId: string, item?: InventoryOverviewItem) => void;
   onAddFoodShopping: (foodId: string) => void;
 };
 
@@ -748,8 +748,8 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
                     <UnifiedInventoryFoodCard
                       key={card.key}
                       item={card.item}
-                      onRecordMeal={() => unifiedContext?.onRecordFoodStockMeal(card.item.source_id)}
-                      onEditStock={() => unifiedContext?.onOpenFoodStock(card.item.source_id)}
+                      onRecordMeal={() => unifiedContext?.onRecordFoodStockMeal(card.item.source_id, card.item)}
+                      onEditStock={() => unifiedContext?.onOpenFoodStock(card.item.source_id, card.item)}
                       onAddShopping={() => unifiedContext?.onAddFoodShopping(card.item.source_id)}
                     />
                   ) : (

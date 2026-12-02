@@ -134,14 +134,20 @@ def validate_shopping_quantity_and_unit(
         except ValueError as exc:
             raise ShoppingWriteValidationError(str(exc)) from exc
         resolved_quantity = normalize_food_stock_quantity(numeric_quantity)
-        stock_unit = normalize_unit_label(food.stock_unit)
-        resolved_unit = normalized_unit or stock_unit or "份"
+        default_unit = normalize_unit_label(food.default_unit) or normalize_unit_label(food.stock_unit)
+        resolved_unit = normalized_unit or default_unit or "份"
         if not resolved_unit:
             raise ShoppingWriteValidationError("采购单位不能为空")
-        if stock_unit and resolved_unit != stock_unit:
-            raise ShoppingWriteValidationError(
-                f"食物「{food.name}」的采购单位必须与库存单位「{stock_unit}」一致"
-            )
+        if default_unit:
+            supported_units = get_supported_units(default_unit, food.unit_conversions or [])
+            if resolved_unit not in supported_units:
+                if food.unit_conversions:
+                    raise ShoppingWriteValidationError(
+                        f"食物「{food.name}」不支持单位「{resolved_unit}」"
+                    )
+                raise ShoppingWriteValidationError(
+                    f"食物「{food.name}」的采购单位必须与库存单位「{default_unit}」一致"
+                )
         return resolved_quantity, resolved_unit
 
     if ingredient is not None:

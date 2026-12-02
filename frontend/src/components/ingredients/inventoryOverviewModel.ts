@@ -163,9 +163,10 @@ export function getUnifiedInventoryFoodPrimaryActionKind(
 
 export function parseUnifiedFoodStockQuantity(
   value: string,
-  fieldLabel = '数量'
+  fieldLabel = '数量',
+  exactAllowedValue?: number | null
 ): { quantity: number | null; error: string | null } {
-  return parseFoodStockQuantity(value, fieldLabel);
+  return parseFoodStockQuantity(value, fieldLabel, exactAllowedValue);
 }
 
 export function resolveUnifiedFoodStockDeductQuantity(

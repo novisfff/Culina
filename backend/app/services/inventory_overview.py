@@ -9,6 +9,12 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import FoodType, IngredientQuantityTrackingMode, InventoryAvailabilityLevel, InventoryTargetType
 from app.models.domain import Food, Ingredient, IngredientInventoryState, InventoryItem
+from app.services.food_inventory import (
+    food_canonical_storage,
+    food_canonical_unit,
+    is_food_stock_managed,
+    is_stale_m2_backfill_batch,
+)
 from app.services.food_stock_quantity import format_food_stock_quantity
 from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.services.ingredient_inventory_state import state_is_physically_present
@@ -244,43 +250,165 @@ def _food_rows(
             .order_by(Food.updated_at.desc(), Food.id)
         )
     )
+    food_ids = [food.id for food in foods]
+    food_batches = (
+        list(
+            db.scalars(
+                select(InventoryItem)
+                .where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                    InventoryItem.food_id.in_(food_ids),
+                )
+                .order_by(InventoryItem.updated_at.desc(), InventoryItem.id)
+            )
+        )
+        if food_ids
+        else []
+    )
+    batches_by_food_id: dict[str, list[InventoryItem]] = {}
+    for item in food_batches:
+        if item.food_id is not None:
+            batches_by_food_id.setdefault(item.food_id, []).append(item)
+
     media_map = get_food_media_map(
         db,
         family_id=family_id,
-        food_ids=[food.id for food in foods],
+        food_ids=food_ids,
         foods=foods,
     )
     rows: list[dict[str, Any]] = []
     for food in foods:
-        if not is_ready_like_food(food):
+        if not is_food_stock_managed(food):
             continue
-        quantity = food.stock_quantity
-        is_pending = quantity is None or quantity <= 0
-        days = _days_until(food.expiry_date, today)
-        tone = "empty" if is_pending else _tone_for_stock(quantity, food.expiry_date, today)
-        storage_location = food.storage_location or "常温"
-        unit = food.stock_unit or "份"
+        image = _serialize_first_media(media_map, "food", food.id)
+        purchase_source = food.purchase_source or food.source_name or None
+        batches = batches_by_food_id.get(food.id, [])
+        if is_stale_m2_backfill_batch(food, batches):
+            batches = []
+        active_batches = [item for item in batches if remaining_quantity(item) > 0]
+        if active_batches:
+            for item in active_batches:
+                remaining = remaining_quantity(item)
+                days = _days_until(item.expiry_date, today)
+                tone = _tone_for_stock(remaining, item.expiry_date, today)
+                storage_location = item.storage_location or food_canonical_storage(food) or "常温"
+                unit = item.unit or food_canonical_unit(food) or "份"
+                row = {
+                    "id": f"food:{item.id}",
+                    "source_type": "food",
+                    "source_id": food.id,
+                    "row_version": int(food.row_version),
+                    "food_row_version": int(food.row_version),
+                    "batch_row_version": int(item.row_version),
+                    "inventory_item_id": item.id,
+                    "title": food.name,
+                    "category": food.category,
+                    "image": image,
+                    "quantity": float(remaining),
+                    "unit": unit,
+                    "quantity_label": _format_quantity(remaining, unit, "未记录"),
+                    "quantity_tracking_mode": IngredientQuantityTrackingMode.TRACK_QUANTITY.value,
+                    "status": item.status.value if hasattr(item.status, "value") else item.status,
+                    "tone": tone,
+                    "expiry_date": item.expiry_date,
+                    "days_until_expiry": days,
+                    "storage_location": storage_location,
+                    "purchase_source": purchase_source,
+                    "updated_at": item.updated_at.isoformat(),
+                    "primary_action": "edit_food_stock" if tone == "danger" else "record_meal",
+                    "search_text": " ".join(
+                        [
+                            food.name,
+                            food.category,
+                            storage_location,
+                            food.source_name,
+                            food.purchase_source,
+                            food.notes,
+                            food.routine_note,
+                            item.notes or "",
+                            " ".join(food.scene_tags or []),
+                        ]
+                    ),
+                }
+                if _matches_query(row, query):
+                    rows.append(row)
+            continue
+
+        # Expand-phase fallback only for foods with zero rows in inventory_items.
+        if not batches and food.stock_quantity is not None and food.stock_quantity > 0:
+            quantity = food.stock_quantity
+            days = _days_until(food.expiry_date, today)
+            tone = _tone_for_stock(quantity, food.expiry_date, today)
+            storage_location = food.storage_location or food_canonical_storage(food) or "常温"
+            unit = food_canonical_unit(food) or "份"
+            row = {
+                "id": f"food:{food.id}",
+                "source_type": "food",
+                "source_id": food.id,
+                "row_version": int(food.row_version),
+                "food_row_version": int(food.row_version),
+                "batch_row_version": None,
+                "inventory_item_id": None,
+                "title": food.name,
+                "category": food.category,
+                "image": image,
+                "quantity": float(quantity),
+                "unit": unit,
+                "quantity_label": _format_quantity(quantity, unit, "未记录"),
+                "quantity_tracking_mode": IngredientQuantityTrackingMode.TRACK_QUANTITY.value,
+                "status": None,
+                "tone": tone,
+                "expiry_date": food.expiry_date,
+                "days_until_expiry": days,
+                "storage_location": storage_location,
+                "purchase_source": purchase_source,
+                "updated_at": food.updated_at.isoformat(),
+                "primary_action": "edit_food_stock" if tone == "danger" else "record_meal",
+                "search_text": " ".join(
+                    [
+                        food.name,
+                        food.category,
+                        storage_location,
+                        food.source_name,
+                        food.purchase_source,
+                        food.notes,
+                        food.routine_note,
+                        " ".join(food.scene_tags or []),
+                    ]
+                ),
+            }
+            if _matches_query(row, query):
+                rows.append(row)
+            continue
+
+        # Pending / empty ready-like food row (zero active batches).
+        storage_location = food_canonical_storage(food) or "常温"
+        unit = food_canonical_unit(food) or "份"
+        empty_quantity = 0.0 if batches else (float(food.stock_quantity) if food.stock_quantity is not None else None)
         row = {
             "id": f"food:{food.id}",
             "source_type": "food",
             "source_id": food.id,
-            "row_version": food.row_version,
+            "row_version": int(food.row_version),
+            "food_row_version": int(food.row_version),
+            "batch_row_version": None,
             "inventory_item_id": None,
             "title": food.name,
             "category": food.category,
-            "image": _serialize_first_media(media_map, "food", food.id),
-            "quantity": float(quantity) if quantity is not None else None,
+            "image": image,
+            "quantity": empty_quantity,
             "unit": unit,
-            "quantity_label": "未入库" if is_pending else _format_quantity(quantity, unit, "未记录"),
+            "quantity_label": "未入库",
             "quantity_tracking_mode": IngredientQuantityTrackingMode.TRACK_QUANTITY.value,
             "status": None,
-            "tone": tone,
-            "expiry_date": food.expiry_date,
-            "days_until_expiry": days,
+            "tone": "empty",
+            "expiry_date": None,
+            "days_until_expiry": None,
             "storage_location": storage_location,
-            "purchase_source": food.purchase_source or food.source_name or None,
+            "purchase_source": purchase_source,
             "updated_at": food.updated_at.isoformat(),
-            "primary_action": "edit_food_stock" if is_pending or tone == "danger" else "record_meal",
+            "primary_action": "edit_food_stock",
             "search_text": " ".join(
                 [
                     food.name,

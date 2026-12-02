@@ -1315,18 +1315,32 @@ def _load_food_business_signals(
                 )
             except UnitConversionError:
                 continue
+    from app.services.food_inventory import load_food_stock_summaries
+
+    stock_summaries = load_food_stock_summaries(
+        db,
+        family_id=family_id,
+        foods=foods,
+        today=today,
+    )
     signals = {}
     for food in foods:
         last_used = last_used_by_food_id.get(food.id)
         days_since_used = (today - last_used).days if last_used is not None else None
         availability = recipe_availability_by_id.get(food.recipe.id, {}).get("availability") if food.recipe is not None else None
+        stock_summary = stock_summaries.get(food.id)
+        effective_expiry = (
+            stock_summary.earliest_expiry_date
+            if stock_summary is not None and stock_summary.has_batches
+            else food.expiry_date
+        )
         signals[("food", food.id)] = SearchBusinessSignals(
             availability=str(availability) if availability else None,
             days_since_used=days_since_used,
             never_used=days_since_used is None,
             target_meal_type=target_meal_type,
-            inventory_available=_food_inventory_available(food),
-            days_until_expiry=(food.expiry_date - today).days if food.expiry_date is not None else None,
+            inventory_available=_food_inventory_available(food, stock_summary=stock_summary),
+            days_until_expiry=(effective_expiry - today).days if effective_expiry is not None else None,
         )
     return signals
 
@@ -1420,10 +1434,12 @@ def _has_low_stock_item(ingredient: Ingredient, items: list[InventoryItem]) -> b
     return False
 
 
-def _food_inventory_available(food: Food) -> bool | None:
+def _food_inventory_available(food: Food, *, stock_summary=None) -> bool | None:
     food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
     if food_type not in {FoodType.READY_MADE.value, FoodType.INSTANT.value, FoodType.PACKAGED.value}:
         return None
+    if stock_summary is not None and stock_summary.has_batches:
+        return stock_summary.usable_quantity > 0
     if food.stock_quantity is None:
         return None
     return food.stock_quantity > 0
