@@ -1,3 +1,4 @@
+import type { Food } from '../../api/types/food';
 import type {
   Ingredient,
   IngredientInventoryState,
@@ -10,6 +11,26 @@ import {
   getInventoryRemainingQuantity,
 } from '../../lib/ingredientUnits';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
+
+export type InventoryActionTargetType = 'ingredient' | 'food';
+
+const STOCK_MANAGED_FOOD_TYPES = new Set<Food['type']>(['readyMade', 'instant', 'packaged']);
+
+export function isStockManagedFood(food: Pick<Food, 'type'>): boolean {
+  return STOCK_MANAGED_FOOD_TYPES.has(food.type);
+}
+
+export function isIngredientInventoryItem(
+  item: Pick<InventoryItem, 'target_type' | 'ingredient_id'>
+): item is InventoryItem & { ingredient_id: string } {
+  return item.target_type !== 'food' && Boolean(item.ingredient_id);
+}
+
+export function isFoodInventoryItem(
+  item: Pick<InventoryItem, 'target_type' | 'food_id'>
+): item is InventoryItem & { food_id: string } {
+  return item.target_type === 'food' && Boolean(item.food_id);
+}
 
 export type InventoryExpiryTarget =
   | { targetKind: 'inventory_item'; inventoryItemId: string; expectedRowVersion: number }
@@ -39,8 +60,11 @@ export type InventoryActionBatch = {
 export type ExpiryInventoryActionGroup = {
   kind: 'expiry';
   id: string;
+  targetType?: InventoryActionTargetType;
   ingredientId: string;
   ingredientName: string;
+  foodId?: string | null;
+  targetName?: string;
   severity: 'expired' | 'expires_today' | 'expires_soon' | 'expires_later';
   batches: InventoryActionBatch[];
   expiredBatchCount: number;
@@ -61,8 +85,11 @@ export type ExpiryInventoryActionGroup = {
 export type LowStockInventoryActionGroup = {
   kind: 'low_stock';
   id: string;
+  targetType?: InventoryActionTargetType;
   ingredientId: string;
   ingredientName: string;
+  foodId?: string | null;
+  targetName?: string;
   availableQuantity: number;
   unit: string;
   threshold: number;
@@ -72,6 +99,30 @@ export type LowStockInventoryActionGroup = {
 };
 
 export type InventoryActionGroup = ExpiryInventoryActionGroup | LowStockInventoryActionGroup;
+
+export function getActionGroupTargetType(
+  group: Pick<InventoryActionGroup, 'targetType' | 'foodId'>
+): InventoryActionTargetType {
+  return group.targetType === 'food' || Boolean(group.foodId) ? 'food' : 'ingredient';
+}
+
+export function getActionGroupTargetId(
+  group: Pick<InventoryActionGroup, 'targetType' | 'foodId' | 'ingredientId'>
+): string {
+  return getActionGroupTargetType(group) === 'food' ? (group.foodId ?? '') : group.ingredientId;
+}
+
+export function getActionGroupTargetName(
+  group: Pick<InventoryActionGroup, 'targetName' | 'ingredientName'>
+): string {
+  return group.targetName ?? group.ingredientName;
+}
+
+export function getActionGroupTargetKey(
+  group: Pick<InventoryActionGroup, 'targetType' | 'foodId' | 'ingredientId'>
+): string {
+  return `${getActionGroupTargetType(group)}:${getActionGroupTargetId(group)}`;
+}
 
 const SEVERITY_ORDER: Record<ExpiryInventoryActionGroup['severity'] | 'low_stock', number> = {
   expired: 0,
@@ -169,12 +220,12 @@ function compareActionGroups(left: InventoryActionGroup, right: InventoryActionG
     return dateDiff;
   }
 
-  const nameDiff = left.ingredientName.localeCompare(right.ingredientName, 'zh-CN');
+  const nameDiff = getActionGroupTargetName(left).localeCompare(getActionGroupTargetName(right), 'zh-CN');
   if (nameDiff !== 0) {
     return nameDiff;
   }
 
-  return left.ingredientId.localeCompare(right.ingredientId);
+  return getActionGroupTargetKey(left).localeCompare(getActionGroupTargetKey(right));
 }
 
 function hasPendingIngredientShopping(
@@ -188,10 +239,34 @@ function hasPendingIngredientShopping(
     if (item.target_type && item.target_type !== 'ingredient') {
       return false;
     }
+    if (item.food_id) {
+      return false;
+    }
     if (item.ingredient_id) {
       return item.ingredient_id === ingredient.id;
     }
     return normalizeName(item.title) === normalizeName(ingredient.name);
+  });
+}
+
+function hasPendingFoodShopping(
+  food: Food,
+  shoppingItems: ShoppingListItem[]
+) {
+  return shoppingItems.some((item) => {
+    if (item.done) {
+      return false;
+    }
+    if (item.target_type && item.target_type !== 'food' && item.target_type !== 'free_text') {
+      return false;
+    }
+    if (item.food_id) {
+      return item.food_id === food.id;
+    }
+    if (item.ingredient_id) {
+      return false;
+    }
+    return normalizeName(item.title) === normalizeName(food.name);
   });
 }
 
@@ -203,9 +278,29 @@ function sumPositiveNonExpiredAvailableQuantity(
   // Convert unlike units into the ingredient default unit before threshold compare.
   return getIngredientAvailableQuantityInDefault(
     ingredient,
-    inventoryItems.filter((item) => item.ingredient_id === ingredient.id),
+    inventoryItems.filter((item) => isIngredientInventoryItem(item) && item.ingredient_id === ingredient.id),
     { excludeExpiredAt: referenceDate },
   );
+}
+
+function sumPositiveNonExpiredFoodAvailableQuantity(
+  food: Food,
+  inventoryItems: InventoryItem[],
+  referenceDate: string
+) {
+  const foodBatches = inventoryItems.filter((item) => isFoodInventoryItem(item) && item.food_id === food.id);
+  const canonicalUnit = (food.default_unit || food.stock_unit || foodBatches[0]?.unit || '').trim();
+  return {
+    unit: canonicalUnit,
+    quantity: getIngredientAvailableQuantityInDefault(
+      {
+        default_unit: canonicalUnit,
+        unit_conversions: food.unit_conversions ?? [],
+      },
+      foodBatches,
+      { excludeExpiredAt: referenceDate },
+    ),
+  };
 }
 
 function buildExpiryDetail(args: {
@@ -271,11 +366,16 @@ function buildExpiryDetail(args: {
   return parts.join('，');
 }
 
-function buildExpiryGroup(
-  ingredient: Ingredient,
-  batches: InventoryActionBatch[],
-  targetKind: InventoryExpiryTarget['targetKind']
-): ExpiryInventoryActionGroup {
+function buildExpiryGroupForTarget(args: {
+  id: string;
+  targetType: InventoryActionTargetType;
+  ingredientId: string;
+  foodId: string | null;
+  targetName: string;
+  batches: InventoryActionBatch[];
+  targetKind: InventoryExpiryTarget['targetKind'];
+}): ExpiryInventoryActionGroup {
+  const { id, targetType, ingredientId, foodId, targetName, batches, targetKind } = args;
   const expiredBatchCount = batches.filter((batch) => batch.daysLeft < 0).length;
   const todayBatchCount = batches.filter((batch) => batch.daysLeft === 0).length;
   const soonBatchCount = batches.filter((batch) => batch.daysLeft >= 1 && batch.daysLeft <= 3).length;
@@ -298,10 +398,10 @@ function buildExpiryGroup(
   )[0];
   const title =
     !mixed && severity === 'expires_today'
-      ? `${ingredient.name}今天到期`
-      : `${ingredient.name}需要处理`;
+      ? `${targetName}今天到期`
+      : `${targetName}需要处理`;
   const detail = buildExpiryDetail({
-    ingredientName: ingredient.name,
+    ingredientName: targetName,
     severity,
     expiredBatchCount,
     todayBatchCount,
@@ -315,9 +415,10 @@ function buildExpiryGroup(
 
   return {
     kind: 'expiry',
-    id: `expiry:${ingredient.id}`,
-    ingredientId: ingredient.id,
-    ingredientName: ingredient.name,
+    id,
+    ...(targetType === 'food' ? { targetType: 'food' as const, foodId, targetName } : {}),
+    ingredientId,
+    ingredientName: targetName,
     severity,
     batches: [...batches].sort(
       (left, right) =>
@@ -341,6 +442,37 @@ function buildExpiryGroup(
   };
 }
 
+function buildExpiryGroup(
+  ingredient: Ingredient,
+  batches: InventoryActionBatch[],
+  targetKind: InventoryExpiryTarget['targetKind']
+): ExpiryInventoryActionGroup {
+  return buildExpiryGroupForTarget({
+    id: `expiry:${ingredient.id}`,
+    targetType: 'ingredient',
+    ingredientId: ingredient.id,
+    foodId: null,
+    targetName: ingredient.name,
+    batches,
+    targetKind,
+  });
+}
+
+function buildFoodExpiryGroup(
+  food: Food,
+  batches: InventoryActionBatch[],
+): ExpiryInventoryActionGroup {
+  return buildExpiryGroupForTarget({
+    id: `expiry:food:${food.id}`,
+    targetType: 'food',
+    ingredientId: '',
+    foodId: food.id,
+    targetName: food.name,
+    batches,
+    targetKind: 'inventory_item',
+  });
+}
+
 function buildLowStockGroup(
   ingredient: Ingredient,
   availableQuantity: number,
@@ -361,10 +493,35 @@ function buildLowStockGroup(
   };
 }
 
+function buildFoodLowStockGroup(
+  food: Food,
+  availableQuantity: number,
+  unit: string,
+  threshold: number,
+): LowStockInventoryActionGroup {
+  const resolvedUnit = unit || food.default_unit || food.stock_unit || '';
+  return {
+    kind: 'low_stock',
+    id: `low_stock:food:${food.id}`,
+    targetType: 'food',
+    ingredientId: '',
+    ingredientName: food.name,
+    foodId: food.id,
+    targetName: food.name,
+    availableQuantity,
+    unit: resolvedUnit,
+    threshold,
+    title: `${food.name}库存不足`,
+    detail: `当前 ${formatQuantityValue(availableQuantity)} ${resolvedUnit}，低于提醒值 ${formatQuantityValue(threshold)} ${resolvedUnit}`,
+    primaryAction: 'add_shopping',
+  };
+}
+
 export function buildInventoryActionGroups(args: {
   inventoryItems: InventoryItem[];
   inventoryStates?: IngredientInventoryState[];
   ingredients: Ingredient[];
+  foods?: Food[];
   shoppingItems: ShoppingListItem[];
   referenceDate: string;
 }): InventoryActionGroup[] {
@@ -372,15 +529,54 @@ export function buildInventoryActionGroups(args: {
     inventoryItems,
     inventoryStates = [],
     ingredients,
+    foods,
     shoppingItems,
     referenceDate,
   } = args;
   const ingredientById = new Map(ingredients.map((ingredient) => [ingredient.id, ingredient]));
+  const foodById = new Map((foods ?? []).map((food) => [food.id, food]));
   const batchesByIngredient = new Map<string, InventoryActionBatch[]>();
+  const batchesByFood = new Map<string, InventoryActionBatch[]>();
   const stateTargetIngredientIds = new Set<string>();
 
   for (const item of inventoryItems) {
     if (!isActionableInventoryBatch(item, referenceDate)) {
+      continue;
+    }
+    if (isFoodInventoryItem(item)) {
+      if (!foods) {
+        continue;
+      }
+      const food = foodById.get(item.food_id);
+      if (!food || !isStockManagedFood(food)) {
+        continue;
+      }
+      const expiryDate = item.expiry_date!.slice(0, 10);
+      const daysLeft = calendarDaysBetweenDateKeys(expiryDate, referenceDate);
+      const batch: InventoryActionBatch = {
+        inventoryItemId: item.id,
+        rowVersion: item.row_version,
+        remainingQuantity: getInventoryRemainingQuantity(item),
+        unit: item.unit,
+        storageLocation: item.storage_location || food.default_storage || food.storage_location || '',
+        purchaseDate: item.purchase_date,
+        expiryDate,
+        daysLeft,
+        expiryAlertSnoozedUntil: item.expiry_alert_snoozed_until ?? null,
+        expiryReviewedAt: item.expiry_reviewed_at ?? null,
+        expiryReviewedBy: item.expiry_reviewed_by ?? null,
+        target: {
+          targetKind: 'inventory_item',
+          inventoryItemId: item.id,
+          expectedRowVersion: item.row_version,
+        },
+      };
+      const current = batchesByFood.get(food.id) ?? [];
+      current.push(batch);
+      batchesByFood.set(food.id, current);
+      continue;
+    }
+    if (!isIngredientInventoryItem(item)) {
       continue;
     }
     const ingredient = ingredientById.get(item.ingredient_id);
@@ -450,6 +646,7 @@ export function buildInventoryActionGroups(args: {
 
   const groups: InventoryActionGroup[] = [];
   const expiryIngredientIds = new Set<string>();
+  const expiryFoodIds = new Set<string>();
 
   for (const [ingredientId, batches] of batchesByIngredient.entries()) {
     const ingredient = ingredientById.get(ingredientId);
@@ -461,6 +658,15 @@ export function buildInventoryActionGroups(args: {
       : 'inventory_item';
     groups.push(buildExpiryGroup(ingredient, batches, targetKind));
     expiryIngredientIds.add(ingredientId);
+  }
+
+  for (const [foodId, batches] of batchesByFood.entries()) {
+    const food = foodById.get(foodId);
+    if (!food || batches.length === 0) {
+      continue;
+    }
+    groups.push(buildFoodExpiryGroup(food, batches));
+    expiryFoodIds.add(foodId);
   }
 
   for (const ingredient of ingredients) {
@@ -483,6 +689,34 @@ export function buildInventoryActionGroups(args: {
     groups.push(buildLowStockGroup(ingredient, availableQuantity, ingredient.default_low_stock_threshold));
   }
 
+  for (const food of foods ?? []) {
+    if (!isStockManagedFood(food)) {
+      continue;
+    }
+    if (expiryFoodIds.has(food.id)) {
+      continue;
+    }
+    if (
+      food.default_low_stock_threshold === null ||
+      food.default_low_stock_threshold === undefined ||
+      food.default_low_stock_threshold < 0
+    ) {
+      continue;
+    }
+    if (hasPendingFoodShopping(food, shoppingItems)) {
+      continue;
+    }
+    const { quantity: availableQuantity, unit } = sumPositiveNonExpiredFoodAvailableQuantity(
+      food,
+      inventoryItems,
+      referenceDate,
+    );
+    if (availableQuantity > food.default_low_stock_threshold) {
+      continue;
+    }
+    groups.push(buildFoodLowStockGroup(food, availableQuantity, unit, food.default_low_stock_threshold));
+  }
+
   return groups.sort(compareActionGroups);
 }
 
@@ -501,6 +735,9 @@ export function countUniqueAvailableIngredients(args: {
 }) {
   const ids = new Set<string>();
   for (const item of args.inventoryItems) {
+    if (!isIngredientInventoryItem(item)) {
+      continue;
+    }
     if (getInventoryRemainingQuantity(item) <= 0) {
       continue;
     }
@@ -525,5 +762,7 @@ export function ingredientHasInventoryAction(
   ingredientId: string,
   groups: InventoryActionGroup[]
 ) {
-  return groups.some((group) => group.ingredientId === ingredientId);
+  return groups.some(
+    (group) => getActionGroupTargetType(group) === 'ingredient' && group.ingredientId === ingredientId,
+  );
 }

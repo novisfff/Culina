@@ -942,4 +942,77 @@ describe('useHomeDashboardActions state-target routing', () => {
       }),
     );
   });
+
+  it('disposes and snoozes food expiry groups with food_id and emits secondaryActionFoodId when low stock follows', async () => {
+    const milkFoodGroup: ExpiryInventoryActionGroup = {
+      ...tomatoGroup,
+      id: 'expiry:food:food-milk',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '巴氏鲜牛奶',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+      title: '巴氏鲜牛奶需要处理',
+    };
+    const milkLowStockGroup: InventoryActionGroup = {
+      kind: 'low_stock',
+      id: 'low_stock:food:food-milk',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '巴氏鲜牛奶',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+      availableQuantity: 0,
+      unit: '盒',
+      threshold: 2,
+      title: '巴氏鲜牛奶库存不足',
+      detail: '当前 0 盒，低于提醒值 2 盒',
+      primaryAction: 'add_shopping',
+    };
+
+    const disposeExpiredInventory = vi.fn(async () => undefined);
+    const snoozeInventoryExpiryAlerts = vi.fn(async () => undefined);
+    const refreshInventoryActions = vi.fn(async () => [milkLowStockGroup]);
+    const completeActionGroup = vi.fn();
+    const { actions } = createActions({
+      selectedActionGroup: milkFoodGroup,
+      disposeExpiredInventory,
+      snoozeInventoryExpiryAlerts,
+      refreshInventoryActions,
+      completeActionGroup,
+    });
+
+    await actions.disposeSelectedInventoryBatches([
+      { inventory_item_id: 'inventory-expired-1', expected_row_version: 2 },
+    ]);
+
+    expect(disposeExpiredInventory).toHaveBeenCalledWith({
+      food_id: 'food-milk',
+      items: [{ inventory_item_id: 'inventory-expired-1', expected_row_version: 2 }],
+    });
+    expect(completeActionGroup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ingredientId: '',
+        targetKey: 'food:food-milk',
+        summary: expect.objectContaining({
+          title: '已处理巴氏鲜牛奶',
+          secondaryActionLabel: '巴氏鲜牛奶库存已不足，加入采购清单',
+          secondaryActionFoodId: 'food-milk',
+        }),
+      }),
+    );
+
+    await actions.snoozeSelectedInventoryAlerts({
+      action: 'retain_expired',
+      items: [{ inventory_item_id: 'inventory-expired-1', expected_row_version: 2 }],
+      snoozedUntil: '2026-07-14',
+    });
+
+    expect(snoozeInventoryExpiryAlerts).toHaveBeenCalledWith({
+      action: 'retain_expired',
+      food_id: 'food-milk',
+      items: [{ inventory_item_id: 'inventory-expired-1', expected_row_version: 2 }],
+      snoozed_until: '2026-07-14',
+    });
+  });
 });

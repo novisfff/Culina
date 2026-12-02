@@ -353,4 +353,46 @@ describe('useHomeDashboardState', () => {
     expect(state.desktopRecommendationCursor).toBe(3);
     expect(state.mobileRecommendationCursor).toBe(1);
   });
+
+  it('excludes completed food targetKey from nextGroupId while still offering other foods', () => {
+    const milkExpiry: InventoryActionGroup = {
+      ...makeExpiryGroup('', '巴氏鲜牛奶'),
+      id: 'expiry:food:food-milk',
+      targetType: 'food',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+    };
+    const milkLowStock: InventoryActionGroup = {
+      ...makeLowStockGroup('', '巴氏鲜牛奶'),
+      id: 'low_stock:food:food-milk',
+      targetType: 'food',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+    };
+    const yogurtExpiry: InventoryActionGroup = {
+      ...makeExpiryGroup('', '酸奶'),
+      id: 'expiry:food:food-yogurt',
+      targetType: 'food',
+      foodId: 'food-yogurt',
+      targetName: '酸奶',
+    };
+
+    let state = renderHarness([milkExpiry, yogurtExpiry]);
+    act(() => {
+      state!.completeActionGroup({
+        ingredientId: '',
+        targetKey: 'food:food-milk',
+        summary: {
+          title: '已处理巴氏鲜牛奶',
+          message: '过期库存已处理',
+          secondaryActionLabel: '巴氏鲜牛奶库存已不足，加入采购清单',
+          secondaryActionFoodId: 'food-milk',
+        },
+        refreshedGroups: [milkLowStock, yogurtExpiry],
+      });
+    });
+    state = latest!;
+    expect(state.completedTargetKey).toBe('food:food-milk');
+    expect(state.nextGroupId).toBe('expiry:food:food-yogurt');
+  });
 });

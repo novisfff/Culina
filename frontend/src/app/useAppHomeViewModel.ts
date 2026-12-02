@@ -224,6 +224,7 @@ export function buildAppHomeViewModel(args: UseAppHomeViewModelArgs) {
     inventoryItems: args.inventoryItems,
     inventoryStates: args.inventoryStates ?? [],
     ingredients: args.ingredients,
+    foods: args.foods,
     shoppingItems: args.shoppingItems,
     referenceDate: businessDate,
   });

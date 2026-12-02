@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Food, FoodPlanItem, MealType } from '../../api/types';
 import type { FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
-import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
+import { getActionGroupTargetKey, type InventoryActionGroup } from '../inventory/inventoryActionModel';
 import { todayKey } from '../../lib/ui';
 import { advanceRecommendationCursor } from './homeDashboardModel';
 import { resolveFoodPlanDate } from '../../components/foods/foodPlanDateOptions';
@@ -17,6 +17,7 @@ export type HomeActionCompletionSummary = {
   message: string;
   secondaryActionLabel?: string;
   secondaryActionIngredientId?: string;
+  secondaryActionFoodId?: string;
 };
 
 export type ActionDialogConflictState = 'none' | 'review_again';
@@ -101,6 +102,7 @@ export function useHomeDashboardState(input: {
   const [selectedActionGroupId, setSelectedActionGroupId] = useState<string | null>(null);
   const [completionSummary, setCompletionSummary] = useState<HomeActionCompletionSummary | null>(null);
   const [completedIngredientId, setCompletedIngredientId] = useState<string | null>(null);
+  const [completedTargetKey, setCompletedTargetKey] = useState<string | null>(null);
   const [nextGroupId, setNextGroupId] = useState<string | null>(null);
   const [groupsKeyAtCompletion, setGroupsKeyAtCompletion] = useState<string | null>(null);
   const [actionDialogBusy, setActionDialogBusy] = useState(false);
@@ -128,7 +130,7 @@ export function useHomeDashboardState(input: {
   }, [input.recommendationIdSignature]);
 
   useEffect(() => {
-    if (!completedIngredientId || groupsKeyAtCompletion === null) {
+    if (!completedTargetKey || groupsKeyAtCompletion === null) {
       return;
     }
     // Offer next only after query invalidation produces a refreshed projection.
@@ -136,9 +138,9 @@ export function useHomeDashboardState(input: {
       setNextGroupId(null);
       return;
     }
-    const next = eligibleGroups.find((group) => group.ingredientId !== completedIngredientId) ?? null;
+    const next = eligibleGroups.find((group) => getActionGroupTargetKey(group) !== completedTargetKey) ?? null;
     setNextGroupId(next?.id ?? null);
-  }, [completedIngredientId, eligibleGroups, groupsKey, groupsKeyAtCompletion]);
+  }, [completedTargetKey, eligibleGroups, groupsKey, groupsKeyAtCompletion]);
 
   function openActionGroup(groupId: string) {
     setSelectedActionGroupId(groupId);
@@ -156,21 +158,24 @@ export function useHomeDashboardState(input: {
 
   function completeActionGroup(args: {
     ingredientId: string;
+    targetKey?: string;
     summary: HomeActionCompletionSummary;
     /** When provided, compute next immediately from the post-mutation projection. */
     refreshedGroups?: InventoryActionGroup[];
   }) {
+    const resolvedTargetKey = args.targetKey ?? `ingredient:${args.ingredientId}`;
     setSelectedActionGroupId(null);
     setActionDialogBusy(false);
     setActionDialogError(null);
     setActionDialogConflict('none');
-    setCompletedIngredientId(args.ingredientId);
+    setCompletedIngredientId(args.ingredientId || null);
+    setCompletedTargetKey(resolvedTargetKey);
     setCompletionSummary(args.summary);
     if (args.refreshedGroups) {
       const refreshedKey = groupsKeyOf(args.refreshedGroups);
       setGroupsKeyAtCompletion(refreshedKey);
       const next =
-        args.refreshedGroups.find((group) => group.ingredientId !== args.ingredientId) ?? null;
+        args.refreshedGroups.find((group) => getActionGroupTargetKey(group) !== resolvedTargetKey) ?? null;
       setNextGroupId(next?.id ?? null);
       return;
     }
@@ -191,6 +196,7 @@ export function useHomeDashboardState(input: {
     const group = eligibleGroups.find((item) => item.id === nextGroupId) ?? null;
     setCompletionSummary(null);
     setCompletedIngredientId(null);
+    setCompletedTargetKey(null);
     setGroupsKeyAtCompletion(null);
     setNextGroupId(null);
     setActionDialogBusy(false);
@@ -208,6 +214,7 @@ export function useHomeDashboardState(input: {
   function dismissCompletionSummary() {
     setCompletionSummary(null);
     setCompletedIngredientId(null);
+    setCompletedTargetKey(null);
     setGroupsKeyAtCompletion(null);
     setNextGroupId(null);
   }
@@ -296,6 +303,7 @@ export function useHomeDashboardState(input: {
     setSelectedActionGroupId,
     completionSummary,
     completedIngredientId,
+    completedTargetKey,
     nextGroupId,
     actionDialogBusy,
     actionDialogError,

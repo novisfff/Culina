@@ -17,7 +17,14 @@ import type {
 import { isApiError } from '../../api/request';
 import type { NoticeState } from '../../hooks/useNotice';
 import type { FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
-import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
+import {
+  getActionGroupTargetId,
+  getActionGroupTargetKey,
+  getActionGroupTargetName,
+  getActionGroupTargetType,
+  type InventoryActionGroup,
+  type InventoryActionTargetType,
+} from '../inventory/inventoryActionModel';
 import type { HomeActionCompletionSummary, HomePlanAddFormState } from './useHomeDashboardState';
 
 /**
@@ -64,22 +71,28 @@ function successMessageFor(outcome: InventoryActionOutcome, presenceOnly = false
 }
 
 function buildSuccessSummary(
-  ingredientName: string,
-  ingredientId: string,
+  targetType: InventoryActionTargetType,
+  targetName: string,
+  targetId: string,
   refreshedGroups: InventoryActionGroup[],
   outcome: InventoryActionOutcome,
   presenceOnly = false,
 ): HomeActionCompletionSummary {
   const lowStock = refreshedGroups.find(
-    (group) => group.kind === 'low_stock' && group.ingredientId === ingredientId,
+    (group) =>
+      group.kind === 'low_stock' &&
+      getActionGroupTargetType(group) === targetType &&
+      getActionGroupTargetId(group) === targetId,
   );
   return {
-    title: `已处理${ingredientName}`,
+    title: `已处理${targetName}`,
     message: successMessageFor(outcome, presenceOnly),
     ...(lowStock
       ? {
-          secondaryActionLabel: `${ingredientName}库存已不足，加入采购清单`,
-          secondaryActionIngredientId: ingredientId,
+          secondaryActionLabel: `${targetName}库存已不足，加入采购清单`,
+          ...(targetType === 'food'
+            ? { secondaryActionFoodId: targetId }
+            : { secondaryActionIngredientId: targetId }),
         }
       : {}),
   };
@@ -113,6 +126,7 @@ export function useHomeDashboardActions(input: {
   refreshInventoryActions: () => Promise<InventoryActionGroup[]>;
   completeActionGroup: (args: {
     ingredientId: string;
+    targetKey?: string;
     summary: HomeActionCompletionSummary;
     refreshedGroups?: InventoryActionGroup[];
   }) => void;
@@ -190,8 +204,8 @@ export function useHomeDashboardActions(input: {
   }
 
   async function handleInventoryActionConflict(args: {
-    ingredientId: string;
-    ingredientName: string;
+    targetKey: string;
+    targetName: string;
   }) {
     let refreshed: InventoryActionGroup[];
     try {
@@ -203,7 +217,7 @@ export function useHomeDashboardActions(input: {
       return;
     }
     const surviving = refreshed.find(
-      (group) => group.kind === 'expiry' && group.ingredientId === args.ingredientId,
+      (group) => group.kind === 'expiry' && getActionGroupTargetKey(group) === args.targetKey,
     );
     if (surviving) {
       // Surviving group: keep dialog open, clear selection/confirmation via conflictState, require review.
@@ -217,13 +231,15 @@ export function useHomeDashboardActions(input: {
     input.showNotice({
       tone: 'success',
       title: '库存已由家人处理',
-      message: `${args.ingredientName} 已不在今天要处理列表中。`,
+      message: `${args.targetName} 已不在今天要处理列表中。`,
     });
   }
 
   async function runInventoryMutation(args: {
-    ingredientId: string;
-    ingredientName: string;
+    targetType: InventoryActionTargetType;
+    targetId: string;
+    targetKey: string;
+    targetName: string;
     mutate: () => Promise<unknown>;
     failureTitle: string;
     outcome: InventoryActionOutcome;
@@ -238,8 +254,8 @@ export function useHomeDashboardActions(input: {
     } catch (reason) {
       if (isApiError(reason) && reason.status === 409) {
         await handleInventoryActionConflict({
-          ingredientId: args.ingredientId,
-          ingredientName: args.ingredientName,
+          targetKey: args.targetKey,
+          targetName: args.targetName,
         });
         return;
       }
@@ -257,10 +273,12 @@ export function useHomeDashboardActions(input: {
       const refreshed = await input.refreshInventoryActions();
       input.setActionDialogConflict('none');
       input.completeActionGroup({
-        ingredientId: args.ingredientId,
+        ingredientId: args.targetType === 'ingredient' ? args.targetId : '',
+        ...(args.targetType === 'food' ? { targetKey: args.targetKey } : {}),
         summary: buildSuccessSummary(
-          args.ingredientName,
-          args.ingredientId,
+          args.targetType,
+          args.targetName,
+          args.targetId,
           refreshed,
           args.outcome,
           Boolean(args.presenceOnly),
@@ -298,9 +316,15 @@ export function useHomeDashboardActions(input: {
     }
 
     const presenceOnly = group.targetKind === 'ingredient_inventory_state';
+    const targetType = getActionGroupTargetType(group);
+    const targetId = getActionGroupTargetId(group);
+    const targetName = getActionGroupTargetName(group);
+    const targetKey = getActionGroupTargetKey(group);
     await runInventoryMutation({
-      ingredientId: group.ingredientId,
-      ingredientName: group.ingredientName,
+      targetType,
+      targetId,
+      targetKey,
+      targetName,
       failureTitle: presenceOnly ? '更新库存状态失败' : '处理过期库存失败',
       outcome: 'dispose',
       presenceOnly,
@@ -313,6 +337,15 @@ export function useHomeDashboardActions(input: {
           return input.setInventoryStateAbsent(group.ingredientId, {
             state_id: target.stateId,
             expected_row_version: target.expectedRowVersion,
+          });
+        }
+        if (targetType === 'food') {
+          if (!targetId) {
+            throw new Error('成品食物不可用');
+          }
+          return input.disposeExpiredInventory({
+            food_id: targetId,
+            items,
           });
         }
         return input.disposeExpiredInventory({
@@ -345,9 +378,15 @@ export function useHomeDashboardActions(input: {
     }
 
     const presenceOnly = group.targetKind === 'ingredient_inventory_state';
+    const targetType = getActionGroupTargetType(group);
+    const targetId = getActionGroupTargetId(group);
+    const targetName = getActionGroupTargetName(group);
+    const targetKey = getActionGroupTargetKey(group);
     await runInventoryMutation({
-      ingredientId: group.ingredientId,
-      ingredientName: group.ingredientName,
+      targetType,
+      targetId,
+      targetKey,
+      targetName,
       failureTitle: args.action === 'retain_expired' ? '暂时保留失败' : '稍后提醒失败',
       outcome: args.action,
       presenceOnly,
@@ -361,6 +400,17 @@ export function useHomeDashboardActions(input: {
             action: args.action,
             state_id: target.stateId,
             expected_row_version: target.expectedRowVersion,
+            snoozed_until: args.snoozedUntil,
+          });
+        }
+        if (targetType === 'food') {
+          if (!targetId) {
+            throw new Error('成品食物不可用');
+          }
+          return input.snoozeInventoryExpiryAlerts({
+            action: args.action,
+            food_id: targetId,
+            items: args.items,
             snoozed_until: args.snoozedUntil,
           });
         }
@@ -390,9 +440,15 @@ export function useHomeDashboardActions(input: {
     }
 
     const presenceOnly = group.targetKind === 'ingredient_inventory_state';
+    const targetType = getActionGroupTargetType(group);
+    const targetId = getActionGroupTargetId(group);
+    const targetName = getActionGroupTargetName(group);
+    const targetKey = getActionGroupTargetKey(group);
     await runInventoryMutation({
-      ingredientId: group.ingredientId,
-      ingredientName: group.ingredientName,
+      targetType,
+      targetId,
+      targetKey,
+      targetName,
       failureTitle: '更正到期日失败',
       outcome: 'correct_date',
       presenceOnly,

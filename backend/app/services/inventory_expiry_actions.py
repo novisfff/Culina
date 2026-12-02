@@ -5,22 +5,32 @@ from typing import Literal, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.enums import ActivityAction, ActivityHighlightKind, InventoryAvailabilityLevel, InventoryTargetType
 from app.core.utils import utcnow
-from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem
+from app.models.domain import Food, Ingredient, IngredientInventoryState, InventoryItem
 from app.services.activity import ActivityHighlight, log_activity
-from app.services.ingredient_inventory_state import upsert_inventory_state
+from app.services.clock import today_for_family
+from app.services.food_inventory import (
+    is_food_stock_managed,
+    is_stale_m2_backfill_batch,
+    lock_food_inventory_batches,
+    sync_food_legacy_stock_cache,
+)
+from app.services.ingredient_inventory_state import PresenceStateRequiredError, upsert_inventory_state
 from app.services.inventory_operation_locking import lock_inventory_targets
 from app.services.inventory_operations import dispose_inventory_quantity
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
 from app.services.inventory_versions import (
     InventoryConflictError,
     STALE_INVENTORY_DETAIL,
+    bump_food_collection,
     bump_ingredient_collection,
     require_expected_version,
 )
+from app.services.search.jobs import enqueue_search_index_job
 
 # Back-compat alias used by API routes and existing tests.
 InventoryStaleVersionError = InventoryConflictError
@@ -57,10 +67,13 @@ def _expected_versions(item_refs: Sequence[object]) -> dict[str, int]:
     return expected
 
 
-def _flush_versioned_inventory(db: Session) -> None:
+def _flush_versioned_inventory(db: Session, objects: Sequence[object] | None = None) -> None:
     """Flush versioned inventory writes; map optimistic-lock conflicts to domain stale errors."""
     try:
-        db.flush()
+        if objects is None:
+            db.flush()
+        else:
+            db.flush(list(objects))
     except StaleDataError as exc:
         raise InventoryConflictError() from exc
 
@@ -88,6 +101,8 @@ def lock_and_validate_versioned_items(
     ingredient = locked.ingredients.get(ingredient_id)
     if ingredient is None:
         raise ValueError("食材不存在或不属于当前家庭")
+    if not tracks_quantity(ingredient):
+        raise PresenceStateRequiredError()
     items_by_id = locked.inventory_items
     if len(items_by_id) != len(set(submitted_ids)):
         raise ValueError("部分库存批次不存在或不属于当前家庭")
@@ -95,7 +110,7 @@ def lock_and_validate_versioned_items(
     ordered_items: list[InventoryItem] = []
     for item_id in submitted_ids:
         item = items_by_id[item_id]
-        if item.ingredient_id != ingredient_id:
+        if item.target_type != InventoryTargetType.INGREDIENT.value or item.ingredient_id != ingredient_id:
             raise ValueError("库存批次不属于该食材")
         # Version must win over mutable business state (remaining qty / expiry).
         # Concurrent consume/dispose that exhausts a batch also bumps row_version;
@@ -112,6 +127,75 @@ def lock_and_validate_versioned_items(
             raise ValueError("库存批次缺少到期日")
         ordered_items.append(item)
     return ingredient, ordered_items
+
+
+def lock_and_validate_versioned_food_items(
+    db: Session,
+    *,
+    family_id: str,
+    food_id: str,
+    item_refs: Sequence[object],
+) -> tuple[Food, list[InventoryItem], list[InventoryItem]]:
+    submitted_ids = _submitted_item_ids(item_refs)
+    if not submitted_ids:
+        raise ValueError("库存批次不能为空")
+    if len(set(submitted_ids)) != len(submitted_ids):
+        raise ValueError("不能提交重复的库存批次")
+
+    expected_versions = _expected_versions(item_refs)
+    locked = lock_inventory_targets(
+        db,
+        family_id=family_id,
+        food_ids=[food_id],
+    )
+    food = locked.foods.get(food_id)
+    if food is None:
+        raise ValueError("食物不存在或不属于当前家庭")
+    if not is_food_stock_managed(food):
+        raise ValueError("当前食物类型不支持按库存批次管理")
+
+    # Lock all batches of this food in ascending PK order after locking parent Food
+    # to guarantee zero lock-order inversion with reconciliation/intake/meal writes.
+    all_food_batches = lock_food_inventory_batches(
+        db,
+        family_id=family_id,
+        food_ids=[food_id],
+    )
+    items_by_id = {item.id: item for item in all_food_batches}
+
+    ordered_items: list[InventoryItem] = []
+    for item_id in submitted_ids:
+        item = items_by_id.get(item_id)
+        if item is None:
+            exists_in_family = db.scalar(
+                select(InventoryItem.id).where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.id == item_id,
+                )
+            )
+            if exists_in_family is not None:
+                raise ValueError("库存批次不属于该食物")
+            raise ValueError("部分库存批次不存在或不属于当前家庭")
+        if item.target_type != InventoryTargetType.FOOD.value or item.food_id != food_id:
+            raise ValueError("库存批次不属于该食物")
+        # Version must win over mutable business state (remaining qty / expiry).
+        require_expected_version(
+            item,
+            expected_versions[item_id],
+            entity_type="inventory_item",
+            entity_id=item.id,
+        )
+        ordered_items.append(item)
+
+    if is_stale_m2_backfill_batch(food, all_food_batches):
+        raise InventoryConflictError()
+
+    for item in ordered_items:
+        if remaining_quantity(item) <= 0:
+            raise ValueError("库存批次已无剩余数量")
+        if item.expiry_date is None:
+            raise ValueError("库存批次缺少到期日")
+    return food, ordered_items, all_food_batches
 
 
 def validate_snooze_window(*, today: date, snoozed_until: date) -> None:
@@ -198,14 +282,68 @@ def snooze_expiry_alerts(
     family_id: str,
     user_id: str,
     actor_display_name: str,
-    ingredient_id: str,
+    ingredient_id: str | None = None,
+    food_id: str | None = None,
     action: Literal["retain_expired", "snooze_upcoming"],
     item_refs: Sequence[object],
     snoozed_until: date,
     today: date,
     reviewed_at: datetime | None = None,
 ) -> dict:
+    if bool(ingredient_id) == bool(food_id):
+        raise ValueError("ingredient_id 和 food_id 必须且只能提供一个")
     validate_snooze_window(today=today, snoozed_until=snoozed_until)
+
+    review_timestamp = reviewed_at or utcnow()
+    if food_id is not None:
+        food, items, _ = lock_and_validate_versioned_food_items(
+            db,
+            family_id=family_id,
+            food_id=food_id,
+            item_refs=item_refs,
+        )
+        _assert_snooze_eligibility(items, action=action, today=today)
+        reviewed_expired_count = 0
+        for item in items:
+            item.expiry_alert_snoozed_until = snoozed_until
+            item.updated_by = user_id
+            if action == "retain_expired":
+                item.expiry_reviewed_at = review_timestamp
+                item.expiry_reviewed_by = user_id
+                reviewed_expired_count += 1
+
+        bump_food_collection(food, user_id=user_id)
+        if action == "retain_expired":
+            summary = (
+                f"{actor_display_name}确认{food.name} {len(items)} 个过期批次暂时保留，"
+                f"{_format_month_day(snoozed_until)}再次提醒"
+            )
+        else:
+            summary = (
+                f"{actor_display_name}将{food.name} {len(items)} 个临期批次提醒延后至"
+                f"{_format_month_day(snoozed_until)}"
+            )
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.UPDATE,
+            entity_type="Food",
+            entity_id=food.id,
+            summary=summary,
+        )
+        _flush_versioned_inventory(db)
+        return {
+            "target_type": "food",
+            "ingredient_id": None,
+            "food_id": food.id,
+            "snoozed_item_ids": [item.id for item in items],
+            "snoozed_count": len(items),
+            "reviewed_expired_count": reviewed_expired_count,
+            "snoozed_until": snoozed_until,
+        }
+
+    assert ingredient_id is not None
     ingredient, items = lock_and_validate_versioned_items(
         db,
         family_id=family_id,
@@ -214,7 +352,6 @@ def snooze_expiry_alerts(
     )
     _assert_snooze_eligibility(items, action=action, today=today)
 
-    review_timestamp = reviewed_at or utcnow()
     reviewed_expired_count = 0
     for item in items:
         item.expiry_alert_snoozed_until = snoozed_until
@@ -248,7 +385,9 @@ def snooze_expiry_alerts(
     _flush_versioned_inventory(db)
 
     return {
+        "target_type": "ingredient",
         "ingredient_id": ingredient.id,
+        "food_id": None,
         "snoozed_item_ids": [item.id for item in items],
         "snoozed_count": len(items),
         "reviewed_expired_count": reviewed_expired_count,
@@ -266,18 +405,83 @@ def correct_inventory_expiry_date(
     expiry_date: date,
     expected_row_version: int,
 ) -> InventoryItem:
-    # Discover ingredient_id first without taking locks out of order.
+    # Discover target_type and parent id first without taking locks out of order.
     provisional = db.scalar(
         select(InventoryItem)
         .where(
             InventoryItem.family_id == family_id,
             InventoryItem.id == inventory_item_id,
-            InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-            InventoryItem.ingredient_id.is_not(None),
         )
-        .options(selectinload(InventoryItem.ingredient))
+        .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
     )
-    if provisional is None or provisional.ingredient_id is None:
+    if provisional is None:
+        raise ValueError("库存批次不存在或不属于当前家庭")
+
+    if provisional.target_type == InventoryTargetType.FOOD.value and provisional.food_id is not None:
+        locked = lock_inventory_targets(
+            db,
+            family_id=family_id,
+            food_ids=[provisional.food_id],
+        )
+        food = locked.foods.get(provisional.food_id)
+        if food is None:
+            raise ValueError("库存批次不存在或不属于当前家庭")
+        if not is_food_stock_managed(food):
+            raise ValueError("当前食物类型不支持按库存批次管理")
+        all_food_batches = lock_food_inventory_batches(
+            db,
+            family_id=family_id,
+            food_ids=[food.id],
+        )
+        item = next((entry for entry in all_food_batches if entry.id == inventory_item_id), None)
+        if item is None or item.target_type != InventoryTargetType.FOOD.value or item.food_id != food.id:
+            raise ValueError("库存批次不存在或不属于当前家庭")
+        require_expected_version(
+            item,
+            expected_row_version,
+            entity_type="inventory_item",
+            entity_id=item.id,
+        )
+        if is_stale_m2_backfill_batch(food, all_food_batches):
+            raise InventoryConflictError()
+
+        old_expiry = item.expiry_date
+        item.expiry_date = expiry_date
+        item.expiry_alert_snoozed_until = None
+        item.expiry_reviewed_at = None
+        item.expiry_reviewed_by = None
+        item.updated_by = user_id
+        _flush_versioned_inventory(db, [item])
+        sync_food_legacy_stock_cache(
+            db,
+            food=food,
+            today=today_for_family(family_id),
+            locked_batches=all_food_batches,
+        )
+        bump_food_collection(food, user_id=user_id)
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            entity_type="food",
+            entity_id=food.id,
+            target_name=food.name,
+        )
+        old_label = old_expiry.isoformat() if old_expiry is not None else "未设置"
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.UPDATE,
+            entity_type="InventoryItem",
+            entity_id=item.id,
+            summary=f"{actor_display_name}将{food.name}到期日从{old_label}更正为{expiry_date.isoformat()}",
+        )
+        _flush_versioned_inventory(db)
+        set_committed_value(item, "food", food)
+        return item
+
+    if provisional.target_type != InventoryTargetType.INGREDIENT.value or provisional.ingredient_id is None:
         raise ValueError("库存批次不存在或不属于当前家庭")
 
     locked = lock_inventory_targets(
@@ -288,8 +492,15 @@ def correct_inventory_expiry_date(
     )
     item = locked.inventory_items.get(inventory_item_id)
     ingredient = locked.ingredients.get(provisional.ingredient_id)
-    if item is None or ingredient is None:
+    if (
+        item is None
+        or ingredient is None
+        or item.target_type != InventoryTargetType.INGREDIENT.value
+        or item.ingredient_id != ingredient.id
+    ):
         raise ValueError("库存批次不存在或不属于当前家庭")
+    if not tracks_quantity(ingredient):
+        raise PresenceStateRequiredError()
     require_expected_version(
         item,
         expected_row_version,
@@ -316,6 +527,7 @@ def correct_inventory_expiry_date(
         summary=f"{actor_display_name}将{ingredient.name}到期日从{old_label}更正为{expiry_date.isoformat()}",
     )
     _flush_versioned_inventory(db)
+    set_committed_value(item, "ingredient", ingredient)
     return item
 
 
@@ -325,10 +537,73 @@ def dispose_expired_inventory_items(
     family_id: str,
     user_id: str,
     actor_display_name: str,
-    ingredient_id: str,
+    ingredient_id: str | None = None,
+    food_id: str | None = None,
     item_refs: Sequence[object],
     today: date,
 ) -> dict:
+    if bool(ingredient_id) == bool(food_id):
+        raise ValueError("ingredient_id 和 food_id 必须且只能提供一个")
+
+    if food_id is not None:
+        food, items, all_food_batches = lock_and_validate_versioned_food_items(
+            db,
+            family_id=family_id,
+            food_id=food_id,
+            item_refs=item_refs,
+        )
+        for item in items:
+            expiry_date = item.expiry_date
+            if expiry_date is None:
+                raise ValueError("库存批次缺少到期日")
+            if expiry_date >= today:
+                raise ValueError("只能销毁已过期的库存批次")
+
+        disposed_item_ids: list[str] = []
+        for item in items:
+            item.disposed_quantity += remaining_quantity(item)
+            item.updated_by = user_id
+            disposed_item_ids.append(item.id)
+
+        _flush_versioned_inventory(db, items)
+        sync_food_legacy_stock_cache(
+            db,
+            food=food,
+            today=today,
+            locked_batches=all_food_batches,
+        )
+        bump_food_collection(food, user_id=user_id)
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            entity_type="food",
+            entity_id=food.id,
+            target_name=food.name,
+        )
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.UPDATE,
+            entity_type="Food",
+            entity_id=food.id,
+            summary=f"{actor_display_name}销毁{food.name} {len(disposed_item_ids)} 个过期批次",
+            highlight=ActivityHighlight(
+                kind=ActivityHighlightKind.INVENTORY,
+                summary=f"集中处理 {len(disposed_item_ids)} 个过期批次",
+            ),
+        )
+        _flush_versioned_inventory(db)
+        return {
+            "target_type": "food",
+            "ingredient_id": None,
+            "food_id": food.id,
+            "disposed_item_ids": disposed_item_ids,
+            "disposed_count": len(disposed_item_ids),
+        }
+
+    assert ingredient_id is not None
     ingredient, items = lock_and_validate_versioned_items(
         db,
         family_id=family_id,
@@ -342,7 +617,7 @@ def dispose_expired_inventory_items(
         if expiry_date >= today:
             raise ValueError("只能销毁已过期的库存批次")
 
-    disposed_item_ids: list[str] = []
+    disposed_item_ids = []
     for item in items:
         dispose_inventory_quantity(
             db,
@@ -375,7 +650,9 @@ def dispose_expired_inventory_items(
     )
     _flush_versioned_inventory(db)
     return {
+        "target_type": "ingredient",
         "ingredient_id": ingredient.id,
+        "food_id": None,
         "disposed_item_ids": disposed_item_ids,
         "disposed_count": len(disposed_item_ids),
     }

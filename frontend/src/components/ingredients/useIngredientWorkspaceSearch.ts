@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
 import type { Ingredient, InventoryItem, InventoryOverviewItem } from '../../api/types';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
+import { isIngredientInventoryItem } from '../../features/inventory/inventoryActionModel';
 import { buildUnifiedInventoryGroups, buildUnifiedInventorySummary, filterUnifiedInventoryItems, type InventoryEntryFilter } from './inventoryOverviewModel';
 import type { InventoryQuickFilter, InventorySourceFilter } from './useIngredientWorkspaceState';
 import type { InventoryStorageFocus } from './ingredientWorkspaceForms';
@@ -67,7 +68,13 @@ export function useIngredientWorkspaceSearch(args: Args) {
       setAppliedInventoryResults(inventorySearchQuery.data);
     }
   }, [inventorySearchQuery.data, inventorySearchQuery.isPlaceholderData, inventorySearchValue, normalizedInventorySearch]);
-  const inventorySearchMatchedIngredientIds = useMemo(() => appliedInventorySearch ? Array.from(new Set(appliedInventoryResults.map((item) => item.ingredient_id))) : [], [appliedInventoryResults, appliedInventorySearch]);
+  const inventorySearchMatchedIngredientIds = useMemo(
+    () =>
+      appliedInventorySearch
+        ? Array.from(new Set(appliedInventoryResults.filter(isIngredientInventoryItem).map((item) => item.ingredient_id)))
+        : [],
+    [appliedInventoryResults, appliedInventorySearch],
+  );
   const catalogSearchMatchedIngredientIds = useMemo(() => appliedCatalogSearch ? Array.from(new Set(appliedCatalogResults.map((item) => item.id))) : [], [appliedCatalogResults, appliedCatalogSearch]);
   const unifiedInventoryItems: InventoryOverviewItem[] = inventoryOverviewQuery.data?.items ?? [];
   const entryFilterBaseUnifiedInventoryItems = useMemo(() => filterUnifiedInventoryItems(unifiedInventoryItems, { source: args.inventorySourceFilter, entry: 'all', quick: args.inventoryQuickFilter, storage: args.inventoryStorageFocus, search: appliedInventorySearch }), [appliedInventorySearch, args.inventoryQuickFilter, args.inventorySourceFilter, args.inventoryStorageFocus, unifiedInventoryItems]);

@@ -30,8 +30,11 @@ export interface Ingredient {
 export interface InventoryItem {
   id: string;
   family_id: string;
-  ingredient_id: string;
+  target_type?: 'ingredient' | 'food';
+  ingredient_id: string | null;
   ingredient_name: string;
+  food_id?: string | null;
+  food_name?: string | null;
   quantity_tracking_mode?: IngredientQuantityTrackingMode;
   quantity: number;
   consumed_quantity?: number;
@@ -503,22 +506,40 @@ export type IngredientTrackingModeTransitionRequest = {
   exact_resolution?: ExactTransitionResolution | null;
 };
 
-export type DisposeExpiredInventoryRequest = {
-  ingredient_id: string;
-  items: VersionedInventoryItemRef[];
-};
+export type DisposeExpiredInventoryRequest =
+  | {
+      ingredient_id: string;
+      food_id?: never;
+      items: VersionedInventoryItemRef[];
+    }
+  | {
+      food_id: string;
+      ingredient_id?: never;
+      items: VersionedInventoryItemRef[];
+    };
 
 export type SnoozeExpiryAlertsAction = 'retain_expired' | 'snooze_upcoming';
 
-export type SnoozeExpiryAlertsRequest = {
-  action: SnoozeExpiryAlertsAction;
-  ingredient_id: string;
-  items: VersionedInventoryItemRef[];
-  snoozed_until: string;
-};
+export type SnoozeExpiryAlertsRequest =
+  | {
+      action: SnoozeExpiryAlertsAction;
+      ingredient_id: string;
+      food_id?: never;
+      items: VersionedInventoryItemRef[];
+      snoozed_until: string;
+    }
+  | {
+      action: SnoozeExpiryAlertsAction;
+      food_id: string;
+      ingredient_id?: never;
+      items: VersionedInventoryItemRef[];
+      snoozed_until: string;
+    };
 
 export type SnoozeExpiryAlertsResponse = {
-  ingredient_id: string;
+  target_type?: 'ingredient' | 'food';
+  ingredient_id: string | null;
+  food_id?: string | null;
   snoozed_item_ids: string[];
   snoozed_count: number;
   reviewed_expired_count: number;
@@ -531,7 +552,9 @@ export type CorrectInventoryExpiryDateRequest = {
 };
 
 export interface DisposeExpiredInventoryResponse {
-  ingredient_id: string;
+  target_type?: 'ingredient' | 'food';
+  ingredient_id: string | null;
+  food_id?: string | null;
   disposed_item_ids: string[];
   disposed_count: number;
 }

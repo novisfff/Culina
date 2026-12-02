@@ -192,11 +192,16 @@ def serialize_ingredient(ingredient: Ingredient, media_map: dict[tuple[str, str]
 
 
 def serialize_inventory_item(item: InventoryItem) -> dict:
+    raw_target_type = item.target_type.value if hasattr(item.target_type, "value") else item.target_type
+    target_type = "food" if raw_target_type == "food" or (item.food_id and not item.ingredient_id) else "ingredient"
     return {
         "id": item.id,
         "family_id": item.family_id,
+        "target_type": target_type,
         "ingredient_id": item.ingredient_id,
         "ingredient_name": item.ingredient.name if item.ingredient else "",
+        "food_id": item.food_id,
+        "food_name": item.food.name if item.food else None,
         "quantity_tracking_mode": (
             item.ingredient.quantity_tracking_mode.value
             if item.ingredient and hasattr(item.ingredient.quantity_tracking_mode, "value")

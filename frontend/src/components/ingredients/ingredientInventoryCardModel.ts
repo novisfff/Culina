@@ -1,5 +1,6 @@
 import type { InventoryItem } from '../../api/types';
 import { formatDate } from '../../lib/ui';
+import { isIngredientInventoryItem } from '../../features/inventory/inventoryActionModel';
 import { getInventoryRemainingQuantity } from '../../lib/ingredientUnits';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { buildInventoryCardStatus } from './ingredientInventoryPresentationModel';
@@ -50,7 +51,13 @@ export function buildDisposableExpiredInventoryItems(
 ): DisposableExpiredInventoryItemViewModel[] {
   const referenceKey = referenceDate.slice(0, 10);
   return summary.inventoryItems
-    .filter((item) => item.expiry_date && item.expiry_date.slice(0, 10) < referenceKey && getInventoryRemainingQuantity(item) > 0)
+    .filter(
+      (item): item is typeof item & { ingredient_id: string } =>
+        isIngredientInventoryItem(item) &&
+        Boolean(item.expiry_date) &&
+        item.expiry_date!.slice(0, 10) < referenceKey &&
+        getInventoryRemainingQuantity(item) > 0,
+    )
     .sort((left, right) => left.expiry_date!.localeCompare(right.expiry_date!) || left.purchase_date.localeCompare(right.purchase_date) || left.created_at.localeCompare(right.created_at))
     .map((item) => {
       const remainingQuantity = getInventoryRemainingQuantity(item);

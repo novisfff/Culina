@@ -122,6 +122,7 @@ describe('cacheInvalidation', () => {
       ['inventory', 'operations'],
       ['foods'],
       ['food-recommendations'],
+      ['search'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -143,6 +144,7 @@ describe('cacheInvalidation', () => {
       ['inventory', 'operations'],
       ['foods'],
       ['food-recommendations'],
+      ['search'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);

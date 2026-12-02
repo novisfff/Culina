@@ -530,4 +530,54 @@ describe('InventoryActionDialog', () => {
     expect(container?.textContent).toContain('会把盐标记为没有库存');
   });
 
+  it('renders food expiry group with 正在更新的成品 eyebrow and submits versioned food batches', async () => {
+    const foodGroup: ExpiryInventoryActionGroup = {
+      kind: 'expiry',
+      id: 'expiry:food:food-milk',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '巴氏鲜牛奶',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+      severity: 'expired',
+      batches: [
+        batch({
+          inventoryItemId: 'inv-food-milk-1',
+          rowVersion: 3,
+          daysLeft: -1,
+          expiryDate: '2026-07-10',
+          remainingQuantity: 2,
+          unit: '盒',
+          storageLocation: '冷藏',
+        }),
+      ],
+      expiredBatchCount: 1,
+      todayBatchCount: 0,
+      soonBatchCount: 0,
+      laterBatchCount: 0,
+      totalBatchCount: 1,
+      quantityLabels: ['2 盒'],
+      storageLocations: ['冷藏'],
+      earliestExpiryDate: '2026-07-10',
+      earliestDaysLeft: -1,
+      title: '巴氏鲜牛奶需要处理',
+      detail: '1 项库存已过期',
+      primaryAction: 'manage_expiry',
+      targetKind: 'inventory_item',
+    };
+    const onDispose = vi.fn(async () => undefined);
+    renderDialog({ group: foodGroup, onDispose });
+    expect(container?.textContent).toContain('正在更新的成品');
+    expect(container?.textContent).toContain('巴氏鲜牛奶');
+    const primary = container?.querySelector<HTMLButtonElement>('button.ui-form-actions-primary');
+    await act(async () => {
+      primary?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const confirm = container?.querySelector<HTMLButtonElement>('button.ui-form-actions-primary');
+    await act(async () => {
+      confirm?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onDispose).toHaveBeenCalledWith([{ inventory_item_id: 'inv-food-milk-1', expected_row_version: 3 }]);
+  });
+
 });

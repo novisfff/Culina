@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Ingredient, IngredientInventoryState, InventoryItem, ShoppingListItem } from '../../api/types';
+import type { Food, Ingredient, IngredientInventoryState, InventoryItem, ShoppingListItem } from '../../api/types';
 import {
   buildInventoryActionGroups,
   countUniqueAvailableIngredients,
@@ -976,6 +976,190 @@ describe('countUniqueAvailableIngredients', () => {
     });
 
     expect(count).toBe(1);
+  });
+
+  it('excludes ready-like food batches from available ingredient count', () => {
+    const tomato = makeIngredient({ id: 'ing-tomato', name: '番茄' });
+    const count = countUniqueAvailableIngredients({
+      inventoryItems: [
+        makeInventoryItem({
+          id: 't1',
+          ingredient_id: tomato.id,
+          ingredient_name: tomato.name,
+          remaining_quantity: 2,
+          expiry_date: '2026-07-20',
+        }),
+        makeInventoryItem({
+          id: 'food-milk-1',
+          target_type: 'food',
+          ingredient_id: null,
+          ingredient_name: '',
+          food_id: 'food-milk',
+          food_name: '巴氏鲜牛奶',
+          remaining_quantity: 2,
+          unit: '盒',
+          expiry_date: '2026-07-20',
+        }),
+      ],
+      referenceDate: REFERENCE_DATE,
+    });
+
+    expect(count).toBe(1);
+  });
+});
+
+describe('buildInventoryActionGroups food targets', () => {
+  function makeFood(overrides: Partial<Food> & Pick<Food, 'id' | 'name'>): Food {
+    return {
+      family_id: 'family-1',
+      type: 'readyMade',
+      category: '饮品',
+      flavor_tags: [],
+      suitable_meal_types: ['breakfast'],
+      source_name: '',
+      purchase_source: '',
+      scene: '',
+      images: [],
+      notes: '',
+      routine_note: '',
+      stock_quantity: 2,
+      stock_unit: '盒',
+      storage_location: '冷藏',
+      default_unit: '盒',
+      default_storage: '冷藏',
+      default_low_stock_threshold: null,
+      unit_conversions: [],
+      favorite: false,
+      row_version: 1,
+      created_at: '2026-07-01T00:00:00.000Z',
+      updated_at: '2026-07-01T00:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  it('builds expiry and low_stock action groups for stock-managed foods only when foods are provided', () => {
+    const milk = makeFood({
+      id: 'food-milk',
+      name: '巴氏鲜牛奶',
+      type: 'readyMade',
+      default_unit: '盒',
+      default_low_stock_threshold: 2,
+    });
+    const yogurt = makeFood({
+      id: 'food-yogurt',
+      name: '无糖酸奶',
+      type: 'packaged',
+      default_unit: '杯',
+      default_low_stock_threshold: 3,
+      unit_conversions: [{ unit: '提', ratio_to_default: 2 }],
+    });
+    const selfMade = makeFood({
+      id: 'food-self',
+      name: '番茄炒蛋',
+      type: 'selfMade',
+      default_low_stock_threshold: 1,
+    });
+
+    const inventoryItems: InventoryItem[] = [
+      makeInventoryItem({
+        id: 'inv-milk-exp',
+        target_type: 'food',
+        ingredient_id: null,
+        ingredient_name: '',
+        food_id: milk.id,
+        food_name: milk.name,
+        quantity: 1,
+        remaining_quantity: 1,
+        unit: '盒',
+        expiry_date: '2026-07-09',
+      }),
+      makeInventoryItem({
+        id: 'inv-yogurt-fresh',
+        target_type: 'food',
+        ingredient_id: null,
+        ingredient_name: '',
+        food_id: yogurt.id,
+        food_name: yogurt.name,
+        quantity: 1,
+        remaining_quantity: 1,
+        unit: '提',
+        expiry_date: '2026-07-25',
+      }),
+      makeInventoryItem({
+        id: 'inv-self-exp',
+        target_type: 'food',
+        ingredient_id: null,
+        ingredient_name: '',
+        food_id: selfMade.id,
+        food_name: selfMade.name,
+        quantity: 1,
+        remaining_quantity: 1,
+        unit: '份',
+        expiry_date: '2026-07-09',
+      }),
+    ];
+
+    // Omitting foods keeps ingredient-scoped callers isolated from food batches.
+    const ingredientOnly = buildInventoryActionGroups({
+      inventoryItems,
+      ingredients: [],
+      shoppingItems: [],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(ingredientOnly).toEqual([]);
+
+    // Passing foods produces milk expiry (suppressing milk low_stock) and yogurt low_stock (2杯 <= 3杯).
+    const withFoods = buildInventoryActionGroups({
+      inventoryItems,
+      ingredients: [],
+      foods: [milk, yogurt, selfMade],
+      shoppingItems: [],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(withFoods).toHaveLength(2);
+    expect(withFoods[0]).toMatchObject({
+      kind: 'expiry',
+      id: 'expiry:food:food-milk',
+      targetType: 'food',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+      severity: 'expired',
+    });
+    expect(withFoods[1]).toMatchObject({
+      kind: 'low_stock',
+      id: 'low_stock:food:food-yogurt',
+      targetType: 'food',
+      foodId: 'food-yogurt',
+      targetName: '无糖酸奶',
+      availableQuantity: 2,
+      unit: '杯',
+      threshold: 3,
+    });
+
+    // Pending food shopping suppresses low_stock for yogurt, while ingredient shopping with same name does not.
+    const suppressed = buildInventoryActionGroups({
+      inventoryItems,
+      ingredients: [],
+      foods: [yogurt],
+      shoppingItems: [
+        {
+          id: 'shop-food-1',
+          family_id: 'family-1',
+          food_id: yogurt.id,
+          target_type: 'food',
+          title: yogurt.name,
+          quantity: 1,
+          unit: '提',
+          reason: '库存不足',
+          done: false,
+          created_at: '2026-07-11T00:00:00.000Z',
+          updated_at: '2026-07-11T00:00:00.000Z',
+          row_version: 1,
+        },
+      ],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(suppressed).toEqual([]);
   });
 });
 

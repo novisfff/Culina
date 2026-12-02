@@ -145,7 +145,9 @@ export function buildInventoryAlerts(
     }
     const availableQuantity = getIngredientAvailableQuantityInDefault(
       ingredient,
-      inventoryItems.filter((item) => item.ingredient_id === ingredient.id && getInventoryRemainingQuantity(item) > 0),
+      inventoryItems.filter(
+        (item) => item.target_type !== 'food' && item.ingredient_id === ingredient.id && getInventoryRemainingQuantity(item) > 0
+      ),
       { excludeExpiredAt: todayKey() }
     );
 
@@ -160,6 +162,9 @@ export function buildInventoryAlerts(
   }
 
   for (const item of inventoryItems) {
+    if (item.target_type === 'food' || !item.ingredient_id) {
+      continue;
+    }
     if (getInventoryRemainingQuantity(item) <= 0) {
       continue;
     }

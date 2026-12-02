@@ -47,7 +47,7 @@ import {
   buildFoodRelationViewModel,
 } from '../../components/foods/FoodWorkspaceHelpers';
 import { FOOD_TYPE_LABELS, formatDate, getFoodCover, getFoodCoverAsset, MEAL_TYPE_LABELS } from '../../lib/ui';
-import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
+import { getActionGroupTargetType, type InventoryActionGroup } from '../inventory/inventoryActionModel';
 import { canSubmitWithCandidateResolution } from '../meals/MealComposerModel';
 import { MealQuickRecordView } from '../meals/MealQuickRecordView';
 import { MealRecordResultBar } from '../meals/MealRecordResultBar';
@@ -131,6 +131,7 @@ export type HomeDashboardProps = {
   onOpenActionGroup: (group: InventoryActionGroup) => void;
   onOpenIngredientsCatalog?: () => void;
   onOpenIngredientShopping: (ingredientId: string) => void;
+  onOpenFoodShopping?: (foodId: string) => void;
   onOpenIngredientCreate: () => void;
   onOpenIngredientPriority: () => void;
   onOpenShoppingIntake: () => void;
@@ -199,6 +200,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
     onOpenActionGroup,
     onOpenIngredientsCatalog,
     onOpenIngredientShopping,
+    onOpenFoodShopping,
     onOpenIngredientCreate,
     onOpenIngredientPriority,
     onOpenShoppingIntake,
@@ -249,6 +251,10 @@ export function HomeDashboard(props: HomeDashboardProps) {
 
   function handleOpenInventoryAction(group: InventoryActionGroup) {
     if (group.kind === 'low_stock') {
+      if (getActionGroupTargetType(group) === 'food' && group.foodId) {
+        onOpenFoodShopping?.(group.foodId);
+        return;
+      }
       onOpenIngredientShopping(group.ingredientId);
       return;
     }
@@ -334,6 +340,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
           onOpenActionGroup={onOpenActionGroup}
           onOpenIngredientsCatalog={onOpenIngredientsCatalog}
           onOpenIngredientShopping={onOpenIngredientShopping}
+          onOpenFoodShopping={onOpenFoodShopping}
           onOpenIngredientCreate={onOpenIngredientCreate}
           onOpenIngredientPriority={onOpenIngredientPriority}
           onOpenShoppingIntake={onOpenShoppingIntake}
