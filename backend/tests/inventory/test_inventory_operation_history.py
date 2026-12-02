@@ -345,7 +345,7 @@ def test_claim_same_request_same_hash_returns_existing(db: Session) -> None:
     assert created is True
     assert first.status == InventoryOperationStatus.APPLIED
     assert first.summary_json["title"] == "采购入库"
-    assert first.revertible_until - first.applied_at == timedelta(minutes=15)
+    assert first.revertible_until - first.applied_at == timedelta(hours=1)
 
     second, created_again = claim_inventory_operation(
         db,
@@ -485,7 +485,7 @@ def test_start_operation_sets_applied_window_without_commit(db: Session, monkeyp
     )
     assert operation.status == InventoryOperationStatus.APPLIED
     assert operation.applied_at is not None
-    assert operation.revertible_until == operation.applied_at + timedelta(minutes=15)
+    assert operation.revertible_until == operation.applied_at + timedelta(hours=1)
     assert operation.summary_json["confirmed_count"] == 2
     assert commits == []
     assert db.get(InventoryOperation, operation.id) is not None

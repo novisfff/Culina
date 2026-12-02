@@ -426,10 +426,9 @@ def execute_inventory_operation_draft_with_ledger(
         for item in operations or []
         if isinstance(item, dict)
     }
-    # Mixed consume/dispose is a composite inventory mutation. Preserve the
-    # existing confirmed behavior but do not pretend one typed ledger can
-    # represent both operation kinds.
-    if len(actions) != 1 or not actions <= {"consume", "dispose"}:
+    # Mixed consume/dispose batches are recorded under InventoryOperationType.ADJUSTMENT
+    # in one atomic snapshot ledger; only non-consume/dispose payloads fall back.
+    if not actions or not actions <= {"consume", "dispose"}:
         business_entity, entity_ids = execute_inventory_operation_draft(
             db,
             family_id=family_id,

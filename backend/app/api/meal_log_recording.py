@@ -128,6 +128,7 @@ def post_revert_record_operation(
             user_role=membership.role,
             operation_id=operation_id,
             now=utcnow(),
+            require_pristine_target=True,
         )
         commit_session(db)
         return result

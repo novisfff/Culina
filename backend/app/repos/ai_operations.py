@@ -22,6 +22,7 @@ def get_family_ai_operation_for_update(
             AIOperation.id == operation_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 

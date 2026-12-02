@@ -98,6 +98,7 @@ from app.services.inventory_versions import (
     bump_ingredient_collection,
     require_expected_version,
 )
+from app.services.revert_window import DOMAIN_REVERT_WINDOW
 from app.services.search.jobs import enqueue_search_index_job
 from app.services.serializers import serialize_ingredient_inventory_state
 
@@ -1967,7 +1968,7 @@ def apply_inventory_reconciliation(
     if operation.applied_at is None:
         operation.applied_at = utcnow()
     if operation.revertible_until is None:
-        operation.revertible_until = operation.applied_at + timedelta(minutes=15)
+        operation.revertible_until = operation.applied_at + DOMAIN_REVERT_WINDOW
     if operation.status is None:
         operation.status = InventoryOperationStatus.APPLIED
 

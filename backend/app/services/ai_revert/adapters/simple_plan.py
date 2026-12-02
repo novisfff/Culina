@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.core.enums import ActivityAction
 from app.models.domain import FoodPlanItem
@@ -64,6 +65,7 @@ class SimplePlanRevertAdapter:
                     FoodPlanItem.family_id == context.family_id,
                     FoodPlanItem.id.in_(item_ids),
                 )
+                .options(selectinload(FoodPlanItem.food))
                 .order_by(FoodPlanItem.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)

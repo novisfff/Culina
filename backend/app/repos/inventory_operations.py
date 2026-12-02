@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -11,6 +11,7 @@ from app.core.utils import create_id, utcnow
 from app.models.domain import InventoryOperation
 from app.schemas.inventory_operations import InventoryOperationDisplaySummary
 from app.services.inventory_versions import InventoryConflictError
+from app.services.revert_window import DOMAIN_REVERT_WINDOW
 
 IDEMPOTENCY_KEY_REUSED_CODE = "idempotency_key_reused"
 IDEMPOTENCY_KEY_REUSED_DETAIL = "相同请求标识已用于不同内容，请使用新的请求标识"
@@ -82,7 +83,7 @@ def claim_inventory_operation(
         return existing, False
 
     effective_applied_at = applied_at or utcnow()
-    deadline = revertible_until or effective_applied_at + timedelta(minutes=15)
+    deadline = revertible_until or effective_applied_at + DOMAIN_REVERT_WINDOW
     if _as_aware(deadline) < _as_aware(effective_applied_at):
         raise ValueError("revertible_until 不能早于 applied_at")
     operation = InventoryOperation(

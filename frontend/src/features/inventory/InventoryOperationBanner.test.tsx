@@ -7,6 +7,8 @@ import type { InventoryOperationResult } from '../../api/types';
 import {
   InventoryOperationBanner,
   isOperationStillRevertible,
+  operationTypeEyebrow,
+  operationTypeLabel,
   selectRecentBannerOperation,
   selectRecentBannerOperationWithOverride,
 } from './InventoryOperationBanner';
@@ -96,6 +98,22 @@ describe('InventoryOperationBanner helpers', () => {
   it('prefers a newer eligible override over the operation list', () => {
     const override = { ...applied, operation_id: 'op-override', applied_at: '2026-07-11T08:14:00.000Z' };
     expect(selectRecentBannerOperationWithOverride([applied], override, Date.parse('2026-07-11T08:14:30.000Z'))?.operation_id).toBe('op-override');
+  });
+
+  it('maps all eight inventory operation types to distinct Chinese labels and eyebrows', () => {
+    expect(operationTypeLabel('shopping_intake')).toBe('本次购买已记录');
+    expect(operationTypeLabel('reconciliation')).toBe('本次盘点已完成');
+    expect(operationTypeLabel('consume')).toBe('消耗库存');
+    expect(operationTypeLabel('dispose')).toBe('销毁库存');
+    expect(operationTypeLabel('batch_create')).toBe('新增库存批次');
+    expect(operationTypeLabel('restock')).toBe('补充食物库存');
+    expect(operationTypeLabel('expiry_adjust')).toBe('更正到期日');
+    expect(operationTypeLabel('adjustment')).toBe('库存变更');
+
+    expect(operationTypeEyebrow('batch_create')).toBe('录入批次');
+    expect(operationTypeEyebrow('restock')).toBe('食物补货');
+    expect(operationTypeEyebrow('expiry_adjust')).toBe('更正到期日');
+    expect(operationTypeEyebrow('adjustment')).toBe('库存变更');
   });
 });
 

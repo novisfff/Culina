@@ -71,6 +71,7 @@ from app.services.inventory_operation_locking import InventoryTargetNotFoundErro
 from app.services.inventory_operations import create_food_inventory_batch, create_inventory_batch
 from app.services.inventory_usage import tracks_quantity
 from app.services.inventory_versions import InventoryConflictError, require_expected_version
+from app.services.revert_window import DOMAIN_REVERT_WINDOW
 
 
 def _as_aware(value: datetime | None) -> datetime | None:
@@ -1471,7 +1472,7 @@ def apply_inventory_intake(
     if operation.applied_at is None:
         operation.applied_at = utcnow()
     if operation.revertible_until is None:
-        operation.revertible_until = operation.applied_at + timedelta(minutes=15)
+        operation.revertible_until = operation.applied_at + DOMAIN_REVERT_WINDOW
     if operation.status is None:
         operation.status = InventoryOperationStatus.APPLIED
 

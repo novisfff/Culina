@@ -23,6 +23,7 @@ from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
     AIRevertTargetChanged,
+    ai_revert_error,
 )
 from app.services.ai_revert.types import AIRevertContext, AIRevertResult
 from app.services.inventory_operation_history import (
@@ -129,15 +130,25 @@ def _later_inventory_operation_is_dependency(
     if not guarded_versions:
         return False
 
-    later_lines = context.db.scalars(
+    entity_types = sorted(
+        {entity_type for entity_type, _ in guarded_versions},
+        key=lambda item: item.value,
+    )
+    entity_ids = sorted({entity_id for _, entity_id in guarded_versions})
+    stmt = (
         select(InventoryOperationLine)
         .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
         .where(
             InventoryOperation.family_id == context.family_id,
             InventoryOperation.id != operation.id,
             InventoryOperation.status == InventoryOperationStatus.APPLIED,
+            InventoryOperationLine.entity_type.in_(entity_types),
+            InventoryOperationLine.entity_id.in_(entity_ids),
         )
     )
+    if operation.applied_at is not None:
+        stmt = stmt.where(InventoryOperation.applied_at >= operation.applied_at)
+    later_lines = context.db.scalars(stmt)
     for line in later_lines:
         expected_after = guarded_versions.get((line.entity_type, line.entity_id))
         if expected_after is None or line.before_row_version is None:
@@ -181,9 +192,13 @@ class InventoryOperationRefAdapter:
                 operation_id=operation.id,
                 now=context.now,
             )
-        except (InventoryOperationNotFoundError, InventoryOperationPermissionError) as exc:
+        except InventoryOperationPermissionError as exc:
+            raise ai_revert_error("revert_forbidden") from exc
+        except InventoryOperationNotFoundError as exc:
             raise AIRevertTargetChanged() from exc
         except InventoryConflictError as exc:
+            if exc.code == "operation_expired":
+                raise ai_revert_error("revert_expired") from exc
             dependency_reasons = {
                 str(conflict.get("reason") or "")
                 for conflict in exc.conflicts

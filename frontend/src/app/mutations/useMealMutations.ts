@@ -8,6 +8,7 @@ import {
   invalidateAfterMealRecorded,
   invalidateAfterMealRecordReverted,
 } from '../../api/cacheInvalidation';
+import { queryKeys } from '../../api/queryKeys';
 
 export function useMealMutations() {
   const queryClient = useQueryClient();
@@ -16,6 +17,7 @@ export function useMealMutations() {
       await Promise.all([
         invalidateAfterMealLogChanged(queryClient),
         invalidateAfterFoodPlanChanged(queryClient),
+        queryClient.invalidateQueries({ queryKey: queryKeys.mealRecordOperations(true) }),
       ]);
     }
   };
@@ -57,6 +59,7 @@ export function useMealMutations() {
         revertedStock ? { removedFood, revertedStock } : { removedFood },
       );
     },
+    onError: refreshMealAndPlanOnConflict,
   });
   return { updateMealMutation, recordMealMutation, updateMealCompositionMutation, revertMealRecordMutation };
 }

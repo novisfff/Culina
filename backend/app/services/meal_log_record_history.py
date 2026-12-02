@@ -14,6 +14,7 @@ from app.core.enums import (
     ActivityHighlightKind,
     InventoryOperationStatus,
     MealLogRecordStatus,
+    MealLogRecordTargetKind,
     UserRole,
 )
 from app.models.domain import (
@@ -464,7 +465,7 @@ def _assert_pristine_record_target(
     operation: MealLogRecordOperation,
     meal_log: MealLog | None,
 ) -> None:
-    """Validate the saved domain result before a compensating AI revert mutates anything."""
+    """Validate the saved post-operation MealLog snapshot before revert mutates anything."""
     saved_result = operation.result_json if isinstance(operation.result_json, dict) else {}
     saved_meal = saved_result.get("meal_log")
     if meal_log is None or not isinstance(saved_meal, dict):
@@ -473,38 +474,104 @@ def _assert_pristine_record_target(
             RECORD_OPERATION_TARGET_CHANGED_MESSAGE,
         )
 
-    dependent_plan = db.scalar(
-        select(FoodPlanItem.id).where(
-            FoodPlanItem.family_id == family_id,
-            FoodPlanItem.meal_log_id == meal_log.id,
-        ).order_by(FoodPlanItem.id.asc()).limit(1).with_for_update()
+    saved_entries = {
+        str(item.get("id") or ""): item
+        for item in (saved_meal.get("food_entries") or [])
+        if isinstance(item, dict) and str(item.get("id") or "")
+    }
+    effect_entry_ids = set(_effect_entry_ids(operation))
+    expected_entry_ids = set(saved_entries)
+    completed_plan_item_ids = set(_completed_plan_item_ids(operation))
+    saved_photo_ids = {
+        str(photo.get("id") or "")
+        for photo in (saved_meal.get("photos") or [])
+        if isinstance(photo, dict) and str(photo.get("id") or "")
+    }
+    will_delete_meal = (
+        operation.target_kind == MealLogRecordTargetKind.NEW
+        or not (expected_entry_ids - effect_entry_ids)
     )
-    dependent_cook = db.scalar(
-        select(RecipeCookLog.id).where(
-            RecipeCookLog.family_id == family_id,
-            RecipeCookLog.meal_log_id == meal_log.id,
-        ).order_by(RecipeCookLog.id.asc()).limit(1).with_for_update()
+    effect_food_ids = {
+        str(saved_entries[entry_id].get("food_id") or "")
+        for entry_id in effect_entry_ids
+        if entry_id in saved_entries and str(saved_entries[entry_id].get("food_id") or "")
+    }
+    op_created_at = _as_aware(operation.created_at) if operation.created_at is not None else None
+
+    plan_stmt = select(FoodPlanItem).where(
+        FoodPlanItem.family_id == family_id,
+        FoodPlanItem.meal_log_id == meal_log.id,
     )
-    dependent_media = db.scalar(
-        select(MediaAsset.id).where(
-            MediaAsset.family_id == family_id,
-            MediaAsset.entity_type == "meal_log",
-            MediaAsset.entity_id == meal_log.id,
-        ).order_by(MediaAsset.id.asc()).limit(1).with_for_update()
+    if completed_plan_item_ids:
+        plan_stmt = plan_stmt.where(FoodPlanItem.id.not_in(sorted(completed_plan_item_ids)))
+    other_plans = list(
+        db.scalars(plan_stmt.order_by(FoodPlanItem.id.asc()).with_for_update())
     )
-    expected_entry_ids = set(_effect_entry_ids(operation))
+    if will_delete_meal:
+        dependent_plan = bool(other_plans)
+    else:
+        dependent_plan = any(
+            plan.food_id in effect_food_ids
+            or (
+                op_created_at is not None
+                and plan.updated_at is not None
+                and _as_aware(plan.updated_at) > op_created_at
+            )
+            for plan in other_plans
+        )
+
+    cook_logs = list(
+        db.scalars(
+            select(RecipeCookLog)
+            .where(
+                RecipeCookLog.family_id == family_id,
+                RecipeCookLog.meal_log_id == meal_log.id,
+            )
+            .order_by(RecipeCookLog.id.asc())
+            .with_for_update()
+        )
+    )
+    if will_delete_meal:
+        dependent_cook = bool(cook_logs)
+    else:
+        dependent_cook = any(
+            op_created_at is not None
+            and cook_log.created_at is not None
+            and _as_aware(cook_log.created_at) > op_created_at
+            for cook_log in cook_logs
+        )
+
+    current_media_ids = set(
+        db.scalars(
+            select(MediaAsset.id)
+            .where(
+                MediaAsset.family_id == family_id,
+                MediaAsset.entity_type == "meal_log",
+                MediaAsset.entity_id == meal_log.id,
+            )
+            .order_by(MediaAsset.id.asc())
+            .with_for_update()
+        )
+    )
+    added_media_ids = current_media_ids - saved_photo_ids
+    removed_media_ids = saved_photo_ids - current_media_ids
+
     current_entry_ids = {entry.id for entry in meal_log.food_entries}
     if (
-        dependent_plan is not None
-        or dependent_cook is not None
-        or dependent_media is not None
-        or current_entry_ids - expected_entry_ids
+        dependent_plan
+        or dependent_cook
+        or added_media_ids
+        or (current_entry_ids - expected_entry_ids)
     ):
         raise MealRecordHistoryError(
             RECORD_OPERATION_DEPENDENCY_EXISTS_CODE,
             RECORD_OPERATION_DEPENDENCY_EXISTS_MESSAGE,
         )
-    if current_entry_ids != expected_entry_ids:
+    if (
+        current_entry_ids != expected_entry_ids
+        or removed_media_ids
+        or not effect_entry_ids.issubset(expected_entry_ids)
+    ):
         raise MealRecordHistoryError(
             RECORD_OPERATION_TARGET_CHANGED_CODE,
             RECORD_OPERATION_TARGET_CHANGED_MESSAGE,
@@ -521,12 +588,7 @@ def _assert_pristine_record_target(
         and str(saved_meal.get("mood") or "") == meal_log.mood
         and int(saved_meal.get("row_version") or 0) == int(meal_log.row_version)
     )
-    saved_entries = {
-        str(item.get("id") or ""): item
-        for item in (saved_meal.get("food_entries") or [])
-        if isinstance(item, dict) and str(item.get("id") or "")
-    }
-    entries_match = set(saved_entries) == expected_entry_ids and all(
+    entries_match = all(
         str(saved_entries[entry.id].get("food_id") or "") == entry.food_id
         and _decimal_or_none(saved_entries[entry.id].get("servings")) == _decimal_or_none(entry.servings)
         and str(saved_entries[entry.id].get("note") or "") == entry.note

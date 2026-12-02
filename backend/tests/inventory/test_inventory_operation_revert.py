@@ -503,7 +503,7 @@ def test_quantity_batch_failure_rolls_back_ledger_and_every_mutation(revert_ctx:
         ) is None
 
 
-def test_page_quantity_helpers_keep_fifteen_minute_windows(revert_ctx: RevertCtx) -> None:
+def test_page_quantity_helpers_use_unified_one_hour_windows(revert_ctx: RevertCtx) -> None:
     now = datetime(2026, 8, 24, 9, 0, tzinfo=timezone.utc)
     with revert_ctx.SessionLocal() as db:
         first, second = _seed_quantity_batch(
@@ -537,8 +537,8 @@ def test_page_quantity_helpers_keep_fifteen_minute_windows(revert_ctx: RevertCtx
             client_request_id="page-dispose-window",
             now=now,
         )
-        assert _as_utc(consume.revertible_until) == now + timedelta(minutes=15)
-        assert _as_utc(dispose.revertible_until) == now + timedelta(minutes=15)
+        assert _as_utc(consume.revertible_until) == now + timedelta(hours=1)
+        assert _as_utc(dispose.revertible_until) == now + timedelta(hours=1)
 
 
 def test_member_reverts_own_operation_within_window(revert_ctx: RevertCtx) -> None:

@@ -84,6 +84,33 @@ class AIRevertCoordinator:
         now: datetime,
     ) -> AIRevertResponse:
         del actor_role  # The locked Membership row is the authorization authority.
+        # Discover draft_id without locks first so row locks are always acquired
+        # in the same global order as DraftCommitCoordinator:
+        # AITaskDraft -> AIOperation -> Membership -> Domain.
+        discovered = db.execute(
+            select(AIOperation.id, AIOperation.draft_id).where(
+                AIOperation.family_id == family_id,
+                AIOperation.id == operation_id,
+            )
+        ).first()
+        if discovered is None:
+            raise ai_revert_error(
+                "operation_not_revertible",
+                status_code=404,
+                message="未找到该操作",
+            )
+        discovered_draft_id = discovered[1]
+        draft: AITaskDraft | None = None
+        if discovered_draft_id:
+            draft = db.scalar(
+                select(AITaskDraft)
+                .where(
+                    AITaskDraft.family_id == family_id,
+                    AITaskDraft.id == discovered_draft_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         operation = get_family_ai_operation_for_update(
             db,
             family_id=family_id,
@@ -102,6 +129,8 @@ class AIRevertCoordinator:
             family_id=family_id,
             actor_user_id=actor_user_id,
         )
+        if draft is None or operation.draft_id != draft.id:
+            raise ai_revert_error("operation_not_revertible")
 
         # A locking miss on MySQL takes a gap lock. Two concurrent misses can
         # then deadlock while claiming the same unique request ID. The unique
@@ -144,7 +173,8 @@ class AIRevertCoordinator:
             response = cls._build_public_response(
                 db,
                 operation=operation,
-                entities=cls._existing_public_entities(db, operation=operation),
+                draft=draft,
+                entities=cls._existing_public_entities(db, operation=operation, draft=draft),
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
@@ -173,12 +203,12 @@ class AIRevertCoordinator:
                 operation.reverted_by = actor_user_id
                 operation.revert_blocked_at = None
                 operation.revert_blocked_code = None
-                draft = cls._require_draft(db, operation=operation)
                 draft.status = DRAFT_REVERTED
                 draft.updated_by = actor_user_id
                 response = cls._build_public_response(
                     db,
                     operation=operation,
+                    draft=draft,
                     entities=result.entities,
                     cache_scopes=_normalize_cache_scopes(result.cache_scopes),
                     now=now,
@@ -222,7 +252,8 @@ class AIRevertCoordinator:
             response = cls._build_public_response(
                 db,
                 operation=operation,
-                entities=cls._existing_public_entities(db, operation=operation),
+                draft=draft,
+                entities=cls._existing_public_entities(db, operation=operation, draft=draft),
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
@@ -475,17 +506,18 @@ class AIRevertCoordinator:
         cache_scopes: tuple[AICacheScope, ...],
         now: datetime,
         replayed: bool,
+        draft: AITaskDraft | None = None,
     ) -> AIRevertResponse:
-        draft = cls._require_draft(db, operation=operation)
+        locked_draft = draft if draft is not None else cls._require_draft(db, operation=operation)
         current_card = find_message_operation_result_card(
             db,
-            message_id=draft.message_id,
-            draft_id=draft.id,
-            family_id=draft.family_id,
+            message_id=locked_draft.message_id,
+            draft_id=locked_draft.id,
+            family_id=locked_draft.family_id,
         ) or {}
         current_data = current_card.get("data") if isinstance(current_card.get("data"), dict) else {}
         projection = project_ai_operation_result(
-            draft=draft,
+            draft=locked_draft,
             operation=operation,
             entities=entities,
             cache_scopes=cache_scopes,
@@ -508,7 +540,7 @@ class AIRevertCoordinator:
         )
         result_part = upsert_message_operation_result(
             db,
-            message_id=draft.message_id,
+            message_id=locked_draft.message_id,
             projection=projection,
             card=card,
             artifacts=operation_result_artifacts(projection, card=card),
@@ -536,13 +568,14 @@ class AIRevertCoordinator:
         db: Session,
         *,
         operation: AIOperation,
+        draft: AITaskDraft | None = None,
     ) -> tuple[dict[str, Any], ...]:
-        draft = cls._require_draft(db, operation=operation)
+        locked_draft = draft if draft is not None else cls._require_draft(db, operation=operation)
         card = find_message_operation_result_card(
             db,
-            message_id=draft.message_id,
-            draft_id=draft.id,
-            family_id=draft.family_id,
+            message_id=locked_draft.message_id,
+            draft_id=locked_draft.id,
+            family_id=locked_draft.family_id,
         ) or {}
         data = card.get("data") if isinstance(card.get("data"), dict) else {}
         values = data.get("entities") if isinstance(data.get("entities"), list) else []

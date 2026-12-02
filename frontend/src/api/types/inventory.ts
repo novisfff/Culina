@@ -192,9 +192,19 @@ export interface InventoryOperationDisplaySummary {
   partial_count: number;
 }
 
+export type InventoryOperationType =
+  | 'reconciliation'
+  | 'shopping_intake'
+  | 'consume'
+  | 'dispose'
+  | 'batch_create'
+  | 'restock'
+  | 'expiry_adjust'
+  | 'adjustment';
+
 export interface InventoryOperationResult {
   operation_id: string;
-  operation_type: 'reconciliation' | 'shopping_intake';
+  operation_type: InventoryOperationType;
   status: 'applied' | 'reverted';
   applied_at: string;
   revertible_until: string;
@@ -434,6 +444,7 @@ export interface FoodStockChangePayload {
   storage_location?: string | null;
   note?: string;
   reason?: string;
+  client_request_id?: string;
 }
 
 export interface ShoppingListItem {
@@ -511,11 +522,13 @@ export type DisposeExpiredInventoryRequest =
       ingredient_id: string;
       food_id?: never;
       items: VersionedInventoryItemRef[];
+      client_request_id?: string;
     }
   | {
       food_id: string;
       ingredient_id?: never;
       items: VersionedInventoryItemRef[];
+      client_request_id?: string;
     };
 
 export type SnoozeExpiryAlertsAction = 'retain_expired' | 'snooze_upcoming';
@@ -549,6 +562,7 @@ export type SnoozeExpiryAlertsResponse = {
 export type CorrectInventoryExpiryDateRequest = {
   expiry_date: string;
   expected_row_version: number;
+  client_request_id?: string;
 };
 
 export interface DisposeExpiredInventoryResponse {
