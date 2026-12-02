@@ -425,6 +425,29 @@ def _target_exists(db: Session, *, family_id: str, entity_type: str, entity_id: 
     return db.scalar(select(model.id).where(model.family_id == family_id, model.id == entity_id)) is not None
 
 
+def _is_matching_locked_target(
+    locked_target: MealLog | Recipe | None,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> bool:
+    return (
+        (
+            entity_type == "meal_log"
+            and isinstance(locked_target, MealLog)
+            and locked_target.family_id == family_id
+            and locked_target.id == entity_id
+        )
+        or (
+            entity_type == "recipe"
+            and isinstance(locked_target, Recipe)
+            and locked_target.family_id == family_id
+            and locked_target.id == entity_id
+        )
+    )
+
+
 def attach_image_generation_job_to_entity(
     db: Session,
     *,
@@ -447,7 +470,15 @@ def attach_image_generation_job_to_entity(
         raise ValueError("AI image render job target does not match")
     if job.target_entity_id and job.target_entity_id != entity_id:
         raise ValueError("AI image render job target does not match")
-    if not _target_exists(db, family_id=family_id, entity_type=entity_type, entity_id=entity_id):
+    has_locked_target = _is_matching_locked_target(
+        locked_target,
+        family_id=family_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+    )
+    if not has_locked_target and not _target_exists(
+        db, family_id=family_id, entity_type=entity_type, entity_id=entity_id
+    ):
         raise ValueError("AI image render target not found")
 
     job.target_entity_type = entity_type
@@ -642,19 +673,11 @@ def _bind_generated_asset_to_target(
     if not job.target_entity_type or not job.target_entity_id or not job.generated_media_id:
         job.bind_status = "unbound"
         return "unbound"
-    has_locked_target = (
-        (
-            job.target_entity_type == "meal_log"
-            and isinstance(locked_target, MealLog)
-            and locked_target.family_id == job.family_id
-            and locked_target.id == job.target_entity_id
-        )
-        or (
-            job.target_entity_type == "recipe"
-            and isinstance(locked_target, Recipe)
-            and locked_target.family_id == job.family_id
-            and locked_target.id == job.target_entity_id
-        )
+    has_locked_target = _is_matching_locked_target(
+        locked_target,
+        family_id=job.family_id,
+        entity_type=job.target_entity_type,
+        entity_id=job.target_entity_id,
     )
     if not has_locked_target and not _target_exists(
         db,

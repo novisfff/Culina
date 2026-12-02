@@ -811,7 +811,13 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
                     for_update=for_update,
                 )
 
-            with patch("app.ai.images.jobs._list_target_assets", side_effect=stale_unlocked_list):
+            with (
+                patch("app.ai.images.jobs._list_target_assets", side_effect=stale_unlocked_list),
+                patch(
+                    "app.ai.images.jobs._target_exists",
+                    side_effect=AssertionError("unlocked _target_exists should be skipped when locked_target matches"),
+                ),
+            ):
                 attached = attach_image_generation_job_to_entity(
                     db,
                     family_id="family-test",

@@ -285,6 +285,7 @@ def enqueue_search_index_job(
         if target_name:
             existing.target_name = target_name[:255]
         existing.updated_at = utcnow()
+        db.flush()
         return existing
     now = utcnow()
     job = SearchIndexJob(

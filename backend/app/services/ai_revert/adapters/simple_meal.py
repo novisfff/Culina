@@ -38,16 +38,33 @@ class SimpleMealRevertAdapter:
             or not context.operation.business_entity_ids[0].strip()
         ):
             raise AIRevertAdapterVersionUnsupported()
-        op_snapshot = context.db.scalar(
-            select(MealLogRecordOperation).where(
-                MealLogRecordOperation.family_id == context.family_id,
-                MealLogRecordOperation.id == payload["meal_log_record_operation_id"],
+        try:
+            response = revert_record_operation(
+                context.db,
+                family_id=context.family_id,
+                actor_user_id=context.actor_user_id,
+                user_role=context.actor_role,
+                operation_id=payload["meal_log_record_operation_id"],
+                now=context.now,
+                require_pristine_target=True,
             )
-        )
+        except (MealRecordHistoryNotFoundError, MealRecordHistoryPermissionError) as exc:
+            raise AIRevertTargetChanged() from exc
+        except MealRecordHistoryError as exc:
+            if exc.code == RECORD_OPERATION_DEPENDENCY_EXISTS_CODE:
+                raise AIRevertDependencyExists() from exc
+            if exc.code == RECORD_OPERATION_TARGET_CHANGED_CODE:
+                raise AIRevertTargetChanged() from exc
+            raise AIRevertTargetChanged() from exc
+
+        # Read metadata from the MealLogRecordOperation already locked and refreshed
+        # by revert_record_operation (FOR UPDATE + populate_existing=True) so we
+        # never pre-populate a stale identity-map entry before locking.
+        op_locked = context.db.get(MealLogRecordOperation, payload["meal_log_record_operation_id"])
         rated_food_ids: set[str] = set()
-        if op_snapshot is not None:
-            created_entry_ids = set(op_snapshot.created_entry_ids_json or [])
-            result_meal = (op_snapshot.result_json or {}).get("meal_log")
+        if op_locked is not None and op_locked.family_id == context.family_id:
+            created_entry_ids = set(op_locked.created_entry_ids_json or [])
+            result_meal = (op_locked.result_json or {}).get("meal_log")
             if isinstance(result_meal, dict):
                 for entry in result_meal.get("food_entries") or []:
                     if not isinstance(entry, dict) or entry.get("rating") is None:
@@ -68,24 +85,6 @@ class SimpleMealRevertAdapter:
             )
             is not None
         )
-        try:
-            response = revert_record_operation(
-                context.db,
-                family_id=context.family_id,
-                actor_user_id=context.actor_user_id,
-                user_role=context.actor_role,
-                operation_id=payload["meal_log_record_operation_id"],
-                now=context.now,
-                require_pristine_target=True,
-            )
-        except (MealRecordHistoryNotFoundError, MealRecordHistoryPermissionError) as exc:
-            raise AIRevertTargetChanged() from exc
-        except MealRecordHistoryError as exc:
-            if exc.code == RECORD_OPERATION_DEPENDENCY_EXISTS_CODE:
-                raise AIRevertDependencyExists() from exc
-            if exc.code == RECORD_OPERATION_TARGET_CHANGED_CODE:
-                raise AIRevertTargetChanged() from exc
-            raise AIRevertTargetChanged() from exc
 
         meal_log = response.meal_log.model_dump(mode="json") if response.meal_log is not None else None
         operation_kind = "update" if meal_log is not None else "delete"

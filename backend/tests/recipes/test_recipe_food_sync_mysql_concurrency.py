@@ -808,3 +808,160 @@ def test_mysql_repeatable_read_no_change_recheck_sees_concurrent_cook_log_rating
         second_eval = policy.evaluate(ctx)
         assert second_eval.allowed
         assert second_eval.all_targets_satisfied is False
+        db.rollback()
+
+    # Reverse direction: Session A opens a REPEATABLE READ snapshot seeing rating=5,
+    # Session B clears RecipeCookLog.rating = None and commits, and Session A must
+    # observe the cleared committed state (no_change) rather than unioning stale snapshot.
+    with SessionLocal() as db:
+        ctx = AutoExecutionPolicyContext(
+            db=db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            draft_type="meal_log",
+            payload=draft_payload,
+            evidence=evidence,
+            authorization=SimpleNamespace(enabled=True),
+            auto_execution_attempted=False,
+            has_continuation=False,
+            is_composite=False,
+            has_external_side_effect=False,
+            registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
+        )
+        initial_rated_eval = policy.evaluate(ctx)
+        assert initial_rated_eval.allowed
+        assert initial_rated_eval.all_targets_satisfied is False
+
+        with SessionLocal() as other_db:
+            other_cook = other_db.get(RecipeCookLog, "cook-rr-cook-no-change")
+            assert other_cook is not None
+            other_cook.rating = None
+            other_db.commit()
+
+        after_clear_eval = policy.evaluate(ctx)
+        assert after_clear_eval.allowed
+        assert after_clear_eval.all_targets_satisfied is True
+        assert policy.lock_no_change_targets(ctx) is True
+        locked_after_clear = policy.evaluate(ctx)
+        assert locked_after_clear.allowed
+        assert locked_after_clear.all_targets_satisfied is True
+        db.rollback()
+
+
+def test_mysql_simple_meal_revert_adapter_replays_concurrently_reverted_operation(
+    mysql_recipe_sync_context: dict[str, Any],
+) -> None:
+    """Under MySQL REPEATABLE READ, SimpleMealRevertAdapter must refresh FOR UPDATE and replay."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.models.domain import MealLogRecordOperation
+    from app.services.ai_operations.meal_logs import execute_meal_log_draft_receipt
+    from app.services.ai_operations.registry_types import DraftExecuteContext
+    from app.services.ai_revert.adapters.simple_meal import SimpleMealRevertAdapter
+    from app.services.ai_revert.types import AIRevertContext
+    from app.services.meal_log_record_history import revert_record_operation
+
+    SessionLocal = mysql_recipe_sync_context["SessionLocal"]
+    family_id = mysql_recipe_sync_context["family_id"]
+    user_id = mysql_recipe_sync_context["user_id"]
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+    with SessionLocal() as db:
+        recipe = Recipe(
+            id="recipe-rr-simple-revert",
+            family_id=family_id,
+            title="红烧排骨",
+            servings=2,
+            prep_minutes=30,
+            difficulty=Difficulty.MEDIUM,
+            tips="",
+            scene_tags=[],
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        food = Food(
+            id="food-rr-simple-revert",
+            family_id=family_id,
+            name="红烧排骨",
+            type=FoodType.SELF_MADE,
+            category="家常菜",
+            recipe_id=recipe.id,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add_all([recipe, food])
+        db.commit()
+
+        receipt = execute_meal_log_draft_receipt(
+            DraftExecuteContext(
+                db=db,
+                draft_type="meal_log",
+                family_id=family_id,
+                user_id=user_id,
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log.v1",
+                    "date": "2026-12-01",
+                    "mealType": "dinner",
+                    "participantUserIds": [user_id],
+                    "foods": [
+                        {
+                            "foodId": food.id,
+                            "name": food.name,
+                            "foodType": FoodType.SELF_MADE.value,
+                            "servings": 1,
+                            "note": "",
+                            "rating": 5.0,
+                            "deductStock": False,
+                        }
+                    ],
+                    "notes": "",
+                    "mood": "",
+                    "mediaIds": [],
+                    "planItemId": None,
+                    "expectedPlanItemRowVersion": None,
+                },
+                operation_idempotency_key="mysql-rr-simple-revert-replay",
+                committed_at=now,
+                revertible_until=now + timedelta(hours=1),
+            )
+        )
+        db.commit()
+
+    assert receipt.revert_context is not None
+    record_op_id = receipt.revert_context["meal_log_record_operation_id"]
+
+    with SessionLocal() as db:
+        # Open a REPEATABLE READ snapshot and pre-cache status=APPLIED in identity map.
+        cached = db.get(MealLogRecordOperation, record_op_id)
+        assert cached is not None
+
+        with SessionLocal() as other_db:
+            revert_record_operation(
+                other_db,
+                family_id=family_id,
+                actor_user_id=user_id,
+                user_role=UserRole.OWNER,
+                operation_id=record_op_id,
+                now=now,
+                require_pristine_target=True,
+            )
+            other_db.commit()
+
+        result = SimpleMealRevertAdapter().revert(
+            AIRevertContext(
+                db=db,
+                operation=SimpleNamespace(
+                    revert_context_json=receipt.revert_context,
+                    business_entity_ids=list(receipt.entity_ids),
+                ),
+                family_id=family_id,
+                actor_user_id=user_id,
+                actor_role=UserRole.OWNER,
+                now=now,
+            )
+        )
+        db.commit()
+        assert result.result_json.get("replayed") is True
+        assert result.cache_scopes == ("recipe", "meal_log", "ai_conversation")

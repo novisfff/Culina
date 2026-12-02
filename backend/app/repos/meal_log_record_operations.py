@@ -156,7 +156,7 @@ def get_family_record_operation(
         MealLogRecordOperation.id == operation_id,
     )
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return db.scalar(stmt)
 
 
