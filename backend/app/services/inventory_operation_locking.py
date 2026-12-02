@@ -96,6 +96,7 @@ def lock_inventory_targets(
         locked_ingredients = list(
             db.scalars(
                 select(Ingredient)
+                .with_hint(Ingredient, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(
                     Ingredient.family_id == family_id,
                     Ingredient.id.in_(ordered_ingredient_ids),
@@ -114,6 +115,7 @@ def lock_inventory_targets(
         locked_foods = list(
             db.scalars(
                 select(Food)
+                .with_hint(Food, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(Food.family_id == family_id, Food.id.in_(ordered_food_ids))
                 .order_by(Food.id.asc())
                 .with_for_update()
@@ -150,11 +152,15 @@ def lock_inventory_targets(
         locked_items = list(
             db.scalars(
                 select(InventoryItem)
+                .with_hint(InventoryItem, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(
                     InventoryItem.family_id == family_id,
                     InventoryItem.id.in_(ordered_inventory_item_ids),
                 )
-                .options(selectinload(InventoryItem.ingredient))
+                .options(
+                    selectinload(InventoryItem.ingredient),
+                    selectinload(InventoryItem.food),
+                )
                 .order_by(InventoryItem.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)
@@ -169,6 +175,7 @@ def lock_inventory_targets(
         locked_shopping = list(
             db.scalars(
                 select(ShoppingListItem)
+                .with_hint(ShoppingListItem, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(
                     ShoppingListItem.family_id == family_id,
                     ShoppingListItem.id.in_(ordered_shopping_item_ids),

@@ -1,6 +1,6 @@
 /** Food and food-plan contracts. */
 import type { InventoryConfirmationSource } from './inventory';
-import type { MediaAsset } from './media';
+import type { IngredientUnitConversion, MediaAsset } from './media';
 import type { FoodType, MealType } from './primitives';
 import type { CookRecipeShortage, Recipe, RecipeScene } from './recipe';
 
@@ -65,6 +65,11 @@ export interface Food {
   stock_quantity?: number | null;
   stock_unit: string;
   storage_location: string;
+  default_unit?: string;
+  default_storage?: string;
+  linked_ingredient_id?: string | null;
+  default_low_stock_threshold?: number | null;
+  unit_conversions?: IngredientUnitConversion[];
   favorite: boolean;
   recipe_id?: string | null;
   row_version: number;
@@ -96,6 +101,11 @@ export interface FoodPayload {
   stock_quantity?: number | null;
   stock_unit: string;
   storage_location: string;
+  default_unit?: string | null;
+  default_storage?: string | null;
+  linked_ingredient_id?: string | null;
+  default_low_stock_threshold?: number | null;
+  unit_conversions?: IngredientUnitConversion[] | null;
   favorite: boolean;
   recipe_id?: string | null;
   media_ids: string[];

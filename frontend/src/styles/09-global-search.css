@@ -12,9 +12,7 @@
   inset: 0;
   border: 0;
   padding: 0;
-  background: rgba(47, 37, 30, 0.18);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--overlay-backdrop);
 }
 
 .global-search-panel {
@@ -25,16 +23,10 @@
   display: grid;
   grid-template-rows: auto;
   overflow: hidden;
-  border: 1px solid rgba(147, 96, 63, 0.2);
-  border-radius: 26px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(252, 250, 247, 0.86)),
-    rgba(255, 255, 255, 0.82);
-  box-shadow:
-    0 30px 80px rgba(74, 54, 40, 0.2),
-    0 8px 24px rgba(74, 54, 40, 0.08);
-  backdrop-filter: blur(24px) saturate(1.08);
-  -webkit-backdrop-filter: blur(24px) saturate(1.08);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-lg);
 }
 
 .global-search-input-row {
@@ -100,12 +92,19 @@
 }
 
 .global-search-clear {
-  width: 40px;
-  height: 40px;
-  border: 1px solid rgba(147, 96, 63, 0.16);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
+  width: var(--tap-min);
+  min-width: var(--tap-min);
+  height: var(--tap-min);
+  min-height: var(--tap-min);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
   color: var(--text-soft);
+}
+
+.global-search-clear:hover {
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
 }
 
 .global-search-clear svg {
@@ -116,28 +115,32 @@
 .global-search-content {
   max-height: 604px;
   overflow-y: auto;
-  padding: 8px;
+  padding: var(--space-3);
+}
+
+.global-search-error {
+  margin: var(--space-1);
 }
 
 .global-search-degraded {
   margin: 2px 4px 10px;
   padding: 8px 12px;
-  border: 1px solid rgba(226, 137, 44, 0.18);
-  border-radius: 14px;
-  background: rgba(255, 244, 230, 0.76);
-  color: #8b5a1f;
-  font-size: 0.8125rem;
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
 .global-search-empty {
   margin: 4px;
   padding: 18px 16px;
-  border: 1px dashed rgba(147, 96, 63, 0.18);
-  border-radius: 18px;
-  background: rgba(252, 250, 247, 0.76);
+  border: 1px dashed var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
   color: var(--text-soft);
-  font-size: 0.9375rem;
+  font-size: var(--text-body);
   font-weight: 600;
   text-align: center;
 }
@@ -155,21 +158,27 @@
   align-items: center;
   gap: 14px;
   border: 1px solid transparent;
-  border-radius: 20px;
+  border-radius: var(--radius-md);
   padding: 10px 12px;
   background: transparent;
   color: var(--text);
   text-align: left;
   transition:
-    background 0.16s ease,
-    border-color 0.16s ease,
-    transform 0.16s ease;
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
 }
 
 .global-search-result:hover,
 .global-search-result:focus-visible {
-  border-color: rgba(147, 96, 63, 0.16);
-  background: rgba(255, 255, 255, 0.68);
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+  transform: translateY(-1px);
+}
+
+.global-search-result.is-active {
+  border-color: var(--accent-line);
+  background: var(--surface-strong);
   transform: translateY(-1px);
 }
 
@@ -279,32 +288,32 @@
 }
 
 .global-search-result-ingredient {
-  --global-search-tone: #4f8d58;
-  --global-search-tone-bg: rgba(226, 236, 216, 0.82);
+  --global-search-tone: var(--success);
+  --global-search-tone-bg: var(--success-soft);
 }
 
 .global-search-result-food {
-  --global-search-tone: #b95f2d;
-  --global-search-tone-bg: rgba(252, 225, 212, 0.86);
+  --global-search-tone: var(--accent-strong);
+  --global-search-tone-bg: var(--accent-soft);
 }
 
 .global-search-result-recipe {
-  --global-search-tone: #4c8690;
-  --global-search-tone-bg: rgba(222, 239, 238, 0.86);
+  --global-search-tone: var(--info);
+  --global-search-tone-bg: var(--info-soft);
 }
 
 .global-search-result-meal_plan {
-  --global-search-tone: #6d63bd;
-  --global-search-tone-bg: rgba(240, 238, 255, 0.88);
+  --global-search-tone: var(--plan);
+  --global-search-tone-bg: var(--plan-soft);
 }
 
 .global-search-result .global-search-result-media,
 .global-search-result .global-search-type-pill {
-  background: var(--global-search-tone-bg, rgba(244, 235, 225, 0.74));
+  background: var(--global-search-tone-bg, var(--surface-strong));
   color: var(--global-search-tone, var(--text-soft));
 }
 
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .global-search-root {
     align-items: start;
     padding: max(12px, env(safe-area-inset-top)) 12px 12px;
@@ -313,7 +322,7 @@
   .global-search-panel {
     width: calc(100vw - 24px);
     max-height: calc(var(--app-visual-viewport-height) - 24px - env(safe-area-inset-top));
-    border-radius: 22px;
+    border-radius: var(--radius-md);
   }
 
   .global-search-input-row {

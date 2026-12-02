@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from threading import Barrier
 from unittest.mock import patch
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -46,6 +47,7 @@ def shared_plan_database():
     try:
         database.upgrade("c5d6e7f8a9b0")
         engine = database.engine
+        foods_table = sa.Table("foods", sa.MetaData(), autoload_with=engine)
         sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
         with sessions() as db:
             db.add(Family(id="shared-family", name="共享家庭"))
@@ -61,7 +63,35 @@ def shared_plan_database():
                 )
                 for actor_id in ("creator", "member")
             ])
-            db.add(Food(id="shared-food", family_id="shared-family", name="牛奶", type=FoodType.INSTANT))
+            # Seed against the reflected c5d6e7f8a9b0 foods schema rather than HEAD ORM Food
+            # so later food-profile columns (e.g. M2-01) do not break historical-revision seeding.
+            now = datetime.now(UTC)
+            legacy_food_values = {
+                "id": "shared-food",
+                "family_id": "shared-family",
+                "name": "牛奶",
+                "type": FoodType.INSTANT.value,
+                "category": "未分类",
+                "flavor_tags": [],
+                "scene_tags": [],
+                "suitable_meal_types": [],
+                "source_name": "",
+                "purchase_source": "",
+                "scene": "",
+                "notes": "",
+                "routine_note": "",
+                "stock_unit": "",
+                "storage_location": "",
+                "favorite": False,
+                "row_version": 1,
+                "created_at": now,
+                "updated_at": now,
+            }
+            db.execute(
+                foods_table.insert().values(
+                    **{key: value for key, value in legacy_food_values.items() if key in foods_table.c}
+                )
+            )
             db.flush()
             db.add(FoodPlanItem(
                 id="shared-plan", family_id="shared-family", user_id="creator", food_id="shared-food",

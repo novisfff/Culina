@@ -9,8 +9,13 @@ describe('Food legacy style cleanup', () => {
   it('loads Food domain styles from the lazy route entry', () => {
     const globalStyles = readFileSync(resolve(repoRoot, 'src/styles.css'), 'utf8');
     const routeStyles = readFileSync(resolve(repoRoot, 'src/components/foods/food-route.css'), 'utf8');
+    const homeRouteStyles = readFileSync(resolve(repoRoot, 'src/features/home/home-route.css'), 'utf8');
+    const eatRouteStyles = readFileSync(resolve(repoRoot, 'src/features/eat/eat-route.css'), 'utf8');
     expect(globalStyles).toContain("@import './components/foods/food-route.css' layer(domain);");
+    expect(routeStyles).toContain("@import '../../styles/06-food-detail-overlay.css' layer(domain);");
     expect(routeStyles).toContain("@import '../../styles/06-food-workspace.css' layer(domain);");
+    expect(homeRouteStyles).toContain("@import '../../styles/06-food-detail-overlay.css' layer(domain);");
+    expect(eatRouteStyles).toContain("@import '../../styles/06-food-detail-overlay.css' layer(domain);");
   });
 
   it('does not hide recipe or shopping action buttons from food mobile rules', () => {
@@ -40,11 +45,11 @@ describe('Food legacy style cleanup', () => {
   });
 
   it('keeps food detail action layout scoped to desktop footer and mobile action bar', () => {
-    const foodStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-workspace.css'), 'utf8');
+    const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
-    expect(foodStyles).toContain('.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
-    expect(foodStyles).toContain('.food-detail-actions-mobile .ui-form-actions-row');
-    expect(foodStyles).not.toContain('.food-detail-actions {\n  width: 100%;');
+    expect(foodDetailStyles).toContain('.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
+    expect(foodDetailStyles).toContain('.food-detail-actions-mobile .ui-form-actions-row');
+    expect(foodDetailStyles).not.toContain('.food-detail-actions {\n  width: 100%;');
   });
 
   it('keeps food card primary and icon actions at the same visual height', () => {
@@ -55,17 +60,17 @@ describe('Food legacy style cleanup', () => {
 
   it('keeps the desktop food detail information dense and the quick record block compact', () => {
     const detailSource = readFileSync(resolve(repoRoot, 'src/components/foods/FoodDetailDrawer.tsx'), 'utf8');
-    const foodStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-workspace.css'), 'utf8');
+    const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
     expect(detailSource).toContain('food-detail-quick-section');
-    expect(foodStyles).toMatch(/\.food-detail-drawer \.food-fact-grid \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
-    expect(foodStyles).toMatch(/\.food-detail-quick-section \{[^}]*padding: 12px 14px;[^}]*gap: 8px;/);
+    expect(foodDetailStyles).toMatch(/\.food-detail-drawer \.food-fact-grid \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+    expect(foodDetailStyles).toMatch(/\.food-detail-quick-section \{[^}]*padding: 12px 14px;[^}]*gap: 8px;/);
   });
 
   it('keeps a visible gap between desktop food detail sections', () => {
-    const foodStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-workspace.css'), 'utf8');
+    const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
-    expect(foodStyles).toMatch(/\.food-detail-drawer > \.workspace-overlay-body \{[^}]*display: grid;[^}]*gap: 12px;/);
+    expect(foodDetailStyles).toMatch(/\.food-detail-drawer > \.workspace-overlay-body \{[^}]*display: grid;[^}]*gap: 12px;/);
   });
 
   it('keeps food scene cover ratio in overlay styles instead of generic food media fallbacks', () => {
@@ -121,13 +126,14 @@ describe('Food legacy style cleanup', () => {
   it('does not keep obsolete food filter toolbar action overrides', () => {
     const foodSource = readFileSync(resolve(repoRoot, 'src/components/foods/FoodLibraryFilters.tsx'), 'utf8');
     const foodStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-workspace.css'), 'utf8');
+    const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
     expect(foodSource).toContain('food-library-head-actions');
     expect(foodSource).toContain('food-library-search-row');
     expect(foodStyles).toContain('.food-library-head-actions');
     expect(foodStyles).toMatch(/\.food-library-search-row \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) auto;/);
     expect(foodStyles).toMatch(/\.food-library-head-actions \{[^}]*flex-wrap: nowrap;[^}]*white-space: nowrap;/);
-    expect(foodStyles).toMatch(/@media \(min-width: 768px\) \{[\s\S]*?\.workspace-drawer\.food-detail-drawer[\s\S]*?grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[\s\S]*?grid-column: auto;/);
+    expect(foodDetailStyles).toMatch(/@media \(min-width: 768px\) \{[\s\S]*?\.workspace-drawer\.food-detail-drawer[\s\S]*?grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[\s\S]*?grid-column: auto;/);
     expect(foodStyles).not.toContain('.food-filter-shell .workspace-toolbar-actions');
   });
 });

@@ -7,7 +7,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects import mysql
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.sql.expression import ClauseElement
 
 from app.core.enums import (
     ActivityAction,
@@ -26,6 +28,7 @@ from app.core.enums import (
     InventoryOperationStatus,
     InventoryOperationType,
     InventoryStatus,
+    InventoryTargetType,
     MealLogRecordStatus,
     MealLogRecordTargetKind,
     MealType,
@@ -34,6 +37,20 @@ from app.core.enums import (
     UserRole,
 )
 from app.core.utils import create_id, utcnow
+
+
+class _EmptyJsonArrayDefault(ClauseElement):
+    """Dialect-aware empty JSON array server default ('[]' on SQLite, (JSON_ARRAY()) on MySQL)."""
+
+
+@compiles(_EmptyJsonArrayDefault)
+def _compile_empty_json_array_default(element: _EmptyJsonArrayDefault, compiler: Any, **kw: Any) -> str:
+    return "'[]'"
+
+
+@compiles(_EmptyJsonArrayDefault, "mysql")
+def _compile_empty_json_array_default_mysql(element: _EmptyJsonArrayDefault, compiler: Any, **kw: Any) -> str:
+    return "(JSON_ARRAY())"
 
 
 class Base(DeclarativeBase):
@@ -244,10 +261,39 @@ class Ingredient(AuditMixin, Base):
 
 class InventoryItem(AuditMixin, Base):
     __tablename__ = "inventory_items"
+    __table_args__ = (
+        Index("ix_inventory_items_family_food", "family_id", "food_id"),
+        Index("ix_inventory_items_family_target", "family_id", "target_type"),
+        CheckConstraint(
+            "(target_type = 'ingredient' AND ingredient_id IS NOT NULL AND food_id IS NULL) "
+            "OR (target_type = 'food' AND food_id IS NOT NULL AND ingredient_id IS NULL)",
+            name="ck_inventory_items_target_xor",
+        ),
+        CheckConstraint(
+            "quantity >= 0 AND consumed_quantity >= 0 AND disposed_quantity >= 0 "
+            "AND ROUND(consumed_quantity + disposed_quantity, 2) <= ROUND(quantity, 2)",
+            name="ck_inventory_items_quantities_valid",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("inventory"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
-    ingredient_id: Mapped[str] = mapped_column(ForeignKey("ingredients.id", ondelete="CASCADE"), nullable=False, index=True)
+    target_type: Mapped[str] = mapped_column(
+        String(16),
+        default=InventoryTargetType.INGREDIENT.value,
+        server_default=InventoryTargetType.INGREDIENT.value,
+        nullable=False,
+    )
+    ingredient_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ingredients.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    food_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("foods.id", ondelete="CASCADE", name="fk_inventory_items_food_id_foods"),
+        nullable=True,
+    )
     quantity: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     consumed_quantity: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0, nullable=False)
     disposed_quantity: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0, nullable=False)
@@ -280,7 +326,8 @@ class InventoryItem(AuditMixin, Base):
     )
 
     family: Mapped["Family"] = relationship(back_populates="inventory_items")
-    ingredient: Mapped["Ingredient"] = relationship(back_populates="inventory_items")
+    ingredient: Mapped["Ingredient | None"] = relationship(back_populates="inventory_items")
+    food: Mapped["Food | None"] = relationship(back_populates="inventory_items")
 
     __mapper_args__ = {"version_id_col": row_version}
 
@@ -561,7 +608,14 @@ class RecipeCookLog(AuditMixin, Base):
 
 class Food(AuditMixin, Base):
     __tablename__ = "foods"
-    __table_args__ = (UniqueConstraint("recipe_id", name="uq_foods_recipe_id"),)
+    __table_args__ = (
+        UniqueConstraint("recipe_id", name="uq_foods_recipe_id"),
+        Index("ix_foods_family_linked_ingredient", "family_id", "linked_ingredient_id"),
+        CheckConstraint(
+            "default_low_stock_threshold IS NULL OR default_low_stock_threshold >= 0",
+            name="ck_foods_default_low_stock_threshold_non_negative",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("food"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -583,6 +637,20 @@ class Food(AuditMixin, Base):
     stock_quantity: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     stock_unit: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     storage_location: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    default_unit: Mapped[str] = mapped_column(String(32), default="", server_default="", nullable=False)
+    default_storage: Mapped[str] = mapped_column(String(120), default="", server_default="", nullable=False)
+    linked_ingredient_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("ingredients.id", ondelete="SET NULL", name="fk_foods_linked_ingredient_id_ingredients"),
+        nullable=True,
+    )
+    default_low_stock_threshold: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    unit_conversions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=sa.DefaultClause(_EmptyJsonArrayDefault()),
+        nullable=False,
+    )
     favorite: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recipe_id: Mapped[str | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
@@ -599,6 +667,8 @@ class Food(AuditMixin, Base):
 
     family: Mapped["Family"] = relationship(back_populates="foods")
     recipe: Mapped["Recipe | None"] = relationship(back_populates="foods")
+    linked_ingredient: Mapped["Ingredient | None"] = relationship(foreign_keys=[linked_ingredient_id])
+    inventory_items: Mapped[list["InventoryItem"]] = relationship(back_populates="food", cascade="all, delete-orphan")
     meal_entries: Mapped[list["MealLogFood"]] = relationship(back_populates="food", cascade="all, delete-orphan")
     plan_items: Mapped[list["FoodPlanItem"]] = relationship(back_populates="food", cascade="all, delete-orphan")
     shopping_items: Mapped[list["ShoppingListItem"]] = relationship(back_populates="food")
@@ -655,6 +725,7 @@ class MealLogRecordOperation(Base):
         UniqueConstraint("family_id", "client_request_id", name="uq_meal_log_record_operations_family_request"),
         Index("ix_meal_log_record_operations_family_status_revertible", "family_id", "status", "revertible_until"),
         Index("ix_meal_log_record_operations_family_actor_applied", "family_id", "created_by", "applied_at"),
+        Index("ix_meal_log_record_operations_inventory_op", "inventory_operation_id"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("meal-record-op"))
@@ -670,6 +741,11 @@ class MealLogRecordOperation(Base):
         nullable=False,
     )
     meal_log_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    inventory_operation_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("inventory_operations.id", ondelete="SET NULL", name="fk_meal_log_record_operations_inventory_op"),
+        nullable=True,
+    )
     created_entry_ids_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     created_food_ids_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     result_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)

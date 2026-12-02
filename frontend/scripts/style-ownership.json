@@ -9,7 +9,7 @@
     { "id": "recipe", "sources": ["frontend/src/styles/03-recipe-workspace.css", "frontend/src/styles/recipe-responsive.css"], "prefixes": ["recipe-", "mobile-recipe-"] },
     { "id": "ingredients", "sources": ["frontend/src/styles/04-ingredients-workspace.css", "frontend/src/styles/ingredients-responsive.css"], "prefixes": ["ingredient-", "ingredients-", "mobile-ingredient-"] },
     { "id": "inventory", "sources": ["frontend/src/styles/10-inventory-actions.css", "frontend/src/styles/11-inventory-maintenance.css", "frontend/src/styles/inventory-responsive.css"], "prefixes": ["inventory-", "destroy-expired-", "shopping-intake-"] },
-    { "id": "food", "sources": ["frontend/src/styles/06-food-workspace.css", "frontend/src/styles/food-responsive.css"], "prefixes": ["food-", "mobile-food-"] },
+    { "id": "food", "sources": ["frontend/src/styles/06-food-detail-overlay.css", "frontend/src/styles/06-food-workspace.css", "frontend/src/styles/food-responsive.css"], "prefixes": ["food-", "mobile-food-"] },
     { "id": "meal", "sources": ["frontend/src/styles/08-meal-log.css", "frontend/src/styles/13-meal-composer.css", "frontend/src/styles/meal-responsive.css"], "prefixes": ["meal-", "mobile-log-"] },
     { "id": "ai", "sources": ["frontend/src/styles/09-ai-draft-ui.css", "frontend/src/styles/09-ai-workspace.css", "frontend/src/styles/09-global-search.css"], "prefixes": ["ai-", "global-search-"] },
     { "id": "family", "sources": ["frontend/src/styles/02-family-settings.css", "frontend/src/styles/15-family-model-settings.css", "frontend/src/styles/family-responsive.css"], "prefixes": ["family-", "mobile-family-"] },

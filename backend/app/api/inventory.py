@@ -8,6 +8,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
+from app.core.enums import InventoryTargetType
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Ingredient, InventoryItem
@@ -137,6 +138,7 @@ def list_inventory(
                 select(InventoryItem)
                 .where(
                     InventoryItem.family_id == membership.family_id,
+                    InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                     InventoryItem.ingredient_id.in_(ingredient_ids),
                 )
                 .options(selectinload(InventoryItem.ingredient))
@@ -155,7 +157,11 @@ def list_inventory(
     items = list(
         db.scalars(
             select(InventoryItem)
-            .where(InventoryItem.family_id == membership.family_id)
+            .where(
+                InventoryItem.family_id == membership.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
+            )
             .options(selectinload(InventoryItem.ingredient))
             .order_by(InventoryItem.updated_at.desc())
         )

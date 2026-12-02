@@ -72,7 +72,11 @@ function App() {
   const navigation = useAppNavigationState();
   const [selectedRecipePlanDate, setSelectedRecipePlanDate] = useState(todayKey());
   const foodPlanWeekRange = useMemo(() => getWeekRange(selectedRecipePlanDate), [selectedRecipePlanDate]);
-  const [hasBooted, setHasBooted] = useState(false);
+  const sessionBootKey = isAuthenticated
+    ? `${user?.id ?? 'auth'}:${membership?.family_id ?? ''}`
+    : null;
+  const [bootedSessionKey, setBootedSessionKey] = useState<string | null>(null);
+  const hasBooted = sessionBootKey !== null && bootedSessionKey === sessionBootKey;
   const [homeMealEnrichmentRequest, setHomeMealEnrichmentRequest] = useState<HomeMealEnrichmentOpenRequest | null>(null);
   const [cookResumePromptOpen, setCookResumePromptOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
@@ -102,6 +106,7 @@ function App() {
     activityHighlightsQuery,
     aiConversationsQuery,
     activeMealRecordOperations,
+    isShellBootLoading,
     isBootLoading: isWorkspaceBootLoading,
     homeInventoryReadState,
     retryHomeInventory,
@@ -236,10 +241,14 @@ function App() {
     navigate: navigation.navigate,
   });
   useEffect(() => {
-    if (!authLoading && !isWorkspaceBootLoading) {
-      setHasBooted(true);
+    if (sessionBootKey === null) {
+      setBootedSessionKey(null);
+      return;
     }
-  }, [authLoading, isWorkspaceBootLoading]);
+    if (!authLoading && !isWorkspaceBootLoading) {
+      setBootedSessionKey(sessionBootKey);
+    }
+  }, [sessionBootKey, authLoading, isWorkspaceBootLoading]);
 
   const {
     createIngredientMutation,
@@ -779,8 +788,8 @@ function App() {
     return <LoginScreen />;
   }
 
-  const isBootLoading = authLoading || (!hasBooted && isWorkspaceBootLoading);
-  if (isBootLoading) {
+  const isInitialShellLoading = authLoading || (!hasBooted && isShellBootLoading);
+  if (isInitialShellLoading) {
     return (
       <AuthStatusScreen
         title="正在连接家庭厨房…"
@@ -788,6 +797,7 @@ function App() {
       />
     );
   }
+  const isInitialWorkspaceLoading = !hasBooted && isWorkspaceBootLoading;
 
   const routeContext = { navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members, foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching: mealLogsQuery.isFetching, mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation, updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation, updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport, mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations, dashboardRecommendationItems, homeInventoryActionGroups, hasLaterInventoryActionGroups, hasFullListInventoryActionGroups, homeRequiredActions, hasMoreHomeActions, activeFoodPlanItems, foodRecommendations, pendingShoppingCount, pendingShoppingPreview, homeHighlightsViewModel, selectedDashboardPlanDay, selectedDashboardPlanDateLabel, selectedPlanSummary, homeBusinessDateKey, recordMeal: (payload: any) => recordMealMutation.mutateAsync(payload), loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation, startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog, openHomePlanAddEmptyDialog, openHomePlanDetail, openHomeRestock, handleOpenActionGroup, openIngredientShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake, openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, openReconciliation, foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen, user, membership, family, familyQuery, familyQueryError: familyQuery.error, currentUser, familyHeroImageUrl, familyStatCards, currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner, editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm, isCreatingMember, isUpdatingProfile, isUpdatingMember, isUpdatingPassword, isUpdatingFamily, familyFormError, profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation, sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode, setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit, submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect };
   Object.assign(routeContext, { handleLogout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery, dashboardPlanDays, previewCookRecipeMutation, businessDateKey, updateShoppingMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation, openOperationHistory, recentBannerOperation, handleRevertInventoryOperation, ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation, updateIngredientMutation, transitionIngredientTrackingModeMutation, createInventoryMutation, upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation });
@@ -821,14 +831,52 @@ function App() {
       )}
       {/* routes={{...}} is owned by AppWorkspaceRouteComposition. */}
       {/* <AppMealLogWorkspaceRoute foods={foods} /> and upsertInventoryState={(ingredientId, payload) are wired in the route composition. */}
-      <Suspense fallback={<PageLoadingState title="家庭厨房" description="页面内容正在加载，请稍候。" eyebrow="正在准备" />}>
-        <AppWorkspaceRouteComposition
-          context={routeContext}
-          inventoryRevertPending={revertInventoryOperationMutation.isPending}
-          homeInventoryReadState={homeInventoryReadState}
-          onRetryHomeInventory={() => void retryHomeInventory()}
+      {isInitialWorkspaceLoading ? (
+        <PageLoadingState
+          title="家庭厨房"
+          description="正在同步家庭数据，请稍候。"
+          eyebrow="加载中"
+          action={
+            navigation.state.primaryTab === 'ai' ? (
+              <button
+                className="ghost-button"
+                type="button"
+                onClick={() => handlePrimaryTabChange('home')}
+              >
+                返回首页
+              </button>
+            ) : undefined
+          }
         />
-      </Suspense>
+      ) : (
+        <Suspense
+          fallback={(
+            <PageLoadingState
+              title="家庭厨房"
+              description="页面内容正在加载，请稍候。"
+              eyebrow="正在准备"
+              action={
+                navigation.state.primaryTab === 'ai' ? (
+                  <button
+                    className="ghost-button"
+                    type="button"
+                    onClick={() => handlePrimaryTabChange('home')}
+                  >
+                    返回首页
+                  </button>
+                ) : undefined
+              }
+            />
+          )}
+        >
+          <AppWorkspaceRouteComposition
+            context={routeContext}
+            inventoryRevertPending={revertInventoryOperationMutation.isPending}
+            homeInventoryReadState={homeInventoryReadState}
+            onRetryHomeInventory={() => void retryHomeInventory()}
+          />
+        </Suspense>
+      )}
 
       <Suspense fallback={null}>
         <AppOverlayHost
