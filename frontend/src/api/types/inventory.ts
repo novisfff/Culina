@@ -283,6 +283,10 @@ export interface FoodReconciliationGroup {
   storage_location: string | null;
   confirmation_status: InventoryConfirmationStatus;
   last_confirmed_at: string | null;
+  default_unit?: string;
+  unit_conversions?: IngredientUnitConversion[];
+  batches?: ReconciliationBatch[];
+  pending_shopping_item_id?: string | null;
 }
 
 export type InventoryReconciliationGroup =
@@ -357,6 +361,15 @@ export type InventoryReconciliationGroupRequest =
       stock_unit: string | null;
       expiry_date: string | null;
       storage_location: string | null;
+    }
+  | {
+      kind: 'food';
+      food_id: string;
+      expected_row_version: number;
+      action: 'confirm_all' | 'set_absent' | 'adjust_batches';
+      observed_batches: VersionedObservedBatchRequest[];
+      updates: InventoryBatchUpdateRequest[];
+      creates: InventoryBatchCreateRequest[];
     };
 
 export interface InventoryReconciliationRequest {

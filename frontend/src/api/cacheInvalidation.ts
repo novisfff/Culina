@@ -76,6 +76,8 @@ export async function invalidateAfterInventoryChanged(queryClient: QueryClient) 
     queryKeys.inventory,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
+    queryKeys.inventoryOperations,
+    queryKeys.foods,
     queryKeys.foodRecommendations,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
@@ -164,7 +166,9 @@ export async function invalidateAfterFoodSceneChanged(queryClient: QueryClient) 
 export async function invalidateAfterFoodChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [
     queryKeys.foods,
+    queryKeys.inventory,
     queryKeys.inventoryOverviewRoot,
+    queryKeys.inventoryOperations,
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.activityLogs,
@@ -184,7 +188,7 @@ export async function invalidateAfterMealLogChanged(queryClient: QueryClient) {
 
 export async function invalidateAfterMealRecorded(
   queryClient: QueryClient,
-  options: { createdFood?: boolean } = {},
+  options: { createdFood?: boolean; deductedStock?: boolean } = {},
 ) {
   const keys: QueryKey[] = [
     queryKeys.mealLogs,
@@ -196,8 +200,18 @@ export async function invalidateAfterMealRecorded(
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ];
-  if (options.createdFood) {
+  if (options.createdFood || options.deductedStock) {
     keys.push(queryKeys.foods);
+  }
+  if (options.deductedStock) {
+    keys.push(
+      queryKeys.ingredients,
+      queryKeys.inventory,
+      queryKeys.inventoryOverviewRoot,
+      queryKeys.inventoryOperations,
+      queryKeys.recipeDiscovery,
+      queryKeys.searchRoot,
+    );
   }
   await invalidateMany(queryClient, keys);
 }
@@ -215,7 +229,7 @@ export async function invalidateAfterMealCompositionChanged(queryClient: QueryCl
 
 export async function invalidateAfterMealRecordReverted(
   queryClient: QueryClient,
-  options: { removedFood?: boolean } = {},
+  options: { removedFood?: boolean; revertedStock?: boolean } = {},
 ) {
   const keys: QueryKey[] = [
     queryKeys.mealLogs,
@@ -227,14 +241,27 @@ export async function invalidateAfterMealRecordReverted(
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ];
-  if (options.removedFood) {
+  if (options.removedFood || options.revertedStock) {
     keys.push(queryKeys.foods);
+  }
+  if (options.revertedStock) {
+    keys.push(
+      queryKeys.ingredients,
+      queryKeys.inventory,
+      queryKeys.inventoryOverviewRoot,
+      queryKeys.inventoryOperations,
+      queryKeys.recipeDiscovery,
+      queryKeys.searchRoot,
+    );
   }
   await invalidateMany(queryClient, keys);
 }
 
-export async function invalidateAfterFoodPlanCompleted(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [
+export async function invalidateAfterFoodPlanCompleted(
+  queryClient: QueryClient,
+  options: { deductedStock?: boolean } = {},
+) {
+  const keys: QueryKey[] = [
     queryKeys.foodPlanRoot,
     queryKeys.mealLogs,
     queryKeys.mealCandidatesRoot,
@@ -242,7 +269,19 @@ export async function invalidateAfterFoodPlanCompleted(queryClient: QueryClient)
     queryKeys.foodRecommendations,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
-  ]);
+  ];
+  if (options.deductedStock) {
+    keys.push(
+      queryKeys.foods,
+      queryKeys.ingredients,
+      queryKeys.inventory,
+      queryKeys.inventoryOverviewRoot,
+      queryKeys.inventoryOperations,
+      queryKeys.recipeDiscovery,
+      queryKeys.searchRoot,
+    );
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 export async function invalidateAfterAiApprovalSettled(
@@ -255,6 +294,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.inventory,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
+    queryKeys.inventoryOperations,
     queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.recipeStats,

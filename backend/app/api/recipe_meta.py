@@ -27,6 +27,8 @@ from app.schemas.recipes import (
 from app.schemas.meal_logs import MealLogOut
 from app.services.activity import log_activity
 from app.services.food_plan_completion import CompleteFoodPlanItemCommand, complete_food_plan_item
+from app.services.ingredient_inventory_state import PresenceStateRequiredError
+from app.services.inventory_versions import InventoryConflictError, conflict_detail as inventory_conflict_detail
 from app.services.food_plan_locking import (
     FoodPlanConflict,
     food_plan_conflict_detail,
@@ -433,6 +435,10 @@ def complete_food_plan_item_route(
             if payload.participant_user_ids is not None
             else None
         ),
+        deduct_food_stock=payload.deduct_food_stock,
+        deduct_quantity=payload.deduct_quantity,
+        deduct_unit=payload.deduct_unit,
+        deduct_linked_ingredient=payload.deduct_linked_ingredient,
     )
     try:
         result = complete_food_plan_item(db, command)
@@ -440,6 +446,18 @@ def complete_food_plan_item_route(
     except FoodPlanConflict as exc:
         db.rollback()
         _raise_food_plan_conflict(exc)
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=inventory_conflict_detail(exc),
+        ) from exc
+    except PresenceStateRequiredError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "presence_state_required", "message": str(exc)},
+        ) from exc
     except MealLogReferenceError as exc:
         db.rollback()
         status_code = (
@@ -459,6 +477,12 @@ def complete_food_plan_item_route(
             meal_log_id=payload.target_meal_log_id,
             exc=exc,
         )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     except StaleDataError as exc:
         db.rollback()
         if payload.target_meal_log_id:

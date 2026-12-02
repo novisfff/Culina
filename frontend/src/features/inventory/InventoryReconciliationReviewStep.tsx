@@ -22,11 +22,14 @@ import { convertQuantityToDefaultUnit, getIngredientUnitOptions } from '../../li
 import { isOperationStillRevertible } from './InventoryOperationBanner';
 import {
   AVAILABILITY_LEVEL_LABELS,
+  batchGroupBatches,
+  batchGroupDefaultUnit,
+  batchGroupName,
+  buildBatchAdjustIntent,
+  buildBatchConfirmAllIntent,
   buildBatchCreateIntent,
+  buildBatchSetAbsentIntent,
   buildBatchUpdateFromGroup,
-  buildExactAdjustBatchesIntent,
-  buildExactConfirmAllIntent,
-  buildExactSetAbsentIntent,
   buildExactTotalAdjustmentSuggestion,
   buildFoodConfirmIntent,
   buildFoodSetAbsentIntent,
@@ -35,15 +38,17 @@ import {
   buildPresenceIntent,
   findIntent,
   formatSubmitSummaryLines,
+  hasActiveFoodBatches,
+  isFoodBatchIntent,
   isPhysicalBatchExpired,
   reconciliationGroupTargetKey,
-  scopeLabel,
   storageLocationForScope,
+  type BatchBackedReconciliationGroup,
+  type BatchBackedReconciliationIntent,
   type ExactBatchCreateIntent,
   type ExactBatchUpdateIntent,
-  type ExactIngredientIntent,
   type ExactTotalAdjustmentSuggestion,
-  type FoodIntent,
+  type FoodSlotIntent,
   type InventoryReconciliationDraft,
   type InventoryReconciliationScope,
   type InventoryReconciliationStep,
@@ -245,6 +250,16 @@ function GroupCard(props: {
   const headline = buildGroupHeadline(props.group, props.referenceDate);
   const actionLabel = intentActionLabel(props.intent);
   const error = fieldErrorFor(props.fieldErrors, targetKey);
+  const isBatchBackedFood = props.group.kind === 'food' && hasActiveFoodBatches(props.group);
+  const isBatchBackedGroup = props.group.kind === 'exact_ingredient' || isBatchBackedFood;
+  const batchIntent: BatchBackedReconciliationIntent | null =
+    props.intent?.kind === 'exact_ingredient'
+      ? props.intent
+      : props.intent?.kind === 'food' && isFoodBatchIntent(props.intent)
+        ? props.intent
+        : null;
+  const foodSlotIntent: FoodSlotIntent | null =
+    props.intent?.kind === 'food' && !isFoodBatchIntent(props.intent) ? props.intent : null;
 
   return (
     <article
@@ -268,17 +283,17 @@ function GroupCard(props: {
             {headline.confirmationLabel}
           </span>
           {actionLabel ? <span className="inventory-maintenance-chip is-action">{actionLabel}</span> : null}
-          {headline.hasExpiredPhysicalBatch && props.group.kind !== 'exact_ingredient' ? (
+          {headline.hasExpiredPhysicalBatch && !isBatchBackedGroup ? (
             <span className="inventory-maintenance-chip is-warning">含过期库存</span>
           ) : null}
         </div>
         {props.group.kind === 'presence_ingredient' ? <p className="subtle">{headline.detail}</p> : null}
       </div>
 
-      {props.group.kind === 'exact_ingredient' ? (
+      {props.group.kind === 'exact_ingredient' || (props.group.kind === 'food' && isBatchBackedFood) ? (
         <ExactGroupActions
           group={props.group}
-          intent={props.intent?.kind === 'exact_ingredient' ? props.intent : null}
+          intent={batchIntent}
           referenceDate={props.referenceDate}
           busy={props.busy}
           expanded={props.expanded}
@@ -300,10 +315,10 @@ function GroupCard(props: {
         />
       ) : null}
 
-      {props.group.kind === 'food' ? (
+      {props.group.kind === 'food' && !isBatchBackedFood ? (
         <FoodGroupActions
           group={props.group}
-          intent={props.intent?.kind === 'food' ? props.intent : null}
+          intent={foodSlotIntent}
           busy={props.busy}
           fieldErrors={props.fieldErrors}
           onSetIntent={props.onSetIntent}
@@ -317,8 +332,8 @@ function GroupCard(props: {
 }
 
 function ExactGroupActions(props: {
-  group: Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>;
-  intent: ExactIngredientIntent | null;
+  group: BatchBackedReconciliationGroup;
+  intent: BatchBackedReconciliationIntent | null;
   referenceDate: string;
   busy: boolean;
   expanded: boolean;
@@ -328,11 +343,14 @@ function ExactGroupActions(props: {
   onClearIntent: () => void;
 }) {
   const targetKey = reconciliationGroupTargetKey(props.group);
+  const groupBatches = batchGroupBatches(props.group);
+  const groupName = batchGroupName(props.group);
+  const fallbackUnit = batchGroupDefaultUnit(props.group);
   const units = getIngredientUnitOptions({
-    default_unit: props.group.default_unit || props.group.batches[0]?.unit || '个',
+    default_unit: fallbackUnit,
     unit_conversions: props.group.unit_conversions ?? [],
   });
-  const primaryUnit = units[0]?.unit || props.group.batches[0]?.unit || '个';
+  const primaryUnit = units[0]?.unit || fallbackUnit;
   const zeroSuggestion = buildExactTotalAdjustmentSuggestion({
     group: props.group,
     actualQuantity: '0',
@@ -341,11 +359,11 @@ function ExactGroupActions(props: {
   });
   const recordedQuantity = zeroSuggestion.ok
     ? zeroSuggestion.recordedQuantityInDefaultUnit
-    : props.group.batches.reduce((sum, batch) => sum + Math.max(batch.remaining_quantity, 0), 0);
+    : groupBatches.reduce((sum, batch) => sum + Math.max(batch.remaining_quantity, 0), 0);
   const availableQuantity = zeroSuggestion.ok
     ? zeroSuggestion.availableQuantityInDefaultUnit
     : recordedQuantity;
-  const physicalBatches = props.group.batches.filter((batch) => batch.remaining_quantity > 0);
+  const physicalBatches = groupBatches.filter((batch) => batch.remaining_quantity > 0);
   const expiredBatchCount = physicalBatches.filter((batch) =>
     isPhysicalBatchExpired(batch, props.referenceDate),
   ).length;
@@ -354,20 +372,24 @@ function ExactGroupActions(props: {
   const initialManualIntent =
     props.intent?.action === 'adjust_batches'
       ? props.intent
-      : buildExactAdjustBatchesIntent({
+      : buildBatchAdjustIntent({
           group: props.group,
           updates: physicalBatches
             .map((batch) => buildBatchUpdateFromGroup(props.group, batch.inventory_item_id))
             .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry)),
         });
+  const groupFieldErrors = useMemo(
+    () => props.fieldErrors.filter((error) => error.targetKey === targetKey),
+    [props.fieldErrors, targetKey],
+  );
   const [mode, setMode] = useState<'idle' | 'total' | 'manual'>(
-    props.expanded || props.fieldErrors.length > 0 ? 'manual' : 'idle',
+    props.expanded || groupFieldErrors.length > 0 ? 'manual' : 'idle',
   );
   const [actualQuantity, setActualQuantity] = useState('');
   const [actualUnit, setActualUnit] = useState(primaryUnit);
-  const [manualIntent, setManualIntent] = useState<ExactIngredientIntent | null>(initialManualIntent);
+  const [manualIntent, setManualIntent] = useState<BatchBackedReconciliationIntent | null>(initialManualIntent);
   const [expandedDetailIds, setExpandedDetailIds] = useState<string[]>(() =>
-    props.fieldErrors.flatMap((error) => {
+    groupFieldErrors.flatMap((error) => {
       const match = error.field.match(/^batch:([^:]+):/);
       return match ? [match[1]] : [];
     }),
@@ -386,20 +408,20 @@ function ExactGroupActions(props: {
   );
 
   useEffect(() => {
-    if (!props.expanded && props.fieldErrors.length === 0) return;
+    if (!props.expanded && groupFieldErrors.length === 0) return;
     if (props.intent?.action === 'adjust_batches') {
       setManualIntent(props.intent);
     }
     setExpandedDetailIds((current) => {
       const next = new Set(current);
-      for (const error of props.fieldErrors) {
+      for (const error of groupFieldErrors) {
         const match = error.field.match(/^batch:([^:]+):/);
         if (match) next.add(match[1]);
       }
       return [...next];
     });
     setMode('manual');
-  }, [props.expanded, props.fieldErrors, props.intent]);
+  }, [props.expanded, groupFieldErrors, props.intent]);
 
   function formatQuantity(value: number) {
     return String(Number(value.toFixed(2)));
@@ -418,7 +440,7 @@ function ExactGroupActions(props: {
   }
 
   function buildCurrentBatchIntent() {
-    return buildExactAdjustBatchesIntent({
+    return buildBatchAdjustIntent({
       group: props.group,
       updates: physicalBatches
         .map((batch) => buildBatchUpdateFromGroup(props.group, batch.inventory_item_id))
@@ -427,7 +449,7 @@ function ExactGroupActions(props: {
     });
   }
 
-  function openManualEditor(seed?: ExactIngredientIntent | null) {
+  function openManualEditor(seed?: BatchBackedReconciliationIntent | null) {
     setManualIntent(seed ?? (props.intent?.action === 'adjust_batches' ? props.intent : buildCurrentBatchIntent()));
     setExpandedDetailIds([]);
     setMode('manual');
@@ -538,7 +560,7 @@ function ExactGroupActions(props: {
             返回盘点
           </ActionButton>
           <div>
-            <strong>调整{props.group.ingredient_name}库存</strong>
+            <strong>调整{groupName}库存</strong>
             <span>逐批确认数量，需要时再修改日期和位置。</span>
           </div>
         </div>
@@ -608,14 +630,14 @@ function ExactGroupActions(props: {
             data-field-key={`${targetKey}:${allExpired ? 'set_absent' : 'confirm_all'}`}
             onClick={() => {
               if (allExpired) {
-                props.onSetIntent(buildExactSetAbsentIntent(props.group));
+                props.onSetIntent(buildBatchSetAbsentIntent(props.group));
                 return;
               }
               if (hasExpiredBatches) {
                 openExpirySuggestion();
                 return;
               }
-              props.onSetIntent(buildExactConfirmAllIntent(props.group));
+              props.onSetIntent(buildBatchConfirmAllIntent(props.group));
             }}
           >
             {allExpired
@@ -644,21 +666,23 @@ function ExactGroupActions(props: {
 }
 
 function ExactBatchEditor(props: {
-  group: Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>;
-  intent: ExactIngredientIntent | null;
+  group: BatchBackedReconciliationGroup;
+  intent: BatchBackedReconciliationIntent | null;
   suggestion?: ExactTotalAdjustmentSuggestion | null;
   referenceDate: string;
   busy: boolean;
   fieldErrors: ReconciliationFieldError[];
   expandedDetailIds: string[];
   onToggleBatchDetail: (batchId: string) => void;
-  onSetIntent: (intent: ExactIngredientIntent) => void;
+  onSetIntent: (intent: BatchBackedReconciliationIntent) => void;
 }) {
   const targetKey = reconciliationGroupTargetKey(props.group);
+  const groupBatches = batchGroupBatches(props.group);
+  const groupName = batchGroupName(props.group);
   const updates =
     props.intent?.action === 'adjust_batches'
       ? props.intent.updates
-      : props.group.batches
+      : groupBatches
           .filter((batch) => batch.remaining_quantity > 0)
           .map((batch) => buildBatchUpdateFromGroup(props.group, batch.inventory_item_id)!)
           .filter(Boolean);
@@ -666,11 +690,11 @@ function ExactBatchEditor(props: {
   const suggestedProcessIds = new Set(
     props.suggestion?.ok
       ? props.suggestion.processedBatchIds
-      : props.group.batches
+      : groupBatches
           .filter((batch) => isPhysicalBatchExpired(batch, props.referenceDate))
           .map((batch) => batch.inventory_item_id),
   );
-  const sortedBatches = [...props.group.batches.filter((batch) => batch.remaining_quantity > 0)].sort(
+  const sortedBatches = [...groupBatches.filter((batch) => batch.remaining_quantity > 0)].sort(
     (left, right) => {
       const leftGroup = suggestedProcessIds.has(left.inventory_item_id) ? 0 : 1;
       const rightGroup = suggestedProcessIds.has(right.inventory_item_id) ? 0 : 1;
@@ -684,7 +708,7 @@ function ExactBatchEditor(props: {
     nextCreates: ExactBatchCreateIntent[],
   ) => {
     props.onSetIntent(
-      buildExactAdjustBatchesIntent({
+      buildBatchAdjustIntent({
         group: props.group,
         updates: nextUpdates,
         creates: nextCreates,
@@ -693,7 +717,7 @@ function ExactBatchEditor(props: {
   };
 
   return (
-    <div className="inventory-reconciliation-batch-list" aria-label={`${props.group.ingredient_name} 库存详情`}>
+    <div className="inventory-reconciliation-batch-list" aria-label={`${groupName} 库存详情`}>
       {sortedBatches.map((batch, index) => {
           const previousBatch = sortedBatches[index - 1];
           const groupLabel = suggestedProcessIds.has(batch.inventory_item_id) ? '建议处理' : '建议保留';
@@ -955,9 +979,9 @@ function ExactBatchEditor(props: {
         type="button"
         disabled={props.busy}
         onClick={() => {
-          const defaultUnit = props.group.batches[0]?.unit || '个';
+          const defaultUnit = batchGroupDefaultUnit(props.group);
           const defaultLocation =
-            props.group.batches[0]?.storage_location ||
+            groupBatches[0]?.storage_location ||
             storageLocationForScope('refrigerated') ||
             '冷藏';
           ensureAdjustIntent(updates, [
@@ -1082,7 +1106,7 @@ function PresenceGroupActions(props: {
 
 function FoodGroupActions(props: {
   group: Extract<InventoryReconciliationGroup, { kind: 'food' }>;
-  intent: FoodIntent | null;
+  intent: FoodSlotIntent | null;
   busy: boolean;
   fieldErrors: ReconciliationFieldError[];
   onSetIntent: (intent: ReconciliationIntent) => void;

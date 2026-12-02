@@ -2,13 +2,19 @@ from __future__ import annotations
 
 from app.services.ai_auto_execution.policy_types import AICacheScope, DraftExecutionReceipt
 from app.services.ai_operations.draft_specs.common import _spec
+from app.services.ai_operations.inventory import refresh_inventory_intake_result_card
 from app.services.ai_operations.inventory_intake import (
     execute_inventory_intake_draft,
     is_pure_inventory_intake_payload,
     normalize_inventory_intake_draft,
     validate_inventory_intake_approval_value,
 )
-from app.services.ai_operations.registry_types import DraftExecuteContext, DraftOperationSpec, DraftResultMetadata
+from app.services.ai_operations.registry_types import (
+    DraftExecuteContext,
+    DraftOperationSpec,
+    DraftPostExecuteContext,
+    DraftResultMetadata,
+)
 
 
 def _execute(context: DraftExecuteContext) -> DraftExecutionReceipt:
@@ -52,12 +58,23 @@ def _preview(payload: dict) -> str:
     return f"{len(executable)} 项统一入库{suffix}"
 
 
+def _after_inventory_intake_success(context: DraftPostExecuteContext) -> None:
+    refresh_inventory_intake_result_card(
+        context.db,
+        family_id=context.family_id,
+        message_id=context.message_id,
+        result=context.business_entity,
+        user_id=context.user_id,
+    )
+
+
 def inventory_intake_operation_specs() -> list[DraftOperationSpec]:
     return [
         _spec(
             "inventory_intake",
             normalize=normalize_inventory_intake_draft,
             execute=_execute,
+            after_success=_after_inventory_intake_success,
             preview_summary=_preview,
             validate_approval_value=validate_inventory_intake_approval_value,
             result_metadata=DraftResultMetadata(

@@ -7,8 +7,15 @@ from typing import Any
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
-from app.core.enums import ActivityAction, ActivityHighlightKind, MealLogRecordStatus, UserRole
+from app.core.enums import (
+    ActivityAction,
+    ActivityHighlightKind,
+    InventoryOperationStatus,
+    MealLogRecordStatus,
+    UserRole,
+)
 from app.models.domain import (
     Food,
     FoodPlanItem,
@@ -18,6 +25,7 @@ from app.models.domain import (
     MediaAsset,
     RecipeCookLog,
 )
+from app.repos.inventory_operations import get_family_operation_with_lines
 from app.repos.meal_log_record_operations import (
     get_family_record_operation,
     list_active_record_operations_for_actor,
@@ -30,11 +38,19 @@ from app.schemas.meal_recording import (
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.food_plan_locking import FoodPlanConflict
 from app.services.food_plan_writes import restore_plan_items_to_planned
+from app.services.inventory_operation_history import (
+    InventoryOperationNotFoundError,
+    InventoryOperationPermissionError,
+    _collect_lock_ids as collect_inventory_operation_lock_ids,
+    revert_inventory_operation,
+)
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.inventory_versions import InventoryConflictError
 from app.services.meal_log_foods import can_delete_record_created_food
 from app.services.meal_log_versions import (
     bump_meal_log_collection,
     load_meal_log_for_serialization,
+    lock_meal_log_entries_by_pk,
 )
 from app.services.media import replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
@@ -141,6 +157,77 @@ def _discover_effect_entry_food_ids(
         )
     )
     return _unique_sorted_ids(food_ids)
+
+
+def _read_committed_food_names(
+    db: Session,
+    *,
+    family_id: str,
+    food_ids: list[str],
+) -> dict[str, str]:
+    if not food_ids:
+        return {}
+    names: dict[str, str] = {
+        str(food.id): str(food.name)
+        for food in db.scalars(
+            select(Food).where(Food.family_id == family_id, Food.id.in_(food_ids))
+        )
+    }
+    missing = [fid for fid in food_ids if fid not in names]
+    if not missing:
+        return names
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    if getattr(getattr(engine, "dialect", None), "name", None) == "mysql":
+        try:
+            with engine.connect() as probe_conn:
+                try:
+                    rows = probe_conn.execute(
+                        select(Food.id, Food.name).where(
+                            Food.family_id == family_id,
+                            Food.id.in_(missing),
+                        )
+                    ).all()
+                    for row_id, row_name in rows:
+                        names[str(row_id)] = str(row_name)
+                finally:
+                    probe_conn.rollback()
+        except Exception:
+            pass
+    return names
+
+
+def _serialize_locked_meal_log_payload(
+    db: Session,
+    *,
+    family_id: str,
+    meal_log: MealLog,
+    remaining_entries: list[MealLogFood],
+    locked_foods: dict[str, Food],
+) -> dict[str, Any]:
+    missing_food_ids = sorted(
+        {entry.food_id for entry in remaining_entries if entry.food_id and entry.food_id not in locked_foods}
+    )
+    fallback_names = _read_committed_food_names(db, family_id=family_id, food_ids=missing_food_ids)
+    for entry in remaining_entries:
+        if entry.food_id not in locked_foods:
+            set_committed_value(entry, "food", None)
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=family_id,
+            entity_type="meal_log",
+            entity_ids=[meal_log.id],
+        )
+    )
+    # Build directly from freshly locked remaining_entries without expiring meal_log or
+    # running a non-locking selectinload that would fall back to an older REPEATABLE READ view.
+    serialized = serialize_meal_log(meal_log, media_map)
+    if fallback_names:
+        for entry_payload in serialized.get("food_entries") or []:
+            if not entry_payload.get("food_name"):
+                entry_payload["food_name"] = fallback_names.get(str(entry_payload.get("food_id") or ""), "")
+    return serialized
 
 
 def _serialize_meal_log_payload(
@@ -359,6 +446,8 @@ def _response_from_saved_revert(
         saved["removed_food_ids"] = []
     if "meal_log" not in saved:
         saved["meal_log"] = None
+    if "reverted_inventory_operation_id" not in saved:
+        saved["reverted_inventory_operation_id"] = None
     return RevertMealRecordResponse.model_validate(saved)
 
 
@@ -576,7 +665,8 @@ def revert_record_operation(
     created_food_ids = _created_food_ids(operation)
     completed_plan_item_ids = _completed_plan_item_ids(operation)
 
-    # Pre-read effect entry and completed plan Food IDs without row locks, then lock Foods then MealLog.
+    # Pre-read effect entry and completed plan Food IDs without row locks, then lock in
+    # strict global order: MealLogRecordOperation → InventoryOperation → Ingredient → Food → InventoryItem → MealLog → FoodPlanItem.
     effect_food_ids = _discover_effect_entry_food_ids(db, entry_ids=effect_entry_ids)
     plan_food_ids = (
         list(
@@ -590,7 +680,37 @@ def revert_record_operation(
         if completed_plan_item_ids
         else []
     )
-    ordered_food_ids = _unique_sorted_ids([*effect_food_ids, *created_food_ids, *plan_food_ids])
+
+    linked_inv_op_id = operation.inventory_operation_id
+    inv_ingredient_ids: set[str] = set()
+    inv_food_ids: set[str] = set()
+    if linked_inv_op_id:
+        inv_op = get_family_operation_with_lines(
+            db,
+            family_id=family_id,
+            operation_id=linked_inv_op_id,
+            for_update=True,
+        )
+        if inv_op is not None and inv_op.status == InventoryOperationStatus.APPLIED:
+            inv_ingredient_ids, inv_food_ids, _state_ids, _item_ids, _shop_ids = (
+                collect_inventory_operation_lock_ids(list(inv_op.lines))
+            )
+
+    if inv_ingredient_ids:
+        try:
+            lock_inventory_targets(
+                db,
+                family_id=family_id,
+                ingredient_ids=sorted(inv_ingredient_ids),
+            )
+        except InventoryTargetNotFoundError as exc:
+            raise MealRecordHistoryError(
+                "meal_record_inventory_changed",
+                "关联库存对象已不存在，无法安全撤销",
+                status_code=409,
+            ) from exc
+
+    ordered_food_ids = _unique_sorted_ids([*effect_food_ids, *created_food_ids, *plan_food_ids, *inv_food_ids])
 
     locked_foods: dict[str, Food] = {}
     if ordered_food_ids:
@@ -600,14 +720,46 @@ def revert_record_operation(
             food_ids=ordered_food_ids,
         )
 
+    reverted_inventory_operation_id: str | None = None
+    if linked_inv_op_id:
+        resolved_role = user_role if isinstance(user_role, UserRole) else UserRole(user_role)
+        try:
+            revert_inventory_operation(
+                db,
+                family_id=family_id,
+                user_id=actor_user_id,
+                user_role=resolved_role,
+                operation_id=linked_inv_op_id,
+                now=now,
+            )
+            reverted_inventory_operation_id = linked_inv_op_id
+        except InventoryOperationPermissionError as exc:
+            raise MealRecordHistoryPermissionError(str(exc)) from exc
+        except InventoryOperationNotFoundError as exc:
+            raise MealRecordHistoryError(
+                "meal_record_inventory_changed",
+                "关联库存操作已不存在，无法撤销本次餐食记录",
+                status_code=409,
+            ) from exc
+        except InventoryConflictError as exc:
+            raise MealRecordHistoryError(
+                exc.code or "meal_record_inventory_changed",
+                exc.message or "关联库存已变化，无法撤销本次餐食记录",
+                status_code=409,
+            ) from exc
+
     meal_log = db.scalar(
         select(MealLog)
         .where(MealLog.id == operation.meal_log_id, MealLog.family_id == family_id)
-        .options(
-            selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-        )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    if meal_log is not None:
+        locked_entries = lock_meal_log_entries_by_pk(db, meal_log_id=meal_log.id)
+        for entry in locked_entries:
+            if entry.food_id in locked_foods:
+                set_committed_value(entry, "food", locked_foods[entry.food_id])
+        set_committed_value(meal_log, "food_entries", locked_entries)
 
     completed_plan_items = (
         list(
@@ -617,7 +769,6 @@ def revert_record_operation(
                     FoodPlanItem.family_id == family_id,
                     FoodPlanItem.id.in_(completed_plan_item_ids),
                 )
-                .options(selectinload(FoodPlanItem.food))
                 .order_by(FoodPlanItem.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)
@@ -626,6 +777,9 @@ def revert_record_operation(
         if completed_plan_item_ids
         else []
     )
+    for plan_item in completed_plan_items:
+        if plan_item.food_id in locked_foods:
+            set_committed_value(plan_item, "food", locked_foods[plan_item.food_id])
     if require_pristine_target:
         _assert_pristine_record_target(
             db,
@@ -687,10 +841,12 @@ def revert_record_operation(
         if remaining_entries:
             bump_meal_log_collection(meal_log, user_id=actor_user_id)
             db.flush()
-            remaining_meal_log_payload = _serialize_meal_log_payload(
+            remaining_meal_log_payload = _serialize_locked_meal_log_payload(
                 db,
                 family_id=family_id,
-                meal_log_id=meal_log.id,
+                meal_log=meal_log,
+                remaining_entries=remaining_entries,
+                locked_foods=locked_foods,
             )
         else:
             _unbind_meal_log_media(db, family_id=family_id, meal_log_id=meal_log.id)
@@ -716,6 +872,7 @@ def revert_record_operation(
         "meal_log": remaining_meal_log_payload,
         "removed_food_ids": removed_food_ids,
         "replayed": False,
+        "reverted_inventory_operation_id": reverted_inventory_operation_id,
     }
     operation.status = MealLogRecordStatus.REVERTED
     operation.reverted_at = current

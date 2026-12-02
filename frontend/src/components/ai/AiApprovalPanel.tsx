@@ -555,9 +555,13 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
     if (!food.deductStock) continue;
     if (!READY_LIKE_FOOD_TYPES.has(food.foodType)) return '只有成品、速食或包装食品可以在记录餐食时扣减库存';
     if (!food.stockUnit) return `${food.name}未设置库存单位，请先补充。`;
-    const parsed = parseFoodStockQuantity(food.stockQuantity, `${food.name}扣减数量`);
-    if (parsed.error) return parsed.error;
     const currentQuantity = Number(food.stockCurrentQuantity);
+    const parsed = parseFoodStockQuantity(
+      food.stockQuantity,
+      `${food.name}扣减数量`,
+      Number.isFinite(currentQuantity) && currentQuantity > 0 ? currentQuantity : null,
+    );
+    if (parsed.error) return parsed.error;
     if (parsed.quantity !== null && Number.isFinite(currentQuantity) && parsed.quantity > currentQuantity) {
       return `${food.name}当前最多只能扣减 ${food.stockCurrentQuantity} ${food.stockUnit}`;
     }

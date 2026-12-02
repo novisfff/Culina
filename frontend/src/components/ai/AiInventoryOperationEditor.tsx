@@ -4,10 +4,11 @@ import { resolveMediaUrl } from '../../lib/assets';
 import { INVENTORY_STORAGE_PRESETS, buildUnitPresetOptions } from '../ingredients/ingredientWorkspaceForms';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { ApprovalComboboxField, ApprovalSelectField } from './AiApprovalFields';
-import type {
-  InventoryOperationDraftItemPatch,
-  InventoryOperationDraftItemViewModel,
-  InventoryOperationDraftViewModel,
+import {
+  inventoryOperationItemDisplayName,
+  type InventoryOperationDraftItemPatch,
+  type InventoryOperationDraftItemViewModel,
+  type InventoryOperationDraftViewModel,
 } from './aiInventoryOperationDraftModel';
 import { draftNumberFromInput, draftNumberInputValue } from './aiDraftValueUtils';
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
@@ -41,11 +42,22 @@ function inventorySummaryItems(operations: InventoryOperationDraftItemViewModel[
     acc[action] = (acc[action] ?? 0) + 1;
     return acc;
   }, {});
-  const ingredientIds = new Set(operations.map((item) => item.ingredientId || item.ingredientName).filter(Boolean));
+  const hasFood = operations.some((item) => item.targetType === 'food');
+  const hasIngredient = operations.some((item) => item.targetType !== 'food');
+  const targetKeys = new Set(
+    operations
+      .map((item) =>
+        item.targetType === 'food'
+          ? `food:${item.foodId || item.foodName || ''}`
+          : `ingredient:${item.ingredientId || item.ingredientName || ''}`,
+      )
+      .filter((key) => !key.endsWith(':')),
+  );
+  const targetLabel = hasFood && !hasIngredient ? '涉及成品' : hasFood && hasIngredient ? '涉及库存项' : '涉及食材';
   return [
     { label: '扣减库存', value: `${counts.consume ?? 0} 项` },
     { label: '丢弃', value: `${counts.dispose ?? 0} 项` },
-    { label: '涉及食材', value: `${ingredientIds.size} 种` },
+    { label: targetLabel, value: `${targetKeys.size} 种` },
   ];
 }
 
@@ -125,13 +137,13 @@ export function AiInventoryOperationEditor({
         </div>
         {operations.map((item, index) => {
           const action = item.action || 'consume';
-          const ingredientId = item.ingredientId;
+          const targetId = item.targetType === 'food' ? (item.foodId ?? '') : (item.ingredientId ?? '');
           const inventoryItemId = item.inventoryItemId ?? '';
           const batchOptions = item.batchOptions;
           return (
             <AiDraftItemCard
-              key={`${action}-${inventoryItemId || ingredientId}-${index}`}
-              title={item.ingredientName || '食材'}
+              key={`${action}-${inventoryItemId || targetId}-${index}`}
+              title={inventoryOperationItemDisplayName(item)}
               summary={operationDescription(action, item, batchOptions, inventoryItemId)}
               status={`${ACTION_LABELS[action] ?? '处理'} · ${formatInventoryQuantity(item.quantity, item.unit)}`}
               tone={action === 'dispose' ? 'danger' : 'warning'}
@@ -191,15 +203,21 @@ export function AiInventoryOperationEditor({
 
       <AiDraftSection
         title="变更内容"
-        description="核对食材、变更方式和库存信息。"
+        description={
+          operations.every((item) => item.targetType === 'food')
+            ? '核对成品食物、变更方式和库存信息。'
+            : operations.some((item) => item.targetType === 'food')
+              ? '核对食材或成品、变更方式和库存信息。'
+              : '核对食材、变更方式和库存信息。'
+        }
         className="ai-inventory-operation-items-section"
       >
         <div className="ai-inventory-operation-list">
           {operations.map((item, index) => {
             const action = item.action || 'consume';
-            const ingredientId = item.ingredientId;
+            const targetId = item.targetType === 'food' ? (item.foodId ?? '') : (item.ingredientId ?? '');
             const inventoryItemId = item.inventoryItemId ?? '';
-            const detailKey = `${action}-${inventoryItemId || ingredientId}-${index}`;
+            const detailKey = `${action}-${item.targetType}-${targetId || 'unknown'}-${index}`;
             const batchOptions = item.batchOptions;
             const canUseAutomaticBatch = item.expectedInventoryItemRowVersion == null;
             const image = item.image;
@@ -216,7 +234,7 @@ export function AiInventoryOperationEditor({
             return (
               <AiDraftItemCard
                 key={detailKey}
-                title={item.ingredientName || '食材'}
+                title={inventoryOperationItemDisplayName(item)}
                 summary={operationDescription(action, item, batchOptions, inventoryItemId)}
                 status={<span className={`ai-inventory-operation-kind action-${action}`}>{ACTION_LABELS[action] ?? '处理'}</span>}
                 tone={action === 'dispose' ? 'danger' : 'warning'}

@@ -193,10 +193,14 @@ export interface AiInventoryBatchOption {
 
 export interface AiInventoryOperationDraftItem {
   action: AiInventoryOperationAction;
-  ingredientId: string;
-  ingredientName: string;
+  targetType?: 'ingredient' | 'food';
+  ingredientId?: string | null;
+  ingredientName?: string | null;
+  foodId?: string | null;
+  foodName?: string | null;
   quantityTrackingMode?: 'track_quantity' | 'not_track_quantity';
-  expectedIngredientRowVersion?: number;
+  expectedIngredientRowVersion?: number | null;
+  expectedFoodRowVersion?: number | null;
   stateId?: string | null;
   expectedStateRowVersion?: number | null;
   inventoryItemId?: string | null;

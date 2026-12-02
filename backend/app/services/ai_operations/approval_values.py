@@ -21,6 +21,57 @@ def validate_rejection_values(approval: AIApprovalRequest, values: dict[str, Any
     return {}
 
 
+def _inherit_meal_log_stock_baselines(original: Any, submitted: Any) -> Any:
+    if not isinstance(original, dict) or not isinstance(submitted, dict):
+        return submitted
+    orig_inner = original.get("payload") if original.get("action") == "create" and isinstance(original.get("payload"), dict) else original
+    sub_inner = submitted.get("payload") if submitted.get("action") == "create" and isinstance(submitted.get("payload"), dict) else submitted
+    if not isinstance(orig_inner, dict) or not isinstance(sub_inner, dict):
+        return submitted
+    orig_foods = orig_inner.get("foods")
+    sub_foods = sub_inner.get("foods")
+    if not isinstance(orig_foods, list) or not isinstance(sub_foods, list):
+        return submitted
+    baselines: dict[tuple[str, str], tuple[Any, Any]] = {}
+    for entry in orig_foods:
+        if not isinstance(entry, dict) or entry.get("deductStock") is not True:
+            continue
+        fid = str(entry.get("foodId") or entry.get("food_id") or "")
+        unit = str(entry.get("stockUnit") or "").strip()
+        if fid and unit:
+            baselines[(fid, unit)] = (
+                entry.get("stockDefaultUnit") or unit,
+                entry.get("stockConversionRatio") if entry.get("stockConversionRatio") is not None else "1",
+            )
+    if not baselines:
+        return submitted
+    next_foods: list[Any] = []
+    changed = False
+    for entry in sub_foods:
+        if not isinstance(entry, dict) or entry.get("deductStock") is not True:
+            next_foods.append(entry)
+            continue
+        fid = str(entry.get("foodId") or entry.get("food_id") or "")
+        unit = str(entry.get("stockUnit") or "").strip()
+        baseline = baselines.get((fid, unit))
+        if baseline is None:
+            next_foods.append(entry)
+            continue
+        updated = dict(entry)
+        if not updated.get("stockDefaultUnit") and baseline[0]:
+            updated["stockDefaultUnit"] = baseline[0]
+            changed = True
+        if updated.get("stockConversionRatio") is None and baseline[1] is not None:
+            updated["stockConversionRatio"] = baseline[1]
+            changed = True
+        next_foods.append(updated)
+    if not changed:
+        return submitted
+    if submitted.get("action") == "create" and isinstance(submitted.get("payload"), dict):
+        return {**submitted, "payload": {**sub_inner, "foods": next_foods}}
+    return {**submitted, "foods": next_foods}
+
+
 def validate_approval_values(
     db: Session,
     *,
@@ -43,6 +94,8 @@ def validate_approval_values(
     value_key = config["value_key"]
     draft_value = values.get(value_key, draft.payload)
     draft_operation_registry.validate_approval_value(draft.draft_type, draft.payload, draft_value)
+    if draft.draft_type == "meal_log":
+        draft_value = _inherit_meal_log_stock_baselines(draft.payload, draft_value)
     return {
         value_key: normalize_ai_draft_payload(
             db,

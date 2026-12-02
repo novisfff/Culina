@@ -38,7 +38,14 @@ export function useFoodPlanMutations() {
     mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.completeFoodPlanItem>[1] }) =>
       api.completeFoodPlanItem(itemId, payload),
     retry: false,
-    onSuccess: async () => invalidateAfterFoodPlanCompleted(queryClient),
+    onSuccess: async (_mealLog, variables) => {
+      const deductedStock = Boolean(
+        variables.payload.deduct_food_stock || variables.payload.deduct_linked_ingredient,
+      );
+      return deductedStock
+        ? invalidateAfterFoodPlanCompleted(queryClient, { deductedStock: true })
+        : invalidateAfterFoodPlanCompleted(queryClient);
+    },
     onError: refreshOnConflict,
   });
   return { createFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, completeFoodPlanItemMutation };

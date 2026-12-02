@@ -716,7 +716,7 @@ def build_food_consumption_plan(
     if not canonical_unit:
         canonical_unit = normalized_unit or (normalize_unit_label(items[0].unit) if items else "份")
     if normalized_unit == canonical_unit:
-        requested_in_default = requested_quantity
+        requested_in_default = quantize_quantity(requested_quantity)
     else:
         requested_in_default = convert_quantity_to_default_unit(
             requested_quantity,
@@ -724,6 +724,8 @@ def build_food_consumption_plan(
             food.unit_conversions or [],
             normalized_unit,
         )
+    if requested_quantity > 0 and requested_in_default <= 0:
+        raise ValueError("扣减数量换算后小于最小计量精度（0.01），请调整数量或单位")
 
     candidates: list[tuple[InventoryItem, Decimal]] = []
     for item in items:
@@ -780,4 +782,6 @@ def build_food_consumption_plan(
             )
         )
         remaining_to_deduct -= deduct_default
+    if requested_in_default > 0 and (not deductions or remaining_to_deduct > 0):
+        raise ValueError("扣减数量换算后小于批次最小计量精度（0.01），请调整数量或单位")
     return requested_in_default, available_total, deductions

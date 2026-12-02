@@ -2402,3 +2402,138 @@ def test_mysql_repeatable_read_food_batch_mirror_consistency(
         live_sum = sum((remaining_quantity(b) for b in batches), Decimal("0"))
         assert live_sum == Decimal("7.00")
         assert food_after.stock_quantity == Decimal("7.00")
+
+
+def test_mysql_record_meal_deduct_food_and_linked_ingredient_no_deadlock(
+    mysql_concurrency_context: dict,
+) -> None:
+    """Concurrent meal record deducting food+linked ingredient vs inventory consume must serialize without deadlocks."""
+    from app.core.enums import InventoryTargetType
+    from app.schemas.meal_recording import RecordMealRequest
+    from app.services.inventory_operations import apply_inventory_quantity_operations
+    from app.services.meal_recording import record_meal
+
+    ctx = mysql_concurrency_context
+    SessionLocal = ctx["SessionLocal"]
+    family_id = ctx["family_id"]
+    user_id = ctx["user_id"]
+    today = ctx["today"]
+
+    food_id = "food-mysql-meal-deduct"
+    ing_id = ctx["exact_ingredient_id"]
+    with SessionLocal() as db:
+        food = Food(
+            id=food_id,
+            family_id=family_id,
+            name="联扣牛奶",
+            type=FoodType.PACKAGED.value,
+            category="乳制品",
+            default_unit="盒",
+            stock_unit="盒",
+            stock_quantity=Decimal("10.00"),
+            default_storage="冷藏",
+            storage_location="冷藏",
+            linked_ingredient_id=ing_id,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        food_batch = InventoryItem(
+            id="inv-mysql-meal-deduct-food",
+            family_id=family_id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=food_id,
+            quantity=Decimal("10.00"),
+            consumed_quantity=Decimal("0.00"),
+            disposed_quantity=Decimal("0.00"),
+            unit="盒",
+            entered_quantity=Decimal("10.00"),
+            entered_unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=today - timedelta(days=1),
+            expiry_date=today + timedelta(days=5),
+            storage_location="冷藏",
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add_all([food, food_batch])
+        db.commit()
+
+    def run_meal_record() -> tuple[str, Any]:
+        with SessionLocal() as db:
+            try:
+                req = RecordMealRequest.model_validate(
+                    {
+                        "client_request_id": "mysql-concurrent-meal-deduct-1",
+                        "date": today.isoformat(),
+                        "meal_type": MealType.BREAKFAST.value,
+                        "target": {"kind": "new"},
+                        "entries": [
+                            {
+                                "food_id": food_id,
+                                "servings": 1,
+                                "deduct_food_stock": True,
+                                "deduct_quantity": 2,
+                                "deduct_linked_ingredient": True,
+                            }
+                        ],
+                    }
+                )
+                resp = record_meal(
+                    db,
+                    family_id=family_id,
+                    actor_user_id=user_id,
+                    request=req,
+                    now=utcnow(),
+                )
+                db.commit()
+                return "ok", resp.operation.inventory_operation_id
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                return "error", f"{type(exc).__name__}: {exc}"
+
+    def run_direct_inventory_consume() -> tuple[str, Any]:
+        with SessionLocal() as db:
+            try:
+                ledger = apply_inventory_quantity_operations(
+                    db,
+                    family_id=family_id,
+                    actor_user_id=user_id,
+                    operations=[
+                        {
+                            "operation_type": "consume",
+                            "target_type": "ingredient",
+                            "ingredient_id": ing_id,
+                            "quantity": Decimal("1"),
+                            "unit": "个",
+                            "today": today,
+                        },
+                        {
+                            "operation_type": "consume",
+                            "target_type": "food",
+                            "food_id": food_id,
+                            "quantity": Decimal("1"),
+                            "unit": "盒",
+                            "today": today,
+                        },
+                    ],
+                    client_request_id="mysql-concurrent-inv-consume-1",
+                    now=utcnow(),
+                )
+                db.commit()
+                return "ok", ledger.id
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                return "error", f"{type(exc).__name__}: {exc}"
+
+    results = _run_barriered(
+        [run_meal_record, run_direct_inventory_consume],
+        timeout=25.0,
+    )
+    assert all(kind == "ok" for kind, _ in results), results
+
+    with SessionLocal() as db:
+        food_after = db.get(Food, food_id)
+        batch_after = db.get(InventoryItem, "inv-mysql-meal-deduct-food")
+        assert food_after is not None and food_after.stock_quantity == Decimal("7.00")
+        assert batch_after is not None and remaining_quantity(batch_after) == Decimal("7.00")

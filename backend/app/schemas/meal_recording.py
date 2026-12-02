@@ -100,8 +100,12 @@ class RecordMealEntryIn(BaseModel):
     servings: Decimal = Field(gt=0)
     note: str = Field(default="", max_length=255)
     rating: Decimal | None = Field(default=None, ge=Decimal("0.5"), le=Decimal("5"))
+    deduct_food_stock: bool = False
+    deduct_quantity: Decimal | None = Field(default=None, gt=0)
+    deduct_unit: str | None = Field(default=None, max_length=32)
+    deduct_linked_ingredient: bool = False
 
-    @field_validator("food_id", "client_food_id", mode="before")
+    @field_validator("food_id", "client_food_id", "deduct_unit", mode="before")
     @classmethod
     def _normalize_optional_ids(cls, value: object) -> str | None:
         if value is None:
@@ -122,6 +126,11 @@ class RecordMealEntryIn(BaseModel):
         has_client = self.client_food_id is not None
         if has_food == has_client:
             raise ValueError("每个 entry 必须且只能提供 food_id 或 client_food_id")
+        if not self.deduct_food_stock and not self.deduct_linked_ingredient:
+            if self.deduct_quantity is not None or self.deduct_unit is not None:
+                raise ValueError("未启用扣减库存时不能指定 deduct_quantity 或 deduct_unit")
+        if has_client and (self.deduct_food_stock or self.deduct_linked_ingredient):
+            raise ValueError("新建临时食物尚无库存或关联食材，不能同时扣减库存")
         return self
 
 
@@ -216,6 +225,7 @@ class MealLogRecordOperationOut(BaseModel):
     can_revert: bool
     # Effect-scoped entry ids created by this record operation (for rating / summary).
     created_entry_ids: list[str] = []
+    inventory_operation_id: str | None = None
 
 
 class RecordMealResponse(BaseModel):
@@ -247,3 +257,4 @@ class RevertMealRecordResponse(BaseModel):
     meal_log: MealLogOut | None
     removed_food_ids: list[str]
     replayed: bool
+    reverted_inventory_operation_id: str | None = None

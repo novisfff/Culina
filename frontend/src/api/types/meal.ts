@@ -44,8 +44,17 @@ export type RecordMealTarget =
   | { kind: 'existing'; meal_log_id: string; expected_row_version: number };
 
 export type RecordMealEntryPayload =
-  | { food_id: string; servings: number }
-  | { client_food_id: string; servings: number };
+  | {
+      food_id: string;
+      servings: number;
+      note?: string;
+      rating?: number | null;
+      deduct_food_stock?: boolean;
+      deduct_quantity?: number | null;
+      deduct_unit?: string | null;
+      deduct_linked_ingredient?: boolean;
+    }
+  | { client_food_id: string; servings: number; note?: string; rating?: number | null };
 
 export type RecordMealNewFoodPayload = {
   client_food_id: string;
@@ -78,6 +87,7 @@ export type MealLogRecordOperation = {
   can_revert: boolean;
   /** Entry ids created by this operation — rate / summarize these only. */
   created_entry_ids?: string[];
+  inventory_operation_id?: string | null;
 };
 
 export type RecordMealResponse = {
@@ -127,6 +137,7 @@ export type RevertMealRecordResponse = {
   meal_log: MealLog | null;
   removed_food_ids: string[];
   replayed: boolean;
+  reverted_inventory_operation_id?: string | null;
 };
 
 export type MealCompositionEntryPayload = {
@@ -146,6 +157,10 @@ export type CompleteFoodPlanItemPayload = {
   target_meal_log_id?: string | null;
   expected_meal_log_row_version?: number | null;
   participant_user_ids?: string[];
+  deduct_food_stock?: boolean;
+  deduct_quantity?: number | null;
+  deduct_unit?: string | null;
+  deduct_linked_ingredient?: boolean;
 };
 
 export type MealInsightKind =

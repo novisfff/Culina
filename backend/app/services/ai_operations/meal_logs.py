@@ -23,9 +23,13 @@ from app.services.ai_operations.common import (
     extract_supplied_row_version,
     parse_expected_row_version,
 )
+from app.services.clock import today_for_family
+from app.services.food_inventory import food_canonical_unit, lock_food_inventory_batches
+from app.services.ingredient_units import UnitConversionError, normalize_unit_label, resolve_ratio_to_default
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
 from app.services.food_plan_writes import mark_plan_items_cooked
-from app.services.food_stock import apply_food_stock_consume
+from app.services.inventory_operation_locking import LockedInventoryTargets
+from app.services.inventory_operations import apply_inventory_quantity_operations
 from app.services.meal_log_references import MealLogReferenceError, lock_and_validate_meal_log_references
 from app.services.meal_log_composition import MealCompositionValidationError, update_meal_composition
 from app.services.meal_log_versions import (
@@ -505,6 +509,16 @@ def execute_meal_log_draft(
     if deducting_ids - set(references.foods_by_id):
         raise ValueError("餐食记录扣减项包含不存在或不属于当前家庭的食物")
 
+    # Pre-lock InventoryItem batches under already-locked Foods strictly BEFORE MealLog / FoodPlanItem.
+    prelocked_food_batches: dict[str, Any] = {}
+    if deducting_ids:
+        for batch in lock_food_inventory_batches(
+            db,
+            family_id=family_id,
+            food_ids=sorted(deducting_ids),
+        ):
+            prelocked_food_batches[batch.id] = batch
+
     food_entries = []
     for item in effective_foods:
         food_id = str(item.get("foodId") or "").strip()
@@ -558,17 +572,66 @@ def execute_meal_log_draft(
         for entry in created_entries
     ):
         _execution_flags["affects_recipe"] = True
+    deduction_ops: list[dict[str, Any]] = []
+    family_today = today_for_family(family_id)
     for food, item in food_entries:
         if item.get("deductStock") is not True:
             continue
-        apply_food_stock_consume(
+        live_default_unit = food_canonical_unit(food)
+        requested_unit = normalize_unit_label(str(item.get("stockUnit") or ""))
+        expected_default_unit = normalize_unit_label(str(item.get("stockDefaultUnit") or ""))
+        raw_expected_ratio = item.get("stockConversionRatio")
+        if expected_default_unit and expected_default_unit != live_default_unit:
+            raise AIConflictError(
+                f"{food.name}的库存主单位已变更（{expected_default_unit} → {live_default_unit}），请重新生成并确认扣减数量"
+            )
+        if raw_expected_ratio is not None and str(raw_expected_ratio).strip():
+            try:
+                live_ratio = (
+                    Decimal("1")
+                    if requested_unit == live_default_unit
+                    else resolve_ratio_to_default(
+                        live_default_unit,
+                        food.unit_conversions or [],
+                        requested_unit,
+                    )
+                )
+            except UnitConversionError as exc:
+                raise AIConflictError(
+                    f"{food.name}的单位换算关系已变更，请重新生成并确认扣减数量"
+                ) from exc
+            if live_ratio != Decimal(str(raw_expected_ratio)):
+                raise AIConflictError(
+                    f"{food.name}的单位换算比例已变更，请重新生成并确认扣减数量"
+                )
+        deduction_ops.append(
+            {
+                "operation_type": "consume",
+                "target_type": "food",
+                "food_id": food.id,
+                "quantity": Decimal(str(item["stockQuantity"])),
+                "unit": str(item["stockUnit"]),
+                "today": family_today,
+                "note": f"AI 餐食记录 {meal_log.id}",
+                "enforce_one_decimal": True,
+            }
+        )
+    if deduction_ops:
+        prelocked_targets = LockedInventoryTargets(
+            ingredients={},
+            foods=dict(references.foods_by_id),
+            states_by_ingredient_id={},
+            inventory_items=dict(prelocked_food_batches),
+            shopping_items={},
+        )
+        apply_inventory_quantity_operations(
             db,
             family_id=family_id,
-            user_id=user_id,
-            food=food,
-            quantity=Decimal(str(item["stockQuantity"])),
-            unit=str(item["stockUnit"]),
-            note=f"AI 餐食记录 {meal_log.id}",
+            actor_user_id=user_id,
+            operations=deduction_ops,
+            client_request_id=f"ai-meal-log:{meal_log.id}",
+            now=utcnow(),
+            lock_and_validate=lambda: prelocked_targets,
         )
     if request.media_ids:
         bind_media_assets(

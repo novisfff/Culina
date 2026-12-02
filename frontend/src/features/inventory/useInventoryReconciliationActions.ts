@@ -142,7 +142,14 @@ export function mapReconciliationFieldErrors(
     const indexedIntent = index >= 0 && index < intents.length ? intents[index] : null;
     const entityIntent = entry.entity_id
       ? intents.find((candidate) => {
-          if (candidate.kind === 'food') return candidate.foodId === entry.entity_id;
+          if (candidate.kind === 'food') {
+            if (candidate.foodId === entry.entity_id) return true;
+            return 'observedBatches' in candidate
+              ? candidate.observedBatches.some(
+                  (batch) => batch.inventory_item_id === entry.entity_id,
+                )
+              : false;
+          }
           if (candidate.ingredientId === entry.entity_id) return true;
           return candidate.kind === 'exact_ingredient'
             ? candidate.observedBatches.some(
@@ -159,8 +166,11 @@ export function mapReconciliationFieldErrors(
 
     // Preserve nested batch field identity when present: batch:<id>:actualRemainingQuantity
     let field = normalizeFieldKey(fieldToken);
+    const isBatchIntent =
+      intent?.kind === 'exact_ingredient' ||
+      (intent?.kind === 'food' && 'updates' in intent);
     const updateMatch = path.match(/updates(?:\.|\[)(\d+)/);
-    if (intent?.kind === 'exact_ingredient' && updateMatch) {
+    if (isBatchIntent && intent && 'updates' in intent && updateMatch) {
       const updateIndex = Number(updateMatch[1]);
       const update = intent.updates[updateIndex];
       if (update) {
@@ -168,7 +178,7 @@ export function mapReconciliationFieldErrors(
       }
     }
     const createMatch = path.match(/creates(?:\.|\[)(\d+)/);
-    if (intent?.kind === 'exact_ingredient' && createMatch) {
+    if (isBatchIntent && intent && 'creates' in intent && createMatch) {
       const createIndex = Number(createMatch[1]);
       const create = intent.creates[createIndex];
       if (create) {

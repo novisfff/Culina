@@ -21,9 +21,14 @@ from app.services.media_references import media_reference_id, stable_media_refer
 
 
 INVENTORY_APPROVAL_PROTECTED_FIELDS = (
+    "targetType",
+    "ingredientId",
     "ingredientName",
+    "foodId",
+    "foodName",
     "quantityTrackingMode",
     "expectedIngredientRowVersion",
+    "expectedFoodRowVersion",
     "stateId",
     "expectedStateRowVersion",
     "expectedInventoryItemRowVersion",
@@ -31,6 +36,23 @@ INVENTORY_APPROVAL_PROTECTED_FIELDS = (
     "remainingQuantity",
     "batchOptions",
 )
+
+
+def _normalized_operation_target_type(operation: dict[str, Any]) -> str:
+    raw = str(operation.get("targetType") or operation.get("target_type") or "").strip().lower()
+    if raw == "food":
+        return "food"
+    if not raw and (operation.get("foodId") or operation.get("food_id")):
+        return "food"
+    return "ingredient"
+
+
+def _protected_field_value(operation: dict[str, Any], field: str) -> Any:
+    if field == "targetType":
+        return _normalized_operation_target_type(operation)
+    if field == "image":
+        return media_reference_id(operation.get(field))
+    return operation.get(field)
 
 
 def _validate_inventory_operation_value(original: Any, submitted: Any) -> None:
@@ -41,28 +63,35 @@ def _validate_inventory_operation_value(original: Any, submitted: Any) -> None:
     if not isinstance(original_operations, list) or not isinstance(submitted_operations, list):
         raise ValueError("库存操作草稿格式不正确")
 
-    def operation_key(operation: Any) -> tuple[str, str]:
+    def operation_key(operation: Any) -> tuple[str, str, str]:
         if not isinstance(operation, dict):
-            return ("", "")
+            return ("", "", "")
+        target_type = _normalized_operation_target_type(operation)
+        target_id = (
+            str(operation.get("foodId") or operation.get("food_id") or "")
+            if target_type == "food"
+            else str(operation.get("ingredientId") or operation.get("ingredient_id") or "")
+        )
         return (
-            str(operation.get("ingredientId") or operation.get("ingredient_id") or ""),
+            target_type,
+            target_id,
             str(operation.get("action") or ""),
         )
 
     allowed = Counter(operation_key(operation) for operation in original_operations)
     requested = Counter(operation_key(operation) for operation in submitted_operations)
-    if any(not ingredient_id or not action for ingredient_id, action in requested):
+    if any(not target_type or not target_id or not action for target_type, target_id, action in requested):
         raise ValueError("库存操作项格式不正确")
     if any(count > allowed.get(key, 0) for key, count in requested.items()):
         raise ValueError("库存处理对象或处理方式不能在确认阶段修改")
 
-    original_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    original_by_key: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for operation in original_operations:
         if not isinstance(operation, dict):
             raise ValueError("库存操作项格式不正确")
         original_by_key.setdefault(operation_key(operation), []).append(operation)
 
-    matched_indexes: dict[tuple[str, str], set[int]] = {}
+    matched_indexes: dict[tuple[str, str, str], set[int]] = {}
     for submitted_operation in submitted_operations:
         if not isinstance(submitted_operation, dict):
             raise ValueError("库存操作项格式不正确")
@@ -74,12 +103,8 @@ def _validate_inventory_operation_value(original: Any, submitted: Any) -> None:
             if index in used:
                 continue
             if any(
-                (
-                    media_reference_id(submitted_operation.get(field))
-                    != media_reference_id(candidate.get(field))
-                    if field == "image"
-                    else submitted_operation.get(field) != candidate.get(field)
-                )
+                _protected_field_value(submitted_operation, field)
+                != _protected_field_value(candidate, field)
                 for field in INVENTORY_APPROVAL_PROTECTED_FIELDS
             ):
                 continue
@@ -96,7 +121,7 @@ def _validate_inventory_operation_value(original: Any, submitted: Any) -> None:
         original_inventory_item_id = original_operation.get("inventoryItemId") or original_operation.get(
             "inventory_item_id"
         )
-        if key[1] == "consume":
+        if key[2] == "consume":
             allowed_batch_ids = {
                 str(option.get("id") or "")
                 for option in original_operation.get("batchOptions") or []
@@ -128,11 +153,12 @@ def _normalize_inventory_operation(context: DraftNormalizeContext) -> dict[str, 
         if not isinstance(submitted, dict) or not isinstance(current, dict):
             raise ValueError("库存操作项格式不正确")
         for field in INVENTORY_APPROVAL_PROTECTED_FIELDS:
-            current[field] = (
-                stable_media_reference(submitted.get(field))
-                if field == "image"
-                else submitted.get(field)
-            )
+            if field == "targetType":
+                current[field] = _normalized_operation_target_type(submitted)
+            elif field == "image":
+                current[field] = stable_media_reference(submitted.get(field))
+            else:
+                current[field] = submitted.get(field)
     return normalized
 
 
@@ -146,10 +172,20 @@ def _execute_inventory_operation(context: DraftExecuteContext) -> DraftExecution
         committed_at=context.committed_at,
         revertible_until=context.revertible_until,
     )
+    operations = context.payload.get("operations") if isinstance(context.payload, dict) else []
+    has_food_target = any(
+        isinstance(op, dict) and _normalized_operation_target_type(op) == "food"
+        for op in (operations or [])
+    )
+    cache_scopes = (
+        ("inventory", "food", "ai_conversation")
+        if has_food_target
+        else ("inventory", "ai_conversation")
+    )
     return DraftExecutionReceipt(
         business_entity=business_entity,
         entity_ids=tuple(sorted(entity_ids)),
-        cache_scopes=("inventory", "ai_conversation"),
+        cache_scopes=cache_scopes,
         revert_adapter_key=(
             "inventory.operation_ref.v1" if inventory_operation is not None else None
         ),

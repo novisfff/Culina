@@ -2,10 +2,14 @@ import { useMemo } from 'react';
 import type { InventoryReconciliationGroup } from '../../api/types/inventory';
 import { convertQuantityToDefaultUnit } from '../../lib/ingredientUnits';
 import {
-  formatSubmitSummaryLines,
   AVAILABILITY_LEVEL_LABELS,
+  batchGroupBatches,
+  batchGroupDefaultUnit,
+  formatSubmitSummaryLines,
+  isFoodBatchIntent,
   reconciliationGroupTargetKey,
-  type ExactIngredientIntent,
+  type BatchBackedReconciliationGroup,
+  type BatchBackedReconciliationIntent,
   type InventoryReconciliationDraft,
   type ReconciliationIntent,
   type ReconciliationSubmitSummary,
@@ -30,14 +34,15 @@ export function InventoryReconciliationSummaryStep(props: {
   );
 
   function exactIntentSummary(
-    group: Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>,
-    intent: ExactIngredientIntent,
+    group: BatchBackedReconciliationGroup,
+    intent: BatchBackedReconciliationIntent,
   ) {
+    const batches = batchGroupBatches(group);
     const unitProfile = {
-      default_unit: group.default_unit || group.batches[0]?.unit || '个',
+      default_unit: batchGroupDefaultUnit(group),
       unit_conversions: group.unit_conversions ?? [],
     };
-    const recorded = group.batches.reduce((sum, batch) => {
+    const recorded = batches.reduce((sum, batch) => {
       const normalized = convertQuantityToDefaultUnit(
         unitProfile,
         Math.max(batch.remaining_quantity, 0),
@@ -49,11 +54,11 @@ export function InventoryReconciliationSummaryStep(props: {
       return `数量没问题 · 当前库存 ${Number(recorded.toFixed(2))} ${unitProfile.default_unit}`;
     }
     if (intent.action === 'set_absent') {
-      const batchCount = group.batches.filter((batch) => batch.remaining_quantity > 0).length;
+      const batchCount = batches.filter((batch) => batch.remaining_quantity > 0).length;
       return `清空 ${batchCount} 批库存 · ${Number(recorded.toFixed(2))} → 0 ${unitProfile.default_unit}`;
     }
     const updatesById = new Map(intent.updates.map((update) => [update.inventoryItemId, update]));
-    const actualFromBatches = group.batches.reduce((sum, batch) => {
+    const actualFromBatches = batches.reduce((sum, batch) => {
       const update = updatesById.get(batch.inventory_item_id);
       const normalized = convertQuantityToDefaultUnit(
         unitProfile,
@@ -111,7 +116,9 @@ export function InventoryReconciliationSummaryStep(props: {
                 <span>
                   {group?.kind === 'exact_ingredient' && intent.kind === 'exact_ingredient'
                     ? exactIntentSummary(group, intent)
-                    : intentActionLabel(intent)}
+                    : group?.kind === 'food' && intent.kind === 'food' && isFoodBatchIntent(intent)
+                      ? exactIntentSummary(group, intent)
+                      : intentActionLabel(intent)}
                 </span>
               </div>
             </li>
