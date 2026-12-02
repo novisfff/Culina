@@ -113,7 +113,7 @@ describe('WorkspaceOverlayShell', () => {
     const uiKitStyles = readFileSync(resolve(repoRoot, 'styles/00-ui-kit.css'), 'utf8');
     const mobileStyles = readFileSync(resolve(repoRoot, 'styles/compatibility-responsive.css'), 'utf8');
     const sharedOverlayStyles = readFileSync(resolve(repoRoot, 'styles/05-workspace-overlays.css'), 'utf8');
-    const foodStyles = readFileSync(resolve(repoRoot, 'styles/06-food-workspace.css'), 'utf8');
+    const foodDetailStyles = readFileSync(resolve(repoRoot, 'styles/06-food-detail-overlay.css'), 'utf8');
 
     expect(foundationStyles).not.toContain('.ui-form-actions-row');
     expect(uiKitStyles).toContain('grid-template-columns: repeat(6, minmax(0, 1fr));');
@@ -125,10 +125,10 @@ describe('WorkspaceOverlayShell', () => {
     expect(mobileStyles).not.toContain('grid-template-columns: repeat(6, minmax(0, 1fr)) !important;');
     expect(mobileStyles).toContain('.ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-primary');
     expect(mobileStyles).toContain('button:nth-of-type(3):nth-last-of-type(1)');
-    expect(foodStyles).toContain('.food-detail-actions-mobile .ui-form-actions-row');
-    expect(foodStyles).toContain('.food-detail-actions-mobile .ui-form-actions-primary');
-    expect(foodStyles).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
-    expect(foodStyles).toContain('.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
+    expect(foodDetailStyles).toContain('.food-detail-actions-mobile .ui-form-actions-row');
+    expect(foodDetailStyles).toContain('.food-detail-actions-mobile .ui-form-actions-primary');
+    expect(foodDetailStyles).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
+    expect(foodDetailStyles).toContain('.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
     expect(sharedOverlayStyles).toMatch(
       /\.workspace-overlay-root \.workspace-modal,\s*\.workspace-overlay-root \.workspace-drawer \{[^}]*width: 100%;[^}]*max-width: none;[^}]*border-radius: 24px 24px 0 0;/s,
     );
