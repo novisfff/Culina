@@ -245,10 +245,11 @@ export async function invalidateAfterFoodPlanCompleted(queryClient: QueryClient)
   ]);
 }
 
-export async function invalidateAfterAiApprovalSettled(queryClient: QueryClient, conversationId: string) {
-  await invalidateMany(queryClient, [
-    queryKeys.aiMessages(conversationId),
-    queryKeys.aiPendingApprovals(conversationId),
+export async function invalidateAfterAiApprovalSettled(
+  queryClient: QueryClient,
+  conversationId?: string | null,
+) {
+  const keys: QueryKey[] = [
     queryKeys.aiConversations,
     queryKeys.aiQualityMetrics,
     queryKeys.inventory,
@@ -266,7 +267,14 @@ export async function invalidateAfterAiApprovalSettled(queryClient: QueryClient,
     queryKeys.foodRecommendations,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
-  ]);
+  ];
+  if (conversationId) {
+    keys.unshift(
+      queryKeys.aiMessages(conversationId),
+      queryKeys.aiPendingApprovals(conversationId),
+    );
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 type AiOperationSettlementInput = {

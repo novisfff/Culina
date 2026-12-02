@@ -5,7 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from threading import Event, Thread
-from typing import Callable
+from typing import Any, Callable
 
 from sqlalchemy import and_, case, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -24,6 +24,7 @@ from app.models.family_model_settings import (
     FamilySearchProfileDocument,
 )
 from app.models.model_usage import ModelUsageEvent
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.model_usage.errors import ModelUsageError
 from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
 from app.services.family_model_settings.transport import ProviderTransport
@@ -195,6 +196,44 @@ def _search_entity_exists_for_deletion(db: Session, *, job: SearchIndexJob) -> b
     ) is not None
 
 
+def _lock_latest_matching_search_index_job(
+    db: Session,
+    *,
+    family_id: str,
+    id_stmt: Any,
+    fallback_stmt: Any,
+    predicate: Callable[[SearchIndexJob], bool],
+) -> SearchIndexJob | None:
+    """Lock candidate SearchIndexJob rows by PK to avoid empty-range MySQL gap locks."""
+    probed, probed_ids = probe_committed_mysql_ids(db, id_stmt)
+    if probed:
+        candidate_ids = sorted(
+            {
+                *(str(job_id) for job_id in db.scalars(id_stmt) if job_id),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return None
+        locked_jobs = list(
+            db.scalars(
+                select(SearchIndexJob)
+                .where(
+                    SearchIndexJob.family_id == family_id,
+                    SearchIndexJob.id.in_(candidate_ids),
+                )
+                .order_by(SearchIndexJob.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        matching = [job for job in locked_jobs if predicate(job)]
+        if not matching:
+            return None
+        return max(matching, key=lambda job: (job.created_at, job.id))
+    return db.scalar(fallback_stmt)
+
+
 def enqueue_search_index_job(
     db: Session,
     *,
@@ -206,7 +245,15 @@ def enqueue_search_index_job(
 ) -> SearchIndexJob:
     if entity_type not in SEARCH_INDEX_ENTITY_TYPES:
         raise ValueError("Unsupported search index entity type")
-    existing = db.scalar(
+    id_stmt = select(SearchIndexJob.id).where(
+        SearchIndexJob.family_id == family_id,
+        SearchIndexJob.search_profile_id.is_(None),
+        SearchIndexJob.entity_type == entity_type,
+        SearchIndexJob.entity_id == entity_id,
+        SearchIndexJob.status == "queued",
+        SearchIndexJob.vector_status == "pending",
+    )
+    fallback_stmt = (
         select(SearchIndexJob)
         .where(
             SearchIndexJob.family_id == family_id,
@@ -218,6 +265,20 @@ def enqueue_search_index_job(
         )
         .order_by(SearchIndexJob.created_at.desc(), SearchIndexJob.id.desc())
         .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    existing = _lock_latest_matching_search_index_job(
+        db,
+        family_id=family_id,
+        id_stmt=id_stmt,
+        fallback_stmt=fallback_stmt,
+        predicate=lambda job: (
+            job.search_profile_id is None
+            and job.entity_type == entity_type
+            and job.entity_id == entity_id
+            and job.status == "queued"
+            and job.vector_status == "pending"
+        ),
     )
     if existing is not None:
         existing.user_id = user_id
@@ -254,7 +315,15 @@ def enqueue_search_document_deletion_job(
 ) -> SearchIndexJob:
     if entity_type not in SEARCH_INDEX_ENTITY_TYPES:
         raise ValueError("Unsupported search document deletion entity type")
-    existing = db.scalar(
+    id_stmt = select(SearchIndexJob.id).where(
+        SearchIndexJob.family_id == family_id,
+        SearchIndexJob.search_profile_id.is_(None),
+        SearchIndexJob.entity_type == entity_type,
+        SearchIndexJob.entity_id == entity_id,
+        SearchIndexJob.vector_status == SEARCH_DOCUMENT_DELETE_PENDING,
+        SearchIndexJob.status.in_(("queued", "running", "failed")),
+    )
+    fallback_stmt = (
         select(SearchIndexJob)
         .where(
             SearchIndexJob.family_id == family_id,
@@ -266,6 +335,20 @@ def enqueue_search_document_deletion_job(
         )
         .order_by(SearchIndexJob.created_at.desc(), SearchIndexJob.id.desc())
         .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    existing = _lock_latest_matching_search_index_job(
+        db,
+        family_id=family_id,
+        id_stmt=id_stmt,
+        fallback_stmt=fallback_stmt,
+        predicate=lambda job: (
+            job.search_profile_id is None
+            and job.entity_type == entity_type
+            and job.entity_id == entity_id
+            and job.vector_status == SEARCH_DOCUMENT_DELETE_PENDING
+            and job.status in {"queued", "running", "failed"}
+        ),
     )
     if existing is not None:
         return existing

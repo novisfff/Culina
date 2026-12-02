@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from sqlalchemy import select
+
+from app.models.domain import Food, MealLogRecordOperation
 from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
@@ -35,6 +38,36 @@ class SimpleMealRevertAdapter:
             or not context.operation.business_entity_ids[0].strip()
         ):
             raise AIRevertAdapterVersionUnsupported()
+        op_snapshot = context.db.scalar(
+            select(MealLogRecordOperation).where(
+                MealLogRecordOperation.family_id == context.family_id,
+                MealLogRecordOperation.id == payload["meal_log_record_operation_id"],
+            )
+        )
+        rated_food_ids: set[str] = set()
+        if op_snapshot is not None:
+            created_entry_ids = set(op_snapshot.created_entry_ids_json or [])
+            result_meal = (op_snapshot.result_json or {}).get("meal_log")
+            if isinstance(result_meal, dict):
+                for entry in result_meal.get("food_entries") or []:
+                    if not isinstance(entry, dict) or entry.get("rating") is None:
+                        continue
+                    if created_entry_ids and entry.get("id") not in created_entry_ids:
+                        continue
+                    food_id = str(entry.get("food_id") or "").strip()
+                    if food_id:
+                        rated_food_ids.add(food_id)
+        affects_recipe = (
+            bool(rated_food_ids)
+            and context.db.scalar(
+                select(Food.id).where(
+                    Food.family_id == context.family_id,
+                    Food.id.in_(sorted(rated_food_ids)),
+                    Food.recipe_id.is_not(None),
+                )
+            )
+            is not None
+        )
         try:
             response = revert_record_operation(
                 context.db,
@@ -64,5 +97,9 @@ class SimpleMealRevertAdapter:
         return AIRevertResult(
             result_json=response.model_dump(mode="json"),
             entities=({"id": meal_log_id, "label": "餐食记录", "operation": operation_kind},),
-            cache_scopes=("meal_log", "ai_conversation"),
+            cache_scopes=(
+                ("recipe", "meal_log", "ai_conversation")
+                if affects_recipe
+                else ("meal_log", "ai_conversation")
+            ),
         )

@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.domain import MealLog, MealLogFood
+from app.models.domain import MealLog, MealLogFood, RecipeCookLog
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policies._common import (
     active_actor,
@@ -21,6 +21,7 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.meal_log_references import MealLogReferenceError
 from app.services.meal_log_versions import lock_meal_log_write_targets
 from app.services.meal_log_writes import (
@@ -158,6 +159,7 @@ class MealRatingPolicy:
             family_id=context.family_id,
             meal_log_id=meal_log.id,
             recipe_ids=list(clear_check_recipe_ids.values()),
+            fail_closed_if_unprobed=True,
         )
         satisfied = [
             canonicalize_meal_rating(entries[entry_id].rating) == rating
@@ -177,4 +179,33 @@ class MealRatingPolicy:
             family_id=context.family_id,
             meal_log_id=meal_log_id,
         )
-        return locked.meal_log.id == meal_log_id
+        if locked.meal_log.id != meal_log_id:
+            return False
+        # Preserve Food -> MealLog -> RecipeCookLog lock order without taking
+        # empty-range gap locks when no cook logs exist for this meal.
+        cook_id_stmt = select(RecipeCookLog.id).where(
+            RecipeCookLog.family_id == context.family_id,
+            RecipeCookLog.meal_log_id == meal_log_id,
+        )
+        probed, probed_cook_ids = probe_committed_mysql_ids(context.db, cook_id_stmt)
+        if probed:
+            candidate_cook_ids = sorted(
+                {
+                    *(str(cook_id) for cook_id in context.db.scalars(cook_id_stmt) if cook_id),
+                    *probed_cook_ids,
+                }
+            )
+            if candidate_cook_ids:
+                list(
+                    context.db.scalars(
+                        select(RecipeCookLog)
+                        .where(
+                            RecipeCookLog.family_id == context.family_id,
+                            RecipeCookLog.id.in_(candidate_cook_ids),
+                        )
+                        .order_by(RecipeCookLog.id.asc())
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                )
+        return True

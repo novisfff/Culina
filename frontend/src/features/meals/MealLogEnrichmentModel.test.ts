@@ -109,6 +109,7 @@ describe('MealLogEnrichmentModel', () => {
   it('includes null rating only when explicitly clearing a previously rated entry', () => {
     const payload = buildUpdateMealLogPayload({
       meal: makeMealLog({
+        mood: '4.5 分',
         food_entries: [
           { id: 'entry-1', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: 4.5 },
           { id: 'entry-2', food_id: 'food-2', food_name: '米饭', servings: 1, note: '', rating: null },
@@ -120,6 +121,19 @@ describe('MealLogEnrichmentModel', () => {
     });
 
     expect(payload.food_entry_ratings).toEqual([{ id: 'entry-1', rating: null }]);
+    expect(payload.mood).toBe('');
+  });
+
+  it('preserves legacy mood when editing notes on an unrated meal without rating changes', () => {
+    const payload = buildUpdateMealLogPayload({
+      meal: makeMealLog({ mood: '超满足' }),
+      participants: [],
+      notes: '顺手补一句备注',
+      entryRatings: { 'entry-1': '', 'entry-2': '' },
+    });
+
+    expect(payload.mood).toBe('超满足');
+    expect('food_entry_ratings' in payload).toBe(false);
   });
 
   it('detects enriched meals from notes, photos, or dish ratings', () => {

@@ -2721,4 +2721,60 @@ describe('AiWorkspace pending approval restore', () => {
     expect(invalidatedKeys).toContainEqual(queryKeys.aiMessages('conversation-1'));
     rendered.unmount();
   });
+
+  it('invalidates business caches even if SSE stream drops after a settled operation_result card arrives', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
+      handlers?.onMessagePart?.({
+        message_id: 'message-dropped-auto',
+        conversation_id: 'conversation-1',
+        run_id: 'run-dropped-auto',
+        part: {
+          id: 'part-op-dropped',
+          type: 'result_card',
+          card: {
+            id: 'card-op-dropped',
+            type: 'operation_result',
+            title: '已更新餐食评分',
+            data: {
+              draft_id: 'draft-drop-1',
+              operation_id: 'op-drop-1',
+              result_status: 'completed',
+              execution_mode: 'policy_auto',
+              operation_status: 'completed',
+              execution_explanation: '已自动更新餐食评分。',
+              revert_availability: 'available',
+              revertible_until: '2026-05-30T01:00:00Z',
+              revert_blocked_code: null,
+              server_now: '2026-05-30T00:00:01Z',
+              entities: [{ id: 'meal-1', label: '餐食记录', operation: 'update' }],
+              cache_scopes: ['meal_log', 'recipe', 'ai_conversation'],
+            },
+          } as AiResultCard,
+        },
+      });
+      throw new Error('stream disconnected');
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+    const invalidateSpy = vi.spyOn(rendered.queryClient, 'invalidateQueries');
+    changeInput(
+      rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement,
+      '给今天午饭打5分',
+    );
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    const invalidatedKeys = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
+    expect(invalidatedKeys).toContainEqual(queryKeys.mealLogs);
+    expect(invalidatedKeys).toContainEqual(queryKeys.recipes);
+    expect(invalidatedKeys).toContainEqual(queryKeys.recipeDiscovery);
+    expect(invalidatedKeys).toContainEqual(queryKeys.recipeStats);
+    rendered.unmount();
+  });
 });

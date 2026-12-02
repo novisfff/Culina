@@ -157,6 +157,17 @@ def create_meal_log(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Food/MediaAsset locks to preserve
+        # global AIImageGenerationJob -> Food -> MealLog -> MediaAsset lock order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == membership.family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     try:
         references = lock_and_validate_meal_log_references(
             db,

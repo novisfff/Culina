@@ -1581,6 +1581,94 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             assert persisted_cook is not None
             self.assertEqual(persisted_cook.rating, 5)
 
+    def test_patch_meal_log_clearing_media_ids_and_attaching_succeeded_job_binds_and_bumps_once(
+        self,
+    ) -> None:
+        from app.core.enums import MediaSource
+
+        with self.SessionLocal() as db:
+            food = Food(
+                id="food-clear-media-bind",
+                family_id=self.family.id,
+                name="清炒时蔬",
+                type=FoodType.SELF_MADE,
+                category="家常菜",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            meal_log = MealLog(
+                id="meal-clear-media-bind",
+                family_id=self.family.id,
+                date=date(2026, 12, 1),
+                meal_type=MealType.DINNER,
+                participant_user_ids=[self.user.id],
+                notes="原备注",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            entry = MealLogFood(
+                id="entry-clear-media-bind",
+                meal_log_id=meal_log.id,
+                food_id=food.id,
+                servings=Decimal("1"),
+                note="",
+                rating=None,
+            )
+            old_upload = MediaAsset(
+                id="photo-old-upload-clear",
+                family_id=self.family.id,
+                name="old.jpg",
+                url="/media/old.jpg",
+                file_path=f"{self.family.id}/old.jpg",
+                source=MediaSource.UPLOAD,
+                alt="old",
+                entity_type="meal_log",
+                entity_id=meal_log.id,
+                created_by=self.user.id,
+            )
+            gen_photo = MediaAsset(
+                id="photo-gen-after-clear",
+                family_id=self.family.id,
+                name="gen.svg",
+                url="/media/gen.svg",
+                file_path=f"{self.family.id}/gen.svg",
+                source=MediaSource.AI,
+                alt="gen",
+                entity_type=None,
+                entity_id=None,
+                created_by=self.user.id,
+            )
+            job = AIImageGenerationJob(
+                id="job-gen-after-clear",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                status="succeeded",
+                bind_status="pending",
+                target_entity_type="meal_log",
+                target_entity_id=meal_log.id,
+                generated_media_id=gen_photo.id,
+                request_payload={"mode": "text", "entity_type": "meal_log"},
+            )
+            db.add_all([food, meal_log, entry, old_upload, gen_photo, job])
+            db.commit()
+            initial_version = int(meal_log.row_version)
+
+        res = self.client.patch(
+            f"/api/meal-logs/{meal_log.id}",
+            json={
+                "expected_row_version": initial_version,
+                "notes": "删掉旧上传图并换用AI图",
+                "media_ids": [],
+                "pending_image_job_id": job.id,
+            },
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["notes"], "删掉旧上传图并换用AI图")
+        self.assertEqual(body["row_version"], initial_version + 1)
+        self.assertEqual([photo["id"] for photo in body["photos"]], [gen_photo.id])
+
 
 if __name__ == "__main__":
     unittest.main()

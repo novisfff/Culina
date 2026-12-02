@@ -211,10 +211,32 @@ def _execute_simple_meal_ledger(context: DraftExecuteContext) -> DraftExecutionR
         now=context.committed_at,
         revertible_until=context.revertible_until,
     )
+    rated_food_ids = sorted(
+        {
+            entry.food_id
+            for entry in response.meal_log.food_entries
+            if entry.rating is not None
+        }
+    )
+    affects_recipe = (
+        bool(rated_food_ids)
+        and context.db.scalar(
+            select(Food.id).where(
+                Food.family_id == context.family_id,
+                Food.id.in_(rated_food_ids),
+                Food.recipe_id.is_not(None),
+            )
+        )
+        is not None
+    )
     return DraftExecutionReceipt(
         business_entity=response.meal_log.model_dump(mode="json"),
         entity_ids=(response.meal_log.id,),
-        cache_scopes=("meal_log", "ai_conversation"),
+        cache_scopes=(
+            ("meal_log", "recipe", "ai_conversation")
+            if affects_recipe
+            else ("meal_log", "ai_conversation")
+        ),
         revert_adapter_key="meal_log.simple_create.v1",
         revert_context={
             "schema_version": 1,
@@ -510,7 +532,7 @@ def execute_meal_log_draft(
         }
     )
     meal_type = request.meal_type if isinstance(request.meal_type, MealType) else MealType(request.meal_type)
-    meal_log, _ = create_meal_log_with_entries(
+    meal_log, created_entries = create_meal_log_with_entries(
         db,
         family_id=family_id,
         user_id=user_id,
@@ -529,6 +551,13 @@ def execute_meal_log_draft(
         notes=request.notes,
         mood=request.mood,
     )
+    if _execution_flags is not None and any(
+        entry.rating is not None
+        and references.foods_by_id.get(entry.food_id) is not None
+        and references.foods_by_id[entry.food_id].recipe_id is not None
+        for entry in created_entries
+    ):
+        _execution_flags["affects_recipe"] = True
     for food, item in food_entries:
         if item.get("deductStock") is not True:
             continue

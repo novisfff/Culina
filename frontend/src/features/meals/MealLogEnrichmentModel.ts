@@ -162,7 +162,9 @@ export function buildUpdateMealLogPayload(args: {
     expected_row_version: args.expectedRowVersion ?? args.meal.row_version,
     participant_user_ids: args.participants,
     notes: args.notes.trim(),
-    mood: averageRating == null ? '' : formatMealRatingValue(averageRating),
+    mood: averageRating == null
+      ? (changedFoodEntryRatings.length > 0 ? '' : args.meal.mood)
+      : formatMealRatingValue(averageRating),
     ...(changedFoodEntryRatings.length > 0 ? { food_entry_ratings: changedFoodEntryRatings } : {}),
     ...(args.mediaIds ? { media_ids: args.mediaIds } : {}),
   };

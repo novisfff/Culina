@@ -57,7 +57,9 @@ import {
   messagePartKey,
   mergeMessagePart,
   hasSuccessfulOperationResult,
-  collectSettledOperationCacheScopes,
+  collectSettledOperationCardCacheScopes,
+  collectSettledOperationCards,
+  settledOperationResultInvalidationKey,
   isSuccessfulOperationResultCard,
   preferredRunActivityEvent,
   runActivityCollapseKey,
@@ -778,8 +780,37 @@ export function AiWorkspace({
     if (cached && typeof cached === 'object' && Array.isArray(cached.messages)) return cached.messages;
     return localMessagesByConversationKey[conversationId] ?? [];
   }
+  const invalidatedOperationCacheKeysRef = useRef<Set<string>>(new Set());
+
+  function invalidateSettledOperationBusinessScopes(
+    conversationId: string,
+    card: AiResultCard | null | undefined,
+  ) {
+    if (!card) return;
+    const businessScopes = collectSettledOperationCardCacheScopes(card).filter(
+      (scope) => scope !== 'ai_conversation',
+    );
+    if (businessScopes.length === 0) return;
+    const key = settledOperationResultInvalidationKey(card, businessScopes);
+    if (invalidatedOperationCacheKeysRef.current.has(key)) return;
+    invalidatedOperationCacheKeysRef.current.add(key);
+    void invalidateAfterAiOperationSettled(queryClient, {
+      conversationId,
+      cacheScopes: businessScopes,
+    });
+  }
+
   function applyTimelineEvent(nextEvent: AiTimelineEvent, sourceConversationKey?: string) {
     const conversationId = nextEvent.conversation_id;
+    const eventPart = nextEvent.payload?.part;
+    if (
+      eventPart
+      && typeof eventPart === 'object'
+      && !Array.isArray(eventPart)
+      && (eventPart as { type?: unknown }).type === 'result_card'
+    ) {
+      invalidateSettledOperationBusinessScopes(conversationId, (eventPart as { card?: AiResultCard }).card);
+    }
     let state = timelineByConversationRef.current[conversationId];
     if (!state) {
       state = createAiTimelineState(timelineSeedForConversation(conversationId), conversationId);
@@ -901,6 +932,9 @@ export function AiWorkspace({
     conversationKey: string,
   ) {
     if (!event.part?.id) return;
+    if (event.part.type === 'result_card' && event.part.card?.type === 'operation_result') {
+      invalidateSettledOperationBusinessScopes(event.conversation_id || conversationKey, event.part.card);
+    }
     const runId = event.run_id || activeStreamRunIdsByConversationKey[conversationKey] || 'pending';
     const activeRunId = activeStreamRunIdsByConversationKey[conversationKey];
     if (shouldStopThinkingForPart(event.part)) {
@@ -1051,15 +1085,10 @@ export function AiWorkspace({
       delete next[runId];
       return next;
     });
-    const settledCacheScopes = collectSettledOperationCacheScopes(response);
-    if (settledCacheScopes.length > 0) {
-      void invalidateAfterAiOperationSettled(queryClient, {
-        conversationId: response.conversation_id,
-        cacheScopes: [...settledCacheScopes, 'ai_conversation'],
-      });
-    } else {
-      void invalidateAfterAiMessageSent(queryClient, response.conversation_id);
+    for (const card of collectSettledOperationCards(response)) {
+      invalidateSettledOperationBusinessScopes(response.conversation_id, card);
     }
+    void invalidateAfterAiMessageSent(queryClient, response.conversation_id);
   }
   function markStreamingAssistantStopped(runId: string | null, text = '已取消这次任务。') {
     if (!runId) return;
@@ -1634,9 +1663,7 @@ export function AiWorkspace({
     }
   }
   async function refreshAfterApprovalSettled() {
-    if (activeConversationId) {
-      invalidateAfterAiApprovalSettled(queryClient, activeConversationId);
-    }
+    void invalidateAfterAiApprovalSettled(queryClient, activeConversationId);
     await Promise.all([
       messagesQuery.refetch(),
       pendingApprovalsQuery.refetch(),

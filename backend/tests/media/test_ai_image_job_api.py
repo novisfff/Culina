@@ -724,6 +724,106 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
             self.assertEqual(assets, [])
             self.assertFalse(any("FOR UPDATE" in sql.upper() for sql in executed_sql))
 
+            # Fallback when probe_committed_mysql_ids returns (False, []) still executes locking read.
+            executed_sql.clear()
+            with (
+                patch("app.ai.images.jobs.probe_committed_mysql_ids", return_value=(False, [])),
+                patch.object(db, "scalars", side_effect=tracking_scalars),
+            ):
+                fallback_assets = _list_target_assets(
+                    db,
+                    family_id="family-test",
+                    entity_type="recipe",
+                    entity_id="recipe-with-no-media",
+                    for_update=True,
+                )
+            self.assertEqual(fallback_assets, [])
+            self.assertTrue(any("FOR UPDATE" in sql.upper() for sql in executed_sql))
+
+    def test_bind_with_locked_target_skips_unlocked_snapshot_skip_check(self) -> None:
+        from app.ai.images.jobs import attach_image_generation_job_to_entity
+        from app.core.enums import Difficulty
+        from app.models.domain import Recipe
+
+        with self.SessionLocal() as db:
+            recipe = Recipe(
+                id="recipe-locked-target-skip-guard",
+                family_id="family-test",
+                title="白灼菜心",
+                servings=2,
+                prep_minutes=10,
+                difficulty=Difficulty.EASY,
+                tips="",
+                scene_tags=[],
+                created_by="user-test",
+                updated_by="user-test",
+            )
+            generated = MediaAsset(
+                id="photo-locked-target-gen",
+                family_id="family-test",
+                name="gen.svg",
+                url="/media/gen.svg",
+                file_path="family-test/gen.svg",
+                source=MediaSource.AI,
+                alt="gen",
+                entity_type=None,
+                entity_id=None,
+                created_by="user-test",
+            )
+            stale_upload = MediaAsset(
+                id="photo-stale-upload",
+                family_id="family-test",
+                name="stale.jpg",
+                url="/media/stale.jpg",
+                file_path="family-test/stale.jpg",
+                source=MediaSource.UPLOAD,
+                alt="stale",
+                entity_type=None,
+                entity_id=None,
+                created_by="user-test",
+            )
+            job = AIImageGenerationJob(
+                id="job-locked-target-skip-guard",
+                family_id="family-test",
+                user_id="user-test",
+                status="succeeded",
+                bind_status="pending",
+                target_entity_type="recipe",
+                target_entity_id=recipe.id,
+                generated_media_id=generated.id,
+                request_payload={"mode": ImageGenerationMode.TEXT.value, "entity_type": "recipe"},
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+            db.add_all([recipe, generated, stale_upload, job])
+            db.commit()
+
+            from app.ai.images.jobs import _list_target_assets as real_list_target_assets
+
+            def stale_unlocked_list(session, *, family_id, entity_type, entity_id, for_update=False):
+                if not for_update and entity_type == "recipe" and entity_id == recipe.id:
+                    return [stale_upload]
+                return real_list_target_assets(
+                    session,
+                    family_id=family_id,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    for_update=for_update,
+                )
+
+            with patch("app.ai.images.jobs._list_target_assets", side_effect=stale_unlocked_list):
+                attached = attach_image_generation_job_to_entity(
+                    db,
+                    family_id="family-test",
+                    job_id=job.id,
+                    entity_type="recipe",
+                    entity_id=recipe.id,
+                    bump_parent=False,
+                    locked_target=recipe,
+                )
+            assert attached is not None
+            self.assertEqual(attached.bind_status, "bound")
+
 
 if __name__ == "__main__":
     unittest.main()

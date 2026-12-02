@@ -124,4 +124,80 @@ describe('useMealEnrichmentState 409 recovery', () => {
       }),
     );
   });
+
+  it('diffs ratings against latest 409 server current baseline on resubmit', async () => {
+    const initialMeal = mealLog({
+      row_version: 3,
+      food_entries: [
+        {
+          id: 'entry-1',
+          food_id: 'food-1',
+          food_name: '番茄炒蛋',
+          servings: 1,
+          note: '',
+          rating: 4,
+        },
+      ],
+    });
+    const serverClearedMeal = mealLog({
+      row_version: 4,
+      food_entries: [
+        {
+          id: 'entry-1',
+          food_id: 'food-1',
+          food_name: '番茄炒蛋',
+          servings: 1,
+          note: '',
+          rating: null,
+        },
+      ],
+    });
+    const updateMealLog = vi.fn()
+      .mockRejectedValueOnce(new ApiError({
+        status: 409,
+        detail: '这餐已被其他人更新',
+        path: '/api/meal-logs/meal-1',
+        payload: {
+          detail: {
+            code: 'meal_log_stale',
+            message: '这餐已被其他人更新',
+            current: serverClearedMeal,
+            recovery_hint: 'refresh_and_review',
+          },
+        },
+      }))
+      .mockResolvedValueOnce(initialMeal);
+
+    const { result } = renderHook(() =>
+      useMealEnrichmentState({
+        meal: initialMeal,
+        isUpdating: false,
+        updateMealLog,
+      }),
+    );
+
+    act(() => {
+      result.current.setNotes('保留我的 4 分并补充备注');
+    });
+
+    await act(async () => {
+      await result.current.save(false);
+    });
+    expect(result.current.expectedRowVersion).toBe(4);
+
+    // Resubmitting without parent re-rendering args.meal must diff against
+    // serverClearedMeal (rating: null), so local rating 4 is sent cleanly.
+    await act(async () => {
+      await result.current.save(false);
+    });
+    expect(updateMealLog).toHaveBeenNthCalledWith(
+      2,
+      'meal-1',
+      expect.objectContaining({
+        expected_row_version: 4,
+        mood: '4 分',
+        food_entry_ratings: [{ id: 'entry-1', rating: 4 }],
+      }),
+    );
+  });
 });

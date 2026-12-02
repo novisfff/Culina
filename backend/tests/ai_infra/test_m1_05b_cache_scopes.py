@@ -894,3 +894,160 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                         now=NOW,
                     )
                 )
+
+    def test_simple_meal_create_and_revert_and_non_simple_create_emit_recipe_scope_when_rated(
+        self,
+    ) -> None:
+        from app.services.ai_operations.draft_specs.planning import _preview_meal_log
+        from app.services.ai_revert.adapters.simple_meal import SimpleMealRevertAdapter
+        from app.services.meal_log_writes import linked_rated_cook_log_recipe_ids
+
+        # _preview_meal_log resolves nested payload.date for meal_log_operation.v1 action="create".
+        self.assertEqual(
+            _preview_meal_log(
+                {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {"date": "2026-12-01", "mealType": "dinner", "foods": []},
+                }
+            ),
+            "创建餐食记录 · 2026-12-01",
+        )
+
+        with self.SessionLocal() as db:
+            recipe = Recipe(
+                id="recipe-simple-create-rated",
+                family_id=self.family.id,
+                title="可乐鸡翅",
+                servings=2,
+                prep_minutes=25,
+                difficulty=Difficulty.EASY,
+                tips="",
+                scene_tags=[],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            linked_food = Food(
+                id="food-simple-create-rated",
+                family_id=self.family.id,
+                name="可乐鸡翅",
+                type=FoodType.SELF_MADE,
+                category="家常菜",
+                recipe_id=recipe.id,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([recipe, linked_food])
+            db.commit()
+
+            # 1. simple_create with rating on recipe-linked food emits "recipe" on commit and revert.
+            simple_receipt = execute_meal_log_draft_receipt(
+                DraftExecuteContext(
+                    db=db,
+                    draft_type="meal_log",
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log.v1",
+                        "date": "2026-12-01",
+                        "mealType": "dinner",
+                        "participantUserIds": [self.user.id],
+                        "foods": [
+                            {
+                                "foodId": linked_food.id,
+                                "name": linked_food.name,
+                                "foodType": FoodType.SELF_MADE.value,
+                                "servings": 1,
+                                "note": "",
+                                "rating": 5.0,
+                                "deductStock": False,
+                            }
+                        ],
+                        "notes": "",
+                        "mood": "",
+                        "mediaIds": [],
+                        "planItemId": None,
+                        "expectedPlanItemRowVersion": None,
+                    },
+                    operation_idempotency_key="m1-post-simple-create-rated",
+                    committed_at=NOW,
+                    revertible_until=NOW + timedelta(hours=1),
+                )
+            )
+            db.commit()
+            self.assertEqual(simple_receipt.cache_scopes, ("meal_log", "recipe", "ai_conversation"))
+            self.assertEqual(simple_receipt.revert_adapter_key, "meal_log.simple_create.v1")
+            assert simple_receipt.revert_context is not None
+
+            simple_revert = SimpleMealRevertAdapter().revert(
+                AIRevertContext(
+                    db=db,
+                    operation=SimpleNamespace(
+                        revert_context_json=simple_receipt.revert_context,
+                        business_entity_ids=list(simple_receipt.entity_ids),
+                    ),
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    now=NOW,
+                )
+            )
+            db.commit()
+            self.assertEqual(simple_revert.cache_scopes, ("recipe", "meal_log", "ai_conversation"))
+
+            # 2. Non-simple operation create with rating on recipe-linked food emits "recipe".
+            op_create_receipt = execute_meal_log_draft_receipt(
+                DraftExecuteContext(
+                    db=db,
+                    draft_type="meal_log",
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-12-01",
+                            "mealType": "lunch",
+                            "participantUserIds": [self.user.id],
+                            "foods": [
+                                {
+                                    "foodId": linked_food.id,
+                                    "name": linked_food.name,
+                                    "foodType": FoodType.SELF_MADE.value,
+                                    "servings": 1,
+                                    "note": "",
+                                    "rating": 4.5,
+                                    "deductStock": False,
+                                }
+                            ],
+                            "notes": "",
+                            "mood": "",
+                            "mediaIds": [],
+                            "planItemId": None,
+                            "expectedPlanItemRowVersion": None,
+                        },
+                    },
+                    operation_idempotency_key="m1-post-op-create-rated",
+                )
+            )
+            db.commit()
+            self.assertEqual(op_create_receipt.cache_scopes, ("meal_log", "recipe", "ai_conversation"))
+
+            # 3. linked_rated_cook_log_recipe_ids fails closed when MySQL probe is unavailable.
+            with patch(
+                "app.services.meal_log_writes.probe_committed_mysql_ids",
+                return_value=(False, []),
+            ):
+                self.assertEqual(
+                    linked_rated_cook_log_recipe_ids(
+                        db,
+                        family_id=self.family.id,
+                        meal_log_id=op_create_receipt.entity_ids[0],
+                        recipe_ids=[recipe.id],
+                        fail_closed_if_unprobed=True,
+                    ),
+                    {recipe.id},
+                )

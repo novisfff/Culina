@@ -642,20 +642,38 @@ def _bind_generated_asset_to_target(
     if not job.target_entity_type or not job.target_entity_id or not job.generated_media_id:
         job.bind_status = "unbound"
         return "unbound"
-    if not _target_exists(db, family_id=job.family_id, entity_type=job.target_entity_type, entity_id=job.target_entity_id):
+    has_locked_target = (
+        (
+            job.target_entity_type == "meal_log"
+            and isinstance(locked_target, MealLog)
+            and locked_target.family_id == job.family_id
+            and locked_target.id == job.target_entity_id
+        )
+        or (
+            job.target_entity_type == "recipe"
+            and isinstance(locked_target, Recipe)
+            and locked_target.family_id == job.family_id
+            and locked_target.id == job.target_entity_id
+        )
+    )
+    if not has_locked_target and not _target_exists(
+        db,
+        family_id=job.family_id,
+        entity_type=job.target_entity_type,
+        entity_id=job.target_entity_id,
+    ):
         job.bind_status = "skipped"
         return "skipped"
 
-    # Late skip decisions run before parent locks for not-yet-bound jobs: pure skip
-    # paths take no MealLog/Recipe locks and do not bump. Already-bound jobs proceed
-    # to locked idempotency verification so replace_anchor_media_id cannot falsely
-    # flip a bound job to skipped on replay.
-    # Defer generated MediaAsset existence verification to the post-parent-lock
-    # PK locking read below so an already-open MySQL REPEATABLE READ snapshot cannot
-    # miss a newly committed MediaAsset and mark a succeeded/bound job as skipped.
+    # Late skip decisions run before parent locks for not-yet-bound standalone jobs:
+    # pure skip paths take no MealLog/Recipe locks and do not bump. When the caller
+    # already holds the parent lock (has_locked_target) or the job is already bound,
+    # skip unlocked snapshot reads and proceed straight to current locking reads so
+    # an older MySQL REPEATABLE READ snapshot cannot falsely flip the job to skipped.
+    # Final generated MediaAsset existence is always checked via PK locking read below.
     append_to_existing = (job.request_payload or {}).get("bind_strategy") == IMAGE_BIND_STRATEGY_APPEND
     current_assets: list[MediaAsset] = []
-    if job.bind_status != "bound":
+    if job.bind_status != "bound" and not has_locked_target:
         current_assets = _list_target_assets(
             db,
             family_id=job.family_id,

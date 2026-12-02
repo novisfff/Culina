@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import MealType
 from app.core.utils import create_id
 from app.models.domain import Food, MealLog, MealLogFood, Recipe, RecipeCookLog
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.meal_log_references import MealLogReferenceError
 
 MEAL_RATING_QUANTUM = Decimal("0.1")
@@ -90,24 +91,39 @@ def linked_rated_cook_log_recipe_ids(
     family_id: str,
     meal_log_id: str,
     recipe_ids: Sequence[str],
+    fail_closed_if_unprobed: bool = False,
 ) -> set[str]:
     unique_recipe_ids = sorted({recipe_id for recipe_id in recipe_ids if recipe_id})
     if not unique_recipe_ids:
         return set()
-    return {
-        str(recipe_id)
-        for recipe_id in db.scalars(
-            select(RecipeCookLog.recipe_id)
-            .where(
-                RecipeCookLog.family_id == family_id,
-                RecipeCookLog.meal_log_id == meal_log_id,
-                RecipeCookLog.recipe_id.in_(unique_recipe_ids),
-                RecipeCookLog.rating.is_not(None),
-            )
-            .distinct()
+    stmt = (
+        select(RecipeCookLog.recipe_id)
+        .where(
+            RecipeCookLog.family_id == family_id,
+            RecipeCookLog.meal_log_id == meal_log_id,
+            RecipeCookLog.recipe_id.in_(unique_recipe_ids),
+            RecipeCookLog.rating.is_not(None),
         )
+        .distinct()
+    )
+    # Probe committed MySQL rows so an already-open REPEATABLE READ snapshot
+    # cannot miss a concurrently restored RecipeCookLog.rating during no_change
+    # evaluation or under-lock recheck without introducing empty-range gap locks.
+    probed, probed_recipe_ids = probe_committed_mysql_ids(db, stmt)
+    if not probed:
+        if fail_closed_if_unprobed:
+            return set(unique_recipe_ids)
+        return {
+            str(recipe_id)
+            for recipe_id in db.scalars(stmt.with_for_update())
+            if recipe_id
+        }
+    session_recipe_ids = {
+        str(recipe_id)
+        for recipe_id in db.scalars(stmt)
         if recipe_id
     }
+    return session_recipe_ids | {str(recipe_id) for recipe_id in probed_recipe_ids if recipe_id}
 
 
 def canonicalize_meal_rating(value: Decimal | float | int | None) -> Decimal | None:

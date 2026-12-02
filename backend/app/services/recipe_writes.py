@@ -204,6 +204,17 @@ def create_recipe(
 
     Never commits; caller owns the surrounding transaction boundary.
     """
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Recipe/Food/MediaAsset locks to
+        # preserve global AIImageGenerationJob -> Recipe -> Food -> MediaAsset order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     normalized_ingredients = normalize_recipe_ingredient_items(
         db,
         family_id=family_id,
