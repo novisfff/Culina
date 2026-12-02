@@ -595,7 +595,8 @@ def test_ai_meal_log_deduct_stock_uses_unified_batches_and_simple_policy_denies(
             phase="proposal",
         )
         assert normalized["foods"][0]["stockUnit"] == "箱"
-        assert normalized["foods"][0]["stockAfterQuantity"] == "3"
+        assert normalized["foods"][0]["stockCurrentQuantity"] == "2.5"
+        assert normalized["foods"][0]["stockAfterQuantity"] == "1.5"
 
         # SimpleMealPolicy must deny auto-execution whenever deductStock is True.
         policy = SimpleMealPolicy()
@@ -878,3 +879,320 @@ def test_ai_inventory_operation_food_consume_dispose_approval_and_quick_card(
         assert captured_drafts[1]["draft_type"] == "inventory_operation"
         assert captured_drafts[1]["payload"]["operations"][0]["targetType"] == "food"
         assert captured_drafts[1]["payload"]["operations"][0]["foodId"] == "food-milk"
+
+
+def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_refresh(
+    m2_02b_ctx: dict,
+) -> None:
+    client = m2_02b_ctx["client"]
+    today = m2_02b_ctx["today"]
+    SessionLocal = m2_02b_ctx["SessionLocal"]
+
+    # 1. Sub-precision deduction (1 g from 1.25 kg -> 0.00 kg) returns 422 and writes zero InventoryOperations.
+    with SessionLocal() as db:
+        flour = Food(
+            id="food-kg",
+            family_id="family-02b",
+            name="全麦面粉",
+            type=FoodType.PACKAGED,
+            category="粮油",
+            flavor_tags=[],
+            scene_tags=["早餐"],
+            suitable_meal_types=["breakfast"],
+            scene="早餐",
+            notes="",
+            routine_note="",
+            default_unit="kg",
+            unit_conversions=[{"unit": "g", "ratio_to_default": 0.001}],
+            stock_quantity=Decimal("1.25"),
+            stock_unit="kg",
+            storage_location="常温",
+            favorite=False,
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        batch_kg = InventoryItem(
+            id="inv-kg-1",
+            family_id="family-02b",
+            target_type=InventoryTargetType.FOOD.value,
+            food_id="food-kg",
+            quantity=Decimal("1.25"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="kg",
+            status=InventoryStatus.FRESH,
+            purchase_date=today - timedelta(days=1),
+            expiry_date=today + timedelta(days=30),
+            storage_location="常温",
+            notes="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        # Legacy-only ready food with no InventoryItem batches yet
+        legacy_biscuit = Food(
+            id="food-legacy-only",
+            family_id="family-02b",
+            name="老数据饼干",
+            type=FoodType.PACKAGED,
+            category="零食",
+            flavor_tags=[],
+            scene_tags=["加餐"],
+            suitable_meal_types=["snack"],
+            scene="加餐",
+            notes="",
+            routine_note="",
+            stock_quantity=Decimal("4"),
+            stock_unit="包",
+            storage_location="常温",
+            favorite=False,
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        plan_no_deduct = FoodPlanItem(
+            id="plan-r1-replay",
+            family_id="family-02b",
+            food_id="food-milk",
+            plan_date=today,
+            meal_type=MealType.LUNCH,
+            status="planned",
+            note="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        db.add_all([flour, batch_kg, legacy_biscuit, plan_no_deduct])
+        db.commit()
+
+    sub_resp = client.post(
+        "/api/meal-logs/record",
+        json={
+            "client_request_id": "req-subprecision-1",
+            "date": today.isoformat(),
+            "meal_type": "breakfast",
+            "entries": [
+                {
+                    "food_id": "food-kg",
+                    "servings": 1,
+                    "deduct_food_stock": True,
+                    "deduct_quantity": "1",
+                    "deduct_unit": "g",
+                }
+            ],
+        },
+    )
+    assert sub_resp.status_code == 422
+    with SessionLocal() as db:
+        assert len(list(db.scalars(select(InventoryOperation).where(InventoryOperation.family_id == "family-02b")))) == 0
+        assert remaining_quantity(db.get(InventoryItem, "inv-kg-1")) == Decimal("1.25")
+
+    # 2. Exact 2-decimal full-clear in AI meal_log draft (1.25 kg -> 0 kg) succeeds!
+    with SessionLocal() as db:
+        full_clear_draft = normalize_meal_log_draft(
+            db,
+            family_id="family-02b",
+            user_id="user-02b",
+            payload={
+                "date": today.isoformat(),
+                "mealType": "breakfast",
+                "participantUserIds": ["user-02b"],
+                "foods": [
+                    {
+                        "foodId": "food-kg",
+                        "servings": 1,
+                        "deductStock": True,
+                        "stockQuantity": 1.25,
+                        "stockUnit": "kg",
+                    }
+                ],
+                "notes": "",
+                "mood": "",
+                "mediaIds": [],
+            },
+            phase="proposal",
+        )
+        assert full_clear_draft["foods"][0]["stockCurrentQuantity"] == "1.25"
+        assert full_clear_draft["foods"][0]["stockAfterQuantity"] == "0"
+
+    # 3. Legacy-only food (no InventoryItem batches) can generate AI consume draft.
+    with SessionLocal() as db:
+        legacy_op = normalize_inventory_operation_draft(
+            db,
+            family_id="family-02b",
+            payload={
+                "draftType": "inventory_operation",
+                "schemaVersion": "inventory_operation.v1",
+                "operations": [
+                    {
+                        "action": "consume",
+                        "targetType": "food",
+                        "foodId": "food-legacy-only",
+                        "quantity": 1,
+                        "unit": "包",
+                    }
+                ],
+            },
+        )
+        assert legacy_op["operations"][0]["foodId"] == "food-legacy-only"
+
+    # 4. Food plan completion replay rejects changed deduction intent with 409.
+    first_complete = client.post(
+        "/api/food-plan/plan-r1-replay/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_food_stock": False,
+        },
+    )
+    assert first_complete.status_code == 200
+    changed_intent = client.post(
+        "/api/food-plan/plan-r1-replay/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_food_stock": True,
+            "deduct_quantity": "2",
+            "deduct_unit": "盒",
+        },
+    )
+    assert changed_intent.status_code == 409
+
+    # 5. Overview card with formatted display string "2盒" + food:<id> summary row refresh.
+    with SessionLocal() as db:
+        conv = AIConversation(
+            id="conv-r1-card",
+            family_id="family-02b",
+            owner_user_id="user-02b",
+            mode=AiMode.INVENTORY_QA,
+            prompt="库存",
+            response="",
+            created_by="user-02b",
+            title="库存",
+        )
+        msg = AIMessage(
+            id="msg-r1-card",
+            conversation_id=conv.id,
+            family_id="family-02b",
+            role="assistant",
+            content="库存总览",
+            parts=[
+                {
+                    "id": "part-r1-1",
+                    "type": "card",
+                    "card": {
+                        "id": "card-r1-1",
+                        "type": "inventory_summary",
+                        "title": "库存总览",
+                        "data": {
+                            "items": [
+                                {
+                                    "id": "food:food-milk",
+                                    "sourceType": "food",
+                                    "foodId": "food-milk",
+                                    "ingredientId": None,
+                                    "inventoryItemId": "inv-milk-early",
+                                    "name": "低温鲜奶",
+                                    "quantity": "5盒",
+                                    "unit": "盒",
+                                    "storageLocation": "冷藏",
+                                }
+                            ]
+                        },
+                    },
+                }
+            ],
+            created_by="user-02b",
+        )
+        db.add_all([conv, msg])
+        db.flush()
+
+        # Quick draft parses live ORM remaining_quantity instead of crashing on "5盒".
+        captured: list[dict] = []
+
+        def fake_create(**kwargs):
+            from app.models.domain import AIApprovalRequest, AITaskDraft
+
+            captured.append(kwargs["draft_payload"])
+            d = AITaskDraft(
+                id=f"d-r1-{len(captured)}",
+                conversation_id=conv.id,
+                family_id="family-02b",
+                draft_type=kwargs["draft_payload"]["draft_type"],
+                schema_version=kwargs["draft_payload"]["schema_version"],
+                payload=kwargs["draft_payload"]["payload"],
+                status="pending",
+                created_by="user-02b",
+                updated_by="user-02b",
+            )
+            a = AIApprovalRequest(
+                id=f"a-r1-{len(captured)}",
+                conversation_id=conv.id,
+                family_id="family-02b",
+                draft_id=d.id,
+                draft_version=1,
+                draft_schema_version=kwargs["draft_payload"]["schema_version"],
+                approval_type="inventory.apply",
+                status="pending",
+                request_payload={},
+                field_schema=[],
+                initial_values={},
+                created_by="user-02b",
+                updated_by="user-02b",
+            )
+            return d, a
+
+        create_inventory_quick_draft_from_card(
+            db,
+            family_id="family-02b",
+            user_id="user-02b",
+            message_id=msg.id,
+            part_id="part-r1-1",
+            card_id="card-r1-1",
+            item_id="food:food-milk",
+            action="dispose",
+            create_draft_approval=fake_create,
+        )
+        assert captured[0]["payload"]["operations"][0]["quantity"] == 2.0
+
+        # Consume 3 boxes across both batches -> refresh updates food:food-milk summary in place (no duplicate rows).
+        consume_draft = normalize_inventory_operation_draft(
+            db,
+            family_id="family-02b",
+            payload={
+                "draftType": "inventory_operation",
+                "schemaVersion": "inventory_operation.v1",
+                "operations": [
+                    {
+                        "action": "consume",
+                        "targetType": "food",
+                        "foodId": "food-milk",
+                        "quantity": 3,
+                        "unit": "盒",
+                    }
+                ],
+            },
+        )
+        receipt = _execute_inventory_operation(
+            DraftExecuteContext(
+                db=db,
+                family_id="family-02b",
+                user_id="user-02b",
+                draft_type="inventory_operation",
+                payload=consume_draft,
+                operation_idempotency_key="ai-r1-card-refresh",
+                concurrency_strategy="entity_version",
+                committed_at=utcnow(),
+                revertible_until=utcnow() + timedelta(hours=1),
+            )
+        )
+        refresh_inventory_result_card(
+            db,
+            family_id="family-02b",
+            message_id=msg.id,
+            result=receipt.business_entity,
+            user_id="user-02b",
+        )
+        db.commit()
+        refreshed_msg = db.get(AIMessage, msg.id)
+        assert refreshed_msg is not None
+        card_items = refreshed_msg.parts[0]["card"]["data"]["items"]
+        assert len(card_items) == 1
+        assert card_items[0]["id"] == "food:food-milk"
+        assert card_items[0]["quantity"] == "2"
+        assert card_items[0]["lastOperation"]["quantity"] == 3.0

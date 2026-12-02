@@ -212,11 +212,22 @@ export const SCOPE_STORAGE_LOCATION: Record<
   room_temperature: '常温',
 };
 
-function formatQuantityString(value: number) {
-  if (!Number.isFinite(value)) {
-    return '0';
+function toFiniteQuantity(value: number | string | null | undefined): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
   }
-  return String(Number(value.toFixed(4))).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function formatQuantityString(value: number | string) {
+  const numeric = toFiniteQuantity(value);
+  return String(Number(numeric.toFixed(4))).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 }
 
 function createClientRequestId() {
@@ -1070,6 +1081,18 @@ export function validateReconciliationDraft(
         continue;
       }
       if (isFoodBatchIntent(intent)) {
+        if (
+          (intent.action === 'confirm_all' || intent.action === 'set_absent') &&
+          intent.observedBatches.length === 0
+        ) {
+          errors.push({
+            targetKey,
+            field: 'updates',
+            code: 'scope_changed',
+            message: `「${group.food_name}」暂无可确认的在库批次，请刷新后重试。`,
+          });
+          continue;
+        }
         if (intent.action === 'adjust_batches') {
           if (intent.updates.length === 0 && intent.creates.length === 0) {
             errors.push({
@@ -1080,12 +1103,20 @@ export function validateReconciliationDraft(
             });
           }
           for (const update of intent.updates) {
-            if (parseNonNegativeQuantity(update.actualRemainingQuantity) === null) {
+            const qty = parseNonNegativeQuantity(update.actualRemainingQuantity);
+            if (qty === null) {
               errors.push({
                 targetKey,
                 field: `batch:${update.inventoryItemId}:actualRemainingQuantity`,
                 code: 'invalid_quantity',
                 message: `请填写「${group.food_name}」库存的有效剩余量。`,
+              });
+            } else if (!/^\d+(?:\.\d{1,2})?$/.test(update.actualRemainingQuantity.trim())) {
+              errors.push({
+                targetKey,
+                field: `batch:${update.inventoryItemId}:actualRemainingQuantity`,
+                code: 'invalid_quantity',
+                message: `「${group.food_name}」库存数量最多保留 2 位小数。`,
               });
             }
             if (!update.storageLocation.trim()) {
@@ -1121,6 +1152,13 @@ export function validateReconciliationDraft(
                 field: `create:${create.clientLineId}:actualRemainingQuantity`,
                 code: 'invalid_quantity',
                 message: `请填写「${group.food_name}」补充库存的有效数量。`,
+              });
+            } else if (!/^\d+(?:\.\d{1,2})?$/.test(create.actualRemainingQuantity.trim())) {
+              errors.push({
+                targetKey,
+                field: `create:${create.clientLineId}:actualRemainingQuantity`,
+                code: 'invalid_quantity',
+                message: `「${group.food_name}」补充库存数量最多保留 2 位小数。`,
               });
             }
             if (!create.unit.trim()) {
@@ -1771,6 +1809,14 @@ export function replayReconciliationDraft(args: {
           targetKey,
           code: 'tracking_mode_changed',
           message: '之前的盘点内容已失效，请重新确认。',
+        });
+        continue;
+      }
+      if (isFoodBatchIntent(intent) !== hasActiveFoodBatches(group)) {
+        conflicts.push({
+          targetKey,
+          code: 'scope_changed',
+          message: '成品库存记录形态已变化，请重新确认。',
         });
         continue;
       }

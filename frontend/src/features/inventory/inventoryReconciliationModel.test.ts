@@ -876,5 +876,56 @@ describe('inventoryReconciliationModel draft replay', () => {
     expect(replay.conflicts).toHaveLength(1);
     expect(replay.conflicts[0].code).toBe('stale_version');
     expect(buildBatchAdjustIntent({ group: milk, updates: [] }).action).toBe('adjust_batches');
+
+    // Shape transition: slot intent -> batch-backed food drops incompatible intent with scope_changed.
+    const slotIntent = buildFoodConfirmIntent(makeFoodGroup({ food_id: milk.food_id, food_name: '低温鲜奶' }));
+    const shapeReplay = replayReconciliationDraft({
+      draft: baseDraft([slotIntent]),
+      latest: makeResponse([milk]),
+      familyId: FAMILY_ID,
+      userId: USER_ID,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+    });
+    expect(shapeReplay.conflicts).toHaveLength(1);
+    expect(shapeReplay.conflicts[0].code).toBe('scope_changed');
+    expect(shapeReplay.restoredDraft?.intents).toEqual([]);
+
+    // String remaining_quantity in batch update preserves original value instead of zeroing.
+    const stringyMilk = makeFoodGroup({
+      food_id: milk.food_id,
+      food_name: '低温鲜奶',
+      batches: [
+        makeBatch({
+          inventory_item_id: 'b-str-1',
+          remaining_quantity: '2.00' as unknown as number,
+          unit: '盒',
+        }),
+        makeBatch({
+          inventory_item_id: 'b-str-2',
+          remaining_quantity: '3.00' as unknown as number,
+          unit: '盒',
+        }),
+      ],
+    });
+    const untouchedBatch = buildBatchUpdateFromGroup(stringyMilk, 'b-str-2');
+    expect(untouchedBatch?.actualRemainingQuantity).toBe('3');
+
+    // Validation enforces <=2 decimals on FoodBatchIntent updates.
+    const badPrecision = buildBatchAdjustIntent({
+      group: milk,
+      updates: [
+        buildBatchUpdateFromGroup(milk, 'food-batch-fresh', { actualRemainingQuantity: '1.234' })!,
+      ],
+    });
+    expect(validateReconciliationDraft(baseDraft([badPrecision]), [milk])).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          targetKey: `food:${milk.food_id}`,
+          field: 'batch:food-batch-fresh:actualRemainingQuantity',
+          code: 'invalid_quantity',
+        }),
+      ]),
+    );
   });
 });

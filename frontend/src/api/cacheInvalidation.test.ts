@@ -161,6 +161,7 @@ describe('cacheInvalidation', () => {
       ['inventory'],
       ['inventory', 'states'],
       ['inventory', 'overview'],
+      ['inventory', 'operations'],
       ['recipes'],
       ['recipe-discovery'],
       ['recipe-stats'],
@@ -348,6 +349,7 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.mealCandidatesRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.mealInsights)).toBe(true);
     expect(containsKey(keys, queryKeys.inventory)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
     expect(containsKey(keys, queryKeys.foodPlanRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.recipes)).toBe(true);
   });
@@ -380,9 +382,11 @@ describe('cacheInvalidation', () => {
     const keys = invalidatedKeys(queryClient);
 
     expect(containsKey(keys, queryKeys.foods)).toBe(true);
+    expect(containsKey(keys, queryKeys.ingredients)).toBe(true);
     expect(containsKey(keys, queryKeys.inventory)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
+    expect(containsKey(keys, queryKeys.recipeDiscovery)).toBe(true);
   });
 
   it('plan completion invalidates candidates and insights plus plan domain keys', async () => {
@@ -408,6 +412,7 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.mealCandidatesRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.mealInsights)).toBe(true);
     expect(containsKey(keys, queryKeys.inventory)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
     expect(containsKey(keys, queryKeys.foodPlanRoot)).toBe(true);
   });
 

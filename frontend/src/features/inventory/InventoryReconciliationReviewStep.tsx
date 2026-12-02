@@ -378,14 +378,18 @@ function ExactGroupActions(props: {
             .map((batch) => buildBatchUpdateFromGroup(props.group, batch.inventory_item_id))
             .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry)),
         });
+  const groupFieldErrors = useMemo(
+    () => props.fieldErrors.filter((error) => error.targetKey === targetKey),
+    [props.fieldErrors, targetKey],
+  );
   const [mode, setMode] = useState<'idle' | 'total' | 'manual'>(
-    props.expanded || props.fieldErrors.length > 0 ? 'manual' : 'idle',
+    props.expanded || groupFieldErrors.length > 0 ? 'manual' : 'idle',
   );
   const [actualQuantity, setActualQuantity] = useState('');
   const [actualUnit, setActualUnit] = useState(primaryUnit);
   const [manualIntent, setManualIntent] = useState<BatchBackedReconciliationIntent | null>(initialManualIntent);
   const [expandedDetailIds, setExpandedDetailIds] = useState<string[]>(() =>
-    props.fieldErrors.flatMap((error) => {
+    groupFieldErrors.flatMap((error) => {
       const match = error.field.match(/^batch:([^:]+):/);
       return match ? [match[1]] : [];
     }),
@@ -404,20 +408,20 @@ function ExactGroupActions(props: {
   );
 
   useEffect(() => {
-    if (!props.expanded && props.fieldErrors.length === 0) return;
+    if (!props.expanded && groupFieldErrors.length === 0) return;
     if (props.intent?.action === 'adjust_batches') {
       setManualIntent(props.intent);
     }
     setExpandedDetailIds((current) => {
       const next = new Set(current);
-      for (const error of props.fieldErrors) {
+      for (const error of groupFieldErrors) {
         const match = error.field.match(/^batch:([^:]+):/);
         if (match) next.add(match[1]);
       }
       return [...next];
     });
     setMode('manual');
-  }, [props.expanded, props.fieldErrors, props.intent]);
+  }, [props.expanded, groupFieldErrors, props.intent]);
 
   function formatQuantity(value: number) {
     return String(Number(value.toFixed(2)));

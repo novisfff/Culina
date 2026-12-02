@@ -165,7 +165,6 @@ def lock_meal_log_write_targets(
     meal_log = db.scalar(
         select(MealLog)
         .where(MealLog.id == meal_log_id, MealLog.family_id == family_id)
-        .options(selectinload(MealLog.food_entries))
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -176,16 +175,27 @@ def lock_meal_log_write_targets(
             recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
         )
 
-    locked_entry_food_ids = tuple(_unique_sorted_ids([entry.food_id for entry in meal_log.food_entries]))
+    locked_entries = list(
+        db.scalars(
+            select(MealLogFood)
+            .where(MealLogFood.meal_log_id == meal_log.id)
+            .order_by(MealLogFood.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    for entry in locked_entries:
+        if entry.food_id in foods_by_id:
+            set_committed_value(entry, "food", foods_by_id[entry.food_id])
+    set_committed_value(meal_log, "food_entries", locked_entries)
+
+    locked_entry_food_ids = tuple(_unique_sorted_ids([entry.food_id for entry in locked_entries]))
     if locked_entry_food_ids != discovered_food_ids:
         raise MealLogConflictError(
             MEAL_LOG_TARGETS_CHANGED_CODE,
             MEAL_LOG_TARGETS_CHANGED_MESSAGE,
             recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
         )
-    for entry in meal_log.food_entries:
-        if entry.food_id in foods_by_id:
-            set_committed_value(entry, "food", foods_by_id[entry.food_id])
 
     return LockedMealLogWriteTargets(
         meal_log=meal_log,

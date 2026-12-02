@@ -454,6 +454,7 @@ def consume_food_inventory(
         "affected_items": [
             {
                 "inventory_item_id": deduction.item.id,
+                "quantity": float(deduction.quantity),
                 "remaining_quantity": float(remaining_quantity(deduction.item)),
                 "unit": deduction.item.unit,
             }
@@ -504,6 +505,7 @@ def dispose_food_inventory_quantity(
 
     affected_items: list[InventoryItem] = []
     affected_ids: list[str] = []
+    affected_item_details: list[dict[str, Any]] = []
     if quantity is None:
         # Dispose exact remaining_quantity on every active targeted batch without round-tripping
         # through requested_unit (which could round up and fail or round down and leave ghost dust).
@@ -532,10 +534,19 @@ def dispose_food_inventory_quantity(
                 raise ValueError(f"当前库存单位是 {canonical_unit}，不能按 {normalized_unit} 处理") from exc
             raise ValueError(str(exc)) from exc
         for item in active_targets:
-            item.disposed_quantity += remaining_quantity(item)
+            disposed_delta = remaining_quantity(item)
+            item.disposed_quantity += disposed_delta
             item.updated_by = user_id
             affected_items.append(item)
             affected_ids.append(item.id)
+            affected_item_details.append(
+                {
+                    "inventory_item_id": item.id,
+                    "quantity": float(disposed_delta),
+                    "remaining_quantity": float(remaining_quantity(item)),
+                    "unit": item.unit,
+                }
+            )
     else:
         if quantity <= 0:
             raise ValueError("库存数量必须大于 0")
@@ -590,6 +601,14 @@ def dispose_food_inventory_quantity(
             deduction.item.updated_by = user_id
             affected_items.append(deduction.item)
             affected_ids.append(deduction.item.id)
+            affected_item_details.append(
+                {
+                    "inventory_item_id": deduction.item.id,
+                    "quantity": float(deduction.quantity),
+                    "remaining_quantity": float(remaining_quantity(deduction.item)),
+                    "unit": deduction.item.unit,
+                }
+            )
 
     if affected_items:
         db.flush(affected_items)
@@ -634,6 +653,7 @@ def dispose_food_inventory_quantity(
         "food_name": food.name,
         "inventory_item_id": affected_ids[0] if len(affected_ids) == 1 else inventory_item_id,
         "affected_item_ids": affected_ids,
+        "affected_items": affected_item_details,
         "unit": normalized_unit,
         "quantity": float(requested_quantity),
         "reason": cleaned_reason,
@@ -810,6 +830,7 @@ def consume_ingredient_inventory(
         "affected_items": [
             {
                 "inventory_item_id": deduction.item.id,
+                "quantity": float(deduction.quantity),
                 "remaining_quantity": float(remaining_quantity(deduction.item)),
                 "unit": deduction.item.unit,
             }
@@ -905,6 +926,8 @@ def dispose_inventory_quantity(
         )
     else:
         requested_quantity = quantity
+        if requested_quantity <= 0:
+            raise ValueError("销毁数量必须大于 0")
         try:
             requested_in_default = convert_quantity_to_default_unit(
                 requested_quantity,
@@ -914,6 +937,8 @@ def dispose_inventory_quantity(
             )
         except UnitConversionError as exc:
             raise ValueError(str(exc)) from exc
+        if requested_in_default <= 0:
+            raise ValueError("销毁数量换算后小于最小计量精度（0.01），请调整数量或单位")
     if requested_in_default > available_in_default:
         available_in_requested = convert_quantity_from_default_unit(
             available_in_default,
@@ -928,6 +953,8 @@ def dispose_inventory_quantity(
         ingredient.unit_conversions,
         item.unit,
     )
+    if disposed_in_item_unit <= 0:
+        raise ValueError("销毁数量换算后小于批次最小计量精度（0.01），请调整数量或单位")
     item.disposed_quantity += disposed_in_item_unit
     item.updated_by = user_id
     if bump_parent:
@@ -1292,6 +1319,8 @@ def apply_inventory_quantity_operations(
             after_row_version=int(after["row_version"]),
         )
         sequence += 1
+    if sequence == 1:
+        raise ValueError("本次库存操作未产生可记录的数量变更，请调整数量或单位")
     for food_id in sorted(changed_food_ids):
         food = locked.foods[food_id]
         food_batches = [

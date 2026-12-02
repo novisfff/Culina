@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -9,7 +10,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.enums import ActivityAction, ActivityHighlightKind, InventoryTargetType, MealType
 from app.core.utils import utcnow
-from app.models.domain import Food, FoodPlanItem, InventoryItem, MealLog, MealLogFood
+from app.models.domain import Food, FoodPlanItem, Ingredient, InventoryItem, InventoryOperation, MealLog, MealLogFood
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
@@ -29,7 +30,10 @@ from app.services.inventory_operation_locking import (
     LockedInventoryTargets,
     lock_inventory_targets,
 )
-from app.services.inventory_operations import apply_inventory_quantity_operations
+from app.services.inventory_operations import (
+    _quantity_batch_request_hash,
+    apply_inventory_quantity_operations,
+)
 from app.services.inventory_usage import tracks_quantity
 from app.services.inventory_versions import InventoryConflictError
 from app.services.meal_log_references import (
@@ -122,6 +126,54 @@ def _serialize_current_meal_log(
     return serialize_meal_log(meal_log, media_map)
 
 
+def _build_plan_completion_deduction_ops(
+    *,
+    command: CompleteFoodPlanItemCommand,
+    plan_item_id: str,
+    food: Food,
+    linked_ingredient: Ingredient | None,
+    family_today: date,
+) -> list[dict]:
+    deduction_ops: list[dict] = []
+    qty = Decimal(str(command.deduct_quantity if command.deduct_quantity is not None else Decimal("1")))
+    if command.deduct_food_stock:
+        if not is_food_stock_managed(food):
+            raise ValueError(f"{food.name} 不是成品、速食或包装食品，不能随完成计划扣减成品库存")
+        deduction_ops.append(
+            {
+                "operation_type": "consume",
+                "target_type": "food",
+                "food_id": food.id,
+                "quantity": qty,
+                "unit": command.deduct_unit or food_canonical_unit(food) or "份",
+                "today": family_today,
+                "note": f"完成菜单计划 {plan_item_id}",
+                "enforce_one_decimal": False,
+            }
+        )
+    if command.deduct_linked_ingredient:
+        if not food.linked_ingredient_id:
+            raise ValueError(f"{food.name} 未关联食材，无法同步扣减关联食材库存")
+        if linked_ingredient is None:
+            raise InventoryConflictError(
+                "关联食材已变化，请刷新后重试",
+                code="inventory_targets_changed",
+            )
+        if not tracks_quantity(linked_ingredient):
+            raise PresenceStateRequiredError()
+        deduction_ops.append(
+            {
+                "operation_type": "consume",
+                "target_type": "ingredient",
+                "ingredient_id": linked_ingredient.id,
+                "quantity": qty,
+                "unit": command.deduct_unit or linked_ingredient.default_unit,
+                "today": family_today,
+            }
+        )
+    return deduction_ops
+
+
 def _validate_target_meal_log(
     meal_log: MealLog,
     *,
@@ -201,10 +253,23 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
             foods_by_id = {}
     except InventoryTargetNotFoundError as exc:
         if discovered_ingredient_ids:
-            raise InventoryConflictError(
-                "关联食材已变化，请刷新后重试",
-                code="inventory_targets_changed",
-            ) from exc
+            present_food_ids = (
+                set(
+                    db.scalars(
+                        select(Food.id).where(
+                            Food.family_id == command.family_id,
+                            Food.id.in_(ordered_food_ids),
+                        )
+                    )
+                )
+                if ordered_food_ids
+                else set()
+            )
+            if len(present_food_ids) == len(ordered_food_ids):
+                raise InventoryConflictError(
+                    "关联食材已变化，请刷新后重试",
+                    code="inventory_targets_changed",
+                ) from exc
         raise FoodPlanConflict("food_plan_targets_changed", "菜单计划目标已变化，请刷新后重试") from exc
 
     if discovered_food_id not in foods_by_id:
@@ -268,10 +333,71 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     # Completed replay BEFORE row_version staleness.
     if plan_item.meal_log_id:
         stored_meal_log_id = plan_item.meal_log_id
+        stored_plan_item_id = plan_item.id
+        stored_food_id = plan_item.food_id
         if requested_target_id is not None and requested_target_id != stored_meal_log_id:
             raise FoodPlanConflict(
                 "food_plan_item_already_completed",
                 "该菜单项已经记录完成",
+                meal_log_id=stored_meal_log_id,
+            )
+        # Release read-only transaction before reading committed MealLog / InventoryOperation
+        # so MySQL REPEATABLE READ opens a fresh Read View that sees concurrent commits
+        # without acquiring MealLog locks after FoodPlanItem locks.
+        if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+            db.rollback()
+        existing_inv_op = db.scalar(
+            select(InventoryOperation)
+            .where(
+                InventoryOperation.family_id == command.family_id,
+                InventoryOperation.client_request_id.like(
+                    f"food-plan-complete:{stored_plan_item_id}:{stored_meal_log_id}:%"
+                ),
+            )
+            .order_by(InventoryOperation.created_at.desc())
+            .limit(1)
+        )
+        if has_stock_deduction:
+            if existing_inv_op is None:
+                raise FoodPlanConflict(
+                    "food_plan_item_already_completed",
+                    "该菜单项已经记录完成，且库存扣减参数与原记录不一致",
+                    meal_log_id=stored_meal_log_id,
+                )
+            replay_food = db.scalar(
+                select(Food).where(Food.family_id == command.family_id, Food.id == stored_food_id)
+            )
+            if replay_food is None:
+                raise FoodPlanConflict(
+                    "food_plan_item_already_completed",
+                    "该菜单项已经记录完成",
+                    meal_log_id=stored_meal_log_id,
+                )
+            replay_linked_ingredient: Ingredient | None = None
+            if command.deduct_linked_ingredient and replay_food.linked_ingredient_id:
+                replay_linked_ingredient = db.scalar(
+                    select(Ingredient).where(
+                        Ingredient.family_id == command.family_id,
+                        Ingredient.id == replay_food.linked_ingredient_id,
+                    )
+                )
+            replay_ops = _build_plan_completion_deduction_ops(
+                command=command,
+                plan_item_id=stored_plan_item_id,
+                food=replay_food,
+                linked_ingredient=replay_linked_ingredient,
+                family_today=today_for_family(command.family_id),
+            )
+            if existing_inv_op.request_hash != _quantity_batch_request_hash(replay_ops):
+                raise FoodPlanConflict(
+                    "food_plan_item_already_completed",
+                    "该菜单项已经记录完成，且库存扣减参数与原记录不一致",
+                    meal_log_id=stored_meal_log_id,
+                )
+        elif existing_inv_op is not None:
+            raise FoodPlanConflict(
+                "food_plan_item_already_completed",
+                "该菜单项已经记录完成，且原记录包含库存扣减",
                 meal_log_id=stored_meal_log_id,
             )
         replayed_payload = _serialize_current_meal_log(
@@ -324,23 +450,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     deduction_ops: list[dict] = []
     if has_stock_deduction:
         assert locked_inventory_targets is not None
-        family_today = today_for_family(command.family_id)
-        qty = Decimal(str(command.deduct_quantity if command.deduct_quantity is not None else Decimal("1")))
-        if command.deduct_food_stock:
-            if not is_food_stock_managed(food):
-                raise ValueError(f"{food.name} 不是成品、速食或包装食品，不能随完成计划扣减成品库存")
-            deduction_ops.append(
-                {
-                    "operation_type": "consume",
-                    "target_type": "food",
-                    "food_id": food.id,
-                    "quantity": qty,
-                    "unit": command.deduct_unit or food_canonical_unit(food) or "份",
-                    "today": family_today,
-                    "note": f"完成菜单计划 {plan_item.id}",
-                    "enforce_one_decimal": False,
-                }
-            )
+        linked_ingredient: Ingredient | None = None
         if command.deduct_linked_ingredient:
             linked_id = food.linked_ingredient_id
             if not linked_id:
@@ -351,18 +461,13 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
                     "关联食材已变化，请刷新后重试",
                     code="inventory_targets_changed",
                 )
-            if not tracks_quantity(linked_ingredient):
-                raise PresenceStateRequiredError()
-            deduction_ops.append(
-                {
-                    "operation_type": "consume",
-                    "target_type": "ingredient",
-                    "ingredient_id": linked_ingredient.id,
-                    "quantity": qty,
-                    "unit": command.deduct_unit or linked_ingredient.default_unit,
-                    "today": family_today,
-                }
-            )
+        deduction_ops = _build_plan_completion_deduction_ops(
+            command=command,
+            plan_item_id=plan_item.id,
+            food=food,
+            linked_ingredient=linked_ingredient,
+            family_today=today_for_family(command.family_id),
+        )
 
     entry = MealEntryWrite(food_id=food.id, servings=Decimal("1"), note="")
 
@@ -417,7 +522,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
             family_id=command.family_id,
             actor_user_id=command.actor_user_id,
             operations=deduction_ops,
-            client_request_id=f"food-plan-complete:{plan_item.id}:{int(plan_item.row_version)}",
+            client_request_id=f"food-plan-complete:{plan_item.id}:{meal_log.id}:v{int(plan_item.row_version)}",
             now=now,
             lock_and_validate=lambda: locked_inventory_targets,
         )

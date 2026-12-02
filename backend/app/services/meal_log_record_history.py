@@ -679,13 +679,23 @@ def revert_record_operation(
     meal_log = db.scalar(
         select(MealLog)
         .where(MealLog.id == operation.meal_log_id, MealLog.family_id == family_id)
-        .options(selectinload(MealLog.food_entries))
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if meal_log is not None:
-        for entry in meal_log.food_entries:
+        locked_entries = list(
+            db.scalars(
+                select(MealLogFood)
+                .where(MealLogFood.meal_log_id == meal_log.id)
+                .order_by(MealLogFood.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        for entry in locked_entries:
             if entry.food_id in locked_foods:
                 set_committed_value(entry, "food", locked_foods[entry.food_id])
+        set_committed_value(meal_log, "food_entries", locked_entries)
 
     completed_plan_items = (
         list(

@@ -31,6 +31,65 @@ describe('inventoryOperationsApi', () => {
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('%E5%86%B7%E8%97%8F');
   });
 
+  it('normalizes decimal string quantities from reconciliation responses into numbers', async () => {
+    mockJsonFetch({
+      business_date: '2026-07-12',
+      business_timezone: 'Asia/Shanghai',
+      generated_at: '2026-07-12T08:00:00Z',
+      summary: { total_groups: 1, never_confirmed: 0, stale: 0, expired_physical_batches: 0 },
+      groups: [
+        {
+          kind: 'food',
+          food_id: 'food-milk',
+          food_name: '低温鲜奶',
+          row_version: '2',
+          stock_quantity: '5.00',
+          stock_unit: '盒',
+          expiry_date: '2026-07-20',
+          storage_location: '冷藏',
+          confirmation_status: 'current',
+          last_confirmed_at: null,
+          batches: [
+            {
+              inventory_item_id: 'b-1',
+              row_version: '1',
+              remaining_quantity: '2.00',
+              unit: '盒',
+              status: 'fresh',
+              purchase_date: '2026-07-10',
+              expiry_date: '2026-07-15',
+              storage_location: '冷藏',
+              notes: '',
+              confirmation_status: 'current',
+              last_confirmed_at: null,
+            },
+            {
+              inventory_item_id: 'b-2',
+              row_version: '1',
+              remaining_quantity: '3.00',
+              unit: '盒',
+              status: 'fresh',
+              purchase_date: '2026-07-11',
+              expiry_date: '2026-07-20',
+              storage_location: '冷藏',
+              notes: '',
+              confirmation_status: 'current',
+              last_confirmed_at: null,
+            },
+          ],
+        },
+      ],
+    });
+    const result = await inventoryOperationsApi.getInventoryReconciliation({ scope: 'all' });
+    const foodGroup = result.groups[0];
+    expect(foodGroup.kind).toBe('food');
+    if (foodGroup.kind === 'food') {
+      expect(foodGroup.stock_quantity).toBe(5);
+      expect(foodGroup.batches?.[0].remaining_quantity).toBe(2);
+      expect(foodGroup.batches?.[1].remaining_quantity).toBe(3);
+    }
+  });
+
   it('submits reconciliation payload', async () => {
     const payload = {
       client_request_id: 'recon-1',

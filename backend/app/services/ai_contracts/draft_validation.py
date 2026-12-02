@@ -612,7 +612,7 @@ def normalize_meal_log_draft(
         food = foods_by_id[food_id]
         food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
         stock_summary = food_stock_summaries[food.id]
-        current_quantity = normalize_food_stock_quantity(stock_summary.total_quantity or Decimal("0"))
+        current_quantity = quantize_quantity(stock_summary.total_quantity or Decimal("0"))
         effective_stock_unit = stock_summary.unit or (food.stock_unit or "")
         if "servings" in item:
             raw_servings = item.get("servings")
@@ -695,17 +695,20 @@ def normalize_meal_log_draft(
                 validate_food_stock_quantity_precision(stock_quantity, field_label=f"{food.name}扣减数量")
             stock_quantity = quantize_quantity(stock_quantity)
             deduct_in_default = quantize_quantity(deduct_in_default)
+            if deduct_in_default <= 0:
+                raise ValueError(f"{food.name}扣减数量换算后小于最小计量精度（0.01），请调整数量或单位")
             if phase == "proposal" and deduct_in_default > current_quantity:
                 raise ValueError(
                     f"{food.name}当前库存不足，最多可扣减 {_decimal_text(available_in_requested)}{stock_unit}"
                 )
+            after_in_requested = max(quantize_quantity(available_in_requested - stock_quantity), Decimal("0"))
             normalized_food.update(
                 {
                     "deductStock": True,
                     "stockQuantity": _decimal_text(stock_quantity),
                     "stockUnit": stock_unit,
-                    "stockCurrentQuantity": _decimal_text(current_quantity),
-                    "stockAfterQuantity": _decimal_text(max(current_quantity - deduct_in_default, Decimal("0"))),
+                    "stockCurrentQuantity": _decimal_text(quantize_quantity(available_in_requested)),
+                    "stockAfterQuantity": _decimal_text(after_in_requested),
                 }
             )
         normalized_foods.append(normalized_food)
@@ -1591,6 +1594,7 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
         food_canonical_unit,
         food_item_remaining_in_default,
         is_food_stock_managed,
+        load_food_stock_summaries,
     )
     from app.repos.media import get_food_media_map
 
@@ -1652,8 +1656,14 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
         else {}
     )
     today = today_for_family(family_id)
+    food_stock_summaries = (
+        load_food_stock_summaries(db, family_id=family_id, foods=foods.values(), today=today)
+        if foods
+        else {}
+    )
     normalized: list[dict[str, Any]] = []
     reserved_by_inventory_item: dict[str, Decimal] = {}
+    reserved_by_food_legacy: dict[str, Decimal] = {}
 
     for operation, (target_type, target_id) in zip(operations, resolved_targets, strict=True):
         action = str(operation.get("action") or "")
@@ -1729,7 +1739,7 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                     )
                 try:
                     requested = (
-                        quantity
+                        quantize_quantity(quantity)
                         if unit == canonical_unit
                         else convert_quantity_to_default_unit(
                             quantity,
@@ -1738,6 +1748,8 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                             unit,
                         )
                     )
+                    if quantity > 0 and requested <= 0:
+                        raise ValueError(f"{food.name} 消耗数量换算后小于最小计量精度（0.01），请调整数量或单位")
                     available_items = [
                         item
                         for item in candidate_items
@@ -1754,7 +1766,16 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                         )
                         for item in available_items
                     }
-                    available = sum(available_by_item.values(), Decimal("0"))
+                    use_legacy_summary = inventory_item is None and not candidate_items
+                    if use_legacy_summary:
+                        summary = food_stock_summaries[food.id]
+                        available = max(
+                            quantize_quantity(summary.usable_quantity)
+                            - reserved_by_food_legacy.get(food.id, Decimal("0")),
+                            Decimal("0"),
+                        )
+                    else:
+                        available = sum(available_by_item.values(), Decimal("0"))
                     record["batchOptions"] = [
                         {
                             "id": item.id,
@@ -1797,15 +1818,20 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                         )
                     )
                     raise ValueError(f"{food.name} 当前最多只能消费 {float(available_in_unit):g}{unit}")
-                remaining_to_reserve = requested
-                for item in available_items:
-                    if remaining_to_reserve <= 0:
-                        break
-                    reservation = min(available_by_item[item.id], remaining_to_reserve)
-                    reserved_by_inventory_item[item.id] = (
-                        reserved_by_inventory_item.get(item.id, Decimal("0")) + reservation
+                if use_legacy_summary:
+                    reserved_by_food_legacy[food.id] = (
+                        reserved_by_food_legacy.get(food.id, Decimal("0")) + requested
                     )
-                    remaining_to_reserve -= reservation
+                else:
+                    remaining_to_reserve = requested
+                    for item in available_items:
+                        if remaining_to_reserve <= 0:
+                            break
+                        reservation = min(available_by_item[item.id], remaining_to_reserve)
+                        reserved_by_inventory_item[item.id] = (
+                            reserved_by_inventory_item.get(item.id, Decimal("0")) + reservation
+                        )
+                        remaining_to_reserve -= reservation
             else:
                 if inventory_item is None:
                     raise ValueError("销毁操作必须指定库存批次")

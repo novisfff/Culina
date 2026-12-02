@@ -205,9 +205,11 @@ export async function invalidateAfterMealRecorded(
   }
   if (options.deductedStock) {
     keys.push(
+      queryKeys.ingredients,
       queryKeys.inventory,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
+      queryKeys.recipeDiscovery,
     );
   }
   await invalidateMany(queryClient, keys);
@@ -243,9 +245,11 @@ export async function invalidateAfterMealRecordReverted(
   }
   if (options.revertedStock) {
     keys.push(
+      queryKeys.ingredients,
       queryKeys.inventory,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
+      queryKeys.recipeDiscovery,
     );
   }
   await invalidateMany(queryClient, keys);
@@ -267,9 +271,11 @@ export async function invalidateAfterFoodPlanCompleted(
   if (options.deductedStock) {
     keys.push(
       queryKeys.foods,
+      queryKeys.ingredients,
       queryKeys.inventory,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
+      queryKeys.recipeDiscovery,
     );
   }
   await invalidateMany(queryClient, keys);
@@ -285,6 +291,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.inventory,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
+    queryKeys.inventoryOperations,
     queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.recipeStats,

@@ -27,7 +27,7 @@ from app.services.food_inventory import (
     is_food_stock_managed,
 )
 from app.services.inventory_operations import require_inventory_item
-from app.services.inventory_usage import tracks_quantity
+from app.services.inventory_usage import remaining_quantity, tracks_quantity
 from app.services.serializers import serialize_ai_approval_request, serialize_ai_task_draft
 from app.services.ai_timeline import AITimelineService
 
@@ -42,12 +42,13 @@ def build_batch_backed_quick_operation(
     family_id: str,
 ) -> dict[str, Any]:
     del family_id
-    available = max(Decimal(str(matched_item.get("quantity") or 0)), Decimal("0"))
+    available = max(remaining_quantity(item), Decimal("0"))
     if available <= 0:
         raise ValueError("该库存批次已无剩余数量")
     quantity = Decimal("1") if action != "dispose" else available
     if action == "consume":
         quantity = min(quantity, available)
+    resolved_unit = item.unit or str(matched_item.get("unit") or "").strip()
     if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
         return {
             "action": action,
@@ -55,7 +56,7 @@ def build_batch_backed_quick_operation(
             "foodId": item.food_id,
             "inventoryItemId": item.id,
             "quantity": float(quantity),
-            "unit": str(matched_item.get("unit") or item.unit),
+            "unit": resolved_unit,
             "reason": "用户从库存卡发起销毁" if action == "dispose" else "",
         }
     return {
@@ -64,7 +65,7 @@ def build_batch_backed_quick_operation(
         "ingredientId": item.ingredient_id,
         "inventoryItemId": item.id,
         "quantity": float(quantity),
-        "unit": str(matched_item.get("unit") or item.unit),
+        "unit": resolved_unit,
         "reason": "用户从库存卡发起销毁" if action == "dispose" else "",
     }
 

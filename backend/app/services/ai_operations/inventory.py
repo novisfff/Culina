@@ -13,18 +13,24 @@ from app.core.enums import InventoryTargetType
 from app.core.utils import utcnow
 from app.models.domain import (
     AIMessage,
+    Food,
     IngredientInventoryState,
     InventoryItem,
     InventoryOperation,
 )
 from app.services.ai_contracts.errors import AIConflictError
 from app.services.ai_contracts.inventory_projections import (
+    decimal_text,
     entity_media_map,
     inventory_record,
     inventory_state_record,
 )
 from app.services.clock import today_for_family
-from app.services.food_inventory import food_canonical_unit, is_food_stock_managed
+from app.services.food_inventory import (
+    food_canonical_unit,
+    is_food_stock_managed,
+    load_food_stock_summaries,
+)
 from app.services.ingredient_inventory_state import PresenceStateRequiredError
 from app.services.inventory_expiry_actions import STALE_INVENTORY_DETAIL
 from app.services.inventory_operation_locking import (
@@ -551,6 +557,57 @@ def refresh_inventory_result_card(
         media_map.update(entity_media_map(db, family_id=family_id, entity_types={"food"}, entity_ids=food_ids))
     today = today_for_family(family_id)
     records = {item.id: inventory_record(item, media_map, today=today) for item in rows}
+    affected_food_ids = list(
+        dict.fromkeys(
+            [
+                *[str(item.food_id) for item in rows if item.food_id],
+                *[str(operation.get("food_id")) for operation in operations if operation.get("food_id")],
+            ]
+        )
+    )
+    food_summary_updates: dict[str, dict[str, Any]] = {}
+    if affected_food_ids:
+        affected_foods = list(
+            db.scalars(
+                select(Food).where(
+                    Food.family_id == family_id,
+                    Food.id.in_(affected_food_ids),
+                )
+            )
+        )
+        summaries = load_food_stock_summaries(
+            db,
+            family_id=family_id,
+            foods=affected_foods,
+            today=today,
+        )
+        for food in affected_foods:
+            summary = summaries.get(food.id)
+            if summary is None:
+                continue
+            total_qty = summary.total_quantity or Decimal("0")
+            earliest_expiry = summary.earliest_expiry_date
+            days_until_expiry = (earliest_expiry - today).days if earliest_expiry else None
+            threshold = food.default_low_stock_threshold
+            is_low_stock = threshold is not None and threshold > 0 and total_qty <= threshold
+            display_status = (
+                "expired"
+                if days_until_expiry is not None and days_until_expiry < 0 and summary.all_active_expired
+                else "expiring"
+                if days_until_expiry is not None and days_until_expiry <= 7 and total_qty > 0
+                else "low_stock"
+                if is_low_stock
+                else "available"
+            )
+            food_summary_updates[food.id] = {
+                "quantity": decimal_text(total_qty),
+                "unit": summary.unit or food_canonical_unit(food) or "份",
+                "displayStatus": display_status,
+                "expiryDate": earliest_expiry.isoformat() if earliest_expiry else None,
+                "daysUntilExpiry": days_until_expiry,
+                "storageLocation": summary.primary_storage_location,
+                "rowVersion": int(food.row_version),
+            }
     state_rows = list(
         db.scalars(
             select(IngredientInventoryState)
@@ -574,15 +631,54 @@ def refresh_inventory_result_card(
         record = inventory_state_record(state, ingredient, state_media_map, today=today)
         records[str(record["id"])] = record
     operation_by_item: dict[str, dict[str, Any]] = {}
+    operation_by_food: dict[str, dict[str, Any]] = {}
     for operation in operations:
-        for item_id in [operation.get("inventory_item_id"), *(operation.get("affected_item_ids") or [])]:
-            if item_id:
-                operation_by_item[str(item_id)] = {
+        handled_at = utcnow().isoformat()
+        food_op_id = str(operation.get("food_id") or "")
+        if food_op_id:
+            operation_by_food[food_op_id] = {
+                "action": operation.get("operation"),
+                "quantity": operation.get("quantity"),
+                "unit": operation.get("unit"),
+                "reason": operation.get("reason"),
+                "handledAt": handled_at,
+                "handledBy": user_id,
+            }
+        affected_details = [
+            entry
+            for entry in (operation.get("affected_items") or [])
+            if isinstance(entry, dict) and entry.get("inventory_item_id")
+        ]
+        if affected_details:
+            for entry in affected_details:
+                item_id = str(entry["inventory_item_id"])
+                per_batch_qty = (
+                    entry.get("quantity")
+                    if entry.get("quantity") is not None
+                    else (operation.get("quantity") if len(affected_details) == 1 else None)
+                )
+                operation_by_item[item_id] = {
                     "action": operation.get("operation"),
-                    "quantity": operation.get("quantity"),
+                    "quantity": per_batch_qty,
+                    "unit": entry.get("unit") or operation.get("unit"),
+                    "reason": operation.get("reason"),
+                    "handledAt": handled_at,
+                    "handledBy": user_id,
+                }
+        else:
+            fallback_ids = [
+                str(item_id)
+                for item_id in [operation.get("inventory_item_id"), *(operation.get("affected_item_ids") or [])]
+                if item_id
+            ]
+            unique_ids = list(dict.fromkeys(fallback_ids))
+            for item_id in unique_ids:
+                operation_by_item[item_id] = {
+                    "action": operation.get("operation"),
+                    "quantity": operation.get("quantity") if len(unique_ids) == 1 else None,
                     "unit": operation.get("unit"),
                     "reason": operation.get("reason"),
-                    "handledAt": utcnow().isoformat(),
+                    "handledAt": handled_at,
                     "handledBy": user_id,
                 }
         state_id = operation.get("state_id")
@@ -592,7 +688,7 @@ def refresh_inventory_result_card(
                 "quantity": operation.get("quantity"),
                 "unit": operation.get("unit"),
                 "reason": operation.get("reason"),
-                "handledAt": utcnow().isoformat(),
+                "handledAt": handled_at,
                 "handledBy": user_id,
             }
 
@@ -603,17 +699,59 @@ def refresh_inventory_result_card(
             continue
         card_data = dict(card.get("data") or {})
         current_items = [item for item in card_data.get("items") or [] if isinstance(item, dict)]
-        current_ids = {str(item.get("id") or "") for item in current_items}
+        represented_batch_ids: set[str] = set()
+        represented_food_summary_ids: set[str] = set()
         refreshed_items = []
         for item in current_items:
             item_id = str(item.get("id") or "")
-            refreshed = records.get(item_id)
-            if refreshed is None:
+            inv_item_id = str(item.get("inventoryItemId") or "")
+            item_food_id = str(item.get("foodId") or "")
+            is_food_summary_row = (
+                bool(item_food_id)
+                and item.get("sourceType") == "food"
+                and (item_id == f"food:{item_food_id}" or not inv_item_id)
+            )
+            if is_food_summary_row and item_food_id in food_summary_updates:
+                represented_food_summary_ids.add(item_food_id)
+                if inv_item_id:
+                    represented_batch_ids.add(inv_item_id)
+                refreshed_items.append(
+                    {
+                        **item,
+                        **food_summary_updates[item_food_id],
+                        "lastOperation": operation_by_food.get(item_food_id),
+                    }
+                )
+                continue
+            matched_record_key = (
+                item_id
+                if item_id in records
+                else inv_item_id
+                if inv_item_id and inv_item_id in records
+                else None
+            )
+            if matched_record_key is None:
+                if item_id:
+                    represented_batch_ids.add(item_id)
+                if inv_item_id:
+                    represented_batch_ids.add(inv_item_id)
                 refreshed_items.append(item)
                 continue
-            refreshed_items.append({**refreshed, "lastOperation": operation_by_item.get(item_id)})
+            represented_batch_ids.add(matched_record_key)
+            if item_id:
+                represented_batch_ids.add(item_id)
+            if inv_item_id:
+                represented_batch_ids.add(inv_item_id)
+            refreshed = {**records[matched_record_key]}
+            if item_id and item_id != matched_record_key:
+                refreshed["id"] = item_id
+            refreshed["lastOperation"] = operation_by_item.get(matched_record_key)
+            refreshed_items.append(refreshed)
         for item_id, record in records.items():
-            if item_id not in current_ids and len(refreshed_items) < 6:
+            record_food_id = str(record.get("foodId") or "")
+            if record_food_id and record_food_id in represented_food_summary_ids:
+                continue
+            if item_id not in represented_batch_ids and len(refreshed_items) < 6:
                 refreshed_items.append({**record, "lastOperation": operation_by_item.get(item_id)})
         card_data["items"] = refreshed_items
         replacements.append({**part, "card": {**card, "data": card_data}})

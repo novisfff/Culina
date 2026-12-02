@@ -203,7 +203,13 @@ export function AiInventoryOperationEditor({
 
       <AiDraftSection
         title="变更内容"
-        description="核对食材、变更方式和库存信息。"
+        description={
+          operations.every((item) => item.targetType === 'food')
+            ? '核对成品食物、变更方式和库存信息。'
+            : operations.some((item) => item.targetType === 'food')
+              ? '核对食材或成品、变更方式和库存信息。'
+              : '核对食材、变更方式和库存信息。'
+        }
         className="ai-inventory-operation-items-section"
       >
         <div className="ai-inventory-operation-list">
@@ -211,7 +217,7 @@ export function AiInventoryOperationEditor({
             const action = item.action || 'consume';
             const targetId = item.targetType === 'food' ? (item.foodId ?? '') : (item.ingredientId ?? '');
             const inventoryItemId = item.inventoryItemId ?? '';
-            const detailKey = `${action}-${inventoryItemId || targetId}-${index}`;
+            const detailKey = `${action}-${item.targetType}-${targetId || 'unknown'}-${index}`;
             const batchOptions = item.batchOptions;
             const canUseAutomaticBatch = item.expectedInventoryItemRowVersion == null;
             const image = item.image;
