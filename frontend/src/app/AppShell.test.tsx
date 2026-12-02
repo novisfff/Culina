@@ -289,6 +289,8 @@ describe('AppNotificationCenter', () => {
     click(view.querySelector('.app-notification-trigger'));
     const popover = view.querySelector('.app-notification-popover');
     expect(popover?.getAttribute('aria-label')).toBe('通知');
+    expect(popover?.getAttribute('aria-live')).toBeNull();
+    expect(popover?.querySelector('.app-notification-summary')?.getAttribute('aria-live')).toBe('polite');
     expect(Array.from(view.querySelectorAll('.app-notification-group-title')).map((node) => node.textContent)).toEqual([
       '需要处理',
       '进行中',

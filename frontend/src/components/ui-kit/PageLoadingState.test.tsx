@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { PageLoadingState } from './PageLoadingState';
 
 describe('PageLoadingState', () => {
@@ -19,5 +19,21 @@ describe('PageLoadingState', () => {
 
     expect(screen.getByText('正在准备')).toBeVisible();
     expect(screen.getByRole('heading', { name: '首页' })).toBeVisible();
+  });
+
+  it('renders an optional escape action while workspace data is syncing', () => {
+    const onBack = vi.fn();
+    render(
+      <PageLoadingState
+        title="家庭厨房"
+        description="正在同步家庭数据，请稍候。"
+        action={<button type="button" onClick={onBack}>返回首页</button>}
+      />,
+    );
+
+    const backButton = screen.getByRole('button', { name: '返回首页' });
+    expect(backButton).toBeVisible();
+    fireEvent.click(backButton);
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

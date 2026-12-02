@@ -336,4 +336,240 @@ describe('GlobalSearchOverlay', () => {
     expect(document.querySelector('.global-search-content')).toBeNull();
     expect(document.body.textContent).not.toContain('适合炒蛋');
   });
+
+  it('shows an error state with retry when search fails and recovers on retry', async () => {
+    const searchSpy = vi.spyOn(api, 'search')
+      .mockRejectedValueOnce(new Error('网络暂时不稳定'))
+      .mockResolvedValueOnce({
+        items: [
+          {
+            entity_type: 'recipe',
+            entity_id: recipe.id,
+            score: 2.6,
+            keyword_score: 1,
+            semantic_score: 0.7,
+            business_score: 0,
+            match_reason: ['名称匹配'],
+            entity: recipe,
+          },
+        ],
+        total: 1,
+        query: '番茄',
+        search_mode: 'keyword',
+        degraded: false,
+      });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient = client;
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open onClose={vi.fn()} onSelect={vi.fn()} />
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    changeInput(document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!, '番茄');
+    await waitForSearchRequest();
+
+    await waitForBodyText('搜索暂时不可用');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('网络暂时不稳定');
+
+    const retryButton = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent?.trim() === '重试搜索');
+    expect(retryButton).toBeTruthy();
+
+    await act(async () => {
+      retryButton?.click();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(searchSpy).toHaveBeenCalledTimes(2);
+    await waitForBodyText('番茄炒蛋');
+  });
+
+  it('navigates results with ArrowDown/ArrowUp/Enter and restores focus on Escape', async () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    vi.spyOn(api, 'search').mockResolvedValue({
+      items: [
+        {
+          entity_type: 'ingredient',
+          entity_id: ingredient.id,
+          score: 2.9,
+          keyword_score: 1,
+          semantic_score: 0.8,
+          business_score: 0,
+          match_reason: ['名称匹配'],
+          entity: ingredient,
+        },
+        {
+          entity_type: 'recipe',
+          entity_id: recipe.id,
+          score: 2.6,
+          keyword_score: 1,
+          semantic_score: 0.7,
+          business_score: 0,
+          match_reason: ['食材匹配'],
+          entity: recipe,
+        },
+      ],
+      total: 2,
+      query: '番茄',
+      search_mode: 'hybrid',
+      degraded: false,
+    });
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = '打开搜索';
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient = client;
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open onClose={onClose} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!;
+    changeInput(input, '番茄');
+    await waitForSearchRequest();
+    await waitForBodyText('番茄炒蛋');
+
+    expect(document.querySelector('[role="listbox"]')).toBeTruthy();
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(options).toHaveLength(2);
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(options[0]?.getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(options[1]?.getAttribute('aria-selected')).toBe('true');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[1]?.id);
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({
+      entityType: 'recipe',
+      entityId: recipe.id,
+    }));
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open={false} onClose={onClose} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+    });
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('blocks keyboard selection of hidden cached results when a repeat search fails', async () => {
+    const onSelect = vi.fn();
+    vi.spyOn(api, 'search')
+      .mockResolvedValueOnce({
+        items: [
+          {
+            entity_type: 'ingredient',
+            entity_id: ingredient.id,
+            score: 2.9,
+            keyword_score: 1,
+            semantic_score: 0.8,
+            business_score: 0,
+            match_reason: ['名称匹配'],
+            entity: ingredient,
+          },
+        ],
+        total: 1,
+        query: '番茄',
+        search_mode: 'hybrid',
+        degraded: false,
+      })
+      .mockRejectedValueOnce(new Error('搜索服务临时繁忙'));
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient = client;
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open onClose={vi.fn()} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    changeInput(document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!, '番茄');
+    await waitForSearchRequest();
+    await waitForBodyText('番茄');
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open={false} onClose={vi.fn()} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+    });
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open onClose={vi.fn()} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!;
+    changeInput(input, '番茄');
+    await waitForSearchRequest();
+    await waitForBodyText('搜索暂时不可用');
+
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+    expect(input.getAttribute('aria-controls')).toBeNull();
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });
