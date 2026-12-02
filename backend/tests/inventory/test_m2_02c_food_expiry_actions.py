@@ -35,6 +35,10 @@ from app.models.domain import (
 )
 from app.services.clock import today_for_family
 from app.services.food_inventory import deterministic_m2_food_batch_id
+from app.services.search.indexing import (
+    upsert_food_search_document,
+    upsert_ingredient_search_document,
+)
 
 
 @pytest.fixture()
@@ -586,3 +590,292 @@ def test_food_correct_expiry_date_updates_batch_food_summary_and_handles_missing
             )
         )
         assert len(jobs) >= 1
+
+
+def test_list_inventory_drops_cross_family_parent_pointer_and_paginates_search_past_unstocked_foods(
+    m2_02c_ctx: dict,
+) -> None:
+    client: TestClient = m2_02c_ctx["client"]
+    SessionLocal = m2_02c_ctx["SessionLocal"]
+    family_id: str = m2_02c_ctx["family_id"]
+    today: date = m2_02c_ctx["today"]
+
+    with SessionLocal() as db:
+        # Synthetic cross-family parent mismatch: batch belongs to family-02c but points to other family's food.
+        db.add(
+            InventoryItem(
+                id="inv-cross-family-food-leak",
+                family_id=family_id,
+                target_type=InventoryTargetType.FOOD.value,
+                ingredient_id=None,
+                food_id="food-other-family-02c",
+                quantity=Decimal("1.00"),
+                consumed_quantity=Decimal("0.00"),
+                disposed_quantity=Decimal("0.00"),
+                unit="杯",
+                status=InventoryStatus.FRESH,
+                purchase_date=today - timedelta(days=1),
+                expiry_date=today + timedelta(days=2),
+                storage_location="冷藏",
+                notes="",
+                low_stock_threshold=Decimal("0.00"),
+                created_by=m2_02c_ctx["user_id"],
+                updated_by=m2_02c_ctx["user_id"],
+            )
+        )
+        # 105 unstocked takeout foods matching "可可" + 1 stocked ingredient whose category matches "可可".
+        takeout_foods: list[Food] = []
+        for idx in range(105):
+            takeout = Food(
+                id=f"food-takeout-cocoa-{idx:03d}",
+                family_id=family_id,
+                name=f"可可奶茶{idx:03d}",
+                type=FoodType.TAKEOUT,
+                category="饮品",
+                default_unit="杯",
+                default_storage="常温",
+                unit_conversions=[],
+                created_by=m2_02c_ctx["user_id"],
+                updated_by=m2_02c_ctx["user_id"],
+            )
+            takeout_foods.append(takeout)
+            db.add(takeout)
+        cocoa_ing = Ingredient(
+            id="ing-cocoa-stocked",
+            family_id=family_id,
+            name="烘培粉",
+            category="可可",
+            default_unit="克",
+            unit_conversions=[],
+            quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            default_storage="常温",
+            default_expiry_mode=IngredientExpiryMode.DAYS,
+            default_expiry_days=30,
+            notes="",
+            created_by=m2_02c_ctx["user_id"],
+            updated_by=m2_02c_ctx["user_id"],
+        )
+        db.add(cocoa_ing)
+        db.flush()
+        for takeout in takeout_foods:
+            upsert_food_search_document(db, takeout)
+        upsert_ingredient_search_document(db, cocoa_ing)
+        db.add(
+            InventoryItem(
+                id="inv-cocoa-stocked",
+                family_id=family_id,
+                target_type=InventoryTargetType.INGREDIENT.value,
+                ingredient_id=cocoa_ing.id,
+                food_id=None,
+                quantity=Decimal("200.00"),
+                consumed_quantity=Decimal("0.00"),
+                disposed_quantity=Decimal("0.00"),
+                unit="克",
+                status=InventoryStatus.FRESH,
+                purchase_date=today - timedelta(days=1),
+                expiry_date=today + timedelta(days=20),
+                storage_location="常温",
+                notes="",
+                low_stock_threshold=Decimal("0.00"),
+                created_by=m2_02c_ctx["user_id"],
+                updated_by=m2_02c_ctx["user_id"],
+            )
+        )
+        db.commit()
+
+    # Cross-family parent food must never leak into GET /api/inventory.
+    resp = client.get("/api/inventory")
+    assert resp.status_code == 200, resp.text
+    ids = {row["id"] for row in resp.json()}
+    assert "inv-cross-family-food-leak" not in ids
+    assert all(row.get("food_id") != "food-other-family-02c" for row in resp.json())
+
+    # Search q="可可" must paginate past 105 unstocked takeout foods to return the stocked ingredient batch.
+    search_resp = client.get("/api/inventory", params={"q": "可可"})
+    assert search_resp.status_code == 200, search_resp.text
+    assert [row["id"] for row in search_resp.json()] == ["inv-cocoa-stocked"]
+
+
+def test_food_expiry_actions_version_409_wins_over_unmanaged_type_stale_backfill_cross_family_and_noop_patch(
+    m2_02c_ctx: dict,
+) -> None:
+    client: TestClient = m2_02c_ctx["client"]
+    SessionLocal = m2_02c_ctx["SessionLocal"]
+    family_id: str = m2_02c_ctx["family_id"]
+    today: date = m2_02c_ctx["today"]
+    snooze_date = (today + timedelta(days=3)).isoformat()
+
+    # 1. Cross-family food_id / batch rejected with 400 on all 3 endpoints.
+    assert client.post(
+        "/api/inventory/snooze-expiry-alerts",
+        json={
+            "action": "retain_expired",
+            "food_id": "food-other-family-02c",
+            "items": [{"inventory_item_id": "inv-other-family-milk", "expected_row_version": 1}],
+            "snoozed_until": snooze_date,
+        },
+    ).status_code == 400
+    assert client.post(
+        "/api/inventory/dispose-expired",
+        json={
+            "food_id": "food-other-family-02c",
+            "items": [{"inventory_item_id": "inv-other-family-milk", "expected_row_version": 1}],
+        },
+    ).status_code == 400
+    assert client.patch(
+        "/api/inventory/inv-other-family-milk/expiry-date",
+        json={"expiry_date": (today + timedelta(days=5)).isoformat(), "expected_row_version": 1},
+    ).status_code == 400
+
+    # 2. Stale M2 backfill batch rejected with 409 on all 3 endpoints.
+    with SessionLocal() as db:
+        stale_food = Food(
+            id="food-stale-02c-ops",
+            family_id=family_id,
+            name="陈旧回填豆乳",
+            type=FoodType.PACKAGED,
+            category="饮品",
+            default_unit="盒",
+            stock_unit="盒",
+            stock_quantity=Decimal("5.00"),
+            default_storage="冷藏",
+            storage_location="冷藏",
+            expiry_date=today + timedelta(days=5),
+            unit_conversions=[],
+            created_by=m2_02c_ctx["user_id"],
+            updated_by=m2_02c_ctx["user_id"],
+        )
+        db.add(stale_food)
+        db.flush()
+        stale_batch_id = deterministic_m2_food_batch_id(stale_food.id)
+        db.add(
+            InventoryItem(
+                id=stale_batch_id,
+                family_id=family_id,
+                target_type=InventoryTargetType.FOOD.value,
+                ingredient_id=None,
+                food_id=stale_food.id,
+                quantity=Decimal("2.00"),
+                consumed_quantity=Decimal("0.00"),
+                disposed_quantity=Decimal("0.00"),
+                unit="盒",
+                status=InventoryStatus.FRESH,
+                purchase_date=today - timedelta(days=3),
+                expiry_date=today - timedelta(days=1),
+                storage_location="冷藏",
+                notes="",
+                low_stock_threshold=Decimal("0.00"),
+                created_by=m2_02c_ctx["user_id"],
+                updated_by=m2_02c_ctx["user_id"],
+            )
+        )
+        db.commit()
+
+    assert client.post(
+        "/api/inventory/snooze-expiry-alerts",
+        json={
+            "action": "retain_expired",
+            "food_id": "food-stale-02c-ops",
+            "items": [{"inventory_item_id": stale_batch_id, "expected_row_version": 1}],
+            "snoozed_until": snooze_date,
+        },
+    ).status_code == 409
+    assert client.post(
+        "/api/inventory/dispose-expired",
+        json={
+            "food_id": "food-stale-02c-ops",
+            "items": [{"inventory_item_id": stale_batch_id, "expected_row_version": 1}],
+        },
+    ).status_code == 409
+    assert client.patch(
+        f"/api/inventory/{stale_batch_id}/expiry-date",
+        json={"expiry_date": (today + timedelta(days=7)).isoformat(), "expected_row_version": 1},
+    ).status_code == 409
+
+    # 3. Repeated PATCH with unchanged expiry_date and no snooze/review is an idempotent no-op.
+    original_expiry = (today - timedelta(days=1)).isoformat()
+    with SessionLocal() as db:
+        milk_before = db.get(Food, m2_02c_ctx["food_id"])
+        assert milk_before is not None
+        version_before = milk_before.row_version
+        logs_before = len(
+            list(
+                db.scalars(
+                    select(ActivityLog).where(
+                        ActivityLog.family_id == family_id,
+                        ActivityLog.entity_id == "inv-milk-expired",
+                    )
+                )
+            )
+        )
+    noop_resp = client.patch(
+        "/api/inventory/inv-milk-expired/expiry-date",
+        json={"expiry_date": original_expiry, "expected_row_version": 1},
+    )
+    assert noop_resp.status_code == 200, noop_resp.text
+    assert noop_resp.json()["row_version"] == 1
+    with SessionLocal() as db:
+        milk_after = db.get(Food, m2_02c_ctx["food_id"])
+        assert milk_after is not None and milk_after.row_version == version_before
+        logs_after = len(
+            list(
+                db.scalars(
+                    select(ActivityLog).where(
+                        ActivityLog.family_id == family_id,
+                        ActivityLog.entity_id == "inv-milk-expired",
+                    )
+                )
+            )
+        )
+        assert logs_after == logs_before
+
+    # 4. Food transitions to takeout while batch version advances to v2 -> stale v1 returns 409, current v2 returns 400.
+    with SessionLocal() as db:
+        milk = db.get(Food, m2_02c_ctx["food_id"])
+        batch = db.get(InventoryItem, "inv-milk-expired")
+        assert milk is not None and batch is not None
+        batch.disposed_quantity = Decimal("1.00")
+        milk.type = FoodType.TAKEOUT
+        db.commit()
+        assert batch.row_version == 2
+
+    for method, url, body in (
+        (
+            "post",
+            "/api/inventory/snooze-expiry-alerts",
+            {
+                "action": "retain_expired",
+                "food_id": m2_02c_ctx["food_id"],
+                "items": [{"inventory_item_id": "inv-milk-expired", "expected_row_version": 1}],
+                "snoozed_until": snooze_date,
+            },
+        ),
+        (
+            "post",
+            "/api/inventory/dispose-expired",
+            {
+                "food_id": m2_02c_ctx["food_id"],
+                "items": [{"inventory_item_id": "inv-milk-expired", "expected_row_version": 1}],
+            },
+        ),
+        (
+            "patch",
+            "/api/inventory/inv-milk-expired/expiry-date",
+            {"expiry_date": (today + timedelta(days=4)).isoformat(), "expected_row_version": 1},
+        ),
+    ):
+        resp = getattr(client, method)(url, json=body)
+        assert resp.status_code == 409, f"{method} {url} expected 409, got {resp.status_code}: {resp.text}"
+
+    # With current row_version=2, unmanaged food returns 400.
+    assert client.patch(
+        "/api/inventory/inv-milk-expired/expiry-date",
+        json={"expiry_date": (today + timedelta(days=4)).isoformat(), "expected_row_version": 2},
+    ).status_code == 400
+    assert client.post(
+        "/api/inventory/dispose-expired",
+        json={
+            "food_id": m2_02c_ctx["food_id"],
+            "items": [{"inventory_item_id": "inv-milk-expired", "expected_row_version": 2}],
+        },
+    ).status_code == 400

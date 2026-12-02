@@ -435,7 +435,7 @@ describe('InventoryActionDialog', () => {
     expect(view.textContent).not.toContain('user-linran');
   });
 
-  it('keeps the dialog open and shows conflict/review-again state after ApiError 409', async () => {
+  it('clears selection on conflict/review-again and only submits explicitly re-selected batches', async () => {
     const onDispose = vi.fn(async () => {
       throw new ApiError({
         status: 409,
@@ -454,12 +454,25 @@ describe('InventoryActionDialog', () => {
     expect(view.textContent).toContain('家人刚刚改动了这批库存');
     expect(view.querySelector('.workspace-overlay-root')).not.toBeNull();
 
+    // Must start with zero batches checked so conflict recovery never silently widens disposal scope.
+    const checkboxes = Array.from(view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(checkboxes.length).toBeGreaterThanOrEqual(2);
+    expect(checkboxes.every((box) => !box.checked)).toBe(true);
+    const primaryBeforeSelect = Array.from(view.querySelectorAll<HTMLButtonElement>('button')).find((btn) =>
+      btn.textContent?.includes('丢弃所选库存'),
+    );
+    expect(primaryBeforeSelect?.disabled).toBe(true);
+
+    // Explicitly re-check only the first expired batch and submit.
+    await act(async () => {
+      checkboxes[0]!.click();
+    });
     clickButton(view, '丢弃所选库存');
     await act(async () => {
       clickButton(view, '确认丢弃');
     });
 
-    expect(onDispose).toHaveBeenCalled();
+    expect(onDispose).toHaveBeenCalledWith([{ inventory_item_id: 'expired-a', expected_row_version: 1 }]);
     expect(onClose).not.toHaveBeenCalled();
     expect(view.querySelector('.workspace-overlay-root')).not.toBeNull();
   });

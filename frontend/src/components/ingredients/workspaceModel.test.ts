@@ -2257,5 +2257,37 @@ describe('ingredient workspace model', () => {
       referenceDate: '2026-03-20',
     });
     expect(priorityGroups.map((group) => group.id)).toEqual([`expiry:${tomato.id}`]);
+
+    const unifiedPriorityGroups = buildIngredientPriorityActionGroups({
+      ingredients: [tomato],
+      foods: [
+        {
+          id: 'food-milk',
+          family_id: 'family-1',
+          name: '巴氏鲜牛奶',
+          type: 'readyMade',
+          category: '饮品',
+          flavor_tags: [],
+          suitable_meal_types: ['breakfast'],
+          source_name: '',
+          purchase_source: '',
+          scene: '',
+          images: [],
+          notes: '',
+          routine_note: '',
+          stock_unit: '盒',
+          storage_location: '冷藏',
+          default_unit: '盒',
+          default_storage: '冷藏',
+          favorite: false,
+          row_version: 1,
+          created_at: '2026-03-18T10:00:00Z',
+          updated_at: '2026-03-18T10:00:00Z',
+        },
+      ],
+      inventoryItems: mixedInventory,
+      referenceDate: '2026-03-20',
+    });
+    expect(unifiedPriorityGroups.map((group) => group.id)).toEqual(['expiry:food:food-milk', `expiry:${tomato.id}`]);
   });
 });

@@ -290,6 +290,20 @@ function sumPositiveNonExpiredFoodAvailableQuantity(
 ) {
   const foodBatches = inventoryItems.filter((item) => isFoodInventoryItem(item) && item.food_id === food.id);
   const canonicalUnit = (food.default_unit || food.stock_unit || foodBatches[0]?.unit || '').trim();
+  // During the M2-02C -> M2-03 upgrade window, stale untouched M2 backfill rows are hidden
+  // by GET /api/inventory while GET /api/foods still exposes authoritative legacy stock_quantity.
+  // When no batches are present at all, fall back to non-expired legacy stock_quantity.
+  if (foodBatches.length === 0) {
+    const legacyQty =
+      typeof food.stock_quantity === 'number' && Number.isFinite(food.stock_quantity) && food.stock_quantity > 0
+        ? food.stock_quantity
+        : 0;
+    const isLegacyExpired = Boolean(food.expiry_date && food.expiry_date.slice(0, 10) < referenceDate);
+    return {
+      unit: canonicalUnit,
+      quantity: isLegacyExpired ? 0 : Number(legacyQty.toFixed(2)),
+    };
+  }
   return {
     unit: canonicalUnit,
     quantity: getIngredientAvailableQuantityInDefault(
@@ -473,6 +487,14 @@ function buildFoodExpiryGroup(
   });
 }
 
+function formatLowStockDetail(availableQuantity: number, unit: string, threshold: number) {
+  const thresholdPhrase =
+    availableQuantity < threshold
+      ? `低于提醒值 ${formatQuantityValue(threshold)} ${unit}`
+      : `已达提醒值 ${formatQuantityValue(threshold)} ${unit}`;
+  return `当前 ${formatQuantityValue(availableQuantity)} ${unit}，${thresholdPhrase}`;
+}
+
 function buildLowStockGroup(
   ingredient: Ingredient,
   availableQuantity: number,
@@ -488,7 +510,7 @@ function buildLowStockGroup(
     unit,
     threshold,
     title: `${ingredient.name}库存不足`,
-    detail: `当前 ${formatQuantityValue(availableQuantity)} ${unit}，低于提醒值 ${formatQuantityValue(threshold)} ${unit}`,
+    detail: formatLowStockDetail(availableQuantity, unit, threshold),
     primaryAction: 'add_shopping',
   };
 }
@@ -512,7 +534,7 @@ function buildFoodLowStockGroup(
     unit: resolvedUnit,
     threshold,
     title: `${food.name}库存不足`,
-    detail: `当前 ${formatQuantityValue(availableQuantity)} ${resolvedUnit}，低于提醒值 ${formatQuantityValue(threshold)} ${resolvedUnit}`,
+    detail: formatLowStockDetail(availableQuantity, resolvedUnit, threshold),
     primaryAction: 'add_shopping',
   };
 }
@@ -645,8 +667,8 @@ export function buildInventoryActionGroups(args: {
   }
 
   const groups: InventoryActionGroup[] = [];
-  const expiryIngredientIds = new Set<string>();
-  const expiryFoodIds = new Set<string>();
+  const expiryGroupIndexByIngredientId = new Map<string, number>();
+  const expiryGroupIndexByFoodId = new Map<string, number>();
 
   for (const [ingredientId, batches] of batchesByIngredient.entries()) {
     const ingredient = ingredientById.get(ingredientId);
@@ -656,8 +678,8 @@ export function buildInventoryActionGroups(args: {
     const targetKind = stateTargetIngredientIds.has(ingredientId)
       ? 'ingredient_inventory_state'
       : 'inventory_item';
+    expiryGroupIndexByIngredientId.set(ingredientId, groups.length);
     groups.push(buildExpiryGroup(ingredient, batches, targetKind));
-    expiryIngredientIds.add(ingredientId);
   }
 
   for (const [foodId, batches] of batchesByFood.entries()) {
@@ -665,12 +687,14 @@ export function buildInventoryActionGroups(args: {
     if (!food || batches.length === 0) {
       continue;
     }
+    expiryGroupIndexByFoodId.set(foodId, groups.length);
     groups.push(buildFoodExpiryGroup(food, batches));
-    expiryFoodIds.add(foodId);
   }
 
   for (const ingredient of ingredients) {
-    if (expiryIngredientIds.has(ingredient.id)) {
+    const existingIdx = expiryGroupIndexByIngredientId.get(ingredient.id);
+    const existingGroup = existingIdx !== undefined ? groups[existingIdx] : undefined;
+    if (existingGroup && existingGroup.kind === 'expiry' && existingGroup.severity !== 'expires_later') {
       continue;
     }
     if (!tracksIngredientQuantity(ingredient)) {
@@ -686,14 +710,22 @@ export function buildInventoryActionGroups(args: {
     if (availableQuantity > ingredient.default_low_stock_threshold) {
       continue;
     }
-    groups.push(buildLowStockGroup(ingredient, availableQuantity, ingredient.default_low_stock_threshold));
+    const lowStockGroup = buildLowStockGroup(ingredient, availableQuantity, ingredient.default_low_stock_threshold);
+    if (existingIdx !== undefined) {
+      // low_stock outranks expires_later (4-7d); replace so each target keeps one highest-severity group.
+      groups[existingIdx] = lowStockGroup;
+    } else {
+      groups.push(lowStockGroup);
+    }
   }
 
   for (const food of foods ?? []) {
     if (!isStockManagedFood(food)) {
       continue;
     }
-    if (expiryFoodIds.has(food.id)) {
+    const existingIdx = expiryGroupIndexByFoodId.get(food.id);
+    const existingGroup = existingIdx !== undefined ? groups[existingIdx] : undefined;
+    if (existingGroup && existingGroup.kind === 'expiry' && existingGroup.severity !== 'expires_later') {
       continue;
     }
     if (
@@ -714,7 +746,13 @@ export function buildInventoryActionGroups(args: {
     if (availableQuantity > food.default_low_stock_threshold) {
       continue;
     }
-    groups.push(buildFoodLowStockGroup(food, availableQuantity, unit, food.default_low_stock_threshold));
+    const lowStockGroup = buildFoodLowStockGroup(food, availableQuantity, unit, food.default_low_stock_threshold);
+    if (existingIdx !== undefined) {
+      // low_stock outranks expires_later (4-7d); replace so Home never drops both alerts.
+      groups[existingIdx] = lowStockGroup;
+    } else {
+      groups.push(lowStockGroup);
+    }
   }
 
   return groups.sort(compareActionGroups);

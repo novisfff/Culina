@@ -113,26 +113,41 @@ def inventory_overview(
     )
 
 
-def _filter_visible_inventory_items(items: list[InventoryItem]) -> list[InventoryItem]:
+def _filter_visible_inventory_items(
+    items: list[InventoryItem],
+    *,
+    family_id: str,
+) -> list[InventoryItem]:
     food_rows_by_id: dict[str, list[InventoryItem]] = {}
     for item in items:
+        if item.family_id != family_id:
+            continue
         if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
             food_rows_by_id.setdefault(item.food_id, []).append(item)
 
     stale_food_ids: set[str] = set()
     for food_id, food_rows in food_rows_by_id.items():
         food = food_rows[0].food
-        if food is None or not is_food_stock_managed(food) or is_stale_m2_backfill_batch(food, food_rows):
+        if (
+            food is None
+            or food.family_id != family_id
+            or not is_food_stock_managed(food)
+            or is_stale_m2_backfill_batch(food, food_rows)
+        ):
             stale_food_ids.add(food_id)
 
     visible: list[InventoryItem] = []
     for item in items:
+        if item.family_id != family_id:
+            continue
         if item.target_type == InventoryTargetType.FOOD.value:
             if not item.food_id or item.food_id in stale_food_ids:
                 continue
             visible.append(item)
             continue
         if item.ingredient_id is None:
+            continue
+        if item.ingredient is not None and item.ingredient.family_id != family_id:
             continue
         if item.ingredient is None or tracks_quantity(item.ingredient):
             visible.append(item)
@@ -148,32 +163,91 @@ def list_inventory(
     user, membership = auth
     query = q.strip()
     if query:
-        search_result = hybrid_search(
-            db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            query=query,
-            scopes=["ingredient", "food"],
-            limit=100,
-            offset=0,
-        )
-        ingredient_ids = [item.entity_id for item in search_result.items if item.entity_type == "ingredient"]
-        food_ids = [item.entity_id for item in search_result.items if item.entity_type == "food"]
-        if not ingredient_ids and not food_ids:
+        page_size = 100
+        max_scan = 1000
+        rank_by_target: dict[tuple[str, str], int] = {}
+        matched_ingredient_ids: list[str] = []
+        matched_food_ids: list[str] = []
+        seen_ingredients: set[str] = set()
+        seen_foods: set[str] = set()
+        # Pre-check which target IDs actually have rows in this family so unstocked search
+        # candidates (e.g. >100 takeout foods) cannot starve stocked inventory targets.
+        family_target_rows = db.execute(
+            select(
+                InventoryItem.target_type,
+                InventoryItem.ingredient_id,
+                InventoryItem.food_id,
+            )
+            .where(InventoryItem.family_id == membership.family_id)
+            .distinct()
+        ).all()
+        stocked_ingredient_ids = {
+            row.ingredient_id
+            for row in family_target_rows
+            if row.target_type == InventoryTargetType.INGREDIENT.value and row.ingredient_id
+        }
+        stocked_food_ids = {
+            row.food_id
+            for row in family_target_rows
+            if row.target_type == InventoryTargetType.FOOD.value and row.food_id
+        }
+        if not stocked_ingredient_ids and not stocked_food_ids:
+            return []
+
+        offset = 0
+        global_rank = 0
+        while offset < max_scan:
+            search_result = hybrid_search(
+                db,
+                family_id=membership.family_id,
+                user_id=user.id,
+                query=query,
+                scopes=["ingredient", "food"],
+                limit=page_size,
+                offset=offset,
+            )
+            page_items = search_result.items
+            if not page_items:
+                break
+            for result_item in page_items:
+                if result_item.entity_type == "ingredient":
+                    if result_item.entity_id in stocked_ingredient_ids and result_item.entity_id not in seen_ingredients:
+                        seen_ingredients.add(result_item.entity_id)
+                        matched_ingredient_ids.append(result_item.entity_id)
+                        rank_by_target[("ingredient", result_item.entity_id)] = global_rank
+                elif result_item.entity_type == "food":
+                    if result_item.entity_id in stocked_food_ids and result_item.entity_id not in seen_foods:
+                        seen_foods.add(result_item.entity_id)
+                        matched_food_ids.append(result_item.entity_id)
+                        rank_by_target[("food", result_item.entity_id)] = global_rank
+                global_rank += 1
+            if (
+                len(matched_ingredient_ids) + len(matched_food_ids) >= page_size
+                or len(page_items) < page_size
+                or offset + len(page_items) >= search_result.total
+                or (
+                    len(seen_ingredients) >= len(stocked_ingredient_ids)
+                    and len(seen_foods) >= len(stocked_food_ids)
+                )
+            ):
+                break
+            offset += page_size
+
+        if not matched_ingredient_ids and not matched_food_ids:
             return []
         target_clauses = []
-        if ingredient_ids:
+        if matched_ingredient_ids:
             target_clauses.append(
                 and_(
                     InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                    InventoryItem.ingredient_id.in_(ingredient_ids),
+                    InventoryItem.ingredient_id.in_(matched_ingredient_ids),
                 )
             )
-        if food_ids:
+        if matched_food_ids:
             target_clauses.append(
                 and_(
                     InventoryItem.target_type == InventoryTargetType.FOOD.value,
-                    InventoryItem.food_id.in_(food_ids),
+                    InventoryItem.food_id.in_(matched_food_ids),
                 )
             )
         items = list(
@@ -186,11 +260,7 @@ def list_inventory(
                 .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
             )
         )
-        rank_by_target: dict[tuple[str, str], int] = {}
-        for index, result_item in enumerate(search_result.items):
-            if result_item.entity_type in {"ingredient", "food"}:
-                rank_by_target.setdefault((result_item.entity_type, result_item.entity_id), index)
-        items = _filter_visible_inventory_items(items)
+        items = _filter_visible_inventory_items(items, family_id=membership.family_id)
         items.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
         items.sort(
             key=lambda item: rank_by_target.get(
@@ -211,7 +281,7 @@ def list_inventory(
             .order_by(InventoryItem.updated_at.desc())
         )
     )
-    items = _filter_visible_inventory_items(items)
+    items = _filter_visible_inventory_items(items, family_id=membership.family_id)
     return [serialize_inventory_item(item) for item in items]
 
 
@@ -350,8 +420,6 @@ def snooze_inventory_expiry_alerts(
         )
         if food is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食物不存在或不属于当前家庭")
-        if not is_food_stock_managed(food):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前食物类型不支持按库存批次管理")
     else:
         ingredient = db.scalar(
             select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
@@ -398,12 +466,7 @@ def correct_inventory_item_expiry_date(
             inventory_item_id=inventory_item_id,
             for_update=False,
         )
-        if provisional.target_type == InventoryTargetType.FOOD.value:
-            if provisional.food is None and provisional.food_id is not None:
-                db.refresh(provisional, attribute_names=["food"])
-            if provisional.food is None or not is_food_stock_managed(provisional.food):
-                raise ValueError("当前食物类型不支持按库存批次管理")
-        else:
+        if provisional.target_type != InventoryTargetType.FOOD.value:
             if provisional.ingredient is None and provisional.ingredient_id is not None:
                 db.refresh(provisional, attribute_names=["ingredient"])
             _reject_presence_inventory_item(provisional)
@@ -441,8 +504,6 @@ def dispose_expired_inventory(
         )
         if food is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食物不存在或不属于当前家庭")
-        if not is_food_stock_managed(food):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="当前食物类型不支持按库存批次管理")
     else:
         ingredient = db.scalar(
             select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)

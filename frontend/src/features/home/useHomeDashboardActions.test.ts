@@ -1014,5 +1014,32 @@ describe('useHomeDashboardActions state-target routing', () => {
       items: [{ inventory_item_id: 'inventory-expired-1', expected_row_version: 2 }],
       snoozed_until: '2026-07-14',
     });
+
+    // 409 conflict when food transitions to low_stock tells user the expired batch was handled and restock is still needed.
+    const conflictNotice = vi.fn();
+    const conflictDispose = vi.fn(async () => {
+      throw new ApiError({
+        status: 409,
+        detail: '库存状态已变化',
+        path: '/api/inventory/dispose-expired',
+        payload: { detail: '库存状态已变化' },
+      });
+    });
+    const { actions: conflictActions } = createActions({
+      selectedActionGroup: milkFoodGroup,
+      disposeExpiredInventory: conflictDispose,
+      refreshInventoryActions: vi.fn(async () => [milkLowStockGroup]),
+      showNotice: conflictNotice,
+    });
+    await conflictActions.disposeSelectedInventoryBatches([
+      { inventory_item_id: 'inventory-expired-1', expected_row_version: 2 },
+    ]);
+    expect(conflictNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: 'success',
+        title: '库存已由家人处理',
+        message: '巴氏鲜牛奶的过期批次已由家人处理，当前库存偏低仍需补货。',
+      }),
+    );
   });
 });

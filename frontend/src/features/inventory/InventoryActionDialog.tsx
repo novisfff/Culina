@@ -187,7 +187,9 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
       return;
     }
     setMode({ kind: 'review', focus: 'default' });
-    setSelectedIds(defaultSelectedIds(group));
+    // After a 409 conflict refresh, clear selection so the user explicitly re-confirms
+    // which surviving batches to act on instead of silently widening disposal scope.
+    setSelectedIds(conflictState === 'review_again' ? [] : defaultSelectedIds(group));
     setSnoozePreset('tomorrow');
     setCustomSnoozeDate('');
     setCorrectedExpiryDate('');

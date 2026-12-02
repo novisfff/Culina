@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { Food, Ingredient, IngredientInventoryState, InventoryItem, Recipe, ShoppingListItem } from '../../api/types';
+import { getActionGroupTargetType } from '../../features/inventory/inventoryActionModel';
 import {
   buildIngredientPriorityActionGroups,
   buildInventoryCardStatus,
@@ -83,13 +84,18 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
     const inventoryStates = args.inventoryStates ?? [];
     const inventoryActionGroups = buildIngredientPriorityActionGroups({
       ingredients: args.ingredients,
+      foods: args.foods,
       inventoryItems: args.inventoryItems,
       shoppingItems: args.shoppingItems,
       inventoryStates,
       referenceDate,
     });
     const priorityActionCount = inventoryActionGroups.length;
-    const actionableIngredientIds = new Set(inventoryActionGroups.map((group) => group.ingredientId));
+    const actionableIngredientIds = new Set(
+      inventoryActionGroups
+        .filter((group) => getActionGroupTargetType(group) === 'ingredient' && Boolean(group.ingredientId))
+        .map((group) => group.ingredientId),
+    );
     const summaries = buildIngredientSummaries({
       ingredients: args.ingredients,
       inventoryItems: args.inventoryItems,
@@ -156,11 +162,22 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       { label: '在库食材', value: `${stockedIngredientCount} 种`, detail: '已有库存的食材' },
     ];
     const summaryByIngredientId = new Map(summaries.map((summary) => [summary.ingredient.id, summary]));
-    // Full priority surface keeps all shared groups, including 4-7 day later severity.
+    const foodById = new Map(args.foods.map((food) => [food.id, food]));
+    // Full priority surface keeps all shared groups (ingredients + stock-managed foods), including 4-7 day later severity.
     const mobilePriorityRows = buildPrioritySurfaceRows(inventoryActionGroups).map((row) => ({
       ...row,
-      summary: summaryByIngredientId.get(row.group.ingredientId) ?? null,
+      summary:
+        getActionGroupTargetType(row.group) === 'ingredient'
+          ? summaryByIngredientId.get(row.group.ingredientId) ?? null
+          : null,
+      food:
+        getActionGroupTargetType(row.group) === 'food' && row.group.foodId
+          ? foodById.get(row.group.foodId) ?? null
+          : null,
     }));
+    const foodPriorityRows = mobilePriorityRows.filter(
+      (row) => getActionGroupTargetType(row.group) === 'food',
+    );
     const mobilePrioritySummaries = mobilePriorityRows
       .map((row) => row.summary)
       .filter((summary): summary is IngredientSummaryViewModel => Boolean(summary));
@@ -224,6 +241,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       stockedIngredientCount,
       workspaceMetrics,
       mobilePriorityRows,
+      foodPriorityRows,
       mobilePrioritySummaries,
       mobileStorageCards,
       mobileCatalogSummaries,

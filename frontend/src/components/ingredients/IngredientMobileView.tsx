@@ -1,6 +1,7 @@
 import { useMemo, useState, type CompositionEventHandler, type KeyboardEvent, type ReactNode } from 'react';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import type { InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import { getActionGroupTargetName, getActionGroupTargetType } from '../../features/inventory/inventoryActionModel';
 import { chunkMobilePagedItems, useMobilePagedScroller } from '../../hooks/useMobilePagedScroller';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { OptionChipGroup, SearchField, WorkspaceDrawer, WorkspaceOverlayFrame, type OptionChip } from '../ui-kit';
@@ -106,7 +107,7 @@ type IngredientMobileViewProps = {
   setMobileInventoryEntryFilter: (value: InventoryEntryFilter) => void;
   mobileStorageFocus: InventoryStorageFocus;
   setMobileStorageFocus: (value: InventoryStorageFocus | ((current: InventoryStorageFocus) => InventoryStorageFocus)) => void;
-  mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null }>;
+  mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null; food?: Food | null }>;
   /** @deprecated prefer mobilePriorityRows; kept for transitional callers */
   mobilePrioritySummaries?: IngredientSummaryViewModel[];
   mobileFoodStockItems: InventoryOverviewItem[];
@@ -353,7 +354,19 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
             {priorityRows.map((row) => {
               const group = row.group;
               const summary = row.summary;
-              const imageUrl = summary ? resolveMediaUrl(summary.ingredient.image, 'card') : null;
+              const food = row.food ?? null;
+              const isFood = getActionGroupTargetType(group) === 'food';
+              const targetName = getActionGroupTargetName(group);
+              const imageUrl = isFood
+                ? resolveMediaUrl(food?.images?.[0], 'card')
+                : summary
+                  ? resolveMediaUrl(summary.ingredient.image, 'card')
+                  : null;
+              const imageSrcSet = isFood
+                ? (food?.images?.[0] ? buildMediaSrcSet(food.images[0]) : undefined)
+                : summary
+                  ? buildMediaSrcSet(summary.ingredient.image)
+                  : undefined;
               const status = buildPriorityGroupStatus(group);
               const primaryLabel = getPriorityGroupPrimaryLabel(group);
               return (
@@ -361,26 +374,40 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                   <button
                     className="mobile-ingredient-priority-cover"
                     type="button"
-                    onClick={() => props.openDetailView(group.ingredientId)}
+                    onClick={() => {
+                      if (isFood) {
+                        if (group.kind === 'low_stock' && group.foodId) {
+                          props.openFoodShopping(group.foodId);
+                        } else {
+                          props.openDestroyExpiredOverlay(group.id);
+                        }
+                        return;
+                      }
+                      props.openDetailView(group.ingredientId);
+                    }}
                   >
                     <MediaWithPlaceholder
                       src={imageUrl}
-                      srcSet={summary ? buildMediaSrcSet(summary.ingredient.image) : undefined}
+                      srcSet={imageSrcSet}
                       sizes={buildMediaSizes('card')}
-                      alt={group.ingredientName}
+                      alt={targetName}
                     />
                   </button>
                   <div className="mobile-ingredient-priority-body">
                     <div className="mobile-ingredient-card-head">
-                      <h3>{group.ingredientName}</h3>
+                      <h3>{targetName}</h3>
                       <span>{status.label}</span>
                     </div>
                     <p>{group.detail}</p>
                     <div className="mobile-ingredient-meta-row">
                       <span>
-                        {group.kind === 'expiry'
-                          ? group.storageLocations[0] || summary?.primaryStorage || '库存'
-                          : summary?.primaryStorage || '库存'}
+                        {isFood
+                          ? (group.kind === 'expiry'
+                              ? group.storageLocations[0] || food?.default_storage || food?.storage_location || '成品'
+                              : food?.default_storage || food?.storage_location || '成品')
+                          : group.kind === 'expiry'
+                            ? group.storageLocations[0] || summary?.primaryStorage || '库存'
+                            : summary?.primaryStorage || '库存'}
                       </span>
                       <span>
                         {group.kind === 'expiry'
@@ -397,6 +424,10 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             className="mobile-ingredient-primary compact"
                             type="button"
                             onClick={() => {
+                              if (isFood && group.foodId) {
+                                props.openFoodShopping(group.foodId);
+                                return;
+                              }
                               if (!summary) {
                                 props.openDetailView(group.ingredientId);
                                 return;
@@ -409,22 +440,32 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                           >
                             {compactMobileActionLabel(primaryLabel)}
                           </button>
-                          <button type="button" onClick={() => props.openDetailView(group.ingredientId)}>
-                            详情
-                          </button>
+                          {!isFood ? (
+                            <button type="button" onClick={() => props.openDetailView(group.ingredientId)}>
+                              详情
+                            </button>
+                          ) : null}
                         </>
                       ) : (
                         <>
                           <button
                             className="mobile-ingredient-primary compact"
                             type="button"
-                            onClick={() => props.openDestroyExpiredOverlay(group.ingredientId)}
+                            onClick={() => {
+                              if (isFood) {
+                                props.openDestroyExpiredOverlay(group.id);
+                                return;
+                              }
+                              props.openDestroyExpiredOverlay(group.ingredientId);
+                            }}
                           >
                             {compactMobileActionLabel(primaryLabel)}
                           </button>
-                          <button type="button" onClick={() => props.openDetailView(group.ingredientId)}>
-                            详情
-                          </button>
+                          {!isFood ? (
+                            <button type="button" onClick={() => props.openDetailView(group.ingredientId)}>
+                              详情
+                            </button>
+                          ) : null}
                         </>
                       )}
                     </div>

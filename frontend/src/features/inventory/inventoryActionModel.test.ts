@@ -1161,6 +1161,142 @@ describe('buildInventoryActionGroups food targets', () => {
     });
     expect(suppressed).toEqual([]);
   });
+
+  it('lets low_stock win over 4-7 day expires_later, handles legacy stock fallback, half-up rounding, and threshold copy', () => {
+    // 1. 4-7 day expires_later must NOT hide higher-priority low_stock on Home.
+    const snack = makeFood({
+      id: 'food-snack',
+      name: '全麦吐司',
+      default_unit: '盒',
+      default_low_stock_threshold: 2,
+    });
+    const days3 = buildInventoryActionGroups({
+      inventoryItems: [
+        makeInventoryItem({
+          id: 'snack-3d',
+          target_type: 'food',
+          ingredient_id: null,
+          ingredient_name: '',
+          food_id: snack.id,
+          food_name: snack.name,
+          quantity: 1,
+          remaining_quantity: 1,
+          unit: '盒',
+          expiry_date: '2026-07-14', // +3 days -> expires_soon wins over low_stock
+        }),
+      ],
+      ingredients: [],
+      foods: [snack],
+      shoppingItems: [],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(days3).toHaveLength(1);
+    expect(days3[0]).toMatchObject({ kind: 'expiry', severity: 'expires_soon' });
+
+    const days5 = buildInventoryActionGroups({
+      inventoryItems: [
+        makeInventoryItem({
+          id: 'snack-5d',
+          target_type: 'food',
+          ingredient_id: null,
+          ingredient_name: '',
+          food_id: snack.id,
+          food_name: snack.name,
+          quantity: 1,
+          remaining_quantity: 1,
+          unit: '盒',
+          expiry_date: '2026-07-16', // +5 days -> low_stock outranks expires_later
+        }),
+      ],
+      ingredients: [],
+      foods: [snack],
+      shoppingItems: [],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(days5).toHaveLength(1);
+    expect(days5[0]).toMatchObject({ kind: 'low_stock', foodId: snack.id });
+    expect(selectHomeEligibleInventoryActionGroups(days5)).toHaveLength(1);
+
+    // 2. When stale M2 backfill batch is hidden (no batches in /api/inventory), non-expired legacy stock_quantity prevents false 0-stock alert.
+    const compatFood = makeFood({
+      id: 'food-compat',
+      name: '兼容期豆乳',
+      default_unit: '盒',
+      stock_quantity: 5,
+      expiry_date: '2026-07-31',
+      default_low_stock_threshold: 1,
+    });
+    expect(
+      buildInventoryActionGroups({
+        inventoryItems: [],
+        ingredients: [],
+        foods: [compatFood],
+        shoppingItems: [],
+        referenceDate: REFERENCE_DATE,
+      }),
+    ).toEqual([]);
+
+    // 3. Exact base-10 ROUND_HALF_UP: 0.5 盒 * 2.01 份/盒 = 1.01 份 > threshold 1.00 份 (not low_stock).
+    const halfCentFood = makeFood({
+      id: 'food-half-cent',
+      name: '燕麦奶',
+      default_unit: '份',
+      default_low_stock_threshold: 1,
+      unit_conversions: [{ unit: '盒', ratio_to_default: 2.01 }],
+    });
+    expect(
+      buildInventoryActionGroups({
+        inventoryItems: [
+          makeInventoryItem({
+            id: 'inv-half-cent',
+            target_type: 'food',
+            ingredient_id: null,
+            ingredient_name: '',
+            food_id: halfCentFood.id,
+            food_name: halfCentFood.name,
+            quantity: 0.5,
+            remaining_quantity: 0.5,
+            unit: '盒',
+            expiry_date: '2026-07-30',
+          }),
+        ],
+        ingredients: [],
+        foods: [halfCentFood],
+        shoppingItems: [],
+        referenceDate: REFERENCE_DATE,
+      }),
+    ).toEqual([]);
+
+    // 4. Available quantity equal to threshold uses 已达提醒值 copy instead of 低于提醒值.
+    const exactFood = makeFood({
+      id: 'food-exact-threshold',
+      name: '椰汁',
+      default_unit: '盒',
+      default_low_stock_threshold: 1,
+    });
+    const exactGroups = buildInventoryActionGroups({
+      inventoryItems: [
+        makeInventoryItem({
+          id: 'inv-exact-threshold',
+          target_type: 'food',
+          ingredient_id: null,
+          ingredient_name: '',
+          food_id: exactFood.id,
+          food_name: exactFood.name,
+          quantity: 1,
+          remaining_quantity: 1,
+          unit: '盒',
+          expiry_date: '2026-07-30',
+        }),
+      ],
+      ingredients: [],
+      foods: [exactFood],
+      shoppingItems: [],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(exactGroups).toHaveLength(1);
+    expect(exactGroups[0]?.detail).toBe('当前 1 盒，已达提醒值 1 盒');
+  });
 });
 
 afterEach(() => {

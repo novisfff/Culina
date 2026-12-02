@@ -488,7 +488,7 @@ export function HomeDashboardDialogs(props: Props) {
               {props.nextGroupLabel ? (
                 <p>下一项：{props.nextGroupLabel}</p>
               ) : (
-                <p className="subtle">今天没有其他需要处理的食材。</p>
+                <p className="subtle">今天没有其他需要处理的库存。</p>
               )}
             </div>
           </WorkspaceModal>

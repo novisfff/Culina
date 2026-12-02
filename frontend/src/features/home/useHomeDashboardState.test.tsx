@@ -394,5 +394,10 @@ describe('useHomeDashboardState', () => {
     state = latest!;
     expect(state.completedTargetKey).toBe('food:food-milk');
     expect(state.nextGroupId).toBe('expiry:food:food-yogurt');
+
+    // Re-rendering with the exact same refreshed projection (as happens when React Query
+    // has already updated before completeActionGroup runs) must keep nextGroupId intact.
+    state = renderHarness([milkLowStock, yogurtExpiry]);
+    expect(state!.nextGroupId).toBe('expiry:food:food-yogurt');
   });
 });

@@ -8,7 +8,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import { getActionGroupTargetName } from '../../features/inventory/inventoryActionModel';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import {
@@ -17,6 +18,7 @@ import {
   EmptyState,
   OptionChipGroup,
   SearchField,
+  StatusBadge,
 } from '../ui-kit';
 import {
   getUnifiedInventorySourceLabel,
@@ -25,13 +27,16 @@ import {
   type UnifiedInventoryQuickFilter,
   type UnifiedInventoryGroup,
 } from './inventoryOverviewModel';
-import type {
-  IngredientSummaryViewModel,
-  InventoryStorageOverviewViewModel,
-  ShoppingCardFocus,
-  ShoppingCardGroupViewModel,
-  ShoppingCardViewModel,
-  StorageGroupViewModel,
+import {
+  buildPriorityGroupStatus,
+  getPriorityGroupPrimaryLabel,
+  type IngredientSummaryViewModel,
+  type InventoryStorageOverviewViewModel,
+  type PrioritySurfaceRow,
+  type ShoppingCardFocus,
+  type ShoppingCardGroupViewModel,
+  type ShoppingCardViewModel,
+  type StorageGroupViewModel,
 } from './workspaceModel';
 import type { InventoryStorageFocus, InventorySortMode } from './ingredientWorkspaceForms';
 import type { CatalogStatusFilter, InventorySourceFilter } from './useIngredientWorkspaceState';
@@ -134,6 +139,9 @@ type CatalogPanelProps = {
   onOpenShoppingForSummary: (summary: IngredientSummaryViewModel) => void;
   onOpenHandleAlert: (summary: IngredientSummaryViewModel) => void;
   onOpenDetailView: (ingredientId: string) => void;
+  foodPriorityRows?: Array<PrioritySurfaceRow & { food?: Food | null }>;
+  onOpenFoodPriorityExpiry?: (groupId: string) => void;
+  onOpenFoodPriorityShopping?: (foodId: string) => void;
   catalogMeasureRef: RefObject<HTMLDivElement>;
   ScrollableChipRail: ComponentType<{
     ariaLabel: string;
@@ -217,6 +225,70 @@ export function IngredientCatalogPanel(props: CatalogPanelProps) {
         </div>
       </section>
       <div id="ingredient-priority-list" ref={props.catalogMeasureRef} className="ingredient-grid ingredient-grid-catalog ingredients-catalog-grid" style={props.catalogGridStyle} tabIndex={-1}>
+        {props.catalogStatusFilter === 'actionNeeded' && (props.foodPriorityRows?.length ?? 0) > 0
+          ? props.foodPriorityRows!.map((row) => {
+              const group = row.group;
+              const food = row.food ?? null;
+              const targetName = getActionGroupTargetName(group);
+              const status = buildPriorityGroupStatus(group);
+              const primaryLabel = getPriorityGroupPrimaryLabel(group);
+              const coverAsset = food?.images?.[0] ?? null;
+              return (
+                <article
+                  key={group.id}
+                  className="card ingredient-catalog-card"
+                  data-testid="desktop-food-priority-card"
+                  data-action-group-id={group.id}
+                >
+                  <div className="ingredient-catalog-card-head">
+                    <div className="ingredient-catalog-card-identity">
+                      <div className="ingredient-catalog-card-thumb">
+                        <MediaWithPlaceholder
+                          src={resolveMediaUrl(coverAsset, 'card')}
+                          srcSet={coverAsset ? buildMediaSrcSet(coverAsset) : undefined}
+                          sizes={buildMediaSizes('card')}
+                          alt={targetName}
+                        />
+                      </div>
+                      <div className="ingredient-catalog-card-copy">
+                        <div className="ingredient-catalog-card-title-row">
+                          <h3>{targetName}</h3>
+                          <StatusBadge tone={status.tone === 'danger' ? 'danger' : 'warning'}>{status.label}</StatusBadge>
+                          <Badge>成品</Badge>
+                        </div>
+                        <p className="subtle">{group.detail}</p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="ingredient-catalog-card-actions">
+                    {group.kind === 'low_stock' ? (
+                      <ActionButton
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        onClick={() => {
+                          if (group.foodId) {
+                            props.onOpenFoodPriorityShopping?.(group.foodId);
+                          }
+                        }}
+                      >
+                        {primaryLabel}
+                      </ActionButton>
+                    ) : (
+                      <ActionButton
+                        type="button"
+                        tone="primary"
+                        size="compact"
+                        onClick={() => props.onOpenFoodPriorityExpiry?.(group.id)}
+                      >
+                        {primaryLabel}
+                      </ActionButton>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          : null}
         {props.filteredSummaries.length > 0 ? (
           <>
           {props.visibleFilteredSummaries.map((summary) => (
@@ -244,7 +316,7 @@ export function IngredientCatalogPanel(props: CatalogPanelProps) {
             )}
           </div>
           </>
-        ) : (
+        ) : props.catalogStatusFilter === 'actionNeeded' && (props.foodPriorityRows?.length ?? 0) > 0 ? null : (
           <EmptyState
             title={props.summariesCount === 0 ? '还没有食材' : '没有找到匹配的食材'}
             description={

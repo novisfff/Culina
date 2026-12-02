@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Food, Ingredient, ShoppingListItem } from '../../api/types';
-import type {
-  ExpiryInventoryActionGroup,
-  InventoryActionBatch,
-  InventoryActionGroup,
+import {
+  getActionGroupTargetType,
+  type ExpiryInventoryActionGroup,
+  type InventoryActionBatch,
+  type InventoryActionGroup,
 } from '../../features/inventory/inventoryActionModel';
 import { calendarDaysBetweenDateKeys } from '../../lib/date';
 import {
@@ -127,8 +128,15 @@ export function resolveExpiryInventoryActionGroup(args: {
   referenceDate: string;
 }): ExpiryInventoryActionGroup | null {
   const shared = args.inventoryActionGroups.find(
-    (item): item is ExpiryInventoryActionGroup => item.kind === 'expiry' && item.ingredientId === args.ingredientId,
+    (item): item is ExpiryInventoryActionGroup =>
+      item.kind === 'expiry' &&
+      (item.id === args.ingredientId ||
+        (getActionGroupTargetType(item) === 'food' && item.foodId === args.ingredientId) ||
+        (getActionGroupTargetType(item) === 'ingredient' && item.ingredientId === args.ingredientId)),
   );
+  if (shared && getActionGroupTargetType(shared) === 'food') {
+    return shared;
+  }
   const summary = args.summaries.find((item) => item.ingredient.id === args.ingredientId) ?? null;
   const disposeOnly = summary ? buildDisposeOnlyExpiryGroup(summary, args.referenceDate) : null;
 

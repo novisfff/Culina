@@ -20,15 +20,17 @@ export function useIngredientInventoryRefresh(args: {
   return async (ingredientId: string) => {
     await invalidateAfterInventoryChanged(queryClient);
     await queryClient.invalidateQueries({ queryKey: queryKeys.shoppingList });
-    const [inventoryItems, inventoryStates, ingredients, shoppingItems] = await Promise.all([
+    const [inventoryItems, inventoryStates, ingredients, foods, shoppingItems] = await Promise.all([
       queryClient.fetchQuery({ queryKey: queryKeys.inventory, queryFn: () => api.getInventory() }),
       queryClient.fetchQuery({ queryKey: queryKeys.inventoryStates, queryFn: () => api.listInventoryStates() }),
       queryClient.fetchQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients() }),
+      queryClient.fetchQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() }),
       queryClient.fetchQuery({ queryKey: queryKeys.shoppingList, queryFn: () => api.getShoppingList() }),
     ]);
     const groups = buildIngredientPriorityActionGroups({
       inventoryItems,
       ingredients,
+      foods,
       shoppingItems,
       inventoryStates,
       referenceDate: args.referenceDate,

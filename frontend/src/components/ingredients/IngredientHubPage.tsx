@@ -7,7 +7,7 @@ import type {
   RefObject,
   SetStateAction,
 } from 'react';
-import type { InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/types';
 import type { OverlayLayerProps } from './IngredientWorkspaceOverlayTypes';
 import { IngredientHubView } from './IngredientHubView';
 import { IngredientMobileView } from './IngredientMobileView';
@@ -115,7 +115,8 @@ export type IngredientHubPageProps = {
   setMobileInventoryEntryFilter: (value: InventoryEntryFilter) => void;
   mobileStorageFocus: InventoryStorageFocus;
   setMobileStorageFocus: (value: InventoryStorageFocus | ((current: InventoryStorageFocus) => InventoryStorageFocus)) => void;
-  mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null }>;
+  mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null; food?: Food | null }>;
+  foodPriorityRows?: Array<PrioritySurfaceRow & { food?: Food | null }>;
   mobilePrioritySummaries?: IngredientSummaryViewModel[];
   mobileFoodStockItems: InventoryOverviewItem[];
   mobileStorageCards: InventoryStorageOverviewViewModel[];
@@ -282,6 +283,9 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
             : props.openDetailView(summary.ingredient.id)
         }
         onOpenDetailView={props.openDetailView}
+        foodPriorityRows={props.foodPriorityRows}
+        onOpenFoodPriorityExpiry={props.openDestroyExpiredOverlay}
+        onOpenFoodPriorityShopping={props.openFoodShopping}
         catalogMeasureRef={props.catalogMeasureRef}
         ScrollableChipRail={props.ScrollableChipRail}
         IngredientWorkspaceIcon={({ name }) => props.renderIcon(name as IngredientWorkspaceIconName)}

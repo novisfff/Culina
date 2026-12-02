@@ -79,7 +79,7 @@ export function resolveShoppingFormSubmission(args: {
       title: selectedFood?.name ?? selectedIngredient?.name ?? title,
       quantity: tracksQuantity ? quantity ?? 1 : null,
       unit: tracksQuantity
-        ? args.form.unit.trim() || selectedFood?.stock_unit || selectedIngredient?.default_unit || '份'
+        ? args.form.unit.trim() || selectedFood?.default_unit || selectedFood?.stock_unit || selectedIngredient?.default_unit || '份'
         : null,
       ingredient_id: selectedIngredient?.id ?? null,
       food_id: selectedFood?.id ?? null,

@@ -225,13 +225,18 @@ export function useHomeDashboardActions(input: {
       input.setActionDialogError('家人刚刚改动了库存，请重新选择后再提交。');
       return;
     }
+    const remainingLowStock = refreshed.find(
+      (group) => group.kind === 'low_stock' && getActionGroupTargetKey(group) === args.targetKey,
+    );
     input.setActionDialogConflict('none');
     input.setActionDialogError(null);
     input.closeActionGroup();
     input.showNotice({
       tone: 'success',
       title: '库存已由家人处理',
-      message: `${args.targetName} 已不在今天要处理列表中。`,
+      message: remainingLowStock
+        ? `${args.targetName}的过期批次已由家人处理，当前库存偏低仍需补货。`
+        : `${args.targetName} 已不在今天要处理列表中。`,
     });
   }
 

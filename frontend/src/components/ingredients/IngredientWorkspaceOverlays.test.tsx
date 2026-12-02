@@ -294,6 +294,12 @@ describe('IngredientWorkspaceOverlays inventory action dialog', () => {
     expect(view.textContent).toContain('重新确认');
     expect(view.textContent).toContain('家人刚刚改动了这条库存记录');
 
+    // review_again clears prior selection until the user explicitly re-checks surviving batches.
+    const checkboxes = [...view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checkboxes.every((box) => !box.checked)).toBe(true);
+    for (const box of checkboxes) {
+      act(() => box.click());
+    }
     clickButton(view, '丢弃所选库存');
     await act(async () => {
       clickButton(view, '确认丢弃');

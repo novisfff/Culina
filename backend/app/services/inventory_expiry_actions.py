@@ -151,8 +151,6 @@ def lock_and_validate_versioned_food_items(
     food = locked.foods.get(food_id)
     if food is None:
         raise ValueError("食物不存在或不属于当前家庭")
-    if not is_food_stock_managed(food):
-        raise ValueError("当前食物类型不支持按库存批次管理")
 
     # Lock all batches of this food in ascending PK order after locking parent Food
     # to guarantee zero lock-order inversion with reconciliation/intake/meal writes.
@@ -178,7 +176,7 @@ def lock_and_validate_versioned_food_items(
             raise ValueError("部分库存批次不存在或不属于当前家庭")
         if item.target_type != InventoryTargetType.FOOD.value or item.food_id != food_id:
             raise ValueError("库存批次不属于该食物")
-        # Version must win over mutable business state (remaining qty / expiry).
+        # Version must win over mutable business state (food type / remaining qty / expiry).
         require_expected_version(
             item,
             expected_versions[item_id],
@@ -186,6 +184,9 @@ def lock_and_validate_versioned_food_items(
             entity_id=item.id,
         )
         ordered_items.append(item)
+
+    if not is_food_stock_managed(food):
+        raise ValueError("当前食物类型不支持按库存批次管理")
 
     if is_stale_m2_backfill_batch(food, all_food_batches):
         raise InventoryConflictError()
@@ -426,8 +427,6 @@ def correct_inventory_expiry_date(
         food = locked.foods.get(provisional.food_id)
         if food is None:
             raise ValueError("库存批次不存在或不属于当前家庭")
-        if not is_food_stock_managed(food):
-            raise ValueError("当前食物类型不支持按库存批次管理")
         all_food_batches = lock_food_inventory_batches(
             db,
             family_id=family_id,
@@ -442,8 +441,19 @@ def correct_inventory_expiry_date(
             entity_type="inventory_item",
             entity_id=item.id,
         )
+        if not is_food_stock_managed(food):
+            raise ValueError("当前食物类型不支持按库存批次管理")
         if is_stale_m2_backfill_batch(food, all_food_batches):
             raise InventoryConflictError()
+
+        if (
+            item.expiry_date == expiry_date
+            and item.expiry_alert_snoozed_until is None
+            and item.expiry_reviewed_at is None
+            and item.expiry_reviewed_by is None
+        ):
+            set_committed_value(item, "food", food)
+            return item
 
         old_expiry = item.expiry_date
         item.expiry_date = expiry_date
@@ -507,6 +517,14 @@ def correct_inventory_expiry_date(
         entity_type="inventory_item",
         entity_id=item.id,
     )
+    if (
+        item.expiry_date == expiry_date
+        and item.expiry_alert_snoozed_until is None
+        and item.expiry_reviewed_at is None
+        and item.expiry_reviewed_by is None
+    ):
+        set_committed_value(item, "ingredient", ingredient)
+        return item
 
     old_expiry = item.expiry_date
     item.expiry_date = expiry_date

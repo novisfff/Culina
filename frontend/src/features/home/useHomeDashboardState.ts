@@ -105,6 +105,8 @@ export function useHomeDashboardState(input: {
   const [completedTargetKey, setCompletedTargetKey] = useState<string | null>(null);
   const [nextGroupId, setNextGroupId] = useState<string | null>(null);
   const [groupsKeyAtCompletion, setGroupsKeyAtCompletion] = useState<string | null>(null);
+  const [initialGroupsKeyAtCompletion, setInitialGroupsKeyAtCompletion] = useState<string | null>(null);
+  const [awaitingRefreshAfterCompletion, setAwaitingRefreshAfterCompletion] = useState(false);
   const [actionDialogBusy, setActionDialogBusy] = useState(false);
   const [actionDialogError, setActionDialogError] = useState<string | null>(null);
   const [actionDialogConflict, setActionDialogConflict] = useState<ActionDialogConflictState>('none');
@@ -133,14 +135,37 @@ export function useHomeDashboardState(input: {
     if (!completedTargetKey || groupsKeyAtCompletion === null) {
       return;
     }
-    // Offer next only after query invalidation produces a refreshed projection.
-    if (groupsKey === groupsKeyAtCompletion) {
-      setNextGroupId(null);
+    if (awaitingRefreshAfterCompletion) {
+      // Offer next only after query invalidation produces a refreshed projection.
+      if (groupsKey === groupsKeyAtCompletion) {
+        setNextGroupId(null);
+        return;
+      }
+      setAwaitingRefreshAfterCompletion(false);
+      setGroupsKeyAtCompletion(groupsKey);
+      setInitialGroupsKeyAtCompletion(groupsKey);
+      const next = eligibleGroups.find((group) => getActionGroupTargetKey(group) !== completedTargetKey) ?? null;
+      setNextGroupId(next?.id ?? null);
       return;
     }
+    // Already computed nextGroupId from refreshedGroups: preserve it when React Query's
+    // current groupsKey matches either the refreshed projection or the pre-refetch render.
+    // Recompute only if a subsequent projection change arrives.
+    if (groupsKey === groupsKeyAtCompletion || groupsKey === initialGroupsKeyAtCompletion) {
+      return;
+    }
+    setGroupsKeyAtCompletion(groupsKey);
+    setInitialGroupsKeyAtCompletion(groupsKey);
     const next = eligibleGroups.find((group) => getActionGroupTargetKey(group) !== completedTargetKey) ?? null;
     setNextGroupId(next?.id ?? null);
-  }, [completedTargetKey, eligibleGroups, groupsKey, groupsKeyAtCompletion]);
+  }, [
+    awaitingRefreshAfterCompletion,
+    completedTargetKey,
+    eligibleGroups,
+    groupsKey,
+    groupsKeyAtCompletion,
+    initialGroupsKeyAtCompletion,
+  ]);
 
   function openActionGroup(groupId: string) {
     setSelectedActionGroupId(groupId);
@@ -173,13 +198,17 @@ export function useHomeDashboardState(input: {
     setCompletionSummary(args.summary);
     if (args.refreshedGroups) {
       const refreshedKey = groupsKeyOf(args.refreshedGroups);
+      setAwaitingRefreshAfterCompletion(false);
       setGroupsKeyAtCompletion(refreshedKey);
+      setInitialGroupsKeyAtCompletion(groupsKey);
       const next =
         args.refreshedGroups.find((group) => getActionGroupTargetKey(group) !== resolvedTargetKey) ?? null;
       setNextGroupId(next?.id ?? null);
       return;
     }
+    setAwaitingRefreshAfterCompletion(true);
     setGroupsKeyAtCompletion(groupsKey);
+    setInitialGroupsKeyAtCompletion(groupsKey);
     // nextGroupId is chosen only after query invalidation produces a refreshed projection.
     setNextGroupId(null);
   }
@@ -197,7 +226,9 @@ export function useHomeDashboardState(input: {
     setCompletionSummary(null);
     setCompletedIngredientId(null);
     setCompletedTargetKey(null);
+    setAwaitingRefreshAfterCompletion(false);
     setGroupsKeyAtCompletion(null);
+    setInitialGroupsKeyAtCompletion(null);
     setNextGroupId(null);
     setActionDialogBusy(false);
     setActionDialogError(null);
@@ -215,7 +246,9 @@ export function useHomeDashboardState(input: {
     setCompletionSummary(null);
     setCompletedIngredientId(null);
     setCompletedTargetKey(null);
+    setAwaitingRefreshAfterCompletion(false);
     setGroupsKeyAtCompletion(null);
+    setInitialGroupsKeyAtCompletion(null);
     setNextGroupId(null);
   }
 
