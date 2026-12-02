@@ -433,9 +433,8 @@ class FakeChatProvider(BaseChatProvider):
                             "price": None,
                             "rating": None,
                             "repurchase": None,
-                            "expiry_date": None,
-                            "stock_quantity": None,
-                            "stock_unit": "",
+                            "default_unit": "",
+                            "default_storage": "",
                             "favorite": False,
                             "recipe_id": None,
                         },
@@ -463,9 +462,8 @@ class FakeChatProvider(BaseChatProvider):
                         "price": None,
                         "rating": None,
                         "repurchase": None,
-                        "expiry_date": None,
-                        "stock_quantity": None,
-                        "stock_unit": "",
+                        "default_unit": "",
+                        "default_storage": "",
                         "favorite": False,
                         "recipe_id": matched.get("recipeId") if matched else None,
                     },
@@ -766,9 +764,8 @@ class FakeChatProvider(BaseChatProvider):
                 "price": None,
                 "rating": None,
                 "repurchase": None,
-                "expiry_date": None,
-                "stock_quantity": None,
-                "stock_unit": "",
+                "default_unit": "",
+                "default_storage": "",
                 "favorite": False,
                 "recipe_id": matched.get("recipeId") if matched else None,
             }
@@ -1813,8 +1810,8 @@ class AIEvalContext:
                 flavor_tags=[],
                 scene="晚餐",
                 notes="",
-                stock_quantity=Decimal("2"),
-                stock_unit="袋",
+                default_unit="袋",
+                default_storage="冷冻",
                 created_by=self.owner.user.id,
                 updated_by=self.owner.user.id,
             )
@@ -1827,8 +1824,8 @@ class AIEvalContext:
                 flavor_tags=[],
                 scene="",
                 notes="",
-                stock_quantity=Decimal("0"),
-                stock_unit="盒",
+                default_unit="盒",
+                default_storage="冷藏",
                 created_by=self.owner.user.id,
                 updated_by=self.owner.user.id,
             )
@@ -2013,6 +2010,7 @@ class AIEvalContext:
             db.add_all([
                 InventoryItem(id="inventory-egg-eval", family_id=self.owner.family.id, ingredient_id=egg.id, quantity=Decimal("4"), consumed_quantity=Decimal("0"), unit="个", status=InventoryStatus.FRESH, purchase_date=self.EVAL_TODAY, storage_location="冷藏", low_stock_threshold=Decimal("5")),
                 InventoryItem(id="inventory-salmon-eval", family_id=self.owner.family.id, ingredient_id=salmon.id, quantity=Decimal("1"), consumed_quantity=Decimal("0"), unit="块", status=InventoryStatus.FRESH, purchase_date=self.EVAL_TODAY, storage_location="冷藏"),
+                InventoryItem(id="inventory-dumpling-eval", family_id=self.owner.family.id, target_type="food", ingredient_id=None, food_id=dumpling.id, quantity=Decimal("2"), consumed_quantity=Decimal("0"), disposed_quantity=Decimal("0"), unit="袋", entered_quantity=Decimal("2"), entered_unit="袋", status=InventoryStatus.FRESH, purchase_date=self.EVAL_TODAY, storage_location="冷冻"),
                 RecipeIngredient(id="recipe-eval-tomato", recipe_id=recipe.id, ingredient_id="ingredient-tomato", ingredient_name="番茄", quantity=Decimal("2"), unit="个", note="", sort_order=0),
                 RecipeIngredient(id="recipe-eval-egg", recipe_id=recipe.id, ingredient_id=egg.id, ingredient_name="鸡蛋", quantity=Decimal("2"), unit="个", note="", sort_order=1),
                 FoodPlanItem(id="plan-eval-yesterday-dinner", family_id=self.owner.family.id, food_id="food-tomato", plan_date=self.EVAL_TODAY - timedelta(days=1), meal_type=MealType.DINNER, status="planned"),
@@ -2763,9 +2761,10 @@ class AIEvalContext:
                         "payload": {"favorite": True},
                     }
                 }
-            elif case.id == "shopping.complete_to_food_stock":
+            elif case.id == "food.profile_defaults_update":
+                food_id = str(subject.get("foodId") or self.aliases["dumpling"])
                 with self.owner.SessionLocal() as db:
-                    food = db.get(Food, self.aliases["dumpling"])
+                    food = db.get(Food, food_id)
                 if food is None:
                     raise AssertionError(f"{case.id}: food fixture is missing")
                 payload = {
@@ -2779,8 +2778,9 @@ class AIEvalContext:
                             "name": food.name,
                             "type": food.type.value if hasattr(food.type, "value") else str(food.type),
                             "category": food.category,
-                            "stock_quantity": float(Decimal(str(food.stock_quantity or 0)) + Decimal("1")),
-                            "stock_unit": "袋",
+                            "default_unit": "袋",
+                            "default_storage": "冷冻",
+                            "default_low_stock_threshold": 2,
                         },
                     }
                 }
@@ -2793,23 +2793,41 @@ class AIEvalContext:
         elif name == "ui.propose_actions":
             return {"surface": "recipe_cook_page", "recipeId": self.aliases["tomato_egg_recipe"], "actions": [{"type": "go_next_step"}]}
         elif name == "inventory.create_operation_draft":
-            payload = {
-                "draft": {
-                    "draftType": "inventory_operation",
-                    "schemaVersion": "inventory_operation.v1",
-                    "operations": [
-                        {
-                            "action": "dispose",
-                            "ingredientId": self.aliases["tomato"],
-                            "ingredientName": "番茄",
-                            "inventoryItemId": self.aliases.get("tomato_inventory", "inventory-tomato"),
-                            "quantity": 1,
-                            "unit": "个",
-                            "reason": "评估销毁",
-                        }
-                    ],
+            if case.id == "inventory.food_consume_stock":
+                payload = {
+                    "draft": {
+                        "draftType": "inventory_operation",
+                        "schemaVersion": "inventory_operation.v1",
+                        "operations": [
+                            {
+                                "action": "consume",
+                                "targetType": "food",
+                                "foodId": self.aliases["dumpling"],
+                                "quantity": 1,
+                                "unit": "袋",
+                                "reason": "评估成品消耗",
+                            }
+                        ],
+                    }
                 }
-            }
+            else:
+                payload = {
+                    "draft": {
+                        "draftType": "inventory_operation",
+                        "schemaVersion": "inventory_operation.v1",
+                        "operations": [
+                            {
+                                "action": "dispose",
+                                "ingredientId": self.aliases["tomato"],
+                                "ingredientName": "番茄",
+                                "inventoryItemId": self.aliases.get("tomato_inventory", "inventory-tomato"),
+                                "quantity": 1,
+                                "unit": "个",
+                                "reason": "评估销毁",
+                            }
+                        ],
+                    }
+                }
         else:
             raise AssertionError(f"missing eval arguments for {case.id}: {name}")
         if case.id in {

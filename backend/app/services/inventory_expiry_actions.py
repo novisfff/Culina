@@ -15,9 +15,7 @@ from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
 from app.services.food_inventory import (
     is_food_stock_managed,
-    is_stale_m2_backfill_batch,
     lock_food_inventory_batches,
-    sync_food_legacy_stock_cache,
 )
 from app.services.ingredient_inventory_state import PresenceStateRequiredError, upsert_inventory_state
 from app.services.inventory_operation_locking import lock_inventory_targets
@@ -187,9 +185,6 @@ def lock_and_validate_versioned_food_items(
 
     if not is_food_stock_managed(food):
         raise ValueError("当前食物类型不支持按库存批次管理")
-
-    if is_stale_m2_backfill_batch(food, all_food_batches):
-        raise InventoryConflictError()
 
     for item in ordered_items:
         if remaining_quantity(item) <= 0:
@@ -443,8 +438,6 @@ def correct_inventory_expiry_date(
         )
         if not is_food_stock_managed(food):
             raise ValueError("当前食物类型不支持按库存批次管理")
-        if is_stale_m2_backfill_batch(food, all_food_batches):
-            raise InventoryConflictError()
 
         if (
             item.expiry_date == expiry_date
@@ -462,12 +455,6 @@ def correct_inventory_expiry_date(
         item.expiry_reviewed_by = None
         item.updated_by = user_id
         _flush_versioned_inventory(db, [item])
-        sync_food_legacy_stock_cache(
-            db,
-            food=food,
-            today=today_for_family(family_id),
-            locked_batches=all_food_batches,
-        )
         bump_food_collection(food, user_id=user_id)
         enqueue_search_index_job(
             db,
@@ -584,12 +571,6 @@ def dispose_expired_inventory_items(
             disposed_item_ids.append(item.id)
 
         _flush_versioned_inventory(db, items)
-        sync_food_legacy_stock_cache(
-            db,
-            food=food,
-            today=today,
-            locked_batches=all_food_batches,
-        )
         bump_food_collection(food, user_id=user_id)
         enqueue_search_index_job(
             db,

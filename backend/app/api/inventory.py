@@ -12,7 +12,7 @@ from app.core.enums import InventoryTargetType
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, Ingredient, InventoryItem
-from app.services.food_inventory import is_food_stock_managed, is_stale_m2_backfill_batch
+from app.services.food_inventory import is_food_stock_managed
 from app.services.ingredient_inventory_state import (
     PresenceStateRequiredError,
     presence_state_required_detail,
@@ -126,23 +126,22 @@ def _filter_visible_inventory_items(
         if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
             food_rows_by_id.setdefault(item.food_id, []).append(item)
 
-    stale_food_ids: set[str] = set()
+    hidden_food_ids: set[str] = set()
     for food_id, food_rows in food_rows_by_id.items():
         food = food_rows[0].food
         if (
             food is None
             or food.family_id != family_id
             or not is_food_stock_managed(food)
-            or is_stale_m2_backfill_batch(food, food_rows)
         ):
-            stale_food_ids.add(food_id)
+            hidden_food_ids.add(food_id)
 
     visible: list[InventoryItem] = []
     for item in items:
         if item.family_id != family_id:
             continue
         if item.target_type == InventoryTargetType.FOOD.value:
-            if not item.food_id or item.food_id in stale_food_ids:
+            if not item.food_id or item.food_id in hidden_food_ids:
                 continue
             visible.append(item)
             continue

@@ -52,6 +52,8 @@ routing:
   - 查询蓝莓酸奶的食物资料。
   exclude_examples:
   - 新增鸡胸肉食材档案，默认单位克。
+  - 盒装牛奶入库 2 盒，冷藏。
+  - 消耗掉 1 盒盒装牛奶。
   - 安排三天晚餐。
   - 把棒约翰意面安排为今天晚餐。
   - 记录昨晚吃了番茄炒蛋。
@@ -59,6 +61,9 @@ routing:
   - with: ingredient_profile
     when: 用户管理的是可计量原料、调料或食材单位
     route_to: ingredient_profile
+  - with: inventory_analysis
+    when: 用户查询成品、速食或包装食品库存，或执行入库、补货、消耗、销毁与到期批次处理
+    route_to: inventory_analysis
   - with: meal_plan
     when: 用户单纯要求安排餐食或把外卖安排为某餐计划，未明确要求先新建食物资料（目标 Food 缺失时由 meal_plan 经 missing_food handoff 转入建档）
     route_to: meal_plan

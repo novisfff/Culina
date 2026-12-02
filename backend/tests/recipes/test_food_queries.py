@@ -5,8 +5,9 @@ from sqlalchemy import select
 
 from ._support import *
 
-from app.core.enums import FoodType, MealType
-from app.models.domain import Food, MealLog, MealLogFood, SearchIndexJob
+from app.core.enums import FoodType, InventoryStatus, InventoryTargetType, MealType
+from app.models.domain import Food, InventoryItem, MealLog, MealLogFood, SearchIndexJob
+from app.services.food_inventory import load_food_stock_summary
 from app.services.meal_log_foods import (
     can_delete_record_created_food,
     create_minimal_meal_food,
@@ -106,7 +107,9 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                 self.assertEqual(food.category, "家常菜")
                 self.assertIsNone(food.recipe_id)
                 self.assertFalse(food.favorite)
-                self.assertIsNone(food.stock_quantity)
+                self.assertIsNone(
+                    load_food_stock_summary(db, family_id=self.family.id, food=food, today=date(2026, 7, 15)).total_quantity
+                )
                 self.assertTrue(can_delete_record_created_food(db, food))
                 job = db.scalar(
                     select(SearchIndexJob).where(
@@ -148,16 +151,17 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
 
         def test_one_use_minimal_food_qualifies_via_favorite_stock_source_or_recipe(self) -> None:
             cases = [
-                ("favorite", {"favorite": True}),
-                ("stock", {"stock_quantity": Decimal("1"), "stock_unit": "份"}),
-                ("source_name", {"source_name": "楼下馆子"}),
-                ("purchase_source", {"purchase_source": "超市"}),
-                ("recipe_id", {"recipe_id": "recipe-eligibility-signal"}),
+                ("favorite", FoodType.SELF_MADE, {"favorite": True}),
+                ("stock", FoodType.READY_MADE, {"_add_batch": True}),
+                ("source_name", FoodType.SELF_MADE, {"source_name": "楼下馆子"}),
+                ("purchase_source", FoodType.SELF_MADE, {"purchase_source": "超市"}),
+                ("recipe_id", FoodType.SELF_MADE, {"recipe_id": "recipe-eligibility-signal"}),
             ]
-            for label, updates in cases:
+            for label, ftype, updates in cases:
                 with self.subTest(signal=label):
                     food_id = self._create_minimal_food_with_one_meal(
                         name=f"最小菜-{label}",
+                        food_type=ftype,
                         meal_id=f"meal-minimal-{label}",
                     )
                     self.assertNotIn(food_id, self._recommendation_ids())
@@ -165,8 +169,31 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                         food = db.get(Food, food_id)
                         self.assertIsNotNone(food)
                         assert food is not None
-                        for key, value in updates.items():
-                            setattr(food, key, value)
+                        if updates.get("_add_batch"):
+                            food.default_unit = "份"
+                            db.add(
+                                InventoryItem(
+                                    id=f"inv-minimal-{food_id}",
+                                    family_id=self.family.id,
+                                    target_type=InventoryTargetType.FOOD.value,
+                                    ingredient_id=None,
+                                    food_id=food_id,
+                                    quantity=Decimal("1"),
+                                    consumed_quantity=Decimal("0"),
+                                    disposed_quantity=Decimal("0"),
+                                    unit="份",
+                                    entered_quantity=Decimal("1"),
+                                    entered_unit="份",
+                                    status=InventoryStatus.FRESH,
+                                    purchase_date=date(2026, 7, 14),
+                                    storage_location="冷藏",
+                                    created_by=self.user.id,
+                                    updated_by=self.user.id,
+                                )
+                            )
+                        else:
+                            for key, value in updates.items():
+                                setattr(food, key, value)
                         db.commit()
                     self.assertIn(food_id, self._recommendation_ids())
 
@@ -434,9 +461,7 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                     scene="晚餐",
                     notes="",
                     routine_note="饭后吃",
-                    expiry_date=date(2026, 5, 25),
-                    stock_quantity=Decimal("2"),
-                    stock_unit="盒",
+                    default_unit="盒",
                     favorite=False,
                     created_by=self.user.id,
                     updated_by=self.user.id,
@@ -454,9 +479,7 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                     scene="晚餐",
                     notes="",
                     routine_note="快手",
-                    expiry_date=date(2026, 6, 30),
-                    stock_quantity=Decimal("2"),
-                    stock_unit="包",
+                    default_unit="包",
                     rating=5,
                     repurchase=True,
                     favorite=True,
@@ -495,6 +518,48 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                 )
                 db.add_all([expiring, recent, rejected, meal_log])
                 db.flush()
+                db.add_all(
+                    [
+                        InventoryItem(
+                            id="inv-expiring-yogurt",
+                            family_id=self.family.id,
+                            target_type=InventoryTargetType.FOOD.value,
+                            ingredient_id=None,
+                            food_id=expiring.id,
+                            quantity=Decimal("2"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="盒",
+                            entered_quantity=Decimal("2"),
+                            entered_unit="盒",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=date(2026, 5, 20),
+                            expiry_date=date(2026, 5, 25),
+                            storage_location="冷藏",
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                        InventoryItem(
+                            id="inv-recent-noodle",
+                            family_id=self.family.id,
+                            target_type=InventoryTargetType.FOOD.value,
+                            ingredient_id=None,
+                            food_id=recent.id,
+                            quantity=Decimal("2"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="包",
+                            entered_quantity=Decimal("2"),
+                            entered_unit="包",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=date(2026, 5, 20),
+                            expiry_date=date(2026, 6, 30),
+                            storage_location="常温",
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                    ]
+                )
                 db.add(MealLogFood(id="meal-food-recent-noodle", meal_log_id=meal_log.id, food_id=recent.id, servings=1, note=""))
                 db.commit()
 
@@ -516,8 +581,9 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                         ("future", date(2026, 7, 18)),
                         ("unknown", None),
                     ):
+                        fid = f"expiry-{food_type.value}-{state}"
                         db.add(Food(
-                            id=f"expiry-{food_type.value}-{state}",
+                            id=fid,
                             family_id=self.family.id,
                             name=f"{food_type.value}-{state}",
                             type=food_type.value,
@@ -525,10 +591,28 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                             suitable_meal_types=["breakfast"],
                             source_name="超市",
                             purchase_source="超市",
-                            expiry_date=expiry,
-                            stock_quantity=Decimal("2"),
-                            stock_unit="份",
+                            default_unit="份",
                             favorite=True,
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ))
+                        db.flush()
+                        db.add(InventoryItem(
+                            id=f"inv-{fid}",
+                            family_id=self.family.id,
+                            target_type=InventoryTargetType.FOOD.value,
+                            ingredient_id=None,
+                            food_id=fid,
+                            quantity=Decimal("2"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="份",
+                            entered_quantity=Decimal("2"),
+                            entered_unit="份",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=date(2026, 7, 10),
+                            expiry_date=expiry,
+                            storage_location="冷藏",
                             created_by=self.user.id,
                             updated_by=self.user.id,
                         ))
@@ -569,12 +653,32 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
         def test_recommendations_use_next_meal_date_for_expiry_cutoff(self) -> None:
             with self.SessionLocal() as db:
                 for suffix, expiry in (("tonight", date(2026, 7, 15)), ("tomorrow", date(2026, 7, 16))):
+                    fid = f"expiry-{suffix}"
                     db.add(Food(
-                        id=f"expiry-{suffix}", family_id=self.family.id, name=suffix,
+                        id=fid, family_id=self.family.id, name=suffix,
                         type=FoodType.PACKAGED.value, category="测试食品",
-                        suitable_meal_types=["breakfast"], expiry_date=expiry,
-                        stock_quantity=Decimal("1"), stock_unit="份", favorite=True,
+                        suitable_meal_types=["breakfast"], default_unit="份", favorite=True,
                         created_by=self.user.id, updated_by=self.user.id,
+                    ))
+                    db.flush()
+                    db.add(InventoryItem(
+                        id=f"inv-{fid}",
+                        family_id=self.family.id,
+                        target_type=InventoryTargetType.FOOD.value,
+                        ingredient_id=None,
+                        food_id=fid,
+                        quantity=Decimal("1"),
+                        consumed_quantity=Decimal("0"),
+                        disposed_quantity=Decimal("0"),
+                        unit="份",
+                        entered_quantity=Decimal("1"),
+                        entered_unit="份",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=date(2026, 7, 10),
+                        expiry_date=expiry,
+                        storage_location="冷藏",
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
                     ))
                 db.add(MealLog(
                     id="expiry-evening-snack", family_id=self.family.id,

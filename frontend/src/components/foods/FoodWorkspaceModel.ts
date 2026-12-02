@@ -1,8 +1,7 @@
-import type { ImageInputValue } from '../../api/types';
+import type { ImageInputValue, IngredientUnitConversion } from '../../api/types';
 import type { Food, FoodPayload, FoodPlanItem, FoodType, MealType, Recipe } from '../../api/types/food';
 import type { AppNavigationTarget, CookLaunchContext } from '../../app/appNavigationModel';
 import type { AiRenderPayload } from '../../lib/aiImages';
-import { formatFoodStockEditableNumber } from '../../lib/foodStockQuantity';
 import { FOOD_TYPE_LABELS, emptyImages, getFoodCover, splitTags } from '../../lib/ui';
 import { resolveAssetUrl } from '../../lib/assets';
 import type { NormalizedFoodType } from './FoodWorkspaceHelpers';
@@ -115,10 +114,11 @@ export type FoodFormState = {
   price: string;
   rating: string;
   repurchase: 'unknown' | 'yes' | 'no';
-  expiryDate: string;
-  stockQuantity: string;
-  stockUnit: string;
-  storageLocation: string;
+  defaultUnit: string;
+  defaultStorage: string;
+  defaultLowStockThreshold: string;
+  linkedIngredientId: string;
+  unitConversions: IngredientUnitConversion[];
   favorite: boolean;
   recipeId: string;
   images: ImageInputValue;
@@ -133,6 +133,65 @@ function normalizeNumber(value: string): number | null {
   if (!trimmed) return null;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function roundDecimalHalfUp2(raw: string): number | null {
+  const match = raw.match(/^\+?(\d+)(?:\.(\d+))?$/);
+  if (!match) {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 99999999.99) return null;
+    // Normalize scientific notation or leading-dot decimals via fixed precision string.
+    const fixed = parsed.toFixed(6);
+    if (!/^\d+(?:\.\d+)?$/.test(fixed)) return null;
+    return roundDecimalHalfUp2(fixed);
+  }
+  const intPart = match[1];
+  const fracPart = match[2] ?? '';
+  const padded = `${fracPart}000`;
+  const twoDigits = padded.slice(0, 2);
+  const thirdDigit = Number(padded[2]);
+  let scaled = BigInt(intPart) * 100n + BigInt(twoDigits);
+  if (thirdDigit >= 5) {
+    scaled += 1n;
+  }
+  if (scaled <= 0n || scaled > 9999999999n) return null;
+  const whole = scaled / 100n;
+  const cents = String(scaled % 100n).padStart(2, '0');
+  return Number(`${whole}.${cents}`);
+}
+
+export function parseOptionalFoodThreshold(value: string): { value: number | null; error: string | null } {
+  const trimmed = value.trim();
+  if (!trimmed) return { value: null, error: null };
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return { value: null, error: '默认低库存提醒值必须大于 0。' };
+  }
+  if (parsed > 99999999.99) {
+    return { value: null, error: '默认低库存提醒值需在 0.01 到 99999999.99 之间。' };
+  }
+  const normalizedInput = trimmed.startsWith('.') ? `0${trimmed}` : trimmed;
+  const quantized = roundDecimalHalfUp2(normalizedInput);
+  if (quantized == null || quantized <= 0 || quantized > 99999999.99) {
+    return { value: null, error: '默认低库存提醒值需在 0.01 到 99999999.99 之间。' };
+  }
+  return { value: quantized, error: null };
+}
+
+export function validateFoodDefaultUnitAgainstConversions(
+  defaultUnit: string,
+  unitConversions: IngredientUnitConversion[] = [],
+): string | null {
+  if (unitConversions.length === 0) return null;
+  const trimmedUnit = defaultUnit.trim();
+  if (!trimmedUnit) {
+    return '已配置单位换算，默认单位不能为空。';
+  }
+  const conflicting = unitConversions.find((entry) => entry.unit.trim() === trimmedUnit);
+  if (conflicting) {
+    return `默认单位「${trimmedUnit}」不能与现有换算单位重复。`;
+  }
+  return null;
 }
 
 export function makeBlankFoodForm(type: FoodType = 'takeout'): FoodFormState {
@@ -150,10 +209,11 @@ export function makeBlankFoodForm(type: FoodType = 'takeout'): FoodFormState {
     price: '',
     rating: '',
     repurchase: 'unknown',
-    expiryDate: '',
-    stockQuantity: '',
-    stockUnit: '',
-    storageLocation: isReadyLikeFoodType(type) ? '常温' : '',
+    defaultUnit: '',
+    defaultStorage: isReadyLikeFoodType(type) ? '常温' : '',
+    defaultLowStockThreshold: '',
+    linkedIngredientId: '',
+    unitConversions: [],
     favorite: false,
     recipeId: '',
     images: emptyImages(),
@@ -176,10 +236,11 @@ export function foodToForm(food: Food): FoodFormState {
     price: food.price == null ? '' : String(food.price),
     rating: food.rating == null ? '' : String(food.rating),
     repurchase: food.repurchase == null ? 'unknown' : food.repurchase ? 'yes' : 'no',
-    expiryDate: food.expiry_date ?? '',
-    stockQuantity: food.stock_quantity == null ? '' : formatFoodStockEditableNumber(food.stock_quantity),
-    stockUnit: food.stock_unit,
-    storageLocation: food.storage_location || (isReadyLikeFoodType(food.type) ? '常温' : ''),
+    defaultUnit: (food.default_unit ?? food.stock_unit ?? '').trim(),
+    defaultStorage: (food.default_storage ?? food.storage_location ?? '').trim(),
+    defaultLowStockThreshold: food.default_low_stock_threshold == null ? '' : String(food.default_low_stock_threshold),
+    linkedIngredientId: food.linked_ingredient_id ?? '',
+    unitConversions: food.unit_conversions ? [...food.unit_conversions] : [],
     favorite: food.favorite,
     recipeId: food.recipe_id ?? '',
     images: emptyImages(),
@@ -238,15 +299,16 @@ export function getFoodFormCompletionItems(form: FoodFormState, editingFood: Foo
   if (form.type === 'readyMade' || form.type === 'instant' || form.type === 'packaged') {
     items.push(
       { label: '购买渠道', done: Boolean(form.purchaseSource.trim() || form.sourceName.trim()) },
-      { label: '剩余库存', done: Boolean(form.stockQuantity.trim() && form.stockUnit.trim()) },
-      { label: '存放位置', done: Boolean(form.storageLocation.trim()) },
-      { label: '到期日', done: Boolean(form.expiryDate) }
+      { label: '默认单位', done: Boolean(form.defaultUnit.trim()) },
+      { label: '默认存放位置', done: Boolean(form.defaultStorage.trim()) },
     );
   }
   return items;
 }
 
-export function buildFoodPayloadFromForm(form: FoodFormState, recipes: Recipe[], mediaIds: string[], pendingImageJobId?: string | null): FoodPayload {
+export function buildFoodPayloadFromForm(form: FoodFormState, _recipes: Recipe[], mediaIds: string[], pendingImageJobId?: string | null): FoodPayload {
+  const isSelfMade = form.type === 'selfMade';
+  const parsedThreshold = isSelfMade ? null : parseOptionalFoodThreshold(form.defaultLowStockThreshold).value;
   return {
     name: form.name.trim(),
     type: form.type,
@@ -262,10 +324,15 @@ export function buildFoodPayloadFromForm(form: FoodFormState, recipes: Recipe[],
     price: normalizeNumber(form.price),
     rating: normalizeNumber(form.rating),
     repurchase: form.repurchase === 'unknown' ? null : form.repurchase === 'yes',
-    expiry_date: form.expiryDate || null,
-    stock_quantity: normalizeNumber(form.stockQuantity),
-    stock_unit: form.stockUnit.trim(),
-    storage_location: isReadyLikeFoodType(form.type) ? form.storageLocation.trim() || '常温' : '',
+    default_unit: isSelfMade ? '' : form.defaultUnit.trim(),
+    default_storage: isSelfMade ? '' : form.defaultStorage.trim(),
+    default_low_stock_threshold: parsedThreshold,
+    ...(isSelfMade
+      ? {}
+      : {
+          linked_ingredient_id: form.linkedIngredientId.trim() || null,
+          unit_conversions: form.unitConversions,
+        }),
     favorite: form.favorite,
     recipe_id: form.recipeId || null,
     media_ids: mediaIds,

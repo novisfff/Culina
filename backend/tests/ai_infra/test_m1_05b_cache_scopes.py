@@ -23,6 +23,7 @@ from app.core.enums import (
 from app.models.domain import (
     AIOperation,
     Food,
+    InventoryItem,
     InventoryOperation,
     InventoryOperationLine,
     MealLog,
@@ -394,13 +395,33 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                 name="盒装酸奶",
                 type=FoodType.READY_MADE,
                 category="乳品",
-                stock_quantity=Decimal("1"),
-                stock_unit="盒",
-                storage_location="冷藏",
+                default_unit="盒",
+                default_storage="冷藏",
                 created_by=self.user.id,
                 updated_by=self.user.id,
             )
             db.add(ready_food)
+            db.flush()
+            db.add(
+                InventoryItem(
+                    id="inv-ready-revert-scope-initial",
+                    family_id=self.family.id,
+                    target_type="food",
+                    ingredient_id=None,
+                    food_id=ready_food.id,
+                    quantity=Decimal("1"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="盒",
+                    entered_quantity=Decimal("1"),
+                    entered_unit="盒",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=date(2026, 11, 30),
+                    storage_location="冷藏",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
             db.commit()
 
             intake_result = apply_inventory_intake(
@@ -447,9 +468,14 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                 )
             )
             db.commit()
+            from app.services.food_inventory import load_food_stock_summary
+
             self.assertEqual(real_revert.cache_scopes, ("food", "inventory", "ai_conversation"))
             db.refresh(ready_food)
-            self.assertEqual(ready_food.stock_quantity, Decimal("1"))
+            self.assertEqual(
+                load_food_stock_summary(db, family_id=self.family.id, food=ready_food, today=date(2026, 12, 1)).total_quantity,
+                Decimal("1"),
+            )
 
         # 2. Exhaustive matrix across operation line entity combinations.
         cases = (

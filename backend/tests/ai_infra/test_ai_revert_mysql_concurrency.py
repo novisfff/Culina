@@ -171,7 +171,6 @@ def _seed_operation(
         scene="",
         notes=f"initial:{suffix}",
         routine_note="",
-        stock_unit="",
         favorite=True,
         created_by=actor_id,
         updated_by=actor_id,

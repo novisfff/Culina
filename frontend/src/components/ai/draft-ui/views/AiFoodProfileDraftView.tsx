@@ -1,9 +1,16 @@
-import type { AiApprovalRequest } from '../../../../api/types';
+import { useEffect, useState } from 'react';
+import type { AiApprovalRequest, Ingredient, IngredientUnitConversion } from '../../../../api/types';
+import {
+  parseOptionalFoodThreshold,
+  validateFoodDefaultUnitAgainstConversions,
+} from '../../../foods/FoodWorkspaceModel';
 import { INVENTORY_STORAGE_PRESETS } from '../../../ingredients/ingredientWorkspaceForms';
 import {
   ApprovalComboboxField,
   ApprovalMultiSelectField,
   ApprovalSelectField,
+  type AiResourceOption,
+  type AiResourceOptionLoader,
 } from '../../AiApprovalFields';
 import { asText, draftNumberInputValue } from '../../aiDraftValueUtils';
 import { formatFoodStockAmount } from '../../../../lib/foodStockQuantity';
@@ -32,15 +39,56 @@ const FOOD_TYPE_OPTIONS = [
 
 const FOOD_FLAVOR_PRESETS = ['清淡', '酸甜', '香辣', '咸鲜', '奶香', '酥脆', '软糯', '孩子喜欢'];
 
-const STORAGE_OPTIONS = INVENTORY_STORAGE_PRESETS.map((storage) => ({
-  value: storage,
-  label: storage,
-}));
+const STORAGE_OPTIONS = [
+  { value: '', label: '未设置' },
+  ...INVENTORY_STORAGE_PRESETS.map((storage) => ({
+    value: storage,
+    label: storage,
+  })),
+];
+
+const LEGACY_FOOD_STOCK_KEYS = [
+  'stock_quantity',
+  'stockQuantity',
+  'stock_unit',
+  'stockUnit',
+  'expiry_date',
+  'expiryDate',
+  'storage_location',
+  'storageLocation',
+] as const;
 
 function recordFrom(value: unknown) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : {};
+}
+
+function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]) {
+  return keys.some((key) => Object.prototype.hasOwnProperty.call(obj, key));
+}
+
+function parseUnitConversions(value: unknown): IngredientUnitConversion[] {
+  if (!Array.isArray(value)) return [];
+  const items: IngredientUnitConversion[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const unit = asText(rec.unit).trim();
+    const ratio = Number(rec.ratio_to_default ?? rec.ratioToDefault);
+    if (unit && Number.isFinite(ratio) && ratio > 0) {
+      items.push({ unit, ratio_to_default: ratio });
+    }
+  }
+  return items;
+}
+
+function formatUnitConversions(conversions: IngredientUnitConversion[], defaultUnit: string) {
+  if (conversions.length === 0) return '未设置';
+  const baseUnit = defaultUnit.trim() || '主单位';
+  return conversions
+    .map((entry) => `1 ${entry.unit} = ${entry.ratio_to_default} ${baseUnit}`)
+    .join('、');
 }
 
 function foodTypeText(value: string) {
@@ -69,6 +117,45 @@ function mealTypeLabel(value: string) {
 
 function profileRecord(value: Record<string, unknown>, fallback: Record<string, unknown> = {}) {
   const type = asText(value.type) || asText(fallback.type) || 'readyMade';
+  const defaultUnit = hasAnyKey(value, ['default_unit', 'defaultUnit'])
+    ? asText(value.default_unit ?? value.defaultUnit).trim()
+    : hasAnyKey(value, ['stock_unit', 'stockUnit'])
+      ? asText(value.stock_unit ?? value.stockUnit).trim()
+      : hasAnyKey(fallback, ['default_unit', 'defaultUnit'])
+        ? asText(fallback.default_unit ?? fallback.defaultUnit).trim()
+        : (asText(fallback.stock_unit) || asText(fallback.stockUnit)).trim();
+
+  const defaultStorage = hasAnyKey(value, ['default_storage', 'defaultStorage'])
+    ? asText(value.default_storage ?? value.defaultStorage).trim()
+    : hasAnyKey(value, ['storage_location', 'storageLocation'])
+      ? asText(value.storage_location ?? value.storageLocation).trim()
+      : hasAnyKey(fallback, ['default_storage', 'defaultStorage'])
+        ? asText(fallback.default_storage ?? fallback.defaultStorage).trim()
+        : (asText(fallback.storage_location) || asText(fallback.storageLocation)).trim();
+
+  const defaultLowStockThreshold = hasAnyKey(value, ['default_low_stock_threshold', 'defaultLowStockThreshold'])
+    ? (value.default_low_stock_threshold ?? value.defaultLowStockThreshold ?? null)
+    : (fallback.default_low_stock_threshold ?? fallback.defaultLowStockThreshold ?? null);
+
+  const linkedIngredientId = hasAnyKey(value, ['linked_ingredient_id', 'linkedIngredientId'])
+    ? asText(value.linked_ingredient_id ?? value.linkedIngredientId).trim()
+    : asText(fallback.linked_ingredient_id ?? fallback.linkedIngredientId).trim();
+
+  const unitConversions = hasAnyKey(value, ['unit_conversions', 'unitConversions'])
+    ? parseUnitConversions(value.unit_conversions ?? value.unitConversions)
+    : parseUnitConversions(fallback.unit_conversions ?? fallback.unitConversions);
+
+  const legacyStockQuantity = value.stock_quantity ?? value.stockQuantity ?? null;
+  const legacyStockUnit = (
+    asText(value.stock_unit)
+    || asText(value.stockUnit)
+    || asText(fallback.stock_unit)
+    || asText(fallback.stockUnit)
+    || defaultUnit
+    || '份'
+  ).trim();
+  const legacyExpiryDate = (asText(value.expiry_date) || asText(value.expiryDate)).trim();
+
   return {
     ...fallback,
     ...value,
@@ -83,9 +170,14 @@ function profileRecord(value: Record<string, unknown>, fallback: Record<string, 
     ),
     sourceName: asText(value.source_name) || asText(value.sourceName) || asText(fallback.source_name) || asText(fallback.sourceName),
     notes: asText(value.notes) || asText(fallback.notes),
-    stockQuantity: value.stock_quantity ?? value.stockQuantity ?? fallback.stock_quantity ?? fallback.stockQuantity ?? null,
-    stockUnit: asText(value.stock_unit) || asText(value.stockUnit) || asText(fallback.stock_unit) || asText(fallback.stockUnit),
-    storageLocation: asText(value.storage_location) || asText(value.storageLocation) || asText(fallback.storage_location) || asText(fallback.storageLocation),
+    defaultUnit,
+    defaultStorage,
+    defaultLowStockThreshold,
+    linkedIngredientId,
+    unitConversions,
+    legacyStockQuantity,
+    legacyStockUnit,
+    legacyExpiryDate,
     favorite: Boolean(value.favorite ?? fallback.favorite),
   };
 }
@@ -94,12 +186,101 @@ function isReadyLikeFoodProfileType(value: string) {
   return value === 'readyMade' || value === 'instant' || value === 'packaged';
 }
 
-function stockLabel(record: ReturnType<typeof profileRecord>) {
-  const quantity = draftNumberInputValue(record.stockQuantity, '');
-  return typeof quantity === 'number' ? formatFoodStockAmount(quantity, record.stockUnit || '份') : '未填写库存数量';
+function legacyStockLabel(record: ReturnType<typeof profileRecord>) {
+  const quantity = draftNumberInputValue(record.legacyStockQuantity, '');
+  return typeof quantity === 'number' ? formatFoodStockAmount(quantity, record.legacyStockUnit || '份') : null;
 }
 
-function summaryItems(record: ReturnType<typeof profileRecord>) {
+function thresholdLabel(value: unknown, unit: string) {
+  if (value == null || value === '') return null;
+  const parsed = parseOptionalFoodThreshold(String(value));
+  if (parsed.error || parsed.value == null) return String(value);
+  return `${parsed.value}${unit ? ` ${unit}` : ''}`;
+}
+
+function resolveIngredientName(
+  ingredientId: string,
+  ingredients: readonly Ingredient[] | undefined,
+  ingredientOptions: readonly AiResourceOption[] | undefined,
+  loadedIngredientOptions: readonly AiResourceOption[] | undefined,
+  before: Record<string, unknown>,
+) {
+  if (!ingredientId) return '未关联';
+  const matched = ingredients?.find((entry) => entry.id === ingredientId);
+  if (matched?.name) return matched.name;
+  const matchedOption = ingredientOptions?.find((entry) => entry.id === ingredientId);
+  if (matchedOption?.label) return matchedOption.label;
+  const matchedLoaded = loadedIngredientOptions?.find((entry) => entry.id === ingredientId);
+  if (matchedLoaded?.label) return matchedLoaded.label;
+  const beforeId = asText(before.linked_ingredient_id).trim();
+  const beforeName = asText(before.linked_ingredient_name).trim();
+  if (beforeId === ingredientId && beforeName) return beforeName;
+  return ingredientId;
+}
+
+function formatWithBefore(currentLabel: string, beforeLabel: string | null) {
+  if (beforeLabel == null || beforeLabel === currentLabel) return currentLabel;
+  return `${currentLabel}（原：${beforeLabel}）`;
+}
+
+function summaryItems(
+  record: ReturnType<typeof profileRecord>,
+  before: Record<string, unknown>,
+  options: {
+    action: string;
+    includeLegacyStock?: boolean;
+    ingredients?: readonly Ingredient[];
+    ingredientOptions?: readonly AiResourceOption[];
+    loadedIngredientOptions?: readonly AiResourceOption[];
+  },
+) {
+  const isUpdate = options.action === 'update' && Object.keys(before).length > 0;
+  const legacyStock = options.includeLegacyStock ? legacyStockLabel(record) : null;
+  const currentThreshold = thresholdLabel(record.defaultLowStockThreshold, record.defaultUnit);
+  const beforeUnit = isUpdate && hasAnyKey(before, ['default_unit']) ? (asText(before.default_unit).trim() || '未设置') : null;
+  const beforeStorage = isUpdate && hasAnyKey(before, ['default_storage']) ? (asText(before.default_storage).trim() || '未设置') : null;
+  const beforeThreshold = isUpdate && hasAnyKey(before, ['default_low_stock_threshold'])
+    ? (thresholdLabel(before.default_low_stock_threshold, asText(before.default_unit).trim()) ?? '未设置')
+    : null;
+  const beforeConversions = isUpdate && hasAnyKey(before, ['unit_conversions'])
+    ? formatUnitConversions(parseUnitConversions(before.unit_conversions), asText(before.default_unit).trim())
+    : null;
+  const currentConversions = formatUnitConversions(record.unitConversions, record.defaultUnit);
+  const showConversions = record.unitConversions.length > 0 || (beforeConversions != null && beforeConversions !== currentConversions);
+
+  const currentLinked = resolveIngredientName(
+    record.linkedIngredientId,
+    options.ingredients,
+    options.ingredientOptions,
+    options.loadedIngredientOptions,
+    before,
+  );
+  const beforeLinked = isUpdate && hasAnyKey(before, ['linked_ingredient_id'])
+    ? resolveIngredientName(
+        asText(before.linked_ingredient_id).trim(),
+        options.ingredients,
+        options.ingredientOptions,
+        options.loadedIngredientOptions,
+        before,
+      )
+    : null;
+  const showLinked = Boolean(record.linkedIngredientId) || (beforeLinked != null && beforeLinked !== currentLinked);
+  const showThreshold = Boolean(currentThreshold) || (beforeThreshold != null && beforeThreshold !== (currentThreshold ?? '未设置'));
+
+  const defaultUnitDisplay = formatWithBefore(record.defaultUnit || '未设置', beforeUnit);
+  const defaultStorageDisplay = formatWithBefore(record.defaultStorage || '未设置', beforeStorage);
+  const thresholdDisplay = formatWithBefore(currentThreshold ?? '未设置', beforeThreshold);
+  const conversionsDisplay = formatWithBefore(currentConversions, beforeConversions);
+  const linkedDisplay = formatWithBefore(currentLinked, beforeLinked);
+
+  const showProfileDefaults =
+    isReadyLikeFoodProfileType(record.type)
+    || Boolean(record.defaultUnit)
+    || Boolean(record.defaultStorage)
+    || showThreshold
+    || showConversions
+    || showLinked;
+
   return [
     { label: '食物名称', value: record.name || '未命名食物' },
     { label: '类型', value: FOOD_TYPE_OPTIONS.find((option) => option.value === record.type)?.label || foodTypeText(record.type) || '未设置类型' },
@@ -107,10 +288,14 @@ function summaryItems(record: ReturnType<typeof profileRecord>) {
     { label: '适合餐别', value: record.suitableMealTypes.map(mealTypeLabel).filter(Boolean).join('、') || '未设置餐别' },
     { label: '口味标签', value: record.flavorTags.join('、') || '未设置口味标签' },
     { label: '来源', value: record.sourceName || '未填写' },
-    ...(isReadyLikeFoodProfileType(record.type)
+    ...(showProfileDefaults
       ? [
-          { label: '库存', value: stockLabel(record) },
-          { label: '存放位置', value: record.storageLocation || '常温' },
+          { label: '默认单位', value: defaultUnitDisplay },
+          { label: '默认存放位置', value: defaultStorageDisplay },
+          ...(showThreshold ? [{ label: '低库存提醒', value: thresholdDisplay }] : []),
+          ...(showConversions ? [{ label: '单位换算', value: conversionsDisplay }] : []),
+          ...(showLinked ? [{ label: '关联食材', value: linkedDisplay }] : []),
+          ...(legacyStock ? [{ label: '历史库存记录', value: legacyStock }] : []),
         ]
       : []),
   ];
@@ -148,11 +333,22 @@ function favoriteLabel(value: unknown) {
   return Boolean(value) ? '已收藏' : '未收藏';
 }
 
+function stripLegacyStockKeys(obj: Record<string, unknown>) {
+  const next = { ...obj };
+  for (const key of LEGACY_FOOD_STOCK_KEYS) {
+    delete next[key];
+  }
+  return next;
+}
+
 export function AiFoodProfileDraftView(props: {
   draft: Record<string, unknown>;
   readonly: boolean;
   status: AiApprovalRequest['status'];
   categoryOptions: Array<{ value: string; label: string; description?: string }>;
+  ingredients?: readonly Ingredient[];
+  ingredientOptions?: readonly AiResourceOption[];
+  onLoadResourceOptions?: AiResourceOptionLoader;
   onDraftChange: (next: Record<string, unknown>) => void;
 }) {
   const action = asText(props.draft.action);
@@ -161,18 +357,93 @@ export function AiFoodProfileDraftView(props: {
   const record = profileRecord(payload, before);
   const currentAction = action || 'create';
 
+  const externalThresholdText = record.defaultLowStockThreshold == null ? '' : String(record.defaultLowStockThreshold);
+  const [thresholdInput, setThresholdInput] = useState(externalThresholdText);
+  const [loadedIngredientOptions, setLoadedIngredientOptions] = useState<AiResourceOption[]>([]);
+  const currentlyHasLegacyStock = record.legacyStockQuantity != null || Boolean(record.legacyExpiryDate);
+  const [hadLegacyStockFields, setHadLegacyStockFields] = useState(currentlyHasLegacyStock);
+
+  useEffect(() => {
+    if (currentlyHasLegacyStock) {
+      setHadLegacyStockFields(true);
+    }
+  }, [currentlyHasLegacyStock]);
+
+  useEffect(() => {
+    setThresholdInput((current) => {
+      if (current === externalThresholdText) return current;
+      const parsedCurrent = parseOptionalFoodThreshold(current);
+      if (!parsedCurrent.error && String(parsedCurrent.value ?? '') === externalThresholdText) {
+        return current;
+      }
+      return externalThresholdText;
+    });
+  }, [externalThresholdText]);
+
+  const linkedIdsToResolve = [record.linkedIngredientId, asText(before.linked_ingredient_id).trim()].filter(Boolean);
+  const hasUnresolvedLinkedIngredient = linkedIdsToResolve.some((id) => {
+    if (props.ingredients?.some((entry) => entry.id === id)) return false;
+    if (props.ingredientOptions?.some((entry) => entry.id === id)) return false;
+    if (loadedIngredientOptions.some((entry) => entry.id === id)) return false;
+    const beforeId = asText(before.linked_ingredient_id).trim();
+    const beforeName = asText(before.linked_ingredient_name).trim();
+    if (beforeId === id && beforeName) return false;
+    return true;
+  });
+
+  useEffect(() => {
+    if (!hasUnresolvedLinkedIngredient || !props.onLoadResourceOptions) return;
+    let active = true;
+    void props.onLoadResourceOptions('ingredient', { query: '', offset: 0, limit: 200 }).then((options) => {
+      if (active && Array.isArray(options) && options.length > 0) {
+        setLoadedIngredientOptions(options);
+      }
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [hasUnresolvedLinkedIngredient, props.onLoadResourceOptions]);
+
+  const thresholdValidation = parseOptionalFoodThreshold(thresholdInput);
+  const unitConversionError = isReadyLikeFoodProfileType(record.type)
+    ? validateFoodDefaultUnitAgainstConversions(record.defaultUnit, record.unitConversions)
+    : null;
+  const hasPendingLegacyStockFields =
+    props.status === 'pending'
+    && (currentlyHasLegacyStock || hadLegacyStockFields);
+
   const updatePayload = (patch: Record<string, unknown>) => {
     if (action) {
-      props.onDraftChange({ ...props.draft, payload: { ...payload, ...patch } });
+      const cleanedPayload = stripLegacyStockKeys({
+        ...payload,
+        ...(hasAnyKey(payload, ['default_unit', 'defaultUnit']) ? {} : (record.defaultUnit ? { default_unit: record.defaultUnit } : {})),
+        ...(hasAnyKey(payload, ['default_storage', 'defaultStorage']) ? {} : (record.defaultStorage ? { default_storage: record.defaultStorage } : {})),
+        ...patch,
+      });
+      props.onDraftChange({ ...props.draft, payload: cleanedPayload });
       return;
     }
-    props.onDraftChange({ ...props.draft, ...patch });
+    const cleanedDraft = stripLegacyStockKeys({
+      ...props.draft,
+      ...(hasAnyKey(props.draft, ['default_unit', 'defaultUnit']) ? {} : (record.defaultUnit ? { default_unit: record.defaultUnit } : {})),
+      ...(hasAnyKey(props.draft, ['default_storage', 'defaultStorage']) ? {} : (record.defaultStorage ? { default_storage: record.defaultStorage } : {})),
+      ...patch,
+    });
+    props.onDraftChange(cleanedDraft);
   };
+
+  const itemsForSummary = summaryItems(record, before, {
+    action: currentAction,
+    includeLegacyStock: props.status !== 'pending',
+    ingredients: props.ingredients,
+    ingredientOptions: props.ingredientOptions,
+    loadedIngredientOptions,
+  });
 
   const renderSummaryDetails = () => (
     <>
       <dl className="ai-draft-summary-items">
-        {summaryItems(record).map((item) => (
+        {itemsForSummary.map((item) => (
           <div key={item.label} className="ai-draft-summary-item">
             <dt>{item.label}</dt>
             <dd>{item.value}</dd>
@@ -205,11 +476,18 @@ export function AiFoodProfileDraftView(props: {
       <>
         <AiDraftSummaryCard
           title={statusTitle(props.status, currentAction)}
-          items={summaryItems(record)}
+          items={itemsForSummary}
           className="ai-food-profile-summary-card"
         >
           {record.notes ? <p className="ai-food-profile-summary-note">{record.notes}</p> : null}
         </AiDraftSummaryCard>
+        {hasPendingLegacyStockFields ? (
+          <AiDraftImpactNote tone="warning" title="旧版库存字段不会写入">
+            <p>
+              该草稿包含旧版库存数量或到期日；确认后仅保存食物资料默认配置，实际库存请前往库存入库流程录入。
+            </p>
+          </AiDraftImpactNote>
+        ) : null}
         <AiDraftImpactNote tone="plan" title="确认后">
           <p>{summary}</p>
         </AiDraftImpactNote>
@@ -316,13 +594,53 @@ export function AiFoodProfileDraftView(props: {
           />
         </label>
         {isReadyLikeFoodProfileType(record.type) ? (
-          <ApprovalSelectField
-            label="存放位置"
-            value={record.storageLocation || '常温'}
-            disabled={props.readonly}
-            options={STORAGE_OPTIONS}
-            onChange={(storageLocation) => updatePayload({ storage_location: storageLocation })}
-          />
+          <div className="ai-confirmation-grid">
+            <label className="ai-resource-field">
+              <span>默认单位</span>
+              <input
+                className="text-input"
+                value={record.defaultUnit}
+                disabled={props.readonly}
+                placeholder="例如：盒、袋、瓶"
+                onChange={(event) => updatePayload({ default_unit: event.target.value })}
+              />
+              {unitConversionError ? <p className="ai-approval-inline-error">{unitConversionError}</p> : null}
+            </label>
+            <label className="ai-resource-field">
+              <span>默认低库存提醒</span>
+              <input
+                className="text-input"
+                type="text"
+                inputMode="decimal"
+                value={thresholdInput}
+                disabled={props.readonly}
+                placeholder="可选，例如：0.5、2"
+                onChange={(event) => {
+                  const nextText = event.target.value;
+                  setThresholdInput(nextText);
+                  const trimmed = nextText.trim();
+                  if (!trimmed) {
+                    updatePayload({ default_low_stock_threshold: null });
+                    return;
+                  }
+                  const parsed = parseOptionalFoodThreshold(trimmed);
+                  updatePayload({
+                    default_low_stock_threshold: parsed.error ? trimmed : parsed.value,
+                  });
+                }}
+              />
+              {thresholdValidation.error ? (
+                <p className="ai-approval-inline-error">{thresholdValidation.error}</p>
+              ) : null}
+            </label>
+            <ApprovalSelectField
+              label="默认存放位置"
+              value={record.defaultStorage}
+              disabled={props.readonly}
+              options={STORAGE_OPTIONS}
+              onChange={(defaultStorage) => updatePayload({ default_storage: defaultStorage })}
+            />
+          </div>
         ) : null}
       </AiDraftSection>
     </>
@@ -352,7 +670,10 @@ export function AiFoodProfileDraftView(props: {
               { value: 'true', label: '加入收藏' },
               { value: 'false', label: '移出收藏' },
             ]}
-            onChange={(favorite) => updatePayload({ favorite: favorite === 'true' })}
+            onChange={(value) => props.onDraftChange({
+              ...props.draft,
+              payload: { ...payload, favorite: value === 'true' },
+            })}
           />
         </AiDraftItemCard>
       </div>
@@ -362,11 +683,6 @@ export function AiFoodProfileDraftView(props: {
   return (
     <div className="ai-recipe-editor ai-confirmation-editor ai-food-profile-draft-editor">
       {renderSummary()}
-      {action === 'update' ? (
-        <AiDraftImpactNote tone="plan" title="当前信息" className="ai-approval-compare-copy">
-          <p>{[asText(before.name), foodTypeText(asText(before.type)), asText(before.category)].filter(Boolean).join(' · ') || '还没有记录'}</p>
-        </AiDraftImpactNote>
-      ) : null}
       {renderProfileForm()}
     </div>
   );

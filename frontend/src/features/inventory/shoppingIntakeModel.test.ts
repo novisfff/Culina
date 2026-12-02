@@ -927,4 +927,62 @@ describe('shoppingIntakeModel', () => {
     expect(exceptionIds).toContain('s2');
     expect(exceptionIds).toContain('s3');
   });
+
+  it('supports food unit_conversions for planned unit preservation, free-text linking, and quantity summaries', () => {
+    const yogurt = makeFood({
+      id: 'food-yogurt-box',
+      name: '燕麦酸奶',
+      default_unit: '盒',
+      stock_unit: '盒',
+      default_storage: '冷藏',
+      storage_location: '冷藏',
+      unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+    });
+    const shoppingItem = makeShoppingItem({
+      id: 's-yogurt-case',
+      title: '燕麦酸奶',
+      food_id: yogurt.id,
+      target_type: 'food',
+      quantity: 2,
+      unit: '箱',
+    });
+
+    let draft = buildShoppingIntakeDraft({
+      shoppingItems: [shoppingItem],
+      ingredients: [],
+      foods: [yogurt],
+      selectedItemId: shoppingItem.id,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+      clientRequestId: 'client-food-conversion',
+    });
+
+    const foodDraft = draft.items[0] as FoodDraft;
+    expect(foodDraft.kind).toBe('food');
+    expect(foodDraft.unit).toBe('箱');
+    expect(foodDraft.supportedUnits).toEqual(['盒', '箱']);
+    expect(foodDraft.unitConversionBase).toEqual({
+      default_unit: '盒',
+      unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+    });
+
+    // Converting actual 6 盒 against planned 2 箱 (12 盒) produces an accurate partial summary.
+    draft = updateDraftItem(draft, shoppingItem.id, { actualQuantity: '6', unit: '盒' });
+    const updatedFoodDraft = draft.items[0] as FoodDraft;
+    const summary = summarizePurchaseQuantity({
+      actualQuantity: updatedFoodDraft.actualQuantity,
+      plannedQuantity: updatedFoodDraft.plannedQuantity,
+      unit: updatedFoodDraft.unit,
+      plannedUnit: updatedFoodDraft.plannedUnit,
+      unitConversionBase: updatedFoodDraft.unitConversionBase,
+    });
+    expect(summary).toEqual({ kind: 'partial', actual: 6, planned: 2, remaining: 1, unit: '盒', plannedUnit: '箱' });
+    expect(validateShoppingIntakeDraft(draft)).toEqual([]);
+
+    // Free-text link candidates accept convertible food units ("箱").
+    const linkOptions = buildFreeTextLinkOptions({ ingredients: [], foods: [yogurt] });
+    expect(linkOptions).toHaveLength(1);
+    expect(isFreeTextLinkCandidateUnitCompatible(linkOptions[0], '箱')).toBe(true);
+    expect(isFreeTextLinkCandidateUnitCompatible(linkOptions[0], '瓶')).toBe(false);
+  });
 });

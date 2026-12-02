@@ -100,9 +100,26 @@ def build_ingredient_search_document(
 def build_food_search_document(
     food: Food,
     *,
+    stock_summary: Any | None = None,
     embedding_model: str = DEFAULT_EMBEDDING_MODEL,
     embedding_dimensions: int = DEFAULT_EMBEDDING_DIMENSIONS,
 ) -> SearchDocumentPayload:
+    default_storage = (food.default_storage or "").strip()
+    active_storage_locations: list[str] = []
+    if stock_summary is not None and getattr(stock_summary, "active_batch_count", 0) > 0:
+        primary_loc = (getattr(stock_summary, "primary_storage_location", "") or "").strip()
+        if primary_loc:
+            active_storage_locations.append(primary_loc)
+        for batch in getattr(stock_summary, "active_batches", ()) or ():
+            loc = (getattr(batch, "storage_location", "") or "").strip()
+            if loc and loc not in active_storage_locations:
+                active_storage_locations.append(loc)
+    if stock_summary is not None and getattr(stock_summary, "active_batch_count", 0) == 0:
+        actual_storage = ""
+    else:
+        actual_storage = active_storage_locations[0] if active_storage_locations else default_storage
+    storage_display = "、".join(active_storage_locations) if active_storage_locations else actual_storage
+
     metadata = {
         "name": food.name,
         "type": _value(food.type),
@@ -113,7 +130,9 @@ def build_food_search_document(
         "favorite": food.favorite,
         "rating": food.rating,
         "repurchase": food.repurchase,
-        "storage_location": food.storage_location,
+        "storage_location": actual_storage,
+        "default_storage": default_storage,
+        "active_storage_locations": active_storage_locations,
         "recipe_id": food.recipe_id,
     }
     title_text = _normalize_text(food.name)
@@ -126,14 +145,15 @@ def build_food_search_document(
         *[_value(item) for item in food.suitable_meal_types or []],
         food.source_name,
         food.purchase_source,
-        food.storage_location,
+        *active_storage_locations,
+        default_storage,
         food.scene,
     )
     detail_text = _join_text(
         _truncate(food.notes, MAX_NOTE_CHARS),
         _truncate(food.routine_note, MAX_NOTE_CHARS),
     )
-    semantic_text = _semantic_text(
+    semantic_fields: list[tuple[str, str]] = [
         ("食物", food.name),
         ("类型", _value(food.type)),
         ("分类", food.category),
@@ -141,10 +161,17 @@ def build_food_search_document(
         ("场景", "、".join(_clean_list([*(food.scene_tags or []), food.scene]))),
         ("适合餐别", "、".join(_value(item) for item in food.suitable_meal_types or [])),
         ("来源", _join_text(food.source_name, food.purchase_source)),
-        ("存放位置", food.storage_location),
-        ("日常说明", _truncate(food.routine_note, MAX_NOTE_CHARS)),
-        ("备注", _truncate(food.notes, MAX_NOTE_CHARS)),
+        ("存放位置", storage_display),
+    ]
+    if default_storage and default_storage != storage_display:
+        semantic_fields.append(("默认存放位置", default_storage))
+    semantic_fields.extend(
+        [
+            ("日常说明", _truncate(food.routine_note, MAX_NOTE_CHARS)),
+            ("备注", _truncate(food.notes, MAX_NOTE_CHARS)),
+        ]
     )
+    semantic_text = _semantic_text(*semantic_fields)
     return _payload(
         family_id=food.family_id,
         entity_type="food",

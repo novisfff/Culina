@@ -527,12 +527,8 @@ def m2_01_env() -> Iterator[tuple[sessionmaker[Session], TestClient, dict[str, s
             name="巴氏鲜奶",
             type=FoodType.PACKAGED.value,
             category="乳品",
-            stock_quantity=Decimal("2.00"),
-            stock_unit="盒",
-            storage_location="冷藏",
             default_unit="盒",
             default_storage="冷藏",
-            expiry_date=date(2026, 12, 5),
             created_by=owner.id,
             updated_by=owner.id,
         )
@@ -764,13 +760,13 @@ def test_orm_check_constraints_enforce_target_xor_and_quantities(
                     id, family_id, name, type, category,
                     flavor_tags, scene_tags, suitable_meal_types,
                     source_name, purchase_source, scene, notes, routine_note,
-                    stock_unit, storage_location, favorite, row_version,
+                    favorite, row_version,
                     created_at, updated_at
                 ) VALUES (
                     'food-orm-default-check', :fam_id, '默认换算测试', 'packaged', '零食',
                     '[]', '[]', '[]',
                     '', '', '', '', '',
-                    '包', '常温', 0, 1,
+                    0, 1,
                     :now, :now
                 )
                 """
@@ -946,15 +942,15 @@ def test_food_api_supports_new_profile_fields_and_preserves_them_on_legacy_patch
     assert after_legacy["default_low_stock_threshold"] == 2.0
     assert after_legacy["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 12.0}]
 
-    # 3. Changing stock_unit to collide with existing unit_conversions is rejected (400).
+    # 3. Changing default_unit to collide with existing unit_conversions is rejected (400).
     collision_resp = client.patch(
         f"/api/foods/{created['id']}",
         json={
             "name": "有机鲜牛奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_unit": "箱",
-            "storage_location": "冷藏",
+            "default_unit": "箱",
+            "default_storage": "冷藏",
             "expected_row_version": after_legacy["row_version"],
         },
     )
@@ -1123,7 +1119,7 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
     assert patched_body["stock_unit"] == "盒"
     assert patched_body["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 6.0}]
 
-    # 3. preserve_ready_storage_when_blank keeps trimmed default_storage even when storage_location is whitespace.
+    # 3. preserve_ready_storage_when_blank keeps trimmed default_storage even when default_storage is whitespace.
     with sessions() as db:
         food_row = db.get(Food, food_id)
         assert food_row is not None
@@ -1141,17 +1137,16 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
                 name="纯牛奶",
                 type=FoodType.PACKAGED,
                 category="乳制品",
-                storage_location="   ",
+                default_storage="   ",
                 expected_row_version=current_version,
             ),
             preserve_ready_storage_when_blank=True,
         )
         db.commit()
-        assert updated_row.storage_location == "冷藏"
         assert updated_row.default_storage == "冷藏"
 
         # 4. AI food_profile create & update drafts conform to FOOD_PROFILE_DRAFT_SCHEMA
-        # (additionalProperties=False) and do not wipe existing M2-01 fields on update.
+        # (additionalProperties=False), accept profile default_* fields, and do not wipe omitted M2 fields on update.
         create_draft = normalize_food_profile_draft_for_tools(
             db,
             family_id=ids["family_id"],
@@ -1159,18 +1154,18 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
                 "name": "燕麦奶",
                 "type": "readyMade",
                 "category": "饮品",
-                "storage_location": "冷藏",
+                "default_storage": "冷藏",
             },
         )
         validate_json_value(create_draft, FOOD_PROFILE_DRAFT_SCHEMA, location="food_profile.create")
-        for m2_field in (
+        assert create_draft["default_storage"] == "冷藏"
+        for omitted_field in (
             "default_unit",
-            "default_storage",
             "linked_ingredient_id",
             "default_low_stock_threshold",
             "unit_conversions",
         ):
-            assert m2_field not in create_draft
+            assert omitted_field not in create_draft
 
         update_draft = normalize_food_profile_draft_for_tools(
             db,
@@ -1211,25 +1206,32 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
         assert committed_food.default_unit == "盒"
         assert committed_food.default_storage == "冷藏"
 
-    # 5. Legacy client editing only notes on a food whose stock_unit/storage_location differ from
-    # its profile default_unit/default_storage (e.g. stock_unit='箱', default_unit='盒', 1箱=12盒)
-    # must NOT overwrite independent profile defaults or raise 400 on duplicate conversion unit.
+    # 5. Pure profile POST/PATCH ignores legacy stock fields without overwriting independent profile defaults
+    # or mutating live inventory batches created via /stock/restock.
     dual_resp = client.post(
         "/api/foods",
         json={
             "name": "整箱酸奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_quantity": 1,
-            "stock_unit": "箱",
-            "storage_location": "常温",
             "default_unit": "盒",
             "default_storage": "冷藏",
             "unit_conversions": [{"unit": "箱", "ratio_to_default": 12}],
         },
     )
     assert dual_resp.status_code == 201, dual_resp.text
-    dual = dual_resp.json()
+    dual_created = dual_resp.json()
+    dual_restock = client.post(
+        f"/api/foods/{dual_created['id']}/stock/restock",
+        json={
+            "expected_row_version": dual_created["row_version"],
+            "quantity": 1,
+            "unit": "箱",
+            "storage_location": "常温",
+        },
+    )
+    assert dual_restock.status_code == 200, dual_restock.text
+    dual = dual_restock.json()
     # Initial 1 箱 converts into canonical default_unit 盒 (12 盒) on InventoryItem(target_type='food').
     assert dual["stock_quantity"] == 12
     assert dual["stock_unit"] == "盒"
@@ -1244,8 +1246,8 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
             "name": "整箱酸奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_quantity": 1,
-            "stock_unit": "箱",
+            "stock_quantity": 12,
+            "stock_unit": "盒",
             "storage_location": "常温",
             "notes": "仅修改备注",
             "expected_row_version": dual["row_version"],
@@ -1282,8 +1284,8 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
             "name": "无换算双字段食物",
             "type": "packaged",
             "category": "零食",
-            "stock_unit": "箱",
-            "storage_location": "常温",
+            "stock_unit": "盒",
+            "storage_location": "冷藏",
             "notes": "只改备注不覆盖默认值",
             "expected_row_version": no_conv_dual["row_version"],
         },
@@ -1496,19 +1498,15 @@ def test_mysql_alembic_m2_01_upgrade_backfill_constraints_and_downgrade() -> Non
                     db.flush()
                 db.rollback()
 
-                db.add(
-                    Food(
-                        id="bad-mysql-threshold",
-                        family_id="fam-mysql-m201",
-                        name="负阈值",
-                        type=FoodType.PACKAGED.value,
-                        default_low_stock_threshold=Decimal("-1.00"),
-                    )
-                )
                 with pytest.raises(
                     (IntegrityError, OperationalError),
                     match="ck_foods_default_low_stock_threshold_non_negative",
                 ):
+                    db.execute(
+                        sa.text(
+                            "UPDATE foods SET default_low_stock_threshold = -1.00 WHERE id = 'food-mysql-m201'"
+                        )
+                    )
                     db.flush()
                 db.rollback()
 

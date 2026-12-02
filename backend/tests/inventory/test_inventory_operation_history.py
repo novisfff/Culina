@@ -127,9 +127,8 @@ def db() -> Iterator[Session]:
             scene="",
             notes="not inventory",
             routine_note="",
-            stock_quantity=Decimal("2"),
-            stock_unit="盒",
-            storage_location="冷藏",
+            default_unit="盒",
+            default_storage="冷藏",
             favorite=False,
             created_by=user.id,
             updated_by=user.id,
@@ -304,13 +303,8 @@ def test_snapshots_are_whitelist_only(db: Session) -> None:
     assert set(food_snap) == {
         "id",
         "family_id",
-        "stock_quantity",
-        "stock_unit",
-        "storage_location",
-        "expiry_date",
-        "inventory_last_confirmed_at",
-        "inventory_last_confirmed_by",
-        "inventory_confirmation_source",
+        "default_unit",
+        "default_storage",
         "row_version",
     }
     assert set(shopping_snap) == {

@@ -355,8 +355,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
-            storage_location="",
             favorite=False,
             recipe_id=recipe.id,
             created_by=user.id,
@@ -376,8 +374,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
-            storage_location="",
             favorite=False,
             recipe_id=None,
             created_by=user.id,
@@ -419,8 +415,6 @@ def mysql_concurrency_context() -> Iterator[dict]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
-            storage_location="",
             favorite=False,
             recipe_id=deletable_recipe.id,
             created_by=user.id,
@@ -2210,9 +2204,7 @@ def test_mysql_concurrent_restock_two_zero_batch_foods_no_gap_lock_deadlock(
                         type=FoodType.PACKAGED.value,
                         category="零食",
                         default_unit="盒",
-                        stock_unit="盒",
                         default_storage="常温",
-                        storage_location="常温",
                         created_by=user_id,
                         updated_by=user_id,
                     ),
@@ -2223,9 +2215,7 @@ def test_mysql_concurrent_restock_two_zero_batch_foods_no_gap_lock_deadlock(
                         type=FoodType.PACKAGED.value,
                         category="零食",
                         default_unit="盒",
-                        stock_unit="盒",
                         default_storage="常温",
-                        storage_location="常温",
                         created_by=user_id,
                         updated_by=user_id,
                     ),
@@ -2260,10 +2250,15 @@ def test_mysql_concurrent_restock_two_zero_batch_foods_no_gap_lock_deadlock(
         assert len(set(created_ids)) == 2
 
         with SessionLocal() as db:
+            from app.services.food_inventory import load_food_stock_summary
+
             for fid in (food_a_id, food_b_id):
                 food = db.get(Food, fid)
                 assert food is not None
-                assert food.stock_quantity == Decimal("2.00")
+                assert (
+                    load_food_stock_summary(db, family_id=family_id, food=food, today=today).total_quantity
+                    == Decimal("2.00")
+                )
                 batches = list(
                     db.scalars(select(InventoryItem).where(InventoryItem.food_id == fid))
                 )
@@ -2274,8 +2269,9 @@ def test_mysql_concurrent_restock_two_zero_batch_foods_no_gap_lock_deadlock(
 def test_mysql_repeatable_read_food_batch_mirror_consistency(
     mysql_concurrency_context: dict,
 ) -> None:
-    """Under MySQL REPEATABLE READ, a session whose snapshot opened at T0 must include T1-committed batches in foods.stock_quantity."""
+    """Under MySQL REPEATABLE READ, a session whose snapshot opened at T0 must include T1-committed batches when aggregating food stock."""
     from app.core.enums import InventoryTargetType
+    from app.services.food_inventory import load_food_stock_summary
     from app.services.inventory_operations import (
         apply_inventory_quantity_operations,
         create_food_inventory_batch,
@@ -2297,10 +2293,7 @@ def test_mysql_repeatable_read_food_batch_mirror_consistency(
             type=FoodType.PACKAGED.value,
             category="乳制品",
             default_unit="盒",
-            stock_unit="盒",
-            stock_quantity=Decimal("5.00"),
             default_storage="冷藏",
-            storage_location="冷藏",
             created_by=user_id,
             updated_by=user_id,
         )
@@ -2401,7 +2394,10 @@ def test_mysql_repeatable_read_food_batch_mirror_consistency(
         assert len(batches) == 2
         live_sum = sum((remaining_quantity(b) for b in batches), Decimal("0"))
         assert live_sum == Decimal("7.00")
-        assert food_after.stock_quantity == Decimal("7.00")
+        assert (
+            load_food_stock_summary(db, family_id=family_id, food=food_after, today=today).total_quantity
+            == Decimal("7.00")
+        )
 
 
 def test_mysql_record_meal_deduct_food_and_linked_ingredient_no_deadlock(
@@ -2410,6 +2406,7 @@ def test_mysql_record_meal_deduct_food_and_linked_ingredient_no_deadlock(
     """Concurrent meal record deducting food+linked ingredient vs inventory consume must serialize without deadlocks."""
     from app.core.enums import InventoryTargetType
     from app.schemas.meal_recording import RecordMealRequest
+    from app.services.food_inventory import load_food_stock_summary
     from app.services.inventory_operations import apply_inventory_quantity_operations
     from app.services.meal_recording import record_meal
 
@@ -2429,10 +2426,7 @@ def test_mysql_record_meal_deduct_food_and_linked_ingredient_no_deadlock(
             type=FoodType.PACKAGED.value,
             category="乳制品",
             default_unit="盒",
-            stock_unit="盒",
-            stock_quantity=Decimal("10.00"),
             default_storage="冷藏",
-            storage_location="冷藏",
             linked_ingredient_id=ing_id,
             created_by=user_id,
             updated_by=user_id,
@@ -2535,5 +2529,8 @@ def test_mysql_record_meal_deduct_food_and_linked_ingredient_no_deadlock(
     with SessionLocal() as db:
         food_after = db.get(Food, food_id)
         batch_after = db.get(InventoryItem, "inv-mysql-meal-deduct-food")
-        assert food_after is not None and food_after.stock_quantity == Decimal("7.00")
+        assert food_after is not None and (
+            load_food_stock_summary(db, family_id=family_id, food=food_after, today=today).total_quantity
+            == Decimal("7.00")
+        )
         assert batch_after is not None and remaining_quantity(batch_after) == Decimal("7.00")

@@ -123,10 +123,7 @@ def m2_02b_ctx() -> Iterator[dict]:
             type=FoodType.PACKAGED.value,
             category="乳制品",
             default_unit="盒",
-            stock_unit="盒",
-            stock_quantity=Decimal("5.00"),
             default_storage="冷藏",
-            storage_location="冷藏",
             linked_ingredient_id=linked_ing.id,
             unit_conversions=[{"unit": "箱", "ratio_to_default": 2}],
             created_by=user.id,
@@ -139,7 +136,6 @@ def m2_02b_ctx() -> Iterator[dict]:
             type=FoodType.SELF_MADE.value,
             category="家常菜",
             default_unit="份",
-            stock_unit="",
             default_storage="",
             linked_ingredient_id=presence_ing.id,
             created_by=user.id,
@@ -152,10 +148,7 @@ def m2_02b_ctx() -> Iterator[dict]:
             type=FoodType.PACKAGED.value,
             category="零食",
             default_unit="包",
-            stock_unit="包",
-            stock_quantity=Decimal("3.00"),
             default_storage="常温",
-            storage_location="常温",
             created_by=user.id,
             updated_by=user.id,
         )
@@ -387,10 +380,12 @@ def test_record_meal_deducts_food_and_linked_ingredient_and_reverts_atomically(
         food = db.get(Food, "food-milk")
         inv_op = db.get(InventoryOperation, inv_op_id)
         record_op = db.get(MealLogRecordOperation, op_id)
+        from app.services.food_inventory import load_food_stock_summary
+
         assert early is not None and remaining_quantity(early) == Decimal("0.00")
         assert late is not None and remaining_quantity(late) == Decimal("2.00")
         assert ing_batch is not None and remaining_quantity(ing_batch) == Decimal("3.00")
-        assert food is not None and food.stock_quantity == Decimal("2.00")
+        assert food is not None and load_food_stock_summary(db, family_id="family-02b", food=food, today=today).total_quantity == Decimal("2.00")
         assert inv_op is not None and inv_op.status == InventoryOperationStatus.APPLIED
         assert record_op is not None and record_op.inventory_operation_id == inv_op_id
 
@@ -410,7 +405,7 @@ def test_record_meal_deducts_food_and_linked_ingredient_and_reverts_atomically(
         assert early is not None and remaining_quantity(early) == Decimal("2.00")
         assert late is not None and remaining_quantity(late) == Decimal("3.00")
         assert ing_batch is not None and remaining_quantity(ing_batch) == Decimal("6.00")
-        assert food is not None and food.stock_quantity == Decimal("5.00")
+        assert food is not None and load_food_stock_summary(db, family_id="family-02b", food=food, today=today).total_quantity == Decimal("5.00")
         assert inv_op is not None and inv_op.status == InventoryOperationStatus.REVERTED
 
 
@@ -556,10 +551,12 @@ def test_complete_food_plan_deducts_stock_and_replay_does_not_double_deduct(
         late = db.get(InventoryItem, "inv-milk-late")
         ing_batch = db.get(InventoryItem, "inv-linked-ing-1")
         food = db.get(Food, "food-milk")
+        from app.services.food_inventory import load_food_stock_summary
+
         assert early is not None and remaining_quantity(early) == Decimal("0.00")
         assert late is not None and remaining_quantity(late) == Decimal("3.00")
         assert ing_batch is not None and remaining_quantity(ing_batch) == Decimal("4.00")
-        assert food is not None and food.stock_quantity == Decimal("3.00")
+        assert food is not None and load_food_stock_summary(db, family_id="family-02b", food=food, today=m2_02b_ctx["today"]).total_quantity == Decimal("3.00")
         ops = list(db.scalars(select(InventoryOperation).where(InventoryOperation.family_id == "family-02b")))
         assert len(ops) == 1
 
@@ -640,9 +637,11 @@ def test_ai_meal_log_deduct_stock_uses_unified_batches_and_simple_policy_denies(
         early = db.get(InventoryItem, "inv-milk-early")
         late = db.get(InventoryItem, "inv-milk-late")
         food = db.get(Food, "food-milk")
+        from app.services.food_inventory import load_food_stock_summary
+
         assert early is not None and remaining_quantity(early) == Decimal("0.00")
         assert late is not None and remaining_quantity(late) == Decimal("3.00")
-        assert food is not None and food.stock_quantity == Decimal("3.00")
+        assert food is not None and load_food_stock_summary(db, family_id="family-02b", food=food, today=m2_02b_ctx["today"]).total_quantity == Decimal("3.00")
         ops = list(db.scalars(select(InventoryOperation).where(InventoryOperation.family_id == "family-02b")))
         assert len(ops) == 1
 
@@ -710,9 +709,11 @@ def test_ai_inventory_operation_food_consume_dispose_approval_and_quick_card(
         early = db.get(InventoryItem, "inv-milk-early")
         late = db.get(InventoryItem, "inv-milk-late")
         food = db.get(Food, "food-milk")
+        from app.services.food_inventory import load_food_stock_summary
+
         assert early is not None and remaining_quantity(early) == Decimal("0.00")
         assert late is not None and remaining_quantity(late) == Decimal("2.00")
-        assert food is not None and food.stock_quantity == Decimal("2.00")
+        assert food is not None and load_food_stock_summary(db, family_id="family-02b", food=food, today=m2_02b_ctx["today"]).total_quantity == Decimal("2.00")
 
         # 4. Revert restores both batches and food mirror.
         revert_inventory_operation(
@@ -726,7 +727,8 @@ def test_ai_inventory_operation_food_consume_dispose_approval_and_quick_card(
         db.commit()
         assert remaining_quantity(db.get(InventoryItem, "inv-milk-early")) == Decimal("2.00")
         assert remaining_quantity(db.get(InventoryItem, "inv-milk-late")) == Decimal("3.00")
-        assert db.get(Food, "food-milk").stock_quantity == Decimal("5.00")
+        reverted_food = db.get(Food, "food-milk")
+        assert reverted_food is not None and load_food_stock_summary(db, family_id="family-02b", food=reverted_food, today=m2_02b_ctx["today"]).total_quantity == Decimal("5.00")
 
         # 5. Dispose food batch + refresh inventory result card
         dispose_draft = normalize_inventory_operation_draft(
@@ -903,10 +905,8 @@ def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_
             notes="",
             routine_note="",
             default_unit="kg",
+            default_storage="常温",
             unit_conversions=[{"unit": "g", "ratio_to_default": 0.001}],
-            stock_quantity=Decimal("1.25"),
-            stock_unit="kg",
-            storage_location="常温",
             favorite=False,
             created_by="user-02b",
             updated_by="user-02b",
@@ -928,11 +928,11 @@ def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_
             created_by="user-02b",
             updated_by="user-02b",
         )
-        # Legacy-only ready food with no InventoryItem batches yet
+        # Zero-batch ready food cannot generate AI consume draft (raises ValueError).
         legacy_biscuit = Food(
             id="food-legacy-only",
             family_id="family-02b",
-            name="老数据饼干",
+            name="空库存饼干",
             type=FoodType.PACKAGED,
             category="零食",
             flavor_tags=[],
@@ -941,9 +941,8 @@ def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_
             scene="加餐",
             notes="",
             routine_note="",
-            stock_quantity=Decimal("4"),
-            stock_unit="包",
-            storage_location="常温",
+            default_unit="包",
+            default_storage="常温",
             favorite=False,
             created_by="user-02b",
             updated_by="user-02b",
@@ -1012,26 +1011,26 @@ def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_
         assert full_clear_draft["foods"][0]["stockCurrentQuantity"] == "1.25"
         assert full_clear_draft["foods"][0]["stockAfterQuantity"] == "0"
 
-    # 3. Legacy-only food (no InventoryItem batches) can generate AI consume draft.
+    # 3. Zero-batch food rejects AI consume draft after legacy column retirement.
     with SessionLocal() as db:
-        legacy_op = normalize_inventory_operation_draft(
-            db,
-            family_id="family-02b",
-            payload={
-                "draftType": "inventory_operation",
-                "schemaVersion": "inventory_operation.v1",
-                "operations": [
-                    {
-                        "action": "consume",
-                        "targetType": "food",
-                        "foodId": "food-legacy-only",
-                        "quantity": 1,
-                        "unit": "包",
-                    }
-                ],
-            },
-        )
-        assert legacy_op["operations"][0]["foodId"] == "food-legacy-only"
+        with pytest.raises(ValueError, match="最多只能消费 0包"):
+            normalize_inventory_operation_draft(
+                db,
+                family_id="family-02b",
+                payload={
+                    "draftType": "inventory_operation",
+                    "schemaVersion": "inventory_operation.v1",
+                    "operations": [
+                        {
+                            "action": "consume",
+                            "targetType": "food",
+                            "foodId": "food-legacy-only",
+                            "quantity": 1,
+                            "unit": "包",
+                        }
+                    ],
+                },
+            )
 
     # 4. Food plan completion replay rejects changed deduction intent with 409.
     first_complete = client.post(
@@ -1382,10 +1381,8 @@ def test_round2_audit_regressions_single_deduct_replay_conversion_drift_dispose_
             notes="",
             routine_note="",
             default_unit="盒",
+            default_storage="常温",
             unit_conversions=[{"unit": "箱", "ratio_to_default": 7}],
-            stock_quantity=Decimal("2"),
-            stock_unit="盒",
-            storage_location="常温",
             favorite=False,
             created_by="user-02b",
             updated_by="user-02b",
@@ -1460,10 +1457,8 @@ def test_round2_audit_regressions_single_deduct_replay_conversion_drift_dispose_
             notes="",
             routine_note="",
             default_unit="盒",
+            default_storage="冷藏",
             default_low_stock_threshold=Decimal("5"),
-            stock_quantity=Decimal("14"),
-            stock_unit="盒",
-            storage_location="冷藏",
             favorite=False,
             created_by="user-02b",
             updated_by="user-02b",

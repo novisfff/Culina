@@ -26,7 +26,6 @@ from app.services.activity import log_activity
 from app.services.clock import today_for_family
 from app.services.food_inventory import (
     build_food_consumption_plan,
-    ensure_legacy_food_stock_materialized,
     food_batch_status_for_storage,
     food_canonical_storage,
     food_canonical_unit,
@@ -34,7 +33,6 @@ from app.services.food_inventory import (
     is_food_stock_managed,
     lock_food_inventory_batches,
     summarize_food_from_batches,
-    sync_food_legacy_stock_cache,
 )
 from app.services.food_stock_quantity import (
     format_food_stock_quantity,
@@ -183,12 +181,22 @@ def create_food_inventory_batch(
     if enforce_one_decimal:
         validate_food_stock_quantity_precision(quantity)
 
-    # Materialize any un-migrated inline food stock before adding the new batch.
-    ensure_legacy_food_stock_materialized(db, food=food, user_id=user_id, today=purchase_date)
     existing_batches = _lock_food_batches(db, family_id=family_id, food_id=food.id)
-    has_active_stock = any(remaining_quantity(batch) > 0 for batch in existing_batches)
+    active_batches = [batch for batch in existing_batches if remaining_quantity(batch) > 0]
+    has_active_stock = bool(active_batches)
 
     canonical_unit = food_canonical_unit(food)
+    if not canonical_unit and active_batches:
+        existing_units = sorted(
+            {normalize_unit_label(batch.unit) for batch in active_batches if normalize_unit_label(batch.unit)}
+        )
+        if len(existing_units) == 1:
+            canonical_unit = existing_units[0]
+            food.default_unit = canonical_unit
+        elif len(existing_units) > 1:
+            raise ValueError(
+                f"当前存在多个不同单位的在库批次（{'、'.join(existing_units)}），请先配置默认单位与换算关系"
+            )
     normalized_unit = normalize_unit_label(unit or canonical_unit or "份")
     if not normalized_unit:
         raise ValueError("单位不能为空")
@@ -270,25 +278,17 @@ def create_food_inventory_batch(
     )
     item.food = food
     db.add(item)
-    # Flush ONLY the new batch so sync_food_legacy_stock_cache reads it without double-bumping Food.
+    # Flush ONLY the new batch so parent Food collection version advances cleanly once.
     db.flush([item])
 
     if bump_parent:
         if not (food.default_unit or "").strip():
             food.default_unit = canonical_unit
-        if cleaned_storage:
-            food.storage_location = cleaned_storage
-            if not (food.default_storage or "").strip():
-                food.default_storage = cleaned_storage
+        if cleaned_storage and not (food.default_storage or "").strip():
+            food.default_storage = cleaned_storage
         if purchase_source is not None:
             food.purchase_source = purchase_source.strip()
 
-        sync_food_legacy_stock_cache(
-            db,
-            food=food,
-            today=purchase_date,
-            locked_batches=[*existing_batches, item],
-        )
         bump_food_collection(food, user_id=user_id)
         enqueue_search_index_job(
             db,
@@ -343,7 +343,6 @@ def consume_food_inventory(
     if enforce_one_decimal and quantity != quantize_quantity(quantity):
         validate_food_stock_quantity_precision(quantity)
 
-    ensure_legacy_food_stock_materialized(db, food=food, user_id=user_id, today=today)
     all_food_batches = _lock_food_batches(db, family_id=family_id, food_id=food.id)
     target_items = all_food_batches
     if inventory_item_id:
@@ -414,12 +413,6 @@ def consume_food_inventory(
         db.flush(affected_items)
 
     if bump_parent:
-        sync_food_legacy_stock_cache(
-            db,
-            food=food,
-            today=today,
-            locked_batches=all_food_batches,
-        )
         bump_food_collection(food, user_id=user_id)
         enqueue_search_index_job(
             db,
@@ -488,7 +481,6 @@ def dispose_food_inventory_quantity(
     if not is_food_stock_managed(food):
         raise ValueError("只有成品、速食和包装食品支持食物库存操作")
 
-    ensure_legacy_food_stock_materialized(db, food=food, user_id=user_id, today=today)
     all_food_batches = _lock_food_batches(db, family_id=family_id, food_id=food.id)
     target_items = all_food_batches
     if inventory_item_id:
@@ -614,12 +606,7 @@ def dispose_food_inventory_quantity(
         db.flush(affected_items)
 
     if bump_parent:
-        summary = sync_food_legacy_stock_cache(
-            db,
-            food=food,
-            today=today,
-            locked_batches=all_food_batches,
-        )
+        summary = summarize_food_from_batches(food, all_food_batches, today=today)
         bump_food_collection(food, user_id=user_id)
         enqueue_search_index_job(
             db,
@@ -1183,14 +1170,6 @@ def apply_inventory_quantity_operations(
             if isinstance(op_today, date) and op_food_id not in food_today_by_id:
                 food_today_by_id[op_food_id] = op_today
 
-    for food_id in food_ids:
-        ensure_legacy_food_stock_materialized(
-            db,
-            food=locked.foods[food_id],
-            user_id=actor_user_id,
-            today=food_today_by_id.get(food_id, family_today),
-        )
-
     # Consume/dispose without an explicit batch may span several rows. Lock and snapshot
     # every current child under the already locked parents, then persist only rows
     # whose snapshot actually changed.
@@ -1334,17 +1313,6 @@ def apply_inventory_quantity_operations(
         raise ValueError("本次库存操作未产生可记录的数量变更，请调整数量或单位")
     for food_id in sorted(changed_food_ids):
         food = locked.foods[food_id]
-        food_batches = [
-            batch
-            for batch in all_items
-            if batch.target_type == InventoryTargetType.FOOD.value and batch.food_id == food_id
-        ]
-        sync_food_legacy_stock_cache(
-            db,
-            food=food,
-            today=food_today_by_id.get(food_id, family_today),
-            locked_batches=food_batches,
-        )
         bump_food_collection(food, user_id=actor_user_id)
         enqueue_search_index_job(
             db,

@@ -46,11 +46,24 @@ from app.schemas.inventory_operations import (
     InventoryOperationDisplaySummary,
     ShoppingIntakeRequest,
 )
+from app.services.food_inventory import load_food_stock_summary
 from app.services.inventory_intake import (
     InventoryIntakeValidationError,
     apply_inventory_intake,
 )
 from app.services.inventory_versions import InventoryConflictError
+
+
+def _milk_stock_qty(context: IntakeServiceContext) -> Decimal:
+    food = context.db.get(Food, context.milk_food.id)
+    assert food is not None
+    summary = load_food_stock_summary(
+        context.db,
+        family_id=context.family.id,
+        food=food,
+        today=date(2026, 7, 1),
+    )
+    return summary.total_quantity or Decimal("0")
 
 
 @dataclass
@@ -159,9 +172,8 @@ def context() -> Iterator[IntakeServiceContext]:
             name="牛奶",
             type=FoodType.PACKAGED.value,
             category="乳品",
-            stock_quantity=Decimal("0"),
-            stock_unit="袋",
-            storage_location="冷藏",
+            default_unit="袋",
+            default_storage="冷藏",
             created_by=user.id,
             updated_by=user.id,
         )
@@ -212,9 +224,8 @@ def context() -> Iterator[IntakeServiceContext]:
             name="其他牛奶",
             type=FoodType.PACKAGED.value,
             category="乳品",
-            stock_quantity=Decimal("1"),
-            stock_unit="袋",
-            storage_location="冷藏",
+            default_unit="袋",
+            default_storage="冷藏",
             created_by=other_user.id,
             updated_by=other_user.id,
         )
@@ -859,9 +870,11 @@ def test_direct_food_increases_stock_without_shopping_change(context: IntakeServ
     )
     assert [item.result for item in result.items] == ["direct_stocked"]
     assert result.items[0].food_id == context.milk_food.id
+    from app.services.food_inventory import load_food_stock_summary
+
     food = context.db.get(Food, context.milk_food.id)
     assert food is not None
-    assert food.stock_quantity == Decimal("2")
+    assert load_food_stock_summary(context.db, family_id=context.family.id, food=food, today=date(2026, 7, 21)).total_quantity == Decimal("2")
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is False
 
 
@@ -899,9 +912,11 @@ def test_food_expiry_before_intake_date_is_rejected(context: IntakeServiceContex
     assert exc_info.value.field_errors
     assert exc_info.value.field_errors[0]["field"] == "expiry_date"
     context.db.rollback()
+    from app.services.food_inventory import load_food_stock_summary
+
     food = context.db.get(Food, context.milk_food.id)
     assert food is not None
-    assert food.stock_quantity == Decimal("0")
+    assert load_food_stock_summary(context.db, family_id=context.family.id, food=food, today=date(2026, 7, 21)).total_quantity is None
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 0
 
 
@@ -933,7 +948,7 @@ def test_fulfill_without_stock_completes_only_shopping_item(context: IntakeServi
     assert [item.result for item in result.items] == ["completed_without_inventory"]
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is True
     assert context.db.scalar(select(func.count()).select_from(InventoryItem)) == 0
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("0")
+    assert _milk_stock_qty(context) == Decimal("0")
 
 
 def test_mixed_intake_stocks_shopping_and_direct_rows_in_one_operation(
@@ -983,7 +998,7 @@ def test_mixed_intake_stocks_shopping_and_direct_rows_in_one_operation(
     assert [item.result for item in result.items] == ["partial", "direct_stocked"]
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is False
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).quantity == Decimal("4")
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("1")
+    assert _milk_stock_qty(context) == Decimal("1")
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 1
 
 
@@ -1065,7 +1080,7 @@ def test_same_request_id_same_hash_replays_original_result(context: IntakeServic
     )
     assert second.operation_id == first.operation_id
     assert [item.result for item in second.items] == ["direct_stocked"]
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("1")
+    assert _milk_stock_qty(context) == Decimal("1")
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 1
 
 
@@ -1174,7 +1189,7 @@ def test_shopping_version_conflict_rolls_back_every_row(context: IntakeServiceCo
         )
     context.db.rollback()
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is False
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("0")
+    assert _milk_stock_qty(context) == Decimal("0")
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 0
     assert context.db.scalar(select(func.count()).select_from(InventoryItem)) == 0
 
@@ -1224,7 +1239,7 @@ def test_ingredient_version_conflict_rolls_back_every_row(context: IntakeService
         )
     context.db.rollback()
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is False
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("0")
+    assert _milk_stock_qty(context) == Decimal("0")
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 0
 
 
@@ -1273,7 +1288,7 @@ def test_food_version_conflict_rolls_back_every_row(context: IntakeServiceContex
         )
     context.db.rollback()
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is False
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("0")
+    assert _milk_stock_qty(context) == Decimal("0")
     assert context.db.scalar(select(func.count()).select_from(InventoryItem)) == 0
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 0
 
@@ -1411,7 +1426,7 @@ def test_duplicate_food_target_is_rejected(context: IntakeServiceContext) -> Non
         )
     assert exc_info.value.code == "duplicate_request_item"
     context.db.rollback()
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("0")
+    assert _milk_stock_qty(context) == Decimal("0")
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 0
 
 
@@ -1468,6 +1483,6 @@ def test_failure_after_first_row_rolls_back_inventory_shopping_history_and_activ
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is False
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).quantity == Decimal("6")
     assert context.db.scalar(select(func.count()).select_from(InventoryItem)) == 0
-    assert context.db.get(Food, context.milk_food.id).stock_quantity == Decimal("0")
+    assert _milk_stock_qty(context) == Decimal("0")
     assert context.db.scalar(select(func.count()).select_from(InventoryOperation)) == 0
     assert context.db.scalar(select(func.count()).select_from(ActivityLog)) == 0

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
@@ -45,7 +46,6 @@ from app.schemas.inventory_operations import (
     InventoryOperationSummaryOut,
 )
 from app.services.activity import ActivityHighlight, log_activity
-from app.services.food_inventory import sync_food_legacy_stock_cache
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
 from app.services.inventory_versions import (
     InventoryConflictError,
@@ -221,13 +221,8 @@ def snapshot_food_inventory(food: Food) -> dict[str, object]:
     return {
         "id": food.id,
         "family_id": food.family_id,
-        "stock_quantity": _decimal_string(food.stock_quantity),
-        "stock_unit": food.stock_unit,
-        "storage_location": food.storage_location,
-        "expiry_date": _date_value(food.expiry_date),
-        "inventory_last_confirmed_at": _date_value(food.inventory_last_confirmed_at),
-        "inventory_last_confirmed_by": food.inventory_last_confirmed_by,
-        "inventory_confirmation_source": _enum_value(food.inventory_confirmation_source),
+        "default_unit": food.default_unit,
+        "default_storage": food.default_storage,
         "row_version": int(food.row_version),
     }
 
@@ -397,15 +392,32 @@ def _summary_from_operation(operation: InventoryOperation) -> InventoryOperation
     )
 
 
+def operation_has_retired_legacy_food_stock_line(
+    lines: Iterable[InventoryOperationLine] | None,
+) -> bool:
+    """Return True when an operation contains a retired pre-M2-03 non-guard FOOD update line."""
+    if not lines:
+        return False
+    return any(
+        line.entity_type == InventoryOperationEntityType.FOOD
+        and not _is_collection_guard(line)
+        and line.change_type != InventoryOperationChangeType.CREATE
+        for line in lines
+    )
+
+
 def compute_can_revert(
     operation: InventoryOperation,
     *,
     user_id: str,
     user_role: UserRole,
     now: datetime,
+    has_retired_legacy_food_stock: bool = False,
 ) -> bool:
     """Whether the requesting member may currently request a whole-operation revert."""
     if operation.status != InventoryOperationStatus.APPLIED:
+        return False
+    if has_retired_legacy_food_stock:
         return False
     deadline = _as_aware(operation.revertible_until)
     current = _as_aware(now) or now
@@ -676,6 +688,7 @@ def _serialize_summary(
     user_id: str,
     user_role: UserRole,
     now: datetime,
+    has_retired_legacy_food_stock: bool = False,
 ) -> InventoryOperationSummaryOut:
     return InventoryOperationSummaryOut(
         operation_id=operation.id,
@@ -683,7 +696,13 @@ def _serialize_summary(
         status=operation.status,
         applied_at=_as_aware(operation.applied_at) or operation.applied_at,
         revertible_until=_as_aware(operation.revertible_until) or operation.revertible_until,
-        can_revert=compute_can_revert(operation, user_id=user_id, user_role=user_role, now=now),
+        can_revert=compute_can_revert(
+            operation,
+            user_id=user_id,
+            user_role=user_role,
+            now=now,
+            has_retired_legacy_food_stock=has_retired_legacy_food_stock,
+        ),
         summary=_summary_from_operation(operation),
         actor_display_name=actor_display_name,
     )
@@ -695,6 +714,7 @@ def _serialize_result(
     user_id: str,
     user_role: UserRole,
     now: datetime,
+    has_retired_legacy_food_stock: bool = False,
 ) -> InventoryOperationResult:
     return InventoryOperationResult(
         operation_id=operation.id,
@@ -702,7 +722,13 @@ def _serialize_result(
         status=operation.status,
         applied_at=_as_aware(operation.applied_at) or operation.applied_at,
         revertible_until=_as_aware(operation.revertible_until) or operation.revertible_until,
-        can_revert=compute_can_revert(operation, user_id=user_id, user_role=user_role, now=now),
+        can_revert=compute_can_revert(
+            operation,
+            user_id=user_id,
+            user_role=user_role,
+            now=now,
+            has_retired_legacy_food_stock=has_retired_legacy_food_stock,
+        ),
         summary=_summary_from_operation(operation),
     )
 
@@ -720,6 +746,21 @@ def list_inventory_operations(
         raise ValueError("limit 必须在 1 到 50 之间")
     operations = list_family_operations(db, family_id=family_id, limit=limit)
     names = _actor_display_names(db, {operation.actor_id for operation in operations})
+    retired_op_ids: set[str] = set()
+    op_ids = [operation.id for operation in operations]
+    if op_ids:
+        food_lines = list(
+            db.scalars(
+                select(InventoryOperationLine).where(
+                    InventoryOperationLine.operation_id.in_(op_ids),
+                    InventoryOperationLine.entity_type == InventoryOperationEntityType.FOOD,
+                    InventoryOperationLine.change_type != InventoryOperationChangeType.CREATE,
+                )
+            )
+        )
+        for line in food_lines:
+            if not _is_collection_guard(line):
+                retired_op_ids.add(line.operation_id)
     return [
         _serialize_summary(
             operation,
@@ -727,6 +768,7 @@ def list_inventory_operations(
             user_id=user_id,
             user_role=user_role,
             now=now,
+            has_retired_legacy_food_stock=operation.id in retired_op_ids,
         )
         for operation in operations
     ]
@@ -756,6 +798,7 @@ def get_inventory_operation_detail(
         user_id=user_id,
         user_role=user_role,
         now=now,
+        has_retired_legacy_food_stock=operation_has_retired_legacy_food_stock_line(operation.lines),
     )
     return InventoryOperationDetailOut(
         **summary.model_dump(),
@@ -836,17 +879,6 @@ def _restore_inventory_state(state: IngredientInventoryState, snapshot: dict[str
     state.last_confirmed_by = snapshot.get("last_confirmed_by")
     state.last_confirmation_source = snapshot.get("last_confirmation_source")
     state.updated_by = user_id
-
-
-def _restore_food(food: Food, snapshot: dict[str, Any], *, user_id: str) -> None:
-    food.stock_quantity = _parse_decimal(snapshot.get("stock_quantity"))
-    food.stock_unit = str(snapshot.get("stock_unit") or "")
-    food.storage_location = str(snapshot.get("storage_location") or "")
-    food.expiry_date = _parse_date(snapshot.get("expiry_date"))
-    food.inventory_last_confirmed_at = _parse_datetime(snapshot.get("inventory_last_confirmed_at"))
-    food.inventory_last_confirmed_by = snapshot.get("inventory_last_confirmed_by")
-    food.inventory_confirmation_source = snapshot.get("inventory_confirmation_source")
-    food.updated_by = user_id
 
 
 def _restore_shopping(item: ShoppingListItem, snapshot: dict[str, Any], *, user_id: str) -> None:
@@ -1010,6 +1042,12 @@ def revert_inventory_operation(
         if entity_type == InventoryOperationEntityType.INGREDIENT:
             entity = locked.ingredients.get(entity_id)
         elif entity_type == InventoryOperationEntityType.FOOD:
+            if not _is_collection_guard(line) and line.change_type != InventoryOperationChangeType.CREATE:
+                raise _conflict(
+                    "operation_not_revertible",
+                    "该成品库存历史记录属于旧版存储格式，已无法自动撤销",
+                    conflicts=[{"entity_type": entity_type.value, "entity_id": entity_id, "reason": "legacy_food_stock_retired"}],
+                )
             entity = locked.foods.get(entity_id)
         elif entity_type == InventoryOperationEntityType.INVENTORY_ITEM:
             entity = locked.inventory_items.get(entity_id)
@@ -1065,7 +1103,6 @@ def revert_inventory_operation(
 
     # Apply restores in reverse sequence so dependent creates are removed after parent checks.
     food_ids_to_reindex: set[str] = set()
-    food_ids_to_sync_cache: set[str] = set()
     guarded_food_ids: set[str] = set()
     pending_deleted_inventory_items: list[InventoryItem] = []
     for line in reversed(lines):
@@ -1093,7 +1130,6 @@ def revert_inventory_operation(
                     pending_deleted_inventory_items.append(item)
                     locked.inventory_items.pop(entity_id, None)
                 if item_food_id:
-                    food_ids_to_sync_cache.add(item_food_id)
                     food_ids_to_reindex.add(item_food_id)
                 continue
             assert item is not None
@@ -1101,7 +1137,6 @@ def revert_inventory_operation(
                 raise _conflict("operation_not_revertible", "缺少恢复快照，无法撤销")
             _restore_inventory_item(item, line.before_snapshot, user_id=user_id)
             if item_food_id:
-                food_ids_to_sync_cache.add(item_food_id)
                 food_ids_to_reindex.add(item_food_id)
             continue
 
@@ -1122,8 +1157,6 @@ def revert_inventory_operation(
             food = locked.foods.get(entity_id)
             if _is_collection_guard(line):
                 assert food is not None
-                # Defer collection bump until after InventoryItem flush + cache sync so
-                # Food.row_version advances by exactly 1.
                 guarded_food_ids.add(food.id)
                 food_ids_to_reindex.add(food.id)
                 continue
@@ -1144,16 +1177,13 @@ def revert_inventory_operation(
                         ) from exc
                     db.delete(food)
                     locked.foods.pop(entity_id, None)
-                    food_ids_to_sync_cache.discard(food.id)
                     food_ids_to_reindex.discard(food.id)
                     guarded_food_ids.discard(food.id)
                 continue
-            assert food is not None
-            if line.before_snapshot is None:
-                raise _conflict("operation_not_revertible", "缺少恢复快照，无法撤销")
-            _restore_food(food, line.before_snapshot, user_id=user_id)
-            food_ids_to_reindex.add(food.id)
-            continue
+            raise _conflict(
+                "operation_not_revertible",
+                "该成品库存历史记录属于旧版存储格式，已无法自动撤销",
+            )
 
         if entity_type == InventoryOperationEntityType.SHOPPING_LIST_ITEM:
             shopping = locked.shopping_items.get(entity_id)
@@ -1168,14 +1198,6 @@ def revert_inventory_operation(
             _restore_shopping(shopping, line.before_snapshot, user_id=user_id)
             continue
 
-    if food_ids_to_sync_cache:
-        # Flush deleted/restored InventoryItem rows first (while guarded Food rows are still clean)
-        # so batch summary queries observe the reverted state and Food.row_version bumps once.
-        db.flush()
-        for food_id in sorted(food_ids_to_sync_cache):
-            food = locked.foods.get(food_id)
-            if food is not None:
-                sync_food_legacy_stock_cache(db, food=food)
     for food_id in sorted(guarded_food_ids):
         food = locked.foods.get(food_id)
         if food is not None:

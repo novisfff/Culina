@@ -191,9 +191,8 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     scene="",
                     notes="",
                     routine_note="",
-                    stock_quantity=Decimal("2"),
-                    stock_unit="盒",
-                    storage_location="冷藏",
+                    default_unit="盒",
+                    default_storage="冷藏",
                     created_by=self.user.id,
                     updated_by=self.user.id,
                 )
@@ -726,12 +725,13 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                     }
                                 },
                             )
-                # 3) food_profile operation.v1 must reject blank name/category, invalid storage_location, and 0.01 stock precision.
+                # 3) food_profile operation.v1 must reject blank name/category, invalid default_storage, and legacy stock fields.
                 for invalid_food_payload in (
                     {"name": "", "type": "readyMade", "category": "饮品"},
                     {"name": "牛奶", "type": "readyMade", "category": ""},
-                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "storage_location": "火星"},
-                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "stock_quantity": 1.25},
+                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "default_storage": "火星"},
+                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "stock_quantity": 2},
+                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "storage_location": "冷藏"},
                 ):
                     with self.subTest(invalid_food_payload=invalid_food_payload):
                         with self.assertRaises(ValueError):
