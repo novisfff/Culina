@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from functools import wraps
 import logging
 from queue import Queue
-from threading import Thread
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +18,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.ai.errors import AIExecutionCancelled
+from app.ai.harness.worker_pool import get_ai_run_worker_pool
 from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.services.ai_operations.execution_scope import RunExecutionScope
 from app.services.ai_operations.execution_lease import ExecutionLeaseLost
@@ -1704,35 +1704,30 @@ class WorkspaceGraphRunner:
                 data=data,
             )
 
-        worker = Thread(
-            target=consume_stream_graph_worker,
-            name="ai-workspace-stream",
-            daemon=True,
-            kwargs={
-                "db_bind": db_bind,
-                # A worker must rebuild its provider from the persisted run
-                # snapshot. Passing a request-thread provider here would turn
-                # it into a fixed test provider and silently bypass that
-                # boundary after a family publishes a new revision.
-                "provider_factory": getattr(
-                    getattr(self, "service", None),
-                    "provider_factory",
-                    None,
-                ),
-                "event_queue": event_queue,
-                "graph_stream": graph_stream,
-                "handle_update": handle_update,
-                "enqueue": enqueue,
-                "is_disconnected": is_disconnected,
-                "before_graph": before_graph,
-                "after_graph": after_graph,
-                "on_worker_exception": on_worker_exception,
-                "runner_factory": runner_factory,
-                "perf_context": perf_context,
-                "stream_done_marker": _STREAM_DONE,
-            },
+        worker_future = get_ai_run_worker_pool().submit(
+            consume_stream_graph_worker,
+            db_bind=db_bind,
+            # A worker must rebuild its provider from the persisted run
+            # snapshot. Passing a request-thread provider here would turn
+            # it into a fixed test provider and silently bypass that
+            # boundary after a family publishes a new revision.
+            provider_factory=getattr(
+                getattr(self, "service", None),
+                "provider_factory",
+                None,
+            ),
+            event_queue=event_queue,
+            graph_stream=graph_stream,
+            handle_update=handle_update,
+            enqueue=enqueue,
+            is_disconnected=is_disconnected,
+            before_graph=before_graph,
+            after_graph=after_graph,
+            on_worker_exception=on_worker_exception,
+            runner_factory=runner_factory,
+            perf_context=perf_context,
+            stream_done_marker=_STREAM_DONE,
         )
-        worker.start()
         try:
             while True:
                 item = event_queue.get()
@@ -1749,7 +1744,10 @@ class WorkspaceGraphRunner:
             raise
         finally:
             if not disconnected:
-                worker.join(timeout=1)
+                try:
+                    worker_future.result(timeout=1)
+                except Exception:
+                    pass
 
     def _optional_stream_writer(self):
         try:

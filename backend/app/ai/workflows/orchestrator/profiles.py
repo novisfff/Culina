@@ -8,9 +8,11 @@ SkillInjectionPolicy = Literal["dynamic", "fixed", "disabled"]
 CatalogScope = Literal["all", "initial_only", "hidden"]
 DraftContractPolicy = Literal["auto", "exposed", "hidden"]
 ArtifactContextPolicy = Literal["all", "without_drafts", "hidden"]
-DEFAULT_MAX_BUSINESS_SKILLS_PER_RUN = 4
-DEFAULT_MAX_TOTAL_TOOL_CALLS_PER_RUN = 48
+DEFAULT_MAX_BUSINESS_SKILLS_PER_RUN = 8
+DEFAULT_MAX_TOTAL_TOOL_CALLS_PER_RUN = 100
 DEFAULT_MAX_SAME_READ_TOOL_CALLS_PER_RUN = 3
+DEFAULT_SOFT_STEP_LIMIT = 24
+DEFAULT_HARD_STEP_LIMIT = 40
 MAIN_WORKSPACE_ALLOWED_SKILL_KEYS = (
     "food_profile",
     "ingredient_profile",
@@ -85,18 +87,36 @@ class OrchestratorBudgetConfig:
     max_business_skills_per_run: int = DEFAULT_MAX_BUSINESS_SKILLS_PER_RUN
     max_total_tool_calls_per_run: int = DEFAULT_MAX_TOTAL_TOOL_CALLS_PER_RUN
     max_same_read_tool_calls_per_run: int = DEFAULT_MAX_SAME_READ_TOOL_CALLS_PER_RUN
+    soft_step_limit: int = DEFAULT_SOFT_STEP_LIMIT
+    hard_step_limit: int = DEFAULT_HARD_STEP_LIMIT
 
     def to_state(self) -> dict[str, Any]:
         return {
             "maxBusinessSkillsPerRun": self.max_business_skills_per_run,
             "maxTotalToolCallsPerRun": self.max_total_tool_calls_per_run,
             "maxSameReadToolCallsPerRun": self.max_same_read_tool_calls_per_run,
+            "softStepLimit": self.soft_step_limit,
+            "hardStepLimit": self.hard_step_limit,
         }
 
     @classmethod
     def from_state(cls, value: dict[str, Any] | None) -> "OrchestratorBudgetConfig":
         if not isinstance(value, dict):
             return cls()
+        soft = max(
+            1,
+            _non_negative_int(
+                _first_present(value, "softStepLimit", "soft_step_limit"),
+                DEFAULT_SOFT_STEP_LIMIT,
+            ),
+        )
+        hard = max(
+            soft,
+            _non_negative_int(
+                _first_present(value, "hardStepLimit", "hard_step_limit"),
+                max(soft, DEFAULT_HARD_STEP_LIMIT),
+            ),
+        )
         return cls(
             max_business_skills_per_run=_non_negative_int(
                 _first_present(value, "maxBusinessSkillsPerRun", "max_business_skills_per_run"),
@@ -110,6 +130,8 @@ class OrchestratorBudgetConfig:
                 _first_present(value, "maxSameReadToolCallsPerRun", "max_same_read_tool_calls_per_run"),
                 DEFAULT_MAX_SAME_READ_TOOL_CALLS_PER_RUN,
             ),
+            soft_step_limit=soft,
+            hard_step_limit=hard,
         )
 
     def for_capability_policy(self, capability_policy: "OrchestratorCapabilityPolicy") -> "OrchestratorBudgetConfig":
@@ -119,6 +141,8 @@ class OrchestratorBudgetConfig:
             max_business_skills_per_run=0,
             max_total_tool_calls_per_run=self.max_total_tool_calls_per_run,
             max_same_read_tool_calls_per_run=self.max_same_read_tool_calls_per_run,
+            soft_step_limit=self.soft_step_limit,
+            hard_step_limit=self.hard_step_limit,
         )
 
 
@@ -471,7 +495,11 @@ COOKING_ASSISTANT_PROFILE = OrchestratorProfile(
         allowed_skill_keys=("cooking_assistant",),
         base_tools=(),
     ),
-    budget_config=OrchestratorBudgetConfig(max_business_skills_per_run=0),
+    budget_config=OrchestratorBudgetConfig(
+        max_business_skills_per_run=0,
+        soft_step_limit=6,
+        hard_step_limit=8,
+    ),
     matcher=OrchestratorProfileMatcher(
         quick_tasks=("cooking_assistant",),
         subject_sources=("recipe_cook_page",),

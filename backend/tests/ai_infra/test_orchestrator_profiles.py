@@ -298,6 +298,8 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                     "maxBusinessSkillsPerRun": 2,
                     "maxTotalToolCallsPerRun": 9,
                     "maxSameReadToolCallsPerRun": 1,
+                    "softStepLimit": 24,
+                    "hardStepLimit": 40,
                 },
             )
 

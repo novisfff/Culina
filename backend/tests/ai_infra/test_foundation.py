@@ -2173,7 +2173,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertNotIn("cooking_assistant", provider.skill_inject_enums_by_call[0])
             self.assertNotIn("inventory-analysis", provider.skill_inject_enums_by_call[0])
             # Static skill.inject schema keeps maxItems constant for KV-cache prefix stability
-            self.assertEqual(provider.skill_inject_max_items_by_call, [4, 4])
+            self.assertEqual(provider.skill_inject_max_items_by_call, [8, 8])
             self.assertIn("meal_plan.create_draft", provider.tool_names_by_call[1])
             self.assertIn("shopping.create_draft", provider.tool_names_by_call[1])
             self.assertIn("script.validate_meal_plan", provider.tool_names_by_call[1])
@@ -2652,7 +2652,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 MAIN_WORKSPACE_PROFILE.capability_policy,
             )
 
-            self.assertEqual(budget.max_total_tool_calls_per_run, 48)
+            self.assertEqual(budget.max_total_tool_calls_per_run, 100)
             self.assertEqual(budget.max_same_read_tool_calls_per_run, 2)
 
         def test_orchestrator_recomputes_dynamic_multi_skill_budget_from_global_cap(self) -> None:

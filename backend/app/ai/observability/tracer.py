@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from threading import Lock
 from time import perf_counter
 from typing import Any
 
@@ -11,8 +12,32 @@ from app.ai.observability.redaction import redact_for_trace
 from app.core.config import get_settings
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIRunTraceSpan
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost, inherited_execution_fence
 
 logger = logging.getLogger(__name__)
+
+# High-frequency non-critical spans that can be buffered and flushed in batches
+# while inside an enclosing critical span (e.g. `run` or `orchestrator_round`)
+# or when `buffered=True` is explicitly enabled.
+BUFFERED_NON_CRITICAL_SPAN_TYPES = frozenset(
+    {
+        "tool_call",
+        "skill_injection",
+        "progress",
+        "tool_preview",
+        "context_assembly",
+    }
+)
+
+CRITICAL_FLUSH_SPAN_TYPES = frozenset(
+    {
+        "run",
+        "orchestrator_round",
+        "approval",
+        "auto_execution",
+        "error",
+    }
+)
 
 
 class TraceSpanContext:
@@ -22,10 +47,14 @@ class TraceSpanContext:
         span: AIRunTraceSpan | None,
         *,
         started_perf: float,
+        buffered: bool = False,
+        is_critical: bool = False,
     ) -> None:
         self.tracer = tracer
         self.span = span
         self.started_perf = started_perf
+        self._buffered = buffered
+        self._is_critical = is_critical
         self._finished = False
 
     @property
@@ -35,12 +64,12 @@ class TraceSpanContext:
     def set_output_summary(self, output_summary: dict[str, Any]) -> None:
         if self.span is None:
             return
-        self.tracer._safe_update(self.span, output_summary=output_summary)
+        self.tracer._safe_update(self.span, buffered=self._buffered, output_summary=output_summary)
 
     def set_payload(self, payload: dict[str, Any]) -> None:
         if self.span is None:
             return
-        self.tracer._safe_update(self.span, payload=payload)
+        self.tracer._safe_update(self.span, buffered=self._buffered, payload=payload)
 
     def finish(
         self,
@@ -67,7 +96,12 @@ class TraceSpanContext:
         }
         if output_summary is not None:
             update["output_summary"] = output_summary
-        self.tracer._safe_update(self.span, **update)
+        if self._buffered:
+            self.tracer._finish_buffered_span(self.span, **update)
+        else:
+            self.tracer._safe_update(self.span, buffered=False, **update)
+            if self._is_critical:
+                self.tracer._on_critical_span_finished()
 
     def __enter__(self) -> "TraceSpanContext":
         return self
@@ -97,6 +131,8 @@ class AIRunTracer:
         user_id: str | None = None,
         trace_id: str | None = None,
         durable_writes: bool = False,
+        batch_size: int | None = None,
+        buffered: bool | None = None,
     ) -> None:
         settings = get_settings()
         self.enabled = bool(getattr(settings, "ai_trace_enabled", True))
@@ -112,6 +148,24 @@ class AIRunTracer:
         self.capture_image_bytes = bool(getattr(settings, "ai_trace_capture_image_bytes", False))
         self.max_request_bytes = int(getattr(settings, "ai_trace_max_request_bytes", 1024 * 1024) or 1024 * 1024)
         self.max_response_bytes = int(getattr(settings, "ai_trace_max_response_bytes", 1024 * 1024) or 1024 * 1024)
+        self.batch_size = max(
+            1,
+            int(batch_size if batch_size is not None else getattr(settings, "ai_trace_batch_size", 8) or 8),
+        )
+        self._explicit_buffered = buffered
+        self._buffer_lock = Lock()
+        self._ready_buffered_spans: list[AIRunTraceSpan] = []
+        self._active_critical_depth = 0
+        self.durable_commit_count = 0
+
+    def _should_buffer(self, span_type: str) -> bool:
+        if self.batch_size <= 1:
+            return False
+        if span_type not in BUFFERED_NON_CRITICAL_SPAN_TYPES:
+            return False
+        if self._explicit_buffered is not None:
+            return bool(self._explicit_buffered)
+        return self._active_critical_depth > 0
 
     def start_span(
         self,
@@ -127,6 +181,8 @@ class AIRunTracer:
         started_perf = perf_counter()
         if not self.enabled:
             return TraceSpanContext(self, None, started_perf=started_perf)
+        is_critical = span_type in CRITICAL_FLUSH_SPAN_TYPES
+        buffered = self._should_buffer(span_type)
         try:
             span_id = create_id("ai_span")
             span = AIRunTraceSpan(
@@ -148,7 +204,11 @@ class AIRunTracer:
                 payload=self._clean_payload(payload or {}, max_bytes=self.max_request_bytes),
                 created_by=self.user_id,
             )
-            self._commit_durable_span(span)
+            if not buffered:
+                self._commit_durable_span(span)
+                if is_critical:
+                    with self._buffer_lock:
+                        self._active_critical_depth += 1
         except Exception:
             logger.exception(
                 "AI trace span start failed run_id=%s trace_id=%s span_type=%s name=%s",
@@ -158,7 +218,13 @@ class AIRunTracer:
                 name,
             )
             return TraceSpanContext(self, None, started_perf=started_perf)
-        return TraceSpanContext(self, span, started_perf=started_perf)
+        return TraceSpanContext(
+            self,
+            span,
+            started_perf=started_perf,
+            buffered=buffered,
+            is_critical=is_critical,
+        )
 
     def record_event(
         self,
@@ -183,6 +249,40 @@ class AIRunTracer:
         ) as span:
             span.finish(status=status, error_code=error_code, error_message=error_message)
 
+    def flush(self) -> int:
+        """Flush all buffered non-critical spans in one short fenced durable transaction."""
+        with self._buffer_lock:
+            if not self._ready_buffered_spans:
+                return 0
+            batch = list(self._ready_buffered_spans)
+            self._ready_buffered_spans.clear()
+        try:
+            self._commit_durable_span_batch(batch)
+            return len(batch)
+        except Exception:
+            logger.exception(
+                "AI trace batch flush failed run_id=%s trace_id=%s batch_size=%s",
+                self.run_id,
+                self.trace_id,
+                len(batch),
+            )
+            return 0
+
+    def _finish_buffered_span(self, span: AIRunTraceSpan, **values: Any) -> None:
+        self._safe_update(span, buffered=True, **values)
+        should_flush = False
+        with self._buffer_lock:
+            self._ready_buffered_spans.append(span)
+            if len(self._ready_buffered_spans) >= self.batch_size:
+                should_flush = True
+        if should_flush:
+            self.flush()
+
+    def _on_critical_span_finished(self) -> None:
+        with self._buffer_lock:
+            self._active_critical_depth = max(0, self._active_critical_depth - 1)
+        self.flush()
+
     def child(self, *, run_id: str | None = None, conversation_id: str | None = None) -> "AIRunTracer":
         return AIRunTracer(
             db=self.db,
@@ -192,6 +292,8 @@ class AIRunTracer:
             user_id=self.user_id,
             trace_id=self.trace_id,
             durable_writes=self.durable_writes,
+            batch_size=self.batch_size,
+            buffered=self._explicit_buffered,
         )
 
     def error_code_for_exception(self, exc: BaseException) -> str:
@@ -211,7 +313,7 @@ class AIRunTracer:
         normalized = str(status or "").strip()
         return normalized or "completed"
 
-    def _safe_update(self, span: AIRunTraceSpan, **values: Any) -> None:
+    def _safe_update(self, span: AIRunTraceSpan, *, buffered: bool = False, **values: Any) -> None:
         try:
             cleaned_values: dict[str, Any] = {}
             for key, value in values.items():
@@ -221,7 +323,7 @@ class AIRunTracer:
                     value = self._clean_payload(value, max_bytes=self.max_response_bytes)
                 cleaned_values[key] = value
                 setattr(span, key, value)
-            if cleaned_values:
+            if cleaned_values and not buffered:
                 self._commit_durable_update(span.id, cleaned_values)
         except Exception:
             logger.exception(
@@ -241,10 +343,20 @@ class AIRunTracer:
         )
 
     def _commit_durable_span(self, span: AIRunTraceSpan) -> None:
+        self._commit_durable_span_batch([span])
+
+    def _commit_durable_span_batch(self, spans: list[AIRunTraceSpan]) -> None:
+        if not spans:
+            return
         durable_db = self._new_durable_session()
         try:
-            durable_db.add(span)
-            durable_db.commit()
+            with inherited_execution_fence(self.db, durable_db):
+                durable_db.add_all(spans)
+                durable_db.commit()
+                self.durable_commit_count += 1
+        except ExecutionLeaseLost:
+            durable_db.rollback()
+            raise
         except Exception:
             durable_db.rollback()
             raise
@@ -254,12 +366,17 @@ class AIRunTracer:
     def _commit_durable_update(self, span_id: str, values: dict[str, Any]) -> None:
         durable_db = self._new_durable_session()
         try:
-            durable_span = durable_db.get(AIRunTraceSpan, span_id)
-            if durable_span is None:
-                return
-            for key, value in values.items():
-                setattr(durable_span, key, value)
-            durable_db.commit()
+            with inherited_execution_fence(self.db, durable_db):
+                durable_span = durable_db.get(AIRunTraceSpan, span_id)
+                if durable_span is None:
+                    return
+                for key, value in values.items():
+                    setattr(durable_span, key, value)
+                durable_db.commit()
+                self.durable_commit_count += 1
+        except ExecutionLeaseLost:
+            durable_db.rollback()
+            raise
         except Exception:
             durable_db.rollback()
             raise

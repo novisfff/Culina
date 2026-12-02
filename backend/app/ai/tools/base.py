@@ -11,6 +11,7 @@ from app.ai.errors import AIExecutionCancelled, ApprovalRequired, HumanInputRequ
 
 
 ToolSideEffect = Literal["read", "draft", "write", "control"]
+ToolConcurrencyMode = Literal["parallel_safe", "serial_stateful"]
 ToolHandler = Callable[["ToolContext", dict[str, Any]], dict[str, Any]]
 
 
@@ -47,6 +48,7 @@ class ToolDefinition:
     followup_hint: str = ""
     output_types: list[str] = field(default_factory=list)
     draft_types: list[str] = field(default_factory=list)
+    concurrency_mode: ToolConcurrencyMode = "serial_stateful"
 
 
 @dataclass(slots=True)

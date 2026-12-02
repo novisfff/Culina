@@ -22,6 +22,7 @@ from app.api.shopping_intake import (
     SHOPPING_INTAKE_SUBMIT_PATH,
     shopping_intake_request_validation_detail,
 )
+from app.ai.harness.worker_pool import shutdown_ai_run_worker_pool, start_ai_run_worker_pool
 from app.ai.images.jobs import ImageGenerationWorker
 from app.core.config import LOCAL_ENVIRONMENTS, Settings, get_settings
 from app.core.logging import configure_logging
@@ -153,6 +154,7 @@ async def lifespan(app: FastAPI):
     family_model_settings_worker = FamilyModelSettingsMaintenanceWorker()
     media_gc_worker = MediaGarbageCollector()
     run_recovery_worker = RunRecoveryWorker()
+    start_ai_run_worker_pool()
     run_recovery_worker.start()
     image_worker.start()
     search_index_worker.start()
@@ -170,6 +172,7 @@ async def lifespan(app: FastAPI):
     if media_gc_enabled:
         media_gc_worker.stop()
         logger.info("Media garbage collector stopped")
+    shutdown_ai_run_worker_pool(wait=True)
     run_recovery_worker.stop()
     if settings.family_model_maintenance_enabled:
         family_model_settings_worker.stop()
