@@ -157,10 +157,25 @@ def _compact_draft_input_schema(
         if key == "maxItems" and not (depth <= 2 and key_name in {"items", "operations", "ignoredItems"}):
             continue
         if key == "properties" and isinstance(value, dict):
-            compacted[key] = {
-                prop_name: _compact_draft_input_schema(prop_schema, key_name=prop_name, depth=depth + 1)
-                for prop_name, prop_schema in value.items()
-            }
+            has_sibling_domain_fields = "foods" in value or "name" in value
+            compacted_props: dict[str, Any] = {}
+            for prop_name, prop_schema in value.items():
+                if (
+                    prop_name == "payload"
+                    and isinstance(prop_schema, dict)
+                    and (depth >= 2 or has_sibling_domain_fields)
+                ):
+                    collapsed: dict[str, Any] = {"type": "object"}
+                    if isinstance(prop_schema.get("description"), str):
+                        collapsed["description"] = prop_schema["description"]
+                    compacted_props[prop_name] = collapsed
+                else:
+                    compacted_props[prop_name] = _compact_draft_input_schema(
+                        prop_schema,
+                        key_name=prop_name,
+                        depth=depth + 1,
+                    )
+            compacted[key] = compacted_props
         else:
             compacted[key] = _compact_draft_input_schema(value, key_name=key_name, depth=depth + 1)
     return compacted
@@ -194,6 +209,23 @@ def draft_output_schema(draft_schema: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_SHOPPING_ITEM_PROPERTIES: dict[str, Any] = {
+    "title": {"type": "string", "minLength": 1, "maxLength": 80},
+    "ingredient_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+    "ingredientId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+    "food_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+    "foodId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+    "quantity": {"type": "number", "exclusiveMinimum": 0},
+    "unit": {"type": "string", "minLength": 1, "maxLength": 20},
+    "quantity_mode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
+    "quantityMode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
+    "display_label": {"type": ["string", "null"], "maxLength": 80},
+    "displayLabel": {"type": ["string", "null"], "maxLength": 80},
+    "reason": {"type": "string", "maxLength": 255},
+    "sourceMeals": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 80}},
+    "alreadyPending": {"type": "boolean"},
+}
+
 SHOPPING_LIST_DRAFT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "description": "购物清单草稿：新增填 items(shopping_list.v1)，增删改/标记完成填 operations(shopping_list_operation.v1)；不可提交空草稿。",
@@ -211,22 +243,7 @@ SHOPPING_LIST_DRAFT_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["title"],
-                "properties": {
-                    "title": {"type": "string", "minLength": 1, "maxLength": 80},
-                    "ingredient_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
-                    "ingredientId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
-                    "food_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
-                    "foodId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
-                    "quantity": {"type": "number", "exclusiveMinimum": 0},
-                    "unit": {"type": "string", "minLength": 1, "maxLength": 20},
-                    "quantity_mode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
-                    "quantityMode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
-                    "display_label": {"type": ["string", "null"], "maxLength": 80},
-                    "displayLabel": {"type": ["string", "null"], "maxLength": 80},
-                    "reason": {"type": "string", "maxLength": 255},
-                    "sourceMeals": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 80}},
-                    "alreadyPending": {"type": "boolean"},
-                },
+                "properties": _SHOPPING_ITEM_PROPERTIES,
             },
         },
         "operations": {
@@ -246,11 +263,43 @@ SHOPPING_LIST_DRAFT_SCHEMA: dict[str, Any] = {
                     "payload": {
                         "type": "object",
                         "description": "create/update 同 items 项字段；set_done 填 done(boolean) 与可选 reason；delete 可填 reason。",
+                        "additionalProperties": False,
+                        "properties": {
+                            **_SHOPPING_ITEM_PROPERTIES,
+                            "done": {"type": "boolean"},
+                        },
                     },
                 },
             },
         },
     },
+}
+
+_MEAL_PLAN_ITEM_PROPERTIES: dict[str, Any] = {
+    "date": {"type": "string", "minLength": 10, "maxLength": 10},
+    "mealType": {"type": "string", "enum": MEAL_TYPE_VALUES},
+    "title": {"type": "string", "minLength": 1, "maxLength": 80},
+    "foodId": {"type": "string", "minLength": 1},
+    "recipeId": {"type": ["string", "null"]},
+    "reason": {"type": "string", "maxLength": 255},
+    "usedInventory": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 80}},
+    "missingIngredients": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 80}},
+    "missingIngredientItems": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["name", "quantity", "unit"],
+            "properties": {
+                "ingredientId": {"type": ["string", "null"]},
+                "name": {"type": "string", "minLength": 1, "maxLength": 80},
+                "quantity": {"type": "number", "exclusiveMinimum": 0},
+                "unit": {"type": "string", "minLength": 1, "maxLength": 20},
+            },
+        },
+    },
+    "source": {"type": "object"},
 }
 
 MEAL_PLAN_DRAFT_SCHEMA: dict[str, Any] = {
@@ -269,32 +318,7 @@ MEAL_PLAN_DRAFT_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["date", "mealType", "title", "foodId"],
-                "properties": {
-                    "date": {"type": "string", "minLength": 10, "maxLength": 10},
-                    "mealType": {"type": "string", "enum": MEAL_TYPE_VALUES},
-                    "title": {"type": "string", "minLength": 1, "maxLength": 80},
-                    "foodId": {"type": "string", "minLength": 1},
-                    "recipeId": {"type": ["string", "null"]},
-                    "reason": {"type": "string", "maxLength": 255},
-                    "usedInventory": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 80}},
-                    "missingIngredients": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 80}},
-                    "missingIngredientItems": {
-                        "type": "array",
-                        "maxItems": 20,
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "required": ["name", "quantity", "unit"],
-                            "properties": {
-                                "ingredientId": {"type": ["string", "null"]},
-                                "name": {"type": "string", "minLength": 1, "maxLength": 80},
-                                "quantity": {"type": "number", "exclusiveMinimum": 0},
-                                "unit": {"type": "string", "minLength": 1, "maxLength": 20},
-                            },
-                        },
-                    },
-                    "source": {"type": "object"},
-                },
+                "properties": _MEAL_PLAN_ITEM_PROPERTIES,
             },
         },
         "operations": {
@@ -314,12 +338,43 @@ MEAL_PLAN_DRAFT_SCHEMA: dict[str, Any] = {
                     "payload": {
                         "type": "object",
                         "description": "create/update 同 items 项字段；set_status 填 status(planned/skipped) 与可选 reason；delete 可填 reason。",
+                        "additionalProperties": False,
+                        "properties": {
+                            **_MEAL_PLAN_ITEM_PROPERTIES,
+                            "status": {"type": "string", "enum": ["planned", "skipped"]},
+                        },
                     },
                 },
             },
         },
         "source": {"type": "object"},
     },
+}
+
+_INGREDIENT_PROFILE_CREATE_PROPERTIES: dict[str, Any] = {
+    "name": {"type": "string", "minLength": 1, "maxLength": 120},
+    "category": {"type": "string", "minLength": 1, "maxLength": 120},
+    "default_unit": {"type": "string", "minLength": 1, "maxLength": 32},
+    "quantity_tracking_mode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
+    "unit_conversions": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["unit", "ratio_to_default"],
+            "properties": {
+                "unit": {"type": "string", "minLength": 1, "maxLength": 32},
+                "ratio_to_default": {"type": "number", "exclusiveMinimum": 0},
+            },
+        },
+    },
+    "default_storage": {"type": "string", "minLength": 1, "maxLength": 120},
+    "default_expiry_mode": {"type": "string", "enum": ["days", "manual_date", "none"]},
+    "default_expiry_days": {"type": ["integer", "null"], "minimum": 1, "maximum": 3650},
+    "default_low_stock_threshold": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "notes": {"type": "string", "maxLength": 5000},
+    "media_ids": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
 }
 
 INGREDIENT_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
@@ -339,29 +394,7 @@ INGREDIENT_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
             "description": "create/update 必填 name/category/default_unit/default_storage/default_expiry_mode；transition_tracking_mode 填 target_mode 及 resolution。",
             "additionalProperties": False,
             "properties": {
-                "name": {"type": "string", "minLength": 1, "maxLength": 120},
-                "category": {"type": "string", "minLength": 1, "maxLength": 120},
-                "default_unit": {"type": "string", "minLength": 1, "maxLength": 32},
-                "quantity_tracking_mode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
-                "unit_conversions": {
-                    "type": "array",
-                    "maxItems": 20,
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["unit", "ratio_to_default"],
-                        "properties": {
-                            "unit": {"type": "string", "minLength": 1, "maxLength": 32},
-                            "ratio_to_default": {"type": "number", "exclusiveMinimum": 0},
-                        },
-                    },
-                },
-                "default_storage": {"type": "string", "minLength": 1, "maxLength": 120},
-                "default_expiry_mode": {"type": "string", "enum": ["days", "manual_date", "none"]},
-                "default_expiry_days": {"type": ["integer", "null"], "minimum": 1, "maximum": 3650},
-                "default_low_stock_threshold": {"type": ["number", "null"], "exclusiveMinimum": 0},
-                "notes": {"type": "string", "maxLength": 5000},
-                "media_ids": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
+                **_INGREDIENT_PROFILE_CREATE_PROPERTIES,
                 "target_mode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
                 "presence_resolution": {"type": ["object", "null"]},
                 "exact_resolution": {"type": ["object", "null"]},
@@ -385,11 +418,28 @@ INGREDIENT_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
                     "payload": {
                         "type": "object",
                         "description": "同顶层 payload 的 create 字段（name/category/default_unit/default_storage/default_expiry_mode 必填）。",
+                        "additionalProperties": False,
+                        "required": ["name", "category", "default_unit", "default_storage", "default_expiry_mode"],
+                        "properties": _INGREDIENT_PROFILE_CREATE_PROPERTIES,
                     },
                 },
             },
         },
     },
+}
+
+_MEAL_LOG_FOOD_ITEM_PROPERTIES: dict[str, Any] = {
+    "foodId": {"type": "string", "minLength": 1},
+    "name": {"type": "string", "maxLength": 80},
+    "foodType": {"type": "string", "enum": FOOD_TYPE_VALUES},
+    "servings": {"type": "number", "exclusiveMinimum": 0},
+    "note": {"type": "string", "maxLength": 255},
+    "rating": {"type": ["number", "null"], "minimum": 0.5, "maximum": 5},
+    "deductStock": {"type": "boolean", "default": False},
+    "stockQuantity": {"type": "string"},
+    "stockUnit": {"type": "string", "minLength": 1, "maxLength": 32},
+    "stockCurrentQuantity": {"type": "string"},
+    "stockAfterQuantity": {"type": "string"},
 }
 
 MEAL_LOG_DRAFT_SCHEMA: dict[str, Any] = {
@@ -419,25 +469,53 @@ MEAL_LOG_DRAFT_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["foodId", "name", "servings", "note"],
-                "properties": {
-                    "foodId": {"type": "string", "minLength": 1},
-                    "name": {"type": "string", "maxLength": 80},
-                    "foodType": {"type": "string", "enum": FOOD_TYPE_VALUES},
-                    "servings": {"type": "number", "exclusiveMinimum": 0},
-                    "note": {"type": "string", "maxLength": 255},
-                    "rating": {"type": ["number", "null"], "minimum": 0.5, "maximum": 5},
-                    "deductStock": {"type": "boolean", "default": False},
-                    "stockQuantity": {"type": "string"},
-                    "stockUnit": {"type": "string", "minLength": 1, "maxLength": 32},
-                    "stockCurrentQuantity": {"type": "string"},
-                    "stockAfterQuantity": {"type": "string"},
-                },
+                "properties": _MEAL_LOG_FOOD_ITEM_PROPERTIES,
             },
         },
         "notes": {"type": "string", "maxLength": 1000},
         "payload": {
             "type": "object",
             "description": "create 同顶层字段；update_details 填 notes/mood/participantUserIds/mediaIds；rate_food 填 foodEntryRatings[{id,rating}]；update_composition 填 foods[{entryId?,foodId,servings,note?}]。",
+            "additionalProperties": False,
+            "properties": {
+                "date": {"type": "string", "minLength": 10, "maxLength": 10},
+                "mealType": {"type": "string", "enum": MEAL_TYPE_VALUES},
+                "participantUserIds": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
+                "mood": {"type": "string", "maxLength": 255},
+                "mediaIds": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
+                "planItemId": {"type": ["string", "null"]},
+                "expectedPlanItemRowVersion": {"type": ["integer", "null"], "minimum": 1},
+                "foods": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["foodId", "name", "servings", "note"],
+                        "properties": {
+                            **_MEAL_LOG_FOOD_ITEM_PROPERTIES,
+                            "entryId": {"type": ["string", "null"]},
+                            "note": {"type": "string", "maxLength": 500},
+                        },
+                    },
+                },
+                "notes": {"type": "string", "maxLength": 1000},
+                "foodEntryRatings": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["id"],
+                        "properties": {
+                            "id": {"type": "string", "minLength": 1},
+                            "rating": {"type": ["number", "null"], "minimum": 0.5, "maximum": 5},
+                        },
+                    },
+                },
+                "inventoryAdjustment": {"type": "string", "enum": ["none"]},
+            },
         },
     },
 }
@@ -725,6 +803,34 @@ RECIPE_COOK_DRAFT_INPUT_SCHEMA: dict[str, Any] = {
     },
 }
 
+_FOOD_PROFILE_FIELD_PROPERTIES: dict[str, Any] = {
+    "name": {"type": "string", "minLength": 1, "maxLength": 80},
+    "type": {
+        "type": "string",
+        "enum": FOOD_TYPE_VALUES,
+        "description": "自制=selfMade，外卖=takeout，堂食=diningOut，即食/盒装=readyMade，速食=instant，包装=packaged。",
+    },
+    "category": {"type": "string", "minLength": 1, "maxLength": 80},
+    "flavor_tags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 40}},
+    "scene_tags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 40}},
+    "suitable_meal_types": {"type": "array", "maxItems": 4, "items": {"type": "string", "enum": MEAL_TYPE_VALUES}},
+    "source_name": {"type": "string", "maxLength": 80},
+    "purchase_source": {"type": "string", "maxLength": 80},
+    "scene": {"type": "string", "maxLength": 255},
+    "notes": {"type": "string", "maxLength": 1000},
+    "routine_note": {"type": "string", "maxLength": 1000},
+    "price": {"type": ["number", "null"], "minimum": 0},
+    "rating": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+    "repurchase": {"type": ["boolean", "null"]},
+    "expiry_date": {"type": ["string", "null"]},
+    "stock_quantity": {"type": ["number", "null"], "minimum": 0, "multipleOf": 0.1},
+    "stock_unit": {"type": "string", "maxLength": 20},
+    "storage_location": {"type": "string", "enum": ["冷藏", "冷冻", "常温", ""]},
+    "favorite": {"type": "boolean"},
+    "recipe_id": {"type": ["string", "null"]},
+    "media_ids": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
+}
+
 FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "description": (
@@ -741,34 +847,12 @@ FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
         "targetId": {"type": ["string", "null"]},
         "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
         "before": {"type": ["object", "null"]},
-        "name": {"type": "string", "minLength": 1, "maxLength": 80},
-        "type": {
-            "type": "string",
-            "enum": FOOD_TYPE_VALUES,
-            "description": "自制=selfMade，外卖=takeout，堂食=diningOut，即食/盒装=readyMade，速食=instant，包装=packaged。",
-        },
-        "category": {"type": "string", "maxLength": 80},
-        "flavor_tags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 40}},
-        "scene_tags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 40}},
-        "suitable_meal_types": {"type": "array", "maxItems": 4, "items": {"type": "string", "enum": MEAL_TYPE_VALUES}},
-        "source_name": {"type": "string", "maxLength": 80},
-        "purchase_source": {"type": "string", "maxLength": 80},
-        "scene": {"type": "string", "maxLength": 255},
-        "notes": {"type": "string", "maxLength": 1000},
-        "routine_note": {"type": "string", "maxLength": 1000},
-        "price": {"type": ["number", "null"], "minimum": 0},
-        "rating": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
-        "repurchase": {"type": ["boolean", "null"]},
-        "expiry_date": {"type": ["string", "null"]},
-        "stock_quantity": {"type": ["number", "null"], "minimum": 0, "multipleOf": 0.1},
-        "stock_unit": {"type": "string", "maxLength": 20},
-        "storage_location": {"type": "string", "enum": ["冷藏", "冷冻", "常温", ""]},
-        "favorite": {"type": "boolean"},
-        "recipe_id": {"type": ["string", "null"]},
-        "media_ids": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
+        **_FOOD_PROFILE_FIELD_PROPERTIES,
         "payload": {
             "type": "object",
             "description": "create/update 同顶层食物字段（name/type/category 必填）；set_favorite 只填 favorite(boolean)。",
+            "additionalProperties": False,
+            "properties": _FOOD_PROFILE_FIELD_PROPERTIES,
         },
     },
 }

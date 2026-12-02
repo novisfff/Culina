@@ -848,26 +848,184 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             self.assertFalse(db.get(Food, "food-tomato").favorite)
 
     def test_idempotency_key_reused_conflict_stays_execution_failed_without_approval(self) -> None:
-        request, run_id = self._seed_route(suffix="idempotency-reused")
+        from app.repos.meal_log_record_operations import (
+            IDEMPOTENCY_KEY_REUSED_CODE,
+            IDEMPOTENCY_KEY_REUSED_MESSAGE,
+            RECORD_OPERATION_REVERTED_CODE,
+            RECORD_OPERATION_REVERTED_MESSAGE,
+            MealRecordIdempotencyError,
+        )
 
-        with patch(
-            "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
-            side_effect=AIConflictError(
-                "相同请求标识已用于不同内容",
-                code="idempotency_key_reused",
-                recovery_hint="请重新生成新的草稿后再提交",
+        for suffix, exc, expected_code in (
+            (
+                "idempotency-reused-ai-conflict",
+                AIConflictError(
+                    "相同请求标识已用于不同内容",
+                    code="idempotency_key_reused",
+                    recovery_hint="请重新生成新的草稿后再提交",
+                ),
+                "idempotency_key_reused",
+            ),
+            (
+                "idempotency-reused-meal-ledger",
+                MealRecordIdempotencyError(
+                    IDEMPOTENCY_KEY_REUSED_CODE,
+                    IDEMPOTENCY_KEY_REUSED_MESSAGE,
+                ),
+                "idempotency_key_reused",
+            ),
+            (
+                "record-reverted-meal-ledger",
+                MealRecordIdempotencyError(
+                    RECORD_OPERATION_REVERTED_CODE,
+                    RECORD_OPERATION_REVERTED_MESSAGE,
+                ),
+                "record_operation_reverted",
             ),
         ):
-            outcome = self._route(request)
+            with self.subTest(suffix=suffix):
+                request, run_id = self._seed_route(suffix=suffix)
+                with patch(
+                    "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
+                    side_effect=exc,
+                ):
+                    outcome = self._route(request)
 
-        self.assertEqual(outcome.status, "execution_failed")
+                self.assertEqual(outcome.status, "execution_failed")
+                with self.SessionLocal() as db:
+                    run = db.get(AIAgentRun, run_id)
+                    draft = db.get(AITaskDraft, outcome.draft_id)
+                    operation = db.get(AIOperation, outcome.operation_id)
+                    assert run is not None and draft is not None and operation is not None
+                    self.assertTrue(run.auto_execution_attempted)
+                    self.assertEqual(draft.status, "execution_failed")
+                    self.assertEqual(operation.error_code, expected_code)
+                    self.assertEqual(
+                        db.scalar(
+                            select(func.count(AIApprovalRequest.id)).where(
+                                AIApprovalRequest.draft_id == draft.id
+                            )
+                        ),
+                        0,
+                    )
+
+    def test_conjunction_cross_item_shopping_quote_degrades_to_manual_without_writing_item(self) -> None:
+        from app.models.domain import Ingredient, ShoppingListItem
+
         with self.SessionLocal() as db:
-            run = db.get(AIAgentRun, run_id)
-            draft = db.get(AITaskDraft, outcome.draft_id)
-            assert run is not None and draft is not None
-            self.assertTrue(run.auto_execution_attempted)
-            self.assertEqual(draft.status, "execution_failed")
-            self.assertEqual(db.scalar(select(func.count(AIApprovalRequest.id))), 0)
+            tomato = db.get(Ingredient, "ingredient-tomato")
+            assert tomato is not None
+            conversation = AIApplicationService(db, provider=FakeChatProvider())._get_or_create_conversation(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=None,
+                prompt="买番茄和 2 个苹果",
+                quick_task=None,
+            )
+            message = AIMessage(
+                id="route-message-conjunction-shopping",
+                family_id=self.family.id,
+                conversation_id=conversation.id,
+                role="assistant",
+                content="",
+                content_type="parts",
+                parts=[],
+                status="running",
+                created_by=self.user.id,
+            )
+            run = AIAgentRun(
+                id="route-run-conjunction-shopping",
+                family_id=self.family.id,
+                conversation_id=conversation.id,
+                message_id=message.id,
+                agent_key="workspace_orchestrator",
+                feature_key="ai_workspace_chat",
+                intent="shopping_list",
+                input_summary="买番茄和 2 个苹果",
+                context_summary={},
+                output_summary="",
+                status="running",
+                model="fake-model",
+                input={"prompt": "买番茄和 2 个苹果"},
+                output={},
+                tool_calls=[],
+                created_by=self.user.id,
+            )
+            message.run_id = run.id
+            db.add_all([message, run])
+            db.commit()
+            request = DraftRouteRequest(
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                conversation_id=conversation.id,
+                message_id=message.id,
+                run_id=run.id,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "items": [
+                        {
+                            "title": tomato.name,
+                            "ingredient_id": tomato.id,
+                            "food_id": None,
+                            "quantity": 2,
+                            "unit": "个",
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "",
+                        }
+                    ],
+                    "sourceDraftId": None,
+                },
+                intent_evidence_input={
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [
+                        {
+                            "fields": ["action", "items[0].quantity", "items[0].unit"],
+                            "text": "买番茄和 2 个苹果",
+                        }
+                    ],
+                    "resolutionSources": [
+                        {
+                            "fields": ["items[0].ingredient_id"],
+                            "kind": "tool_result",
+                            "referenceId": "call-resolve-tomato",
+                            "entityId": tomato.id,
+                            "rowVersion": int(tomato.row_version),
+                        }
+                    ],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                schema_version="shopping_list.v1",
+                tool_name="shopping.create_draft",
+                skill_approval_policy="draft_then_policy",
+                current_message="买番茄和 2 个苹果",
+                trusted_resolution_sources={
+                    "call-resolve-tomato": TrustedResolutionSource(
+                        kind="tool_result",
+                        reference_id="call-resolve-tomato",
+                        family_id=self.family.id,
+                        entity_versions={tomato.id: int(tomato.row_version)},
+                        entity_values={tomato.id: {"entity_id": tomato.id, "text": tomato.name}},
+                    )
+                },
+                continuation={},
+            )
+
+        outcome = self._route(request)
+        self.assertEqual(outcome.status, "waiting_approval")
+        with self.SessionLocal() as db:
+            self.assertEqual(
+                db.scalar(
+                    select(func.count(ShoppingListItem.id)).where(
+                        ShoppingListItem.family_id == self.family.id,
+                        ShoppingListItem.ingredient_id == "ingredient-tomato",
+                    )
+                ),
+                0,
+            )
 
     def test_failed_route_is_checkpointed_and_published_once_without_raw_exception(self) -> None:
         request, _run_id = self._seed_route(suffix="failure-checkpoint")

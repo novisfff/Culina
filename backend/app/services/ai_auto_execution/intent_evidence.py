@@ -52,6 +52,13 @@ _NEGATION_PREFIX_PATTERN = re.compile(
     r"(?:再|要)?(?:给|把)?[^，,。；;]{0,24}$|不\s*$"
 )
 _CLAUSE_SPLIT_PATTERN = re.compile(r"(?:但是|不过|然后|但)|[，,。；;]")
+_ITEM_BOUNDARY_DELIMITER_PATTERN = re.compile(
+    r"(?:以及|还有|另外|顺便|同时|加上|或者|和|与|及|或|[、,，。；;])"
+)
+_ITEM_TRAILING_BOUNDARY = r"(?:\s*(?:加入|添加到|加到|放进|放到)(?:购物)?清单)?\s*[。.!！?？)）]*$"
+_ITEM_ENTITY_TO_QTY_CONNECTOR = (
+    r"(?:\s*(?:再|多|各)?\s*(?:买|购买|要|来|添加|加入|补货|补|改成|调整为|改为|数量改为|数量调为)?)?\s*"
+)
 _UNIT_ALIASES = {
     "公斤": "kg",
     "千克": "kg",
@@ -191,6 +198,7 @@ def validate_intent_evidence(
                 requirements=requirements,
                 sources=sources,
                 source_trust=source_trust,
+                trusted_sources=trusted_sources,
             )
             if canonical is _UNVERIFIABLE:
                 _append_reason(reason_codes, "source_value_unverifiable")
@@ -482,6 +490,7 @@ def _canonical_from_quote(
     requirements: tuple[CriticalEvidenceRequirement, ...],
     sources: list[dict[str, Any]],
     source_trust: dict[int, TrustedResolutionSource | None],
+    trusted_sources: dict[str, TrustedResolutionSource] | None = None,
 ) -> Any:
     if matcher_key == "explicit_action":
         return _explicit_action_value(
@@ -523,9 +532,11 @@ def _canonical_from_quote(
                 field=field,
                 matcher_key=matcher_key,
                 quote=quote,
+                family_id=family_id,
                 requirements=requirements,
                 sources=sources,
                 source_trust=source_trust,
+                trusted_sources=trusted_sources,
             )
         number = _quantity_value(quote)
         return number if number is not None else _UNVERIFIABLE
@@ -535,9 +546,11 @@ def _canonical_from_quote(
                 field=field,
                 matcher_key=matcher_key,
                 quote=quote,
+                family_id=family_id,
                 requirements=requirements,
                 sources=sources,
                 source_trust=source_trust,
+                trusted_sources=trusted_sources,
             )
         matches = {_normalize_unit(value) for value in _UNIT_PATTERN.findall(quote)}
         return next(iter(matches)) if len(matches) == 1 else _UNVERIFIABLE
@@ -562,9 +575,11 @@ def _canonical_from_bound_item_tuple(
     field: str,
     matcher_key: str,
     quote: str,
+    family_id: str,
     requirements: tuple[CriticalEvidenceRequirement, ...],
     sources: list[dict[str, Any]],
     source_trust: dict[int, TrustedResolutionSource | None],
+    trusted_sources: dict[str, TrustedResolutionSource] | None = None,
 ) -> Any:
     scope = _concrete_item_scope(field)
     identity_requirements = [
@@ -592,10 +607,20 @@ def _canonical_from_bound_item_tuple(
         return _UNVERIFIABLE
 
     canonical_name = next(iter(canonical_names))
+    all_trusted_sources: list[TrustedResolutionSource] = [
+        trusted
+        for trusted in (trusted_sources or {}).values()
+        if trusted is not None and trusted.family_id == family_id
+    ]
+    seen_trusted_ids = {id(trusted) for trusted in all_trusted_sources}
+    for trusted in source_trust.values():
+        if trusted is not None and trusted.family_id == family_id and id(trusted) not in seen_trusted_ids:
+            all_trusted_sources.append(trusted)
+            seen_trusted_ids.add(id(trusted))
+
     matching_entity_ids = {
         candidate_id
-        for trusted in source_trust.values()
-        if trusted is not None
+        for trusted in all_trusted_sources
         for candidate_id, facts in trusted.entity_values.items()
         if normalize_intent_text(facts.get("text")) == canonical_name
     }
@@ -604,8 +629,7 @@ def _canonical_from_bound_item_tuple(
 
     other_trusted_names = {
         name
-        for trusted in source_trust.values()
-        if trusted is not None
+        for trusted in all_trusted_sources
         for candidate_id, facts in trusted.entity_values.items()
         if candidate_id != entity_id
         and (name := normalize_intent_text(facts.get("text")))
@@ -633,22 +657,43 @@ def _bound_item_quantity_unit(
     canonical_name: str,
     other_trusted_names: set[str],
 ) -> tuple[Decimal, str] | None:
-    """Bind a single (quantity, unit) pair to one resolved entity within a quote.
+    """Bind a single (quantity, unit) pair to one resolved entity within one item phrase.
 
-    Allows natural Chinese modifiers and word order (e.g. "1 盒有机牛奶", "牛奶买 1 盒")
-    while failing closed when the target entity name is absent, another non-overlapping
-    trusted entity is named in the same quote, multiple quantity/unit pairs appear,
-    or the item is negated.
+    Allows natural Chinese prefix modifiers and word order (e.g. "1 盒有机牛奶",
+    "牛奶买 1 盒", "1 斤澳洲和牛") while failing closed on:
+    - absent target name or compound-noun suffix mismatch (e.g. "牛肉干" != "牛肉");
+    - multi-item conjunction/clause delimiters outside the target name (e.g. "买牛奶和 1 盒草莓");
+    - competing trusted entities anywhere in the run's same-family trusted sources;
+    - multiple quantity/unit pairs or negation prefixes.
     """
     if not canonical_name or canonical_name not in quote:
         return None
     for other_name in other_trusted_names:
         if other_name and other_name not in canonical_name and other_name in quote:
             return None
+    if _ITEM_BOUNDARY_DELIMITER_PATTERN.search(quote.replace(canonical_name, " ")):
+        return None
     pairs = _extract_quantity_unit_pairs(quote)
     if len(pairs) != 1:
         return None
     quantity, unit, span = pairs[0]
+    escaped_name = re.escape(canonical_name)
+    qty_before_entity = re.compile(
+        rf"(?:^|[\s:：]|买|购买|添加|加入|把|将)\s*"
+        rf"(?P<number>{_NUMBER_TOKEN_SOURCE})\s*(?P<unit>{_UNIT_TOKEN_SOURCE})\s*"
+        rf"[^\s和与及或、,，。；;：:]{{0,8}}?"
+        rf"{escaped_name}{_ITEM_TRAILING_BOUNDARY}",
+        re.IGNORECASE,
+    )
+    entity_before_qty = re.compile(
+        rf"(?:^|[\s:：]|买|购买|添加|加入|把|将|给)\s*"
+        rf"[^\s和与及或、,，。；;：:]{{0,6}}?"
+        rf"{escaped_name}{_ITEM_ENTITY_TO_QTY_CONNECTOR}"
+        rf"(?P<number>{_NUMBER_TOKEN_SOURCE})\s*(?P<unit>{_UNIT_TOKEN_SOURCE}){_ITEM_TRAILING_BOUNDARY}",
+        re.IGNORECASE,
+    )
+    if qty_before_entity.search(quote) is None and entity_before_qty.search(quote) is None:
+        return None
     if _NEGATION_PREFIX_PATTERN.search(quote[: span[0]]):
         return None
     name_index = quote.find(canonical_name)

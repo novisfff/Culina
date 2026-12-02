@@ -26,6 +26,11 @@ from app.repos.ai_operations import (
     claim_failed_operation_for_retry,
     operation_for_draft_for_update,
 )
+from app.repos.meal_log_record_operations import (
+    IDEMPOTENCY_KEY_REUSED_CODE,
+    RECORD_OPERATION_REVERTED_CODE,
+    MealRecordIdempotencyError,
+)
 from app.services.activity import log_activity
 from app.services.ai_auto_execution.policies._common import active_actor
 from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
@@ -92,6 +97,13 @@ DATABASE_FAILURE_ERROR_CODE = "draft_commit_database_error"
 DATABASE_FAILURE_ERROR_MESSAGE = "数据库写入失败，请稍后重试"
 DOMAIN_CONFLICT_ERROR_MESSAGE = "目标状态已变化，请刷新后重新生成草稿"
 DOMAIN_FAILURE_ERROR_MESSAGE = "操作未能完成，请稍后重新生成草稿"
+NON_DEGRADABLE_CONFLICT_CODES = frozenset(
+    {
+        IDEMPOTENCY_KEY_REUSED_CODE,
+        RECORD_OPERATION_REVERTED_CODE,
+    }
+)
+NON_DEGRADABLE_CONFLICT_RECOVERY_HINT = "请重新生成新的草稿后再提交"
 REVERT_WINDOW = timedelta(hours=1)
 TRANSIENT_DATABASE_ERROR_MESSAGE = "数据库暂时不可用，请重试原草稿"
 DATABASE_CONNECTION_FAILURE_CODES = {2006, 2013, 2055}
@@ -737,6 +749,7 @@ class DraftCommitCoordinator:
             InventoryConflictError,
             RecipeConflictError,
             FoodPlanConflict,
+            MealRecordIdempotencyError,
         ) as exc:
             if request.execution_mode == "manual_approval" and locked_run is not None:
                 if cancellation_wins(db, run=locked_run):
@@ -748,17 +761,27 @@ class DraftCommitCoordinator:
                 operation.id,
                 request.execution_mode,
             )
+            exc_code = str(getattr(exc, "code", "") or "").strip()
             error_code = (
-                exc.code
-                if isinstance(exc, AIConflictError) and exc.code
+                exc_code
+                if (isinstance(exc, AIConflictError) and exc_code)
+                or exc_code in NON_DEGRADABLE_CONFLICT_CODES
                 else DOMAIN_CONFLICT_ERROR_CODE
             )
-            recovery_hint = exc.recovery_hint if isinstance(exc, AIConflictError) else None
+            recovery_hint = (
+                exc.recovery_hint
+                if isinstance(exc, AIConflictError)
+                else (
+                    NON_DEGRADABLE_CONFLICT_RECOVERY_HINT
+                    if error_code in NON_DEGRADABLE_CONFLICT_CODES
+                    else None
+                )
+            )
             if (
                 degrade_recoverable_conflicts
                 and request.execution_mode == "policy_auto"
                 and not is_retry
-                and error_code != "idempotency_key_reused"
+                and error_code not in NON_DEGRADABLE_CONFLICT_CODES
             ):
                 raise PolicyCommitDegradedError(
                     error_code=error_code,
@@ -787,6 +810,18 @@ class DraftCommitCoordinator:
                 operation.id,
                 request.execution_mode,
             )
+            exc_code = str(getattr(exc, "code", "") or "").strip()
+            if exc_code in NON_DEGRADABLE_CONFLICT_CODES:
+                return cls._persist_failed_execution(
+                    db,
+                    request=request,
+                    operation=operation,
+                    draft=draft,
+                    receipt=receipt,
+                    error_code=exc_code,
+                    error_message=DOMAIN_CONFLICT_ERROR_MESSAGE,
+                    recovery_hint=NON_DEGRADABLE_CONFLICT_RECOVERY_HINT,
+                )
             if (
                 degrade_recoverable_conflicts
                 and request.execution_mode == "policy_auto"

@@ -648,6 +648,133 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         },
                     )
 
+        def test_slimmed_draft_tools_still_reject_invalid_bounds_and_misplaced_operation_payloads(self) -> None:
+            with self.SessionLocal() as db:
+                meal_log = MealLog(
+                    id="meal-log-audit-regression",
+                    family_id=self.family.id,
+                    date=date.today(),
+                    meal_type=MealType.DINNER,
+                    participant_user_ids=[self.user.id],
+                    notes="原有备注",
+                    mood="开心",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                db.add(meal_log)
+                db.flush()
+                executor = ToolExecutor(
+                    build_workspace_tool_registry(),
+                    ToolContext(
+                        db=db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conversation-test",
+                        run_id="run-test",
+                    ),
+                )
+                # 1) meal_log update_details missing payload or putting edit fields at top level must fail.
+                with self.assertRaises(ValueError):
+                    executor.call(
+                        "meal_log.create_draft",
+                        {
+                            "draft": {
+                                "draftType": "meal_log",
+                                "schemaVersion": "meal_log_operation.v1",
+                                "action": "update_details",
+                                "targetId": meal_log.id,
+                                "expectedRowVersion": int(meal_log.row_version),
+                                "notes": "少盐",
+                            }
+                        },
+                    )
+                # 2) meal_log servings <= 0 and out-of-range rating must fail in both v1 and operation.v1.
+                for invalid_food in (
+                    {"foodId": "food-tomato", "name": "番茄小炒", "servings": 0, "note": ""},
+                    {"foodId": "food-tomato", "name": "番茄小炒", "servings": -2, "note": ""},
+                    {"foodId": "food-tomato", "name": "番茄小炒", "servings": 1, "note": "", "rating": 99},
+                ):
+                    with self.subTest(invalid_food=invalid_food):
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "meal_log.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "meal_log",
+                                        "schemaVersion": "meal_log.v1",
+                                        "date": date.today().isoformat(),
+                                        "mealType": "dinner",
+                                        "foods": [invalid_food],
+                                        "notes": "",
+                                    }
+                                },
+                            )
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "meal_log.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "meal_log",
+                                        "schemaVersion": "meal_log_operation.v1",
+                                        "action": "create",
+                                        "payload": {
+                                            "date": date.today().isoformat(),
+                                            "mealType": "dinner",
+                                            "foods": [invalid_food],
+                                            "notes": "",
+                                        },
+                                    }
+                                },
+                            )
+                # 3) food_profile operation.v1 must reject blank name/category, invalid storage_location, and 0.01 stock precision.
+                for invalid_food_payload in (
+                    {"name": "", "type": "readyMade", "category": "饮品"},
+                    {"name": "牛奶", "type": "readyMade", "category": ""},
+                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "storage_location": "火星"},
+                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "stock_quantity": 1.25},
+                ):
+                    with self.subTest(invalid_food_payload=invalid_food_payload):
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "food_profile.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "food_profile",
+                                        "schemaVersion": "food_profile_operation.v1",
+                                        "action": "create",
+                                        "payload": invalid_food_payload,
+                                    }
+                                },
+                            )
+                # 4) ingredient_profile batch operations must reject blank name and non-positive default_expiry_days.
+                valid_ingredient = {
+                    "name": "青菜",
+                    "category": "蔬菜",
+                    "default_unit": "把",
+                    "default_storage": "冷藏",
+                    "default_expiry_mode": "days",
+                    "default_expiry_days": 3,
+                }
+                for bad_ingredient in (
+                    {**valid_ingredient, "name": ""},
+                    {**valid_ingredient, "name": "菠菜", "default_expiry_days": -5},
+                ):
+                    with self.subTest(bad_ingredient=bad_ingredient):
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "ingredient_profile.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "ingredient_profile",
+                                        "schemaVersion": "ingredient_profile_operation.v1",
+                                        "operations": [
+                                            {"action": "create", "payload": valid_ingredient},
+                                            {"action": "create", "payload": bad_ingredient},
+                                        ],
+                                    }
+                                },
+                            )
+
         def test_draft_tools_reject_or_normalize_catalog_bound_fields(self) -> None:
             with self.SessionLocal() as db:
                 executor = ToolExecutor(

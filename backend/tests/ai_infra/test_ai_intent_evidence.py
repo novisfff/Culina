@@ -1178,6 +1178,164 @@ def test_scoped_item_binding_accepts_multi_item_oral_modifiers_while_blocking_cr
     )
 
 
+def test_scoped_item_binding_blocks_cross_tool_competing_entity_conjunction_and_compound_nouns() -> None:
+    # 1) Cross-tool-call competing entity: call-1 returns "牛奶", call-2 returns "有机牛奶",
+    #    model only cites call-1 in resolutionSources for quote "1 盒有机牛奶".
+    cross_tool_trusted = {
+        "call-1": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-1",
+            family_id="family-ai",
+            entity_versions={"ingredient-milk": 1},
+            entity_values={"ingredient-milk": {"entity_id": "ingredient-milk", "text": "牛奶"}},
+        ),
+        "call-2": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-2",
+            family_id="family-ai",
+            entity_versions={"food-organic-milk": 1},
+            entity_values={"food-organic-milk": {"entity_id": "food-organic-milk", "text": "有机牛奶"}},
+        ),
+    }
+    cross_tool = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["items[0].quantity", "items[0].unit"], "text": "1 盒有机牛奶"}],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-1",
+                    "entityId": "ingredient-milk",
+                }
+            ],
+        ),
+        current_message="买 1 盒有机牛奶",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=cross_tool_trusted,
+    )
+    assert "source_value_unverifiable" in cross_tool.reason_codes
+    assert cross_tool.verified_fields == frozenset({"items[0].ingredient_id"})
+
+    # 2) Conjunction cross-item quantity leak: another un-resolved item carries the only number.
+    milk_only_trusted = {
+        "call-milk": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-milk",
+            family_id="family-ai",
+            entity_versions={"ingredient-milk": 1},
+            entity_values={"ingredient-milk": {"entity_id": "ingredient-milk", "text": "牛奶"}},
+        )
+    }
+    for cross_item_message in (
+        "买牛奶和 1 盒草莓",
+        "买 1 盒草莓和牛奶",
+        "买牛奶，还有 1 盒草莓",
+        "买 1 盒草莓、牛奶",
+    ):
+        leaked = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[{"fields": ["items[0].quantity", "items[0].unit"], "text": cross_item_message}],
+                sources=[
+                    {
+                        "fields": ["items[0].ingredient_id"],
+                        "kind": "tool_result",
+                        "referenceId": "call-milk",
+                        "entityId": "ingredient-milk",
+                    }
+                ],
+            ),
+            current_message=cross_item_message,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+                CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+                CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+            ),
+            trusted_sources=milk_only_trusted,
+        )
+        assert "source_value_unverifiable" in leaked.reason_codes, cross_item_message
+        assert leaked.verified_fields == frozenset({"items[0].ingredient_id"}), cross_item_message
+
+    # 3) Compound noun missing trailing boundary: "牛肉干"/"牛奶面包"/"番茄酱" must NOT bind "牛肉"/"牛奶"/"番茄".
+    beef_trusted = {
+        "call-beef": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-beef",
+            family_id="family-ai",
+            entity_versions={"ingredient-beef": 1},
+            entity_values={"ingredient-beef": {"entity_id": "ingredient-beef", "text": "牛肉"}},
+        )
+    }
+    for compound_message, compound_quote in (
+        ("买 1 斤牛肉干", "1 斤牛肉干"),
+        ("牛肉干买 1 斤", "牛肉干买 1 斤"),
+    ):
+        compound = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[{"fields": ["items[0].quantity", "items[0].unit"], "text": compound_quote}],
+                sources=[
+                    {
+                        "fields": ["items[0].ingredient_id"],
+                        "kind": "tool_result",
+                        "referenceId": "call-beef",
+                        "entityId": "ingredient-beef",
+                    }
+                ],
+            ),
+            current_message=compound_message,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-beef", "entity_id"),
+                CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+                CriticalEvidenceRequirement("items[0].unit", "斤", "unit"),
+            ),
+            trusted_sources=beef_trusted,
+        )
+        assert "source_value_unverifiable" in compound.reason_codes, compound_message
+        assert compound.verified_fields == frozenset({"items[0].ingredient_id"}), compound_message
+
+    # Positive guard: entity name itself containing "和" (e.g. "和牛") still passes cleanly.
+    wagyu_trusted = {
+        "call-wagyu": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-wagyu",
+            family_id="family-ai",
+            entity_versions={"ingredient-wagyu": 1},
+            entity_values={"ingredient-wagyu": {"entity_id": "ingredient-wagyu", "text": "和牛"}},
+        )
+    }
+    wagyu = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["items[0].quantity", "items[0].unit"], "text": "1 斤澳洲和牛"}],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-wagyu",
+                    "entityId": "ingredient-wagyu",
+                }
+            ],
+        ),
+        current_message="买 1 斤澳洲和牛",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-wagyu", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "斤", "unit"),
+        ),
+        trusted_sources=wagyu_trusted,
+    )
+    assert wagyu.reason_codes == ()
+    assert wagyu.verified_fields == frozenset(
+        {"items[0].ingredient_id", "items[0].quantity", "items[0].unit"}
+    )
+
+
 def test_server_matcher_does_not_accept_one_value_from_an_ambiguous_meal_type_quote() -> None:
     message = "明天午餐或晚餐安排番茄小炒"
     validation = validate_intent_evidence(
