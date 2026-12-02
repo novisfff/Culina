@@ -13,6 +13,7 @@ import type {
   InventoryStatus,
   PresenceTransitionResolution,
 } from '../../api/types';
+import { isIngredientInventoryItem } from '../../features/inventory/inventoryActionModel';
 import { getIngredientCategoryPreset, getIngredientEditorCategoryPresets, type IngredientWorkspaceView } from './workspaceModel';
 import {
   buildIngredientForm,
@@ -136,7 +137,7 @@ function buildDefaultPresenceResolution(
   inventoryItems: InventoryItem[]
 ): PresenceTransitionResolution {
   const physical = inventoryItems.filter(
-    (item) => item.ingredient_id === ingredient.id && remainingQuantity(item) > 0
+    (item) => isIngredientInventoryItem(item) && item.ingredient_id === ingredient.id && remainingQuantity(item) > 0
   );
   if (physical.length === 0) {
     return {
@@ -426,7 +427,7 @@ export function useIngredientEditorState(args: UseIngredientEditorStateArgs) {
         resolution.mark_inventory_confirmed = false;
       }
       const physical = inventoryItems.filter(
-        (item) => item.ingredient_id === editingIngredient.id && remainingQuantity(item) > 0
+        (item) => isIngredientInventoryItem(item) && item.ingredient_id === editingIngredient.id && remainingQuantity(item) > 0
       );
       transitionPayload = {
         expected_ingredient_row_version: editingIngredient.row_version ?? 1,

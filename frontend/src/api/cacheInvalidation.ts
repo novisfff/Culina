@@ -79,6 +79,7 @@ export async function invalidateAfterInventoryChanged(queryClient: QueryClient) 
     queryKeys.inventoryOperations,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.searchRoot,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ]);

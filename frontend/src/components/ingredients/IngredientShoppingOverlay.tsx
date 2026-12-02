@@ -42,9 +42,10 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
     fallbackIngredients: props.ingredients,
   });
   const shoppingQuantityUnitOptions = useMemo(() => {
-    const currentUnit = props.shoppingForm.unit || props.selectedShoppingFood?.stock_unit || props.selectedShoppingIngredient?.default_unit || '份';
+    const foodDefaultUnit = props.selectedShoppingFood?.default_unit || props.selectedShoppingFood?.stock_unit || '';
+    const currentUnit = props.shoppingForm.unit || foodDefaultUnit || props.selectedShoppingIngredient?.default_unit || '份';
     const units = props.selectedShoppingFood
-      ? [currentUnit, props.selectedShoppingFood.stock_unit || '份', ...shoppingUnitOptions]
+      ? [currentUnit, foodDefaultUnit || '份', ...shoppingUnitOptions]
       : props.selectedShoppingIngredient
       ? [currentUnit, ...props.shoppingIngredientUnitOptions.map((option) => option.unit)]
       : [currentUnit, ...shoppingUnitOptions];
@@ -77,7 +78,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
       ingredientId: '',
       foodId: food.id,
       title: food.name,
-      unit: food.stock_unit || '份',
+      unit: food.default_unit || food.stock_unit || '份',
       reason: props.shoppingForm.reason || '补充成品库存',
     });
   };
@@ -182,7 +183,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
                   readyFoodOptions.map((food) => ({
                     id: `food:${food.id}`,
                     label: food.name,
-                    description: `${food.category || '成品速食'} · ${food.storage_location || '常温'} · 默认 ${food.stock_unit || '份'}`,
+                    description: `${food.category || '成品速食'} · ${food.default_storage || food.storage_location || '常温'} · 默认 ${food.default_unit || food.stock_unit || '份'}`,
                     image: <MediaWithPlaceholder src={resolveMediaUrl(food.images?.[0], 'thumb')} alt="" />,
                   }))
                 ).concat(
@@ -252,7 +253,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
               <QuantityUnitField
                 className="ingredients-shopping-quantity-field"
                 quantity={props.shoppingForm.quantity}
-                unit={props.shoppingForm.unit || props.selectedShoppingFood?.stock_unit || props.selectedShoppingIngredient?.default_unit || '份'}
+                unit={props.shoppingForm.unit || props.selectedShoppingFood?.default_unit || props.selectedShoppingFood?.stock_unit || props.selectedShoppingIngredient?.default_unit || '份'}
                 unitOptions={shoppingQuantityUnitOptions}
                 quantityDisabled={!tracksQuantity}
                         quantityDisabledReason={!tracksQuantity ? '只记录是否有库存，不填写具体数量。' : undefined}
@@ -272,7 +273,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
               <section className="ingredients-restock-unit-card">
                 <div className="ingredients-restock-unit-card-head">
                   <span>单位</span>
-                  <strong>{props.shoppingForm.unit || props.selectedShoppingFood?.stock_unit || props.selectedShoppingIngredient?.default_unit || '个'}</strong>
+                  <strong>{props.shoppingForm.unit || props.selectedShoppingFood?.default_unit || props.selectedShoppingFood?.stock_unit || props.selectedShoppingIngredient?.default_unit || '个'}</strong>
                 </div>
                 <p className="subtle">
                   {props.selectedShoppingFood

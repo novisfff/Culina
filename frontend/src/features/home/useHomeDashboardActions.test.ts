@@ -942,4 +942,138 @@ describe('useHomeDashboardActions state-target routing', () => {
       }),
     );
   });
+
+  it('disposes and snoozes food expiry groups with food_id and emits secondaryActionFoodId when low stock follows', async () => {
+    const milkFoodGroup: ExpiryInventoryActionGroup = {
+      ...tomatoGroup,
+      id: 'expiry:food:food-milk',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '巴氏鲜牛奶',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+      title: '巴氏鲜牛奶需要处理',
+    };
+    const milkLowStockGroup: InventoryActionGroup = {
+      kind: 'low_stock',
+      id: 'low_stock:food:food-milk',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '巴氏鲜牛奶',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+      availableQuantity: 0,
+      unit: '盒',
+      threshold: 2,
+      title: '巴氏鲜牛奶库存不足',
+      detail: '当前 0 盒，低于提醒值 2 盒',
+      primaryAction: 'add_shopping',
+    };
+
+    const disposeExpiredInventory = vi.fn(async () => undefined);
+    const snoozeInventoryExpiryAlerts = vi.fn(async () => undefined);
+    const refreshInventoryActions = vi.fn(async () => [milkLowStockGroup]);
+    const completeActionGroup = vi.fn();
+    const { actions } = createActions({
+      selectedActionGroup: milkFoodGroup,
+      disposeExpiredInventory,
+      snoozeInventoryExpiryAlerts,
+      refreshInventoryActions,
+      completeActionGroup,
+    });
+
+    await actions.disposeSelectedInventoryBatches([
+      { inventory_item_id: 'inventory-expired-1', expected_row_version: 2 },
+    ]);
+
+    expect(disposeExpiredInventory).toHaveBeenCalledWith({
+      food_id: 'food-milk',
+      items: [{ inventory_item_id: 'inventory-expired-1', expected_row_version: 2 }],
+    });
+    expect(completeActionGroup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ingredientId: '',
+        targetKey: 'food:food-milk',
+        summary: expect.objectContaining({
+          title: '已处理巴氏鲜牛奶',
+          secondaryActionLabel: '巴氏鲜牛奶库存已不足，加入采购清单',
+          secondaryActionFoodId: 'food-milk',
+        }),
+      }),
+    );
+
+    await actions.snoozeSelectedInventoryAlerts({
+      action: 'retain_expired',
+      items: [{ inventory_item_id: 'inventory-expired-1', expected_row_version: 2 }],
+      snoozedUntil: '2026-07-14',
+    });
+
+    expect(snoozeInventoryExpiryAlerts).toHaveBeenCalledWith({
+      action: 'retain_expired',
+      food_id: 'food-milk',
+      items: [{ inventory_item_id: 'inventory-expired-1', expected_row_version: 2 }],
+      snoozed_until: '2026-07-14',
+    });
+
+    // 409 conflict when food transitions to low_stock tells user the expired batch was handled and restock is still needed.
+    const conflictNotice = vi.fn();
+    const conflictDispose = vi.fn(async () => {
+      throw new ApiError({
+        status: 409,
+        detail: '库存状态已变化',
+        path: '/api/inventory/dispose-expired',
+        payload: { detail: '库存状态已变化' },
+      });
+    });
+    const { actions: conflictActions } = createActions({
+      selectedActionGroup: milkFoodGroup,
+      disposeExpiredInventory: conflictDispose,
+      refreshInventoryActions: vi.fn(async () => [milkLowStockGroup]),
+      showNotice: conflictNotice,
+    });
+    await conflictActions.disposeSelectedInventoryBatches([
+      { inventory_item_id: 'inventory-expired-1', expected_row_version: 2 },
+    ]);
+    expect(conflictNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tone: 'success',
+        title: '库存已由家人处理',
+        message: '巴氏鲜牛奶的过期批次已由家人处理，当前库存偏低仍需补货。',
+      }),
+    );
+
+    // Partial disposal leaving another expired batch on the same food reports remaining batches and allows continuing.
+    const partialComplete = vi.fn();
+    const remainingMilkGroup: ExpiryInventoryActionGroup = {
+      ...milkFoodGroup,
+      batches: [
+        {
+          ...milkFoodGroup.batches[0]!,
+          inventoryItemId: 'inventory-expired-2',
+          rowVersion: 1,
+        },
+      ],
+      expiredBatchCount: 1,
+      totalBatchCount: 1,
+    };
+    const { actions: partialActions } = createActions({
+      selectedActionGroup: milkFoodGroup,
+      disposeExpiredInventory: vi.fn(async () => undefined),
+      refreshInventoryActions: vi.fn(async () => [remainingMilkGroup]),
+      completeActionGroup: partialComplete,
+    });
+    await partialActions.disposeSelectedInventoryBatches([
+      { inventory_item_id: 'inventory-expired-1', expected_row_version: 2 },
+    ]);
+    expect(partialComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetKey: 'food:food-milk',
+        allowContinueSameTarget: true,
+        summary: expect.objectContaining({
+          title: '已处理部分巴氏鲜牛奶',
+          message: '已处理所选批次，巴氏鲜牛奶仍有 1 批已过期。',
+        }),
+      }),
+    );
+  });
 });

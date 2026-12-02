@@ -35,6 +35,10 @@ export function useInventoryRefreshSources() {
     () => queryClient.fetchQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients() }),
     [queryClient],
   );
+  const fetchFoods = useCallback(
+    () => queryClient.fetchQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() }),
+    [queryClient],
+  );
   const fetchShopping = useCallback(
     () => queryClient.fetchQuery({ queryKey: queryKeys.shoppingList, queryFn: () => api.getShoppingList() }),
     [queryClient],
@@ -57,6 +61,7 @@ export function useInventoryRefreshSources() {
     fetchInventory,
     fetchStates,
     fetchIngredients,
+    fetchFoods,
     fetchShopping,
     invalidateShopping,
     invalidateChanged,

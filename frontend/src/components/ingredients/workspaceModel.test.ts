@@ -9,6 +9,7 @@ import {
   buildIngredientCategoryFilters,
   buildIngredientPriorityActionGroups,
   buildIngredientSummaries,
+  buildInventoryBatchGroups,
   filterIngredientSummariesByCatalogStatus,
   getIngredientEditorCategoryPresets,
   buildInventoryCardPresentation,
@@ -2187,5 +2188,106 @@ describe('ingredient workspace model', () => {
         severity: 'expires_later',
       }),
     ]);
+  });
+
+  it('isolates ingredient summaries, batch groups, and priority actions from food inventory batches', () => {
+    const tomato = ingredients[0]!;
+    const mixedInventory: InventoryItem[] = [
+      {
+        id: 'inv-tomato-1',
+        family_id: 'family-1',
+        target_type: 'ingredient',
+        ingredient_id: tomato.id,
+        ingredient_name: tomato.name,
+        quantity: 3,
+        remaining_quantity: 3,
+        unit: tomato.default_unit,
+        status: 'fresh',
+        purchase_date: '2026-03-19',
+        expiry_date: '2026-03-22',
+        storage_location: '冷藏',
+        notes: '',
+        low_stock_threshold: 0,
+        created_at: '2026-03-19T10:00:00Z',
+        updated_at: '2026-03-19T10:00:00Z',
+        row_version: 1,
+      },
+      {
+        id: 'inv-food-milk-1',
+        family_id: 'family-1',
+        target_type: 'food',
+        ingredient_id: null,
+        ingredient_name: '',
+        food_id: 'food-milk',
+        food_name: '巴氏鲜牛奶',
+        quantity: 2,
+        remaining_quantity: 2,
+        unit: '盒',
+        status: 'fresh',
+        purchase_date: '2026-03-18',
+        expiry_date: '2026-03-19',
+        storage_location: '冷藏',
+        notes: '',
+        low_stock_threshold: 0,
+        created_at: '2026-03-18T10:00:00Z',
+        updated_at: '2026-03-18T10:00:00Z',
+        row_version: 1,
+      },
+    ];
+
+    const summaries = buildIngredientSummaries({
+      ingredients: [tomato],
+      inventoryItems: mixedInventory,
+      recipes: [],
+      referenceDate: '2026-03-20',
+    });
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]!.inventoryItems.map((item) => item.id)).toEqual(['inv-tomato-1']);
+
+    const batchGroups = buildInventoryBatchGroups({
+      ingredients: [tomato],
+      inventoryItems: mixedInventory,
+      referenceDate: '2026-03-20',
+    });
+    expect(batchGroups.flatMap((group) => group.items.map((item) => item.id))).toEqual(['inv-tomato-1']);
+
+    const priorityGroups = buildIngredientPriorityActionGroups({
+      ingredients: [tomato],
+      inventoryItems: mixedInventory,
+      referenceDate: '2026-03-20',
+    });
+    expect(priorityGroups.map((group) => group.id)).toEqual([`expiry:${tomato.id}`]);
+
+    const unifiedPriorityGroups = buildIngredientPriorityActionGroups({
+      ingredients: [tomato],
+      foods: [
+        {
+          id: 'food-milk',
+          family_id: 'family-1',
+          name: '巴氏鲜牛奶',
+          type: 'readyMade',
+          category: '饮品',
+          flavor_tags: [],
+          suitable_meal_types: ['breakfast'],
+          source_name: '',
+          purchase_source: '',
+          scene: '',
+          images: [],
+          notes: '',
+          routine_note: '',
+          stock_unit: '盒',
+          storage_location: '冷藏',
+          default_unit: '盒',
+          default_storage: '冷藏',
+          favorite: false,
+          row_version: 1,
+          created_at: '2026-03-18T10:00:00Z',
+          updated_at: '2026-03-18T10:00:00Z',
+        },
+      ],
+      inventoryItems: mixedInventory,
+      referenceDate: '2026-03-20',
+    });
+    expect(unifiedPriorityGroups.map((group) => group.id)).toEqual(['expiry:food:food-milk', `expiry:${tomato.id}`]);
   });
 });

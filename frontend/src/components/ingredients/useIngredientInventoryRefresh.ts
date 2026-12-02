@@ -4,8 +4,18 @@ import { queryKeys } from '../../api/queryKeys';
 import { invalidateAfterInventoryChanged } from '../../api/cacheInvalidation';
 import { invalidateAfterInventoryOperation } from '../../api/cacheInvalidation';
 import type { Recipe } from '../../api/types';
+import {
+  getActionGroupTargetType,
+  type ExpiryInventoryActionGroup,
+  type LowStockInventoryActionGroup,
+} from '../../features/inventory/inventoryActionModel';
 import { buildIngredientPriorityActionGroups, buildIngredientSummaries } from './workspaceModel';
 import { resolveExpiryInventoryActionGroup } from './useIngredientOverlayState';
+
+export type IngredientInventoryActionRefreshResult = {
+  expiryGroup: ExpiryInventoryActionGroup | null;
+  lowStockGroup: LowStockInventoryActionGroup | null;
+};
 
 export function useIngredientInventoryOperationInvalidation() {
   const queryClient = useQueryClient();
@@ -17,18 +27,20 @@ export function useIngredientInventoryRefresh(args: {
   referenceDate: string;
 }) {
   const queryClient = useQueryClient();
-  return async (ingredientId: string) => {
+  return async (targetId: string): Promise<IngredientInventoryActionRefreshResult> => {
     await invalidateAfterInventoryChanged(queryClient);
     await queryClient.invalidateQueries({ queryKey: queryKeys.shoppingList });
-    const [inventoryItems, inventoryStates, ingredients, shoppingItems] = await Promise.all([
+    const [inventoryItems, inventoryStates, ingredients, foods, shoppingItems] = await Promise.all([
       queryClient.fetchQuery({ queryKey: queryKeys.inventory, queryFn: () => api.getInventory() }),
       queryClient.fetchQuery({ queryKey: queryKeys.inventoryStates, queryFn: () => api.listInventoryStates() }),
       queryClient.fetchQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients() }),
+      queryClient.fetchQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() }),
       queryClient.fetchQuery({ queryKey: queryKeys.shoppingList, queryFn: () => api.getShoppingList() }),
     ]);
     const groups = buildIngredientPriorityActionGroups({
       inventoryItems,
       ingredients,
+      foods,
       shoppingItems,
       inventoryStates,
       referenceDate: args.referenceDate,
@@ -41,11 +53,26 @@ export function useIngredientInventoryRefresh(args: {
       referenceDate: args.referenceDate,
       shoppingItems,
     });
-    return resolveExpiryInventoryActionGroup({
-      ingredientId,
+    const expiryGroup = resolveExpiryInventoryActionGroup({
+      ingredientId: targetId,
       inventoryActionGroups: groups,
       summaries,
       referenceDate: args.referenceDate,
     });
+    const foodIdFromKey = targetId.startsWith('expiry:food:') ? targetId.slice('expiry:food:'.length) : null;
+    const lowStockGroup =
+      groups.find((group): group is LowStockInventoryActionGroup => {
+        if (group.kind !== 'low_stock') {
+          return false;
+        }
+        if (foodIdFromKey !== null) {
+          return getActionGroupTargetType(group) === 'food' && group.foodId === foodIdFromKey;
+        }
+        return (
+          (getActionGroupTargetType(group) === 'ingredient' && group.ingredientId === targetId) ||
+          (getActionGroupTargetType(group) === 'food' && group.foodId === targetId)
+        );
+      }) ?? null;
+    return { expiryGroup, lowStockGroup };
   };
 }

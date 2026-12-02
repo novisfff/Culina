@@ -55,8 +55,8 @@ export function IngredientShoppingDialog(props: IngredientShoppingDialogProps) {
   const selectedShoppingFoodMeta = selectedShoppingFood
     ? [
         selectedShoppingFood.category || '成品速食',
-        selectedShoppingFood.storage_location || '常温',
-        `默认 ${selectedShoppingFood.stock_unit || '份'}`,
+        selectedShoppingFood.default_storage || selectedShoppingFood.storage_location || '常温',
+        `默认 ${selectedShoppingFood.default_unit || selectedShoppingFood.stock_unit || '份'}`,
       ]
     : [];
   const shoppingQuantityValue =

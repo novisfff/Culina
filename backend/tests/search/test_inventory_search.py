@@ -81,5 +81,5 @@ class InventorySearchTestCase(RecipeApiTestCase):
         self.assertEqual([item["id"] for item in response.json()], ["inventory-egg", "inventory-tomato"])
         self.assertEqual(
             fake_search.calls,
-            [{"family_id": self.family.id, "user_id": self.user.id, "query": "排序", "scopes": ["ingredient"]}],
+            [{"family_id": self.family.id, "user_id": self.user.id, "query": "排序", "scopes": ["ingredient", "food"]}],
         )

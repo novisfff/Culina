@@ -11,7 +11,8 @@ from app.core.deps import get_current_auth
 from app.core.enums import InventoryTargetType
 from app.db.session import get_db
 from app.db.transactions import commit_session
-from app.models.domain import Ingredient, InventoryItem
+from app.models.domain import Food, Ingredient, InventoryItem
+from app.services.food_inventory import is_food_stock_managed, is_stale_m2_backfill_batch
 from app.services.ingredient_inventory_state import (
     PresenceStateRequiredError,
     presence_state_required_detail,
@@ -47,9 +48,10 @@ from app.services.inventory_operations import (
     dispose_inventory_quantity,
     require_inventory_item,
 )
-from app.services.search.hybrid import hybrid_search
+from app.services.search.hybrid import hybrid_search as _default_hybrid_search
 from app.services.serializers import serialize_inventory_item
 
+hybrid_search = _default_hybrid_search
 router = APIRouter(tags=["inventory"])
 
 
@@ -112,6 +114,47 @@ def inventory_overview(
     )
 
 
+def _filter_visible_inventory_items(
+    items: list[InventoryItem],
+    *,
+    family_id: str,
+) -> list[InventoryItem]:
+    food_rows_by_id: dict[str, list[InventoryItem]] = {}
+    for item in items:
+        if item.family_id != family_id:
+            continue
+        if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
+            food_rows_by_id.setdefault(item.food_id, []).append(item)
+
+    stale_food_ids: set[str] = set()
+    for food_id, food_rows in food_rows_by_id.items():
+        food = food_rows[0].food
+        if (
+            food is None
+            or food.family_id != family_id
+            or not is_food_stock_managed(food)
+            or is_stale_m2_backfill_batch(food, food_rows)
+        ):
+            stale_food_ids.add(food_id)
+
+    visible: list[InventoryItem] = []
+    for item in items:
+        if item.family_id != family_id:
+            continue
+        if item.target_type == InventoryTargetType.FOOD.value:
+            if not item.food_id or item.food_id in stale_food_ids:
+                continue
+            visible.append(item)
+            continue
+        if item.ingredient_id is None:
+            continue
+        if item.ingredient is not None and item.ingredient.family_id != family_id:
+            continue
+        if item.ingredient is None or tracks_quantity(item.ingredient):
+            visible.append(item)
+    return visible
+
+
 @router.get("/api/inventory", response_model=list[InventoryItemOut])
 def list_inventory(
     q: str = Query(default="", max_length=100),
@@ -119,59 +162,96 @@ def list_inventory(
     db: Session = Depends(get_db),
 ) -> list[dict]:
     user, membership = auth
+    items = list(
+        db.scalars(
+            select(InventoryItem)
+            .where(InventoryItem.family_id == membership.family_id)
+            .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
+            .order_by(InventoryItem.updated_at.desc())
+        )
+    )
+    visible_items = _filter_visible_inventory_items(items, family_id=membership.family_id)
     query = q.strip()
-    if query:
+    if not query:
+        return [serialize_inventory_item(item) for item in visible_items]
+    if not visible_items:
+        return []
+
+    visible_ingredient_ids = {
+        item.ingredient_id
+        for item in visible_items
+        if item.target_type == InventoryTargetType.INGREDIENT.value and item.ingredient_id
+    }
+    visible_food_ids = {
+        item.food_id
+        for item in visible_items
+        if item.target_type == InventoryTargetType.FOOD.value and item.food_id
+    }
+    allowed_entity_ids_by_scope = {
+        scope: ids
+        for scope, ids in (
+            ("ingredient", visible_ingredient_ids),
+            ("food", visible_food_ids),
+        )
+        if ids
+    }
+    if not allowed_entity_ids_by_scope:
+        return []
+
+    search_limit = max(100, len(visible_ingredient_ids) + len(visible_food_ids))
+    if hybrid_search is _default_hybrid_search:
         search_result = hybrid_search(
             db,
             family_id=membership.family_id,
             user_id=user.id,
             query=query,
-            scopes=["ingredient"],
-            limit=100,
+            scopes=["ingredient", "food"],
+            limit=search_limit,
+            offset=0,
+            allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
+        )
+    else:
+        search_result = hybrid_search(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            query=query,
+            scopes=["ingredient", "food"],
+            limit=search_limit,
             offset=0,
         )
-        ingredient_ids = [item.entity_id for item in search_result.items if item.entity_type == "ingredient"]
-        if not ingredient_ids:
-            return []
-        items = list(
-            db.scalars(
-                select(InventoryItem)
-                .where(
-                    InventoryItem.family_id == membership.family_id,
-                    InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                    InventoryItem.ingredient_id.in_(ingredient_ids),
-                )
-                .options(selectinload(InventoryItem.ingredient))
-            )
-        )
-        rank_by_ingredient_id = {ingredient_id: index for index, ingredient_id in enumerate(ingredient_ids)}
-        items.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
-        items.sort(key=lambda item: rank_by_ingredient_id.get(item.ingredient_id, len(rank_by_ingredient_id)))
-        items = [
-            item
-            for item in items
-            if item.ingredient is None or tracks_quantity(item.ingredient)
-        ]
-        return [serialize_inventory_item(item) for item in items]
 
-    items = list(
-        db.scalars(
-            select(InventoryItem)
-            .where(
-                InventoryItem.family_id == membership.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
-            )
-            .options(selectinload(InventoryItem.ingredient))
-            .order_by(InventoryItem.updated_at.desc())
-        )
-    )
-    items = [
+    rank_by_target: dict[tuple[str, str], int] = {}
+    for rank, result_item in enumerate(search_result.items):
+        allowed_ids = allowed_entity_ids_by_scope.get(result_item.entity_type)
+        if not allowed_ids or result_item.entity_id not in allowed_ids:
+            continue
+        key = (result_item.entity_type, result_item.entity_id)
+        if key not in rank_by_target:
+            rank_by_target[key] = rank
+
+    if not rank_by_target:
+        return []
+
+    matched_items = [
         item
-        for item in items
-        if item.ingredient is None or tracks_quantity(item.ingredient)
+        for item in visible_items
+        if (
+            "food" if item.target_type == InventoryTargetType.FOOD.value else "ingredient",
+            item.food_id if item.target_type == InventoryTargetType.FOOD.value else (item.ingredient_id or ""),
+        )
+        in rank_by_target
     ]
-    return [serialize_inventory_item(item) for item in items]
+    matched_items.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
+    matched_items.sort(
+        key=lambda item: rank_by_target[
+            (
+                "food" if item.target_type == InventoryTargetType.FOOD.value else "ingredient",
+                item.food_id if item.target_type == InventoryTargetType.FOOD.value else (item.ingredient_id or ""),
+            )
+        ]
+    )
+    return [serialize_inventory_item(item) for item in matched_items]
 
 
 @router.post("/api/inventory", response_model=InventoryItemOut, status_code=status.HTTP_201_CREATED)
@@ -303,13 +383,20 @@ def snooze_inventory_expiry_alerts(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    ingredient = db.scalar(
-        select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
-    )
-    if ingredient is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食材不存在或不属于当前家庭")
-    if not tracks_quantity(ingredient):
-        raise _presence_state_required_http()
+    if payload.food_id is not None:
+        food = db.scalar(
+            select(Food).where(Food.family_id == membership.family_id, Food.id == payload.food_id)
+        )
+        if food is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食物不存在或不属于当前家庭")
+    else:
+        ingredient = db.scalar(
+            select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
+        )
+        if ingredient is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食材不存在或不属于当前家庭")
+        if not tracks_quantity(ingredient):
+            raise _presence_state_required_http()
     try:
         result = snooze_expiry_alerts(
             db,
@@ -317,6 +404,7 @@ def snooze_inventory_expiry_alerts(
             user_id=user.id,
             actor_display_name=_actor_display_name(user),
             ingredient_id=payload.ingredient_id,
+            food_id=payload.food_id,
             action=payload.action,
             item_refs=payload.items,
             snoozed_until=payload.snoozed_until,
@@ -324,6 +412,8 @@ def snooze_inventory_expiry_alerts(
         )
     except InventoryStaleVersionError as exc:
         raise _inventory_conflict_http(exc) from exc
+    except PresenceStateRequiredError as exc:
+        raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
@@ -338,16 +428,17 @@ def correct_inventory_item_expiry_date(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    provisional = require_inventory_item(
-        db,
-        family_id=membership.family_id,
-        inventory_item_id=inventory_item_id,
-        for_update=False,
-    )
-    if provisional.ingredient is None:
-        db.refresh(provisional, attribute_names=["ingredient"])
-    _reject_presence_inventory_item(provisional)
     try:
+        provisional = require_inventory_item(
+            db,
+            family_id=membership.family_id,
+            inventory_item_id=inventory_item_id,
+            for_update=False,
+        )
+        if provisional.target_type != InventoryTargetType.FOOD.value:
+            if provisional.ingredient is None and provisional.ingredient_id is not None:
+                db.refresh(provisional, attribute_names=["ingredient"])
+            _reject_presence_inventory_item(provisional)
         item = correct_inventory_expiry_date(
             db,
             family_id=membership.family_id,
@@ -359,11 +450,13 @@ def correct_inventory_item_expiry_date(
         )
     except InventoryStaleVersionError as exc:
         raise _inventory_conflict_http(exc) from exc
+    except PresenceStateRequiredError as exc:
+        raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
     db.refresh(item)
-    db.refresh(item, attribute_names=["ingredient"])
+    db.refresh(item, attribute_names=["ingredient", "food"])
     return serialize_inventory_item(item)
 
 
@@ -374,13 +467,20 @@ def dispose_expired_inventory(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    ingredient = db.scalar(
-        select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
-    )
-    if ingredient is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食材不存在或不属于当前家庭")
-    if not tracks_quantity(ingredient):
-        raise _presence_state_required_http()
+    if payload.food_id is not None:
+        food = db.scalar(
+            select(Food).where(Food.family_id == membership.family_id, Food.id == payload.food_id)
+        )
+        if food is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食物不存在或不属于当前家庭")
+    else:
+        ingredient = db.scalar(
+            select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
+        )
+        if ingredient is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食材不存在或不属于当前家庭")
+        if not tracks_quantity(ingredient):
+            raise _presence_state_required_http()
     try:
         result = dispose_expired_inventory_items(
             db,
@@ -388,11 +488,14 @@ def dispose_expired_inventory(
             user_id=user.id,
             actor_display_name=_actor_display_name(user),
             ingredient_id=payload.ingredient_id,
+            food_id=payload.food_id,
             item_refs=payload.items,
             today=today_for_family(membership.family_id),
         )
     except InventoryStaleVersionError as exc:
         raise _inventory_conflict_http(exc) from exc
+    except PresenceStateRequiredError as exc:
+        raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)

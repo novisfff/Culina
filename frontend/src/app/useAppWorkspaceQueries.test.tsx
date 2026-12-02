@@ -140,6 +140,33 @@ describe('useAppWorkspaceQueries', () => {
     });
   });
 
+  it('includes foodsQuery in homeInventoryReadState and retryHomeInventory while preserving pure ingredient data', async () => {
+    vi.spyOn(api, 'getActivityHighlights').mockResolvedValue({ items: [], week_highlight_count: 0 });
+    vi.mocked(api.getFoods).mockRejectedValue(new Error('foods 503'));
+    const harness = renderWorkspaceQueries(navigationForPrimary('home'));
+    await flushQueries();
+    expect(harness.current().homeInventoryReadState).toMatchObject({
+      hasInventoryData: true,
+      hasFoodsData: false,
+      hasFoodsError: true,
+      hasShoppingData: true,
+      canSuggest: false,
+      hasError: true,
+    });
+    vi.mocked(api.getFoods).mockResolvedValue([]);
+    await act(async () => {
+      await harness.current().retryHomeInventory();
+    });
+    await flushQueries();
+    expect(harness.current().homeInventoryReadState).toMatchObject({
+      hasInventoryData: true,
+      hasFoodsData: true,
+      hasFoodsError: false,
+      canSuggest: true,
+      hasError: false,
+    });
+  });
+
   beforeEach(() => {
     latest = null;
     stubHomeBootQueries();

@@ -37,4 +37,27 @@ describe('home controller', () => {
     expect(createShopping).not.toHaveBeenCalled();
     expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ title: '待买数量无效' }));
   });
+
+  it('opens shopping dialog prefilled for a low-stock ready-like food via openForFood', () => {
+    const food = { id: 'food-milk', name: '巴氏鲜牛奶', default_unit: '盒', stock_unit: '瓶' } as never;
+    const showNotice = vi.fn();
+    const { result } = renderHook(() => useAppHomeShoppingState({
+      ingredients: [],
+      foods: [food],
+      createShopping: vi.fn(),
+    }));
+
+    act(() => result.current.openForFood('food-milk', showNotice));
+    expect(result.current.open).toBe(true);
+    expect(result.current.form).toMatchObject({
+      targetType: 'food',
+      foodId: 'food-milk',
+      title: '巴氏鲜牛奶',
+      unit: '盒',
+      reason: '库存不足',
+    });
+
+    act(() => result.current.openForFood('food-missing', showNotice));
+    expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ title: '食物暂不可用' }));
+  });
 });
