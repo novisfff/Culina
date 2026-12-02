@@ -2403,6 +2403,105 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
+  it('migrates legacy food profile draft keys, warns about legacy stock, validates decimal thresholds, and displays before/after profile fields', async () => {
+    const pending = foodProfileApproval();
+    pending.initial_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile.v1',
+        action: 'update',
+        targetId: 'food-yogurt',
+        expectedRowVersion: 2,
+        before: {
+          name: '燕麦酸奶',
+          default_unit: '盒',
+          default_storage: '常温',
+          default_low_stock_threshold: 2,
+          linked_ingredient_id: 'ing-milk',
+          linked_ingredient_name: '鲜牛奶',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+        },
+        payload: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          flavor_tags: ['酸甜'],
+          suitable_meal_types: ['breakfast'],
+          stock_unit: '瓶',
+          storage_location: '冷藏',
+          stock_quantity: 4,
+          expiry_date: '2026-12-30',
+          default_low_stock_threshold: 1,
+          linked_ingredient_id: 'ing-milk',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 12 }],
+        },
+      },
+    };
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const rendered = await renderWithQuery(<ApprovalPanel approval={pending} onDecision={decideSpy} />);
+
+    // Displays legacy stock non-write warning and before/after profile diffs + resolved ingredient name
+    expect(rendered.container.textContent).toContain('旧版库存字段不会写入');
+    expect(rendered.container.textContent).toContain('瓶（原：盒）');
+    expect(rendered.container.textContent).toContain('冷藏（原：常温）');
+    expect(rendered.container.textContent).toContain('鲜牛奶');
+    expect(rendered.container.textContent).toContain('1 箱 = 12 瓶');
+
+    // Invalid threshold (0) shows inline error and blocks submit
+    const thresholdField = Array.from(rendered.container.querySelectorAll<HTMLLabelElement>('.ai-food-profile-draft-editor label.ai-resource-field'))
+      .find((label) => label.textContent?.includes('默认低库存提醒'))
+      ?.querySelector<HTMLInputElement>('input');
+    expect(thresholdField).toBeTruthy();
+    changeInput(thresholdField as HTMLInputElement, '0');
+    expect(rendered.container.textContent).toContain('默认低库存提醒值必须大于 0');
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).not.toHaveBeenCalled();
+
+    // Valid fractional threshold (< 1) succeeds and submits normalized profile keys without legacy stock keys
+    changeInput(thresholdField as HTMLInputElement, '0.5');
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    const submittedPayload = (decideSpy.mock.calls[0][2] as { draft: { payload: Record<string, unknown> } }).draft.payload;
+    expect(submittedPayload).toMatchObject({
+      default_unit: '瓶',
+      default_storage: '冷藏',
+      default_low_stock_threshold: 0.5,
+    });
+    for (const legacyKey of ['stock_quantity', 'stock_unit', 'expiry_date', 'storage_location']) {
+      expect(submittedPayload).not.toHaveProperty(legacyKey);
+    }
+    rendered.unmount();
+  });
+
+  it('preserves historical legacy stock_unit on resolved food profile drafts', async () => {
+    const resolved = foodProfileApproval();
+    resolved.status = 'approved';
+    resolved.decision = 'approved';
+    resolved.submitted_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile.v1',
+        name: '盒装牛奶',
+        type: 'readyMade',
+        category: '饮品',
+        default_unit: '盒',
+        default_storage: '冷藏',
+        stock_quantity: 1,
+        stock_unit: '箱',
+      },
+    };
+    const rendered = await renderWithQuery(<ApprovalPanel approval={resolved} onDecision={() => undefined} />);
+    expect(rendered.container.textContent).toContain('1 箱');
+    expect(rendered.container.textContent).not.toContain('1 盒');
+    rendered.unmount();
+  });
+
   it('renders ingredient profile updates with structured before/after fields', async () => {
     const pending = approval({
       approval_type: 'ingredient.update',

@@ -330,7 +330,7 @@ export function EatFoodTaskBody(props: {
         >
           <WorkspaceModal
             title="编辑食物"
-            description="补充名称、库存和日常信息。"
+            description="补充名称、默认存放配置和日常信息。"
             eyebrow="食物信息"
             size="large"
             className="food-editor-modal"

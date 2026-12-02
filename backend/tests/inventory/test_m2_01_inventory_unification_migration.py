@@ -1246,7 +1246,7 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
             "name": "整箱酸奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_quantity": 1,
+            "stock_quantity": 12,
             "stock_unit": "箱",
             "storage_location": "常温",
             "notes": "仅修改备注",
@@ -1498,19 +1498,15 @@ def test_mysql_alembic_m2_01_upgrade_backfill_constraints_and_downgrade() -> Non
                     db.flush()
                 db.rollback()
 
-                db.add(
-                    Food(
-                        id="bad-mysql-threshold",
-                        family_id="fam-mysql-m201",
-                        name="负阈值",
-                        type=FoodType.PACKAGED.value,
-                        default_low_stock_threshold=Decimal("-1.00"),
-                    )
-                )
                 with pytest.raises(
                     (IntegrityError, OperationalError),
                     match="ck_foods_default_low_stock_threshold_non_negative",
                 ):
+                    db.execute(
+                        sa.text(
+                            "UPDATE foods SET default_low_stock_threshold = -1.00 WHERE id = 'food-mysql-m201'"
+                        )
+                    )
                     db.flush()
                 db.rollback()
 

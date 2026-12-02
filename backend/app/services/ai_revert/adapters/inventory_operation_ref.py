@@ -189,6 +189,10 @@ class InventoryOperationRefAdapter:
                 for conflict in exc.conflicts
                 if isinstance(conflict, dict)
             }
+            if "legacy_food_stock_retired" in dependency_reasons:
+                raise AIRevertAdapterVersionUnsupported(
+                    "该成品库存历史记录属于旧版存储格式，已无法自动撤销"
+                ) from exc
             if (
                 exc.code == "food_has_history"
                 or "consumed_or_disposed" in dependency_reasons

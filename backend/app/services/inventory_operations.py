@@ -182,9 +182,21 @@ def create_food_inventory_batch(
         validate_food_stock_quantity_precision(quantity)
 
     existing_batches = _lock_food_batches(db, family_id=family_id, food_id=food.id)
-    has_active_stock = any(remaining_quantity(batch) > 0 for batch in existing_batches)
+    active_batches = [batch for batch in existing_batches if remaining_quantity(batch) > 0]
+    has_active_stock = bool(active_batches)
 
     canonical_unit = food_canonical_unit(food)
+    if not canonical_unit and active_batches:
+        existing_units = sorted(
+            {normalize_unit_label(batch.unit) for batch in active_batches if normalize_unit_label(batch.unit)}
+        )
+        if len(existing_units) == 1:
+            canonical_unit = existing_units[0]
+            food.default_unit = canonical_unit
+        elif len(existing_units) > 1:
+            raise ValueError(
+                f"当前存在多个不同单位的在库批次（{'、'.join(existing_units)}），请先配置默认单位与换算关系"
+            )
     normalized_unit = normalize_unit_label(unit or canonical_unit or "份")
     if not normalized_unit:
         raise ValueError("单位不能为空")

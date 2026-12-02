@@ -1240,13 +1240,38 @@ def normalize_food_profile_draft_for_tools(
         raise ValueError("食物资料草稿格式不正确")
 
     raw_payload = dict(payload)
-    legacy_stock_fields = [
-        key
-        for key in ("stock_quantity", "stock_unit", "expiry_date", "storage_location")
-        if raw_payload.get(key) not in (None, "")
-    ]
-    if legacy_stock_fields:
-        raise ValueError("成品库存数量与到期日请使用库存入库或库存操作处理，食物资料仅维护默认单位与默认存放位置")
+    if phase == "approval":
+        has_legacy_stock_value = (
+            raw_payload.get("stock_quantity") not in (None, "")
+            or raw_payload.get("expiry_date") not in (None, "")
+        )
+        if has_legacy_stock_value:
+            raise ValueError("成品库存数量与到期日请使用库存入库或库存操作处理，食物资料仅维护默认单位与默认存放位置")
+        if "default_unit" not in raw_payload and raw_payload.get("stock_unit") not in (None, ""):
+            raw_payload["default_unit"] = raw_payload["stock_unit"]
+        if "default_storage" not in raw_payload and raw_payload.get("storage_location") not in (None, ""):
+            raw_payload["default_storage"] = raw_payload["storage_location"]
+        for legacy_key in (
+            "stock_quantity",
+            "stockQuantity",
+            "stock_unit",
+            "stockUnit",
+            "expiry_date",
+            "expiryDate",
+            "storage_location",
+            "storageLocation",
+        ):
+            raw_payload.pop(legacy_key, None)
+    else:
+        legacy_stock_fields = [
+            key
+            for key in ("stock_quantity", "stock_unit", "expiry_date", "storage_location")
+            if raw_payload.get(key) not in (None, "")
+        ]
+        if legacy_stock_fields:
+            raise ValueError("成品库存数量与到期日请使用库存入库或库存操作处理，食物资料仅维护默认单位与默认存放位置")
+        for legacy_key in ("stock_quantity", "stock_unit", "expiry_date", "storage_location"):
+            raw_payload.pop(legacy_key, None)
     if "recipe_id" not in raw_payload and "recipeId" in raw_payload:
         raw_payload["recipe_id"] = raw_payload["recipeId"]
     if (
@@ -1257,7 +1282,11 @@ def normalize_food_profile_draft_for_tools(
         raw_payload["recipe_id"] = existing_food.recipe_id
 
     validated_food = CreateFoodRequest.model_validate(raw_payload)
-    dumped_food = validated_food.model_dump(mode="json")
+    dumped_food = {
+        key: value
+        for key, value in validated_food.model_dump(mode="json").items()
+        if key in CreateFoodRequest.model_fields
+    }
     for optional_field in (
         "default_unit",
         "default_storage",
@@ -1272,12 +1301,13 @@ def normalize_food_profile_draft_for_tools(
         raise ValueError("食物名称不能为空")
     if not str(food.get("category") or "").strip():
         raise ValueError("食物分类不能为空")
-    if str(food.get("default_storage") or "") not in {"冷藏", "冷冻", "常温", ""}:
-        raise ValueError("默认存放位置必须是 冷藏、冷冻 或 常温")
-    if "default_unit" in food and food["default_unit"] is not None:
-        food["default_unit"] = normalize_unit_label(str(food["default_unit"]))
-    if "default_storage" in food and food["default_storage"] is not None:
-        food["default_storage"] = str(food["default_storage"]).strip()
+    if "default_unit" in food:
+        food["default_unit"] = normalize_unit_label(str(food["default_unit"] or ""))
+    if "default_storage" in food:
+        cleaned_default_storage = str(food["default_storage"] or "").strip()
+        if cleaned_default_storage not in {"冷藏", "冷冻", "常温", ""}:
+            raise ValueError("默认存放位置必须是 冷藏、冷冻 或 常温")
+        food["default_storage"] = cleaned_default_storage
     if "linked_ingredient_id" in food:
         linked_ingredient_id = str(food.get("linked_ingredient_id") or "").strip() or None
         if linked_ingredient_id is not None:
@@ -1385,16 +1415,17 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
                 if phase == "proposal" and supplied_version is None
                 else _normalize_expected_row_version(supplied_version)
             ),
-            "before": _serialize_food_before(food),
+            "before": _serialize_food_before(db, food),
             "payload": {"favorite": favorite},
         }
     expected_row_version = _normalize_expected_row_version(supplied_version)
-    before = _serialize_food_before(food)
+    before = _serialize_food_before(db, food)
     normalized = normalize_food_profile_draft_for_tools(
         db,
         family_id=family_id,
         payload=incoming_payload,
         existing_food=food,
+        phase=phase,
     )
     if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
         normalized["media_ids"] = _bound_media_ids(
@@ -2316,8 +2347,18 @@ def _serialize_meal_log_before(item: Any) -> dict[str, Any]:
     )
 
 
-def _serialize_food_before(item: Food) -> dict[str, Any]:
+def _serialize_food_before(db: Session, item: Food) -> dict[str, Any]:
     record = serialize_food(item, {})
+    linked_ingredient_name: str | None = None
+    if item.linked_ingredient_id:
+        linked_ing = db.scalar(
+            select(Ingredient).where(
+                Ingredient.family_id == item.family_id,
+                Ingredient.id == item.linked_ingredient_id,
+            )
+        )
+        if linked_ing is not None:
+            linked_ingredient_name = linked_ing.name
     return {
         "id": record["id"],
         "name": record["name"],
@@ -2325,6 +2366,12 @@ def _serialize_food_before(item: Food) -> dict[str, Any]:
         "category": record["category"],
         "favorite": record["favorite"],
         "recipe_id": record["recipe_id"],
+        "default_unit": record["default_unit"],
+        "default_storage": record["default_storage"],
+        "linked_ingredient_id": record["linked_ingredient_id"],
+        "linked_ingredient_name": linked_ingredient_name,
+        "default_low_stock_threshold": record["default_low_stock_threshold"],
+        "unit_conversions": record["unit_conversions"],
         "updatedAt": record["updated_at"].isoformat() if hasattr(record.get("updated_at"), "isoformat") else record.get("updated_at"),
     }
 

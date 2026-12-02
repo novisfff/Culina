@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -514,6 +514,60 @@ def list_foods(
     ]
 
 
+def _reject_legacy_food_stock_create_intent(payload: CreateFoodRequest) -> None:
+    extra = payload.model_extra or {}
+    if extra.get("stock_quantity") is not None or extra.get("expiry_date") not in (None, ""):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="食物资料接口不再写入库存数量或到期日，请先保存食物资料后再前往库存入库",
+        )
+
+
+def _reject_legacy_food_stock_update_intent(
+    db: Session,
+    *,
+    family_id: str,
+    food: Food,
+    payload: UpdateFoodRequest,
+) -> None:
+    extra = payload.model_extra or {}
+    has_qty = "stock_quantity" in extra and extra.get("stock_quantity") is not None
+    has_expiry = "expiry_date" in extra and extra.get("expiry_date") not in (None, "")
+    if not has_qty and not has_expiry:
+        return
+    current_summary = load_food_stock_summary(
+        db,
+        family_id=family_id,
+        food=food,
+        current_read=True,
+    )
+    if has_qty:
+        try:
+            submitted_qty = Decimal(str(extra["stock_quantity"])).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作") from exc
+        current_qty = (
+            current_summary.total_quantity.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if current_summary.has_batches and current_summary.total_quantity is not None
+            else None
+        )
+        if current_qty is None or submitted_qty != current_qty:
+            raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+    if has_expiry:
+        raw_exp = extra["expiry_date"]
+        submitted_exp = raw_exp.isoformat() if hasattr(raw_exp, "isoformat") else str(raw_exp).strip()[:10]
+        current_exp = (
+            current_summary.earliest_expiry_date.isoformat()
+            if current_summary.has_batches and current_summary.earliest_expiry_date is not None
+            else None
+        )
+        if submitted_exp != current_exp:
+            raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+
+
 @router.post("/api/foods", response_model=FoodOut, status_code=status.HTTP_201_CREATED)
 def create_food(
     payload: CreateFoodRequest,
@@ -521,6 +575,7 @@ def create_food(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    _reject_legacy_food_stock_create_intent(payload)
     try:
         food = create_food_record(
             db,
@@ -565,6 +620,12 @@ def update_food(
             food_id=food_id,
             payload=payload,
             expected_row_version=payload.expected_row_version,
+            before_update_check=lambda locked_food: _reject_legacy_food_stock_update_intent(
+                db,
+                family_id=family_id,
+                food=locked_food,
+                payload=payload,
+            ),
         )
     except FoodNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc

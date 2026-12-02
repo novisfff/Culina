@@ -826,12 +826,12 @@ function ExceptionEditor(props: {
     plannedQuantity: item.plannedQuantity,
     unit: item.unit,
     plannedUnit: item.plannedUnit,
-    unitConversionBase: item.kind === 'exact_ingredient' ? item.unitConversionBase : undefined,
+    unitConversionBase: item.unitConversionBase,
   });
   const summaryCopy = formatPurchaseQuantitySummary(summary);
 
   const rawUnitChoices =
-    item.kind === 'exact_ingredient' && item.supportedUnits?.length
+    item.supportedUnits?.length
       ? item.supportedUnits
       : [item.unit];
   const unitOptions = Array.from(new Set([item.unit, ...rawUnitChoices].filter(Boolean))).map(
@@ -860,7 +860,7 @@ function ExceptionEditor(props: {
       {quantityError ? <p className="inventory-maintenance-field-error">{quantityError.message}</p> : null}
       {unitError ? <p className="inventory-maintenance-field-error">{unitError.message}</p> : null}
       <div className="inventory-maintenance-date-field">
-          <span>存放位置{item.kind === 'food' ? '（同步到所有成品库存）' : ''}</span>
+          <span>存放位置</span>
         <DropdownSelect
           ariaLabel={`${item.title}存放位置`}
           placeholder="选择存放位置"

@@ -1021,7 +1021,7 @@ def test_food_two_decimal_conversion_roundtrip_dust_and_shopping_remainder(
         assert patch_echo.status_code == 200, patch_echo.text
         assert patch_echo.json()["stock_quantity"] == 1.25
 
-        # Pure profile PATCH ignores legacy stock_quantity and preserves 1.25 live stock.
+        # Pure profile PATCH rejects non-echo legacy stock_quantity mutation (400) while preserving 1.25 live stock.
         patch_new_two_dec = client.patch(
             f"/api/foods/{food['id']}",
             json={
@@ -1034,9 +1034,7 @@ def test_food_two_decimal_conversion_roundtrip_dust_and_shopping_remainder(
                 "expected_row_version": patch_echo.json()["row_version"],
             },
         )
-        assert patch_new_two_dec.status_code == 200, patch_new_two_dec.text
-        assert patch_new_two_dec.json()["stock_quantity"] == 1.25
-        patch_echo = patch_new_two_dec
+        assert patch_new_two_dec.status_code == 400
 
         # Batch-native adjust_batches accepts 2-decimal 1.25 cleanly.
         with factory() as db:
@@ -1370,9 +1368,7 @@ def test_food_patch_unit_conversion_reaggregation_and_open_shopping_guard(
                 "category": "乳制品",
                 "default_unit": "包",
                 "unit_conversions": [],
-                "stock_unit": "包",
-                "stock_quantity": 8,
-                "storage_location": "冷藏",
+                "default_storage": "冷藏",
                 "expected_row_version": multi_switch.json()["row_version"],
             },
         )

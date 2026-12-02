@@ -438,8 +438,8 @@ def serialize_food(
         last_confirmed_by = None
         confirmation_source = None
 
-    default_unit = (food.default_unit or "").strip() or (stock_unit or "").strip()
-    default_storage = (food.default_storage or "").strip() or (storage_location or "").strip()
+    default_unit = (food.default_unit or "").strip()
+    default_storage = (food.default_storage or "").strip()
     return {
         "id": food.id,
         "family_id": food.family_id,

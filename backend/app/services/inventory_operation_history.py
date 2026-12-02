@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
@@ -391,15 +392,32 @@ def _summary_from_operation(operation: InventoryOperation) -> InventoryOperation
     )
 
 
+def operation_has_retired_legacy_food_stock_line(
+    lines: Iterable[InventoryOperationLine] | None,
+) -> bool:
+    """Return True when an operation contains a retired pre-M2-03 non-guard FOOD update line."""
+    if not lines:
+        return False
+    return any(
+        line.entity_type == InventoryOperationEntityType.FOOD
+        and not _is_collection_guard(line)
+        and line.change_type != InventoryOperationChangeType.CREATE
+        for line in lines
+    )
+
+
 def compute_can_revert(
     operation: InventoryOperation,
     *,
     user_id: str,
     user_role: UserRole,
     now: datetime,
+    has_retired_legacy_food_stock: bool = False,
 ) -> bool:
     """Whether the requesting member may currently request a whole-operation revert."""
     if operation.status != InventoryOperationStatus.APPLIED:
+        return False
+    if has_retired_legacy_food_stock:
         return False
     deadline = _as_aware(operation.revertible_until)
     current = _as_aware(now) or now
@@ -670,6 +688,7 @@ def _serialize_summary(
     user_id: str,
     user_role: UserRole,
     now: datetime,
+    has_retired_legacy_food_stock: bool = False,
 ) -> InventoryOperationSummaryOut:
     return InventoryOperationSummaryOut(
         operation_id=operation.id,
@@ -677,7 +696,13 @@ def _serialize_summary(
         status=operation.status,
         applied_at=_as_aware(operation.applied_at) or operation.applied_at,
         revertible_until=_as_aware(operation.revertible_until) or operation.revertible_until,
-        can_revert=compute_can_revert(operation, user_id=user_id, user_role=user_role, now=now),
+        can_revert=compute_can_revert(
+            operation,
+            user_id=user_id,
+            user_role=user_role,
+            now=now,
+            has_retired_legacy_food_stock=has_retired_legacy_food_stock,
+        ),
         summary=_summary_from_operation(operation),
         actor_display_name=actor_display_name,
     )
@@ -689,6 +714,7 @@ def _serialize_result(
     user_id: str,
     user_role: UserRole,
     now: datetime,
+    has_retired_legacy_food_stock: bool = False,
 ) -> InventoryOperationResult:
     return InventoryOperationResult(
         operation_id=operation.id,
@@ -696,7 +722,13 @@ def _serialize_result(
         status=operation.status,
         applied_at=_as_aware(operation.applied_at) or operation.applied_at,
         revertible_until=_as_aware(operation.revertible_until) or operation.revertible_until,
-        can_revert=compute_can_revert(operation, user_id=user_id, user_role=user_role, now=now),
+        can_revert=compute_can_revert(
+            operation,
+            user_id=user_id,
+            user_role=user_role,
+            now=now,
+            has_retired_legacy_food_stock=has_retired_legacy_food_stock,
+        ),
         summary=_summary_from_operation(operation),
     )
 
@@ -714,6 +746,21 @@ def list_inventory_operations(
         raise ValueError("limit 必须在 1 到 50 之间")
     operations = list_family_operations(db, family_id=family_id, limit=limit)
     names = _actor_display_names(db, {operation.actor_id for operation in operations})
+    retired_op_ids: set[str] = set()
+    op_ids = [operation.id for operation in operations]
+    if op_ids:
+        food_lines = list(
+            db.scalars(
+                select(InventoryOperationLine).where(
+                    InventoryOperationLine.operation_id.in_(op_ids),
+                    InventoryOperationLine.entity_type == InventoryOperationEntityType.FOOD,
+                    InventoryOperationLine.change_type != InventoryOperationChangeType.CREATE,
+                )
+            )
+        )
+        for line in food_lines:
+            if not _is_collection_guard(line):
+                retired_op_ids.add(line.operation_id)
     return [
         _serialize_summary(
             operation,
@@ -721,6 +768,7 @@ def list_inventory_operations(
             user_id=user_id,
             user_role=user_role,
             now=now,
+            has_retired_legacy_food_stock=operation.id in retired_op_ids,
         )
         for operation in operations
     ]
@@ -750,6 +798,7 @@ def get_inventory_operation_detail(
         user_id=user_id,
         user_role=user_role,
         now=now,
+        has_retired_legacy_food_stock=operation_has_retired_legacy_food_stock_line(operation.lines),
     )
     return InventoryOperationDetailOut(
         **summary.model_dump(),

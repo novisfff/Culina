@@ -84,7 +84,9 @@ export function getFoodGovernanceIssues(food: Food, recipes: Recipe[] = []): Foo
   if (food.suitable_meal_types.length === 0) issues.push('meal');
   if (!food.routine_note.trim() && !food.notes.trim() && !food.scene.trim() && getFoodSceneTags(food).length === 0) issues.push('note');
   if (normalizeFoodType(food) !== 'selfMade' && !food.source_name.trim() && !food.purchase_source.trim()) issues.push('source');
-  if (isReadyLikeFood(food) && (food.stock_quantity == null || !food.stock_unit.trim() || !food.expiry_date || !food.storage_location.trim())) issues.push('stock');
+  const defaultUnit = (food.default_unit ?? food.stock_unit ?? '').trim();
+  const defaultStorage = (food.default_storage ?? food.storage_location ?? '').trim();
+  if (isReadyLikeFood(food) && (!defaultUnit || !defaultStorage)) issues.push('stock');
   return issues;
 }
 

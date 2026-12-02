@@ -46,6 +46,8 @@ import {
   foodToForm,
   getFoodFormCompletionItems,
   makeBlankFoodForm,
+  parseOptionalFoodThreshold,
+  validateFoodDefaultUnitAgainstConversions,
 } from './FoodWorkspaceModel';
 import { buildRecipeCards } from '../recipes/workspaceModel';
 
@@ -111,6 +113,11 @@ const baseFood: Food = {
   stock_quantity: 2,
   stock_unit: '盒',
   storage_location: '冷冻',
+  default_unit: '盒',
+  default_storage: '冷冻',
+  default_low_stock_threshold: null,
+  linked_ingredient_id: null,
+  unit_conversions: [],
   favorite: true,
   recipe_id: null,
   row_version: 1,
@@ -600,6 +607,34 @@ describe('food workspace helpers', () => {
     expect(getFoodFormCompletionItems(form, null).some((item) => item.label === '默认存放位置' && item.done)).toBe(true);
   });
 
+  it('rounds optional food thresholds with exact decimal ROUND_HALF_UP and validates default unit against conversions', () => {
+    expect(parseOptionalFoodThreshold('1.005')).toEqual({ value: 1.01, error: null });
+    expect(parseOptionalFoodThreshold('0.5')).toEqual({ value: 0.5, error: null });
+    expect(parseOptionalFoodThreshold('0')).toMatchObject({ value: null, error: expect.any(String) });
+    expect(parseOptionalFoodThreshold('0.001')).toMatchObject({ value: null, error: expect.any(String) });
+    expect(
+      validateFoodDefaultUnitAgainstConversions('', [{ unit: '箱', ratio_to_default: 6 }]),
+    ).toContain('默认单位不能为空');
+    expect(
+      validateFoodDefaultUnitAgainstConversions('箱', [{ unit: '箱', ratio_to_default: 6 }]),
+    ).toContain('不能与现有换算单位重复');
+    expect(
+      validateFoodDefaultUnitAgainstConversions('盒', [{ unit: '箱', ratio_to_default: 6 }]),
+    ).toBeNull();
+
+    // Preserves empty default_storage for ready-like foods and non-selfMade defaults
+    const emptyStoragePayload = buildFoodPayloadFromForm({ ...form, defaultStorage: '' }, [recipe], ['media-1']);
+    expect(emptyStoragePayload.default_storage).toBe('');
+    const takeoutPayload = buildFoodPayloadFromForm(
+      { ...form, type: 'takeout', defaultUnit: '份', defaultStorage: '常温', defaultLowStockThreshold: '1' },
+      [recipe],
+      ['media-1'],
+    );
+    expect(takeoutPayload.default_unit).toBe('份');
+    expect(takeoutPayload.default_storage).toBe('常温');
+    expect(takeoutPayload.default_low_stock_threshold).toBe(1);
+  });
+
   it('offers home-cooked food as a guided create type', () => {
     expect(FOOD_CREATE_TYPE_OPTIONS.map((item) => item.value)).toEqual(['selfMade', 'takeout', 'diningOut', 'readyMade', 'instant']);
     expect(FOOD_CREATE_TYPE_OPTIONS[0].label).toBe('自己做');
@@ -763,13 +798,15 @@ describe('food workspace helpers', () => {
       scene_tags: [],
       stock_quantity: null,
       stock_unit: '',
+      default_unit: '',
+      default_storage: '',
       expiry_date: null,
     };
     const completeFood: Food = { ...baseFood, images: [image] };
 
     expect(getFoodGovernanceIssues(missingAll)).toEqual(['image', 'meal', 'note', 'source', 'stock']);
     expect(getFoodGovernanceIssueLabels(missingAll)).toEqual([
-      '需要补充库存或到期日',
+      '需要补充默认配置',
       '需要补充餐别',
       '需要补充来源',
       '需要补充图片',
@@ -778,12 +815,23 @@ describe('food workspace helpers', () => {
     expect(getFoodGovernanceIssues(completeFood)).toEqual([]);
   });
 
-  it('treats missing ready-made stock or expiry as incomplete', () => {
+  it('treats missing ready-made default unit or storage as incomplete without leaking live batch location', () => {
     const image = { id: 'media-1', name: '食物图', url: '/food.jpg', source: 'upload' as const, alt: '食物图', created_at: '2026-05-01T10:00:00Z', created_by: null };
-    const missingStock: Food = { ...baseFood, id: 'food-stock', images: [image], stock_quantity: null, stock_unit: '', expiry_date: null };
+    const missingDefaults: Food = {
+      ...baseFood,
+      id: 'food-stock',
+      images: [image],
+      default_unit: '',
+      default_storage: '',
+      stock_quantity: 2,
+      stock_unit: '盒',
+      storage_location: '冷藏',
+      expiry_date: '2026-06-01',
+    };
 
-    expect(getFoodGovernanceIssues(missingStock)).toEqual(['stock']);
-    expect(filterFoodWorkspaceItems([missingStock], '', 'all', 'all', 'needsInfo')).toEqual([missingStock]);
+    expect(foodToForm(missingDefaults).defaultStorage).toBe('');
+    expect(getFoodGovernanceIssues(missingDefaults)).toEqual(['stock']);
+    expect(filterFoodWorkspaceItems([missingDefaults], '', 'all', 'all', 'needsInfo')).toEqual([missingDefaults]);
   });
 
   it('uses linked recipe images when checking self-made food completeness', () => {

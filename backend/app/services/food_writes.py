@@ -280,9 +280,11 @@ def _assert_food_open_shopping_units_safe(
     food: Food,
 ) -> None:
     canonical_unit = food_canonical_unit(food)
-    if not canonical_unit:
-        return
-    supported_units = set(get_supported_units(canonical_unit, food.unit_conversions or []))
+    supported_units = (
+        set(get_supported_units(canonical_unit, food.unit_conversions or []))
+        if canonical_unit
+        else set()
+    )
     candidate_stmt = select(ShoppingListItem.id).where(
         ShoppingListItem.family_id == family_id,
         ShoppingListItem.food_id == food.id,
@@ -325,13 +327,16 @@ def _assert_food_open_shopping_units_safe(
                 .execution_options(populate_existing=True)
             )
         )
+    active_open_items = [item for item in open_items if item.food_id == food.id and not item.done]
+    if not canonical_unit:
+        if any(normalize_unit_label(item.unit) for item in active_open_items):
+            raise FoodWriteValidationError("当前待买清单仍关联该食物，请先处理待买清单或保留默认单位")
+        return
     orphaned = sorted(
         {
             normalize_unit_label(item.unit)
-            for item in open_items
-            if item.food_id == food.id
-            and not item.done
-            and normalize_unit_label(item.unit)
+            for item in active_open_items
+            if normalize_unit_label(item.unit)
             and normalize_unit_label(item.unit) not in supported_units
         }
     )
@@ -349,6 +354,8 @@ def _validate_active_food_batches_convertible(
     canonical_unit: str,
 ) -> None:
     if not canonical_unit:
+        if active_batches:
+            raise FoodWriteValidationError("当前食物仍有在库批次，默认单位不能为空")
         return
     for batch in active_batches:
         batch_unit = normalize_unit_label(batch.unit)

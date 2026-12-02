@@ -244,8 +244,14 @@ def load_food_stock_summaries(
     family_id: str,
     foods: Iterable[Food],
     today: date | None = None,
+    current_read: bool = False,
 ) -> dict[str, FoodStockSummary]:
-    """Batch-load live stock summaries for multiple Foods in a single SQL query (no N+1)."""
+    """Batch-load live stock summaries for multiple Foods in a single SQL query (no N+1).
+
+    When ``current_read=True`` (callers MUST already hold the parent Food lock to preserve
+    global lock order ``Food -> InventoryItem``), batches are read via ``lock_food_inventory_batches``
+    so MySQL ``REPEATABLE READ`` observes concurrently committed batches in the same write receipt.
+    """
     food_list = [food for food in foods if food is not None]
     if not food_list:
         return {}
@@ -255,17 +261,24 @@ def load_food_stock_summaries(
     )
     rows_by_food_id: dict[str, list[InventoryItem]] = {food_id: [] for food_id in ready_food_ids}
     if ready_food_ids:
-        batch_rows = list(
-            db.scalars(
-                select(InventoryItem)
-                .where(
-                    InventoryItem.family_id == family_id,
-                    InventoryItem.target_type == InventoryTargetType.FOOD.value,
-                    InventoryItem.food_id.in_(ready_food_ids),
-                )
-                .order_by(InventoryItem.id.asc())
+        if current_read:
+            batch_rows = lock_food_inventory_batches(
+                db,
+                family_id=family_id,
+                food_ids=ready_food_ids,
             )
-        )
+        else:
+            batch_rows = list(
+                db.scalars(
+                    select(InventoryItem)
+                    .where(
+                        InventoryItem.family_id == family_id,
+                        InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                        InventoryItem.food_id.in_(ready_food_ids),
+                    )
+                    .order_by(InventoryItem.id.asc())
+                )
+            )
         for item in batch_rows:
             if item.food_id is not None:
                 rows_by_food_id.setdefault(item.food_id, []).append(item)
@@ -286,12 +299,14 @@ def load_food_stock_summary(
     family_id: str,
     food: Food,
     today: date | None = None,
+    current_read: bool = False,
 ) -> FoodStockSummary:
     return load_food_stock_summaries(
         db,
         family_id=family_id,
         foods=[food],
         today=today,
+        current_read=current_read,
     )[food.id]
 
 

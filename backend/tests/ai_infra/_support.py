@@ -2761,6 +2761,29 @@ class AIEvalContext:
                         "payload": {"favorite": True},
                     }
                 }
+            elif case.id == "food.profile_defaults_update":
+                food_id = str(subject.get("foodId") or self.aliases["dumpling"])
+                with self.owner.SessionLocal() as db:
+                    food = db.get(Food, food_id)
+                if food is None:
+                    raise AssertionError(f"{case.id}: food fixture is missing")
+                payload = {
+                    "draft": {
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "update",
+                        "targetId": food.id,
+                        "expectedRowVersion": int(food.row_version),
+                        "payload": {
+                            "name": food.name,
+                            "type": food.type.value if hasattr(food.type, "value") else str(food.type),
+                            "category": food.category,
+                            "default_unit": "袋",
+                            "default_storage": "冷冻",
+                            "default_low_stock_threshold": 2,
+                        },
+                    }
+                }
             else:
                 payload = {"draft": {"draftType": "food_profile", "schemaVersion": "food_profile.v1", "name": f"评估食物-{case.id}", "type": "readyMade", "category": "速食"}}
         elif name == "ingredient_profile.create_draft":
@@ -2770,23 +2793,41 @@ class AIEvalContext:
         elif name == "ui.propose_actions":
             return {"surface": "recipe_cook_page", "recipeId": self.aliases["tomato_egg_recipe"], "actions": [{"type": "go_next_step"}]}
         elif name == "inventory.create_operation_draft":
-            payload = {
-                "draft": {
-                    "draftType": "inventory_operation",
-                    "schemaVersion": "inventory_operation.v1",
-                    "operations": [
-                        {
-                            "action": "dispose",
-                            "ingredientId": self.aliases["tomato"],
-                            "ingredientName": "番茄",
-                            "inventoryItemId": self.aliases.get("tomato_inventory", "inventory-tomato"),
-                            "quantity": 1,
-                            "unit": "个",
-                            "reason": "评估销毁",
-                        }
-                    ],
+            if case.id == "inventory.food_consume_stock":
+                payload = {
+                    "draft": {
+                        "draftType": "inventory_operation",
+                        "schemaVersion": "inventory_operation.v1",
+                        "operations": [
+                            {
+                                "action": "consume",
+                                "targetType": "food",
+                                "foodId": self.aliases["dumpling"],
+                                "quantity": 1,
+                                "unit": "袋",
+                                "reason": "评估成品消耗",
+                            }
+                        ],
+                    }
                 }
-            }
+            else:
+                payload = {
+                    "draft": {
+                        "draftType": "inventory_operation",
+                        "schemaVersion": "inventory_operation.v1",
+                        "operations": [
+                            {
+                                "action": "dispose",
+                                "ingredientId": self.aliases["tomato"],
+                                "ingredientName": "番茄",
+                                "inventoryItemId": self.aliases.get("tomato_inventory", "inventory-tomato"),
+                                "quantity": 1,
+                                "unit": "个",
+                                "reason": "评估销毁",
+                            }
+                        ],
+                    }
+                }
         else:
             raise AssertionError(f"missing eval arguments for {case.id}: {name}")
         if case.id in {

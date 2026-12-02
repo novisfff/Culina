@@ -243,16 +243,34 @@ export function FoodEditorForm(props: Props) {
                             onChange={(event) => props.onFormChange({ ...props.form, defaultLowStockThreshold: event.target.value })}
                           />
                         </label>
-                        <div className="food-repurchase-choice-field food-storage-choice-field">
+                        {props.form.unitConversions.length > 0 ? (
+                          <div className="workspace-inline-note span-two" role="note">
+                            已配置单位换算：
+                            {props.form.unitConversions
+                              .map((entry) => `1 ${entry.unit} = ${entry.ratio_to_default} ${props.form.defaultUnit.trim() || '主单位'}`)
+                              .join('、')}
+                            。修改默认单位时不可清空或与换算单位重名。
+                          </div>
+                        ) : null}
+                        <div className="food-repurchase-choice-field food-storage-choice-field span-two">
                           <span>默认存放位置</span>
                           <div className="food-repurchase-choice-group" role="radiogroup" aria-label="默认存放位置">
+                            <button
+                              className={!props.form.defaultStorage.trim() ? 'active' : ''}
+                              type="button"
+                              role="radio"
+                              aria-checked={!props.form.defaultStorage.trim()}
+                              onClick={() => props.onFormChange((current) => ({ ...current, defaultStorage: '' }))}
+                            >
+                              未设置
+                            </button>
                             {INVENTORY_STORAGE_PRESETS.map((storage) => (
                               <button
                                 key={storage}
-                                className={(props.form.defaultStorage || '常温') === storage ? 'active' : ''}
+                                className={props.form.defaultStorage.trim() === storage ? 'active' : ''}
                                 type="button"
                                 role="radio"
-                                aria-checked={(props.form.defaultStorage || '常温') === storage}
+                                aria-checked={props.form.defaultStorage.trim() === storage}
                                 onClick={() => props.onFormChange((current) => ({ ...current, defaultStorage: storage }))}
                               >
                                 {storage}
@@ -260,7 +278,7 @@ export function FoodEditorForm(props: Props) {
                             ))}
                           </div>
                         </div>
-                        <div className="workspace-inline-note">
+                        <div className="workspace-inline-note span-two" role="note">
                           当前库存数量与到期批次统一在库存页入库、消耗或盘点管理。
                         </div>
                       </>

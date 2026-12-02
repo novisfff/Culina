@@ -47,7 +47,7 @@ export const MEAL_OPTIONS: Array<{ value: MealType; label: string }> = [
 ];
 
 export const FOOD_GOVERNANCE_ISSUE_OPTIONS: Array<{ value: FoodGovernanceIssue; label: string; description: string }> = [
-  { value: 'stock', label: '需要补充库存或到期日', description: '为成品速食补上数量、单位和到期日。' },
+  { value: 'stock', label: '需要补充默认配置', description: '为成品速食补上默认单位和默认存放位置，方便后续入库。' },
   { value: 'meal', label: '需要补充餐别', description: '设置早餐、午餐、晚餐或加餐，才能参与今日推荐。' },
   { value: 'source', label: '需要补充来源', description: '补上店铺、餐厅、品牌或购买渠道。' },
   { value: 'image', label: '需要补充图片', description: '补一张主图，卡片和记录更容易识别。' },

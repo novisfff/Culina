@@ -1216,7 +1216,7 @@ def apply_inventory_reconciliation(
                     and normalize_food_stock_quantity(group.stock_quantity) == 0
                 )
                 if is_legacy_zero_or_confirm:
-                    if has_any_active_batches and not scoped_food_items:
+                    if not scoped_food_items:
                         raise InventoryConflictError(
                             "盘点范围内已无在库批次，请刷新后重试",
                             code="scope_changed",

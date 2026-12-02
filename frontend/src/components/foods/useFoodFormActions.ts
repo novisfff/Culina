@@ -2,7 +2,12 @@ import type { FormEvent } from 'react';
 import type { FoodPayload, Ingredient, Recipe, UpdateRecipePayload } from '../../api/types';
 import { getMediaIds, getPendingImageJobId } from '../../lib/aiImages';
 import { buildRecipePayload, type RecipeDraftIngredient, type RecipeFormState } from '../recipes/RecipeWorkspaceModel';
-import { buildFoodPayloadFromForm, parseOptionalFoodThreshold, type FoodFormState } from './FoodWorkspaceModel';
+import {
+  buildFoodPayloadFromForm,
+  parseOptionalFoodThreshold,
+  validateFoodDefaultUnitAgainstConversions,
+  type FoodFormState,
+} from './FoodWorkspaceModel';
 import { resolveErrorMessage } from '../recipes/RecipeWorkspaceModel';
 
 type Args = {
@@ -31,6 +36,14 @@ export async function submitFoodFormAction(args: Args) {
   args.event.preventDefault();
   if (!args.canSubmit) return;
   if (args.isReadyLike) {
+    const unitError = validateFoodDefaultUnitAgainstConversions(
+      args.form.defaultUnit ?? '',
+      args.form.unitConversions ?? [],
+    );
+    if (unitError) {
+      args.showNotice({ tone: 'warning', title: '默认单位与换算规则冲突', message: unitError });
+      return;
+    }
     const threshold = parseOptionalFoodThreshold(args.form.defaultLowStockThreshold ?? '');
     if (threshold.error) {
       args.showNotice({ tone: 'warning', title: '低库存提醒值格式不对', message: threshold.error });

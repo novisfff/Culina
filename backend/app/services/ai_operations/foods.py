@@ -149,6 +149,7 @@ def execute_food_profile_draft_receipt(context: DraftExecuteContext) -> DraftExe
         context.db,
         family_id=context.family_id,
         food=food,
+        current_read=True,
     )
     return DraftExecutionReceipt(
         business_entity=serialize_food(food, media_map, stock_summary=stock_summary),

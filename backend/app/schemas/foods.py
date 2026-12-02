@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import math
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.enums import FoodType, InventoryConfirmationSource, MealType
 from app.schemas.ingredients import IngredientUnitConversion
@@ -91,6 +91,8 @@ class FoodRecommendationsOut(BaseModel):
 
 
 class CreateFoodRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     name: str
     type: FoodType
     category: str
