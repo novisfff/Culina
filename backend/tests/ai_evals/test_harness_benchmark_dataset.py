@@ -105,6 +105,7 @@ def test_tool_catalog_audit_reports_live_tool_and_draft_schema_sizes() -> None:
     assert audit.totalToolCount >= 30
     assert audit.draftToolCount == 9
     assert audit.totalSchemaChars > audit.draftSchemaChars > 0
+    assert audit.draftSchemaChars <= 25408
     assert audit.estimatedTotalSchemaTokens >= audit.estimatedDraftSchemaTokens > 0
     assert len(audit.largestTools) >= 5
     assert all(item.schemaChars > 0 for item in audit.largestTools)

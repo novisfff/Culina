@@ -26,6 +26,11 @@ from app.repos.ai_operations import (
     claim_failed_operation_for_retry,
     operation_for_draft_for_update,
 )
+from app.repos.meal_log_record_operations import (
+    IDEMPOTENCY_KEY_REUSED_CODE,
+    RECORD_OPERATION_REVERTED_CODE,
+    MealRecordIdempotencyError,
+)
 from app.services.activity import log_activity
 from app.services.ai_auto_execution.policies._common import active_actor
 from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
@@ -92,6 +97,13 @@ DATABASE_FAILURE_ERROR_CODE = "draft_commit_database_error"
 DATABASE_FAILURE_ERROR_MESSAGE = "数据库写入失败，请稍后重试"
 DOMAIN_CONFLICT_ERROR_MESSAGE = "目标状态已变化，请刷新后重新生成草稿"
 DOMAIN_FAILURE_ERROR_MESSAGE = "操作未能完成，请稍后重新生成草稿"
+NON_DEGRADABLE_CONFLICT_CODES = frozenset(
+    {
+        IDEMPOTENCY_KEY_REUSED_CODE,
+        RECORD_OPERATION_REVERTED_CODE,
+    }
+)
+NON_DEGRADABLE_CONFLICT_RECOVERY_HINT = "请重新生成新的草稿后再提交"
 REVERT_WINDOW = timedelta(hours=1)
 TRANSIENT_DATABASE_ERROR_MESSAGE = "数据库暂时不可用，请重试原草稿"
 DATABASE_CONNECTION_FAILURE_CODES = {2006, 2013, 2055}
@@ -161,6 +173,30 @@ def _apply_operation_request_audit(
     operation.authorization_snapshot_json = dict(request.authorization_snapshot)
 
 
+class PolicyCommitDegradedError(Exception):
+    """Signals a recoverable conflict or validation failure during initial policy_auto commit.
+
+    Propagating out of `commit_locked`'s savepoint rolls back both business writes
+    and the pending `AIOperation` row so `route_draft` can degrade the draft into
+    an editable `AIApprovalRequest` without leaving a failed operation blocking
+    subsequent manual approval.
+    """
+
+    def __init__(
+        self,
+        *,
+        error_code: str,
+        safe_error_message: str,
+        degrade_reason_code: str,
+        recovery_hint: str | None = None,
+    ) -> None:
+        self.error_code = error_code
+        self.safe_error_message = safe_error_message
+        self.degrade_reason_code = degrade_reason_code
+        self.recovery_hint = recovery_hint
+        super().__init__(safe_error_message)
+
+
 class DraftCommitCoordinator:
     @classmethod
     def commit_locked(
@@ -170,6 +206,7 @@ class DraftCommitCoordinator:
         request: DraftCommitRequest,
         locked_run: AIAgentRun | None,
         locked_draft: AITaskDraft,
+        degrade_recoverable_conflicts: bool = False,
     ) -> DraftCommitResult:
         cls._validate_locked_request(
             db,
@@ -185,6 +222,7 @@ class DraftCommitCoordinator:
                     locked_run=locked_run,
                     locked_draft=locked_draft,
                     retry_operation_id=None,
+                    degrade_recoverable_conflicts=degrade_recoverable_conflicts,
                 )
         except OperationalError as error:
             if _is_retryable_database_failure(error):
@@ -490,6 +528,7 @@ class DraftCommitCoordinator:
         locked_run: AIAgentRun | None,
         locked_draft: AITaskDraft,
         retry_operation_id: str | None,
+        degrade_recoverable_conflicts: bool = False,
     ) -> DraftCommitResult:
         config = draft_operation_registry.approval_config_for_payload(
             locked_draft.draft_type,
@@ -553,6 +592,7 @@ class DraftCommitCoordinator:
             draft=locked_draft,
             locked_run=locked_run,
             is_retry=retry_operation_id is not None,
+            degrade_recoverable_conflicts=degrade_recoverable_conflicts,
         )
 
     @classmethod
@@ -565,6 +605,7 @@ class DraftCommitCoordinator:
         draft: AITaskDraft,
         locked_run: AIAgentRun | None,
         is_retry: bool = False,
+        degrade_recoverable_conflicts: bool = False,
     ) -> DraftCommitResult:
         receipt: DraftExecutionReceipt | None = None
         recipe_cook_effect = _payload_contains_recipe_cook(
@@ -708,6 +749,7 @@ class DraftCommitCoordinator:
             InventoryConflictError,
             RecipeConflictError,
             FoodPlanConflict,
+            MealRecordIdempotencyError,
         ) as exc:
             if request.execution_mode == "manual_approval" and locked_run is not None:
                 if cancellation_wins(db, run=locked_run):
@@ -719,12 +761,34 @@ class DraftCommitCoordinator:
                 operation.id,
                 request.execution_mode,
             )
+            exc_code = str(getattr(exc, "code", "") or "").strip()
             error_code = (
-                exc.code
-                if isinstance(exc, AIConflictError) and exc.code
+                exc_code
+                if (isinstance(exc, AIConflictError) and exc_code)
+                or exc_code in NON_DEGRADABLE_CONFLICT_CODES
                 else DOMAIN_CONFLICT_ERROR_CODE
             )
-            recovery_hint = exc.recovery_hint if isinstance(exc, AIConflictError) else None
+            recovery_hint = (
+                exc.recovery_hint
+                if isinstance(exc, AIConflictError)
+                else (
+                    NON_DEGRADABLE_CONFLICT_RECOVERY_HINT
+                    if error_code in NON_DEGRADABLE_CONFLICT_CODES
+                    else None
+                )
+            )
+            if (
+                degrade_recoverable_conflicts
+                and request.execution_mode == "policy_auto"
+                and not is_retry
+                and error_code not in NON_DEGRADABLE_CONFLICT_CODES
+            ):
+                raise PolicyCommitDegradedError(
+                    error_code=error_code,
+                    safe_error_message=DOMAIN_CONFLICT_ERROR_MESSAGE,
+                    degrade_reason_code="policy_commit_conflict_degraded",
+                    recovery_hint=recovery_hint,
+                ) from exc
             return cls._persist_failed_execution(
                 db,
                 request=request,
@@ -734,6 +798,48 @@ class DraftCommitCoordinator:
                 error_code=error_code,
                 error_message=DOMAIN_CONFLICT_ERROR_MESSAGE,
                 recovery_hint=recovery_hint,
+            )
+        except ValueError as exc:
+            if request.execution_mode == "manual_approval" and locked_run is not None:
+                if cancellation_wins(db, run=locked_run):
+                    raise
+            logger.exception(
+                "AI draft commit validation failed family_id=%s draft_id=%s operation_id=%s mode=%s",
+                request.family_id,
+                request.draft_id,
+                operation.id,
+                request.execution_mode,
+            )
+            exc_code = str(getattr(exc, "code", "") or "").strip()
+            if exc_code in NON_DEGRADABLE_CONFLICT_CODES:
+                return cls._persist_failed_execution(
+                    db,
+                    request=request,
+                    operation=operation,
+                    draft=draft,
+                    receipt=receipt,
+                    error_code=exc_code,
+                    error_message=DOMAIN_CONFLICT_ERROR_MESSAGE,
+                    recovery_hint=NON_DEGRADABLE_CONFLICT_RECOVERY_HINT,
+                )
+            if (
+                degrade_recoverable_conflicts
+                and request.execution_mode == "policy_auto"
+                and not is_retry
+            ):
+                raise PolicyCommitDegradedError(
+                    error_code=DOMAIN_FAILURE_ERROR_CODE,
+                    safe_error_message=DOMAIN_FAILURE_ERROR_MESSAGE,
+                    degrade_reason_code="policy_commit_validation_degraded",
+                ) from exc
+            return cls._persist_failed_execution(
+                db,
+                request=request,
+                operation=operation,
+                draft=draft,
+                receipt=receipt,
+                error_code=DOMAIN_FAILURE_ERROR_CODE,
+                error_message=DOMAIN_FAILURE_ERROR_MESSAGE,
             )
         except Exception:
             if request.execution_mode == "manual_approval" and locked_run is not None:

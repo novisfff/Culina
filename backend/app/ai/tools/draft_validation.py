@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -262,6 +263,9 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
         if action not in {"create", "update", "set_done", "delete"}:
             raise ValueError("购物清单操作类型不正确")
         if action == "create":
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict):
+                raise ValueError("新增购物项操作必须提供 payload 对象")
             normalized_operations.append(
                 {
                     "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
@@ -269,7 +273,7 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                     "payload": _normalize_shopping_item_payload(
                         db,
                         family_id=family_id,
-                        payload=operation.get("payload") or {},
+                        payload=op_payload,
                     ).model_dump(mode="json", exclude={"merge_strategy"}),
                 }
             )
@@ -296,16 +300,25 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
             "payload": {"reason": str((operation.get("payload") or {}).get("reason") or "")},
         }
         if action == "update":
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict):
+                raise ValueError("更新购物项操作必须提供 payload 对象")
             normalized_record["payload"] = _normalize_shopping_item_payload(
                 db,
                 family_id=family_id,
-                payload=operation.get("payload") or {},
+                payload=op_payload,
                 existing=target,
             ).model_dump(mode="json", exclude={"merge_strategy"})
         elif action == "set_done":
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict) or not isinstance(op_payload.get("done"), bool):
+                raise ValueError("标记购物项完成状态必须提供布尔值 done")
+            unknown_keys = sorted(set(op_payload) - {"done", "reason"})
+            if unknown_keys:
+                raise ValueError(f"标记购物项状态包含未知字段：{', '.join(unknown_keys)}")
             normalized_record["payload"] = {
-                "done": bool((operation.get("payload") or {}).get("done")),
-                "reason": str((operation.get("payload") or {}).get("reason") or ""),
+                "done": op_payload["done"],
+                "reason": str(op_payload.get("reason") or ""),
             }
         normalized_operations.append(normalized_record)
     return {
@@ -404,11 +417,14 @@ def _normalize_meal_plan_operation_draft(
         if action not in {"create", "update", "set_status", "delete"}:
             raise ValueError("餐食计划操作类型不正确")
         if action == "create":
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict):
+                raise ValueError("新增餐食计划操作必须提供 payload 对象")
             normalized_operations.append(
                 {
                     "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
                     "action": "create",
-                    "payload": _normalize_meal_plan_operation_payload(db, family_id=family_id, payload=operation.get("payload") or {}),
+                    "payload": _normalize_meal_plan_operation_payload(db, family_id=family_id, payload=op_payload),
                 }
             )
             continue
@@ -430,10 +446,13 @@ def _normalize_meal_plan_operation_draft(
             if target.meal_log_id is not None:
                 raise ValueError("该菜单计划已关联餐食记录，不能直接删除，请先撤销对应餐食记录")
         elif action == "update":
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict):
+                raise ValueError("更新餐食计划操作必须提供 payload 对象")
             normalized_payload = _normalize_meal_plan_operation_payload(
                 db,
                 family_id=family_id,
-                payload=operation.get("payload") or {},
+                payload=op_payload,
             )
             if target.meal_log_id is not None and (
                 normalized_payload["foodId"] != target.food_id
@@ -445,13 +464,19 @@ def _normalize_meal_plan_operation_draft(
                 raise ValueError("该菜单计划已关联餐食记录，不能直接修改食物、日期或餐次，请先撤销对应餐食记录")
             normalized_record["payload"] = normalized_payload
         elif action == "set_status":
-            status = str((operation.get("payload") or {}).get("status") or "")
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict):
+                raise ValueError("更新餐食计划状态必须提供 payload 对象")
+            unknown_keys = sorted(set(op_payload) - {"status", "reason"})
+            if unknown_keys:
+                raise ValueError(f"更新餐食计划状态包含未知字段：{', '.join(unknown_keys)}")
+            status = str(op_payload.get("status") or "")
             validate_food_plan_status_update(status)
             if target.meal_log_id is not None:
                 raise ValueError("该菜单计划已关联餐食记录，不能直接修改状态，请先撤销对应餐食记录")
             normalized_record["payload"] = {
                 "status": status,
-                "reason": str((operation.get("payload") or {}).get("reason") or ""),
+                "reason": str(op_payload.get("reason") or ""),
             }
         normalized_operations.append(normalized_record)
     return {
@@ -563,6 +588,8 @@ def normalize_meal_log_draft(
     foods = payload.get("foods")
     if not isinstance(foods, list) or not foods:
         raise ValueError("餐食记录草稿不能为空")
+    if len(foods) > 20:
+        raise ValueError("餐食记录一次不能超过 20 个食物")
 
     food_ids = _string_ids(item.get("foodId") or item.get("food_id") for item in foods if isinstance(item, dict))
     if len(food_ids) != len(foods):
@@ -577,13 +604,37 @@ def normalize_meal_log_draft(
         food = foods_by_id[food_id]
         food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
         current_quantity = normalize_food_stock_quantity(Decimal(str(food.stock_quantity or 0)))
+        if "servings" in item:
+            raw_servings = item.get("servings")
+            if raw_servings is None or isinstance(raw_servings, bool):
+                raise ValueError("餐食记录食物份数必须大于 0")
+            try:
+                servings = float(raw_servings)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("餐食记录食物份数格式不正确") from exc
+            if not math.isfinite(servings) or servings <= 0:
+                raise ValueError("餐食记录食物份数必须大于 0")
+        else:
+            servings = 1.0
+        raw_rating = item.get("rating")
+        normalized_rating: float | None = None
+        if raw_rating is not None:
+            if isinstance(raw_rating, bool):
+                raise ValueError("评分必须在 0.5 到 5 之间")
+            try:
+                rating_value = float(raw_rating)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("评分格式不正确") from exc
+            if not math.isfinite(rating_value) or rating_value < 0.5 or rating_value > 5:
+                raise ValueError("评分必须在 0.5 到 5 之间")
+            normalized_rating = rating_value
         normalized_food = {
             "foodId": food.id,
             "name": food.name,
             "foodType": food_type,
-            "servings": max(float(item.get("servings") or 1), 0.1),
+            "servings": servings,
             "note": str(item.get("note") or ""),
-            "rating": item.get("rating"),
+            "rating": normalized_rating,
             "deductStock": False,
         }
         if food_type in READY_LIKE_FOOD_TYPES:
@@ -666,12 +717,39 @@ def _normalize_meal_log_operation_draft(
     action = str(payload.get("action") or "")
     if action not in {"create", "update_details", "rate_food", "update_composition"}:
         raise ValueError("餐食记录操作类型不正确")
+    top_level_business_keys = [
+        "date",
+        "mealType",
+        "participantUserIds",
+        "participant_user_ids",
+        "mood",
+        "planItemId",
+        "plan_item_id",
+        "expectedPlanItemRowVersion",
+        "expected_plan_item_row_version",
+        "foods",
+        "notes",
+    ]
+    if action in {"create", "update_details"}:
+        top_level_business_keys.extend(("mediaIds", "media_ids"))
+    misplaced_top_level = sorted(
+        key
+        for key in top_level_business_keys
+        if key in payload and payload.get(key) is not None
+    )
+    if misplaced_top_level:
+        raise ValueError(
+            f"操作式餐食记录草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
+        )
+    incoming_payload = payload.get("payload")
+    if not isinstance(incoming_payload, dict):
+        raise ValueError("操作式餐食记录草稿必须提供 payload 对象")
     if action == "create":
         normalized = normalize_meal_log_draft(
             db,
             family_id=family_id,
             user_id=user_id,
-            payload=payload.get("payload") or {},
+            payload=incoming_payload,
             phase=phase,
         )
         create_payload = {
@@ -701,7 +779,10 @@ def _normalize_meal_log_operation_draft(
     else:
         before = _serialize_meal_log_before(meal_log)
     if action == "update_composition":
-        incoming_foods = (payload.get("payload") or {}).get("foods") or []
+        unknown_keys = sorted(set(incoming_payload) - {"foods", "inventoryAdjustment"})
+        if unknown_keys:
+            raise ValueError(f"餐食组成草稿 payload 包含未知字段：{', '.join(unknown_keys)}")
+        incoming_foods = incoming_payload.get("foods") or []
         if not isinstance(incoming_foods, list) or not incoming_foods:
             raise ValueError("餐食记录至少需要一个食物")
         request = UpdateMealCompositionRequest.model_validate(
@@ -757,14 +838,19 @@ def _normalize_meal_log_operation_draft(
             },
         }
     if action == "update_details":
-        incoming_payload = payload.get("payload") or {}
+        unknown_keys = sorted(
+            set(incoming_payload)
+            - {"participantUserIds", "participant_user_ids", "notes", "mood", "mediaIds", "media_ids"}
+        )
+        if unknown_keys:
+            raise ValueError(f"餐食记录详情草稿 payload 包含未知字段：{', '.join(unknown_keys)}")
         normalized = UpdateMealLogRequest.model_validate(
             {
                 "expected_row_version": expected_row_version,
-                "participant_user_ids": payload.get("payload", {}).get("participantUserIds") or payload.get("payload", {}).get("participant_user_ids"),
-                "notes": (payload.get("payload") or {}).get("notes"),
-                "mood": (payload.get("payload") or {}).get("mood"),
-                "media_ids": (payload.get("payload") or {}).get("mediaIds") or (payload.get("payload") or {}).get("media_ids"),
+                "participant_user_ids": incoming_payload.get("participantUserIds") or incoming_payload.get("participant_user_ids"),
+                "notes": incoming_payload.get("notes"),
+                "mood": incoming_payload.get("mood"),
+                "media_ids": incoming_payload.get("mediaIds") or incoming_payload.get("media_ids"),
             }
         ).model_dump(mode="json", exclude_none=True)
         if "mediaIds" not in incoming_payload and "media_ids" not in incoming_payload:
@@ -788,7 +874,10 @@ def _normalize_meal_log_operation_draft(
                 "mediaIds": list(normalized.get("media_ids") or []),
             },
         }
-    ratings = (payload.get("payload") or {}).get("foodEntryRatings") or (payload.get("payload") or {}).get("food_entry_ratings") or []
+    unknown_keys = sorted(set(incoming_payload) - {"foodEntryRatings", "food_entry_ratings"})
+    if unknown_keys:
+        raise ValueError(f"评分草稿 payload 包含未知字段：{', '.join(unknown_keys)}")
+    ratings = incoming_payload.get("foodEntryRatings") or incoming_payload.get("food_entry_ratings") or []
     if not isinstance(ratings, list) or not ratings:
         raise ValueError("更新评分时至少需要一个食物项")
     entry_ids = {entry.id for entry in meal_log.food_entries}
@@ -939,8 +1028,20 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "delete"}:
         raise ValueError("菜谱操作类型不正确")
+    misplaced_top_level = sorted(
+        key
+        for key in ("title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps")
+        if key in payload and payload.get(key) is not None
+    )
+    if misplaced_top_level:
+        raise ValueError(
+            f"操作式菜谱草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
+        )
     if action == "create":
-        normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=payload.get("payload") or {}, phase=phase)
+        op_payload = payload.get("payload")
+        if not isinstance(op_payload, dict):
+            raise ValueError("新增菜谱操作必须提供 payload 对象")
+        normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=op_payload, phase=phase)
         return {
             "draftType": "recipe",
             "schemaVersion": "recipe_operation.v1",
@@ -966,7 +1067,9 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
             "before": before,
             "payload": {"reason": str((payload.get("payload") or {}).get("reason") or "")},
         }
-    incoming_payload = payload.get("payload") or {}
+    incoming_payload = payload.get("payload")
+    if not isinstance(incoming_payload, dict):
+        raise ValueError("更新菜谱操作必须提供 payload 对象")
     normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(incoming_payload).model_dump(mode="json"))
     normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=normalized)
     if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
@@ -1088,6 +1191,17 @@ def normalize_food_profile_draft_for_tools(
         if optional_field not in validated_food.model_fields_set:
             dumped_food.pop(optional_field, None)
     food = _strip_transport_fields(dumped_food)
+    if not str(food.get("name") or "").strip():
+        raise ValueError("食物名称不能为空")
+    if not str(food.get("category") or "").strip():
+        raise ValueError("食物分类不能为空")
+    if str(food.get("storage_location") or "") not in {"冷藏", "冷冻", "常温", ""}:
+        raise ValueError("存放位置必须是 冷藏、冷冻 或 常温")
+    if food.get("stock_quantity") is not None:
+        validate_food_stock_quantity_precision(
+            Decimal(str(food["stock_quantity"])),
+            field_label="剩余数量",
+        )
     if existing_food is not None and is_synced_self_made_food(existing_food):
         validate_synced_food_update_payload(existing_food, food["type"], food.get("recipe_id"))
         recipe_id = food.get("recipe_id")
@@ -1104,8 +1218,31 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "set_favorite"}:
         raise ValueError("食物资料操作类型不正确")
+    misplaced_top_level = sorted(
+        key
+        for key in (
+            "name",
+            "type",
+            "category",
+            "favorite",
+            "notes",
+            "price",
+            "rating",
+            "stock_quantity",
+            "stock_unit",
+            "storage_location",
+        )
+        if key in payload and payload.get(key) is not None
+    )
+    if misplaced_top_level:
+        raise ValueError(
+            f"操作式食物资料草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
+        )
+    incoming_payload = payload.get("payload")
+    if not isinstance(incoming_payload, dict):
+        raise ValueError("操作式食物资料草稿必须提供 payload 对象")
     if action == "create":
-        normalized = normalize_food_profile_draft_for_tools(db, family_id=family_id, payload=payload.get("payload") or {}, phase=phase)
+        normalized = normalize_food_profile_draft_for_tools(db, family_id=family_id, payload=incoming_payload, phase=phase)
         return {
             "draftType": "food_profile",
             "schemaVersion": "food_profile_operation.v1",
@@ -1118,7 +1255,12 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
     food = _load_by_id(db, Food, family_id=family_id, ids=[target_id], label="食物")[target_id]
     supplied_version = _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
     if action == "set_favorite":
-        favorite = bool((payload.get("payload") or {}).get("favorite"))
+        if not isinstance(incoming_payload.get("favorite"), bool):
+            raise ValueError("设置食物收藏状态必须提供布尔值 favorite")
+        unknown_keys = sorted(set(incoming_payload) - {"favorite"})
+        if unknown_keys:
+            raise ValueError(f"设置食物收藏状态包含未知字段：{', '.join(unknown_keys)}")
+        favorite = incoming_payload["favorite"]
         return {
             "draftType": "food_profile",
             "schemaVersion": "food_profile_operation.v1",
@@ -1135,7 +1277,6 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
             "payload": {"favorite": favorite},
         }
     expected_row_version = _normalize_expected_row_version(supplied_version)
-    incoming_payload = payload.get("payload") or {}
     before = _serialize_food_before(food)
     normalized = normalize_food_profile_draft_for_tools(
         db,
@@ -1171,6 +1312,19 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
     }
 
 
+def _validate_ingredient_profile_fields(ingredient_payload: dict[str, Any]) -> None:
+    if not str(ingredient_payload.get("name") or "").strip():
+        raise ValueError("食材名称不能为空")
+    if not str(ingredient_payload.get("category") or "").strip():
+        raise ValueError("食材分类不能为空")
+    if not str(ingredient_payload.get("default_storage") or "").strip():
+        raise ValueError("食材默认存放方式不能为空")
+    expiry_days = ingredient_payload.get("default_expiry_days")
+    if expiry_days is not None:
+        if isinstance(expiry_days, bool) or not isinstance(expiry_days, int) or expiry_days < 1 or expiry_days > 3650:
+            raise ValueError("默认保质期天数必须在 1 到 3650 之间")
+
+
 def normalize_ingredient_profile_draft(
     db: Session,
     *,
@@ -1196,9 +1350,13 @@ def normalize_ingredient_profile_draft(
             action = str(operation.get("action") or "")
             if action != "create":
                 raise ValueError("食材档案批量草稿只支持新增食材")
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict):
+                raise ValueError("食材档案批量操作项必须提供 payload 对象")
             ingredient_payload = _strip_transport_fields(
-                CreateIngredientRequest.model_validate(operation.get("payload") or {}).model_dump(mode="json")
+                CreateIngredientRequest.model_validate(op_payload).model_dump(mode="json")
             )
+            _validate_ingredient_profile_fields(ingredient_payload)
             normalized_name = str(ingredient_payload.get("name") or "").strip().casefold()
             if normalized_name in seen_names:
                 raise ValueError("批量创建食材中存在重复名称")
@@ -1218,6 +1376,9 @@ def normalize_ingredient_profile_draft(
     action = str(payload.get("action") or "")
     if action not in {"create", "update", "transition_tracking_mode"}:
         raise ValueError("食材档案操作类型不正确")
+    incoming_op_payload = payload.get("payload")
+    if not isinstance(incoming_op_payload, dict):
+        raise ValueError("食材档案操作必须提供 payload 对象")
     if action == "transition_tracking_mode":
         target_id = str(payload.get("targetId") or payload.get("target_id") or "")
         if not target_id:
@@ -1305,8 +1466,9 @@ def normalize_ingredient_profile_draft(
             "payload": request.model_dump(mode="json"),
         }
     request_model = CreateIngredientRequest if action == "create" else IngredientPayloadRequest
-    incoming_payload = payload.get("payload") or {}
+    incoming_payload = incoming_op_payload
     ingredient_payload = _strip_transport_fields(request_model.model_validate(incoming_payload).model_dump(mode="json"))
+    _validate_ingredient_profile_fields(ingredient_payload)
     if action == "create":
         return {
             "draftType": "ingredient_profile",

@@ -41,73 +41,26 @@ RECIPE_CREATE_DRAFT_SCHEMA = {
     },
     "description": "新增菜谱草稿必须填写 title、servings、prep_minutes、difficulty、ingredient_items、steps；信息不足时先调用 human.request_input。",
 }
-RECIPE_OPERATION_DRAFT_SCHEMA = {
+RECIPE_TOOL_DRAFT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["action"],
+    "required": [],
+    "description": (
+        "菜谱草稿：新增(recipe.v1)填 title/servings/prep_minutes/difficulty/ingredient_items/steps；"
+        "操作式(recipe_operation.v1)填 action(create/update/delete)+targetId/expectedRowVersion+payload；不可提交空对象。"
+    ),
     "properties": {
-        "draftType": {"type": "string", "enum": ["recipe"]},
-        "schemaVersion": {"type": "string", "enum": ["recipe_operation.v1"]},
+        **RECIPE_CREATE_DRAFT_SCHEMA["properties"],
         "action": {"type": "string", "enum": ["create", "update", "delete"]},
         "targetId": {"type": ["string", "null"]},
         "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
         "before": {"type": ["object", "null"]},
-        "payload": {"type": "object", "additionalProperties": True},
-    },
-}
-RECIPE_CREATE_OPERATION_SCHEMA = {
-    **RECIPE_OPERATION_DRAFT_SCHEMA,
-    "required": ["action", "payload"],
-    "properties": {
-        **RECIPE_OPERATION_DRAFT_SCHEMA["properties"],
-        "action": {"type": "string", "enum": ["create"]},
-        "payload": RECIPE_CREATE_DRAFT_SCHEMA,
-    },
-}
-RECIPE_UPDATE_OPERATION_SCHEMA = {
-    **RECIPE_OPERATION_DRAFT_SCHEMA,
-    "required": ["action", "targetId", "expectedRowVersion", "payload"],
-    "properties": {
-        **RECIPE_OPERATION_DRAFT_SCHEMA["properties"],
-        "action": {"type": "string", "enum": ["update"]},
-        "targetId": {"type": "string", "minLength": 1},
-        "expectedRowVersion": {"type": "integer", "minimum": 1},
-        "payload": RECIPE_CREATE_DRAFT_SCHEMA,
-    },
-}
-RECIPE_DELETE_OPERATION_SCHEMA = {
-    **RECIPE_OPERATION_DRAFT_SCHEMA,
-    "required": ["action", "targetId", "expectedRowVersion"],
-    "properties": {
-        **RECIPE_OPERATION_DRAFT_SCHEMA["properties"],
-        "action": {"type": "string", "enum": ["delete"]},
-        "targetId": {"type": "string", "minLength": 1},
-        "expectedRowVersion": {"type": "integer", "minimum": 1},
         "payload": {
             "type": "object",
-            "additionalProperties": False,
-            "properties": {"reason": {"type": "string", "maxLength": 500}},
+            "additionalProperties": True,
+            "description": "create/update 同顶层菜谱字段；delete 可填 reason。",
         },
     },
-}
-RECIPE_TOOL_DRAFT_SCHEMA = {
-    **RECIPE_OPERATION_DRAFT_SCHEMA,
-    "required": [],
-    "properties": {
-        **RECIPE_CREATE_DRAFT_SCHEMA["properties"],
-        **RECIPE_OPERATION_DRAFT_SCHEMA["properties"],
-        "schemaVersion": {"type": "string", "enum": ["recipe.v1", "recipe_operation.v1"]},
-    },
-    "description": (
-        "菜谱草稿必须匹配一种形态：新增菜谱提供 title、servings、prep_minutes、difficulty、"
-        "ingredient_items、steps；或操作式草稿提供 action、目标和 payload。不要提交空对象。"
-    ),
-    "anyOf": [
-        RECIPE_CREATE_DRAFT_SCHEMA,
-        RECIPE_CREATE_OPERATION_SCHEMA,
-        RECIPE_UPDATE_OPERATION_SCHEMA,
-        RECIPE_DELETE_OPERATION_SCHEMA,
-    ],
 }
 
 RECIPE_ITEM_OUTPUT = {

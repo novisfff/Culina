@@ -65,7 +65,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
             "ambiguityCodes": ["critical_value_missing"],
             "defaultedFields": [],
         }
-        raw_draft = {**draft_payload, "intentEvidence": evidence}
+        tool_payload = {"draft": dict(draft_payload), "intentEvidence": evidence}
         with self.SessionLocal() as db:
             conversation = AIConversation(
                 id=f"conversation-evidence-{suffix}",
@@ -101,7 +101,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 conversation_id=conversation.id,
                 run_id=f"run-evidence-{suffix}",
             )
-            output = handler(context, {"draft": raw_draft})
+            output = handler(context, tool_payload)
             self.assertNotIn("intentEvidence", output["draft"])
 
             class InjectionManager:
@@ -134,7 +134,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                     state=state,
                     injection_manager=InjectionManager(),
                     tool_name=tool_name,
-                    tool_payload={"draft": raw_draft},
+                    tool_payload=tool_payload,
                     output=output,
                     continuation={},
                     progressive_draft_publisher=publish,
