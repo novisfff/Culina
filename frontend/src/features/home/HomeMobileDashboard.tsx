@@ -114,7 +114,7 @@ function HomeRecommendationCards(props: {
             data-testid="home-recommendation-card"
           >
             <div className="mobile-dashboard-food-cover">
-              <MediaWithPlaceholder src={foodCoverUrl} alt="" />
+              <MediaWithPlaceholder src={foodCoverUrl} alt="" loading="eager" />
             </div>
             <div className="mobile-dashboard-food-body">
               <h3>

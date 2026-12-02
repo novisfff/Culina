@@ -441,7 +441,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
                       data-testid="home-recommendation-card"
                     >
                       <div className="dashboard-food-cover">
-                        <MediaWithPlaceholder src={resolveAssetUrl(coverUrl)} alt="" />
+                        <MediaWithPlaceholder src={resolveAssetUrl(coverUrl)} alt="" loading="eager" />
                       </div>
                       <div className="dashboard-food-body">
                         <h3>
