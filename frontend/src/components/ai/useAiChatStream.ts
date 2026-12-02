@@ -38,13 +38,13 @@ export function useAiChatStream(context: StreamMutationContext) {
       const conversationId = payload.conversation_id ?? conversationKey;
       if (handleInaccessibleStreamError(context, error, conversationId)) throw error;
       let operationResultPersisted = context.hasSuccessfulOperationResultForRun(payload.client_run_id);
-      if (!operationResultPersisted) {
-        try {
-          await context.refreshAfterApprovalSettled();
+      try {
+        await context.refreshAfterApprovalSettled();
+        if (!operationResultPersisted) {
           operationResultPersisted = context.hasSuccessfulOperationResultForRun(payload.client_run_id);
-        } catch {
-          // A failed refresh must not hide the original stream error.
         }
+      } catch {
+        // A failed refresh must not hide the original stream error.
       }
       context.stopThinking(payload.client_run_id);
       if (!operationResultPersisted) {

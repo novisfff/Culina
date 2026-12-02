@@ -141,11 +141,19 @@ export function buildUpdateMealLogPayload(args: {
   /** Defaults to the meal's current row_version for optimistic concurrency. */
   expectedRowVersion?: number;
 }): UpdateMealLogPayload {
-  const foodEntryRatings = args.meal.food_entries.map((entry) => ({
-    id: entry.id,
-    rating: parseMealRatingValue(args.entryRatings[entry.id] ?? ''),
-  }));
-  const ratedValues = foodEntryRatings
+  const evaluatedRatings = args.meal.food_entries.map((entry) => {
+    const beforeRating = typeof entry.rating === 'number' && Number.isFinite(entry.rating) ? entry.rating : null;
+    const nextRating = parseMealRatingValue(args.entryRatings[entry.id] ?? '');
+    return {
+      id: entry.id,
+      beforeRating,
+      rating: nextRating,
+    };
+  });
+  const changedFoodEntryRatings = evaluatedRatings
+    .filter((entry) => entry.rating !== entry.beforeRating)
+    .map(({ id, rating }) => ({ id, rating }));
+  const ratedValues = evaluatedRatings
     .map((entry) => entry.rating)
     .filter((rating): rating is number => rating !== null);
   const averageRating = ratedValues.length > 0 ? ratedValues.reduce((sum, rating) => sum + rating, 0) / ratedValues.length : null;
@@ -154,8 +162,10 @@ export function buildUpdateMealLogPayload(args: {
     expected_row_version: args.expectedRowVersion ?? args.meal.row_version,
     participant_user_ids: args.participants,
     notes: args.notes.trim(),
-    mood: averageRating == null ? '' : formatMealRatingValue(averageRating),
-    food_entry_ratings: foodEntryRatings,
+    mood: averageRating == null
+      ? (changedFoodEntryRatings.length > 0 ? '' : args.meal.mood)
+      : formatMealRatingValue(averageRating),
+    ...(changedFoodEntryRatings.length > 0 ? { food_entry_ratings: changedFoodEntryRatings } : {}),
     ...(args.mediaIds ? { media_ids: args.mediaIds } : {}),
   };
 }

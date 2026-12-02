@@ -14,6 +14,7 @@ from app.services.meal_log_versions import (
     bump_meal_log_collection,
     lock_meal_log_write_targets,
 )
+from app.services.meal_log_writes import meal_entries_affect_recipes
 
 
 def _rating(value: object) -> Decimal | None:
@@ -49,7 +50,6 @@ class MealRatingRevertAdapter:
             or not isinstance(payload.get("meal_log_id"), str)
             or type(payload.get("after_meal_log_row_version")) is not int
             or not isinstance(payload.get("entries"), list)
-            or not payload["entries"]
         ):
             raise AIRevertAdapterVersionUnsupported()
         entry_records: list[tuple[str, Decimal | None, Decimal | None]] = []
@@ -88,6 +88,8 @@ class MealRatingRevertAdapter:
                 cook_log_records.append((item["cook_log_id"], item["before_rating"]))
             if [item[0] for item in cook_log_records] != sorted({item[0] for item in cook_log_records}):
                 raise AIRevertAdapterVersionUnsupported()
+        if not entry_records and not cook_log_records:
+            raise AIRevertAdapterVersionUnsupported()
 
         try:
             locked = lock_meal_log_write_targets(
@@ -148,12 +150,18 @@ class MealRatingRevertAdapter:
             summary="撤销餐食记录评分变更",
         )
         context.db.flush()
+        affects_recipe = bool(cook_log_records) or meal_entries_affect_recipes(
+            context.db,
+            family_id=context.family_id,
+            entries=[entries[entry_id] for entry_id, _, _ in entry_records],
+            foods_by_id=locked.foods_by_id,
+        )
         return AIRevertResult(
             result_json={"restored": True},
             entities=({"id": meal_log.id, "label": "餐食记录", "operation": "update"},),
             cache_scopes=(
                 ("recipe", "meal_log", "ai_conversation")
-                if cook_log_records
+                if affects_recipe
                 else ("meal_log", "ai_conversation")
             ),
         )

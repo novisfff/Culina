@@ -674,6 +674,7 @@ def update_shopping_item(
     ingredient: Ingredient | None = None
     food: Food | None = None
     target_changed = False
+    before_done = bool(item.done)
 
     if content_fields:
         if has_target_field:
@@ -711,6 +712,21 @@ def update_shopping_item(
                 item.ingredient_id = None
                 item.food_id = None
 
+        if "done" in fields_set and payload.done is not None:
+            item.done = payload.done
+            if not target_changed:
+                # Reopening a completed ingredient item alongside reason/content
+                # edits must normalize legacy inherited unit/mode first, before
+                # applying and validating explicitly submitted fields below.
+                _sync_reopened_ingredient_shopping_item(
+                    db,
+                    family_id=family_id,
+                    item=item,
+                    before_done=before_done,
+                    locked_targets=effective_locked,
+                    user_id=user_id,
+                )
+
         if ingredient is not None:
             item.quantity_mode = ingredient.quantity_tracking_mode
             next_unit = (
@@ -744,8 +760,6 @@ def update_shopping_item(
             item.display_label = payload.display_label
         if "reason" in fields_set and payload.reason is not None:
             item.reason = payload.reason[:SHOPPING_REASON_MAX_LENGTH]
-        if "done" in fields_set and payload.done is not None:
-            item.done = payload.done
 
         resolved_quantity, resolved_unit = validate_shopping_quantity_and_unit(
             ingredient=ingredient,
@@ -762,7 +776,6 @@ def update_shopping_item(
             item.display_label = None
     else:
         if "done" in fields_set and payload.done is not None:
-            before_done = bool(item.done)
             item.done = payload.done
             _sync_reopened_ingredient_shopping_item(
                 db,

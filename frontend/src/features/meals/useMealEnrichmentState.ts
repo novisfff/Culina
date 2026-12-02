@@ -41,6 +41,7 @@ export function useMealEnrichmentState(args: {
   const [participants, setParticipants] = useState(args.meal.participant_user_ids);
   const [photos, setPhotos] = useState<MediaAsset[]>(() => args.meal.photos.slice(0, MAX_MEAL_PHOTOS));
   const [activePhoto, setActivePhoto] = useState<MediaAsset | null>(null);
+  const [baselineMeal, setBaselineMeal] = useState(args.meal);
   const [expectedRowVersion, setExpectedRowVersion] = useState(args.meal.row_version);
   const [staleMessage, setStaleMessage] = useState<string | null>(null);
   const mealIdRef = useRef(args.meal.id);
@@ -48,12 +49,14 @@ export function useMealEnrichmentState(args: {
 
   useEffect(() => {
     if (mealIdRef.current === args.meal.id) {
+      setBaselineMeal(args.meal);
       setEntryRatings((current) => mergeMealEntryRatingDraft({ meal: args.meal, current }));
       setExpectedRowVersion(args.meal.row_version);
       setStaleMessage(null);
       return;
     }
     mealIdRef.current = args.meal.id;
+    setBaselineMeal(args.meal);
     setNotes(args.meal.notes);
     setEntryRatings(buildMealEntryRatingDraft(args.meal));
     setParticipants(args.meal.participant_user_ids);
@@ -77,7 +80,7 @@ export function useMealEnrichmentState(args: {
     if (
       args.requireMeaningfulInput &&
       !hasMeaningfulMealLogInput({
-        meal: args.meal,
+        meal: baselineMeal,
         participants,
         notes,
         entryRatings,
@@ -89,7 +92,7 @@ export function useMealEnrichmentState(args: {
     }
 
     const payload = buildUpdateMealLogPayload({
-      meal: args.meal,
+      meal: baselineMeal,
       participants,
       notes,
       entryRatings,
@@ -104,9 +107,12 @@ export function useMealEnrichmentState(args: {
     } catch (reason) {
       if (isApiError(reason) && reason.status === 409) {
         const current = extractCurrentMeal(reason);
-        // Keep the user's draft (notes/ratings/participants/photos). Only advance
-        // expected_row_version so a reviewed resubmit can succeed — do not wipe draft.
+        // Keep the user's draft (notes/ratings/participants/photos). Advance the
+        // server baseline & expected_row_version so a reviewed resubmit diffs
+        // ratings against the latest server state and never drops local ratings.
         if (current) {
+          setBaselineMeal(current);
+          setEntryRatings((draft) => mergeMealEntryRatingDraft({ meal: current, current: draft }));
           setExpectedRowVersion(current.row_version);
         }
         const message = '这餐已被其他人更新，请查看最新内容后再保存';

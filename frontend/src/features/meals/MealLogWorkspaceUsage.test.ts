@@ -448,6 +448,18 @@ describe('MealLogWorkspace photo-first timeline', () => {
       expect(section.textContent).not.toContain('红烧肉');
     }
 
+    // Trigger a rating change on the result-linked meal's slider before saving.
+    const resultSlider = inlineSections[0]?.querySelector('[role="slider"]') as HTMLElement | null;
+    expect(resultSlider).not.toBeNull();
+    const pointerDown = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(pointerDown, 'clientX', { value: 100 });
+    Object.defineProperty(resultSlider!, 'getBoundingClientRect', {
+      value: () => ({ left: 0, width: 100, top: 0, height: 20, right: 100, bottom: 20 }),
+    });
+    await act(async () => {
+      resultSlider!.dispatchEvent(pointerDown);
+    });
+
     const saveButton = Array.from(document.querySelectorAll('.meal-inline-rating button')).find(
       (button) => button.textContent?.includes('保存评分') && !(button as HTMLButtonElement).disabled,
     ) as HTMLButtonElement;
@@ -460,9 +472,9 @@ describe('MealLogWorkspace photo-first timeline', () => {
       resultMeal.id,
       expect.objectContaining({
         expected_row_version: 5,
-        food_entry_ratings: expect.arrayContaining([
-          expect.objectContaining({ id: 'entry-result' }),
-        ]),
+        food_entry_ratings: [
+          { id: 'entry-result', rating: 5 },
+        ],
       }),
     );
     expect(updateMealLog).not.toHaveBeenCalledWith(selectedOlder.id, expect.anything());
