@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.registry import ToolRegistry
 from app.models.domain import MediaAsset
+from app.repos.media import populate_food_media_fallback
 from app.services.serializers import group_media_by_entity, serialize_media_reference
 
 
@@ -72,7 +73,15 @@ def entity_media_map(db, *, family_id: str, entity_types: set[str], entity_ids: 
             )
         )
     )
-    return group_media_by_entity(assets)
+    media_map = group_media_by_entity(assets)
+    if "food" in entity_types:
+        populate_food_media_fallback(
+            db,
+            family_id=family_id,
+            media_map=media_map,
+            food_ids=ids,
+        )
+    return media_map
 
 
 def first_entity_media(media_map: dict[tuple[str, str], list[MediaAsset]], entity_type: str, entity_id: str) -> dict[str, Any] | None:

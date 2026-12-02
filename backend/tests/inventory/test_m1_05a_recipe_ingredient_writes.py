@@ -540,7 +540,9 @@ def test_recipe_write_kernel_locks_validates_before_mutating_and_supports_ai_pen
     assert job.target_entity_id == updated.id
     assert job.bind_status == "bound"
 
-    food_images = list(
+    from app.repos.media import get_food_media_map
+
+    direct_food_images = list(
         db.scalars(
             select(MediaAsset).where(
                 MediaAsset.family_id == "family-1",
@@ -549,7 +551,14 @@ def test_recipe_write_kernel_locks_validates_before_mutating_and_supports_ai_pen
             )
         )
     )
-    assert len(food_images) == 1
+    assert direct_food_images == []
+    resolved_food_images = get_food_media_map(
+        db,
+        family_id="family-1",
+        food_ids=[created.synced_food.id],
+        foods=[created.synced_food],
+    ).get(("food", created.synced_food.id), [])
+    assert [asset.id for asset in resolved_food_images] == ["media-recipe-1"]
 
     meal_plan_jobs = list(
         db.scalars(

@@ -9,7 +9,11 @@
 
 ## 服务组成
 
-Compose 会启动以下服务：
+Culina 提供两套 Docker Compose 编排：
+
+### 1. 标准版（`docker-compose.yml`）
+
+适合完整启用对象存储与语义向量检索的部署，启动以下服务：
 
 - `mysql`：MySQL 8.4 数据库
 - `minio`：对象存储，保存上传图片和 AI 生成图片
@@ -17,6 +21,32 @@ Compose 会启动以下服务：
 - `migrate`：一次性初始化任务，等待 MySQL 就绪后串行执行 `alembic upgrade head` 并退出
 - `backend`：FastAPI 后端服务，等待 `migrate` 完成后以 `CULINA_AUTO_MIGRATE=false` 启动（单独运行镜像时默认仍可自动迁移）
 - `frontend`：nginx 托管 Vite 构建产物，并代理 `/api`（包括实时语音 WebSocket）到后端
+
+### 2. 极简自托管版（`docker-compose.lite.yml`）
+
+适合家庭 NAS / 单机低资源自托管场景，移除 `minio` 与 `qdrant`，仅启动 4 个服务：
+
+- `mysql`：MySQL 8.4 数据库
+- `migrate`：一次性 Alembic 迁移任务
+- `backend`：默认开启 `MEDIA_STORAGE_BACKEND=local`（持久化至卷 `culina_lite_media_data`）、`SEARCH_VECTOR_BACKEND=disabled`（纯 MySQL 关键词检索，不轮询 Qdrant、不标记检索降级）、`MODEL_USAGE_MODE=simple` 与 `DB_POOL_SIZE=8` / `DB_MAX_OVERFLOW=12`
+- `frontend`：nginx 前端与同源 `/api` 代理
+
+极简版在生产环境无需配置 `MINIO_ROOT_PASSWORD` 和 `QDRANT_API_KEY`。启动与停止命令：
+
+```bash
+npm run deploy:lite:up
+npm run deploy:lite:logs
+npm run deploy:lite:down
+```
+
+也可以在 `deploy/` 目录直接运行：
+
+```bash
+docker compose -f docker-compose.lite.yml up -d --build
+docker compose -f docker-compose.lite.yml down
+```
+
+注意：标准版与极简版使用各自独立的命名卷（`culina_*` 与 `culina_lite_*`），可直接复用同一份 `deploy/.env`（极简版编排已固定 `MEDIA_STORAGE_BACKEND=local`、`MEDIA_LOCAL_ROOT=/app/storage/media` 与 `SEARCH_VECTOR_BACKEND=disabled`，确保上传文件始终落入持久卷且不会因 `.env` 中的标准版项尝试连接 MinIO 或 Qdrant）。
 
 ## 配置
 

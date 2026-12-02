@@ -65,7 +65,12 @@ from app.services.search.vector_indexing import (
     system_embedding_attribution,
     write_profile_vector_handoff,
 )
-from app.services.search.vector_store import VectorStore, VectorStoreUnavailableError, build_vector_store
+from app.services.search.vector_store import (
+    VectorStore,
+    VectorStoreUnavailableError,
+    build_vector_store,
+    is_search_vector_backend_enabled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -444,6 +449,8 @@ def enqueue_document_for_family_profiles(
     its dedicated candidate price pointer regardless of later active reprices.
     """
 
+    if not is_search_vector_backend_enabled():
+        return ()
     if get_family_model_settings(db, family_id=document.family_id) is None:
         return ()
     settings = lock_family_model_settings(db, family_id=document.family_id)
@@ -749,12 +756,27 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
             )
         ),
     )
+    vector_backend_enabled = is_search_vector_backend_enabled()
+    is_point_delete = SearchIndexJob.vector_status == SEARCH_PROFILE_POINT_DELETE_PENDING
+    is_doc_delete = and_(
+        SearchIndexJob.search_profile_id.is_(None),
+        SearchIndexJob.vector_status == SEARCH_DOCUMENT_DELETE_PENDING,
+    )
     priority_order = case(
-        (and_(SearchIndexJob.status == "queued", SearchIndexJob.search_profile_id.is_(None)), 0),
-        (SearchIndexJob.status == "queued", 1),
-        (and_(SearchIndexJob.status == "failed", SearchIndexJob.search_profile_id.is_(None)), 2),
-        (SearchIndexJob.status == "running", 3),
-        else_=4,
+        (
+            and_(
+                SearchIndexJob.status == "queued",
+                SearchIndexJob.search_profile_id.is_(None),
+                ~is_doc_delete,
+            ),
+            0,
+        ),
+        (and_(is_point_delete, SearchIndexJob.status.in_(("queued", "failed"))), 1),
+        (and_(SearchIndexJob.status == "queued", is_doc_delete), 2),
+        (SearchIndexJob.status == "queued", 3),
+        (and_(SearchIndexJob.status == "failed", SearchIndexJob.search_profile_id.is_(None)), 4),
+        (SearchIndexJob.status == "running", 5),
+        else_=6,
     )
     is_unrecoverable_dispatch = or_(
         and_(
@@ -777,6 +799,7 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
             .where(
                 or_(
                     SearchIndexJob.search_profile_id.is_(None),
+                    is_point_delete,
                     FamilySearchProfile.status.in_(
                         (
                             FamilyModelSearchProfileStatus.PROVISIONING,
@@ -789,10 +812,14 @@ def claim_pending_search_index_jobs(db: Session, *, limit: int = 4) -> list[str]
                     # Failed Qdrant-only retries (durable embedding handoff or vector point/doc
                     # deletion) are partitioned cleanly from general retryable failures so every
                     # Qdrant failure enforces the backoff window and cannot starve canonical MySQL indexing.
+                    # When the vector backend is explicitly disabled, deletion drain tasks do not
+                    # hit Qdrant and should converge immediately without a 30s backoff wait.
                     and_(
                         SearchIndexJob.status == "failed",
                         is_qdrant_retry_state,
-                        retry_not_cooling_down,
+                        retry_not_cooling_down
+                        if vector_backend_enabled
+                        else or_(retry_not_cooling_down, is_point_delete, is_doc_delete),
                     ),
                     and_(
                         SearchIndexJob.status == "failed",
@@ -1012,6 +1039,12 @@ def _process_search_profile_point_deletion_job(
     )
     if snapshot is None:
         return
+    if vector_store is None and not is_search_vector_backend_enabled():
+        _finish_search_profile_point_deletion(
+            job_id,
+            session_factory=session_factory,
+        )
+        return
     store = vector_store or build_vector_store(
         get_settings(),
         qdrant_collection=snapshot.qdrant_collection,
@@ -1208,6 +1241,13 @@ def _process_search_document_deletion_job(
         session_factory=session_factory,
     )
     if snapshot is None:
+        return
+    if vector_store is None and not is_search_vector_backend_enabled():
+        _complete_search_document_deletion(
+            job_id,
+            snapshot=snapshot,
+            session_factory=session_factory,
+        )
         return
     if vector_store is not None and len(snapshot.profile_collections) > 1:
         raise ValueError("an explicit vector store requires exactly one search profile")
@@ -1410,6 +1450,18 @@ def _process_family_search_profile_job(
     an accounted send lacking durable vector output becomes terminal instead
     of being resent.
     """
+
+    if vector_store is None and not is_search_vector_backend_enabled():
+        with session_factory() as db:
+            job = db.scalar(
+                select(SearchIndexJob)
+                .where(SearchIndexJob.id == job_id)
+                .with_for_update()
+            )
+            if job is not None:
+                _finish_job_in_session(job, vector_status="skipped", now=utcnow())
+                db.commit()
+        return
 
     prepared = _prepare_profile_embedding_attempt(
         job_id,

@@ -245,3 +245,41 @@ def test_backend_entrypoint_routes_migrate_serve_and_custom_commands(
         timeout=5,
     )
     assert result.stdout.splitlines() == expected_lines
+
+
+def test_lite_compose_is_minimal_secure_and_uses_local_media_with_disabled_vector_backend() -> None:
+    lite = yaml.safe_load((REPOSITORY_ROOT / "deploy" / "docker-compose.lite.yml").read_text())
+
+    assert set(lite["services"].keys()) == {"mysql", "migrate", "backend", "frontend"}
+    assert "minio" not in lite["services"]
+    assert "qdrant" not in lite["services"]
+
+    mysql_service = lite["services"]["mysql"]
+    migrate_service = lite["services"]["migrate"]
+    backend_service = lite["services"]["backend"]
+    frontend_service = lite["services"]["frontend"]
+    backend_env = backend_service["environment"]
+
+    assert mysql_service["ports"] == ["127.0.0.1:${MYSQL_PORT:-3306}:3306"]
+    assert migrate_service["command"] == ["migrate"]
+    assert migrate_service["restart"] == "no"
+    assert migrate_service["depends_on"]["mysql"]["condition"] == "service_healthy"
+
+    assert backend_env["CULINA_AUTO_MIGRATE"] == "false"
+    assert backend_env["MEDIA_STORAGE_BACKEND"] == "local"
+    assert backend_env["MEDIA_LOCAL_ROOT"] == "/app/storage/media"
+    assert backend_env["SEARCH_VECTOR_BACKEND"] == "disabled"
+    assert backend_env["MODEL_USAGE_MODE"] == "${MODEL_USAGE_MODE:-simple}"
+    assert backend_env["DB_POOL_SIZE"] == "${DB_POOL_SIZE:-8}"
+    assert backend_env["DB_MAX_OVERFLOW"] == "${DB_MAX_OVERFLOW:-12}"
+    assert backend_env["ACCESS_TOKEN_EXPIRE_MINUTES"] == "${ACCESS_TOKEN_EXPIRE_MINUTES:-15}"
+    assert backend_env["REFRESH_SESSION_EXPIRE_DAYS"] == "${REFRESH_SESSION_EXPIRE_DAYS:-30}"
+    assert backend_env["REFRESH_ROTATION_GRACE_SECONDS"] == "${REFRESH_ROTATION_GRACE_SECONDS:-10}"
+    assert backend_service["depends_on"]["mysql"]["condition"] == "service_healthy"
+    assert backend_service["depends_on"]["migrate"]["condition"] == "service_completed_successfully"
+    assert f"culina_lite_media_data:{backend_env['MEDIA_LOCAL_ROOT']}" in backend_service["volumes"]
+    assert "culina_lite_backend_secrets:/app/storage/secrets" in backend_service["volumes"]
+
+    assert frontend_service["environment"]["TRUSTED_PROXY_CIDR"] == "${TRUSTED_PROXY_CIDR:-127.0.0.1/32}"
+    assert frontend_service["environment"]["MEDIA_MAX_UPLOAD_BYTES"] == backend_env["MEDIA_MAX_UPLOAD_BYTES"]
+    assert frontend_service["depends_on"]["backend"]["condition"] == "service_healthy"

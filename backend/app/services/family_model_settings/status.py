@@ -19,6 +19,7 @@ from app.models.family_model_settings import (
 )
 from app.repos.family_model_settings.profiles import get_family_model_settings
 from app.services.model_usage.simple_recorder import get_model_usage_mode
+from app.services.search.vector_store import is_search_vector_backend_enabled
 
 
 MemberCapabilityState = Literal[
@@ -127,7 +128,7 @@ def project_member_safe_ai_status(
                     family_id=family_id,
                     active_search_profile_id=settings.active_search_profile_id,
                 )
-                if binding.enabled
+                if binding.enabled and is_search_vector_backend_enabled()
                 else "unavailable"
             )
             continue

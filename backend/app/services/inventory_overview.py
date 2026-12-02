@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.enums import FoodType, IngredientQuantityTrackingMode, InventoryAvailabilityLevel
 from app.models.domain import Food, Ingredient, IngredientInventoryState, InventoryItem
 from app.services.food_stock_quantity import format_food_stock_quantity
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.services.ingredient_inventory_state import state_is_physically_present
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
 from app.services.serializers import serialize_media
@@ -240,13 +240,11 @@ def _food_rows(
             .order_by(Food.updated_at.desc(), Food.id)
         )
     )
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            db,
-            family_id=family_id,
-            entity_type="food",
-            entity_ids=[food.id for food in foods],
-        )
+    media_map = get_food_media_map(
+        db,
+        family_id=family_id,
+        food_ids=[food.id for food in foods],
+        foods=foods,
     )
     rows: list[dict[str, Any]] = []
     for food in foods:

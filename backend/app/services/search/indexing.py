@@ -15,7 +15,7 @@ from app.services.search.documents import (
     build_meal_plan_search_document,
     build_recipe_search_document,
 )
-from app.services.search.vector_store import VectorStore
+from app.services.search.vector_store import VectorStore, is_search_vector_backend_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ def delete_search_document(
     if document is None:
         return
 
-    if delete_vector:
+    if delete_vector and (vector_store is not None or is_search_vector_backend_enabled()):
         # The caller is usually deleting the domain row in the same
         # transaction. If no profile-scoped vector was ever materialized,
         # there is no external side effect to wait for and the canonical row

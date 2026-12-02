@@ -548,10 +548,12 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
         self.assertEqual(create_resp.status_code, 201, create_resp.text)
         recipe_id = create_resp.json()["id"]
 
+        from app.repos.media import get_food_media_map
+
         with self.SessionLocal() as db:
             linked_food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.recipe_id == recipe_id))
             assert linked_food is not None
-            food_assets = list(
+            direct_food_assets = list(
                 db.scalars(
                     select(MediaAsset).where(
                         MediaAsset.family_id == self.family.id,
@@ -560,7 +562,18 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     )
                 )
             )
-            self.assertEqual([asset.file_path for asset in food_assets], [create_media.file_path])
+            self.assertEqual(direct_food_assets, [])
+            resolved_food_assets = get_food_media_map(
+                db,
+                family_id=self.family.id,
+                food_ids=[linked_food.id],
+                foods=[linked_food],
+            ).get(("food", linked_food.id), [])
+            self.assertEqual([asset.file_path for asset in resolved_food_assets], [create_media.file_path])
+
+        foods_after_create = self.client.get("/api/foods").json()
+        linked_create_out = next(item for item in foods_after_create if item["recipe_id"] == recipe_id)
+        self.assertEqual([img["id"] for img in linked_create_out["images"]], [create_media.id])
 
         # 2. REST update_recipe with new already-succeeded pending_image_job_id and media_ids=[]
         update_resp = self.client.patch(
@@ -586,7 +599,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
         with self.SessionLocal() as db:
             linked_food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.recipe_id == recipe_id))
             assert linked_food is not None
-            food_assets = list(
+            direct_food_assets = list(
                 db.scalars(
                     select(MediaAsset).where(
                         MediaAsset.family_id == self.family.id,
@@ -595,7 +608,14 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     )
                 )
             )
-            self.assertEqual([asset.file_path for asset in food_assets], [update_media.file_path])
+            self.assertEqual(direct_food_assets, [])
+            resolved_food_assets = get_food_media_map(
+                db,
+                family_id=self.family.id,
+                food_ids=[linked_food.id],
+                foods=[linked_food],
+            ).get(("food", linked_food.id), [])
+            self.assertEqual([asset.file_path for asset in resolved_food_assets], [update_media.file_path])
 
             # 3. AI execute_recipe_draft create with already-succeeded pending_image_job_id
             ai_recipe = execute_recipe_draft(
@@ -621,7 +641,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
 
             ai_linked_food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.recipe_id == ai_recipe.id))
             assert ai_linked_food is not None
-            ai_food_assets = list(
+            ai_direct_food_assets = list(
                 db.scalars(
                     select(MediaAsset).where(
                         MediaAsset.family_id == self.family.id,
@@ -630,7 +650,14 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     )
                 )
             )
-            self.assertEqual([asset.file_path for asset in ai_food_assets], [ai_create_media.file_path])
+            self.assertEqual(ai_direct_food_assets, [])
+            ai_resolved_food_assets = get_food_media_map(
+                db,
+                family_id=self.family.id,
+                food_ids=[ai_linked_food.id],
+                foods=[ai_linked_food],
+            ).get(("food", ai_linked_food.id), [])
+            self.assertEqual([asset.file_path for asset in ai_resolved_food_assets], [ai_create_media.file_path])
 
     def test_food_writes_and_sync_modules_import_without_circular_dependency(self) -> None:
         backend_root = Path(__file__).resolve().parents[2]

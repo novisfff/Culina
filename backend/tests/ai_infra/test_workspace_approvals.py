@@ -1875,9 +1875,11 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 }
                 self.assertIn(recipe_reference.id, recipe_asset_ids)
                 self.assertIn(generated.id, recipe_asset_ids)
+                from app.repos.media import get_food_media_map
+
                 synced_food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.recipe_id == recipe_id))
                 assert synced_food is not None
-                synced_food_assets = list(
+                direct_food_assets = list(
                     db.scalars(
                         select(MediaAsset).where(
                             MediaAsset.family_id == self.family.id,
@@ -1886,6 +1888,13 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         )
                     )
                 )
+                self.assertEqual(direct_food_assets, [])
+                synced_food_assets = get_food_media_map(
+                    db,
+                    family_id=self.family.id,
+                    food_ids=[synced_food.id],
+                    foods=[synced_food],
+                ).get(("food", synced_food.id), [])
                 self.assertTrue(any(asset.source == MediaSource.UPLOAD for asset in synced_food_assets))
                 self.assertTrue(any(asset.source == MediaSource.AI and asset.reference_media_id == recipe_reference.id for asset in synced_food_assets))
 

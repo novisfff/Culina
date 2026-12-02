@@ -1111,7 +1111,9 @@ def test_attach_image_job_replay_is_idempotent_with_replace_anchor(db: Session) 
     db.refresh(recipe)
     assert ai_job.bind_status == "bound"
     assert recipe.row_version == 2
-    food_assets_first = list(
+    from app.repos.media import get_food_media_map
+
+    direct_food_assets_first = list(
         db.scalars(
             select(MediaAsset).where(
                 MediaAsset.family_id == "family-06a",
@@ -1120,10 +1122,17 @@ def test_attach_image_job_replay_is_idempotent_with_replace_anchor(db: Session) 
             )
         )
     )
-    assert len(food_assets_first) == 1
+    assert direct_food_assets_first == []
+    resolved_food_assets_first = get_food_media_map(
+        db,
+        family_id="family-06a",
+        food_ids=[synced_food.id],
+        foods=[synced_food],
+    ).get(("food", synced_food.id), [])
+    assert [asset.id for asset in resolved_food_assets_first] == [new_ai_photo.id]
 
     # Replaying attach on an already-bound job with replace_anchor_media_id must stay
-    # "bound", keep row_version unchanged, and avoid cloning another Food media row.
+    # "bound", keep row_version unchanged, and avoid cloning any Food media row.
     attach_image_generation_job_to_entity(
         db,
         family_id="family-06a",
@@ -1137,7 +1146,7 @@ def test_attach_image_job_replay_is_idempotent_with_replace_anchor(db: Session) 
     db.refresh(recipe)
     assert ai_job.bind_status == "bound"
     assert recipe.row_version == 2
-    food_assets_second = list(
+    direct_food_assets_second = list(
         db.scalars(
             select(MediaAsset).where(
                 MediaAsset.family_id == "family-06a",
@@ -1146,7 +1155,14 @@ def test_attach_image_job_replay_is_idempotent_with_replace_anchor(db: Session) 
             )
         )
     )
-    assert [asset.id for asset in food_assets_second] == [asset.id for asset in food_assets_first]
+    assert direct_food_assets_second == []
+    resolved_food_assets_second = get_food_media_map(
+        db,
+        family_id="family-06a",
+        food_ids=[synced_food.id],
+        foods=[synced_food],
+    ).get(("food", synced_food.id), [])
+    assert [asset.id for asset in resolved_food_assets_second] == [new_ai_photo.id]
 
     # Non-recipe/meal_log entity (e.g. food): replaying a previously bound AI image job
     # after the user uploaded a real photo must skip rather than overwrite/detach the upload.

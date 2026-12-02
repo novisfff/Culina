@@ -382,3 +382,59 @@ def test_startup_generates_a_local_keyring_before_any_credentials_exist(
             current_settings=empty_local_settings,
         )
     assert keyring_path.is_file()
+
+
+def test_maintenance_skips_qdrant_operations_when_vector_backend_is_disabled(
+    family_model_api: FamilyModelApiContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = family_model_api.create_profile(
+        idempotency_key="maintenance-vector-disabled-profile-1"
+    )
+    stale_time = utcnow() - timedelta(days=30)
+    search_profile = _search_profile(
+        family_model_api,
+        profile_id=profile["id"],
+        status=FamilyModelSearchProfileStatus.FAILED,
+        suffix="vec-disabled",
+        created_at=stale_time,
+    )
+    with family_model_api.session_factory() as db:
+        insert_ensure_collection_operation(db, search_profile=search_profile)
+        db.commit()
+
+    disabled_settings = SimpleNamespace(
+        search_vector_backend="disabled",
+        family_model_revoked_secret_retention_hours=24,
+        family_model_retired_collection_retention_days=7,
+    )
+    monkeypatch.setattr(
+        "app.services.family_model_settings.maintenance.get_settings",
+        lambda: disabled_settings,
+    )
+    monkeypatch.setattr(
+        "app.services.search.vector_store.get_settings",
+        lambda: disabled_settings,
+    )
+
+    with family_model_api.session_factory() as db:
+        maint_stats = maintain_family_model_settings(
+            db,
+            network_policy=family_model_api.policy,
+        )
+        assert maint_stats.queued_collection_deletes == 0
+        op_stats = process_family_model_resource_operations(db)
+        assert op_stats.completed == 0
+        assert op_stats.retried == 0
+        assert op_stats.suppressed == 0
+
+        pending_ops = list(
+            db.scalars(
+                select(FamilyModelResourceOperation).where(
+                    FamilyModelResourceOperation.family_id_snapshot == "family-a"
+                )
+            )
+        )
+        assert len(pending_ops) == 1
+        assert pending_ops[0].status is FamilyModelResourceOperationStatus.PENDING
+        assert pending_ops[0].attempt_count == 0

@@ -59,7 +59,10 @@ from app.services.family_model_settings.drafts import (
     _safe_payload_from_raw,
 )
 from app.services.family_model_settings.search_profiles import seed_search_profile_documents
-from app.services.search.vector_store import build_vector_store
+from app.services.search.vector_store import (
+    build_vector_store,
+    is_search_vector_backend_enabled,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -289,10 +292,14 @@ def maintain_family_model_settings(
         cutoff=current
         - timedelta(hours=app_settings.family_model_revoked_secret_retention_hours),
     )
-    queued = queue_expired_search_profile_cleanup_tombstones(
-        db,
-        cutoff=current
-        - timedelta(days=app_settings.family_model_retired_collection_retention_days),
+    queued = (
+        queue_expired_search_profile_cleanup_tombstones(
+            db,
+            cutoff=current
+            - timedelta(days=app_settings.family_model_retired_collection_retention_days),
+        )
+        if is_search_vector_backend_enabled(app_settings)
+        else 0
     )
     return FamilyModelMaintenanceStats(
         destroyed_secrets=len(destroyed),
@@ -494,6 +501,8 @@ def process_family_model_resource_operations(
 
     if limit <= 0:
         raise ValueError("family model resource operation limit must be positive")
+    if qdrant_admin is None and not is_search_vector_backend_enabled():
+        return ResourceOperationProcessingStats()
     current = now or utcnow()
     admin = qdrant_admin or VectorStoreCollectionAdmin()
     if db is not None:

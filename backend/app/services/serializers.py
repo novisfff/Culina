@@ -389,6 +389,9 @@ serialize_recipe_plan_item = serialize_food_plan_item
 
 
 def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]]) -> dict:
+    food_media = media_map.get(("food", food.id))
+    if not food_media and food.recipe_id:
+        food_media = media_map.get(("recipe", food.recipe_id))
     return {
         "id": food.id,
         "family_id": food.family_id,
@@ -401,7 +404,7 @@ def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]
         "source_name": food.source_name,
         "purchase_source": food.purchase_source,
         "scene": food.scene,
-        "images": [serialize_media(asset) for asset in media_map.get(("food", food.id), [])],
+        "images": [serialize_media(asset) for asset in (food_media or [])],
         "notes": food.notes,
         "routine_note": food.routine_note,
         "price": float(food.price) if food.price is not None else None,
