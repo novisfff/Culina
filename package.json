@@ -42,6 +42,7 @@
     "backend:test:service": "cd backend && .venv/bin/python scripts/run_ci_test_group.py service",
     "backend:test:ai": "cd backend && .venv/bin/python scripts/run_ci_test_group.py ai",
     "backend:test:ai-evals": "cd backend && .venv/bin/python scripts/run_ci_test_group.py ai_evals",
+    "backend:bench:ai-harness": "cd backend && PYTHONPATH=. .venv/bin/python scripts/run_ai_harness_benchmark.py",
     "backend:test:family-model-settings": "cd backend && .venv/bin/python scripts/run_ci_test_group.py family_model_settings -q",
     "backend:test:model-usage": "cd backend && .venv/bin/python scripts/run_ci_test_group.py model_usage -q",
     "backend:check:ai-evals": "cd backend && .venv/bin/python scripts/check_ai_skill_eval_report.py --report .artifacts/ai-skill-eval-report.json --thresholds ai_eval_thresholds.json --cases tests/ai_evals/cases/core.jsonl",

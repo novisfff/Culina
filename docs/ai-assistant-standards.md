@@ -494,3 +494,13 @@ CULINA_AI_EVAL_REPORT_PATH=.artifacts/ai-skill-eval-report.json npm run backend:
 npm run backend:check:ai-evals
 npm --prefix frontend test -- src/lib/aiWorkspaceContracts.test.ts
 ```
+
+### Agent Harness 合成端到端基准（本地波次对照，非阻塞 CI）
+
+- 三个家庭中性高压合成场景位于 `backend/tests/ai_evals/cases/v2_baseline.jsonl`（今晚吃什么 / 做菜页暂停计时器并切到下一步 / 排五天晚餐并改周三两人份及缺料待买），与 `core.jsonl` 确定性 CI 门禁分离。
+- `pytest` 与 `--mode dry-run` 必须保持 100% 离线确定性；`--mode real` 仅限开发者在本地显式设置 `CULINA_BENCHMARK_ADAPTER`、`CULINA_BENCHMARK_BASE_URL`、`CULINA_BENCHMARK_MODEL`、`CULINA_BENCHMARK_API_KEY` 后手动执行，报告落盘于 `backend/.artifacts/` 且不提交凭据或本地产物，并通过 `compare` 子命令生成波次前后量化对照。
+
+```bash
+npm run backend:bench:ai-harness -- run --mode dry-run --samples 1 --output backend/.artifacts/harness-dry-run.json --force
+npm run backend:bench:ai-harness -- compare --baseline backend/.artifacts/harness-baseline-wave0.json --candidate backend/.artifacts/harness-wave1.json
+```
