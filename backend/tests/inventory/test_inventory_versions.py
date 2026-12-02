@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -15,6 +15,7 @@ from app.core.enums import (
     IngredientQuantityTrackingMode,
     InventoryAvailabilityLevel,
     InventoryStatus,
+    InventoryTargetType,
 )
 from app.models.domain import (
     Base,
@@ -323,6 +324,70 @@ def test_lock_inventory_targets_orders_and_rejects_missing(db: Session) -> None:
             family_id="family-version",
             inventory_item_ids=[item.id, "inventory-missing"],
         )
+
+
+def test_lock_inventory_targets_does_not_reselect_locked_parents(db: Session) -> None:
+    """Locking InventoryItem rows must reuse already-locked parents without secondary selectinload SELECTs."""
+    ingredient = _reload_ingredient(db)
+    ingredient_item = create_inventory_batch(
+        db,
+        family_id="family-version",
+        user_id="user-version",
+        ingredient=ingredient,
+        quantity=Decimal("3"),
+        unit="个",
+        status=InventoryStatus.FRESH,
+        purchase_date=date(2026, 7, 1),
+        expiry_date=None,
+        storage_location="冷藏",
+    )
+    food_item = InventoryItem(
+        id="inventory-food-lock-check",
+        family_id="family-version",
+        target_type=InventoryTargetType.FOOD.value,
+        ingredient_id=None,
+        food_id="food-yogurt",
+        quantity=Decimal("4"),
+        consumed_quantity=Decimal("0"),
+        disposed_quantity=Decimal("0"),
+        unit="杯",
+        entered_quantity=Decimal("4"),
+        entered_unit="杯",
+        status=InventoryStatus.FRESH,
+        purchase_date=date(2026, 7, 1),
+        expiry_date=None,
+        storage_location="冷藏",
+        created_by="user-version",
+        updated_by="user-version",
+    )
+    db.add(food_item)
+    db.commit()
+
+    statements: list[str] = []
+
+    def _record_sql(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", _record_sql)
+    try:
+        locked = lock_inventory_targets(
+            db,
+            family_id="family-version",
+            ingredient_ids=[ingredient.id],
+            food_ids=["food-yogurt"],
+            inventory_item_ids=[ingredient_item.id, food_item.id],
+        )
+        assert locked.inventory_items[ingredient_item.id].ingredient is locked.ingredients[ingredient.id]
+        assert locked.inventory_items[food_item.id].food is locked.foods["food-yogurt"]
+        assert not db.dirty
+    finally:
+        event.remove(engine, "before_cursor_execute", _record_sql)
+
+    ingredient_selects = [stmt for stmt in statements if "FROM ingredients" in stmt]
+    food_selects = [stmt for stmt in statements if "FROM foods" in stmt]
+    assert len(ingredient_selects) == 1, ingredient_selects
+    assert len(food_selects) == 1, food_selects
 
 
 def test_lock_inventory_targets_allows_optional_missing_state_and_returns_existing_state(
