@@ -25,6 +25,7 @@ from app.core.enums import (
 from app.db.session import get_db
 from app.main import app
 from app.models.domain import (
+    AIImageGenerationJob,
     Base,
     Family,
     Food,
@@ -33,6 +34,7 @@ from app.models.domain import (
     InventoryItem,
     MealLog,
     MealLogFood,
+    MediaAsset,
     Membership,
     Recipe,
     RecipeCookLog,
@@ -1377,6 +1379,207 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
             assert restored_entry is not None and restored_cook is not None
             self.assertEqual(restored_entry.rating, Decimal("4.0"))
             self.assertEqual(restored_cook.rating, 5)
+
+    def test_patch_meal_log_with_bound_or_pending_succeeded_image_job_preserves_edits_and_bumps_once(
+        self,
+    ) -> None:
+        from app.core.enums import MediaSource
+
+        with self.SessionLocal() as db:
+            food = Food(
+                id="food-patch-img-preserve",
+                family_id=self.family.id,
+                name="青椒肉丝",
+                type=FoodType.SELF_MADE,
+                category="家常菜",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            meal_log = MealLog(
+                id="meal-patch-img-preserve",
+                family_id=self.family.id,
+                date=date(2026, 12, 1),
+                meal_type=MealType.LUNCH,
+                participant_user_ids=[self.user.id],
+                notes="旧备注",
+                mood="一般",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            entry = MealLogFood(
+                id="entry-patch-img-preserve",
+                meal_log_id=meal_log.id,
+                food_id=food.id,
+                servings=Decimal("1"),
+                note="",
+                rating=None,
+            )
+            bound_photo = MediaAsset(
+                id="photo-bound-replay",
+                family_id=self.family.id,
+                name="bound.svg",
+                url="/media/bound.svg",
+                file_path=f"{self.family.id}/bound.svg",
+                source=MediaSource.AI,
+                alt="bound",
+                entity_type="meal_log",
+                entity_id=meal_log.id,
+                created_by=self.user.id,
+            )
+            bound_job = AIImageGenerationJob(
+                id="job-bound-replay",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                status="succeeded",
+                bind_status="bound",
+                target_entity_type="meal_log",
+                target_entity_id=meal_log.id,
+                generated_media_id=bound_photo.id,
+                request_payload={"mode": "text", "entity_type": "meal_log"},
+            )
+            pending_photo = MediaAsset(
+                id="photo-pending-bind",
+                family_id=self.family.id,
+                name="pending.svg",
+                url="/media/pending.svg",
+                file_path=f"{self.family.id}/pending.svg",
+                source=MediaSource.AI,
+                alt="pending",
+                entity_type=None,
+                entity_id=None,
+                created_by=self.user.id,
+            )
+            pending_job = AIImageGenerationJob(
+                id="job-pending-succeeded",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                status="succeeded",
+                bind_status="pending",
+                target_entity_type="meal_log",
+                target_entity_id=meal_log.id,
+                generated_media_id=pending_photo.id,
+                request_payload={"mode": "text", "entity_type": "meal_log", "bind_strategy": "append"},
+            )
+            db.add_all([food, meal_log, entry, bound_photo, bound_job, pending_photo, pending_job])
+            db.commit()
+            initial_version = int(meal_log.row_version)
+
+        # 1. Replaying an already-bound job during PATCH must preserve notes/mood/ratings and bump row_version once.
+        res_bound = self.client.patch(
+            f"/api/meal-logs/{meal_log.id}",
+            json={
+                "expected_row_version": initial_version,
+                "notes": "重放已绑图后的新备注",
+                "mood": "4.5 分",
+                "food_entry_ratings": [{"id": entry.id, "rating": 4.5}],
+                "pending_image_job_id": bound_job.id,
+            },
+        )
+        self.assertEqual(res_bound.status_code, 200, res_bound.text)
+        body_bound = res_bound.json()
+        self.assertEqual(body_bound["notes"], "重放已绑图后的新备注")
+        self.assertEqual(body_bound["mood"], "4.5 分")
+        self.assertEqual(body_bound["food_entries"][0]["rating"], 4.5)
+        self.assertEqual(body_bound["row_version"], initial_version + 1)
+        self.assertEqual([photo["id"] for photo in body_bound["photos"]], [bound_photo.id])
+
+        # 2. Binding a newly succeeded pending job during PATCH must also preserve outer edits and bump row_version once.
+        res_pending = self.client.patch(
+            f"/api/meal-logs/{meal_log.id}",
+            json={
+                "expected_row_version": initial_version + 1,
+                "notes": "首次绑图后的新备注",
+                "mood": "5 分",
+                "food_entry_ratings": [{"id": entry.id, "rating": 5.0}],
+                "pending_image_job_id": pending_job.id,
+            },
+        )
+        self.assertEqual(res_pending.status_code, 200, res_pending.text)
+        body_pending = res_pending.json()
+        self.assertEqual(body_pending["notes"], "首次绑图后的新备注")
+        self.assertEqual(body_pending["mood"], "5 分")
+        self.assertEqual(body_pending["food_entries"][0]["rating"], 5.0)
+        self.assertEqual(body_pending["row_version"], initial_version + 2)
+        self.assertEqual(
+            sorted(photo["id"] for photo in body_pending["photos"]),
+            sorted([bound_photo.id, pending_photo.id]),
+        )
+
+    def test_patch_meal_log_notes_only_without_ratings_preserves_legacy_cook_log_rating(
+        self,
+    ) -> None:
+        with self.SessionLocal() as db:
+            recipe = Recipe(
+                id="recipe-notes-preserve-legacy",
+                family_id=self.family.id,
+                title="糖醋里脊",
+                servings=2,
+                prep_minutes=25,
+                difficulty=Difficulty.MEDIUM,
+                tips="",
+                scene_tags=[],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            food = Food(
+                id="food-notes-preserve-legacy",
+                family_id=self.family.id,
+                name="糖醋里脊",
+                type=FoodType.SELF_MADE,
+                category="家常菜",
+                recipe_id=recipe.id,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            meal_log = MealLog(
+                id="meal-notes-preserve-legacy",
+                family_id=self.family.id,
+                date=date(2026, 12, 1),
+                meal_type=MealType.DINNER,
+                participant_user_ids=[self.user.id],
+                notes="",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            entry = MealLogFood(
+                id="entry-notes-preserve-legacy",
+                meal_log_id=meal_log.id,
+                food_id=food.id,
+                servings=Decimal("1"),
+                note="",
+                rating=None,
+            )
+            cook_log = RecipeCookLog(
+                id="cook-notes-preserve-legacy",
+                family_id=self.family.id,
+                recipe_id=recipe.id,
+                meal_log_id=meal_log.id,
+                cook_date=date(2026, 12, 1),
+                meal_type=MealType.DINNER,
+                servings=Decimal("2"),
+                result_note="",
+                adjustments="",
+                rating=5,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([recipe, food, meal_log, entry, cook_log])
+            db.commit()
+            version = int(meal_log.row_version)
+
+        res = self.client.patch(
+            f"/api/meal-logs/{meal_log.id}",
+            json={
+                "expected_row_version": version,
+                "notes": "只补一句备注",
+            },
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        with self.SessionLocal() as db:
+            persisted_cook = db.get(RecipeCookLog, cook_log.id)
+            assert persisted_cook is not None
+            self.assertEqual(persisted_cook.rating, 5)
 
 
 if __name__ == "__main__":

@@ -417,3 +417,35 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
             self.assertEqual(synced["flavor_tags"], ["清淡", "快手"])
             self.assertEqual(synced["suitable_meal_types"], ["lunch", "dinner"])
             self.assertEqual(synced["routine_note"], "适合带饭")
+
+        def test_update_recipe_deletes_children_by_primary_key_when_probed(self) -> None:
+            from unittest.mock import patch
+
+            from app.models.domain import RecipeStep
+            from app.services.recipe_writes import _delete_recipe_children_by_pk
+
+            with self.SessionLocal() as db:
+                created_recipe = self.create_recipe()
+                recipe_id = created_recipe["id"]
+
+                executed_sql: list[str] = []
+                original_execute = db.execute
+
+                def tracking_execute(statement, *args, **kwargs):
+                    executed_sql.append(str(statement))
+                    return original_execute(statement, *args, **kwargs)
+
+                with patch.object(db, "execute", side_effect=tracking_execute):
+                    _delete_recipe_children_by_pk(db, RecipeStep, recipe_id=recipe_id)
+                db.commit()
+
+                delete_sql = [sql for sql in executed_sql if sql.upper().startswith("DELETE")]
+                self.assertEqual(len(delete_sql), 1)
+                self.assertIn("recipe_steps.id IN", delete_sql[0])
+                self.assertNotIn("recipe_steps.recipe_id", delete_sql[0])
+
+                # Empty child set issues zero DELETE statements when probed.
+                executed_sql.clear()
+                with patch.object(db, "execute", side_effect=tracking_execute):
+                    _delete_recipe_children_by_pk(db, RecipeStep, recipe_id=recipe_id)
+                self.assertFalse(any(sql.upper().startswith("DELETE") for sql in executed_sql))

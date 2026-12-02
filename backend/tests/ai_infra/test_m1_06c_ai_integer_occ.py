@@ -1370,3 +1370,70 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
             definition.input_schema,
             location="meal_log.create_draft input",
         )
+
+    def test_meal_log_operation_create_passes_tool_executor_output_validation(self) -> None:
+        from app.ai.tools.base import ToolContext
+        from app.ai.tools.executor import ToolExecutor
+        from app.services.ai_operations.meal_logs import execute_meal_log_draft
+
+        with self.SessionLocal() as db:
+            food = Food(
+                id="food-op-create-tool",
+                family_id=self.family.id,
+                name="清炒西兰花",
+                type=FoodType.SELF_MADE,
+                category="家常菜",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(food)
+            db.commit()
+
+            executor = ToolExecutor(
+                build_workspace_tool_registry(),
+                ToolContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-op-create-tool",
+                    run_id="run-op-create-tool",
+                ),
+            )
+            result = executor.call(
+                "meal_log.create_draft",
+                {
+                    "draft": {
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": date.today().isoformat(),
+                            "mealType": "dinner",
+                            "foods": [
+                                {
+                                    "foodId": food.id,
+                                    "name": food.name,
+                                    "servings": 1,
+                                    "note": "少盐",
+                                }
+                            ],
+                        },
+                    }
+                },
+            )
+            draft = result["draft"]
+            self.assertEqual(draft["schemaVersion"], "meal_log_operation.v1")
+            self.assertEqual(draft["action"], "create")
+            self.assertNotIn("draftType", draft["payload"])
+            self.assertNotIn("schemaVersion", draft["payload"])
+            self.assertEqual(result["itemCount"], 1)
+
+            created_entity, entity_ids = execute_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=draft,
+            )
+            db.commit()
+            self.assertEqual(len(entity_ids), 1)
+            self.assertEqual(created_entity["food_entries"][0]["food_id"], food.id)

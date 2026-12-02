@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import InvalidOperation, ROUND_HALF_UP, Decimal
 
@@ -42,6 +42,72 @@ class MealEntryRatingUpdate:
 class MealEntryRatingsResult:
     changed_entries: list[tuple[MealLogFood, Decimal | None]]
     cleared_cook_logs: list[tuple[RecipeCookLog, int]]
+    affected_entry_ids: set[str] = field(default_factory=set)
+    affected_recipe_ids: set[str] = field(default_factory=set)
+
+
+def resolve_meal_entry_recipe_id(
+    db: Session,
+    *,
+    family_id: str,
+    entry: MealLogFood,
+    foods_by_id: Mapping[str, Food] | None = None,
+) -> str | None:
+    food = foods_by_id.get(entry.food_id) if foods_by_id else None
+    if food is None and _is_attr_loaded(entry, "food"):
+        food = entry.food
+    if food is not None:
+        return food.recipe_id
+    return db.scalar(
+        select(Food.recipe_id).where(
+            Food.family_id == family_id,
+            Food.id == entry.food_id,
+        )
+    )
+
+
+def meal_entries_affect_recipes(
+    db: Session,
+    *,
+    family_id: str,
+    entries: Sequence[MealLogFood],
+    foods_by_id: Mapping[str, Food] | None = None,
+) -> bool:
+    for entry in entries:
+        if resolve_meal_entry_recipe_id(
+            db,
+            family_id=family_id,
+            entry=entry,
+            foods_by_id=foods_by_id,
+        ):
+            return True
+    return False
+
+
+def linked_rated_cook_log_recipe_ids(
+    db: Session,
+    *,
+    family_id: str,
+    meal_log_id: str,
+    recipe_ids: Sequence[str],
+) -> set[str]:
+    unique_recipe_ids = sorted({recipe_id for recipe_id in recipe_ids if recipe_id})
+    if not unique_recipe_ids:
+        return set()
+    return {
+        str(recipe_id)
+        for recipe_id in db.scalars(
+            select(RecipeCookLog.recipe_id)
+            .where(
+                RecipeCookLog.family_id == family_id,
+                RecipeCookLog.meal_log_id == meal_log_id,
+                RecipeCookLog.recipe_id.in_(unique_recipe_ids),
+                RecipeCookLog.rating.is_not(None),
+            )
+            .distinct()
+        )
+        if recipe_id
+    }
 
 
 def canonicalize_meal_rating(value: Decimal | float | int | None) -> Decimal | None:
@@ -296,26 +362,27 @@ def apply_meal_log_entry_ratings(
         final_ratings_by_entry_id[item.entry_id] = canonicalize_meal_rating(item.rating)
 
     changed_entries: list[tuple[MealLogFood, Decimal | None]] = []
+    affected_entry_ids: set[str] = set()
+    affected_recipe_ids: set[str] = set()
     cleared_recipe_ids: set[str] = set()
+    cleared_entry_ids_by_recipe_id: dict[str, set[str]] = {}
     for entry_id, next_rating in final_ratings_by_entry_id.items():
         entry = entries_by_id[entry_id]
         before_rating = canonicalize_meal_rating(entry.rating)
+        recipe_id = resolve_meal_entry_recipe_id(
+            db,
+            family_id=meal_log.family_id,
+            entry=entry,
+        )
         if before_rating != next_rating:
             changed_entries.append((entry, before_rating))
-        entry.rating = next_rating
-        if next_rating is None:
-            recipe_id: str | None = None
-            if _is_attr_loaded(entry, "food") and entry.food is not None:
-                recipe_id = entry.food.recipe_id
-            else:
-                recipe_id = db.scalar(
-                    select(Food.recipe_id).where(
-                        Food.family_id == meal_log.family_id,
-                        Food.id == entry.food_id,
-                    )
-                )
+            affected_entry_ids.add(entry.id)
             if recipe_id:
-                cleared_recipe_ids.add(recipe_id)
+                affected_recipe_ids.add(recipe_id)
+        entry.rating = next_rating
+        if next_rating is None and recipe_id:
+            cleared_recipe_ids.add(recipe_id)
+            cleared_entry_ids_by_recipe_id.setdefault(recipe_id, set()).add(entry.id)
 
     cleared_cook_logs: list[tuple[RecipeCookLog, int]] = []
     if cleared_recipe_ids:
@@ -335,10 +402,14 @@ def apply_meal_log_entry_ratings(
         for cook_log in linked_cook_logs:
             assert cook_log.rating is not None
             cleared_cook_logs.append((cook_log, int(cook_log.rating)))
+            affected_recipe_ids.add(cook_log.recipe_id)
+            affected_entry_ids.update(cleared_entry_ids_by_recipe_id.get(cook_log.recipe_id, ()))
             cook_log.rating = None
             cook_log.updated_by = actor_user_id
 
     return MealEntryRatingsResult(
         changed_entries=changed_entries,
         cleared_cook_logs=cleared_cook_logs,
+        affected_entry_ids=affected_entry_ids,
+        affected_recipe_ids=affected_recipe_ids,
     )

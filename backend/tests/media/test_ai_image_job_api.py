@@ -606,6 +606,124 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
             self.assertEqual(retry_ok.status_code, 202)
             self.assertEqual(retry_ok.json()["status"], "queued")
 
+    def test_bind_generated_asset_defers_existence_check_to_current_locking_read(self) -> None:
+        from app.ai.images.jobs import attach_image_generation_job_to_entity
+        from app.core.enums import Difficulty
+        from app.models.domain import Recipe
+        from app.services.media import get_media_asset as real_get_media_asset
+
+        with self.SessionLocal() as db:
+            recipe = Recipe(
+                id="recipe-stale-snapshot-bind",
+                family_id="family-test",
+                title="蒜蓉粉丝蒸扇贝",
+                servings=2,
+                prep_minutes=20,
+                difficulty=Difficulty.MEDIUM,
+                tips="",
+                scene_tags=[],
+                created_by="user-test",
+                updated_by="user-test",
+            )
+            generated = MediaAsset(
+                id="photo-stale-snapshot-gen",
+                family_id="family-test",
+                name="gen.svg",
+                url="/media/gen.svg",
+                file_path="family-test/gen.svg",
+                source=MediaSource.AI,
+                alt="gen",
+                entity_type="recipe",
+                entity_id=recipe.id,
+                created_by="user-test",
+            )
+            job = AIImageGenerationJob(
+                id="job-stale-snapshot-bound",
+                family_id="family-test",
+                user_id="user-test",
+                status="succeeded",
+                bind_status="bound",
+                target_entity_type="recipe",
+                target_entity_id=recipe.id,
+                generated_media_id=generated.id,
+                request_payload={"mode": ImageGenerationMode.TEXT.value, "entity_type": "recipe"},
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+            db.add_all([recipe, generated, job])
+            db.commit()
+
+            # Simulate an already-open REPEATABLE READ snapshot where plain SELECT (for_update=False)
+            # cannot see the newly committed MediaAsset, while locking read (for_update=True) can.
+            def snapshot_blind_get_media_asset(session, *, family_id, media_id, for_update=False):
+                if not for_update and media_id == generated.id:
+                    return None
+                return real_get_media_asset(
+                    session,
+                    family_id=family_id,
+                    media_id=media_id,
+                    for_update=for_update,
+                )
+
+            with patch("app.ai.images.jobs.get_media_asset", side_effect=snapshot_blind_get_media_asset):
+                replayed = attach_image_generation_job_to_entity(
+                    db,
+                    family_id="family-test",
+                    job_id=job.id,
+                    entity_type="recipe",
+                    entity_id=recipe.id,
+                    bump_parent=False,
+                    locked_target=recipe,
+                )
+            self.assertIsNotNone(replayed)
+            assert replayed is not None
+            self.assertEqual(replayed.bind_status, "bound")
+
+            # Also verify first-time bind of a newly succeeded job succeeds via for_update=True PK read.
+            generated.entity_type = None
+            generated.entity_id = None
+            job.bind_status = "pending"
+            db.commit()
+
+            with patch("app.ai.images.jobs.get_media_asset", side_effect=snapshot_blind_get_media_asset):
+                bound = attach_image_generation_job_to_entity(
+                    db,
+                    family_id="family-test",
+                    job_id=job.id,
+                    entity_type="recipe",
+                    entity_id=recipe.id,
+                    bump_parent=False,
+                    locked_target=recipe,
+                )
+            self.assertIsNotNone(bound)
+            assert bound is not None
+            self.assertEqual(bound.bind_status, "bound")
+            db.refresh(generated)
+            self.assertEqual(generated.entity_type, "recipe")
+            self.assertEqual(generated.entity_id, recipe.id)
+
+    def test_list_target_assets_for_update_avoids_empty_range_lock(self) -> None:
+        from app.ai.images.jobs import _list_target_assets
+
+        with self.SessionLocal() as db:
+            executed_sql: list[str] = []
+            original_scalars = db.scalars
+
+            def tracking_scalars(statement, *args, **kwargs):
+                executed_sql.append(str(statement))
+                return original_scalars(statement, *args, **kwargs)
+
+            with patch.object(db, "scalars", side_effect=tracking_scalars):
+                assets = _list_target_assets(
+                    db,
+                    family_id="family-test",
+                    entity_type="recipe",
+                    entity_id="recipe-with-no-media",
+                    for_update=True,
+                )
+            self.assertEqual(assets, [])
+            self.assertFalse(any("FOR UPDATE" in sql.upper() for sql in executed_sql))
+
 
 if __name__ == "__main__":
     unittest.main()

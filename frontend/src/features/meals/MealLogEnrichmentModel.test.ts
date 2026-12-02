@@ -79,10 +79,47 @@ describe('MealLogEnrichmentModel', () => {
       mood: '4.5 分',
       food_entry_ratings: [
         { id: 'entry-1', rating: 4.5 },
-        { id: 'entry-2', rating: null },
       ],
       media_ids: ['media-1'],
     });
+  });
+
+  it('omits food_entry_ratings when editing notes or participants without modifying ratings', () => {
+    const payload = buildUpdateMealLogPayload({
+      meal: makeMealLog({
+        food_entries: [
+          { id: 'entry-1', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: null },
+          { id: 'entry-2', food_id: 'food-2', food_name: '米饭', servings: 1, note: '', rating: 4 },
+        ],
+      }),
+      participants: ['user-1'],
+      notes: '补充备注不改评分',
+      entryRatings: { 'entry-1': '', 'entry-2': '4' },
+    });
+
+    expect(payload).toEqual({
+      expected_row_version: 1,
+      participant_user_ids: ['user-1'],
+      notes: '补充备注不改评分',
+      mood: '4 分',
+    });
+    expect('food_entry_ratings' in payload).toBe(false);
+  });
+
+  it('includes null rating only when explicitly clearing a previously rated entry', () => {
+    const payload = buildUpdateMealLogPayload({
+      meal: makeMealLog({
+        food_entries: [
+          { id: 'entry-1', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: 4.5 },
+          { id: 'entry-2', food_id: 'food-2', food_name: '米饭', servings: 1, note: '', rating: null },
+        ],
+      }),
+      participants: [],
+      notes: '',
+      entryRatings: { 'entry-1': '', 'entry-2': '' },
+    });
+
+    expect(payload.food_entry_ratings).toEqual([{ id: 'entry-1', rating: null }]);
   });
 
   it('detects enriched meals from notes, photos, or dish ratings', () => {

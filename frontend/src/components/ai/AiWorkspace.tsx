@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { invalidateAfterAiApprovalSettled, invalidateAfterAiMessageSent } from '../../api/cacheInvalidation';
+import { invalidateAfterAiApprovalSettled, invalidateAfterAiMessageSent, invalidateAfterAiOperationSettled } from '../../api/cacheInvalidation';
 import { api, isApiError } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
 import type {
@@ -57,6 +57,7 @@ import {
   messagePartKey,
   mergeMessagePart,
   hasSuccessfulOperationResult,
+  collectSettledOperationCacheScopes,
   isSuccessfulOperationResultCard,
   preferredRunActivityEvent,
   runActivityCollapseKey,
@@ -1050,7 +1051,15 @@ export function AiWorkspace({
       delete next[runId];
       return next;
     });
-    invalidateAfterAiMessageSent(queryClient, response.conversation_id);
+    const settledCacheScopes = collectSettledOperationCacheScopes(response);
+    if (settledCacheScopes.length > 0) {
+      void invalidateAfterAiOperationSettled(queryClient, {
+        conversationId: response.conversation_id,
+        cacheScopes: [...settledCacheScopes, 'ai_conversation'],
+      });
+    } else {
+      void invalidateAfterAiMessageSent(queryClient, response.conversation_id);
+    }
   }
   function markStreamingAssistantStopped(runId: string | null, text = '已取消这次任务。') {
     if (!runId) return;

@@ -251,6 +251,7 @@ def execute_meal_log_draft(
     payload: dict[str, Any],
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
+    _execution_flags: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     action = str(payload.get("action") or "")
     if action == "update_composition":
@@ -413,6 +414,9 @@ def execute_meal_log_draft(
                 raise ValueError(exc.message) from exc
             changed_entries = rating_result.changed_entries
             cleared_cook_logs = rating_result.cleared_cook_logs
+            if _execution_flags is not None:
+                _execution_flags["affects_recipe"] = bool(rating_result.affected_recipe_ids)
+                _execution_flags["affected_entry_count"] = len(rating_result.affected_entry_ids)
             log_activity(
                 db,
                 family_id=family_id,
@@ -427,7 +431,7 @@ def execute_meal_log_draft(
             db.flush()
         except StaleDataError as exc:
             raise AIConflictError("餐食记录已被其他修改更新，请刷新后重试") from exc
-        if action == "rate_food" and revert_capture is not None and changed_entries:
+        if action == "rate_food" and revert_capture is not None and (changed_entries or cleared_cook_logs):
             capture_payload: dict[str, Any] = {
                 "schema_version": 1,
                 "meal_log_id": meal_log.id,
@@ -604,6 +608,7 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
     if _simple_meal_ledger_eligible(context):
         return _execute_simple_meal_ledger(context)
     revert_context: dict[str, Any] = {}
+    execution_flags: dict[str, Any] = {}
     business_entity, entity_ids = execute_meal_log_draft(
         context.db,
         family_id=context.family_id,
@@ -611,6 +616,7 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
         payload=context.payload,
         concurrency_strategy=context.concurrency_strategy,
         revert_capture=revert_context,
+        _execution_flags=execution_flags,
     )
     payload = context.payload
     effective_payload = (
@@ -619,7 +625,7 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
         else payload
     )
     scopes: list[AICacheScope] = ["meal_log"]
-    if revert_context.get("cleared_cook_logs"):
+    if execution_flags.get("affects_recipe") or revert_context.get("cleared_cook_logs"):
         scopes.append("recipe")
     if any(
         isinstance(item, dict) and item.get("deductStock") is True
@@ -645,7 +651,7 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
         and set(rating_payload) == {"foodEntryRatings"}
         and _rating_revert_eligible(rating_items)
         and bool(revert_context)
-        and len(revert_context["entries"]) == len(rating_items)
+        and execution_flags.get("affected_entry_count") == len(rating_items)
     )
     return DraftExecutionReceipt(
         business_entity=business_entity,

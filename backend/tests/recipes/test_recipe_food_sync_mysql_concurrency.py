@@ -336,3 +336,301 @@ def test_concurrent_recipe_tag_updates_do_not_leave_replaced_tag_on_food(
         assert final_recipe is not None and final_food is not None
         assert final_recipe.scene_tags == ["带饭"]
         assert final_food.scene_tags == ["带饭"]
+
+
+def test_mysql_concurrent_different_recipe_updates_avoid_child_gap_lock_deadlock(
+    mysql_recipe_sync_context: dict[str, Any],
+) -> None:
+    """Two concurrent update_recipe calls on different recipes must not deadlock on recipe_id gap locks."""
+    from app.models.domain import Ingredient
+    from app.schemas.recipes import RecipeIngredientIn, RecipeStepIn, UpdateRecipeRequest
+    from app.services.recipe_writes import update_recipe
+
+    SessionLocal = mysql_recipe_sync_context["SessionLocal"]
+    family_id = mysql_recipe_sync_context["family_id"]
+    user_id = mysql_recipe_sync_context["user_id"]
+    recipe_ids = ["recipe-gap-a", "recipe-gap-b"]
+    with SessionLocal() as db:
+        ing = Ingredient(
+            id="ing-gap-shared",
+            family_id=family_id,
+            name="鸡蛋",
+            category="蛋奶",
+            default_unit="个",
+            default_storage="冷藏",
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add(ing)
+        for idx, recipe_id in enumerate(recipe_ids):
+            recipe = Recipe(
+                id=recipe_id,
+                family_id=family_id,
+                title=f"并发菜谱 {idx}",
+                servings=2,
+                prep_minutes=15,
+                difficulty=Difficulty.EASY,
+                tips="",
+                scene_tags=[],
+                created_by=user_id,
+                updated_by=user_id,
+            )
+            db.add(recipe)
+            db.flush()
+            ensure_food_for_recipe(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                recipe=recipe,
+                sync_media=False,
+            )
+        db.commit()
+
+    def _edit_worker(recipe_id: str, suffix: str) -> int:
+        with SessionLocal() as db:
+            result = update_recipe(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                recipe_id=recipe_id,
+                payload=UpdateRecipeRequest(
+                    title=f"更新后 {suffix}",
+                    servings=2,
+                    prep_minutes=20,
+                    difficulty=Difficulty.EASY,
+                    tips="",
+                    scene_tags=[],
+                    ingredient_items=[
+                        RecipeIngredientIn(
+                            ingredient_id="ing-gap-shared",
+                            ingredient_name="鸡蛋",
+                            quantity=2,
+                            unit="个",
+                            note="",
+                        )
+                    ],
+                    steps=[
+                        RecipeStepIn(title="准备", text=f"切配 {suffix}"),
+                        RecipeStepIn(title="下锅", text=f"翻炒 {suffix}"),
+                    ],
+                    media_ids=[],
+                    expected_row_version=1,
+                ),
+            )
+            db.commit()
+            return len(result.recipe.steps)
+
+    results = _run_barriered(
+        [
+            lambda: _edit_worker("recipe-gap-a", "A"),
+            lambda: _edit_worker("recipe-gap-b", "B"),
+        ]
+    )
+    assert results == [2, 2]
+
+
+def test_mysql_concurrent_empty_media_recipe_image_binds_avoid_gap_lock_deadlock(
+    mysql_recipe_sync_context: dict[str, Any],
+) -> None:
+    """Two concurrent AI image binds on different recipes with no media must not deadlock (MySQL 1213)."""
+    from app.ai.images.jobs import _bind_generated_asset_to_target
+    from app.core.enums import MediaSource
+    from app.models.domain import AIImageGenerationJob, MediaAsset
+
+    SessionLocal = mysql_recipe_sync_context["SessionLocal"]
+    family_id = mysql_recipe_sync_context["family_id"]
+    user_id = mysql_recipe_sync_context["user_id"]
+    job_ids: list[str] = []
+    with SessionLocal() as db:
+        for suffix in ("a", "b"):
+            recipe = Recipe(
+                id=f"recipe-empty-media-{suffix}",
+                family_id=family_id,
+                title=f"无图菜谱 {suffix}",
+                servings=2,
+                prep_minutes=15,
+                difficulty=Difficulty.EASY,
+                tips="",
+                scene_tags=[],
+                created_by=user_id,
+                updated_by=user_id,
+            )
+            db.add(recipe)
+            db.flush()
+            ensure_food_for_recipe(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                recipe=recipe,
+                sync_media=False,
+            )
+            asset = MediaAsset(
+                id=f"photo-empty-media-{suffix}",
+                family_id=family_id,
+                name=f"gen-{suffix}.svg",
+                url=f"/media/gen-{suffix}.svg",
+                file_path=f"{family_id}/gen-{suffix}.svg",
+                source=MediaSource.AI,
+                alt=f"gen-{suffix}",
+                entity_type=None,
+                entity_id=None,
+                created_by=user_id,
+            )
+            job = AIImageGenerationJob(
+                id=f"job-empty-media-{suffix}",
+                family_id=family_id,
+                user_id=user_id,
+                status="succeeded",
+                bind_status="pending",
+                target_entity_type="recipe",
+                target_entity_id=recipe.id,
+                generated_media_id=asset.id,
+                request_payload={"mode": "text", "entity_type": "recipe"},
+            )
+            db.add_all([asset, job])
+            job_ids.append(job.id)
+        db.commit()
+
+    def _bind_worker(job_id: str) -> str:
+        with SessionLocal() as db:
+            job = db.scalar(
+                select(AIImageGenerationJob)
+                .where(AIImageGenerationJob.family_id == family_id, AIImageGenerationJob.id == job_id)
+                .with_for_update()
+            )
+            assert job is not None
+            status = _bind_generated_asset_to_target(db, job, bump_parent=True)
+            db.commit()
+            return status
+
+    statuses = _run_barriered(
+        [
+            lambda: _bind_worker(job_ids[0]),
+            lambda: _bind_worker(job_ids[1]),
+        ]
+    )
+    assert statuses == ["bound", "bound"]
+
+
+def test_mysql_repeatable_read_snapshot_recipe_save_keeps_newly_bound_image_job_bound(
+    mysql_recipe_sync_context: dict[str, Any],
+) -> None:
+    """An already-open REPEATABLE READ snapshot saving a recipe must not flip a newly bound image job to skipped."""
+    from app.ai.images.jobs import _bind_generated_asset_to_target
+    from app.core.enums import MediaSource
+    from app.models.domain import AIImageGenerationJob, Ingredient, MediaAsset
+    from app.schemas.recipes import RecipeIngredientIn, UpdateRecipeRequest
+    from app.services.recipe_writes import update_recipe
+
+    SessionLocal = mysql_recipe_sync_context["SessionLocal"]
+    family_id = mysql_recipe_sync_context["family_id"]
+    user_id = mysql_recipe_sync_context["user_id"]
+    with SessionLocal() as db:
+        ing = Ingredient(
+            id="ing-rr-bound",
+            family_id=family_id,
+            name="鲈鱼",
+            category="海鲜",
+            default_unit="条",
+            default_storage="冷藏",
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        recipe = Recipe(
+            id="recipe-rr-bound",
+            family_id=family_id,
+            title="清蒸鱼",
+            servings=2,
+            prep_minutes=15,
+            difficulty=Difficulty.EASY,
+            tips="",
+            scene_tags=[],
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add_all([ing, recipe])
+        db.flush()
+        ensure_food_for_recipe(db, family_id=family_id, user_id=user_id, recipe=recipe, sync_media=False)
+        job = AIImageGenerationJob(
+            id="job-rr-bound",
+            family_id=family_id,
+            user_id=user_id,
+            status="running",
+            bind_status="pending",
+            target_entity_type="recipe",
+            target_entity_id=recipe.id,
+            generated_media_id=None,
+            request_payload={"mode": "text", "entity_type": "recipe"},
+        )
+        db.add(job)
+        db.commit()
+
+    with SessionLocal() as save_db:
+        # Open a REPEATABLE READ snapshot BEFORE the background worker inserts and binds the image.
+        _ = save_db.scalar(select(Recipe.id).where(Recipe.family_id == family_id, Recipe.id == "recipe-rr-bound"))
+
+        # Background worker inserts generated MediaAsset and binds it in another committed transaction.
+        with SessionLocal() as worker_db:
+            worker_job = worker_db.scalar(
+                select(AIImageGenerationJob)
+                .where(AIImageGenerationJob.family_id == family_id, AIImageGenerationJob.id == "job-rr-bound")
+                .with_for_update()
+            )
+            assert worker_job is not None
+            asset = MediaAsset(
+                id="photo-rr-bound",
+                family_id=family_id,
+                name="rr.svg",
+                url="/media/rr.svg",
+                file_path=f"{family_id}/rr.svg",
+                source=MediaSource.AI,
+                alt="rr",
+                entity_type=None,
+                entity_id=None,
+                created_by=user_id,
+            )
+            worker_db.add(asset)
+            worker_db.flush()
+            worker_job.status = "succeeded"
+            worker_job.generated_media_id = asset.id
+            bind_status = _bind_generated_asset_to_target(worker_db, worker_job, bump_parent=True)
+            worker_db.commit()
+            assert bind_status == "bound"
+
+        # Save flow continues inside the older REPEATABLE READ snapshot.
+        update_recipe(
+            save_db,
+            family_id=family_id,
+            user_id=user_id,
+            recipe_id="recipe-rr-bound",
+            payload=UpdateRecipeRequest(
+                title="清蒸鲈鱼",
+                servings=2,
+                prep_minutes=15,
+                difficulty=Difficulty.EASY,
+                tips="蒸 8 分钟",
+                scene_tags=[],
+                ingredient_items=[
+                    RecipeIngredientIn(
+                        ingredient_id="ing-rr-bound",
+                        ingredient_name="鲈鱼",
+                        quantity=1,
+                        unit="条",
+                        note="",
+                    )
+                ],
+                steps=[],
+                media_ids=[],
+                pending_image_job_id="job-rr-bound",
+                expected_row_version=2,
+            ),
+        )
+        save_db.commit()
+
+    with SessionLocal() as verify_db:
+        final_job = verify_db.get(AIImageGenerationJob, "job-rr-bound")
+        final_asset = verify_db.get(MediaAsset, "photo-rr-bound")
+        assert final_job is not None and final_asset is not None
+        assert final_job.bind_status == "bound"
+        assert final_asset.entity_type == "recipe"
+        assert final_asset.entity_id == "recipe-rr-bound"

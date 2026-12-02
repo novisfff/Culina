@@ -674,11 +674,16 @@ def _normalize_meal_log_operation_draft(
             payload=payload.get("payload") or {},
             phase=phase,
         )
+        create_payload = {
+            key: value
+            for key, value in normalized.items()
+            if key not in {"draftType", "schemaVersion"}
+        }
         return {
             "draftType": "meal_log",
             "schemaVersion": "meal_log_operation.v1",
             "action": "create",
-            "payload": normalized,
+            "payload": create_payload,
         }
     target_id = str(payload.get("targetId") or payload.get("target_id") or "")
     if not target_id:

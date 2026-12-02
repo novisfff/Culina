@@ -196,7 +196,11 @@ def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict
         )
     item_count = len(normalized.get("foods") or [])
     if not item_count and isinstance(normalized.get("payload"), dict):
-        item_count = len((normalized["payload"].get("foodEntryRatings") or [])) or 1
+        item_count = (
+            len(normalized["payload"].get("foods") or [])
+            or len(normalized["payload"].get("foodEntryRatings") or [])
+            or 1
+        )
     return {"draft": normalized, "itemCount": item_count}
 
 
