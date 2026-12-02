@@ -281,6 +281,15 @@ class ExecutionFence:
             # acquired inside it; require a fresh DB lock on the next write.
             self._reset_tx_latch()
 
+    @property
+    def holds_active_tx_lock(self) -> bool:
+        """True when this fence already holds the InnoDB X-lock on the lease row in an open tx."""
+        return bool(
+            self._installed
+            and self._tx_remaining_seconds is not None
+            and self.db.in_transaction()
+        )
+
     def install(self) -> None:
         if not self._installed:
             event.listen(self.db, "before_flush", self._before_flush)
@@ -289,6 +298,7 @@ class ExecutionFence:
             event.listen(self.db, "do_orm_execute", self._before_execute)
             event.listen(self.db, "after_transaction_end", self._transaction_ended)
             self.db.info["ai_execution_lease"] = self.lease
+            self.db.info["ai_execution_fence"] = self
             self._installed = True
 
     def remove(self) -> None:
@@ -303,6 +313,8 @@ class ExecutionFence:
                 self._sqlite_lock_held = False
                 self._sqlite_lock.release()
             self.db.info.pop("ai_execution_lease", None)
+            if self.db.info.get("ai_execution_fence") is self:
+                self.db.info.pop("ai_execution_fence", None)
             self._installed = False
 
 

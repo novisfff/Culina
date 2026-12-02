@@ -250,15 +250,31 @@ class AIRunTracer:
             span.finish(status=status, error_code=error_code, error_message=error_message)
 
     def flush(self) -> int:
-        """Flush all buffered non-critical spans in one short fenced durable transaction."""
+        """Flush all buffered non-critical spans in one short fenced durable transaction.
+
+        Only removes spans from the in-memory buffer AFTER the durable commit
+        succeeds so transient DB failures can retry on subsequent flushes.
+        """
         with self._buffer_lock:
             if not self._ready_buffered_spans:
                 return 0
             batch = list(self._ready_buffered_spans)
-            self._ready_buffered_spans.clear()
         try:
             self._commit_durable_span_batch(batch)
-            return len(batch)
+        except ExecutionLeaseLost:
+            # Drop stale buffered spans belonging to a lost lease; do not retry.
+            with self._buffer_lock:
+                flushed_ids = {id(span) for span in batch}
+                self._ready_buffered_spans = [
+                    span for span in self._ready_buffered_spans if id(span) not in flushed_ids
+                ]
+            logger.warning(
+                "AI trace batch flush aborted by ExecutionLeaseLost run_id=%s trace_id=%s batch_size=%s",
+                self.run_id,
+                self.trace_id,
+                len(batch),
+            )
+            return 0
         except Exception:
             logger.exception(
                 "AI trace batch flush failed run_id=%s trace_id=%s batch_size=%s",
@@ -267,6 +283,12 @@ class AIRunTracer:
                 len(batch),
             )
             return 0
+        with self._buffer_lock:
+            flushed_ids = {id(span) for span in batch}
+            self._ready_buffered_spans = [
+                span for span in self._ready_buffered_spans if id(span) not in flushed_ids
+            ]
+        return len(batch)
 
     def _finish_buffered_span(self, span: AIRunTraceSpan, **values: Any) -> None:
         self._safe_update(span, buffered=True, **values)
@@ -342,6 +364,25 @@ class AIRunTracer:
             future=True,
         )
 
+    def _verify_or_fence_durable_session(self, durable_db: Session):
+        """Prevent MySQL InnoDB self-deadlock when the source session already locks the lease row.
+
+        When the same worker thread's outer session (`self.db`) holds an active
+        InnoDB X-lock on `ai_run_execution_leases(run_id)`, opening a second
+        connection (`durable_db`) and running `SELECT ... FOR UPDATE` on the
+        same row deadlocks against `self.db` until `innodb_lock_wait_timeout`.
+        Instead, verify ownership via the outer fence (reusing its X-lock) and
+        skip locking on `durable_db`. Outside an outer lock, install full
+        `inherited_execution_fence(self.db, durable_db)`.
+        """
+        from contextlib import nullcontext
+
+        source_fence = self.db.info.get("ai_execution_fence")
+        if source_fence is not None and getattr(source_fence, "holds_active_tx_lock", False):
+            source_fence.check(force=False)
+            return nullcontext()
+        return inherited_execution_fence(self.db, durable_db)
+
     def _commit_durable_span(self, span: AIRunTraceSpan) -> None:
         self._commit_durable_span_batch([span])
 
@@ -350,7 +391,7 @@ class AIRunTracer:
             return
         durable_db = self._new_durable_session()
         try:
-            with inherited_execution_fence(self.db, durable_db):
+            with self._verify_or_fence_durable_session(durable_db):
                 durable_db.add_all(spans)
                 durable_db.commit()
                 self.durable_commit_count += 1
@@ -366,7 +407,7 @@ class AIRunTracer:
     def _commit_durable_update(self, span_id: str, values: dict[str, Any]) -> None:
         durable_db = self._new_durable_session()
         try:
-            with inherited_execution_fence(self.db, durable_db):
+            with self._verify_or_fence_durable_session(durable_db):
                 durable_span = durable_db.get(AIRunTraceSpan, span_id)
                 if durable_span is None:
                     return

@@ -31,12 +31,18 @@ from app.ai.errors import (
     HumanInputRequired,
     ToolBudgetHardStop,
 )
-from app.ai.harness.dispatcher import BoundedToolDispatcher, ToolDispatchItem, ToolDispatchResult
+from app.ai.harness.dispatcher import (
+    BoundedToolDispatcher,
+    ToolBatchOutcome,
+    ToolDispatchItem,
+    ToolDispatchResult,
+)
 from app.ai.harness.tape import (
+    TapeEntrySnapshot,
     append_tape_entry,
     find_existing_side_effect_receipt,
     find_unmatched_assistant_tool_calls,
-    load_run_tape,
+    load_run_tape_snapshots,
     project_tape_to_messages,
 )
 from app.ai.runtime.family_transport import closing_provider_stream
@@ -174,11 +180,9 @@ class AgentLoopEngine:
         seen_signatures: set[str] = set()
         text_parts: list[str] = []
 
-        # 0. Crash-recovery pre-check (Breakpoint 2 / Breakpoint 3):
-        #    If a prior worker committed Tx B (`assistant_turn` with `tool_calls`)
-        #    and crashed before completing Tx C, resolve remaining tool calls
-        #    idempotently BEFORE issuing another LLM turn.
-        recovery_interruption = self._recover_unmatched_tool_calls(
+        # 0. Crash-recovery pre-check (Cancellation -> Breakpoint 1 -> Completed Tx B -> Breakpoint 2/3):
+        #    Inspect lease & tape inside one short fenced transaction BEFORE issuing any LLM turn.
+        recovery_interruption = self._initial_recovery_check(
             requested_calls=requested_calls,
             seen_signatures=seen_signatures,
         )
@@ -196,30 +200,30 @@ class AgentLoopEngine:
                     tool_calls=requested_calls,
                     execution_state=tx_a["execution_state"],
                 )
-            step_index: int = tx_a["step_index"]
-            execution_state: dict[str, Any] = tx_a["execution_state"]
-            tape_entries = tx_a["tape_entries"]
-            used_call_ids: set[str] = tx_a["used_call_ids"]
-            next_synthetic_seq: int = tx_a["next_synthetic_seq"]
-
-            if step_index > self.hard_step_limit:
-                self._clear_provider_started()
+            if tx_a["exceeded_hard_limit"]:
+                execution_state = tx_a["execution_state"]
                 return AgentLoopResult(
                     status="failed",
                     model=self.provider.model_name,
                     error=f"agent loop exceeded hard_step_limit={self.hard_step_limit}",
                     error_code="max_steps_exceeded",
-                    step_count=step_index - 1,
+                    step_count=tx_a["step_index"],
                     tool_calls=requested_calls,
                     execution_state=execution_state,
                     no_progress_interventions=int(execution_state.get("noProgressInterventions") or 0),
                 )
+            step_index: int = tx_a["step_index"]
+            execution_state: dict[str, Any] = tx_a["execution_state"]
+            tape_messages: list[dict[str, Any]] = tx_a["tape_messages"]
+            has_tape_entries: bool = tx_a["has_tape_entries"]
+            used_call_ids: set[str] = tx_a["used_call_ids"]
+            next_synthetic_seq: int = tx_a["next_synthetic_seq"]
 
             if self.on_after_tx_a is not None:
                 self.on_after_tx_a(step_index)
 
             # --- Model Turn (ZERO DB connection / row lock held!) ---
-            finalization_round = step_index == self.hard_step_limit and bool(requested_calls or tape_entries)
+            finalization_round = step_index == self.hard_step_limit and bool(requested_calls or has_tape_entries)
             current_tools = [] if finalization_round else list(self.tools_provider(execution_state))
             system_prompt = self.system_prompt_builder(execution_state)
             user_input = self.user_input_builder(execution_state)
@@ -228,7 +232,6 @@ class AgentLoopEngine:
                 user_input,
                 supports_vision=self.provider.capabilities.supports_vision,
             )
-            tape_messages = project_tape_to_messages(tape_entries)
             round_messages = [*canonical_base, *tape_messages]
             if execution_state.get("imagesOffloaded"):
                 round_messages = offload_historical_image_blocks(round_messages)
@@ -406,7 +409,32 @@ class AgentLoopEngine:
             if interruption is not None:
                 return interruption
 
-    def _recover_unmatched_tool_calls(
+    @staticmethod
+    def _rebuild_seen_signatures(entries: list[TapeEntrySnapshot]) -> set[str]:
+        args_by_call_id: dict[str, dict[str, Any]] = {}
+        for entry in entries:
+            if entry.entry_type == "assistant_turn":
+                raw_calls = entry.content_json.get("toolCalls")
+                if isinstance(raw_calls, list):
+                    for call in raw_calls:
+                        if isinstance(call, dict) and call.get("id"):
+                            args_by_call_id[str(call["id"])] = (
+                                dict(call["args"]) if isinstance(call.get("args"), dict) else {}
+                            )
+        signatures: set[str] = set()
+        for entry in entries:
+            if entry.entry_type not in {"tool_result", "skill_injection"}:
+                continue
+            status = str(entry.content_json.get("status") or "")
+            if status in {"waiting_approval", "waiting_input", "budget_stopped", "skipped_due_to_interrupt"}:
+                continue
+            output = entry.content_json.get("output")
+            output_dict = output if isinstance(output, dict) else {"value": output}
+            call_args = args_by_call_id.get(str(entry.tool_call_id or ""), {})
+            signatures.add(_step_signature(str(entry.tool_name or ""), call_args, output_dict))
+        return signatures
+
+    def _initial_recovery_check(
         self,
         *,
         requested_calls: list[dict[str, Any]],
@@ -418,16 +446,72 @@ class AgentLoopEngine:
             try:
                 fence.check(force=True)
                 run = db.scalar(
-                    select(AIAgentRun).where(
+                    select(AIAgentRun)
+                    .where(
                         AIAgentRun.id == self.run_id,
                         AIAgentRun.family_id == self.family_id,
                     )
+                    .with_for_update()
                 )
                 if run is None:
                     raise LookupError(f"AI agent run not found: {self.run_id}")
                 execution_state = dict(run.execution_state or {})
-                entries = load_run_tape(db, family_id=self.family_id, run_id=self.run_id)
-                pending_step, pending_calls = find_unmatched_assistant_tool_calls(entries)
+                current_step = int(execution_state.get("currentStepIndex") or 0)
+                if cancellation_wins(db, run=run):
+                    db.rollback()
+                    return AgentLoopResult(
+                        status="cancelled",
+                        model=self.provider.model_name,
+                        step_count=current_step,
+                        tool_calls=requested_calls,
+                        execution_state=execution_state,
+                    )
+
+                lease_row = db.scalar(
+                    select(AIRunExecutionLease).where(
+                        AIRunExecutionLease.run_id == self.lease.run_id,
+                        AIRunExecutionLease.family_id == self.lease.family_id,
+                        AIRunExecutionLease.worker_id == self.lease.worker_id,
+                        AIRunExecutionLease.fencing_token == self.lease.fencing_token,
+                    )
+                )
+                if lease_row is not None and bool(lease_row.provider_started):
+                    # Breakpoint 1: a prior billable provider turn was started and never
+                    # reached Tx B. Fail closed conservatively instead of re-billing.
+                    db.rollback()
+                    return AgentLoopResult(
+                        status="failed",
+                        model=self.provider.model_name,
+                        error="prior billable provider turn outcome is unknown; manual retry required",
+                        error_code="execution_outcome_unknown",
+                        step_count=current_step,
+                        tool_calls=requested_calls,
+                        execution_state=execution_state,
+                        no_progress_interventions=int(execution_state.get("noProgressInterventions") or 0),
+                    )
+
+                tape_snapshots = load_run_tape_snapshots(db, family_id=self.family_id, run_id=self.run_id)
+                seen_signatures.update(self._rebuild_seen_signatures(tape_snapshots))
+
+                if tape_snapshots:
+                    last_entry = tape_snapshots[-1]
+                    if last_entry.entry_type == "assistant_turn":
+                        raw_calls = last_entry.content_json.get("toolCalls")
+                        last_text = str(last_entry.content_json.get("text") or "").strip()
+                        if (not isinstance(raw_calls, list) or not raw_calls) and last_text:
+                            db.rollback()
+                            return AgentLoopResult(
+                                status="completed",
+                                text=last_text,
+                                model=self.provider.model_name,
+                                step_count=max(current_step, int(last_entry.step_index)),
+                                tool_calls=requested_calls,
+                                execution_state=execution_state,
+                                no_progress_interventions=int(execution_state.get("noProgressInterventions") or 0),
+                            )
+
+                pending_step, pending_calls = find_unmatched_assistant_tool_calls(tape_snapshots)
+                db.rollback()
             finally:
                 fence.remove()
 
@@ -466,13 +550,27 @@ class AgentLoopEngine:
                     db.rollback()
                     return {
                         "cancelled": True,
+                        "exceeded_hard_limit": False,
                         "step_index": current_step,
                         "execution_state": execution_state,
-                        "tape_entries": [],
+                        "tape_messages": [],
+                        "has_tape_entries": False,
                         "used_call_ids": set(),
                         "next_synthetic_seq": 1,
                     }
                 next_step = current_step + 1
+                if next_step > self.hard_step_limit:
+                    db.rollback()
+                    return {
+                        "cancelled": False,
+                        "exceeded_hard_limit": True,
+                        "step_index": current_step,
+                        "execution_state": execution_state,
+                        "tape_messages": [],
+                        "has_tape_entries": False,
+                        "used_call_ids": set(),
+                        "next_synthetic_seq": int(execution_state.get("nextSyntheticCallSeq") or 1),
+                    }
                 execution_state["currentStepIndex"] = next_step
                 run.execution_state = execution_state
                 db.execute(
@@ -485,14 +583,16 @@ class AgentLoopEngine:
                     )
                     .values(provider_started=True)
                 )
-                tape_entries = load_run_tape(db, family_id=self.family_id, run_id=self.run_id)
+                tape_snapshots = load_run_tape_snapshots(db, family_id=self.family_id, run_id=self.run_id)
+                tape_messages = project_tape_to_messages(tape_snapshots)
+                has_tape_entries = bool(tape_snapshots)
                 used_call_ids = {
                     str(entry.tool_call_id)
-                    for entry in tape_entries
+                    for entry in tape_snapshots
                     if entry.tool_call_id
                 }
-                for entry in tape_entries:
-                    if entry.entry_type == "assistant_turn" and isinstance(entry.content_json, dict):
+                for entry in tape_snapshots:
+                    if entry.entry_type == "assistant_turn":
                         for call in entry.content_json.get("toolCalls") or []:
                             if isinstance(call, dict) and call.get("id"):
                                 used_call_ids.add(str(call["id"]))
@@ -500,9 +600,11 @@ class AgentLoopEngine:
                 db.commit()
                 return {
                     "cancelled": False,
+                    "exceeded_hard_limit": False,
                     "step_index": next_step,
                     "execution_state": execution_state,
-                    "tape_entries": tape_entries,
+                    "tape_messages": tape_messages,
+                    "has_tape_entries": has_tape_entries,
                     "used_call_ids": used_call_ids,
                     "next_synthetic_seq": next_synthetic_seq,
                 }
@@ -596,10 +698,11 @@ class AgentLoopEngine:
         seen_signatures: set[str],
     ) -> AgentLoopResult | None:
         tools_by_name = {definition.name: definition for definition in current_tools}
-        # Inspect durable side-effect receipts first so crashed side-effect calls
-        # are never re-executed (Breakpoint 2 / Breakpoint 3 idempotency).
+        # Inspect durable side-effect receipts in a short read-only session first
+        # and close it BEFORE emitting previews or dispatching tools so no DB
+        # connection is held across tool_preview_handler or tool execution.
         recovered_results: dict[str, ToolDispatchResult] = {}
-        dispatch_items: list[ToolDispatchItem] = []
+        pending_specs: list[tuple[int, str, str, str, dict[str, Any], dict[str, Any] | None]] = []
 
         with self.session_factory() as check_db:
             db_bind = check_db.get_bind()
@@ -626,22 +729,35 @@ class AgentLoopEngine:
                         is_offloadable=False,
                     )
                     continue
-                preview_id = (
-                    self.tool_preview_handler(name, str(index), "running")
-                    if self.tool_preview_handler is not None
-                    else None
-                )
-                dispatch_items.append(
-                    ToolDispatchItem(
-                        call_id=call_id,
-                        name=name,
-                        model_name=model_name,
-                        args=args,
-                        definition=tools_by_name.get(name),
-                        progress_event_id=preview_id,
-                        raw=call.get("raw") if isinstance(call.get("raw"), dict) else None,
+                pending_specs.append(
+                    (
+                        index,
+                        call_id,
+                        name,
+                        model_name,
+                        args,
+                        call.get("raw") if isinstance(call.get("raw"), dict) else None,
                     )
                 )
+
+        dispatch_items: list[ToolDispatchItem] = []
+        for index, call_id, name, model_name, args, raw_call in pending_specs:
+            preview_id = (
+                self.tool_preview_handler(name, str(index), "running")
+                if self.tool_preview_handler is not None
+                else None
+            )
+            dispatch_items.append(
+                ToolDispatchItem(
+                    call_id=call_id,
+                    name=name,
+                    model_name=model_name,
+                    args=args,
+                    definition=tools_by_name.get(name),
+                    progress_event_id=preview_id,
+                    raw=raw_call,
+                )
+            )
 
         dispatcher = BoundedToolDispatcher(
             serial_handler=self.tool_handler,
@@ -651,24 +767,46 @@ class AgentLoopEngine:
             per_run_max_concurrency=self.per_run_read_concurrency,
         )
 
-        dispatched_by_id: dict[str, ToolDispatchResult] = {}
-        interrupt_exc: BaseException | None = None
-        try:
-            for result in dispatcher.dispatch_batch(dispatch_items):
-                dispatched_by_id[result.call_id] = result
-        except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop) as exc:
-            interrupt_exc = exc
-        except (AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
-            raise
+        outcome: ToolBatchOutcome = dispatcher.dispatch_batch_with_outcome(dispatch_items)
+        dispatched_by_id: dict[str, ToolDispatchResult] = {
+            result.call_id: result for result in outcome.results
+        }
+        interrupt_exc = outcome.interrupt
+        interrupt_item = outcome.interrupt_item
 
-        # Reassemble strictly in original model `tool_call_id` order
+        # Reassemble strictly in original model `tool_call_id` order, preserving
+        # completed prefix results AND emitting protocol-paired tool_result entries
+        # for the interrupting call and any unexecuted trailing calls so resume
+        # never loops or breaks OpenAI/Responses tool_call pairing.
         ordered_results: list[ToolDispatchResult] = []
+        saw_interrupt = False
         for call in resolved_calls:
             cid = str(call["id"])
             if cid in recovered_results:
                 ordered_results.append(recovered_results[cid])
             elif cid in dispatched_by_id:
                 ordered_results.append(dispatched_by_id[cid])
+            elif interrupt_exc is not None and interrupt_item is not None and interrupt_item.call_id == cid:
+                saw_interrupt = True
+                ordered_results.append(
+                    self._build_interrupt_result(interrupt_item, interrupt_exc)
+                )
+            elif saw_interrupt and interrupt_item is not None:
+                ordered_results.append(
+                    ToolDispatchResult(
+                        call_id=cid,
+                        name=str(call["name"]),
+                        model_name=str(call.get("modelName") or call["name"]),
+                        args=dict(call.get("args") or {}),
+                        output={
+                            "status": "skipped",
+                            "reason": "interrupted_by_prior_tool_call",
+                            "interruptedBy": interrupt_item.call_id,
+                        },
+                        status="skipped_due_to_interrupt",
+                        is_offloadable=False,
+                    )
+                )
 
         # --- Transaction C: PersistToolResults ---
         updated_state = self._tx_c_persist_tool_results(
@@ -711,6 +849,46 @@ class AgentLoopEngine:
             )
         return None
 
+    @staticmethod
+    def _build_interrupt_result(item: ToolDispatchItem, exc: BaseException) -> ToolDispatchResult:
+        if isinstance(exc, ApprovalRequired):
+            return ToolDispatchResult(
+                call_id=item.call_id,
+                name=item.name,
+                model_name=item.model_name,
+                args=item.args,
+                output={
+                    "status": "waiting_approval",
+                    "draft": dict(getattr(exc, "draft", None) or {}),
+                },
+                status="waiting_approval",
+                is_offloadable=False,
+            )
+        if isinstance(exc, HumanInputRequired):
+            return ToolDispatchResult(
+                call_id=item.call_id,
+                name=item.name,
+                model_name=item.model_name,
+                args=item.args,
+                output={
+                    "status": "waiting_input",
+                    "request": dict(getattr(exc, "request", None) or {}),
+                },
+                status="waiting_input",
+                is_offloadable=False,
+            )
+        output = getattr(exc, "output", None)
+        return ToolDispatchResult(
+            call_id=item.call_id,
+            name=item.name,
+            model_name=item.model_name,
+            args=item.args,
+            output=dict(output) if isinstance(output, dict) else {"error": str(exc), "code": "tool_budget_hard_stop"},
+            status="budget_stopped",
+            error_code="tool_budget_hard_stop",
+            is_offloadable=False,
+        )
+
     def _tx_c_persist_tool_results(
         self,
         *,
@@ -720,15 +898,27 @@ class AgentLoopEngine:
         seen_signatures: set[str],
         interrupt_exc: BaseException | None,
     ) -> dict[str, Any]:
-        updated_state = dict(execution_state)
         step_made_progress = False
         invoked_non_preread = False
+        executed_count = 0
+        synthetic_statuses = {"waiting_approval", "waiting_input", "budget_stopped", "skipped_due_to_interrupt"}
 
         with self.session_factory() as db:
             fence = ExecutionFence(db, self.lease)
             fence.install()
             try:
                 fence.check(force=True)
+                run = db.scalar(
+                    select(AIAgentRun)
+                    .where(
+                        AIAgentRun.id == self.run_id,
+                        AIAgentRun.family_id == self.family_id,
+                    )
+                    .with_for_update()
+                )
+                # Merge updates into fresh persisted execution_state so any keys
+                # mutated by tool handlers during execution are never clobbered.
+                updated_state = dict(run.execution_state or {}) if run is not None else dict(execution_state)
                 for result in ordered_results:
                     entry_type = "skill_injection" if result.name == "skill.inject" else "tool_result"
                     append_tape_entry(
@@ -750,6 +940,9 @@ class AgentLoopEngine:
                         },
                         is_offloadable=result.is_offloadable,
                     )
+                    if result.status in synthetic_statuses:
+                        continue
+                    executed_count += 1
                     if result.name not in _IMAGE_PRESERVING_PREREAD_TOOLS:
                         invoked_non_preread = True
                     sig = _step_signature(result.name, result.args, result.output)
@@ -763,10 +956,10 @@ class AgentLoopEngine:
                 if invoked_non_preread and not updated_state.get("imagesOffloaded"):
                     updated_state["imagesOffloaded"] = True
 
-                total_tool_calls = int(updated_state.get("totalToolCalls") or 0) + len(ordered_results)
+                total_tool_calls = int(updated_state.get("totalToolCalls") or 0) + executed_count
                 updated_state["totalToolCalls"] = total_tool_calls
 
-                if interrupt_exc is None and ordered_results:
+                if interrupt_exc is None and executed_count > 0:
                     streak = 0 if step_made_progress else int(updated_state.get("noProgressStreak") or 0) + 1
                     if streak >= self.no_progress_window:
                         append_tape_entry(
@@ -795,12 +988,6 @@ class AgentLoopEngine:
                 elif isinstance(interrupt_exc, HumanInputRequired):
                     updated_state["pendingHumanInput"] = True
 
-                run = db.scalar(
-                    select(AIAgentRun).where(
-                        AIAgentRun.id == self.run_id,
-                        AIAgentRun.family_id == self.family_id,
-                    )
-                )
                 if run is not None:
                     run.execution_state = updated_state
                 db.commit()

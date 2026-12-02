@@ -172,7 +172,7 @@ async def lifespan(app: FastAPI):
     if media_gc_enabled:
         media_gc_worker.stop()
         logger.info("Media garbage collector stopped")
-    shutdown_ai_run_worker_pool(wait=True)
+    shutdown_ai_run_worker_pool(wait=True, cancel_futures=True)
     run_recovery_worker.stop()
     if settings.family_model_maintenance_enabled:
         family_model_settings_worker.stop()

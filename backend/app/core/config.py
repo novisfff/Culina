@@ -134,8 +134,8 @@ class Settings(BaseSettings):
             raise ValueError("AI_READ_TOOL_PER_RUN_MAX_CONCURRENCY must be positive")
         if self.ai_read_tool_per_run_max_concurrency > self.ai_read_tool_global_max_concurrency:
             raise ValueError("AI_READ_TOOL_PER_RUN_MAX_CONCURRENCY must not exceed AI_READ_TOOL_GLOBAL_MAX_CONCURRENCY")
-        if self.ai_tape_retention_days <= 0:
-            raise ValueError("AI_TAPE_RETENTION_DAYS must be positive")
+        if self.ai_tape_retention_days < 0:
+            raise ValueError("AI_TAPE_RETENTION_DAYS must be non-negative (0 disables tape pruning)")
         if self.ai_trace_batch_size <= 0:
             raise ValueError("AI_TRACE_BATCH_SIZE must be positive")
         if self.access_token_expire_minutes <= 0:

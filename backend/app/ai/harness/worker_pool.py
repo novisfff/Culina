@@ -20,9 +20,11 @@ _T = TypeVar("_T")
 
 
 class AIRunWorkerPool:
-    def __init__(self, *, max_workers: int | None = None) -> None:
+    def __init__(self, *, max_workers: int | None = None, max_queued: int | None = None) -> None:
         resolved = max(1, int(max_workers if max_workers is not None else get_settings().ai_worker_max_concurrency))
         self.max_workers = resolved
+        self.max_queued = resolved * 2 if max_queued is None else max(0, int(max_queued))
+        self.max_pending = self.max_workers + self.max_queued
         self._lock = Lock()
         self._executor: ThreadPoolExecutor | None = ThreadPoolExecutor(
             max_workers=resolved,
@@ -45,6 +47,8 @@ class AIRunWorkerPool:
         with self._lock:
             if self._stopped or self._executor is None:
                 raise RuntimeError("ai_run_worker_pool_stopped")
+            if self._active_count >= self.max_pending:
+                raise RuntimeError("ai_run_worker_pool_saturated")
             self._active_count += 1
             executor = self._executor
 
@@ -74,11 +78,13 @@ class AIRunWorkerPool:
 
 _POOL_LOCK = Lock()
 _WORKER_POOL: AIRunWorkerPool | None = None
+_SHUTTING_DOWN = False
 
 
 def start_ai_run_worker_pool(*, max_workers: int | None = None) -> AIRunWorkerPool:
-    global _WORKER_POOL
+    global _WORKER_POOL, _SHUTTING_DOWN
     with _POOL_LOCK:
+        _SHUTTING_DOWN = False
         if _WORKER_POOL is None or _WORKER_POOL.is_stopped:
             _WORKER_POOL = AIRunWorkerPool(max_workers=max_workers)
             logger.info("AI run worker pool started max_workers=%s", _WORKER_POOL.max_workers)
@@ -86,13 +92,25 @@ def start_ai_run_worker_pool(*, max_workers: int | None = None) -> AIRunWorkerPo
 
 
 def get_ai_run_worker_pool() -> AIRunWorkerPool:
-    return start_ai_run_worker_pool()
-
-
-def shutdown_ai_run_worker_pool(*, wait: bool = True) -> None:
     global _WORKER_POOL
     with _POOL_LOCK:
+        if _SHUTTING_DOWN:
+            raise RuntimeError("ai_run_worker_pool_shutting_down")
+        if _WORKER_POOL is None or _WORKER_POOL.is_stopped:
+            _WORKER_POOL = AIRunWorkerPool()
+            logger.info("AI run worker pool started max_workers=%s", _WORKER_POOL.max_workers)
+        return _WORKER_POOL
+
+
+def shutdown_ai_run_worker_pool(*, wait: bool = True, cancel_futures: bool = True) -> None:
+    global _WORKER_POOL, _SHUTTING_DOWN
+    with _POOL_LOCK:
+        _SHUTTING_DOWN = True
         pool = _WORKER_POOL
         _WORKER_POOL = None
-    if pool is not None:
-        pool.shutdown(wait=wait)
+    try:
+        if pool is not None:
+            pool.shutdown(wait=wait, cancel_futures=cancel_futures)
+    finally:
+        with _POOL_LOCK:
+            _SHUTTING_DOWN = False

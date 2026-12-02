@@ -7,12 +7,14 @@ from time import monotonic
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
 import json
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
+from starlette.concurrency import run_in_threadpool
 
-from app.core.deps import get_current_auth, require_owner
+from app.core.deps import bearer_scheme, get_current_auth, require_owner
+from app.core.security import AccessTokenInvalid, decode_access_token
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
@@ -26,7 +28,9 @@ from app.models.domain import (
     AIRunTraceSpan,
     User,
 )
+from app.repos.auth import get_active_membership
 from app.services.ai_event_broker import get_conversation_event_broker
+from app.services.auth_sessions import get_active_auth_session
 from app.schemas.ai import (
     AIApprovalDecisionRequest,
     AIApprovalDecisionResponse,
@@ -630,6 +634,7 @@ async def stream_ai_timeline_events(
     limit: int = Query(200, ge=1, le=1000),
     follow: bool = Query(default=True),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
     capabilities: DraftContractCapabilities = Depends(get_ai_draft_contract_capabilities),
@@ -637,33 +642,17 @@ async def stream_ai_timeline_events(
     user, membership = auth
     family_id = membership.family_id
     user_id = user.id
-    cursor = max(after_sequence, 0)
-    if last_event_id:
+    auth_session_id: str | None = None
+    if credentials is not None:
         try:
-            # Last-Event-ID is an opaque identity; only use it as a cursor when
-            # it resolves to a committed event in this conversation.
-            event_row = db.scalar(
-                select(AIConversationEvent.sequence).where(
-                    AIConversationEvent.id == last_event_id,
-                    AIConversationEvent.family_id == family_id,
-                    AIConversationEvent.conversation_id == conversation_id,
-                )
-            )
-            if event_row is not None:
-                cursor = max(cursor, int(event_row))
-        except Exception:
-            # Invalid resume ids simply fall back to the explicit sequence.
-            pass
+            auth_session_id = decode_access_token(credentials.credentials).session_id
+        except AccessTokenInvalid:
+            auth_session_id = None
 
     db_bind = db.get_bind()
-    is_static_sqlite = (
-        getattr(getattr(db_bind, "dialect", None), "name", None) == "sqlite"
-        and isinstance(getattr(db_bind, "pool", None), StaticPool)
-    )
-    if not is_static_sqlite:
-        # Release the request-scoped DB connection BEFORE starting the long-lived
-        # async Live-Tail generator so idle SSE subscribers hold 0 DB connections.
-        db.close()
+    # Always release the request-scoped DB session BEFORE entering the long-lived
+    # async Live-Tail generator so idle SSE subscribers hold ZERO DB connections.
+    db.close()
 
     def encode(event_dict: dict) -> str:
         projected = project_ai_timeline_event(event_dict, capabilities)
@@ -672,6 +661,55 @@ async def stream_ai_timeline_events(
             "event: timeline\n"
             f"data: {json.dumps(jsonable_encoder(projected), ensure_ascii=False)}\n\n"
         )
+
+    def _verify_live_auth(short_db: Session) -> None:
+        active_membership = get_active_membership(short_db, user_id)
+        if active_membership is None or active_membership.family_id != family_id:
+            raise PermissionError("登录已失效，请重新登录")
+        if auth_session_id is not None:
+            active_session = get_active_auth_session(
+                short_db,
+                session_id=auth_session_id,
+                user_id=user_id,
+            )
+            if active_session is None:
+                raise PermissionError("登录已失效，请重新登录")
+
+    def _resolve_initial_cursor() -> int:
+        short_db = Session(
+            bind=db_bind,
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+            future=True,
+        )
+        try:
+            _verify_live_auth(short_db)
+            require_ai_conversation_access(
+                short_db,
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                capability="view",
+            )
+            resolved_cursor = max(after_sequence, 0)
+            if last_event_id:
+                try:
+                    # Last-Event-ID is resolved strictly AFTER authorization checks.
+                    event_row = short_db.scalar(
+                        select(AIConversationEvent.sequence).where(
+                            AIConversationEvent.id == last_event_id,
+                            AIConversationEvent.family_id == family_id,
+                            AIConversationEvent.conversation_id == conversation_id,
+                        )
+                    )
+                    if event_row is not None:
+                        resolved_cursor = max(resolved_cursor, int(event_row))
+                except Exception:
+                    pass
+            return resolved_cursor
+        finally:
+            short_db.close()
 
     def _fetch_batch(after_seq: int) -> tuple[list[dict], bool]:
         short_db = Session(
@@ -682,6 +720,7 @@ async def stream_ai_timeline_events(
             future=True,
         )
         try:
+            _verify_live_auth(short_db)
             require_ai_conversation_access(
                 short_db,
                 family_id=family_id,
@@ -709,32 +748,44 @@ async def stream_ai_timeline_events(
             short_db.close()
 
     async def generate():
-        current_cursor = cursor
         broker = get_conversation_event_broker()
         last_activity_at = monotonic()
+        # Subscribe BEFORE resolving initial cursor / first batch so zero commits can be missed.
         with broker.subscribe(family_id=family_id, conversation_id=conversation_id) as wakeup:
+            try:
+                current_cursor = await run_in_threadpool(_resolve_initial_cursor)
+            except PermissionError as exc:
+                yield f"event: error\ndata: {json.dumps({'detail': str(exc), 'status': 401}, ensure_ascii=False)}\n\n"
+                return
+            except LookupError as exc:
+                yield f"event: error\ndata: {json.dumps({'detail': str(exc), 'status': 404}, ensure_ascii=False)}\n\n"
+                return
+
             while True:
                 wakeup.clear()
                 try:
-                    batch, has_active_run = _fetch_batch(current_cursor)
+                    batch, has_active_run = await run_in_threadpool(_fetch_batch, current_cursor)
+                except PermissionError as exc:
+                    yield f"event: error\ndata: {json.dumps({'detail': str(exc), 'status': 401}, ensure_ascii=False)}\n\n"
+                    return
                 except LookupError as exc:
                     yield f"event: error\ndata: {json.dumps({'detail': str(exc), 'status': 404}, ensure_ascii=False)}\n\n"
                     return
 
-                saw_terminal = False
                 for event_dict in batch:
                     current_cursor = max(current_cursor, int(event_dict.get("sequence") or current_cursor))
-                    if event_dict.get("is_terminal"):
-                        saw_terminal = True
                     yield encode(event_dict)
                     last_activity_at = monotonic()
 
                 if not follow:
                     return
-                if not has_active_run:
-                    if not batch or saw_terminal or len(batch) < limit:
+                # Drain any remaining backlog pages immediately without waiting or truncating on prior runs' terminal events.
+                if len(batch) >= limit:
+                    if await request.is_disconnected():
                         return
                     continue
+                if not has_active_run:
+                    return
                 if await request.is_disconnected():
                     return
 

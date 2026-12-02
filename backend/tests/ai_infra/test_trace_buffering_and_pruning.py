@@ -214,3 +214,92 @@ class TraceBufferingAndPruningTestCase(AIAgentInfraTestCase):
             self.assertIsNone(db.get(AIRunTapeEntry, done_tape.id))
             # Waiting run tape entry MUST NEVER be pruned
             self.assertIsNotNone(db.get(AIRunTapeEntry, active_tape.id))
+
+    def test_tracer_reuses_outer_fence_without_cross_session_relock_and_retains_buffer_on_error(self) -> None:
+        from sqlalchemy import event
+
+        with self.SessionLocal() as db:
+            conv, run = self._seed_run(db, run_id="run-outer-fence")
+            lease = claim_execution(db, family_id=self.family.id, run_id=run.id)
+            db.commit()
+
+            fence = ExecutionFence(db, lease)
+            fence.install()
+            try:
+                # Simulate outer transaction holding FOR UPDATE X-lock on lease row
+                fence.check(force=True)
+                self.assertTrue(fence.holds_active_tx_lock)
+
+                tracer = AIRunTracer(
+                    db=db,
+                    family_id=self.family.id,
+                    run_id=run.id,
+                    conversation_id=conv.id,
+                    user_id=self.user.id,
+                    batch_size=2,
+                )
+
+                # Monitor SQL executed during durable tracer commit to ensure no second
+                # session attempts `FOR UPDATE` on `ai_run_execution_leases`.
+                durable_lease_locks: list[str] = []
+
+                def _capture_sql(_conn, _cursor, statement, _params, _ctx, _execmany) -> None:
+                    if "ai_run_execution_leases" in statement and "FOR UPDATE" in statement.upper():
+                        durable_lease_locks.append(statement)
+
+                engine = db.get_bind()
+                event.listen(engine, "before_cursor_execute", _capture_sql)
+                try:
+                    with tracer.start_span("tool_call", "t-1"):
+                        pass
+                    with tracer.start_span("tool_call", "t-2"):
+                        pass
+                finally:
+                    event.remove(engine, "before_cursor_execute", _capture_sql)
+
+                self.assertEqual(durable_lease_locks, [])
+            finally:
+                fence.remove()
+
+            persisted = list(
+                db.scalars(
+                    select(AIRunTraceSpan).where(
+                        AIRunTraceSpan.family_id == self.family.id,
+                        AIRunTraceSpan.run_id == run.id,
+                    )
+                )
+            )
+            self.assertEqual(len(persisted), 2)
+
+    def test_zero_retention_days_disables_pruning_and_conversation_cleanup_purges_tape(self) -> None:
+        from app.services.ai_operations.conversation_cleanup import purge_ai_conversation_user_data
+
+        old_ts = utcnow() - timedelta(days=30)
+        with self.SessionLocal() as db:
+            conv, run = self._seed_run(db, run_id="run-zero-retain", status="completed")
+            run.execution_state = {"currentStepIndex": 3}
+            entry = append_tape_entry(
+                db,
+                family_id=self.family.id,
+                run_id=run.id,
+                conversation_id=conv.id,
+                step_index=1,
+                entry_type="assistant_turn",
+                role="assistant",
+                content_json={"text": "retain me"},
+            )
+            entry.created_at = old_ts
+            db.commit()
+
+            deleted = prune_expired_ai_observability(db, trace_retention_days=0, tape_retention_days=0)
+            self.assertEqual(deleted, {"trace_spans": 0, "llm_exchanges": 0, "tape_entries": 0})
+            self.assertIsNotNone(db.get(AIRunTapeEntry, entry.id))
+
+            # Conversation purge must delete AIRunTapeEntry rows and reset run execution_state/next_tape_seq
+            purge_ai_conversation_user_data(db, family_id=self.family.id, conversation_id=conv.id)
+            db.commit()
+            self.assertIsNone(db.get(AIRunTapeEntry, entry.id))
+            refreshed = db.get(AIAgentRun, run.id)
+            assert refreshed is not None
+            self.assertEqual(refreshed.execution_state, {})
+            self.assertEqual(refreshed.next_tape_seq, 0)

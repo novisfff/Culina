@@ -7,6 +7,7 @@ execution plane never couples directly to business domain tables.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 import json
 from typing import Any
 
@@ -31,6 +32,44 @@ TAPE_ENTRY_TYPES = frozenset(
 )
 
 TAPE_ROLES = frozenset({"user", "assistant", "tool", "system_note"})
+
+
+@dataclass(frozen=True, slots=True)
+class TapeEntrySnapshot:
+    """Detached, immutable value projection of an `AIRunTapeEntry` row.
+
+    Safe to hold across short transaction boundaries even under `SessionLocal`
+    with `expire_on_commit=True`.
+    """
+
+    id: str
+    seq: int
+    step_index: int
+    entry_type: str
+    role: str
+    tool_call_id: str | None
+    tool_name: str | None
+    content_json: dict[str, Any]
+    summary_text: str | None
+    token_estimate: int
+    is_offloadable: bool
+
+
+def snapshot_tape_entry(entry: AIRunTapeEntry) -> TapeEntrySnapshot:
+    content = dict(entry.content_json) if isinstance(entry.content_json, dict) else {}
+    return TapeEntrySnapshot(
+        id=str(entry.id),
+        seq=int(entry.seq),
+        step_index=int(entry.step_index),
+        entry_type=str(entry.entry_type),
+        role=str(entry.role),
+        tool_call_id=str(entry.tool_call_id) if entry.tool_call_id else None,
+        tool_name=str(entry.tool_name) if entry.tool_name else None,
+        content_json=content,
+        summary_text=str(entry.summary_text) if entry.summary_text else None,
+        token_estimate=int(entry.token_estimate or 0),
+        is_offloadable=bool(entry.is_offloadable),
+    )
 
 
 def estimate_json_tokens(value: Any) -> int:
@@ -58,6 +97,18 @@ def load_run_tape(
             .order_by(AIRunTapeEntry.seq.asc())
         )
     )
+
+
+def load_run_tape_snapshots(
+    db: Session,
+    *,
+    family_id: str,
+    run_id: str,
+) -> list[TapeEntrySnapshot]:
+    return [
+        snapshot_tape_entry(entry)
+        for entry in load_run_tape(db, family_id=family_id, run_id=run_id)
+    ]
 
 
 def load_tape_entry_by_seq(
@@ -140,6 +191,26 @@ def find_existing_side_effect_receipt(
     for draft in drafts:
         metadata = draft.ai_metadata if isinstance(draft.ai_metadata, dict) else {}
         if str(metadata.get("sourceToolCallId") or "") == tool_call_id:
+            linked_operation = db.scalar(
+                select(AIOperation)
+                .where(
+                    AIOperation.family_id == family_id,
+                    AIOperation.draft_id == draft.id,
+                )
+                .order_by(AIOperation.created_at.desc(), AIOperation.id.desc())
+            )
+            if linked_operation is not None:
+                return {
+                    "recoveredFrom": "ai_operation",
+                    "operationId": linked_operation.id,
+                    "draftId": draft.id,
+                    "draftType": draft.draft_type,
+                    "status": linked_operation.status,
+                    "operationType": linked_operation.operation_type,
+                    "businessEntityType": linked_operation.business_entity_type,
+                    "businessEntityIds": list(linked_operation.business_entity_ids or []),
+                    "result": dict(linked_operation.result_json or {}),
+                }
             return {
                 "recoveredFrom": "ai_task_draft",
                 "draftId": draft.id,
@@ -225,7 +296,7 @@ def append_tape_entry(
 
 
 def find_unmatched_assistant_tool_calls(
-    entries: Sequence[AIRunTapeEntry],
+    entries: Sequence[AIRunTapeEntry | TapeEntrySnapshot],
 ) -> tuple[int | None, list[dict[str, Any]]]:
     """Return `(step_index, pending_calls)` if the latest `assistant_turn` has unresolved `tool_calls`."""
     resolved_ids = {
@@ -233,7 +304,7 @@ def find_unmatched_assistant_tool_calls(
         for entry in entries
         if entry.tool_call_id and entry.entry_type in {"tool_result", "skill_injection"}
     }
-    latest_assistant: AIRunTapeEntry | None = None
+    latest_assistant: AIRunTapeEntry | TapeEntrySnapshot | None = None
     for entry in reversed(entries):
         if entry.entry_type == "assistant_turn":
             latest_assistant = entry
@@ -254,7 +325,7 @@ def find_unmatched_assistant_tool_calls(
     return int(latest_assistant.step_index), pending
 
 
-def project_tape_to_messages(entries: Sequence[AIRunTapeEntry]) -> list[dict[str, Any]]:
+def project_tape_to_messages(entries: Sequence[AIRunTapeEntry | TapeEntrySnapshot]) -> list[dict[str, Any]]:
     """Project persisted Tape entries into canonical multi-turn messages for `SingleTurnModelProvider`."""
     messages: list[dict[str, Any]] = []
     for entry in entries:

@@ -1011,13 +1011,20 @@ class AIRunTapeEntry(Base):
     step_index: Mapped[int] = mapped_column(Integer, nullable=False)
     entry_type: Mapped[str] = mapped_column(String(40), nullable=False)
     role: Mapped[str] = mapped_column(String(24), nullable=False)
-    tool_call_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tool_call_id: Mapped[str | None] = mapped_column(
+        String(128).with_variant(mysql.VARCHAR(128, collation="utf8mb4_bin"), "mysql"),
+        nullable=True,
+    )
     tool_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     content_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     summary_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
     token_estimate: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     is_offloadable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false(), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql"),
+        default=utcnow,
+        nullable=False,
+    )
 
 
 class AIRunCancelRequest(Base):

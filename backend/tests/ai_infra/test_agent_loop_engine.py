@@ -461,5 +461,444 @@ def test_worker_pool_bounded_and_runner_has_no_raw_daemon_thread() -> None:
     reg = build_workspace_tool_registry()
     assert reg.get("kitchen.read_planning_snapshot").concurrency_mode == "parallel_safe"
     assert reg.get("recipe.batch_preview_cook").concurrency_mode == "parallel_safe"
+    for inv_read in (
+        "inventory.read_summary",
+        "inventory.read_expiring_items",
+        "inventory.read_expired_items",
+        "inventory.read_low_stock_items",
+        "inventory.read_available_items",
+    ):
+        assert reg.get(inv_read).concurrency_mode == "parallel_safe", inv_read
     assert reg.get("skill.inject").concurrency_mode == "serial_stateful"
     assert reg.get("meal_plan.create_draft").concurrency_mode == "serial_stateful"
+
+
+def test_agent_loop_works_with_expire_on_commit_true_session_factory() -> None:
+    """Production `SessionLocal` uses `expire_on_commit=True`; engine MUST NEVER leak ORM instances."""
+    engine_db = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine_db)
+    sf = sessionmaker(bind=engine_db, autoflush=False, autocommit=False, expire_on_commit=True, future=True)
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        provider = _ScriptedSingleTurnProvider(
+            [
+                SingleTurnResult(
+                    text="",
+                    tool_calls=[
+                        SingleTurnToolCall(
+                            id="call_exp_1",
+                            name="recipe.search",
+                            model_name="recipe_search",
+                            args={"q": "番茄"},
+                        )
+                    ],
+                ),
+                SingleTurnResult(text="已使用 expire_on_commit=True 正常完成。"),
+            ]
+        )
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "找番茄菜谱",
+            tools_provider=lambda _s: [_tool_def("recipe.search")],
+            tool_handler=lambda _n, _a, _p=None, _cid=None: {"recipes": ["番茄炒蛋"]},
+        )
+        res = loop.run()
+        assert res.status == "completed"
+        assert res.text == "已使用 expire_on_commit=True 正常完成。"
+        assert res.step_count == 2
+    finally:
+        engine_db.dispose()
+
+
+def test_initial_recovery_handles_cancellation_breakpoint1_and_completed_final_turn() -> None:
+    # 1. Breakpoint 1: provider_started=True MUST fail closed with execution_outcome_unknown without calling LLM
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        with sf() as db:
+            lease_row = db.get(AIRunExecutionLease, run_id)
+            assert lease_row is not None
+            lease_row.provider_started = True
+            db.commit()
+        provider = _ScriptedSingleTurnProvider([SingleTurnResult(text="should not run")])
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "测试",
+            tools_provider=lambda _s: [],
+            tool_handler=lambda _n, _a, _p=None, _cid=None: {},
+        )
+        res = loop.run()
+        assert res.status == "failed"
+        assert res.error_code == "execution_outcome_unknown"
+        assert len(provider.requests) == 0
+    finally:
+        engine_db.dispose()
+
+    # 2. Completed final assistant_turn on Tape -> returns completed immediately without re-calling LLM
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        with sf() as db:
+            append_tape_entry(
+                db,
+                family_id=family_id,
+                run_id=run_id,
+                conversation_id=conv_id,
+                step_index=1,
+                entry_type="assistant_turn",
+                role="assistant",
+                content_json={"text": "已完成的最终回复", "toolCalls": []},
+            )
+            db.commit()
+        provider = _ScriptedSingleTurnProvider([SingleTurnResult(text="should not run")])
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "测试",
+            tools_provider=lambda _s: [],
+            tool_handler=lambda _n, _a, _p=None, _cid=None: {},
+        )
+        res = loop.run()
+        assert res.status == "completed"
+        assert res.text == "已完成的最终回复"
+        assert len(provider.requests) == 0
+    finally:
+        engine_db.dispose()
+
+    # 3. Cancelled run with unmatched tool_calls -> returns cancelled immediately without executing tools
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        with sf() as db:
+            append_tape_entry(
+                db,
+                family_id=family_id,
+                run_id=run_id,
+                conversation_id=conv_id,
+                step_index=1,
+                entry_type="assistant_turn",
+                role="assistant",
+                content_json={
+                    "text": "",
+                    "toolCalls": [{"id": "c1", "name": "recipe.search", "modelName": "recipe_search", "args": {}}],
+                },
+            )
+            run_row = db.get(AIAgentRun, run_id)
+            assert run_row is not None
+            run_row.status = "cancelling"
+            db.commit()
+        executed: list[str] = []
+        provider = _ScriptedSingleTurnProvider([])
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "测试",
+            tools_provider=lambda _s: [_tool_def("recipe.search")],
+            tool_handler=lambda n, _a, _p=None, _cid=None: (executed.append(n), {})[1],
+        )
+        res = loop.run()
+        assert res.status == "cancelled"
+        assert executed == []
+    finally:
+        engine_db.dispose()
+
+
+def test_mid_batch_human_input_interrupt_preserves_prefix_and_resumes_cleanly() -> None:
+    from app.ai.errors import HumanInputRequired
+
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        executed: list[str] = []
+
+        def tool_handler(name: str, args: dict[str, Any], _p=None, call_id: str | None = None) -> dict[str, Any]:
+            executed.append(f"{name}:{call_id}")
+            if name == "human.request_input":
+                raise HumanInputRequired({"question": "想吃辣的吗？"})
+            return {"ok": True, "call": call_id}
+
+        provider_1 = _ScriptedSingleTurnProvider(
+            [
+                SingleTurnResult(
+                    text="",
+                    tool_calls=[
+                        SingleTurnToolCall(id="c_pre", name="recipe.search", model_name="recipe_search", args={"q": "鸡"}),
+                        SingleTurnToolCall(id="c_ask", name="human.request_input", model_name="human_request_input", args={"q": "辣？"}),
+                        SingleTurnToolCall(id="c_tail", name="food.search", model_name="food_search", args={"q": "椒"}),
+                    ],
+                )
+            ]
+        )
+        loop_1 = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider_1,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "帮我选晚餐",
+            tools_provider=lambda _s: [
+                _tool_def("recipe.search"),
+                _tool_def("human.request_input", side_effect="control", concurrency_mode="serial_stateful"),
+                _tool_def("food.search"),
+            ],
+            tool_handler=tool_handler,
+        )
+        res_1 = loop_1.run()
+        assert res_1.status == "waiting_input"
+        assert res_1.pending_human_input == {"question": "想吃辣的吗？"}
+        assert executed == ["recipe.search:c_pre", "human.request_input:c_ask"]
+
+        with sf() as db:
+            tape = load_run_tape(db, family_id=family_id, run_id=run_id)
+            assert [(e.entry_type, e.tool_call_id, e.content_json.get("status")) for e in tape] == [
+                ("assistant_turn", None, None),
+                ("tool_result", "c_pre", "completed"),
+                ("tool_result", "c_ask", "waiting_input"),
+                ("tool_result", "c_tail", "skipped_due_to_interrupt"),
+            ]
+            # Append human answer and resume in a new engine instance
+            append_tape_entry(
+                db,
+                family_id=family_id,
+                run_id=run_id,
+                conversation_id=conv_id,
+                step_index=1,
+                entry_type="human_input_outcome",
+                role="user",
+                content_json={"text": "微辣就可以"},
+            )
+            db.commit()
+
+        executed.clear()
+        provider_2 = _ScriptedSingleTurnProvider([SingleTurnResult(text="好的，推荐宫保鸡丁。")])
+        loop_2 = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider_2,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "帮我选晚餐",
+            tools_provider=lambda _s: [_tool_def("recipe.search")],
+            tool_handler=tool_handler,
+        )
+        res_2 = loop_2.run()
+        assert res_2.status == "completed"
+        assert res_2.text == "好的，推荐宫保鸡丁。"
+        # MUST NOT re-execute c_pre, c_ask, or c_tail on resume!
+        assert executed == []
+        # Verify strict OpenAI tool_call <-> tool_result pairing on resumed prompt
+        sent_messages = provider_2.requests[0].messages
+        tool_msgs = [m for m in sent_messages if m.get("role") == "tool"]
+        assert [m["tool_call_id"] for m in tool_msgs] == ["c_pre", "c_ask", "c_tail"]
+    finally:
+        engine_db.dispose()
+
+
+def test_hard_step_limit_rejects_cleanly_and_tx_c_merges_concurrent_state() -> None:
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+
+        def mutating_tool(_n: str, _a: dict[str, Any], _p=None, _cid: str | None = None) -> dict[str, Any]:
+            with sf() as db:
+                row = db.get(AIAgentRun, run_id)
+                assert row is not None
+                st = dict(row.execution_state or {})
+                st["toolSidecarKey"] = "preserved"
+                row.execution_state = st
+                db.commit()
+            return {"ok": True}
+
+        provider = _ScriptedSingleTurnProvider(
+            [
+                SingleTurnResult(
+                    text="",
+                    tool_calls=[
+                        SingleTurnToolCall(id="c1", name="recipe.search", model_name="recipe_search", args={})
+                    ],
+                ),
+                SingleTurnResult(
+                    text="",
+                    tool_calls=[
+                        SingleTurnToolCall(id="c2", name="recipe.search", model_name="recipe_search", args={"x": 2})
+                    ],
+                ),
+            ]
+        )
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "测试",
+            tools_provider=lambda _s: [_tool_def("recipe.search")],
+            tool_handler=mutating_tool,
+            soft_step_limit=1,
+            hard_step_limit=2,
+        )
+        res = loop.run()
+        assert res.status == "failed"
+        assert res.error_code == "max_steps_exceeded"
+        assert res.execution_state.get("toolSidecarKey") == "preserved"
+
+        # Calling again when already at hard_step_limit must reject BEFORE flipping provider_started=True
+        res_again = loop.run()
+        assert res_again.status == "failed"
+        assert res_again.error_code == "max_steps_exceeded"
+        with sf() as probe:
+            lease_row = probe.get(AIRunExecutionLease, run_id)
+            run_row = probe.get(AIAgentRun, run_id)
+            assert lease_row is not None and lease_row.provider_started is False
+            assert run_row is not None and run_row.execution_state.get("currentStepIndex") == 2
+    finally:
+        engine_db.dispose()
+
+
+def test_side_effect_receipt_recovers_linked_operation_via_draft_source_tool_call_id() -> None:
+    from app.ai.harness.tape import find_existing_side_effect_receipt
+    from app.models.domain import AITaskDraft
+
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, _lease = _seed_run(sf)
+        with sf() as db:
+            draft = AITaskDraft(
+                id="draft-real-key",
+                family_id=family_id,
+                conversation_id=conv_id,
+                source_run_id=run_id,
+                draft_type="shopping_list",
+                payload={"items": [{"name": "番茄"}]},
+                payload_hash="hash-real",
+                idempotency_key="ai-draft-seed:1",
+                status="committed",
+                ai_metadata={"sourceToolCallId": "call_real_op_1"},
+            )
+            db.add(draft)
+            db.flush()
+            op = AIOperation(
+                id="op-real-key",
+                family_id=family_id,
+                draft_id=draft.id,
+                run_id=run_id,
+                operation_type="shopping_list.create",
+                business_entity_type="shopping_list",
+                business_entity_ids=["shop-99"],
+                status="completed",
+                # Production AIOperation idempotency key format: ai-draft:{draft.id}:{version}
+                idempotency_key=f"ai-draft:{draft.id}:1",
+                result_json={"added": 1},
+            )
+            db.add(op)
+            db.commit()
+
+            receipt = find_existing_side_effect_receipt(
+                db,
+                family_id=family_id,
+                run_id=run_id,
+                tool_call_id="call_real_op_1",
+            )
+            assert receipt is not None
+            assert receipt["recoveredFrom"] == "ai_operation"
+            assert receipt["operationId"] == "op-real-key"
+            assert receipt["draftId"] == "draft-real-key"
+    finally:
+        engine_db.dispose()
+
+
+def test_dispatcher_reraises_tool_budget_hard_stop_in_parallel_and_worker_pool_saturation(tmp_path: Path) -> None:
+    from threading import Event
+    from app.ai.errors import ToolBudgetHardStop
+
+    file_engine = create_engine(f"sqlite:///{tmp_path / 'disp_hard_stop.db'}")
+    try:
+        read_def = _tool_def("recipe.search", side_effect="read", concurrency_mode="parallel_safe")
+        single_used_parallel: list[str] = []
+
+        def parallel_handler(item: ToolDispatchItem) -> dict[str, Any]:
+            single_used_parallel.append(item.call_id)
+            if item.call_id == "c_stop":
+                raise ToolBudgetHardStop({"code": "tool_budget_exhausted"})
+            return {"ok": True}
+
+        dispatcher = BoundedToolDispatcher(
+            serial_handler=lambda _n, _a, _p=None, _cid=None: (_ for _ in ()).throw(AssertionError("should use parallel_read_handler")),
+            parallel_read_handler=parallel_handler,
+            db_bind=file_engine,
+            global_max_concurrency=2,
+            per_run_max_concurrency=2,
+        )
+        # Single parallel_safe read call still uses parallel_read_handler + semaphore
+        single_res = dispatcher.dispatch_batch(
+            [ToolDispatchItem("c_one", "recipe.search", "recipe_search", {}, definition=read_def)]
+        )
+        assert [r.call_id for r in single_res] == ["c_one"]
+        assert single_used_parallel == ["c_one"]
+
+        # Multi-item parallel chunk propagates ToolBudgetHardStop without swallowing it
+        outcome = dispatcher.dispatch_batch_with_outcome(
+            [
+                ToolDispatchItem("c_ok", "recipe.search", "recipe_search", {}, definition=read_def),
+                ToolDispatchItem("c_stop", "recipe.search", "recipe_search", {}, definition=read_def),
+            ]
+        )
+        assert isinstance(outcome.interrupt, ToolBudgetHardStop)
+        assert outcome.interrupt_item is not None and outcome.interrupt_item.call_id == "c_stop"
+        assert [r.call_id for r in outcome.results] == ["c_ok"]
+    finally:
+        file_engine.dispose()
+
+    # Worker pool bounded queue admission fails fast with ai_run_worker_pool_saturated
+    gate = Event()
+    started = Event()
+    pool = AIRunWorkerPool(max_workers=1, max_queued=1)
+    try:
+        def _block() -> str:
+            started.set()
+            gate.wait(timeout=5)
+            return "done"
+
+        f1 = pool.submit(_block)
+        assert started.wait(timeout=2)
+        f2 = pool.submit(lambda: "queued")
+        with pytest.raises(RuntimeError, match="ai_run_worker_pool_saturated"):
+            pool.submit(lambda: "rejected")
+        gate.set()
+        assert f1.result(timeout=5) == "done"
+        assert f2.result(timeout=5) == "queued"
+    finally:
+        gate.set()
+        pool.shutdown(wait=True)

@@ -121,6 +121,7 @@ def capture_draft_output(
     current_message: str = "",
     family_id: str = "",
     trusted_resolution_sources: dict[str, TrustedResolutionSource] | None = None,
+    tool_call_id: str | None = None,
 ) -> dict[str, Any] | None:
     input_draft = tool_payload.get("draft") if isinstance(tool_payload.get("draft"), dict) else {}
     raw_intent_evidence = (
@@ -158,6 +159,7 @@ def capture_draft_output(
             "payload": draft,
             "schema_version": str(draft.get("schemaVersion") or f"{draft_type}.v1"),
             "tool": tool_name,
+            **({"source_tool_call_id": str(tool_call_id)} if tool_call_id else {}),
             "skill_approval_policy": skill_approval_policy,
             "continuation": continuation,
             "intent_evidence_input": raw_intent_evidence,

@@ -31,7 +31,6 @@ class ConversationEventBroker:
     def __init__(self) -> None:
         self._lock = Lock()
         self._subscribers: dict[tuple[str, str], set[_Subscriber]] = {}
-        self._latest_sequence: dict[tuple[str, str], int] = {}
 
     @contextmanager
     def subscribe(
@@ -64,12 +63,9 @@ class ConversationEventBroker:
         sequence: int | None = None,
     ) -> int:
         """Wake all active async subscribers for `(family_id, conversation_id)`."""
+        _ = sequence
         key = (family_id, conversation_id)
         with self._lock:
-            if sequence is not None:
-                prev = self._latest_sequence.get(key, 0)
-                if sequence > prev:
-                    self._latest_sequence[key] = int(sequence)
             targets = list(self._subscribers.get(key, ()))
 
         notified = 0
@@ -95,16 +91,34 @@ def get_conversation_event_broker() -> ConversationEventBroker:
     return _BROKER
 
 
-_PENDING_KEY = "_ai_broker_pending_events"
+_PENDING_BY_TX_KEY = "_ai_broker_pending_events_by_tx"
 _HOOKED_KEY = "_ai_broker_hooks_installed"
 
 
 def _on_session_after_commit(session: Session) -> None:
-    pending: list[tuple[str, str, int]] = session.info.pop(_PENDING_KEY, [])
-    if not pending:
+    pending_by_tx: dict[int, list[tuple[str, str, int]]] | None = session.info.get(_PENDING_BY_TX_KEY)
+    if not pending_by_tx:
         return
+    nested = session.get_nested_transaction()
+    if nested is not None:
+        # SAVEPOINT commit: promote pending events to parent transaction, do NOT publish yet.
+        promoted = pending_by_tx.pop(id(nested), [])
+        if promoted:
+            parent_key = id(nested.parent) if nested.parent is not None else 0
+            pending_by_tx.setdefault(parent_key, []).extend(promoted)
+        return
+
+    # Outermost root transaction commit: publish all accumulated committed events.
+    all_pending: list[tuple[str, str, int]] = []
+    for events in pending_by_tx.values():
+        all_pending.extend(events)
+    pending_by_tx.clear()
+    session.info.pop(_PENDING_BY_TX_KEY, None)
+    if not all_pending:
+        return
+
     latest_by_key: dict[tuple[str, str], int] = {}
-    for family_id, conversation_id, seq in pending:
+    for family_id, conversation_id, seq in all_pending:
         key = (family_id, conversation_id)
         if seq > latest_by_key.get(key, 0):
             latest_by_key[key] = seq
@@ -114,7 +128,17 @@ def _on_session_after_commit(session: Session) -> None:
 
 
 def _on_session_after_rollback(session: Session) -> None:
-    session.info.pop(_PENDING_KEY, None)
+    pending_by_tx: dict[int, list[tuple[str, str, int]]] | None = session.info.get(_PENDING_BY_TX_KEY)
+    if not pending_by_tx:
+        return
+    nested = session.get_nested_transaction()
+    if nested is not None:
+        # SAVEPOINT rollback: discard ONLY that savepoint's queued events.
+        pending_by_tx.pop(id(nested), None)
+        return
+    # Outermost root rollback: discard everything.
+    pending_by_tx.clear()
+    session.info.pop(_PENDING_BY_TX_KEY, None)
 
 
 def schedule_broker_publish_on_commit(
@@ -124,10 +148,12 @@ def schedule_broker_publish_on_commit(
     conversation_id: str,
     sequence: int,
 ) -> None:
-    """Queue a broker wakeup to fire ONLY AFTER `db` commits (never on rollback)."""
+    """Queue a broker wakeup to fire ONLY AFTER the outermost root transaction commits."""
     if not db.info.get(_HOOKED_KEY):
         event.listen(db, "after_commit", _on_session_after_commit)
         event.listen(db, "after_rollback", _on_session_after_rollback)
         db.info[_HOOKED_KEY] = True
-    pending: list[tuple[str, str, int]] = db.info.setdefault(_PENDING_KEY, [])
-    pending.append((family_id, conversation_id, int(sequence)))
+    tx = db.get_nested_transaction() or db.get_transaction()
+    tx_key = id(tx) if tx is not None else 0
+    pending_by_tx: dict[int, list[tuple[str, str, int]]] = db.info.setdefault(_PENDING_BY_TX_KEY, {})
+    pending_by_tx.setdefault(tx_key, []).append((family_id, conversation_id, int(sequence)))

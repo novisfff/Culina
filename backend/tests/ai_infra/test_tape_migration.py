@@ -138,3 +138,13 @@ def test_tape_migration_roundtrip_constraints_and_defaults() -> None:
             assert {"execution_state", "next_tape_seq"}.issubset(run_cols_after_reup)
     finally:
         engine.dispose()
+
+
+def test_tape_tool_call_id_uses_case_sensitive_binary_collation_on_mysql() -> None:
+    from sqlalchemy.dialects import mysql
+    from sqlalchemy.schema import CreateTable
+    from app.models.domain import AIRunTapeEntry
+
+    ddl = str(CreateTable(AIRunTapeEntry.__table__).compile(dialect=mysql.dialect()))
+    assert "utf8mb4_bin" in ddl
+    assert "DATETIME(6)" in ddl
