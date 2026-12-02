@@ -29,7 +29,6 @@ from app.services.inventory_operation_history import (
     InventoryOperationNotFoundError,
     InventoryOperationPermissionError,
     revert_inventory_operation,
-    snapshot_food_inventory,
     snapshot_inventory_state,
 )
 from app.services.inventory_versions import InventoryConflictError
@@ -55,20 +54,9 @@ def _changed_inventory_is_dependency(context: AIRevertContext, operation: Invent
             ):
                 return True
         elif line.entity_type == InventoryOperationEntityType.FOOD:
-            if (line.change_metadata or {}).get("role") == "collection_version_guard":
-                continue
-            food = context.db.scalar(
-                select(Food).where(
-                    Food.family_id == context.family_id,
-                    Food.id == line.entity_id,
-                )
-            )
-            if food is not None and _snapshot_fields_changed(
-                snapshot_food_inventory(food),
-                after,
-                fields=_FOOD_INVENTORY_FIELDS,
-            ):
-                return True
+            # Collection guard lines protect Food.row_version via InventoryOperation revert;
+            # legacy pre-M2-03 non-guard FOOD lines are rejected directly by revert_inventory_operation.
+            continue
         elif line.entity_type == InventoryOperationEntityType.NON_TRACKED_INGREDIENT_STATE:
             state = context.db.scalar(
                 select(IngredientInventoryState).where(
@@ -84,16 +72,6 @@ def _changed_inventory_is_dependency(context: AIRevertContext, operation: Invent
                 return True
     return False
 
-
-_FOOD_INVENTORY_FIELDS = (
-    "stock_quantity",
-    "stock_unit",
-    "storage_location",
-    "expiry_date",
-    "inventory_last_confirmed_at",
-    "inventory_last_confirmed_by",
-    "inventory_confirmation_source",
-)
 
 _PRESENCE_INVENTORY_FIELDS = (
     "availability_level",

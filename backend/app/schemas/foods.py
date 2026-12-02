@@ -105,10 +105,6 @@ class CreateFoodRequest(BaseModel):
     price: float | None = None
     rating: int | None = None
     repurchase: bool | None = None
-    expiry_date: date_type | None = None
-    stock_quantity: float | None = None
-    stock_unit: str = ""
-    storage_location: str = ""
     default_unit: str | None = Field(default=None, max_length=32)
     default_storage: str | None = Field(default=None, max_length=120)
     linked_ingredient_id: str | None = Field(default=None, max_length=64)
@@ -125,8 +121,6 @@ class CreateFoodRequest(BaseModel):
             raise ValueError("评分必须在 1 到 5 之间")
         if self.price is not None and self.price < 0:
             raise ValueError("价格不能为负数")
-        if self.stock_quantity is not None and self.stock_quantity < 0:
-            raise ValueError("剩余数量不能为负数")
         if self.default_low_stock_threshold is not None:
             if not math.isfinite(self.default_low_stock_threshold):
                 raise ValueError("默认低库存提醒值必须是有限数字")

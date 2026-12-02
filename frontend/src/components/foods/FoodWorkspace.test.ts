@@ -194,10 +194,11 @@ const form: FoodFormState = {
   price: '18.9',
   rating: '4',
   repurchase: 'yes',
-  expiryDate: '2026-06-01',
-  stockQuantity: '2',
-  stockUnit: '盒',
-  storageLocation: '冷冻',
+  defaultUnit: '盒',
+  defaultStorage: '冷冻',
+  defaultLowStockThreshold: '2',
+  linkedIngredientId: '',
+  unitConversions: [],
   favorite: true,
   recipeId: '',
   images: {},
@@ -567,8 +568,9 @@ describe('food workspace helpers', () => {
     expect(formatFoodStockQuantity({ stock_quantity: null, stock_unit: '盒' })).toBe('未记录');
   });
 
-  it('builds practical food payload fields for non-recipe foods', () => {
-    expect(buildFoodPayloadFromForm(form, [recipe], ['media-1'])).toMatchObject({
+  it('builds practical food payload fields for non-recipe foods without legacy stock writes', () => {
+    const payload = buildFoodPayloadFromForm(form, [recipe], ['media-1']);
+    expect(payload).toMatchObject({
       name: '冷冻牛肉饭',
       type: 'instant',
       category: '速食',
@@ -580,17 +582,22 @@ describe('food workspace helpers', () => {
       price: 18.9,
       rating: 4,
       repurchase: true,
-      stock_quantity: 2,
-      storage_location: '冷冻',
+      default_unit: '盒',
+      default_storage: '冷冻',
+      default_low_stock_threshold: 2,
       media_ids: ['media-1'],
     });
+    expect(payload).not.toHaveProperty('stock_quantity');
+    expect(payload).not.toHaveProperty('stock_unit');
+    expect(payload).not.toHaveProperty('expiry_date');
+    expect(payload).not.toHaveProperty('storage_location');
   });
 
-  it('round-trips ready-like food storage location through food forms', () => {
-    expect(makeBlankFoodForm('instant').storageLocation).toBe('常温');
-    expect(makeBlankFoodForm('takeout').storageLocation).toBe('');
-    expect(foodToForm(baseFood).storageLocation).toBe('冷冻');
-    expect(getFoodFormCompletionItems(form, null).some((item) => item.label === '存放位置' && item.done)).toBe(true);
+  it('round-trips ready-like food default storage through food forms', () => {
+    expect(makeBlankFoodForm('instant').defaultStorage).toBe('常温');
+    expect(makeBlankFoodForm('takeout').defaultStorage).toBe('');
+    expect(foodToForm(baseFood).defaultStorage).toBe('冷冻');
+    expect(getFoodFormCompletionItems(form, null).some((item) => item.label === '默认存放位置' && item.done)).toBe(true);
   });
 
   it('offers home-cooked food as a guided create type', () => {

@@ -1162,7 +1162,7 @@ describe('buildInventoryActionGroups food targets', () => {
     expect(suppressed).toEqual([]);
   });
 
-  it('lets low_stock win over 4-7 day expires_later, handles legacy stock fallback, half-up rounding, and threshold copy', () => {
+  it('lets low_stock win over 4-7 day expires_later, relies strictly on food batches, half-up rounding, and threshold copy', () => {
     // 1. 4-7 day expires_later must NOT hide higher-priority low_stock on Home.
     const snack = makeFood({
       id: 'food-snack',
@@ -1217,10 +1217,10 @@ describe('buildInventoryActionGroups food targets', () => {
     expect(days5[0]).toMatchObject({ kind: 'low_stock', foodId: snack.id });
     expect(selectHomeEligibleInventoryActionGroups(days5)).toHaveLength(1);
 
-    // 2. When stale M2 backfill batch is hidden (no batches in /api/inventory), non-expired legacy stock_quantity prevents false 0-stock alert.
-    const compatFood = makeFood({
-      id: 'food-compat',
-      name: '兼容期豆乳',
+    // 2. Post-M2-03: food batches are the sole source of truth; zero batches means 0 available quantity (triggers low_stock).
+    const emptyBatchFood = makeFood({
+      id: 'food-empty-batches',
+      name: '零批次豆乳',
       default_unit: '盒',
       stock_quantity: 5,
       expiry_date: '2026-07-31',
@@ -1230,11 +1230,11 @@ describe('buildInventoryActionGroups food targets', () => {
       buildInventoryActionGroups({
         inventoryItems: [],
         ingredients: [],
-        foods: [compatFood],
+        foods: [emptyBatchFood],
         shoppingItems: [],
         referenceDate: REFERENCE_DATE,
-      }),
-    ).toEqual([]);
+      }).map((g) => ({ id: g.id, kind: g.kind, availableQuantity: g.kind === 'low_stock' ? g.availableQuantity : null })),
+    ).toEqual([{ id: 'low_stock:food:food-empty-batches', kind: 'low_stock', availableQuantity: 0 }]);
 
     // 3. Exact base-10 ROUND_HALF_UP: 0.5 盒 * 2.01 份/盒 = 1.01 份 > threshold 1.00 份 (not low_stock).
     const halfCentFood = makeFood({
@@ -1297,23 +1297,32 @@ describe('buildInventoryActionGroups food targets', () => {
     expect(exactGroups).toHaveLength(1);
     expect(exactGroups[0]?.detail).toBe('当前 1 盒，已达提醒值 1 盒');
 
-    // 5. Legacy stock_quantity fallback converts stock_unit -> default_unit via unit_conversions
-    //    so 1 箱 (12 盒) is NOT misreported as 1 盒 < threshold 2 盒.
-    const boxFallbackFood = makeFood({
-      id: 'food-legacy-box-conversion',
+    // 5. Food batch unit conversion (1 箱 = 12 盒) converts into default_unit before threshold comparison.
+    const boxFood = makeFood({
+      id: 'food-box-conversion',
       name: '有机牛奶',
       default_unit: '盒',
-      stock_unit: '箱',
-      stock_quantity: 1,
       default_low_stock_threshold: 2,
       unit_conversions: [{ unit: '箱', ratio_to_default: 12 }],
-      expiry_date: '2026-07-30',
     });
     expect(
       buildInventoryActionGroups({
-        inventoryItems: [],
+        inventoryItems: [
+          makeInventoryItem({
+            id: 'inv-box-milk',
+            target_type: 'food',
+            ingredient_id: null,
+            ingredient_name: '',
+            food_id: boxFood.id,
+            food_name: boxFood.name,
+            quantity: 1,
+            remaining_quantity: 1,
+            unit: '箱',
+            expiry_date: '2026-07-30',
+          }),
+        ],
         ingredients: [],
-        foods: [boxFallbackFood],
+        foods: [boxFood],
         shoppingItems: [],
         referenceDate: REFERENCE_DATE,
       }),

@@ -181,7 +181,10 @@ export function getFoodEditorProfile(foodType: FoodType) {
       description: '补上店铺/餐厅、价格、评分和下次是否还想吃，之后更容易做决定。',
     };
   }
-  return { title: '成品与速食库存信息', description: '先补充购买渠道、剩余数量和到期日，这类食物会进入临期提醒。' };
+  return {
+    title: '成品与速食默认配置',
+    description: '设置购买渠道、默认单位、默认存放位置和低库存提醒；实际库存数量与到期批次统一在库存页管理。',
+  };
 }
 
 export function getPrimaryFoodActionLabel(food: Food) {

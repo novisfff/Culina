@@ -55,6 +55,8 @@ import {
   foodToForm,
   getFoodFormCompletionItems,
   getFoodImagePayload,
+  isReadyLikeType,
+  parseOptionalFoodThreshold,
   type FoodFormState,
 } from '../../../components/foods/FoodWorkspaceModel';
 import { MEAL_OPTIONS } from '../../../components/foods/FoodWorkspaceOptions';
@@ -235,6 +237,13 @@ export function EatFoodTaskBody(props: {
   async function handleSubmitFood(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaveError(null);
+    if (isReadyLikeType(form.type)) {
+      const threshold = parseOptionalFoodThreshold(form.defaultLowStockThreshold);
+      if (threshold.error) {
+        setSaveError(threshold.error);
+        return;
+      }
+    }
     try {
       const payload = buildFoodPayloadFromForm(
         form,

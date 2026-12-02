@@ -7,7 +7,6 @@ import type {
 } from '../../api/types/inventory';
 import { calendarDaysBetweenDateKeys } from '../../lib/date';
 import {
-  convertQuantityToDefaultUnit,
   getIngredientAvailableQuantityInDefault,
   getInventoryRemainingQuantity,
 } from '../../lib/ingredientUnits';
@@ -295,49 +294,10 @@ function sumPositiveNonExpiredFoodAvailableQuantity(
 ): { unit: string; quantity: number; comparable: boolean } {
   const foodBatches = inventoryItems.filter((item) => isFoodInventoryItem(item) && item.food_id === food.id);
   const canonicalUnit = (food.default_unit || food.stock_unit || foodBatches[0]?.unit || '').trim();
-  // During the M2-02C -> M2-03 upgrade window, stale untouched M2 backfill rows are hidden
-  // by GET /api/inventory while GET /api/foods still exposes authoritative legacy stock_quantity.
-  // When no batches are present at all, fall back to non-expired legacy stock_quantity,
-  // converting legacy stock_unit into canonical default_unit before comparing against threshold.
   if (foodBatches.length === 0) {
-    const legacyQty =
-      typeof food.stock_quantity === 'number' && Number.isFinite(food.stock_quantity) && food.stock_quantity > 0
-        ? food.stock_quantity
-        : 0;
-    const isLegacyExpired = Boolean(food.expiry_date && food.expiry_date.slice(0, 10) < referenceDate);
-    if (isLegacyExpired || legacyQty === 0) {
-      return {
-        unit: canonicalUnit,
-        quantity: 0,
-        comparable: true,
-      };
-    }
-    const legacyUnit = (food.stock_unit || canonicalUnit).trim();
-    if (legacyUnit && canonicalUnit && legacyUnit !== canonicalUnit) {
-      const converted = convertQuantityToDefaultUnit(
-        {
-          default_unit: canonicalUnit,
-          unit_conversions: food.unit_conversions ?? [],
-        },
-        legacyQty,
-        legacyUnit,
-      );
-      if (converted === null) {
-        return {
-          unit: legacyUnit,
-          quantity: Number(legacyQty.toFixed(2)),
-          comparable: false,
-        };
-      }
-      return {
-        unit: canonicalUnit,
-        quantity: converted,
-        comparable: true,
-      };
-    }
     return {
       unit: canonicalUnit,
-      quantity: Number(legacyQty.toFixed(2)),
+      quantity: 0,
       comparable: true,
     };
   }

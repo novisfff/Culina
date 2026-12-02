@@ -115,7 +115,7 @@ def seed() -> Iterator[RevertSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -134,7 +134,7 @@ def seed() -> Iterator[RevertSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -153,7 +153,7 @@ def seed() -> Iterator[RevertSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -698,7 +698,7 @@ def test_minimal_food_deleted_when_unreferenced(seed: RevertSeed) -> None:
 def test_edited_or_referenced_food_is_retained(seed: RevertSeed) -> None:
     cases = [
         ("favorite", lambda food: setattr(food, "favorite", True)),
-        ("stocked", lambda food: setattr(food, "stock_quantity", Decimal("1"))),
+        ("default_unit", lambda food: setattr(food, "default_unit", "盒")),
         ("notes", lambda food: setattr(food, "notes", "补充了描述")),
         ("row_version", lambda food: setattr(food, "row_version", 2)),
     ]

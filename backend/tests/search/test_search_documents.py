@@ -57,8 +57,8 @@ def test_builds_food_search_document_without_dynamic_stock_context() -> None:
         scene="加餐",
         notes="孩子喜欢",
         routine_note="早上搭配麦片",
-        stock_quantity=Decimal("3"),
-        stock_unit="盒",
+        default_unit="盒",
+        default_storage="冷藏",
     )
 
     document = build_food_search_document(food)

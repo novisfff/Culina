@@ -496,7 +496,7 @@ continuation 只恢复能力和上下文，Runtime 不得自动生成或提交�
 9. 后端和前端卡片、草稿类型契约保持一致。
 10. 库存查询不创建草稿；入库、消耗和销毁必须生成 `inventory_operation` 草稿并等待确认。
 11. 库存操作只能引用当前家庭真实食材和库存批次，消费量与销毁量分开记录。
-12. 家庭库存查询可以同时展示食材库存和成品/速食食物库存；食材库存写操作仍走 `inventory_operation`，成品/速食库存字段属于 `food_profile`，包括 `stock_quantity`、`stock_unit`、`expiry_date` 和 `storage_location`，不能把食物库存伪装成食材库存批次。
+12. 家庭库存查询和写操作统一覆盖食材 `InventoryItem(target_type='ingredient')` 与成品/速食/包装食品 `InventoryItem(target_type='food')`；入库统一走 `inventory_intake`，消耗/销毁统一走 `inventory_operation`，`food_profile` 只维护食物档案及默认配置（`default_unit`、`unit_conversions`、`default_storage`、`default_low_stock_threshold`、`linked_ingredient_id`），不能通过食物资料直接改写库存批次或把食物库存伪装成食材库存批次。
 
 推荐命令：
 

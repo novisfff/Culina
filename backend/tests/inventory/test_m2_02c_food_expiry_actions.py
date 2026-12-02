@@ -34,7 +34,7 @@ from app.models.domain import (
     User,
 )
 from app.services.clock import today_for_family
-from app.services.food_inventory import deterministic_m2_food_batch_id
+from app.services.food_inventory import load_food_stock_summary
 from app.services.search.indexing import (
     upsert_food_search_document,
     upsert_ingredient_search_document,
@@ -93,11 +93,7 @@ def m2_02c_ctx() -> Iterator[dict]:
             type=FoodType.READY_MADE,
             category="饮品",
             default_unit="盒",
-            stock_unit="盒",
-            stock_quantity=Decimal("3.00"),
             default_storage="冷藏",
-            storage_location="冷藏",
-            expiry_date=today - timedelta(days=1),
             default_low_stock_threshold=Decimal("1.00"),
             unit_conversions=[],
             created_by=user.id,
@@ -122,7 +118,6 @@ def m2_02c_ctx() -> Iterator[dict]:
             type=FoodType.READY_MADE,
             category="饮品",
             default_unit="杯",
-            stock_unit="杯",
             default_storage="冷藏",
             unit_conversions=[],
             created_by=user.id,
@@ -257,56 +252,10 @@ def m2_02c_ctx() -> Iterator[dict]:
         engine.dispose()
 
 
-def test_list_inventory_returns_food_batches_filters_unmanaged_and_stale_backfill_and_supports_search(
+def test_list_inventory_returns_food_batches_filters_unmanaged_and_supports_search(
     m2_02c_ctx: dict,
 ) -> None:
     client: TestClient = m2_02c_ctx["client"]
-    SessionLocal = m2_02c_ctx["SessionLocal"]
-    family_id: str = m2_02c_ctx["family_id"]
-    today: date = m2_02c_ctx["today"]
-
-    # Insert a stale untouched PR-M2-01 backfill batch whose legacy Food column diverged.
-    with SessionLocal() as db:
-        stale_food = Food(
-            id="food-stale-backfill",
-            family_id=family_id,
-            name="过期回填酸奶",
-            type=FoodType.PACKAGED,
-            category="零食",
-            default_unit="瓶",
-            stock_unit="瓶",
-            stock_quantity=Decimal("5.00"),
-            default_storage="冷藏",
-            storage_location="冷藏",
-            expiry_date=today + timedelta(days=5),
-            unit_conversions=[],
-            created_by=m2_02c_ctx["user_id"],
-            updated_by=m2_02c_ctx["user_id"],
-        )
-        db.add(stale_food)
-        db.flush()
-        db.add(
-            InventoryItem(
-                id=deterministic_m2_food_batch_id(stale_food.id),
-                family_id=family_id,
-                target_type=InventoryTargetType.FOOD.value,
-                ingredient_id=None,
-                food_id=stale_food.id,
-                quantity=Decimal("2.00"),
-                consumed_quantity=Decimal("0.00"),
-                disposed_quantity=Decimal("0.00"),
-                unit="瓶",
-                status=InventoryStatus.FRESH,
-                purchase_date=today - timedelta(days=3),
-                expiry_date=today - timedelta(days=1),
-                storage_location="冷藏",
-                notes="",
-                low_stock_threshold=Decimal("0.00"),
-                created_by=m2_02c_ctx["user_id"],
-                updated_by=m2_02c_ctx["user_id"],
-            )
-        )
-        db.commit()
 
     resp = client.get("/api/inventory")
     assert resp.status_code == 200, resp.text
@@ -493,9 +442,10 @@ def test_food_dispose_expired_syncs_cache_bumps_version_and_enqueues_search(m2_0
         milk = db.get(Food, m2_02c_ctx["food_id"])
         expired_row = db.get(InventoryItem, "inv-milk-expired")
         assert milk is not None
+        milk_summary = load_food_stock_summary(db, family_id=m2_02c_ctx["family_id"], food=milk, today=today)
         assert milk.row_version == 2
-        assert milk.stock_quantity == Decimal("2.00")
-        assert milk.expiry_date == today + timedelta(days=2)
+        assert milk_summary.total_quantity == Decimal("2.00")
+        assert milk_summary.earliest_expiry_date == today + timedelta(days=2)
         assert expired_row is not None
         assert expired_row.disposed_quantity == Decimal("1.00")
         assert expired_row.row_version == 2
@@ -578,7 +528,8 @@ def test_food_correct_expiry_date_updates_batch_food_summary_and_handles_missing
     with SessionLocal() as db:
         milk = db.get(Food, m2_02c_ctx["food_id"])
         assert milk is not None
-        assert milk.expiry_date == today + timedelta(days=2)  # soon batch is now earliest
+        milk_summary = load_food_stock_summary(db, family_id=m2_02c_ctx["family_id"], food=milk, today=today)
+        assert milk_summary.earliest_expiry_date == today + timedelta(days=2)  # soon batch is now earliest
         assert milk.row_version == 3
         jobs = list(
             db.scalars(
@@ -750,72 +701,7 @@ def test_food_expiry_actions_version_409_wins_over_unmanaged_type_stale_backfill
         json={"expiry_date": (today + timedelta(days=5)).isoformat(), "expected_row_version": 1},
     ).status_code == 400
 
-    # 2. Stale M2 backfill batch rejected with 409 on all 3 endpoints.
-    with SessionLocal() as db:
-        stale_food = Food(
-            id="food-stale-02c-ops",
-            family_id=family_id,
-            name="陈旧回填豆乳",
-            type=FoodType.PACKAGED,
-            category="饮品",
-            default_unit="盒",
-            stock_unit="盒",
-            stock_quantity=Decimal("5.00"),
-            default_storage="冷藏",
-            storage_location="冷藏",
-            expiry_date=today + timedelta(days=5),
-            unit_conversions=[],
-            created_by=m2_02c_ctx["user_id"],
-            updated_by=m2_02c_ctx["user_id"],
-        )
-        db.add(stale_food)
-        db.flush()
-        stale_batch_id = deterministic_m2_food_batch_id(stale_food.id)
-        db.add(
-            InventoryItem(
-                id=stale_batch_id,
-                family_id=family_id,
-                target_type=InventoryTargetType.FOOD.value,
-                ingredient_id=None,
-                food_id=stale_food.id,
-                quantity=Decimal("2.00"),
-                consumed_quantity=Decimal("0.00"),
-                disposed_quantity=Decimal("0.00"),
-                unit="盒",
-                status=InventoryStatus.FRESH,
-                purchase_date=today - timedelta(days=3),
-                expiry_date=today - timedelta(days=1),
-                storage_location="冷藏",
-                notes="",
-                low_stock_threshold=Decimal("0.00"),
-                created_by=m2_02c_ctx["user_id"],
-                updated_by=m2_02c_ctx["user_id"],
-            )
-        )
-        db.commit()
-
-    assert client.post(
-        "/api/inventory/snooze-expiry-alerts",
-        json={
-            "action": "retain_expired",
-            "food_id": "food-stale-02c-ops",
-            "items": [{"inventory_item_id": stale_batch_id, "expected_row_version": 1}],
-            "snoozed_until": snooze_date,
-        },
-    ).status_code == 409
-    assert client.post(
-        "/api/inventory/dispose-expired",
-        json={
-            "food_id": "food-stale-02c-ops",
-            "items": [{"inventory_item_id": stale_batch_id, "expected_row_version": 1}],
-        },
-    ).status_code == 409
-    assert client.patch(
-        f"/api/inventory/{stale_batch_id}/expiry-date",
-        json={"expiry_date": (today + timedelta(days=7)).isoformat(), "expected_row_version": 1},
-    ).status_code == 409
-
-    # 3. Repeated PATCH with unchanged expiry_date and no snooze/review is an idempotent no-op.
+    # 2. Repeated PATCH with unchanged expiry_date and no snooze/review is an idempotent no-op.
     original_expiry = (today - timedelta(days=1)).isoformat()
     with SessionLocal() as db:
         milk_before = db.get(Food, m2_02c_ctx["food_id"])

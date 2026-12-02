@@ -237,9 +237,8 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "scene": "加班",
                 "notes": "",
                 "routine_note": "",
-                "stock_quantity": 2,
-                "stock_unit": "袋",
-                "storage_location": "冷冻",
+                "default_unit": "袋",
+                "default_storage": "冷冻",
                 "favorite": False,
                 "media_ids": [],
             },
@@ -288,9 +287,8 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                         "scene_tags": [" 夜宵 "],
                         "scene": "加班、省事",
                         "suitable_meal_types": ["dinner", "snack"],
-                        "storage_location": "",
-                        "stock_quantity": 2,
-                        "stock_unit": "袋",
+                        "default_storage": "",
+                        "default_unit": "袋",
                         "media_ids": [],
                         "pending_image_job_id": job.id,
                     },
@@ -298,7 +296,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
             )
             db.commit()
 
-            self.assertEqual(updated.storage_location, "冷冻")
+            self.assertEqual(updated.default_storage, "冷冻")
             self.assertEqual(updated.flavor_tags, ["三鲜"])
             self.assertEqual(updated.scene_tags, ["夜宵", "加班", "省事", "三鲜"])
 

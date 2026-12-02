@@ -37,6 +37,7 @@ from app.services.ingredient_units import (
     normalize_unit_label,
     quantize_quantity,
     resolve_ratio_to_default,
+    validate_unit_conversions,
 )
 from app.services.ingredient_inventory_state import (
     PresenceStateRequiredError,
@@ -615,7 +616,7 @@ def normalize_meal_log_draft(
         food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
         stock_summary = food_stock_summaries[food.id]
         current_quantity = quantize_quantity(stock_summary.total_quantity or Decimal("0"))
-        effective_stock_unit = stock_summary.unit or (food.stock_unit or "")
+        effective_stock_unit = stock_summary.unit or (food.default_unit or "")
         if "servings" in item:
             raw_servings = item.get("servings")
             if raw_servings is None or isinstance(raw_servings, bool):
@@ -1239,6 +1240,13 @@ def normalize_food_profile_draft_for_tools(
         raise ValueError("食物资料草稿格式不正确")
 
     raw_payload = dict(payload)
+    legacy_stock_fields = [
+        key
+        for key in ("stock_quantity", "stock_unit", "expiry_date", "storage_location")
+        if raw_payload.get(key) not in (None, "")
+    ]
+    if legacy_stock_fields:
+        raise ValueError("成品库存数量与到期日请使用库存入库或库存操作处理，食物资料仅维护默认单位与默认存放位置")
     if "recipe_id" not in raw_payload and "recipeId" in raw_payload:
         raw_payload["recipe_id"] = raw_payload["recipeId"]
     if (
@@ -1264,13 +1272,42 @@ def normalize_food_profile_draft_for_tools(
         raise ValueError("食物名称不能为空")
     if not str(food.get("category") or "").strip():
         raise ValueError("食物分类不能为空")
-    if str(food.get("storage_location") or "") not in {"冷藏", "冷冻", "常温", ""}:
-        raise ValueError("存放位置必须是 冷藏、冷冻 或 常温")
-    if food.get("stock_quantity") is not None:
-        validate_food_stock_quantity_precision(
-            Decimal(str(food["stock_quantity"])),
-            field_label="剩余数量",
-        )
+    if str(food.get("default_storage") or "") not in {"冷藏", "冷冻", "常温", ""}:
+        raise ValueError("默认存放位置必须是 冷藏、冷冻 或 常温")
+    if "default_unit" in food and food["default_unit"] is not None:
+        food["default_unit"] = normalize_unit_label(str(food["default_unit"]))
+    if "default_storage" in food and food["default_storage"] is not None:
+        food["default_storage"] = str(food["default_storage"]).strip()
+    if "linked_ingredient_id" in food:
+        linked_ingredient_id = str(food.get("linked_ingredient_id") or "").strip() or None
+        if linked_ingredient_id is not None:
+            if food["type"] == FoodType.SELF_MADE.value:
+                raise ValueError("家常菜由菜谱自动同步，不支持关联单一食材")
+            _load_by_id(db, Ingredient, family_id=family_id, ids=[linked_ingredient_id], label="关联食材")
+        food["linked_ingredient_id"] = linked_ingredient_id
+    effective_default_unit = (
+        str(food["default_unit"] or "")
+        if "default_unit" in food
+        else (existing_food.default_unit if existing_food is not None else "")
+    )
+    if "unit_conversions" in food:
+        raw_conversions = food.get("unit_conversions") or []
+        if raw_conversions:
+            try:
+                food["unit_conversions"] = validate_unit_conversions(effective_default_unit, raw_conversions)
+            except UnitConversionError as exc:
+                raise ValueError(str(exc)) from exc
+        else:
+            food["unit_conversions"] = []
+    elif (
+        "default_unit" in food
+        and existing_food is not None
+        and existing_food.unit_conversions
+    ):
+        try:
+            validate_unit_conversions(effective_default_unit, existing_food.unit_conversions)
+        except UnitConversionError as exc:
+            raise ValueError(str(exc)) from exc
     if existing_food is not None and is_synced_self_made_food(existing_food):
         validate_synced_food_update_payload(existing_food, food["type"], food.get("recipe_id"))
         recipe_id = food.get("recipe_id")
@@ -1297,8 +1334,14 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
             "notes",
             "price",
             "rating",
+            "default_unit",
+            "default_storage",
+            "default_low_stock_threshold",
+            "linked_ingredient_id",
+            "unit_conversions",
             "stock_quantity",
             "stock_unit",
+            "expiry_date",
             "storage_location",
         )
         if key in payload and payload.get(key) is not None
@@ -1360,16 +1403,6 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
             entity_type="food",
             entity_id=food.id,
         )
-    if isinstance(incoming_payload, dict) and "storage_location" not in incoming_payload and "storageLocation" not in incoming_payload:
-        normalized["storage_location"] = before.get("storage_location", "")
-    if (
-        isinstance(incoming_payload, dict)
-        and "stock_unit" not in incoming_payload
-        and "stockUnit" not in incoming_payload
-        and "default_unit" not in incoming_payload
-        and "defaultUnit" not in incoming_payload
-    ):
-        normalized.pop("stock_unit", None)
     return {
         "draftType": "food_profile",
         "schemaVersion": "food_profile_operation.v1",
@@ -1616,11 +1649,9 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
     from app.core.enums import InventoryTargetType
     from sqlalchemy.orm.attributes import set_committed_value
     from app.services.food_inventory import (
-        filter_out_stale_m2_food_backfill_items,
         food_canonical_unit,
         food_item_remaining_in_default,
         is_food_stock_managed,
-        load_food_stock_summaries,
     )
     from app.repos.media import get_food_media_map
 
@@ -1682,14 +1713,8 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
         else {}
     )
     today = today_for_family(family_id)
-    food_stock_summaries = (
-        load_food_stock_summaries(db, family_id=family_id, foods=foods.values(), today=today)
-        if foods
-        else {}
-    )
     normalized: list[dict[str, Any]] = []
     reserved_by_inventory_item: dict[str, Decimal] = {}
-    reserved_by_food_legacy: dict[str, Decimal] = {}
 
     for operation, (target_type, target_id) in zip(operations, resolved_targets, strict=True):
         action = str(operation.get("action") or "")
@@ -1758,11 +1783,6 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                     )
                     for candidate in candidate_items:
                         set_committed_value(candidate, "food", food)
-                    candidate_items = filter_out_stale_m2_food_backfill_items(
-                        db,
-                        family_id=family_id,
-                        items=candidate_items,
-                    )
                 try:
                     requested = (
                         quantize_quantity(quantity)
@@ -1792,16 +1812,7 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                         )
                         for item in available_items
                     }
-                    use_legacy_summary = inventory_item is None and not candidate_items
-                    if use_legacy_summary:
-                        summary = food_stock_summaries[food.id]
-                        available = max(
-                            quantize_quantity(summary.usable_quantity)
-                            - reserved_by_food_legacy.get(food.id, Decimal("0")),
-                            Decimal("0"),
-                        )
-                    else:
-                        available = sum(available_by_item.values(), Decimal("0"))
+                    available = sum(available_by_item.values(), Decimal("0"))
                     record["batchOptions"] = [
                         {
                             "id": item.id,
@@ -1844,20 +1855,15 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                         )
                     )
                     raise ValueError(f"{food.name} 当前最多只能消费 {float(available_in_unit):g}{unit}")
-                if use_legacy_summary:
-                    reserved_by_food_legacy[food.id] = (
-                        reserved_by_food_legacy.get(food.id, Decimal("0")) + requested
+                remaining_to_reserve = requested
+                for item in available_items:
+                    if remaining_to_reserve <= 0:
+                        break
+                    reservation = min(available_by_item[item.id], remaining_to_reserve)
+                    reserved_by_inventory_item[item.id] = (
+                        reserved_by_inventory_item.get(item.id, Decimal("0")) + reservation
                     )
-                else:
-                    remaining_to_reserve = requested
-                    for item in available_items:
-                        if remaining_to_reserve <= 0:
-                            break
-                        reservation = min(available_by_item[item.id], remaining_to_reserve)
-                        reserved_by_inventory_item[item.id] = (
-                            reserved_by_inventory_item.get(item.id, Decimal("0")) + reservation
-                        )
-                        remaining_to_reserve -= reservation
+                    remaining_to_reserve -= reservation
             else:
                 if inventory_item is None:
                     raise ValueError("销毁操作必须指定库存批次")

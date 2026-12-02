@@ -747,14 +747,34 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
         name="冷冻饺子",
         type=FoodType.READY_MADE,
         category="速食",
-        stock_quantity=Decimal("2"),
-        stock_unit="袋",
-        expiry_date=today + timedelta(days=3),
-        storage_location="冷冻",
+        default_unit="袋",
+        default_storage="冷冻",
         created_by="user-06a",
         updated_by="user-06a",
     )
     db.add_all([expiring_batch, expired_batch, presence_state, ready_food])
+    db.flush()
+    ready_food_batch = InventoryItem(
+        id="inv-06a-food-ready",
+        family_id="family-06a",
+        target_type="food",
+        ingredient_id=None,
+        food_id=ready_food.id,
+        quantity=Decimal("2"),
+        consumed_quantity=Decimal("0"),
+        disposed_quantity=Decimal("0"),
+        unit="袋",
+        entered_quantity=Decimal("2"),
+        entered_unit="袋",
+        status=InventoryStatus.FRESH,
+        purchase_date=today - timedelta(days=2),
+        expiry_date=today + timedelta(days=3),
+        storage_location="冷冻",
+        notes="",
+        created_by="user-06a",
+        updated_by="user-06a",
+    )
+    db.add(ready_food_batch)
     db.flush()
 
     created = create_recipe(
@@ -822,6 +842,7 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
     expired_batch.notes = "待清理"
     presence_state.notes = "余量偏低"
     ready_food.notes = "冷冻备餐"
+    ready_food_batch.notes = "冷冻批次已核对"
     synced_food.notes = "已修改"
     plan_item.note = "微调备注"
     shopping_item.reason = "急需补货"
@@ -910,6 +931,8 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
         f"ingredient:{expired_batch.id}": 2,
         f"ingredient-state:{presence_state.id}": 2,
         f"food:{ready_food.id}": 2,
+        ready_food_batch.id: 2,
+        f"food:{ready_food_batch.id}": 2,
         f"ingredient:{depleted_milk.id}": 3,
     }
     low_stock_seen_depleted = False
@@ -956,9 +979,8 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         name="全麦吐司",
         type=FoodType.READY_MADE,
         category="主食",
-        stock_quantity=Decimal("1"),
-        stock_unit="袋",
-        storage_location="常温",
+        default_unit="袋",
+        default_storage="常温",
         created_by="user-06a",
         updated_by="user-06a",
     )
@@ -1172,9 +1194,8 @@ def test_attach_image_job_replay_is_idempotent_with_replace_anchor(db: Session) 
         name="手工水饺",
         type=FoodType.READY_MADE,
         category="主食",
-        stock_quantity=Decimal("1"),
-        stock_unit="袋",
-        storage_location="冷冻",
+        default_unit="袋",
+        default_storage="冷冻",
         created_by="user-06a",
         updated_by="user-06a",
     )

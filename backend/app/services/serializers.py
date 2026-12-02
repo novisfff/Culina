@@ -423,24 +423,20 @@ def serialize_food(
             if stock_summary.total_quantity is not None
             else None
         )
-        stock_unit = stock_summary.unit
-        storage_location = stock_summary.primary_storage_location
+        stock_unit = stock_summary.unit or (food.default_unit or "")
+        storage_location = stock_summary.primary_storage_location or (food.default_storage or "")
         expiry_date = stock_summary.earliest_expiry_date
         last_confirmed_at = _utc_datetime(stock_summary.last_confirmed_at)
         last_confirmed_by = stock_summary.last_confirmed_by
         confirmation_source = stock_summary.last_confirmation_source
     else:
-        stock_quantity = (
-            float(normalize_food_stock_quantity(food.stock_quantity))
-            if food.stock_quantity is not None
-            else None
-        )
-        stock_unit = food.stock_unit
-        storage_location = food.storage_location
-        expiry_date = food.expiry_date
-        last_confirmed_at = _utc_datetime(food.inventory_last_confirmed_at)
-        last_confirmed_by = food.inventory_last_confirmed_by
-        confirmation_source = food.inventory_confirmation_source
+        stock_quantity = None
+        stock_unit = food.default_unit or ""
+        storage_location = food.default_storage or ""
+        expiry_date = None
+        last_confirmed_at = None
+        last_confirmed_by = None
+        confirmation_source = None
 
     default_unit = (food.default_unit or "").strip() or (stock_unit or "").strip()
     default_storage = (food.default_storage or "").strip() or (storage_location or "").strip()

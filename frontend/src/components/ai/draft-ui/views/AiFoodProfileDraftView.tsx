@@ -83,9 +83,32 @@ function profileRecord(value: Record<string, unknown>, fallback: Record<string, 
     ),
     sourceName: asText(value.source_name) || asText(value.sourceName) || asText(fallback.source_name) || asText(fallback.sourceName),
     notes: asText(value.notes) || asText(fallback.notes),
-    stockQuantity: value.stock_quantity ?? value.stockQuantity ?? fallback.stock_quantity ?? fallback.stockQuantity ?? null,
-    stockUnit: asText(value.stock_unit) || asText(value.stockUnit) || asText(fallback.stock_unit) || asText(fallback.stockUnit),
-    storageLocation: asText(value.storage_location) || asText(value.storageLocation) || asText(fallback.storage_location) || asText(fallback.storageLocation),
+    defaultUnit:
+      asText(value.default_unit)
+      || asText(value.defaultUnit)
+      || asText(fallback.default_unit)
+      || asText(fallback.defaultUnit)
+      || asText(value.stock_unit)
+      || asText(value.stockUnit)
+      || asText(fallback.stock_unit)
+      || asText(fallback.stockUnit),
+    defaultStorage:
+      asText(value.default_storage)
+      || asText(value.defaultStorage)
+      || asText(fallback.default_storage)
+      || asText(fallback.defaultStorage)
+      || asText(value.storage_location)
+      || asText(value.storageLocation)
+      || asText(fallback.storage_location)
+      || asText(fallback.storageLocation),
+    defaultLowStockThreshold:
+      value.default_low_stock_threshold
+      ?? value.defaultLowStockThreshold
+      ?? fallback.default_low_stock_threshold
+      ?? fallback.defaultLowStockThreshold
+      ?? null,
+    legacyStockQuantity:
+      value.stock_quantity ?? value.stockQuantity ?? fallback.stock_quantity ?? fallback.stockQuantity ?? null,
     favorite: Boolean(value.favorite ?? fallback.favorite),
   };
 }
@@ -94,12 +117,20 @@ function isReadyLikeFoodProfileType(value: string) {
   return value === 'readyMade' || value === 'instant' || value === 'packaged';
 }
 
-function stockLabel(record: ReturnType<typeof profileRecord>) {
-  const quantity = draftNumberInputValue(record.stockQuantity, '');
-  return typeof quantity === 'number' ? formatFoodStockAmount(quantity, record.stockUnit || '份') : '未填写库存数量';
+function legacyStockLabel(record: ReturnType<typeof profileRecord>) {
+  const quantity = draftNumberInputValue(record.legacyStockQuantity, '');
+  return typeof quantity === 'number' ? formatFoodStockAmount(quantity, record.defaultUnit || '份') : null;
 }
 
-function summaryItems(record: ReturnType<typeof profileRecord>) {
+function thresholdLabel(record: ReturnType<typeof profileRecord>) {
+  const threshold = draftNumberInputValue(record.defaultLowStockThreshold, '');
+  if (typeof threshold !== 'number' || threshold <= 0) return null;
+  return `${threshold}${record.defaultUnit ? ` ${record.defaultUnit}` : ''}`;
+}
+
+function summaryItems(record: ReturnType<typeof profileRecord>, options: { includeLegacyStock?: boolean } = {}) {
+  const legacyStock = options.includeLegacyStock ? legacyStockLabel(record) : null;
+  const threshold = thresholdLabel(record);
   return [
     { label: '食物名称', value: record.name || '未命名食物' },
     { label: '类型', value: FOOD_TYPE_OPTIONS.find((option) => option.value === record.type)?.label || foodTypeText(record.type) || '未设置类型' },
@@ -109,8 +140,10 @@ function summaryItems(record: ReturnType<typeof profileRecord>) {
     { label: '来源', value: record.sourceName || '未填写' },
     ...(isReadyLikeFoodProfileType(record.type)
       ? [
-          { label: '库存', value: stockLabel(record) },
-          { label: '存放位置', value: record.storageLocation || '常温' },
+          { label: '默认单位', value: record.defaultUnit || '未填写' },
+          { label: '默认存放位置', value: record.defaultStorage || '常温' },
+          ...(threshold ? [{ label: '低库存提醒', value: threshold }] : []),
+          ...(legacyStock ? [{ label: '历史库存记录', value: legacyStock }] : []),
         ]
       : []),
   ];
@@ -172,7 +205,7 @@ export function AiFoodProfileDraftView(props: {
   const renderSummaryDetails = () => (
     <>
       <dl className="ai-draft-summary-items">
-        {summaryItems(record).map((item) => (
+        {summaryItems(record, { includeLegacyStock: props.status !== 'pending' }).map((item) => (
           <div key={item.label} className="ai-draft-summary-item">
             <dt>{item.label}</dt>
             <dd>{item.value}</dd>
@@ -316,13 +349,48 @@ export function AiFoodProfileDraftView(props: {
           />
         </label>
         {isReadyLikeFoodProfileType(record.type) ? (
-          <ApprovalSelectField
-            label="存放位置"
-            value={record.storageLocation || '常温'}
-            disabled={props.readonly}
-            options={STORAGE_OPTIONS}
-            onChange={(storageLocation) => updatePayload({ storage_location: storageLocation })}
-          />
+          <div className="ai-confirmation-grid">
+            <label className="ai-resource-field">
+              <span>默认单位</span>
+              <input
+                className="text-input"
+                value={record.defaultUnit}
+                disabled={props.readonly}
+                placeholder="例如：盒、袋、瓶"
+                onChange={(event) => updatePayload({ default_unit: event.target.value })}
+              />
+            </label>
+            <label className="ai-resource-field">
+              <span>默认低库存提醒</span>
+              <input
+                className="text-input"
+                type="number"
+                min="0.01"
+                step="any"
+                value={draftNumberInputValue(record.defaultLowStockThreshold, '')}
+                disabled={props.readonly}
+                placeholder="可选，例如：2"
+                onChange={(event) => {
+                  const raw = event.target.value.trim();
+                  if (!raw) {
+                    updatePayload({ default_low_stock_threshold: null });
+                    return;
+                  }
+                  const parsed = Number(raw);
+                  updatePayload({
+                    default_low_stock_threshold: Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                  });
+                }}
+              />
+            </label>
+            <ApprovalSelectField
+              label="默认存放位置"
+              value={record.defaultStorage || '常温'}
+              disabled={props.readonly}
+              options={STORAGE_OPTIONS}
+              onChange={(defaultStorage) => updatePayload({ default_storage: defaultStorage })}
+            />
+          </div>
         ) : null}
       </AiDraftSection>
     </>

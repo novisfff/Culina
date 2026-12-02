@@ -30,7 +30,6 @@ from app.services.ai_contracts.inventory_projections import (
 from app.services.clock import today_for_family
 from app.services.food_inventory import (
     READY_LIKE_FOOD_TYPE_VALUES,
-    filter_out_stale_m2_food_backfill_items,
     food_canonical_storage,
     food_canonical_unit,
     is_food_stock_managed,
@@ -248,12 +247,6 @@ def _overview_row_key(row: dict[str, Any]) -> tuple[str, str]:
     return (row["source_type"], str(row.get("inventory_item_id") or row["source_id"]))
 
 
-def _with_suggested_action(record: dict[str, Any], suggested_action: str | None) -> dict[str, Any]:
-    if suggested_action is None:
-        return record
-    return {**record, "suggestedAction": suggested_action}
-
-
 def _inventory_summary_card(data: dict[str, Any], *, title: str) -> dict[str, Any]:
     focus = str(data["queryFocus"])
     items = list(data.get("items") or [])
@@ -303,42 +296,6 @@ def _contextual_record_sort_key(record: dict[str, Any]) -> tuple[bool, str, str,
     expiry_date = record.get("expiryDate")
     purchase_date = record.get("purchaseDate") or "9999-12-31"
     return (expiry_date is None, expiry_date or "9999-12-31", purchase_date, str(record["id"]))
-
-
-def _food_contextual_records(
-    context: ToolContext,
-    *,
-    today: date,
-    limit: int,
-    predicate,
-    suggested_action: str | None = None,
-    legacy_only: bool = False,
-) -> list[dict[str, Any]]:
-    overview = build_inventory_overview(
-        context.db,
-        family_id=context.family_id,
-        scope="food",
-        query="",
-        today=today,
-    )
-    rows = [
-        row
-        for row in overview["items"]
-        if row.get("tone") != "empty"
-        and (not legacy_only or row.get("inventory_item_id") is None)
-        and predicate(row)
-    ]
-    rows.sort(
-        key=lambda row: (
-            row.get("expiry_date") is None,
-            row.get("expiry_date") or date.max,
-            str(row["id"]),
-        )
-    )
-    return [
-        _with_suggested_action(overview_inventory_record(row), suggested_action)
-        for row in rows[:limit]
-    ]
 
 
 def _is_tracked_inventory_item(item: InventoryItem) -> bool:
@@ -416,11 +373,7 @@ def read_inventory(context: ToolContext, *, limit: int = 80) -> list[InventoryIt
             .limit(limit)
         )
     )
-    return filter_out_stale_m2_food_backfill_items(
-        context.db,
-        family_id=context.family_id,
-        items=[item for item in items if _is_tracked_inventory_item(item)],
-    )
+    return [item for item in items if _is_tracked_inventory_item(item)]
 
 
 def _remaining_expression():
@@ -449,11 +402,7 @@ def inventory_read_available_items(context: ToolContext, payload: dict[str, Any]
             )
         )
     )
-    items = filter_out_stale_m2_food_backfill_items(
-        context.db,
-        family_id=context.family_id,
-        items=[item for item in items if _is_tracked_inventory_item(item)],
-    )
+    items = [item for item in items if _is_tracked_inventory_item(item)]
     states = list(
         context.db.scalars(
             select(IngredientInventoryState)
@@ -501,14 +450,7 @@ def inventory_read_available_items(context: ToolContext, payload: dict[str, Any]
         if not state_is_usable(state, business_date=today):
             continue
         batch_records.append(inventory_state_record(state, ingredient, media_map, today=today))
-    legacy_food_records = _food_contextual_records(
-        context,
-        today=today,
-        limit=limit,
-        predicate=lambda row: True,
-        legacy_only=True,
-    )
-    records = sorted([*batch_records, *legacy_food_records], key=_contextual_record_sort_key)[:limit]
+    records = sorted(batch_records, key=_contextual_record_sort_key)[:limit]
     return _with_inventory_card(
         {"queryFocus": "available", "items": records, "count": len(records)},
         title="可用库存",
@@ -537,11 +479,7 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
             .limit(limit)
         )
     )
-    items = filter_out_stale_m2_food_backfill_items(
-        context.db,
-        family_id=context.family_id,
-        items=[item for item in items if _is_tracked_inventory_item(item)],
-    )
+    items = [item for item in items if _is_tracked_inventory_item(item)]
     states = list(
         context.db.scalars(
             select(IngredientInventoryState).where(IngredientInventoryState.family_id == context.family_id)
@@ -584,14 +522,7 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
         batch_records.append(
             inventory_state_record(state, ingredient, media_map, today=today, suggested_action="consume")
         )
-    legacy_food_records = _food_contextual_records(
-        context,
-        today=today,
-        limit=limit,
-        predicate=lambda row: row.get("days_until_expiry") is not None and 0 <= row["days_until_expiry"] <= days,
-        legacy_only=True,
-    )
-    records = sorted([*batch_records, *legacy_food_records], key=_contextual_record_sort_key)[:limit]
+    records = sorted(batch_records, key=_contextual_record_sort_key)[:limit]
     return _with_inventory_card(
         {"queryFocus": "expiring", "items": records, "count": len(records)},
         title="临期库存",
@@ -618,11 +549,7 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
             .limit(limit)
         )
     )
-    items = filter_out_stale_m2_food_backfill_items(
-        context.db,
-        family_id=context.family_id,
-        items=[item for item in items if _is_tracked_inventory_item(item)],
-    )
+    items = [item for item in items if _is_tracked_inventory_item(item)]
     states = list(
         context.db.scalars(
             select(IngredientInventoryState).where(IngredientInventoryState.family_id == context.family_id)
@@ -658,14 +585,7 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
         batch_records.append(
             inventory_state_record(state, ingredient, media_map, today=today, suggested_action="dispose")
         )
-    legacy_food_records = _food_contextual_records(
-        context,
-        today=today,
-        limit=limit,
-        predicate=lambda row: row.get("days_until_expiry") is not None and row["days_until_expiry"] < 0,
-        legacy_only=True,
-    )
-    records = sorted([*batch_records, *legacy_food_records], key=_contextual_record_sort_key)[:limit]
+    records = sorted(batch_records, key=_contextual_record_sort_key)[:limit]
     return _with_inventory_card(
         {"queryFocus": "expired", "items": records, "count": len(records)},
         title="过期库存",
@@ -958,11 +878,7 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
             .limit(6)
         )
     )
-    expiring_items = filter_out_stale_m2_food_backfill_items(
-        context.db,
-        family_id=context.family_id,
-        items=[item for item in expiring_items if _is_tracked_inventory_item(item)],
-    )
+    expiring_items = [item for item in expiring_items if _is_tracked_inventory_item(item)]
     overview = build_inventory_overview(
         context.db,
         family_id=context.family_id,

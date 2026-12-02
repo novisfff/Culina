@@ -233,7 +233,7 @@ export function suggestFreeTextLinkCandidates(args: {
         kind: 'food',
         id: food.id,
         name: food.name,
-        stockUnit: food.stock_unit?.trim() || '份',
+        stockUnit: food.default_unit?.trim() || food.stock_unit?.trim() || '份',
       });
     }
   }
@@ -261,7 +261,7 @@ export function buildFreeTextLinkOptions(args: {
         kind: 'food',
         id: food.id,
         name: food.name,
-        stockUnit: food.stock_unit?.trim() || '份',
+        stockUnit: food.default_unit?.trim() || food.stock_unit?.trim() || '份',
       })),
   ];
 }
@@ -381,7 +381,7 @@ function buildFoodDraft(args: {
   fromFreeTextLink?: boolean;
 }): FoodDraft {
   const rawShoppingUnit = args.shoppingItem.unit?.trim() || '';
-  const unit = args.food.stock_unit?.trim() || rawShoppingUnit || FREE_TEXT_PLACEHOLDER_UNIT;
+  const unit = args.food.default_unit?.trim() || args.food.stock_unit?.trim() || rawShoppingUnit || FREE_TEXT_PLACEHOLDER_UNIT;
   const plannedUnit =
     args.fromFreeTextLink && isFreeTextPlaceholderUnit(rawShoppingUnit)
       ? unit
@@ -398,7 +398,7 @@ function buildFoodDraft(args: {
     unit,
     // Food has no reliable default expiry rule; leave empty rather than guessing.
     expiryDate: null,
-    storageLocation: args.food.storage_location?.trim() || '常温',
+    storageLocation: args.food.default_storage?.trim() || args.food.storage_location?.trim() || '常温',
     plannedQuantity: args.shoppingItem.quantity,
     plannedUnit,
   };

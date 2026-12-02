@@ -22,6 +22,7 @@ from app.core.enums import (
     InventoryConfirmationSource,
     InventoryOperationType,
     InventoryStatus,
+    InventoryTargetType,
     MembershipStatus,
     UserRole,
 )
@@ -41,6 +42,7 @@ from app.models.domain import (
     ShoppingListItem,
     User,
 )
+from app.services.food_inventory import load_food_stock_summary
 from app.services.inventory_usage import remaining_quantity
 from app.schemas.inventory_operations import InventoryReconciliationRequest
 from app.services.inventory_reconciliation import apply_inventory_reconciliation
@@ -144,10 +146,29 @@ def recon_api_context() -> Iterator[ReconApiContext]:
             name="卤牛肉",
             type=FoodType.READY_MADE.value,
             category="熟食",
-            stock_quantity=Decimal("2"),
-            stock_unit="份",
-            storage_location="冷藏",
+            default_unit="份",
+            default_storage="冷藏",
+            created_by=user.id,
+            updated_by=user.id,
+        )
+        food_batch = InventoryItem(
+            id="batch-food-beef",
+            family_id=family.id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=food.id,
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="份",
+            entered_quantity=Decimal("2"),
+            entered_unit="份",
+            status=InventoryStatus.FRESH,
+            purchase_date=date(2026, 7, 10),
             expiry_date=date(2026, 7, 15),
+            storage_location="冷藏",
+            notes="",
+            low_stock_threshold=Decimal("0"),
             created_by=user.id,
             updated_by=user.id,
         )
@@ -157,9 +178,8 @@ def recon_api_context() -> Iterator[ReconApiContext]:
             name="空酸奶",
             type=FoodType.READY_MADE.value,
             category="乳品",
-            stock_quantity=Decimal("0"),
-            stock_unit="盒",
-            storage_location="冷藏",
+            default_unit="盒",
+            default_storage="冷藏",
             created_by=user.id,
             updated_by=user.id,
         )
@@ -285,6 +305,7 @@ def recon_api_context() -> Iterator[ReconApiContext]:
                 salt,
                 oil,
                 food,
+                food_batch,
                 empty_food,
                 batch_cold_fresh,
                 batch_cold_expired,
@@ -435,13 +456,13 @@ def test_suggested_includes_all_physical_batches_for_stale_or_never(recon_api_co
     assert salt_group["confirmation_status"] == "never_confirmed"
     assert salt_group["state"]["id"] == recon_api_context.salt_state_id
 
-    # Mark food as currently confirmed so it drops out of suggested.
+    # Mark food batch as currently confirmed so it drops out of suggested.
     with recon_api_context.SessionLocal() as db:
-        food = db.get(Food, recon_api_context.food_id)
-        assert food is not None
-        food.inventory_last_confirmed_at = datetime.now(timezone.utc)
-        food.inventory_last_confirmed_by = recon_api_context.user_id
-        food.inventory_confirmation_source = InventoryConfirmationSource.MANUAL_ENTRY
+        food_batch = db.get(InventoryItem, "batch-food-beef")
+        assert food_batch is not None
+        food_batch.last_confirmed_at = datetime.now(timezone.utc)
+        food_batch.last_confirmed_by = recon_api_context.user_id
+        food_batch.last_confirmation_source = InventoryConfirmationSource.MANUAL_ENTRY
         db.commit()
 
     response2 = recon_api_context.client.get(
@@ -532,8 +553,10 @@ def test_confirm_all_exact_and_food_confirm(recon_api_context: ReconApiContext) 
         # out-of-scope untouched
         assert room is not None and room.last_confirmed_at is None
         assert remaining_quantity(room) == Decimal("4")
-        assert food is not None and food.inventory_last_confirmed_at is not None
-        assert food.stock_quantity == Decimal("2.00")
+        assert food is not None
+        food_summary = load_food_stock_summary(db, family_id=recon_api_context.family_id, food=food, today=date(2026, 7, 12))
+        assert food_summary.last_confirmed_at is not None
+        assert food_summary.total_quantity == Decimal("2.00")
         assert len(ops) == 1
         assert len(activities) == 1
         lines = list(db.scalars(select(InventoryOperationLine)))
@@ -684,6 +707,7 @@ def test_adjust_batches_quantity_and_create(recon_api_context: ReconApiContext) 
             db.scalars(
                 select(InventoryItem).where(
                     InventoryItem.family_id == recon_api_context.family_id,
+                    InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                     InventoryItem.id.notin_(
                         [
                             recon_api_context.batch_cold_fresh_id,
@@ -823,8 +847,9 @@ def test_presence_and_food_set_stock(recon_api_context: ReconApiContext) -> None
         assert state.availability_level == InventoryAvailabilityLevel.SUFFICIENT
         assert state.last_confirmation_source == InventoryConfirmationSource.RECONCILIATION
         assert food is not None
-        assert food.stock_quantity == Decimal("5.00")
-        assert food.expiry_date == date(2026, 7, 20)
+        food_summary = load_food_stock_summary(db, family_id=recon_api_context.family_id, food=food, today=date(2026, 7, 12))
+        assert food_summary.total_quantity == Decimal("5.00")
+        assert food_summary.earliest_expiry_date == date(2026, 7, 20)
         # low does not create shopping; existing pending remains only egg
         assert all(item.ingredient_id != recon_api_context.salt_id for item in shopping)
 
@@ -881,7 +906,7 @@ def test_food_quantity_precision_is_rejected_before_any_reconciliation_mutation(
         food = db.get(Food, recon_api_context.food_id)
         assert salt_state is not None and food is not None
         assert salt_state.availability_level == InventoryAvailabilityLevel.LOW
-        assert food.stock_quantity == Decimal("2.00")
+        assert load_food_stock_summary(db, family_id=recon_api_context.family_id, food=food, today=date(2026, 7, 12)).total_quantity == Decimal("2.00")
         assert db.scalar(select(InventoryOperation)) is None
 
 
@@ -940,9 +965,10 @@ def test_food_set_stock_rejects_a_different_unit_before_any_reconciliation_mutat
         food = db.get(Food, recon_api_context.food_id)
         assert salt_state is not None and food is not None
         assert salt_state.availability_level == InventoryAvailabilityLevel.LOW
-        assert food.stock_quantity == Decimal("2.00")
-        assert food.stock_unit == "份"
-        assert food.expiry_date == date(2026, 7, 15)
+        food_summary = load_food_stock_summary(db, family_id=recon_api_context.family_id, food=food, today=date(2026, 7, 12))
+        assert food_summary.total_quantity == Decimal("2.00")
+        assert food_summary.unit == "份"
+        assert food_summary.earliest_expiry_date == date(2026, 7, 15)
         assert db.scalar(select(InventoryOperation)) is None
 
 
@@ -1713,8 +1739,11 @@ def test_food_set_stock_zero_clears_location(recon_api_context: ReconApiContext)
     with recon_api_context.SessionLocal() as db:
         food = db.get(Food, recon_api_context.food_id)
         assert food is not None
-        assert food.stock_quantity == Decimal("0.00")
-        assert (food.storage_location or "") == ""
+        food_summary = load_food_stock_summary(db, family_id=recon_api_context.family_id, food=food, today=date(2026, 7, 12))
+        assert food_summary.total_quantity == Decimal("0.00")
+        assert food_summary.active_batch_count == 0
+        # Profile default_storage stays intact even after active stock batches reach 0.
+        assert food.default_storage == "冷藏"
 
 
 def test_confirmation_status_helper_boundaries() -> None:

@@ -161,19 +161,13 @@ def _food_has_missing_decision_info(
     if not food.routine_note.strip() and not food.notes.strip() and not food.scene.strip() and not (food.scene_tags or []):
         return True
     if food_type in READY_LIKE_TYPES:
-        if stock_summary is not None and stock_summary.has_batches:
-            if (
-                stock_summary.total_quantity is None
-                or stock_summary.total_quantity <= 0
-                or not stock_summary.unit.strip()
-                or stock_summary.earliest_expiry_date is None
-            ):
-                return True
-        elif (
-            food.stock_quantity is None
-            or food.stock_quantity <= 0
-            or not food.stock_unit.strip()
-            or food.expiry_date is None
+        if (
+            stock_summary is None
+            or not stock_summary.has_batches
+            or stock_summary.total_quantity is None
+            or stock_summary.total_quantity <= 0
+            or not stock_summary.unit.strip()
+            or stock_summary.earliest_expiry_date is None
         ):
             return True
     return False
@@ -255,12 +249,12 @@ def _score_food(
     effective_expiry = (
         stock_summary.earliest_usable_expiry_date
         if stock_summary is not None and stock_summary.has_batches
-        else food.expiry_date
+        else None
     )
     effective_qty = (
         stock_summary.total_quantity
         if stock_summary is not None and stock_summary.has_batches
-        else food.stock_quantity
+        else None
     )
     if food_type in READY_LIKE_TYPES:
         days = _days_until(effective_expiry, target_date)

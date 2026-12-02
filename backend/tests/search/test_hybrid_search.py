@@ -15,6 +15,7 @@ from app.core.enums import (
     IngredientQuantityTrackingMode,
     InventoryAvailabilityLevel,
     InventoryStatus,
+    InventoryTargetType,
     MealType,
 )
 from app.models.domain import (
@@ -1909,9 +1910,25 @@ def test_hybrid_search_adds_food_inventory_and_recent_usage_signals() -> None:
             scene="早餐",
             notes="",
             routine_note="",
-            stock_quantity=Decimal("2"),
-            stock_unit="盒",
+            default_unit="盒",
+            default_storage="冷藏",
+        )
+        expiring_batch = InventoryItem(
+            id="inv-food-expiring",
+            family_id=family.id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=expiring.id,
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=family_today,
             expiry_date=family_today,
+            storage_location="冷藏",
+            notes="",
+            low_stock_threshold=Decimal("0"),
         )
         recent_missing = Food(
             id="food-recent",
@@ -1927,9 +1944,8 @@ def test_hybrid_search_adds_food_inventory_and_recent_usage_signals() -> None:
             scene="早餐",
             notes="",
             routine_note="",
-            stock_quantity=Decimal("0"),
-            stock_unit="个",
-            expiry_date=family_today,
+            default_unit="个",
+            default_storage="常温",
         )
         meal_log = MealLog(
             id="meal-recent",
@@ -1940,7 +1956,7 @@ def test_hybrid_search_adds_food_inventory_and_recent_usage_signals() -> None:
             notes="",
             mood="",
         )
-        db.add_all([family, expiring, recent_missing, meal_log])
+        db.add_all([family, expiring, expiring_batch, recent_missing, meal_log])
         db.flush()
         db.add(MealLogFood(id="meal-food-recent", meal_log_id=meal_log.id, food_id=recent_missing.id, servings=1, note=""))
         for food in (expiring, recent_missing):
@@ -1996,8 +2012,8 @@ def test_food_business_signals_aggregate_usage_without_loading_meal_log_entities
             scene="早餐",
             notes="",
             routine_note="",
-            stock_quantity=Decimal("1"),
-            stock_unit="个",
+            default_unit="个",
+            default_storage="常温",
         )
         meal_log = MealLog(
             id="meal-breakfast",

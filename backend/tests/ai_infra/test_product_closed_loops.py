@@ -649,6 +649,8 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
         }
 
     def test_approved_meal_log_can_consume_ready_food_stock(self) -> None:
+        from app.services.food_inventory import load_food_stock_summary
+
         with self.SessionLocal() as db:
             food = Food(
                 id="food-meal-stock-ready",
@@ -662,14 +664,34 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 scene="晚餐",
                 notes="",
                 routine_note="",
-                stock_quantity=Decimal("3"),
-                stock_unit="份",
-                storage_location="冷藏",
+                default_unit="份",
+                default_storage="冷藏",
                 favorite=False,
                 created_by=self.user.id,
                 updated_by=self.user.id,
             )
             db.add(food)
+            db.flush()
+            db.add(
+                InventoryItem(
+                    id="inv-meal-stock-ready",
+                    family_id=self.family.id,
+                    target_type="food",
+                    ingredient_id=None,
+                    food_id=food.id,
+                    quantity=Decimal("3"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="份",
+                    entered_quantity=Decimal("3"),
+                    entered_unit="份",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=date.today(),
+                    storage_location="冷藏",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
             db.flush()
             service, draft, approval = self._create_ai_approval_for_test(
                 db,
@@ -698,10 +720,15 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result["operation"]["status"], "completed")
             db.refresh(food)
-            self.assertEqual(food.stock_quantity, Decimal("2"))
+            self.assertEqual(
+                load_food_stock_summary(db, family_id=self.family.id, food=food, today=date.today()).total_quantity,
+                Decimal("2"),
+            )
             self.assertEqual(db.scalar(select(func.count()).select_from(MealLog)), 1)
 
     def test_ready_food_in_meal_log_does_not_consume_stock_by_default(self) -> None:
+        from app.services.food_inventory import load_food_stock_summary
+
         with self.SessionLocal() as db:
             food = Food(
                 id="food-meal-stock-default-off",
@@ -715,14 +742,34 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 scene="早餐",
                 notes="",
                 routine_note="",
-                stock_quantity=Decimal("6"),
-                stock_unit="盒",
-                storage_location="常温",
+                default_unit="盒",
+                default_storage="常温",
                 favorite=False,
                 created_by=self.user.id,
                 updated_by=self.user.id,
             )
             db.add(food)
+            db.flush()
+            db.add(
+                InventoryItem(
+                    id="inv-meal-stock-default-off",
+                    family_id=self.family.id,
+                    target_type="food",
+                    ingredient_id=None,
+                    food_id=food.id,
+                    quantity=Decimal("6"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="盒",
+                    entered_quantity=Decimal("6"),
+                    entered_unit="盒",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=date.today(),
+                    storage_location="常温",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
             db.flush()
             payload = self._meal_log_stock_payload(food, unit="盒")
             payload["foods"][0].pop("deductStock")
@@ -739,7 +786,10 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result["operation"]["status"], "completed")
             db.refresh(food)
-            self.assertEqual(food.stock_quantity, Decimal("6"))
+            self.assertEqual(
+                load_food_stock_summary(db, family_id=self.family.id, food=food, today=date.today()).total_quantity,
+                Decimal("6"),
+            )
             self.assertFalse(draft.payload["foods"][0]["deductStock"])
 
     def test_meal_log_rejects_ready_food_stock_unit_mismatch(self) -> None:
@@ -756,14 +806,34 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 scene="早餐",
                 notes="",
                 routine_note="",
-                stock_quantity=Decimal("2"),
-                stock_unit="杯",
-                storage_location="常温",
+                default_unit="杯",
+                default_storage="常温",
                 favorite=False,
                 created_by=self.user.id,
                 updated_by=self.user.id,
             )
             db.add(food)
+            db.flush()
+            db.add(
+                InventoryItem(
+                    id="inv-meal-stock-unit",
+                    family_id=self.family.id,
+                    target_type="food",
+                    ingredient_id=None,
+                    food_id=food.id,
+                    quantity=Decimal("2"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="杯",
+                    entered_quantity=Decimal("2"),
+                    entered_unit="杯",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=date.today(),
+                    storage_location="常温",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
             db.flush()
 
             with self.assertRaisesRegex(ValueError, "当前库存单位是 杯"):
@@ -788,6 +858,8 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 )
 
     def test_meal_log_and_ready_food_deduction_roll_back_together(self) -> None:
+        from app.services.food_inventory import load_food_stock_summary
+
         with self.SessionLocal() as db:
             food = Food(
                 id="food-meal-stock-race",
@@ -801,14 +873,33 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 scene="早餐",
                 notes="",
                 routine_note="",
-                stock_quantity=Decimal("3"),
-                stock_unit="盒",
-                storage_location="冷藏",
+                default_unit="盒",
+                default_storage="冷藏",
                 favorite=False,
                 created_by=self.user.id,
                 updated_by=self.user.id,
             )
             db.add(food)
+            db.flush()
+            batch = InventoryItem(
+                id="inv-meal-stock-race",
+                family_id=self.family.id,
+                target_type="food",
+                ingredient_id=None,
+                food_id=food.id,
+                quantity=Decimal("3"),
+                consumed_quantity=Decimal("0"),
+                disposed_quantity=Decimal("0"),
+                unit="盒",
+                entered_quantity=Decimal("3"),
+                entered_unit="盒",
+                status=InventoryStatus.FRESH,
+                purchase_date=date.today(),
+                storage_location="冷藏",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(batch)
             db.flush()
             service, draft, approval = self._create_ai_approval_for_test(
                 db,
@@ -816,7 +907,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 payload=self._meal_log_stock_payload(food, unit="盒"),
                 suffix="meal-stock-rollback",
             )
-            food.stock_quantity = Decimal("0")
+            batch.consumed_quantity = Decimal("3")
             db.flush()
 
             result = self._approve_ai_approval_for_test(service, draft=draft, approval=approval)
@@ -824,7 +915,10 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
             self.assertEqual(result["operation"]["status"], "failed")
             self.assertEqual(db.scalar(select(func.count()).select_from(MealLog)), 0)
             db.refresh(food)
-            self.assertEqual(food.stock_quantity, Decimal("0"))
+            self.assertEqual(
+                load_food_stock_summary(db, family_id=self.family.id, food=food, today=date.today()).total_quantity,
+                Decimal("0"),
+            )
             self.assertEqual(result["draft"]["status"], "pending_retry")
 
     def test_recipe_shortage_card_preserves_quantitative_and_presence_ids(self) -> None:
@@ -1203,6 +1297,8 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 self.assertFalse(unchanged.done)
 
     def test_new_food_completion_rejects_legacy_two_approval_provider(self) -> None:
+        from app.services.food_inventory import load_food_stock_summary
+
         with self.SessionLocal() as db:
             food = Food(
                 id="food-shopping-e2e-milk",
@@ -1216,9 +1312,8 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 scene="早餐",
                 notes="",
                 routine_note="",
-                stock_quantity=Decimal("1"),
-                stock_unit="盒",
-                storage_location="冷藏",
+                default_unit="盒",
+                default_storage="冷藏",
                 favorite=False,
                 created_by=self.user.id,
                 updated_by=self.user.id,
@@ -1236,6 +1331,27 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 updated_by=self.user.id,
             )
             db.add_all([food, item])
+            db.flush()
+            db.add(
+                InventoryItem(
+                    id="inv-shopping-e2e-milk",
+                    family_id=self.family.id,
+                    target_type="food",
+                    ingredient_id=None,
+                    food_id=food.id,
+                    quantity=Decimal("1"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="盒",
+                    entered_quantity=Decimal("1"),
+                    entered_unit="盒",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=date.today(),
+                    storage_location="冷藏",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
             db.commit()
             provider = ShoppingFoodStockContinuationProvider(
                 item_id=item.id,
@@ -1256,4 +1372,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 unchanged_food = db.get(Food, food.id)
                 assert unchanged_item is not None and unchanged_food is not None
                 self.assertFalse(unchanged_item.done)
-                self.assertEqual(unchanged_food.stock_quantity, Decimal("1"))
+                self.assertEqual(
+                    load_food_stock_summary(db, family_id=self.family.id, food=unchanged_food, today=date.today()).total_quantity,
+                    Decimal("1"),
+                )

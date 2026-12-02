@@ -82,10 +82,11 @@ def create_minimal_meal_food(
         price=None,
         rating=None,
         repurchase=None,
-        expiry_date=None,
-        stock_quantity=None,
-        stock_unit="",
-        storage_location="",
+        default_unit="",
+        default_storage="",
+        linked_ingredient_id=None,
+        default_low_stock_threshold=None,
+        unit_conversions=[],
         favorite=False,
         recipe_id=None,
         created_by=user_id,
@@ -118,16 +119,10 @@ def is_food_recommendation_eligible(
     Unknown quantities remain eligible based on the other current facts.
     """
     is_ready_like = food.type in {FoodType.READY_MADE.value, FoodType.INSTANT.value, FoodType.PACKAGED.value}
-    if stock_summary is not None:
-        if is_ready_like:
-            if stock_summary.total_quantity is not None and stock_summary.total_quantity <= 0:
-                return False
-            if stock_summary.all_active_expired:
-                return False
-    elif is_ready_like:
-        if food.stock_quantity is not None and Decimal(str(food.stock_quantity)) <= 0:
+    if stock_summary is not None and is_ready_like:
+        if stock_summary.total_quantity is not None and stock_summary.total_quantity <= 0:
             return False
-        if food.expiry_date is not None and food.expiry_date < target_date:
+        if stock_summary.all_active_expired:
             return False
     if int(distinct_meal_count) >= 2:
         return True
@@ -135,13 +130,8 @@ def is_food_recommendation_eligible(
         return True
     if food.recipe_id:
         return True
-    if stock_summary is not None and is_ready_like:
-        if stock_summary.usable_quantity > 0:
-            return True
-    else:
-        stock_quantity = food.stock_quantity
-        if stock_quantity is not None and Decimal(str(stock_quantity)) > 0:
-            return True
+    if stock_summary is not None and is_ready_like and stock_summary.usable_quantity > 0:
+        return True
     if (food.source_name or "").strip() or (food.purchase_source or "").strip():
         return True
     return False
@@ -160,23 +150,21 @@ def _matches_minimal_creation_defaults(food: Food) -> bool:
         return False
     if food.favorite:
         return False
-    if food.stock_quantity is not None:
+    if (food.default_unit or "").strip():
         return False
-    if (food.stock_unit or "").strip():
+    if (food.default_storage or "").strip():
         return False
-    if food.expiry_date is not None:
+    if food.linked_ingredient_id is not None:
+        return False
+    if food.default_low_stock_threshold is not None:
+        return False
+    if food.unit_conversions:
         return False
     if food.price is not None or food.rating is not None or food.repurchase is not None:
-        return False
-    if food.inventory_last_confirmed_at is not None or food.inventory_last_confirmed_by is not None:
-        return False
-    if food.inventory_confirmation_source is not None:
         return False
     if (food.source_name or "").strip() or (food.purchase_source or "").strip():
         return False
     if (food.scene or "").strip() or (food.notes or "").strip() or (food.routine_note or "").strip():
-        return False
-    if (food.storage_location or "").strip():
         return False
     if food.flavor_tags or food.scene_tags or food.suitable_meal_types:
         return False
