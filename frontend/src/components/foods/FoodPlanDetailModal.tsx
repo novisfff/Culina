@@ -22,6 +22,8 @@ type Props = {
   isEditing: boolean;
   isUpdatingPlan?: boolean;
   isCompleting?: boolean;
+  completeDisabled?: boolean;
+  recordEatenDisabled?: boolean;
   actionError?: string | null;
   /** Optional slot for candidate confirmation on non-Recipe complete (Home). */
   completeExtras?: ReactNode;
@@ -111,12 +113,19 @@ export function FoodPlanDetailModal(props: Props) {
       className={`recipe-plan-detail-actions ${isRecorded ? 'is-recorded' : props.item.recipe_id ? 'is-recipe' : 'is-standard'}`}
       primaryLabel={isRecorded ? '餐食记录' : props.item.recipe_id ? '开始做' : '记录这餐'}
       primaryPlacement="before-extra"
-      primaryDisabled={Boolean(isBusy || (isRecorded && !props.item.meal_log_id))}
+      primaryDisabled={Boolean(
+        isBusy || (isRecorded ? !props.item.meal_log_id : props.completeDisabled),
+      )}
       isSubmitting={Boolean(props.isCompleting)}
       onPrimary={isRecorded ? props.onOpenMealRecord : props.onComplete}
     >
       {!isRecorded && props.item.recipe_id && props.onRecordEaten ? (
-        <ActionButton tone="secondary" type="button" onClick={props.onRecordEaten} disabled={isBusy}>
+        <ActionButton
+          tone="secondary"
+          type="button"
+          onClick={props.onRecordEaten}
+          disabled={Boolean(isBusy || props.recordEatenDisabled)}
+        >
           直接记录这餐
         </ActionButton>
       ) : null}

@@ -5,15 +5,24 @@ export function HomeInventoryFeedback(props: { state: HomeInventoryReadState; on
   const { state } = props;
   if (state.canSuggest) return null;
   const hasCachedData = state.hasInventoryData && state.hasShoppingData;
+  const isRetrying = state.isFetching;
   return (
     <StateBlock
       className="home-inventory-feedback"
-      status={state.hasError ? 'error' : 'loading'}
-      title={state.hasError ? hasCachedData ? '库存与采购数据刷新失败' : '库存与采购数据暂时无法读取' : '正在读取库存与采购数据'}
+      status={isRetrying ? 'loading' : state.hasError ? 'error' : 'loading'}
+      title={
+        isRetrying
+          ? '正在重新读取库存与采购数据'
+          : state.hasError
+            ? hasCachedData
+              ? '库存与采购数据刷新失败'
+              : '库存与采购数据暂时无法读取'
+            : '正在读取库存与采购数据'
+      }
       description={hasCachedData
         ? '统计保留上次成功读取的数据，行动建议将在刷新成功后恢复。'
         : '未读取的数据以“—”显示，行动建议将在读取成功后恢复。'}
-      actionLabel={state.hasError && !state.isFetching ? '重试库存与采购' : undefined}
+      actionLabel={state.hasError && !isRetrying ? '重试库存与采购' : undefined}
       onAction={props.onRetry}
     />
   );

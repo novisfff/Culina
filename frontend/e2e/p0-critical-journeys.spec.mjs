@@ -127,6 +127,8 @@ test('@p0 navigates family surfaces and records a meal that survives refresh', a
     .toBe(true);
   expect(requestedApiPaths).not.toContain('/api/activity-logs');
   await expect(page.getByRole('button', { name: /查看通知.*需要处理/ })).toBeVisible();
+  await expect(homeSurface.locator('[data-testid="home-recommendation-card"] .media-with-placeholder').first()).toHaveAttribute('data-state', 'loaded');
+  await expect(homeSurface.getByTestId(isPhone ? 'mobile-week-plan' : 'home-week-plan')).toHaveAttribute('data-state', 'ready');
   await expectNoHorizontalOverflow(page);
   await stabilizeDarwinVisualGutter(page);
   await expect(page).toHaveScreenshot('family-home.png', { timeout: 15_000 });

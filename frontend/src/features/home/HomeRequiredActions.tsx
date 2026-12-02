@@ -1,3 +1,4 @@
+import { useId, type ReactNode } from 'react';
 import { DashboardIcon } from '../../app/shellIcons';
 import { StateBlock } from '../../components/ui-kit';
 import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
@@ -28,6 +29,7 @@ export function getHomeActionTone(group: InventoryActionGroup) {
 
 function HomeInventoryActionRow(props: {
   group: InventoryActionGroup;
+  isPrimaryCta: boolean;
   onOpen: () => void;
 }) {
   const primaryLabel = getHomeActionPrimaryLabel(props.group);
@@ -44,7 +46,7 @@ function HomeInventoryActionRow(props: {
         <p>{props.group.detail}</p>
       </div>
       <button
-        className="solid-button button-compact"
+        className={props.isPrimaryCta ? 'solid-button button-compact home-action-cta is-primary-cta' : 'ghost-button button-compact home-action-cta'}
         type="button"
         data-testid="home-action-primary"
         onClick={props.onOpen}
@@ -59,21 +61,27 @@ function HomeInventoryActionRow(props: {
 export function HomeRequiredActions(props: {
   actions: HomeRequiredAction[];
   hasMore: boolean;
+  inventoryFeedback?: ReactNode;
   onOpenInventory: (group: InventoryActionGroup) => void;
   onOpenShoppingIntake: () => void;
   onOpenReconciliation: () => void;
   onViewAll: () => void;
 }) {
-  const showSingleActionHint = props.actions.length === 1 && !props.hasMore;
+  const headingId = useId();
+  const hasFeedback = Boolean(props.inventoryFeedback);
+  const showSingleActionHint = !hasFeedback && props.actions.length === 1 && !props.hasMore;
+  const primaryExpiredIndex = props.actions.findIndex(
+    (action) => action.kind === 'inventory' && getHomeActionTone(action.group) === 'expired',
+  );
 
   return (
     <section
       className={`home-question-panel home-required-actions${showSingleActionHint ? ' is-single-action' : ''}`}
-      aria-labelledby="home-required-title"
+      aria-labelledby={headingId}
     >
       <header className="home-question-head">
         <div>
-          <h2 id="home-required-title">今天需要处理什么</h2>
+          <h2 id={headingId}>今天需要处理什么</h2>
         </div>
         <button
           className="ghost-button button-compact home-question-head-action"
@@ -84,9 +92,11 @@ export function HomeRequiredActions(props: {
           核对库存
         </button>
       </header>
-      {props.actions.length > 0 ? (
+      {hasFeedback ? (
+        <div className="home-required-feedback-slot">{props.inventoryFeedback}</div>
+      ) : props.actions.length > 0 ? (
         <div className="home-action-list">
-          {props.actions.map((action) =>
+          {props.actions.map((action, index) =>
             action.kind === 'shopping' ? (
               <article key="shopping" className="home-action-row tone-shopping">
                 <span className="home-action-icon" aria-hidden="true">
@@ -97,7 +107,7 @@ export function HomeRequiredActions(props: {
                   <p>记录本次购买</p>
                 </div>
                 <button
-                  className="solid-button button-compact"
+                  className="ghost-button button-compact home-action-cta"
                   type="button"
                   data-testid="home-action-primary"
                   onClick={props.onOpenShoppingIntake}
@@ -109,6 +119,7 @@ export function HomeRequiredActions(props: {
               <HomeInventoryActionRow
                 key={action.group.id}
                 group={action.group}
+                isPrimaryCta={index === primaryExpiredIndex}
                 onOpen={() => props.onOpenInventory(action.group)}
               />
             ),
@@ -129,7 +140,7 @@ export function HomeRequiredActions(props: {
           <span>处理完这一项后，今天暂时没有其他需要处理的事。</span>
         </p>
       ) : null}
-      {props.hasMore ? (
+      {!hasFeedback && props.hasMore ? (
         <button
           className="tertiary-button button-compact home-question-more"
           type="button"

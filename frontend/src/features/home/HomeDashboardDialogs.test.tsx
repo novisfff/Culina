@@ -3,11 +3,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import type { Food, FoodPlanItem, UpdateFoodPlanItemPayload } from '../../api/types';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../api/client';
+import type { Food, FoodPlanItem, MealLog, UpdateFoodPlanItemPayload } from '../../api/types';
 import { HomeDashboardDialogs } from './HomeDashboardDialogs';
 import { useHomeDashboardActions } from './useHomeDashboardActions';
 import { useHomeDashboardState } from './useHomeDashboardState';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const baseFood: Food = {
   id: 'food-1',
@@ -57,6 +62,7 @@ function HomePlanHarness(props: {
   item: FoodPlanItem;
   updateFoodPlanItem: (itemId: string, payload: UpdateFoodPlanItemPayload) => Promise<unknown>;
   deleteFoodPlanItem?: (itemId: string, expectedRowVersion: number) => Promise<unknown>;
+  completeFoodPlanItem?: (itemId: string, payload: unknown) => Promise<MealLog>;
 }) {
   const state = useHomeDashboardState({
     foodPlanWeekRange: { start: '2026-07-06', end: '2026-07-12' },
@@ -85,7 +91,7 @@ function HomePlanHarness(props: {
     updateFoodPlanItem: props.updateFoodPlanItem,
     deleteFoodPlanItem: props.deleteFoodPlanItem ?? vi.fn(async () => undefined),
     createFoodPlanItem: vi.fn(async () => undefined),
-    completeFoodPlanItem: vi.fn(async () => {
+    completeFoodPlanItem: props.completeFoodPlanItem ?? vi.fn(async () => {
       throw new Error('unused');
     }),
     closeHomePlanDetail: state.closeHomePlanDetail,
@@ -141,9 +147,6 @@ function HomePlanHarness(props: {
         submitHomePlanAdd={actions.submitHomePlanAdd}
         closeHomePlanAddDialog={state.closeHomePlanAddDialog}
         isCreatingFoodPlanItem={false}
-        homeMealDetail={null}
-        homeMealDetailParticipants={[]}
-        closeHomeMealDetail={vi.fn()}
         selectedActionGroup={null}
         businessDateKey="2026-07-06"
         actionDialogBusy={false}
@@ -242,6 +245,78 @@ describe('HomeDashboardDialogs food plan OCC refresh sync', () => {
         meal_type: 'lunch',
         note: '家人新备注',
         expected_row_version: 2,
+      });
+    });
+  });
+
+  it('gates plan completion until meal candidates resolve and supports retry on failure', async () => {
+    const deferred: { reject?: (reason: Error) => void; resolveRetry?: (value: never[]) => void } = {};
+    const getCandidatesSpy = vi
+      .spyOn(api, 'getMealCandidates')
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            deferred.reject = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            deferred.resolveRetry = resolve;
+          }),
+      );
+    const completeFoodPlanItem = vi.fn(async () => ({
+      id: 'meal-done-1',
+      family_id: 'family-1',
+      date: '2026-07-10',
+      meal_type: 'dinner' as const,
+      food_entries: [],
+      participant_user_ids: [],
+      notes: '',
+      mood: '',
+      photos: [],
+      row_version: 1,
+      created_at: '2026-07-10T12:00:00Z',
+      updated_at: '2026-07-10T12:00:00Z',
+    }));
+    const item = makePlanItem({ recipe_id: null });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <HomePlanHarness
+          item={item}
+          updateFoodPlanItem={vi.fn(async () => undefined)}
+          completeFoodPlanItem={completeFoodPlanItem}
+        />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '打开计划' }));
+    expect(screen.getByText('正在核对当天餐次已有记录…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '记录这餐' })).toBeDisabled();
+    expect(completeFoodPlanItem).not.toHaveBeenCalled();
+
+    deferred.reject?.(new Error('候选餐食服务暂不可用'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('候选餐食服务暂不可用');
+    expect(screen.getByRole('button', { name: '记录这餐' })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: '重试加载候选记录' }));
+    // While refetch is in flight, transition back into loading state instead of leaving retry clickable.
+    expect(await screen.findByText('正在核对当天餐次已有记录…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试加载候选记录' })).toBeNull();
+    expect(screen.getByRole('button', { name: '记录这餐' })).toBeDisabled();
+
+    deferred.resolveRetry?.([]);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '记录这餐' })).toBeEnabled();
+    });
+    expect(getCandidatesSpy).toHaveBeenCalledTimes(2);
+
+    await userEvent.click(screen.getByRole('button', { name: '记录这餐' }));
+    await waitFor(() => {
+      expect(completeFoodPlanItem).toHaveBeenCalledWith(item.id, {
+        expected_food_plan_item_row_version: 1,
       });
     });
   });

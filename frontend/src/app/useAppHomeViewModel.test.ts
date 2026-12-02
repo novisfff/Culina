@@ -1,6 +1,12 @@
+// @vitest-environment jsdom
+import { renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { Ingredient, InventoryItem } from '../api/types';
-import { useAppHomeViewModel } from './useAppHomeViewModel';
+import {
+  buildAppHomeViewModel,
+  useAppHomeViewModel,
+  type UseAppHomeViewModelArgs,
+} from './useAppHomeViewModel';
 
 const tomato: Ingredient = {
   id: 'ingredient-tomato',
@@ -38,9 +44,7 @@ const inventoryItem: InventoryItem = {
   row_version: 1,
 };
 
-type HomeArgs = Parameters<typeof useAppHomeViewModel>[0];
-
-function buildHomeArgs(overrides: Partial<HomeArgs> = {}): HomeArgs {
+function buildHomeArgs(overrides: Partial<UseAppHomeViewModelArgs> = {}): UseAppHomeViewModelArgs {
   return {
     user: null,
     membershipRole: 'Owner',
@@ -66,17 +70,13 @@ function buildHomeArgs(overrides: Partial<HomeArgs> = {}): HomeArgs {
     homePlanDetailItemId: null,
     homePlanAddFoodId: null,
     homePlanAddFoodSearch: '',
-    homeRestockShoppingItemId: null,
-    homeMealDetailId: null,
-    homeRestockForm: null,
-    resolveDashboardAssetUrl: (url) => url,
     ...overrides,
   };
 }
 
 describe('useAppHomeViewModel', () => {
   it('shows unknown inventory counts without fabricating shortage actions', () => {
-    const model = useAppHomeViewModel(buildHomeArgs({
+    const model = buildAppHomeViewModel(buildHomeArgs({
       inventoryItems: [],
       inventoryReadState: { hasInventoryData: false, hasShoppingData: false, canSuggest: false, hasError: true, isFetching: false },
     }));
@@ -86,7 +86,7 @@ describe('useAppHomeViewModel', () => {
   });
 
   it('preserves cached stock counts while suspending recommendations on refresh failure', () => {
-    const model = useAppHomeViewModel(buildHomeArgs({
+    const model = buildAppHomeViewModel(buildHomeArgs({
       now: new Date('2026-07-12T03:30:00Z'),
       inventoryReadState: { hasInventoryData: true, hasShoppingData: true, canSuggest: false, hasError: true, isFetching: false },
     }));
@@ -99,7 +99,7 @@ describe('useAppHomeViewModel', () => {
     // 2026-07-11 23:30 America/New_York == 2026-07-12 11:30 Asia/Shanghai
     const now = new Date('2026-07-12T03:30:00.000Z');
 
-    const model = useAppHomeViewModel(buildHomeArgs({ now }));
+    const model = buildAppHomeViewModel(buildHomeArgs({ now }));
 
     expect(model.businessDateKey).toBe('2026-07-12');
     expect(model.today).toBe('2026-07-12');
@@ -116,7 +116,7 @@ describe('useAppHomeViewModel', () => {
   });
 
   it('uses the server week count and never converts no-cache errors to zero', () => {
-    const success = useAppHomeViewModel(buildHomeArgs({
+    const success = buildAppHomeViewModel(buildHomeArgs({
       activityHighlights: {
         data: { items: [], week_highlight_count: 0 },
         isLoading: false,
@@ -124,7 +124,7 @@ describe('useAppHomeViewModel', () => {
         isFetching: false,
       },
     }));
-    const failure = useAppHomeViewModel(buildHomeArgs({
+    const failure = buildAppHomeViewModel(buildHomeArgs({
       activityHighlights: {
         data: undefined,
         isLoading: false,
@@ -137,7 +137,7 @@ describe('useAppHomeViewModel', () => {
   });
 
   it('keeps stale week count when refresh fails after cache is present', () => {
-    const model = useAppHomeViewModel(buildHomeArgs({
+    const model = buildAppHomeViewModel(buildHomeArgs({
       activityHighlights: {
         data: {
           items: [{
@@ -158,5 +158,81 @@ describe('useAppHomeViewModel', () => {
 
     expect(model.sidebarActivityLabel).toBe('本周协作 7 次');
     expect(model.homeHighlightsViewModel.hasRefreshError).toBe(true);
+  });
+
+  it('short-circuits home-only derivations when another workspace tab is active while preserving shell fields', () => {
+    const model = buildAppHomeViewModel(buildHomeArgs({
+      isHomeActive: false,
+      businessDateKey: '2026-07-12',
+      activityHighlights: {
+        data: { items: [], week_highlight_count: 4 },
+        isLoading: false,
+        isError: false,
+        isFetching: false,
+      },
+    }));
+
+    expect(model.sidebarFamilyName).toBe('Culina 家庭厨房');
+    expect(model.sidebarActivityLabel).toBe('本周协作 4 次');
+    expect(model.dashboardStats).toEqual([]);
+    expect(model.dashboardPlanDays).toEqual([]);
+    expect(model.inventoryActionGroups).toEqual([]);
+    expect(model.homeRequiredActions).toEqual([]);
+  });
+
+  it('memoizes the derived view model across unchanged re-renders', () => {
+    const args = buildHomeArgs({ businessDateKey: '2026-07-12' });
+    const { result, rerender } = renderHook(
+      (props: UseAppHomeViewModelArgs) => useAppHomeViewModel(props),
+      { initialProps: args },
+    );
+    const first = result.current;
+    rerender({ ...args });
+    expect(result.current).toBe(first);
+  });
+
+  it('derives real loading, error, and placeholder states for recommendations and week plan', () => {
+    const model = buildAppHomeViewModel(buildHomeArgs({
+      businessDateKey: '2026-07-12',
+      recommendationsQuery: { data: undefined, isLoading: false, isError: true, isFetching: false },
+      foodPlanQuery: { hasData: true, isLoading: false, isError: false, isFetching: true, isPlaceholderData: true },
+    }));
+
+    expect(model.homeRecommendationsState).toEqual({
+      phase: 'error',
+      hasRefreshError: false,
+      isRefreshing: false,
+    });
+    expect(model.homeWeekPlanState).toEqual({
+      phase: 'ready',
+      hasRefreshError: false,
+      isRefreshing: true,
+      isPlaceholderData: true,
+    });
+    expect(model.dashboardStats.find((stat) => stat.label === '本周已安排餐食')).toMatchObject({
+      value: '—',
+      unit: '',
+      detail: '正在同步本周安排',
+    });
+  });
+
+  it('avoids masking food plan load failure or stale refresh as 0 planned meals in the top stat strip', () => {
+    const failed = buildAppHomeViewModel(buildHomeArgs({
+      businessDateKey: '2026-07-12',
+      foodPlanQuery: { hasData: false, isLoading: false, isError: true, isFetching: false, isPlaceholderData: false },
+    }));
+    expect(failed.dashboardStats.find((stat) => stat.label === '本周已安排餐食')).toMatchObject({
+      value: '—',
+      unit: '',
+      detail: '数据暂未确认',
+    });
+
+    const stale = buildAppHomeViewModel(buildHomeArgs({
+      businessDateKey: '2026-07-12',
+      foodPlanQuery: { hasData: true, isLoading: false, isError: true, isFetching: false, isPlaceholderData: false },
+    }));
+    expect(stale.dashboardStats.find((stat) => stat.label === '本周已安排餐食')).toMatchObject({
+      detail: '上次读取的数据',
+    });
   });
 });

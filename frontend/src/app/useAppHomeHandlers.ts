@@ -1,10 +1,5 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { MealType } from '../api/types/meal';
-import type { ShoppingListItem } from '../api/types/inventory';
-import {
-  buildHomeRestockForm,
-  type HomeRestockFormState,
-} from '../features/home/homeDashboardModel';
 import type {
   AppNavigationTarget,
   CookLaunchContext,
@@ -48,13 +43,7 @@ type UseAppHomeHandlersArgs = {
   ingredientNavigationRequestIdRef: MutableRefObject<number>;
   setIngredientNavigationRequest: Dispatch<SetStateAction<IngredientNavigationRequest | null>>;
   navigate: (target: AppNavigationTarget) => void;
-  setHomeRestockShoppingItemId: Dispatch<SetStateAction<string | null>>;
-  setHomeRestockForm: Dispatch<SetStateAction<HomeRestockFormState | null>>;
-  setHomeMealDetailId: Dispatch<SetStateAction<string | null>>;
-  ingredients: Parameters<typeof buildHomeRestockForm>[1];
   openIngredientShoppingDialog: (ingredientId: string) => void;
-  /** Shared atomic shopping intake. Preferred over the legacy restock form. */
-  openShoppingIntake?: (args?: { selectedItemId?: string }) => void;
   setFamilyOverlayMode?: (mode: FamilyOverlayMode) => void;
 };
 
@@ -175,29 +164,6 @@ export function useAppHomeHandlers(args: UseAppHomeHandlersArgs) {
     args.navigate(homeTargets.ingredients());
   }
 
-  function openHomeRestock(item: ShoppingListItem) {
-    if (args.openShoppingIntake) {
-      args.openShoppingIntake({ selectedItemId: item.id });
-      return;
-    }
-    // Legacy fallback retained only when intake is not composed (tests).
-    args.setHomeRestockShoppingItemId(item.id);
-    args.setHomeRestockForm(buildHomeRestockForm(item, args.ingredients));
-  }
-
-  function closeHomeRestock() {
-    args.setHomeRestockShoppingItemId(null);
-    args.setHomeRestockForm(null);
-  }
-
-  function closeHomeMealDetail() {
-    args.setHomeMealDetailId(null);
-  }
-
-  function updateHomeRestockForm(next: HomeRestockFormState) {
-    args.setHomeRestockForm(next);
-  }
-
   return {
     ...semantic,
     openIngredientsCatalog,
@@ -205,9 +171,5 @@ export function useAppHomeHandlers(args: UseAppHomeHandlersArgs) {
     openIngredientDetail,
     openIngredientShopping,
     openIngredientPriority,
-    openHomeRestock,
-    closeHomeRestock,
-    closeHomeMealDetail,
-    updateHomeRestockForm,
   };
 }

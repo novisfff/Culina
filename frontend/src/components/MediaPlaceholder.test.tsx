@@ -240,4 +240,29 @@ describe('MediaWithPlaceholder', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/new-image.jpg');
     act(() => root.unmount());
   });
+
+  it('marks cached/data-URI images that are already complete on mount as loaded instead of stuck loading', () => {
+    const completeDescriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
+    const naturalWidthDescriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'naturalWidth');
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', { configurable: true, get: () => true });
+    Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', { configurable: true, get: () => 160 });
+
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(<MediaWithPlaceholder src="data:image/svg+xml,%3Csvg/%3E" alt="已缓存图片" loading="eager" />);
+      });
+      expect(container.querySelector('.media-with-placeholder')?.getAttribute('data-state')).toBe('loaded');
+      expect(container.querySelector('.media-placeholder')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      if (completeDescriptor) Object.defineProperty(HTMLImageElement.prototype, 'complete', completeDescriptor);
+      else Reflect.deleteProperty(HTMLImageElement.prototype, 'complete');
+      if (naturalWidthDescriptor) Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', naturalWidthDescriptor);
+      else Reflect.deleteProperty(HTMLImageElement.prototype, 'naturalWidth');
+    }
+  });
 });

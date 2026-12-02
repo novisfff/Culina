@@ -24,6 +24,7 @@ export type FoodQuickMealDialogState = {
 type FoodQuickMealDialogProps = {
   dialog: FoodQuickMealDialogState;
   dateOptions: string[];
+  todayDate?: string;
   isSubmitting?: boolean;
   recipes: Recipe[];
   overlayRootClassName?: string;
@@ -34,6 +35,11 @@ type FoodQuickMealDialogProps = {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
+function parseDateKeyUtcMs(dateKey: string) {
+  const [year = 1970, month = 1, day = 1] = dateKey.split('-').map(Number);
+  return Date.UTC(year, month - 1, day);
+}
+
 function getQuickMealDateParts(dateKey: string) {
   const [year, month, day] = dateKey.split('-').map(Number);
   const date = new Date(year, (month || 1) - 1, day || 1);
@@ -42,6 +48,14 @@ function getQuickMealDateParts(dateKey: string) {
     month: String(month || 1),
     weekday: new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(date),
   };
+}
+
+function getQuickMealDateLabel(dateKey: string, referenceToday: string, fallbackWeekday: string) {
+  const diffDays = Math.round((parseDateKeyUtcMs(dateKey) - parseDateKeyUtcMs(referenceToday)) / 86_400_000);
+  if (diffDays === 0) return '今天';
+  if (diffDays === 1) return '明天';
+  if (diffDays === -1) return '昨天';
+  return fallbackWeekday;
 }
 
 export function FoodQuickMealDialog(props: FoodQuickMealDialogProps) {
@@ -110,9 +124,13 @@ export function FoodQuickMealDialog(props: FoodQuickMealDialogProps) {
           <div className="food-quick-meal-field">
             <span>日期</span>
             <div className="food-quick-meal-date-strip" role="listbox" aria-label="选择日期">
-              {props.dateOptions.map((dateKey, index) => {
+              {props.dateOptions.map((dateKey) => {
                 const parts = getQuickMealDateParts(dateKey);
-                const label = index === 0 ? '今天' : index === 1 ? '明天' : parts.weekday;
+                const label = getQuickMealDateLabel(
+                  dateKey,
+                  props.todayDate ?? props.dateOptions[0] ?? props.dialog.date,
+                  parts.weekday,
+                );
                 return (
                   <button
                     key={dateKey}
