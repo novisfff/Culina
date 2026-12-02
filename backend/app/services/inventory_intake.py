@@ -39,7 +39,12 @@ from app.schemas.inventory_intake import (
 )
 from app.schemas.inventory_operations import InventoryOperationDisplaySummary
 from app.services.activity import ActivityHighlight, log_activity
-from app.services.food_stock import apply_food_stock_intake
+from app.services.food_inventory import (
+    food_batch_status_for_storage,
+    food_canonical_unit,
+    is_food_stock_managed,
+    load_food_stock_summary,
+)
 from app.services.food_stock_quantity import validate_food_stock_quantity_precision
 from app.services.ingredient_inventory_state import upsert_inventory_state
 from app.services.ingredient_units import (
@@ -52,16 +57,15 @@ from app.services.ingredient_units import (
 from app.services.inventory_operation_history import (
     canonical_request_hash,
     compute_can_revert,
+    record_food_collection_guard,
     record_ingredient_collection_guard,
     record_operation_line,
-    snapshot_food_inventory,
     snapshot_inventory_item,
     snapshot_inventory_state,
     snapshot_shopping_item,
 )
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
-from app.services.inventory_operations import create_inventory_batch
-from app.services.inventory_overview import is_ready_like_food
+from app.services.inventory_operations import create_food_inventory_batch, create_inventory_batch
 from app.services.inventory_usage import tracks_quantity
 from app.services.inventory_versions import InventoryConflictError, require_expected_version
 
@@ -159,6 +163,120 @@ def _resolve_exact_ingredient_planned_unit(
         # instead of reinterpreting the plan quantity in actual_unit.
         return ingredient.default_unit
     return shopping_unit or ingredient.default_unit
+
+
+def _resolve_food_planned_unit(
+    *,
+    food: Food,
+    shopping: ShoppingListItem | None,
+    is_free_text_shopping: bool,
+) -> str:
+    canonical_unit = food_canonical_unit(food)
+    if shopping is None:
+        return canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
+    shopping_unit = normalize_unit_label(shopping.unit)
+    supported_units = (
+        set(get_supported_units(canonical_unit, food.unit_conversions or []))
+        if canonical_unit
+        else set()
+    )
+    if (
+        is_free_text_shopping
+        and _is_free_text_placeholder_unit(shopping_unit)
+        and (not supported_units or shopping_unit not in supported_units)
+    ):
+        return canonical_unit or shopping_unit or FREE_TEXT_PLACEHOLDER_UNIT
+    return shopping_unit or canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
+
+
+def convert_food_actual_to_planned_unit(
+    *,
+    food: Food,
+    actual_quantity: Decimal,
+    actual_unit: str,
+    planned_unit: str,
+    has_active_stock: bool,
+) -> Decimal:
+    canonical_unit = food_canonical_unit(food)
+    normalized_actual = normalize_unit_label(actual_unit)
+    normalized_planned = normalize_unit_label(planned_unit)
+    if normalized_actual == normalized_planned:
+        if canonical_unit and (has_active_stock or bool(food.unit_conversions)):
+            try:
+                convert_quantity_to_default_unit(
+                    actual_quantity,
+                    canonical_unit,
+                    food.unit_conversions or [],
+                    normalized_actual,
+                )
+            except UnitConversionError as exc:
+                message = (
+                    f"当前食物库存单位是 {canonical_unit}，不能按 {normalized_actual} 入库"
+                    if not food.unit_conversions
+                    else (str(exc) or "单位无法换算")
+                )
+                raise InventoryIntakeValidationError(
+                    message,
+                    code="incompatible_unit",
+                    field_errors=[
+                        _field_error(
+                            line_id=None,
+                            shopping_item_id=None,
+                            field="unit",
+                            code="incompatible_unit",
+                            message=message,
+                        )
+                    ],
+                ) from exc
+        return actual_quantity
+
+    if not canonical_unit:
+        raise InventoryIntakeValidationError(
+            "采购计划单位与实际入库单位不一致",
+            code="incompatible_unit",
+            field_errors=[
+                _field_error(
+                    line_id=None,
+                    shopping_item_id=None,
+                    field="unit",
+                    code="incompatible_unit",
+                    message="采购计划单位与实际入库单位不一致",
+                )
+            ],
+        )
+
+    try:
+        actual_in_default = convert_quantity_to_default_unit(
+            actual_quantity,
+            canonical_unit,
+            food.unit_conversions or [],
+            normalized_actual,
+        )
+        return convert_quantity_from_default_unit(
+            actual_in_default,
+            canonical_unit,
+            food.unit_conversions or [],
+            normalized_planned,
+        )
+    except UnitConversionError as exc:
+        message = (
+            "采购计划单位与实际入库单位不一致"
+            if not food.unit_conversions
+            else (str(exc) or "单位无法换算")
+        )
+        raise InventoryIntakeValidationError(
+            message,
+            code="incompatible_unit",
+            field_errors=[
+                _field_error(
+                    line_id=None,
+                    shopping_item_id=None,
+                    field="unit",
+                    code="incompatible_unit",
+                    message=message,
+                )
+            ],
+        ) from exc
 
 
 def _raise_validation(
@@ -300,7 +418,8 @@ class _PreparedIntakeItem:
     state: IngredientInventoryState | None = None
     shopping_before_snapshot: dict[str, object] | None = None
     ingredient_before_version: int | None = None
-    food_before_snapshot: dict[str, object] | None = None
+    food_before_version: int | None = None
+    food_has_active_stock: bool = False
     state_before_snapshot: dict[str, object] | None = None
     is_free_text_shopping: bool = False
 
@@ -372,7 +491,7 @@ def _bind_free_text_to_food(shopping: ShoppingListItem, food: Food) -> None:
     shopping.title = food.name
     shopping.quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
     shopping.display_label = None
-    shopping.unit = shopping.unit or food.stock_unit or "份"
+    shopping.unit = shopping.unit or food_canonical_unit(food) or "份"
 
 
 def _result_metadata(
@@ -745,7 +864,7 @@ def apply_inventory_intake(
                     field="target_id",
                 )
             assert food is not None
-            if not is_ready_like_food(food) or food.type not in READY_LIKE_FOOD_TYPES:
+            if not is_food_stock_managed(food) or food.type not in READY_LIKE_FOOD_TYPES:
                 _raise_validation(
                     "只有成品、速食或包装食品可以采购入库",
                     code="invalid_target",
@@ -782,6 +901,14 @@ def apply_inventory_intake(
                 entity_type="food",
                 entity_id=food.id,
             )
+            if not (item.storage_location or "").strip():
+                _raise_validation(
+                    "存放位置不能为空",
+                    code="invalid_storage_location",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="storage_location",
+                )
             if item.expiry_date is not None and item.expiry_date < request.intake_date:
                 _raise_validation(
                     "到期日不能早于采购日",
@@ -789,39 +916,6 @@ def apply_inventory_intake(
                     line_id=item.line_id,
                     shopping_item_id=item.shopping_item_id,
                     field="expiry_date",
-                )
-            actual_unit = normalize_unit_label(item.unit) or normalize_unit_label(food.stock_unit) or FREE_TEXT_PLACEHOLDER_UNIT
-            is_free_text_placeholder = (
-                prepared_item.is_free_text_shopping
-                and shopping is not None
-                and _is_free_text_placeholder_unit(shopping.unit)
-            )
-            if (
-                item.source_kind == "shopping_item"
-                and shopping is not None
-                and not is_free_text_placeholder
-            ):
-                planned_unit = normalize_unit_label(shopping.unit) or normalize_unit_label(food.stock_unit) or FREE_TEXT_PLACEHOLDER_UNIT
-                if actual_unit != planned_unit:
-                    _raise_validation(
-                        "采购计划单位与实际入库单位不一致",
-                        code="incompatible_unit",
-                        line_id=item.line_id,
-                        shopping_item_id=item.shopping_item_id,
-                        field="unit",
-                    )
-            current_stock_unit = normalize_unit_label(food.stock_unit)
-            if (
-                current_stock_unit
-                and Decimal(str(food.stock_quantity or 0)) > 0
-                and actual_unit != current_stock_unit
-            ):
-                _raise_validation(
-                    f"当前食物库存单位是 {current_stock_unit}，不能按 {actual_unit} 入库",
-                    code="incompatible_unit",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="unit",
                 )
             try:
                 validate_food_stock_quantity_precision(item.actual_quantity)
@@ -833,8 +927,48 @@ def apply_inventory_intake(
                     shopping_item_id=item.shopping_item_id,
                     field="actual_quantity",
                 )
+            food_summary = load_food_stock_summary(
+                db,
+                family_id=family_id,
+                food=food,
+                today=request.intake_date,
+            )
+            has_active_stock = food_summary.active_batch_count > 0
+            canonical_unit = food_canonical_unit(food)
+            actual_unit = normalize_unit_label(item.unit) or canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
+            is_free_text_placeholder = (
+                prepared_item.is_free_text_shopping
+                and shopping is not None
+                and _is_free_text_placeholder_unit(shopping.unit)
+            )
+            planned_unit = (
+                actual_unit
+                if item.source_kind != "shopping_item" or is_free_text_placeholder
+                else _resolve_food_planned_unit(
+                    food=food,
+                    shopping=shopping,
+                    is_free_text_shopping=prepared_item.is_free_text_shopping,
+                )
+            )
+            try:
+                convert_food_actual_to_planned_unit(
+                    food=food,
+                    actual_quantity=item.actual_quantity,
+                    actual_unit=actual_unit,
+                    planned_unit=planned_unit,
+                    has_active_stock=has_active_stock,
+                )
+            except InventoryIntakeValidationError as exc:
+                if not exc.field_errors:
+                    raise
+                for field_error in exc.field_errors:
+                    field_error["line_id"] = item.line_id
+                    if item.shopping_item_id is not None:
+                        field_error["shopping_item_id"] = item.shopping_item_id
+                raise
             prepared_item.food = food
-            prepared_item.food_before_snapshot = snapshot_food_inventory(food)
+            prepared_item.food_before_version = int(food.row_version)
+            prepared_item.food_has_active_stock = has_active_stock
         else:
             _raise_validation(
                 "不支持的入库动作",
@@ -848,6 +982,7 @@ def apply_inventory_intake(
     item_results: list[InventoryIntakeItemResult] = []
     sequence = 1
     touched_ingredient_guards: dict[str, tuple[Ingredient, int]] = {}
+    touched_food_guards: dict[str, tuple[Food, int]] = {}
 
     for prepared_item in prepared:
         item = prepared_item.request_item
@@ -1028,30 +1163,52 @@ def apply_inventory_intake(
             assert item.actual_quantity is not None
             assert item.unit is not None
             planned_quantity = Decimal("0")
+            is_free_text_placeholder = (
+                prepared_item.is_free_text_shopping
+                and shopping is not None
+                and _is_free_text_placeholder_unit(shopping.unit)
+            )
+            planned_unit = _resolve_food_planned_unit(
+                food=food,
+                shopping=shopping,
+                is_free_text_shopping=prepared_item.is_free_text_shopping,
+            )
             if shopping is not None:
                 planned_quantity = Decimal(str(shopping.quantity or 0))
-                if prepared_item.is_free_text_shopping:
-                    _bind_free_text_to_food(shopping, food)
-                    if _is_free_text_placeholder_unit(shopping.unit):
-                        shopping.unit = normalize_unit_label(item.unit) or normalize_unit_label(food.stock_unit) or shopping.unit
 
-            apply_food_stock_intake(
+            inventory_item = create_food_inventory_batch(
                 db,
                 family_id=family_id,
                 user_id=user_id,
                 food=food,
                 quantity=item.actual_quantity,
                 unit=item.unit,
+                purchase_date=request.intake_date,
                 expiry_date=item.expiry_date,
                 storage_location=item.storage_location or "",
-                note="",
+                status=item.inventory_status or food_batch_status_for_storage(item.storage_location),
+                notes=item.notes,
+                confirmation_source=InventoryConfirmationSource.SHOPPING_INTAKE,
+                confirmed_at=utcnow(),
                 record_activity=False,
+                already_locked=True,
             )
+            inventory_item_id = inventory_item.id
             food_id = food.id
             if item.source_kind == "shopping_item":
                 assert shopping is not None
-                if item.actual_quantity < planned_quantity:
-                    remaining_value = planned_quantity - item.actual_quantity
+                if is_free_text_placeholder:
+                    actual_in_planned = item.actual_quantity
+                else:
+                    actual_in_planned = convert_food_actual_to_planned_unit(
+                        food=food,
+                        actual_quantity=item.actual_quantity,
+                        actual_unit=item.unit,
+                        planned_unit=planned_unit,
+                        has_active_stock=prepared_item.food_has_active_stock,
+                    )
+                if actual_in_planned < planned_quantity:
+                    remaining_value = planned_quantity - actual_in_planned
                     shopping.quantity = remaining_value
                     shopping.done = False
                     result_label = "partial"
@@ -1059,6 +1216,16 @@ def apply_inventory_intake(
                     shopping.done = True
                     result_label = "stocked"
                     remaining_value = None
+                if prepared_item.is_free_text_shopping:
+                    _bind_free_text_to_food(shopping, food)
+                    if is_free_text_placeholder:
+                        shopping.unit = (
+                            normalize_unit_label(item.unit)
+                            or food_canonical_unit(food)
+                            or shopping.unit
+                        )
+                    else:
+                        shopping.unit = planned_unit
                 shopping.updated_by = user_id
             else:
                 result_label = "direct_stocked"
@@ -1068,17 +1235,13 @@ def apply_inventory_intake(
                 db,
                 operation=operation,
                 sequence=sequence,
-                entity_type=InventoryOperationEntityType.FOOD,
-                entity_id=food.id,
-                change_type=InventoryOperationChangeType.UPDATE,
-                before_snapshot=prepared_item.food_before_snapshot,
-                after_snapshot=snapshot_food_inventory(food),
-                before_row_version=(
-                    None
-                    if prepared_item.food_before_snapshot is None
-                    else int(prepared_item.food_before_snapshot["row_version"])
-                ),
-                after_row_version=food.row_version,
+                entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                entity_id=inventory_item.id,
+                change_type=InventoryOperationChangeType.CREATE,
+                before_snapshot=None,
+                after_snapshot=snapshot_inventory_item(inventory_item),
+                before_row_version=None,
+                after_row_version=inventory_item.row_version,
                 change_metadata=(
                     _result_metadata(
                         line_id=item.line_id,
@@ -1086,6 +1249,7 @@ def apply_inventory_intake(
                         shopping_item_id=item.shopping_item_id,
                         result=result_label,
                         remaining_planned_quantity=remaining_value,
+                        inventory_item_id=inventory_item_id,
                         food_id=food_id,
                     )
                     if item.source_kind == "direct"
@@ -1093,6 +1257,11 @@ def apply_inventory_intake(
                 ),
             )
             sequence += 1
+            if (
+                prepared_item.food_before_version is not None
+                and food.id not in touched_food_guards
+            ):
+                touched_food_guards[food.id] = (food, prepared_item.food_before_version)
 
         elif item.action == "fulfill_without_stock":
             assert shopping is not None
@@ -1154,6 +1323,18 @@ def apply_inventory_intake(
             ingredient=ingredient,
             before_row_version=before_version,
             after_row_version=ingredient.row_version,
+        )
+        sequence += 1
+
+    for food_id in sorted(touched_food_guards):
+        food, before_version = touched_food_guards[food_id]
+        record_food_collection_guard(
+            db,
+            operation=operation,
+            sequence=sequence,
+            food=food,
+            before_row_version=before_version,
+            after_row_version=food.row_version,
         )
         sequence += 1
 

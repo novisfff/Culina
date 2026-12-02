@@ -25,6 +25,8 @@ class InventoryOverviewItemOut(BaseModel):
     source_type: InventoryOverviewSourceType
     source_id: str
     row_version: int = Field(ge=1)
+    food_row_version: int | None = Field(default=None, ge=1)
+    batch_row_version: int | None = Field(default=None, ge=1)
     inventory_item_id: str | None = None
     title: str
     category: str

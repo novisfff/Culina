@@ -45,8 +45,13 @@ from app.schemas.inventory_operations import (
     InventoryOperationSummaryOut,
 )
 from app.services.activity import ActivityHighlight, log_activity
+from app.services.food_inventory import sync_food_legacy_stock_cache
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
-from app.services.inventory_versions import InventoryConflictError, bump_ingredient_collection
+from app.services.inventory_versions import (
+    InventoryConflictError,
+    bump_food_collection,
+    bump_ingredient_collection,
+)
 from app.services.search.jobs import enqueue_search_index_job
 
 
@@ -166,7 +171,9 @@ def snapshot_inventory_item(item: InventoryItem) -> dict[str, object]:
     return {
         "id": item.id,
         "family_id": item.family_id,
+        "target_type": item.target_type,
         "ingredient_id": item.ingredient_id,
+        "food_id": item.food_id,
         "quantity": _decimal_string(item.quantity),
         "consumed_quantity": _decimal_string(item.consumed_quantity),
         "disposed_quantity": _decimal_string(item.disposed_quantity),
@@ -343,6 +350,41 @@ def record_ingredient_collection_guard(
     )
 
 
+def record_food_collection_guard(
+    db: Session,
+    *,
+    operation: InventoryOperation,
+    sequence: int,
+    food: Food,
+    before_row_version: int,
+    after_row_version: int,
+) -> InventoryOperationLine:
+    """Record exactly one parent collection-version guard for a Food."""
+    before_snapshot = {
+        "id": food.id,
+        "family_id": food.family_id,
+        "row_version": int(before_row_version),
+    }
+    after_snapshot = {
+        "id": food.id,
+        "family_id": food.family_id,
+        "row_version": int(after_row_version),
+    }
+    return record_operation_line(
+        db,
+        operation=operation,
+        sequence=sequence,
+        entity_type=InventoryOperationEntityType.FOOD,
+        entity_id=food.id,
+        change_type=InventoryOperationChangeType.UPDATE,
+        before_snapshot=before_snapshot,
+        after_snapshot=after_snapshot,
+        before_row_version=before_row_version,
+        after_row_version=after_row_version,
+        change_metadata={"role": "collection_version_guard"},
+    )
+
+
 def _summary_from_operation(operation: InventoryOperation) -> InventoryOperationDisplaySummary:
     summary_data = operation.summary_json or {}
     return InventoryOperationDisplaySummary(
@@ -384,7 +426,8 @@ def _actor_display_names(db: Session, actor_ids: set[str]) -> dict[str, str]:
 def _is_collection_guard(line: InventoryOperationLine) -> bool:
     metadata = line.change_metadata or {}
     return (
-        line.entity_type == InventoryOperationEntityType.INGREDIENT
+        line.entity_type
+        in {InventoryOperationEntityType.INGREDIENT, InventoryOperationEntityType.FOOD}
         and metadata.get("role") == "collection_version_guard"
     )
 
@@ -496,6 +539,7 @@ def _resolve_display_labels(
     shopping_ids: set[str] = set()
     labels: dict[str, str] = {}
 
+    item_parent_refs: dict[str, tuple[str | None, str | None]] = {}
     for line in lines:
         if _is_collection_guard(line):
             continue
@@ -503,8 +547,15 @@ def _resolve_display_labels(
         if line.entity_type == InventoryOperationEntityType.INVENTORY_ITEM:
             item_ids.add(line.entity_id)
             ingredient_id = snapshot.get("ingredient_id")
-            if isinstance(ingredient_id, str):
+            food_id = snapshot.get("food_id")
+            if isinstance(ingredient_id, str) and ingredient_id:
                 ingredient_ids.add(ingredient_id)
+            if isinstance(food_id, str) and food_id:
+                food_ids.add(food_id)
+            item_parent_refs[line.entity_id] = (
+                ingredient_id if isinstance(ingredient_id, str) and ingredient_id else None,
+                food_id if isinstance(food_id, str) and food_id else None,
+            )
         elif line.entity_type == InventoryOperationEntityType.NON_TRACKED_INGREDIENT_STATE:
             state_ids.add(line.entity_id)
             ingredient_id = snapshot.get("ingredient_id")
@@ -545,15 +596,30 @@ def _resolve_display_labels(
                 InventoryItem.family_id == family_id,
                 InventoryItem.id.in_(sorted(item_ids)),
             )
-            .options(selectinload(InventoryItem.ingredient))
+            .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
         ):
-            name = (
-                item.ingredient.name
-                if item.ingredient is not None and item.ingredient.family_id == family_id
-                else "库存批次"
-            )
+            if item.food is not None and item.food.family_id == family_id:
+                name = item.food.name
+            elif item.ingredient is not None and item.ingredient.family_id == family_id:
+                name = item.ingredient.name
+            else:
+                name = "库存批次"
             labels[item.id] = name
             labels[f"item:{item.id}"] = name
+        # Populate labels for created-then-reverted (deleted) batches via their snapshot parent refs.
+        for item_id, (ingredient_id, food_id) in item_parent_refs.items():
+            if item_id in labels:
+                continue
+            fallback_name = (
+                labels.get(f"food:{food_id}")
+                if food_id
+                else labels.get(f"ingredient:{ingredient_id}")
+                if ingredient_id
+                else None
+            )
+            if fallback_name:
+                labels[item_id] = fallback_name
+                labels[f"item:{item_id}"] = fallback_name
     if state_ids:
         for state in db.scalars(
             select(IngredientInventoryState)
@@ -855,6 +921,9 @@ def _collect_lock_ids(lines: list[InventoryOperationLine]) -> tuple[set[str], se
             ingredient_id = snapshot.get("ingredient_id")
             if isinstance(ingredient_id, str) and ingredient_id:
                 ingredient_ids.add(ingredient_id)
+            food_id = snapshot.get("food_id")
+            if isinstance(food_id, str) and food_id:
+                food_ids.add(food_id)
         elif line.entity_type == InventoryOperationEntityType.NON_TRACKED_INGREDIENT_STATE:
             ingredient_id = snapshot.get("ingredient_id")
             if isinstance(ingredient_id, str) and ingredient_id:
@@ -996,6 +1065,8 @@ def revert_inventory_operation(
 
     # Apply restores in reverse sequence so dependent creates are removed after parent checks.
     food_ids_to_reindex: set[str] = set()
+    food_ids_to_sync_cache: set[str] = set()
+    guarded_food_ids: set[str] = set()
     for line in reversed(lines):
         entity_type = line.entity_type
         entity_id = line.entity_id
@@ -1008,15 +1079,28 @@ def revert_inventory_operation(
 
         if entity_type == InventoryOperationEntityType.INVENTORY_ITEM:
             item = locked.inventory_items.get(entity_id)
+            snapshot = line.after_snapshot or line.before_snapshot or {}
+            snapshot_food_id = snapshot.get("food_id")
+            item_food_id = (
+                item.food_id
+                if item is not None and item.food_id
+                else (snapshot_food_id if isinstance(snapshot_food_id, str) and snapshot_food_id else None)
+            )
             if line.change_type == InventoryOperationChangeType.CREATE:
                 if item is not None:
                     db.delete(item)
                     locked.inventory_items.pop(entity_id, None)
+                if item_food_id:
+                    food_ids_to_sync_cache.add(item_food_id)
+                    food_ids_to_reindex.add(item_food_id)
                 continue
             assert item is not None
             if line.before_snapshot is None:
                 raise _conflict("operation_not_revertible", "缺少恢复快照，无法撤销")
             _restore_inventory_item(item, line.before_snapshot, user_id=user_id)
+            if item_food_id:
+                food_ids_to_sync_cache.add(item_food_id)
+                food_ids_to_reindex.add(item_food_id)
             continue
 
         if entity_type == InventoryOperationEntityType.NON_TRACKED_INGREDIENT_STATE:
@@ -1034,9 +1118,16 @@ def revert_inventory_operation(
 
         if entity_type == InventoryOperationEntityType.FOOD:
             food = locked.foods.get(entity_id)
+            if _is_collection_guard(line):
+                assert food is not None
+                # Defer collection bump until after InventoryItem flush + cache sync so
+                # Food.row_version advances by exactly 1.
+                guarded_food_ids.add(food.id)
+                food_ids_to_reindex.add(food.id)
+                continue
             if line.change_type == InventoryOperationChangeType.CREATE:
                 if food is not None:
-                    # Refuse cascade-delete when meal/plan history exists.
+                    # Refuse cascade-delete when meal/plan/inventory history exists.
                     from app.services.recipe_deletion import FoodHasHistoryError, assert_food_deletable
 
                     try:
@@ -1068,6 +1159,19 @@ def revert_inventory_operation(
                 raise _conflict("operation_not_revertible", "缺少恢复快照，无法撤销")
             _restore_shopping(shopping, line.before_snapshot, user_id=user_id)
             continue
+
+    if food_ids_to_sync_cache:
+        # Flush deleted/restored InventoryItem rows first (while guarded Food rows are still clean)
+        # so batch summary queries observe the reverted state and Food.row_version bumps once.
+        db.flush()
+        for food_id in sorted(food_ids_to_sync_cache):
+            food = locked.foods.get(food_id)
+            if food is not None:
+                sync_food_legacy_stock_cache(db, food=food)
+    for food_id in sorted(guarded_food_ids):
+        food = locked.foods.get(food_id)
+        if food is not None:
+            bump_food_collection(food, user_id=user_id)
 
     operation.status = InventoryOperationStatus.REVERTED
     operation.reverted_at = current

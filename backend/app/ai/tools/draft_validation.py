@@ -568,6 +568,13 @@ def normalize_meal_log_draft(
     if len(food_ids) != len(foods):
         raise ValueError("餐食记录里的每个食物都必须从食物库选择，不能生成库外食物名称")
     foods_by_id = _load_by_id(db, Food, family_id=family_id, ids=food_ids, label="食物")
+    from app.services.food_inventory import load_food_stock_summaries
+
+    food_stock_summaries = load_food_stock_summaries(
+        db,
+        family_id=family_id,
+        foods=foods_by_id.values(),
+    )
 
     normalized_foods: list[dict[str, Any]] = []
     for item in foods:
@@ -576,7 +583,9 @@ def normalize_meal_log_draft(
         food_id = str(item.get("foodId") or item.get("food_id") or "")
         food = foods_by_id[food_id]
         food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
-        current_quantity = normalize_food_stock_quantity(Decimal(str(food.stock_quantity or 0)))
+        stock_summary = food_stock_summaries[food.id]
+        current_quantity = normalize_food_stock_quantity(stock_summary.total_quantity or Decimal("0"))
+        effective_stock_unit = stock_summary.unit or (food.stock_unit or "")
         normalized_food = {
             "foodId": food.id,
             "name": food.name,
@@ -588,16 +597,18 @@ def normalize_meal_log_draft(
         }
         if food_type in READY_LIKE_FOOD_TYPES:
             normalized_food["stockCurrentQuantity"] = _decimal_text(current_quantity)
-            if food.stock_unit:
-                normalized_food["stockUnit"] = food.stock_unit
+            if effective_stock_unit:
+                normalized_food["stockUnit"] = effective_stock_unit
         if item.get("deductStock") is True:
             if food_type not in READY_LIKE_FOOD_TYPES:
                 raise ValueError("只有成品、速食或包装食品支持随餐食记录扣减库存")
             stock_unit = str(item.get("stockUnit") or "").strip()
-            if not food.stock_unit:
+            if not effective_stock_unit:
                 raise ValueError(f"{food.name}尚未设置库存单位")
-            if stock_unit != food.stock_unit:
-                raise ValueError(f"{food.name}当前库存单位是 {food.stock_unit}，不能按 {stock_unit or '空单位'} 扣减")
+            if stock_unit != effective_stock_unit:
+                raise ValueError(
+                    f"{food.name}当前库存单位是 {effective_stock_unit}，不能按 {stock_unit or '空单位'} 扣减"
+                )
             try:
                 stock_quantity = Decimal(str(item.get("stockQuantity") or ""))
             except Exception as exc:
@@ -607,12 +618,14 @@ def normalize_meal_log_draft(
             validate_food_stock_quantity_precision(stock_quantity, field_label=f"{food.name}扣减数量")
             stock_quantity = normalize_food_stock_quantity(stock_quantity)
             if phase == "proposal" and stock_quantity > current_quantity:
-                raise ValueError(f"{food.name}当前库存不足，最多可扣减 {_decimal_text(current_quantity)}{food.stock_unit}")
+                raise ValueError(
+                    f"{food.name}当前库存不足，最多可扣减 {_decimal_text(current_quantity)}{effective_stock_unit}"
+                )
             normalized_food.update(
                 {
                     "deductStock": True,
                     "stockQuantity": _decimal_text(stock_quantity),
-                    "stockUnit": food.stock_unit,
+                    "stockUnit": effective_stock_unit,
                     "stockCurrentQuantity": _decimal_text(current_quantity),
                     "stockAfterQuantity": _decimal_text(current_quantity - stock_quantity),
                 }

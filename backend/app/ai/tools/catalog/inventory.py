@@ -21,8 +21,14 @@ from app.ai.tools.schemas import (
 )
 from app.core.utils import create_id
 from app.core.enums import IngredientQuantityTrackingMode, InventoryAvailabilityLevel, InventoryTargetType
-from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem
+from app.models.domain import Food, Ingredient, IngredientInventoryState, InventoryItem
 from app.services.clock import today_for_family
+from app.services.food_inventory import (
+    READY_LIKE_FOOD_TYPE_VALUES,
+    food_canonical_storage,
+    food_canonical_unit,
+    is_food_stock_managed,
+)
 from app.services.ingredient_inventory_state import state_is_physically_present, state_is_usable
 from app.services.inventory_overview import build_inventory_overview
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
@@ -93,6 +99,68 @@ def inventory_items_output_schema(query_focus: str) -> dict[str, Any]:
     }
 
 
+def _effective_item_low_stock_threshold(item: InventoryItem) -> Decimal | None:
+    if item.low_stock_threshold is not None and item.low_stock_threshold > 0:
+        return item.low_stock_threshold
+    if (
+        item.target_type == InventoryTargetType.FOOD.value
+        and item.food is not None
+        and item.food.default_low_stock_threshold is not None
+        and item.food.default_low_stock_threshold > 0
+    ):
+        return item.food.default_low_stock_threshold
+    return item.low_stock_threshold
+
+
+def _is_low_stock_batch(item: InventoryItem) -> bool:
+    remaining = remaining_quantity(item)
+    if remaining <= 0:
+        return False
+    if item.target_type == InventoryTargetType.INGREDIENT.value and item.ingredient is not None:
+        if not tracks_quantity(item.ingredient):
+            return False
+    threshold = _effective_item_low_stock_threshold(item)
+    return threshold is not None and threshold > 0 and remaining <= threshold
+
+
+def _unified_media_map(
+    db,
+    *,
+    family_id: str,
+    items: list[InventoryItem],
+    extra_ingredient_ids: list[str] | None = None,
+    extra_food_ids: list[str] | None = None,
+) -> dict:
+    ingredient_ids = [
+        *[item.ingredient_id for item in items if item.ingredient_id],
+        *(extra_ingredient_ids or []),
+    ]
+    food_ids = [
+        *[item.food_id for item in items if item.food_id],
+        *(extra_food_ids or []),
+    ]
+    media_map: dict = {}
+    if ingredient_ids:
+        media_map.update(
+            entity_media_map(
+                db,
+                family_id=family_id,
+                entity_types={"ingredient"},
+                entity_ids=ingredient_ids,
+            )
+        )
+    if food_ids:
+        media_map.update(
+            entity_media_map(
+                db,
+                family_id=family_id,
+                entity_types={"food"},
+                entity_ids=food_ids,
+            )
+        )
+    return media_map
+
+
 def inventory_record(
     item: InventoryItem,
     media_map: dict | None = None,
@@ -102,6 +170,45 @@ def inventory_record(
 ) -> dict[str, Any]:
     status = item.status.value if hasattr(item.status, "value") else str(item.status)
     remaining = remaining_quantity(item)
+    resolved_today = today or today_for_family(item.family_id)
+    days_until_expiry = (item.expiry_date - resolved_today).days if item.expiry_date else None
+
+    if item.target_type == InventoryTargetType.FOOD.value:
+        threshold = _effective_item_low_stock_threshold(item)
+        is_low_stock = threshold is not None and threshold > 0 and remaining <= threshold
+        display_status = (
+            "expired"
+            if days_until_expiry is not None and days_until_expiry < 0
+            else "expiring"
+            if days_until_expiry is not None and days_until_expiry <= 7
+            else "low_stock"
+            if is_low_stock
+            else "available"
+        )
+        record = {
+            "id": item.id,
+            "sourceType": "food",
+            "foodId": item.food_id,
+            "ingredientId": None,
+            "inventoryItemId": item.id,
+            "name": item.food.name if item.food else (item.food_id or ""),
+            "image": first_entity_media(media_map or {}, "food", item.food_id) if item.food_id else None,
+            "quantity": decimal_text(remaining),
+            "unit": item.unit,
+            "quantityTrackingMode": "track_quantity",
+            "status": status,
+            "displayStatus": display_status,
+            "expiryDate": item.expiry_date.isoformat() if item.expiry_date else None,
+            "daysUntilExpiry": days_until_expiry,
+            "lowStockThreshold": decimal_text(threshold) if threshold is not None else None,
+            "purchaseDate": item.purchase_date.isoformat(),
+            "storageLocation": item.storage_location,
+            "rowVersion": row_version_int(item.row_version),
+        }
+        if suggested_action:
+            record["suggestedAction"] = suggested_action
+        return record
+
     quantity_tracking_mode = (
         item.ingredient.quantity_tracking_mode.value
         if item.ingredient and hasattr(item.ingredient.quantity_tracking_mode, "value")
@@ -111,8 +218,6 @@ def inventory_record(
     )
     is_tracked = item.ingredient is None or tracks_quantity(item.ingredient)
     is_low_stock = is_tracked and item.low_stock_threshold is not None and item.low_stock_threshold > 0 and remaining <= item.low_stock_threshold
-    resolved_today = today or today_for_family(item.family_id)
-    days_until_expiry = (item.expiry_date - resolved_today).days if item.expiry_date else None
     display_status = "expired" if days_until_expiry is not None and days_until_expiry < 0 else "expiring" if days_until_expiry is not None and days_until_expiry <= 7 else "low_stock" if is_low_stock else "available"
     record = {
         "id": item.id,
@@ -295,6 +400,7 @@ def _food_contextual_records(
     limit: int,
     predicate,
     suggested_action: str | None = None,
+    legacy_only: bool = False,
 ) -> list[dict[str, Any]]:
     overview = build_inventory_overview(
         context.db,
@@ -303,7 +409,13 @@ def _food_contextual_records(
         query="",
         today=today,
     )
-    rows = [row for row in overview["items"] if row.get("tone") != "empty" and predicate(row)]
+    rows = [
+        row
+        for row in overview["items"]
+        if row.get("tone") != "empty"
+        and (not legacy_only or row.get("inventory_item_id") is None)
+        and predicate(row)
+    ]
     rows.sort(
         key=lambda row: (
             row.get("expiry_date") is None,
@@ -317,9 +429,14 @@ def _food_contextual_records(
     ]
 
 
-
 def _is_tracked_inventory_item(item: InventoryItem) -> bool:
-    return item.ingredient is None or tracks_quantity(item.ingredient)
+    if item.target_type == InventoryTargetType.FOOD.value:
+        return item.food is not None and is_food_stock_managed(item.food)
+    if item.target_type == InventoryTargetType.INGREDIENT.value:
+        return item.ingredient_id is not None and (
+            item.ingredient is None or tracks_quantity(item.ingredient)
+        )
+    return False
 
 
 def _presence_low_stock_records(
@@ -375,19 +492,19 @@ def _presence_low_stock_records(
 
 
 def read_inventory(context: ToolContext, *, limit: int = 80) -> list[InventoryItem]:
-    return list(
+    items = list(
         context.db.scalars(
             select(InventoryItem)
-            .options(selectinload(InventoryItem.ingredient))
-            .where(
-                InventoryItem.family_id == context.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
+            .options(
+                selectinload(InventoryItem.ingredient),
+                selectinload(InventoryItem.food),
             )
+            .where(InventoryItem.family_id == context.family_id)
             .order_by(InventoryItem.purchase_date.asc(), InventoryItem.id.asc())
             .limit(limit)
         )
     )
+    return [item for item in items if _is_tracked_inventory_item(item)]
 
 
 def _remaining_expression():
@@ -400,11 +517,12 @@ def inventory_read_available_items(context: ToolContext, payload: dict[str, Any]
     items = list(
         context.db.scalars(
             select(InventoryItem)
-            .options(selectinload(InventoryItem.ingredient))
+            .options(
+                selectinload(InventoryItem.ingredient),
+                selectinload(InventoryItem.food),
+            )
             .where(
                 InventoryItem.family_id == context.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
                 _remaining_expression() > 0,
             )
             .order_by(
@@ -423,36 +541,41 @@ def inventory_read_available_items(context: ToolContext, payload: dict[str, Any]
             .order_by(IngredientInventoryState.updated_at.desc(), IngredientInventoryState.ingredient_id.asc())
         )
     )
+    ingredient_ids_needed = [
+        *[item.ingredient_id for item in items if item.ingredient_id],
+        *[state.ingredient_id for state in states],
+    ]
     ingredients = {
         ingredient.id: ingredient
         for ingredient in context.db.scalars(
             select(Ingredient).where(
                 Ingredient.family_id == context.family_id,
-                Ingredient.id.in_([*[item.ingredient_id for item in items], *[state.ingredient_id for state in states]]),
+                Ingredient.id.in_(ingredient_ids_needed),
             )
         )
-    } if (items or states) else {}
-    media_map = entity_media_map(
+    } if ingredient_ids_needed else {}
+    media_map = _unified_media_map(
         context.db,
         family_id=context.family_id,
-        entity_types={"ingredient"},
-        entity_ids=list(ingredients),
+        items=items,
+        extra_ingredient_ids=list(ingredients),
     )
-    ingredient_records = [inventory_record(item, media_map, today=today) for item in items]
+    batch_records = [inventory_record(item, media_map, today=today) for item in items]
     for state in states:
         ingredient = ingredients.get(state.ingredient_id)
         if ingredient is None or tracks_quantity(ingredient):
             continue
         if not state_is_usable(state, business_date=today):
             continue
-        ingredient_records.append(inventory_state_record(state, ingredient, media_map, today=today))
-    food_records = _food_contextual_records(
+        batch_records.append(inventory_state_record(state, ingredient, media_map, today=today))
+    legacy_food_records = _food_contextual_records(
         context,
         today=today,
         limit=limit,
         predicate=lambda row: True,
+        legacy_only=True,
     )
-    records = sorted([*ingredient_records, *food_records], key=_contextual_record_sort_key)[:limit]
+    records = sorted([*batch_records, *legacy_food_records], key=_contextual_record_sort_key)[:limit]
     return _with_inventory_card(
         {"queryFocus": "available", "items": records, "count": len(records)},
         title="可用库存",
@@ -466,11 +589,12 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
     items = list(
         context.db.scalars(
             select(InventoryItem)
-            .options(selectinload(InventoryItem.ingredient))
+            .options(
+                selectinload(InventoryItem.ingredient),
+                selectinload(InventoryItem.food),
+            )
             .where(
                 InventoryItem.family_id == context.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
                 _remaining_expression() > 0,
                 InventoryItem.expiry_date.is_not(None),
                 InventoryItem.expiry_date >= today,
@@ -481,17 +605,6 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
         )
     )
     items = [item for item in items if _is_tracked_inventory_item(item)]
-    media_map = entity_media_map(context.db, family_id=context.family_id, entity_types={"ingredient"}, entity_ids=[item.ingredient_id for item in items])
-    ingredient_records = [
-        inventory_record(
-            item,
-            media_map,
-            today=today,
-            suggested_action="consume",
-        )
-        for item in items
-    ]
-    # Presence expiring states
     states = list(
         context.db.scalars(
             select(IngredientInventoryState).where(IngredientInventoryState.family_id == context.family_id)
@@ -506,7 +619,21 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
             )
         )
     } if states else {}
-    state_media = entity_media_map(context.db, family_id=context.family_id, entity_types={"ingredient"}, entity_ids=list(ingredients))
+    media_map = _unified_media_map(
+        context.db,
+        family_id=context.family_id,
+        items=items,
+        extra_ingredient_ids=list(ingredients),
+    )
+    batch_records = [
+        inventory_record(
+            item,
+            media_map,
+            today=today,
+            suggested_action="consume",
+        )
+        for item in items
+    ]
     for state in states:
         ingredient = ingredients.get(state.ingredient_id)
         if ingredient is None or tracks_quantity(ingredient):
@@ -517,16 +644,17 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
             continue
         if not state_is_physically_present(state):
             continue
-        ingredient_records.append(
-            inventory_state_record(state, ingredient, state_media, today=today, suggested_action="consume")
+        batch_records.append(
+            inventory_state_record(state, ingredient, media_map, today=today, suggested_action="consume")
         )
-    food_records = _food_contextual_records(
+    legacy_food_records = _food_contextual_records(
         context,
         today=today,
         limit=limit,
         predicate=lambda row: row.get("days_until_expiry") is not None and 0 <= row["days_until_expiry"] <= days,
+        legacy_only=True,
     )
-    records = sorted([*ingredient_records, *food_records], key=_contextual_record_sort_key)[:limit]
+    records = sorted([*batch_records, *legacy_food_records], key=_contextual_record_sort_key)[:limit]
     return _with_inventory_card(
         {"queryFocus": "expiring", "items": records, "count": len(records)},
         title="临期库存",
@@ -539,11 +667,12 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
     items = list(
         context.db.scalars(
             select(InventoryItem)
-            .options(selectinload(InventoryItem.ingredient))
+            .options(
+                selectinload(InventoryItem.ingredient),
+                selectinload(InventoryItem.food),
+            )
             .where(
                 InventoryItem.family_id == context.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
                 _remaining_expression() > 0,
                 InventoryItem.expiry_date.is_not(None),
                 InventoryItem.expiry_date < today,
@@ -553,16 +682,6 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
         )
     )
     items = [item for item in items if _is_tracked_inventory_item(item)]
-    media_map = entity_media_map(
-        context.db,
-        family_id=context.family_id,
-        entity_types={"ingredient"},
-        entity_ids=[item.ingredient_id for item in items],
-    )
-    ingredient_records = [
-        inventory_record(item, media_map, today=today, suggested_action="dispose")
-        for item in items
-    ]
     states = list(
         context.db.scalars(
             select(IngredientInventoryState).where(IngredientInventoryState.family_id == context.family_id)
@@ -577,7 +696,16 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
             )
         )
     } if states else {}
-    state_media = entity_media_map(context.db, family_id=context.family_id, entity_types={"ingredient"}, entity_ids=list(ingredients))
+    media_map = _unified_media_map(
+        context.db,
+        family_id=context.family_id,
+        items=items,
+        extra_ingredient_ids=list(ingredients),
+    )
+    batch_records = [
+        inventory_record(item, media_map, today=today, suggested_action="dispose")
+        for item in items
+    ]
     for state in states:
         ingredient = ingredients.get(state.ingredient_id)
         if ingredient is None or tracks_quantity(ingredient):
@@ -586,42 +714,50 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
             continue
         if not state_is_physically_present(state):
             continue
-        ingredient_records.append(
-            inventory_state_record(state, ingredient, state_media, today=today, suggested_action="dispose")
+        batch_records.append(
+            inventory_state_record(state, ingredient, media_map, today=today, suggested_action="dispose")
         )
-    food_records = _food_contextual_records(
+    legacy_food_records = _food_contextual_records(
         context,
         today=today,
         limit=limit,
         predicate=lambda row: row.get("days_until_expiry") is not None and row["days_until_expiry"] < 0,
+        legacy_only=True,
     )
-    records = sorted([*ingredient_records, *food_records], key=_contextual_record_sort_key)[:limit]
+    records = sorted([*batch_records, *legacy_food_records], key=_contextual_record_sort_key)[:limit]
     return _with_inventory_card(
         {"queryFocus": "expired", "items": records, "count": len(records)},
         title="过期库存",
     )
 
 
-def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
-    limit = int(payload.get("limit") or 80)
+def _load_unified_low_stock_batches(context: ToolContext) -> list[InventoryItem]:
     remaining = _remaining_expression()
-    items = list(
+    raw_items = list(
         context.db.scalars(
             select(InventoryItem)
-            .options(selectinload(InventoryItem.ingredient))
+            .options(
+                selectinload(InventoryItem.ingredient),
+                selectinload(InventoryItem.food),
+            )
             .where(
                 InventoryItem.family_id == context.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
                 remaining > 0,
-                InventoryItem.low_stock_threshold.is_not(None),
-                InventoryItem.low_stock_threshold > 0,
-                remaining <= InventoryItem.low_stock_threshold,
             )
             .order_by(remaining.asc(), InventoryItem.purchase_date.asc(), InventoryItem.id.asc())
         )
     )
-    items = [item for item in items if _is_tracked_inventory_item(item)]
+    return [
+        item
+        for item in raw_items
+        if _is_tracked_inventory_item(item) and _is_low_stock_batch(item)
+    ]
+
+
+def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    limit = int(payload.get("limit") or 80)
+    remaining = _remaining_expression()
+    items = _load_unified_low_stock_batches(context)
     configured_ingredients = list(
         context.db.scalars(
             select(Ingredient)
@@ -632,6 +768,18 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
                 Ingredient.default_low_stock_threshold > 0,
             )
             .order_by(Ingredient.name.asc(), Ingredient.id.asc())
+        )
+    )
+    configured_foods = list(
+        context.db.scalars(
+            select(Food)
+            .where(
+                Food.family_id == context.family_id,
+                Food.type.in_(READY_LIKE_FOOD_TYPE_VALUES),
+                Food.default_low_stock_threshold.is_not(None),
+                Food.default_low_stock_threshold > 0,
+            )
+            .order_by(Food.name.asc(), Food.id.asc())
         )
     )
     remaining_by_ingredient = {
@@ -649,14 +797,33 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
             .group_by(InventoryItem.ingredient_id)
         ).all()
     }
-    media_map = entity_media_map(
+    remaining_by_food: dict[str, Decimal] = {}
+    has_batch_food_ids: set[str] = set()
+    for food_id, total in context.db.execute(
+        select(
+            InventoryItem.food_id,
+            func.coalesce(func.sum(remaining), 0),
+        )
+        .where(
+            InventoryItem.family_id == context.family_id,
+            InventoryItem.target_type == InventoryTargetType.FOOD.value,
+            InventoryItem.food_id.is_not(None),
+        )
+        .group_by(InventoryItem.food_id)
+    ).all():
+        if food_id is not None:
+            has_batch_food_ids.add(str(food_id))
+            remaining_by_food[str(food_id)] = Decimal(str(total or 0))
+    for food in configured_foods:
+        if food.id not in has_batch_food_ids and food.stock_quantity is not None and food.stock_quantity > 0:
+            remaining_by_food[food.id] = Decimal(str(food.stock_quantity))
+
+    media_map = _unified_media_map(
         context.db,
         family_id=context.family_id,
-        entity_types={"ingredient"},
-        entity_ids=[
-            *[item.ingredient_id for item in items],
-            *[ingredient.id for ingredient in configured_ingredients],
-        ],
+        items=items,
+        extra_ingredient_ids=[ingredient.id for ingredient in configured_ingredients],
+        extra_food_ids=[food.id for food in configured_foods],
     )
     today = today_for_family(context.family_id)
     records = [
@@ -668,8 +835,9 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
         today=today,
         suggested_action="restock",
     )
-    represented_ingredient_ids = {str(item.ingredient_id) for item in items}
-    depleted_records = [
+    represented_ingredient_ids = {str(item.ingredient_id) for item in items if item.ingredient_id}
+    represented_food_ids = {str(item.food_id) for item in items if item.food_id}
+    depleted_ingredient_records = [
         {
             "id": f"ingredient:{ingredient.id}",
             "sourceType": "ingredient",
@@ -695,7 +863,33 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
         if ingredient.id not in represented_ingredient_ids
         and remaining_by_ingredient.get(ingredient.id, Decimal("0")) <= 0
     ]
-    records = [*depleted_records, *presence_records, *records][:limit]
+    depleted_food_records = [
+        {
+            "id": f"food:{food.id}",
+            "sourceType": "food",
+            "inventoryItemId": None,
+            "ingredientId": None,
+            "foodId": food.id,
+            "name": food.name,
+            "image": first_entity_media(media_map, "food", food.id),
+            "quantity": "0",
+            "unit": food_canonical_unit(food) or "份",
+            "quantityTrackingMode": "track_quantity",
+            "status": "out_of_stock",
+            "displayStatus": "low_stock",
+            "expiryDate": None,
+            "daysUntilExpiry": None,
+            "lowStockThreshold": decimal_text(food.default_low_stock_threshold),
+            "purchaseDate": "",
+            "storageLocation": food_canonical_storage(food),
+            "rowVersion": row_version_int(food.row_version),
+            "suggestedAction": "restock",
+        }
+        for food in configured_foods
+        if food.id not in represented_food_ids
+        and remaining_by_food.get(food.id, Decimal("0")) <= 0
+    ]
+    records = [*depleted_ingredient_records, *depleted_food_records, *presence_records, *records][:limit]
     return _with_inventory_card(
         {"queryFocus": "low_stock", "items": records, "count": len(records)},
         title="低库存提醒",
@@ -709,11 +903,12 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
     expiring_items = list(
         context.db.scalars(
             select(InventoryItem)
-            .options(selectinload(InventoryItem.ingredient))
+            .options(
+                selectinload(InventoryItem.ingredient),
+                selectinload(InventoryItem.food),
+            )
             .where(
                 InventoryItem.family_id == context.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
                 remaining > 0,
                 InventoryItem.expiry_date.is_not(None),
                 InventoryItem.expiry_date >= today,
@@ -737,38 +932,20 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
         for row in rows
         if row.get("days_until_expiry") is not None and 0 <= row["days_until_expiry"] <= days
     ]
-    low_stock_items = list(
-        context.db.scalars(
-            select(InventoryItem)
-            .options(selectinload(InventoryItem.ingredient))
-            .where(
-                InventoryItem.family_id == context.family_id,
-                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                InventoryItem.ingredient_id.is_not(None),
-                remaining > 0,
-                InventoryItem.low_stock_threshold.is_not(None),
-                InventoryItem.low_stock_threshold > 0,
-                remaining <= InventoryItem.low_stock_threshold,
-            )
-            .order_by(remaining.asc(), InventoryItem.purchase_date.asc(), InventoryItem.id.asc())
-        )
-    )
-    low_stock_items = [item for item in low_stock_items if _is_tracked_inventory_item(item)]
+    low_stock_items = _load_unified_low_stock_batches(context)
     presence_low_records = _presence_low_stock_records(context, today=today)
     if expiring_items:
-        media_map = entity_media_map(
+        media_map = _unified_media_map(
             context.db,
             family_id=context.family_id,
-            entity_types={"ingredient"},
-            entity_ids=[item.ingredient_id for item in expiring_items],
+            items=expiring_items,
         )
         records = [inventory_record(item, media_map, today=today) for item in expiring_items]
     elif low_stock_items or presence_low_records:
-        media_map = entity_media_map(
+        media_map = _unified_media_map(
             context.db,
             family_id=context.family_id,
-            entity_types={"ingredient"},
-            entity_ids=[item.ingredient_id for item in low_stock_items],
+            items=low_stock_items,
         )
         records = [
             *[inventory_record(item, media_map, today=today) for item in low_stock_items],

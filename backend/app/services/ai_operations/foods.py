@@ -143,8 +143,15 @@ def execute_food_profile_draft_receipt(context: DraftExecuteContext) -> DraftExe
         and type(favorite_payload.get("favorite")) is bool
         and bool(revert_context)
     )
+    from app.services.food_inventory import load_food_stock_summary
+
+    stock_summary = load_food_stock_summary(
+        context.db,
+        family_id=context.family_id,
+        food=food,
+    )
     return DraftExecutionReceipt(
-        business_entity=serialize_food(food, media_map),
+        business_entity=serialize_food(food, media_map, stock_summary=stock_summary),
         entity_ids=(food.id,),
         cache_scopes=("food", "ai_conversation"),
         revert_adapter_key="food.favorite.v1" if eligible else None,

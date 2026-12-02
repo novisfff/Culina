@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import ActivityAction
-from app.models.domain import Food, FoodPlanItem, MealLogFood, Recipe, RecipeCookLog
+from app.core.enums import ActivityAction, InventoryTargetType
+from app.models.domain import Food, FoodPlanItem, InventoryItem, MealLogFood, Recipe, RecipeCookLog
 from app.services.activity import log_activity
 from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.media import replace_media_assets
@@ -58,11 +58,24 @@ def food_has_history(db: Session, *, food_id: str) -> bool:
     return False
 
 
+def food_has_active_inventory(db: Session, *, food_id: str, family_id: str | None = None) -> bool:
+    """Return True when a food still has active (remaining > 0) InventoryItem batches."""
+    stmt = select(InventoryItem.id).where(
+        InventoryItem.target_type == InventoryTargetType.FOOD.value,
+        InventoryItem.food_id == food_id,
+        InventoryItem.quantity - InventoryItem.consumed_quantity - InventoryItem.disposed_quantity > 0,
+    )
+    if family_id is not None:
+        stmt = stmt.where(InventoryItem.family_id == family_id)
+    return db.scalar(stmt.limit(1).with_for_update()) is not None
+
+
 def assert_food_deletable(db: Session, *, food_id: str, family_id: str | None = None) -> None:
-    """Raise FoodHasHistoryError when deleting would cascade-destroy history."""
-    del family_id  # reserved for future family-scoped checks
+    """Raise FoodHasHistoryError when deleting would cascade-destroy history or active stock."""
     if food_has_history(db, food_id=food_id):
         raise FoodHasHistoryError()
+    if food_has_active_inventory(db, food_id=food_id, family_id=family_id):
+        raise FoodHasHistoryError("该食物仍有在库库存批次，暂时不能删除")
 
 
 def lock_recipe_deletion_target(

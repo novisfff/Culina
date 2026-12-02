@@ -10,6 +10,7 @@ from app.core.enums import FoodType, MealType, MediaSource
 from app.core.utils import create_id, utcnow
 from app.models.domain import Food, MediaAsset, Recipe
 from app.services.food_writes import merge_food_tags
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 
 
 def detach_legacy_synced_food_media(
@@ -26,20 +27,53 @@ def detach_legacy_synced_food_media(
     Evaluates each food-bound asset individually so independent food-only uploads
     remain bound even when mixed with pre-P12 duplicated recipe copies.
     """
-
-    current_food_assets = list(
-        db.scalars(
-            select(MediaAsset)
-            .where(
-                MediaAsset.family_id == family_id,
-                MediaAsset.entity_type == "food",
-                MediaAsset.entity_id == food_id,
-            )
-            .order_by(MediaAsset.id.asc())
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
+    candidate_stmt = select(MediaAsset.id).where(
+        MediaAsset.family_id == family_id,
+        MediaAsset.entity_type == "food",
+        MediaAsset.entity_id == food_id,
     )
+    probed_ok, probed_ids = probe_committed_mysql_ids(db, candidate_stmt)
+    if probed_ok:
+        candidate_ids = sorted(
+            {
+                *(str(value) for value in db.scalars(candidate_stmt) if value),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return 0
+        locked_assets = list(
+            db.scalars(
+                select(MediaAsset)
+                .with_hint(MediaAsset, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    MediaAsset.family_id == family_id,
+                    MediaAsset.id.in_(candidate_ids),
+                )
+                .order_by(MediaAsset.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    else:
+        locked_assets = list(
+            db.scalars(
+                select(MediaAsset)
+                .where(
+                    MediaAsset.family_id == family_id,
+                    MediaAsset.entity_type == "food",
+                    MediaAsset.entity_id == food_id,
+                )
+                .order_by(MediaAsset.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    current_food_assets = [
+        asset
+        for asset in locked_assets
+        if asset.entity_type == "food" and asset.entity_id == food_id
+    ]
     if not current_food_assets:
         return 0
 

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import (
     ActivityAction,
+    InventoryConfirmationSource,
     InventoryOperationChangeType,
     InventoryOperationEntityType,
     InventoryOperationStatus,
@@ -18,19 +19,35 @@ from app.core.enums import (
     InventoryTargetType,
 )
 from app.core.utils import create_id
-from app.models.domain import Ingredient, InventoryItem, InventoryOperation
+from app.models.domain import Food, Ingredient, InventoryItem, InventoryOperation
 from app.repos.inventory_operations import claim_inventory_operation
 from app.schemas.inventory_operations import InventoryOperationDisplaySummary
 from app.services.activity import log_activity
+from app.services.food_inventory import (
+    build_food_consumption_plan,
+    ensure_legacy_food_stock_materialized,
+    food_batch_status_for_storage,
+    food_canonical_storage,
+    food_canonical_unit,
+    food_item_remaining_in_default,
+    is_food_stock_managed,
+    sync_food_legacy_stock_cache,
+)
+from app.services.food_stock_quantity import (
+    format_food_stock_quantity,
+    validate_food_stock_quantity_precision,
+)
 from app.services.ingredient_units import (
     UnitConversionError,
     convert_quantity_from_default_unit,
     convert_quantity_to_default_unit,
     normalize_unit_label,
+    quantize_quantity,
 )
 from app.services.inventory_operation_locking import LockedInventoryTargets, lock_inventory_targets
 from app.services.inventory_operation_history import (
     canonical_request_hash,
+    record_food_collection_guard,
     record_ingredient_collection_guard,
     record_operation_line,
     snapshot_inventory_item,
@@ -42,7 +59,12 @@ from app.services.inventory_usage import (
     remaining_quantity,
     tracks_quantity,
 )
-from app.services.inventory_versions import bump_ingredient_collection, require_expected_version
+from app.services.inventory_versions import (
+    bump_food_collection,
+    bump_ingredient_collection,
+    require_expected_version,
+)
+from app.services.search.jobs import enqueue_search_index_job
 
 
 def require_ingredient(
@@ -95,6 +117,481 @@ def _lock_parent_ingredient(
     if locked is None:
         raise ValueError("食材不存在或不属于当前家庭")
     return locked
+
+
+def _lock_parent_food(
+    db: Session,
+    *,
+    family_id: str,
+    food: Food,
+) -> Food:
+    locked = lock_inventory_targets(
+        db,
+        family_id=family_id,
+        food_ids=[food.id],
+    ).foods.get(food.id)
+    if locked is None:
+        raise ValueError("食物不存在或不属于当前家庭")
+    return locked
+
+
+def _lock_food_batches(
+    db: Session,
+    *,
+    family_id: str,
+    food_id: str,
+) -> list[InventoryItem]:
+    return list(
+        db.scalars(
+            select(InventoryItem)
+            .where(
+                InventoryItem.family_id == family_id,
+                InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                InventoryItem.food_id == food_id,
+            )
+            .order_by(InventoryItem.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+def create_food_inventory_batch(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    food: Food,
+    quantity: Decimal | None,
+    unit: str | None,
+    purchase_date: date,
+    expiry_date: date | None = None,
+    storage_location: str | None = None,
+    status: InventoryStatus | None = None,
+    purchase_source: str | None = None,
+    notes: str = "",
+    low_stock_threshold: Decimal | None = None,
+    confirmation_source: InventoryConfirmationSource | None = None,
+    confirmed_at: datetime | None = None,
+    record_activity: bool = True,
+    already_locked: bool = False,
+    bump_parent: bool = True,
+    enforce_one_decimal: bool = True,
+) -> InventoryItem:
+    """Create one concrete InventoryItem(target_type='food') batch under a locked Food."""
+    if not already_locked:
+        food = _lock_parent_food(db, family_id=family_id, food=food)
+    if not is_food_stock_managed(food):
+        raise ValueError("只有成品、速食和包装食品支持食物库存操作")
+    if quantity is None or quantity <= 0:
+        raise ValueError("库存数量必须大于 0")
+    if enforce_one_decimal:
+        validate_food_stock_quantity_precision(quantity)
+
+    # Materialize any un-migrated inline food stock before adding the new batch.
+    ensure_legacy_food_stock_materialized(db, food=food, user_id=user_id, today=purchase_date)
+    existing_batches = _lock_food_batches(db, family_id=family_id, food_id=food.id)
+    has_active_stock = any(remaining_quantity(batch) > 0 for batch in existing_batches)
+
+    canonical_unit = food_canonical_unit(food)
+    normalized_unit = normalize_unit_label(unit or canonical_unit or "份")
+    if not normalized_unit:
+        raise ValueError("单位不能为空")
+
+    if canonical_unit:
+        if normalized_unit == canonical_unit:
+            normalized_quantity = quantize_quantity(quantity)
+        else:
+            try:
+                normalized_quantity = convert_quantity_to_default_unit(
+                    quantity,
+                    canonical_unit,
+                    food.unit_conversions or [],
+                    normalized_unit,
+                )
+            except UnitConversionError as exc:
+                if has_active_stock or bool(food.unit_conversions):
+                    if not food.unit_conversions:
+                        raise ValueError(
+                            f"当前库存单位是 {canonical_unit}，请先清空或使用相同单位"
+                        ) from exc
+                    raise ValueError(str(exc)) from exc
+                # 0 active stock and no conversions: allow switching canonical unit cleanly.
+                canonical_unit = normalized_unit
+                food.default_unit = normalized_unit
+                normalized_quantity = quantize_quantity(quantity)
+    else:
+        canonical_unit = normalized_unit
+        food.default_unit = normalized_unit
+        normalized_quantity = quantize_quantity(quantity)
+
+    if normalized_quantity <= 0:
+        raise ValueError("库存数量必须大于 0")
+
+    cleaned_storage = (
+        storage_location.strip()
+        if storage_location is not None
+        else food_canonical_storage(food)
+    )
+    resolved_status = status or food_batch_status_for_storage(cleaned_storage)
+
+    threshold = low_stock_threshold
+    if food.default_low_stock_threshold is not None:
+        threshold = food.default_low_stock_threshold
+    elif threshold is not None and threshold > 0 and normalized_unit != canonical_unit:
+        try:
+            threshold = convert_quantity_to_default_unit(
+                threshold,
+                canonical_unit,
+                food.unit_conversions or [],
+                normalized_unit,
+            )
+        except UnitConversionError as exc:
+            raise ValueError(str(exc)) from exc
+
+    item = InventoryItem(
+        id=create_id("inventory"),
+        family_id=family_id,
+        target_type=InventoryTargetType.FOOD.value,
+        ingredient_id=None,
+        food_id=food.id,
+        quantity=normalized_quantity,
+        consumed_quantity=Decimal("0"),
+        disposed_quantity=Decimal("0"),
+        unit=canonical_unit,
+        entered_quantity=quantity,
+        entered_unit=normalized_unit,
+        status=resolved_status,
+        purchase_date=purchase_date,
+        expiry_date=expiry_date,
+        storage_location=cleaned_storage,
+        notes=(notes or "").strip(),
+        low_stock_threshold=threshold or Decimal("0"),
+        last_confirmed_at=confirmed_at,
+        last_confirmed_by=user_id if confirmed_at is not None else None,
+        last_confirmation_source=confirmation_source if confirmed_at is not None else None,
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    item.food = food
+    db.add(item)
+    # Flush ONLY the new batch so sync_food_legacy_stock_cache reads it without double-bumping Food.
+    db.flush([item])
+
+    if bump_parent:
+        if not (food.default_unit or "").strip():
+            food.default_unit = canonical_unit
+        if cleaned_storage:
+            food.storage_location = cleaned_storage
+            if not (food.default_storage or "").strip():
+                food.default_storage = cleaned_storage
+        if purchase_source is not None:
+            food.purchase_source = purchase_source.strip()
+
+        sync_food_legacy_stock_cache(db, food=food, today=purchase_date)
+        bump_food_collection(food, user_id=user_id)
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            entity_type="food",
+            entity_id=food.id,
+            target_name=food.name,
+        )
+    if record_activity:
+        detail = f"补充食物库存 {food.name} {format_food_stock_quantity(quantity, normalized_unit, fallback=f'0{normalized_unit}')}"
+        if (notes or "").strip():
+            detail = f"{detail}：{notes.strip()}"
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.UPDATE,
+            entity_type="Food",
+            entity_id=food.id,
+            summary=detail,
+        )
+    if bump_parent or record_activity:
+        db.flush()
+    return item
+
+
+def consume_food_inventory(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    food: Food,
+    quantity: Decimal | None,
+    unit: str | None,
+    today: date,
+    inventory_item_id: str | None = None,
+    note: str = "",
+    record_activity: bool = True,
+    already_locked: bool = False,
+    bump_parent: bool = True,
+    enforce_one_decimal: bool = True,
+    include_expired_fallback: bool = True,
+) -> dict[str, Any]:
+    """Consume Food stock across InventoryItem(target_type='food') batches in FEFO order."""
+    if not already_locked:
+        food = _lock_parent_food(db, family_id=family_id, food=food)
+    if not is_food_stock_managed(food):
+        raise ValueError("只有成品、速食和包装食品支持食物库存操作")
+    if quantity is None or quantity <= 0:
+        raise ValueError("库存数量必须大于 0")
+    if enforce_one_decimal:
+        validate_food_stock_quantity_precision(quantity)
+
+    ensure_legacy_food_stock_materialized(db, food=food, user_id=user_id, today=today)
+    items = _lock_food_batches(db, family_id=family_id, food_id=food.id)
+    if inventory_item_id:
+        items = [item for item in items if item.id == inventory_item_id]
+        if not items:
+            raise ValueError("指定库存批次不存在或不属于该食物")
+
+    canonical_unit = food_canonical_unit(food) or (
+        normalize_unit_label(items[0].unit) if items else ""
+    )
+    normalized_unit = normalize_unit_label(unit or canonical_unit or "份")
+    if not normalized_unit:
+        raise ValueError("单位不能为空")
+
+    try:
+        requested_in_default, available_total, deductions = build_food_consumption_plan(
+            food=food,
+            items=items,
+            requested_quantity=quantity,
+            unit=normalized_unit,
+            today=today,
+            prefer_non_expired=True,
+            include_expired_fallback=include_expired_fallback,
+        )
+    except UnitConversionError as exc:
+        if canonical_unit and not food.unit_conversions:
+            raise ValueError(f"当前库存单位是 {canonical_unit}，不能按 {normalized_unit} 扣减") from exc
+        raise ValueError(str(exc)) from exc
+
+    if available_total < requested_in_default:
+        try:
+            available_in_requested = (
+                available_total
+                if not canonical_unit or normalized_unit == canonical_unit
+                else convert_quantity_from_default_unit(
+                    available_total,
+                    canonical_unit,
+                    food.unit_conversions or [],
+                    normalized_unit,
+                )
+            )
+        except UnitConversionError:
+            available_in_requested = available_total
+        raise ValueError(
+            f"当前最多只能处理 {format_food_stock_quantity(available_in_requested, normalized_unit, fallback=f'0{normalized_unit}')}"
+        )
+
+    affected_items: list[InventoryItem] = []
+    affected_ids: list[str] = []
+    for deduction in deductions:
+        deduction.item.consumed_quantity += deduction.quantity
+        deduction.item.updated_by = user_id
+        affected_items.append(deduction.item)
+        affected_ids.append(deduction.item.id)
+    if affected_items:
+        db.flush(affected_items)
+
+    sync_food_legacy_stock_cache(db, food=food, today=today)
+    if bump_parent:
+        bump_food_collection(food, user_id=user_id)
+    enqueue_search_index_job(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        entity_type="food",
+        entity_id=food.id,
+        target_name=food.name,
+    )
+    if record_activity:
+        detail = f"记录食用 {food.name} {format_food_stock_quantity(quantity, normalized_unit, fallback=f'0{normalized_unit}')}"
+        if (note or "").strip():
+            detail = f"{detail}：{note.strip()}"
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.UPDATE,
+            entity_type="Food",
+            entity_id=food.id,
+            summary=detail,
+        )
+    db.flush()
+    return {
+        "operation": "consume",
+        "food_id": food.id,
+        "food_name": food.name,
+        "unit": normalized_unit,
+        "quantity": float(quantity),
+        "affected_item_ids": affected_ids,
+        "affected_items": [
+            {
+                "inventory_item_id": deduction.item.id,
+                "remaining_quantity": float(remaining_quantity(deduction.item)),
+                "unit": deduction.item.unit,
+            }
+            for deduction in deductions
+        ],
+    }
+
+
+def dispose_food_inventory_quantity(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    food: Food,
+    quantity: Decimal | None,
+    unit: str | None,
+    reason: str,
+    today: date,
+    inventory_item_id: str | None = None,
+    record_activity: bool = True,
+    already_locked: bool = False,
+    bump_parent: bool = True,
+    enforce_one_decimal: bool = True,
+) -> dict[str, Any]:
+    """Dispose Food stock across InventoryItem(target_type='food') batches (single batch or earliest-first FEFO)."""
+    cleaned_reason = (reason or "").strip()
+    if not cleaned_reason:
+        raise ValueError("请填写处理原因")
+    if not already_locked:
+        food = _lock_parent_food(db, family_id=family_id, food=food)
+    if not is_food_stock_managed(food):
+        raise ValueError("只有成品、速食和包装食品支持食物库存操作")
+
+    ensure_legacy_food_stock_materialized(db, food=food, user_id=user_id, today=today)
+    items = _lock_food_batches(db, family_id=family_id, food_id=food.id)
+    if inventory_item_id:
+        items = [item for item in items if item.id == inventory_item_id]
+        if not items:
+            raise ValueError("指定库存批次不存在或不属于该食物")
+
+    canonical_unit = food_canonical_unit(food) or (
+        normalize_unit_label(items[0].unit) if items else ""
+    )
+    normalized_unit = normalize_unit_label(unit or canonical_unit or "份")
+    if not normalized_unit:
+        raise ValueError("单位不能为空")
+
+    if quantity is None:
+        # Dispose all remaining stock in the targeted batch(es).
+        available_in_default = sum(
+            (food_item_remaining_in_default(item, food) for item in items if remaining_quantity(item) > 0),
+            Decimal("0"),
+        )
+        if available_in_default <= 0:
+            raise ValueError("库存批次已无剩余数量")
+        try:
+            requested_quantity = (
+                available_in_default
+                if not canonical_unit or normalized_unit == canonical_unit
+                else convert_quantity_from_default_unit(
+                    available_in_default,
+                    canonical_unit,
+                    food.unit_conversions or [],
+                    normalized_unit,
+                )
+            )
+        except UnitConversionError as exc:
+            if canonical_unit and not food.unit_conversions:
+                raise ValueError(f"当前库存单位是 {canonical_unit}，不能按 {normalized_unit} 处理") from exc
+            raise ValueError(str(exc)) from exc
+    else:
+        if quantity <= 0:
+            raise ValueError("库存数量必须大于 0")
+        if enforce_one_decimal:
+            validate_food_stock_quantity_precision(quantity)
+        requested_quantity = quantity
+
+    try:
+        requested_in_default, available_total, deductions = build_food_consumption_plan(
+            food=food,
+            items=items,
+            requested_quantity=requested_quantity,
+            unit=normalized_unit,
+            today=today,
+            prefer_non_expired=False,
+            include_expired_fallback=True,
+        )
+    except UnitConversionError as exc:
+        if canonical_unit and not food.unit_conversions:
+            raise ValueError(f"当前库存单位是 {canonical_unit}，不能按 {normalized_unit} 处理") from exc
+        raise ValueError(str(exc)) from exc
+
+    if available_total < requested_in_default:
+        try:
+            available_in_requested = (
+                available_total
+                if not canonical_unit or normalized_unit == canonical_unit
+                else convert_quantity_from_default_unit(
+                    available_total,
+                    canonical_unit,
+                    food.unit_conversions or [],
+                    normalized_unit,
+                )
+            )
+        except UnitConversionError:
+            available_in_requested = available_total
+        raise ValueError(
+            f"当前最多只能处理 {format_food_stock_quantity(available_in_requested, normalized_unit, fallback=f'0{normalized_unit}')}"
+        )
+
+    affected_items: list[InventoryItem] = []
+    affected_ids: list[str] = []
+    for deduction in deductions:
+        deduction.item.disposed_quantity += deduction.quantity
+        deduction.item.updated_by = user_id
+        affected_items.append(deduction.item)
+        affected_ids.append(deduction.item.id)
+    if affected_items:
+        db.flush(affected_items)
+
+    summary = sync_food_legacy_stock_cache(db, food=food, today=today)
+    if bump_parent:
+        bump_food_collection(food, user_id=user_id)
+    enqueue_search_index_job(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        entity_type="food",
+        entity_id=food.id,
+        target_name=food.name,
+    )
+    if record_activity:
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.UPDATE,
+            entity_type="Food",
+            entity_id=food.id,
+            summary=(
+                f"处理食物库存 {food.name} "
+                f"{format_food_stock_quantity(requested_quantity, normalized_unit, fallback=f'0{normalized_unit}')}："
+                f"{cleaned_reason}"
+            ),
+        )
+    db.flush()
+    return {
+        "operation": "dispose",
+        "food_id": food.id,
+        "food_name": food.name,
+        "inventory_item_id": affected_ids[0] if len(affected_ids) == 1 else inventory_item_id,
+        "affected_item_ids": affected_ids,
+        "unit": normalized_unit,
+        "quantity": float(requested_quantity),
+        "reason": cleaned_reason,
+        "remaining_quantity": float(summary.total_quantity or Decimal("0")),
+    }
 
 
 def create_inventory_batch(
@@ -411,19 +908,42 @@ def dispose_inventory_quantity(
     }
 
 
+def _operation_target_type(operation: dict[str, Any]) -> Literal["ingredient", "food"]:
+    raw = str(operation.get("target_type") or "").strip().lower()
+    if raw == InventoryTargetType.FOOD.value or (not raw and operation.get("food_id") and not operation.get("ingredient_id")):
+        return "food"
+    if raw in {"", InventoryTargetType.INGREDIENT.value}:
+        return "ingredient"
+    raise ValueError(f"不支持的库存操作目标类型: {raw}")
+
+
 def hash_inventory_quantity_request(
     *,
     operation_type: Literal["consume", "dispose"],
-    ingredient_id: str,
+    ingredient_id: str | None = None,
+    food_id: str | None = None,
+    target_type: Literal["ingredient", "food"] = "ingredient",
     inventory_item_id: str | None,
     quantity: Decimal | None,
     unit: str | None,
     reason: str = "",
 ) -> str:
+    if target_type == "food":
+        return canonical_request_hash(
+            {
+                "operation_type": operation_type,
+                "target_type": "food",
+                "food_id": str(food_id or ""),
+                "inventory_item_id": inventory_item_id,
+                "quantity": quantity,
+                "unit": normalize_unit_label(unit or "") or None,
+                "reason": reason.strip(),
+            }
+        )
     return canonical_request_hash(
         {
             "operation_type": operation_type,
-            "ingredient_id": ingredient_id,
+            "ingredient_id": str(ingredient_id or ""),
             "inventory_item_id": inventory_item_id,
             "quantity": quantity,
             "unit": normalize_unit_label(unit or "") or None,
@@ -449,16 +969,30 @@ def build_quantity_operation_summary(
 def _quantity_batch_request_hash(operations: list[dict[str, Any]]) -> str:
     normalized: list[dict[str, Any]] = []
     for operation in operations:
-        normalized.append(
-            {
-                "operation_type": str(operation["operation_type"]),
-                "ingredient_id": str(operation["ingredient_id"]),
-                "inventory_item_id": operation.get("inventory_item_id"),
-                "quantity": operation.get("quantity"),
-                "unit": normalize_unit_label(str(operation.get("unit") or "")) or None,
-                "reason": str(operation.get("reason") or "").strip(),
-            }
-        )
+        target_type = _operation_target_type(operation)
+        if target_type == "food":
+            normalized.append(
+                {
+                    "operation_type": str(operation["operation_type"]),
+                    "target_type": "food",
+                    "food_id": str(operation["food_id"]),
+                    "inventory_item_id": operation.get("inventory_item_id"),
+                    "quantity": operation.get("quantity"),
+                    "unit": normalize_unit_label(str(operation.get("unit") or "")) or None,
+                    "reason": str(operation.get("reason") or "").strip(),
+                }
+            )
+        else:
+            normalized.append(
+                {
+                    "operation_type": str(operation["operation_type"]),
+                    "ingredient_id": str(operation["ingredient_id"]),
+                    "inventory_item_id": operation.get("inventory_item_id"),
+                    "quantity": operation.get("quantity"),
+                    "unit": normalize_unit_label(str(operation.get("unit") or "")) or None,
+                    "reason": str(operation.get("reason") or "").strip(),
+                }
+            )
     return canonical_request_hash({"operations": normalized})
 
 
@@ -473,7 +1007,7 @@ def apply_inventory_quantity_operations(
     revertible_until: datetime | None = None,
     lock_and_validate: Callable[[], LockedInventoryTargets] | None = None,
 ) -> InventoryOperation:
-    """Apply one homogeneous consume/dispose batch and record one snapshot ledger."""
+    """Apply one homogeneous consume/dispose batch (ingredients and/or foods) and record one snapshot ledger."""
     if not operations:
         raise ValueError("库存数量操作不能为空")
     action_values = {str(item.get("operation_type") or "") for item in operations}
@@ -483,6 +1017,7 @@ def apply_inventory_quantity_operations(
     operation_type = InventoryOperationType(action)
     if len(operations) == 1:
         only = operations[0]
+        only_target_type = _operation_target_type(only)
         quantity = only.get("quantity")
         parsed_summary_quantity = (
             quantity if isinstance(quantity, Decimal) or quantity is None else Decimal(str(quantity))
@@ -494,7 +1029,9 @@ def apply_inventory_quantity_operations(
         )
         request_hash = hash_inventory_quantity_request(
             operation_type=action,
-            ingredient_id=str(only["ingredient_id"]),
+            target_type=only_target_type,
+            ingredient_id=str(only["ingredient_id"]) if only_target_type == "ingredient" else None,
+            food_id=str(only["food_id"]) if only_target_type == "food" else None,
             inventory_item_id=(
                 str(only["inventory_item_id"]) if only.get("inventory_item_id") else None
             ),
@@ -523,7 +1060,20 @@ def apply_inventory_quantity_operations(
     if not created:
         return ledger
 
-    ingredient_ids = sorted({str(item["ingredient_id"]) for item in operations})
+    ingredient_ids = sorted(
+        {
+            str(item["ingredient_id"])
+            for item in operations
+            if _operation_target_type(item) == "ingredient"
+        }
+    )
+    food_ids = sorted(
+        {
+            str(item["food_id"])
+            for item in operations
+            if _operation_target_type(item) == "food"
+        }
+    )
     inventory_item_ids = sorted(
         {str(item["inventory_item_id"]) for item in operations if item.get("inventory_item_id")}
     )
@@ -535,24 +1085,51 @@ def apply_inventory_quantity_operations(
             db,
             family_id=family_id,
             ingredient_ids=ingredient_ids,
+            food_ids=food_ids,
             inventory_item_ids=inventory_item_ids,
         )
 
-    # Consume without an explicit batch may span several rows. Lock and snapshot
+    for food_id in food_ids:
+        ensure_legacy_food_stock_materialized(
+            db,
+            food=locked.foods[food_id],
+            user_id=actor_user_id,
+            today=now.date(),
+        )
+
+    # Consume/dispose without an explicit batch may span several rows. Lock and snapshot
     # every current child under the already locked parents, then persist only rows
     # whose snapshot actually changed.
-    all_items = list(
-        db.scalars(
-            select(InventoryItem)
-            .where(
-                InventoryItem.family_id == family_id,
-                InventoryItem.ingredient_id.in_(ingredient_ids),
+    all_items: list[InventoryItem] = []
+    if ingredient_ids:
+        all_items.extend(
+            db.scalars(
+                select(InventoryItem)
+                .where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                    InventoryItem.ingredient_id.in_(ingredient_ids),
+                )
+                .order_by(InventoryItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-            .order_by(InventoryItem.id.asc())
-            .with_for_update()
-            .execution_options(populate_existing=True)
         )
-    )
+    if food_ids:
+        all_items.extend(
+            db.scalars(
+                select(InventoryItem)
+                .where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                    InventoryItem.food_id.in_(food_ids),
+                )
+                .order_by(InventoryItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    all_items.sort(key=lambda value: value.id)
     for item in all_items:
         locked.inventory_items[item.id] = item
 
@@ -560,16 +1137,56 @@ def apply_inventory_quantity_operations(
         ingredient_id: int(locked.ingredients[ingredient_id].row_version)
         for ingredient_id in ingredient_ids
     }
+    food_before_versions = {
+        food_id: int(locked.foods[food_id].row_version)
+        for food_id in food_ids
+    }
     item_before = {item.id: snapshot_inventory_item(item) for item in all_items}
     results: list[dict[str, Any]] = []
     for item in operations:
-        ingredient = locked.ingredients[str(item["ingredient_id"])]
+        target_type = _operation_target_type(item)
         quantity = item.get("quantity")
         parsed_quantity = (
             quantity
             if isinstance(quantity, Decimal) or quantity is None
             else Decimal(str(quantity))
         )
+        if target_type == "food":
+            food = locked.foods[str(item["food_id"])]
+            if action == "consume":
+                result = consume_food_inventory(
+                    db,
+                    family_id=family_id,
+                    user_id=actor_user_id,
+                    food=food,
+                    quantity=parsed_quantity,
+                    unit=str(item.get("unit") or food_canonical_unit(food) or "份"),
+                    today=item.get("today") or now.date(),
+                    inventory_item_id=item.get("inventory_item_id"),
+                    note=str(item.get("note") or ""),
+                    already_locked=True,
+                    bump_parent=False,
+                    enforce_one_decimal=bool(item.get("enforce_one_decimal", False)),
+                )
+            else:
+                result = dispose_food_inventory_quantity(
+                    db,
+                    family_id=family_id,
+                    user_id=actor_user_id,
+                    food=food,
+                    quantity=parsed_quantity,
+                    unit=str(item.get("unit") or food_canonical_unit(food) or "份"),
+                    reason=str(item.get("reason") or "库存处理"),
+                    today=item.get("today") or now.date(),
+                    inventory_item_id=item.get("inventory_item_id"),
+                    already_locked=True,
+                    bump_parent=False,
+                    enforce_one_decimal=bool(item.get("enforce_one_decimal", False)),
+                )
+            results.append(result)
+            continue
+
+        ingredient = locked.ingredients[str(item["ingredient_id"])]
         if action == "consume":
             result = consume_ingredient_inventory(
                 db,
@@ -602,12 +1219,16 @@ def apply_inventory_quantity_operations(
     db.flush()
     sequence = 1
     changed_ingredient_ids: set[str] = set()
+    changed_food_ids: set[str] = set()
     for item in sorted(all_items, key=lambda value: value.id):
         before = item_before[item.id]
         after = snapshot_inventory_item(item)
         if before == after:
             continue
-        changed_ingredient_ids.add(item.ingredient_id)
+        if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
+            changed_food_ids.add(item.food_id)
+        elif item.ingredient_id:
+            changed_ingredient_ids.add(item.ingredient_id)
         record_operation_line(
             db,
             operation=ledger,
@@ -619,6 +1240,21 @@ def apply_inventory_quantity_operations(
             after_snapshot=after,
             before_row_version=int(before["row_version"]),
             after_row_version=int(after["row_version"]),
+        )
+        sequence += 1
+    for food_id in sorted(changed_food_ids):
+        food = locked.foods[food_id]
+        # Advance food.row_version once if sync_food_legacy_stock_cache didn't already advance it.
+        if int(food.row_version) == food_before_versions[food_id]:
+            bump_food_collection(food, user_id=actor_user_id)
+            db.flush([food])
+        record_food_collection_guard(
+            db,
+            operation=ledger,
+            sequence=sequence,
+            food=food,
+            before_row_version=food_before_versions[food_id],
+            after_row_version=int(food.row_version),
         )
         sequence += 1
     for ingredient_id in sorted(changed_ingredient_ids):
