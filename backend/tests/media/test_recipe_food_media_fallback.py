@@ -179,6 +179,7 @@ class RecipeFoodMediaFallbackTestCase(RecipeApiTestCase):
         patch_resp = self.client.patch(
             f"/api/recipes/{recipe_id}",
             json={
+                "expected_row_version": create_resp.json()["row_version"],
                 "title": "清炒西兰花",
                 "servings": 2,
                 "prep_minutes": 15,
@@ -412,6 +413,7 @@ class RecipeFoodMediaFallbackTestCase(RecipeApiTestCase):
         patch_resp = self.client.patch(
             f"/api/recipes/{recipe_id}",
             json={
+                "expected_row_version": create_resp.json()["row_version"],
                 "title": "番茄炒蛋",
                 "servings": 2,
                 "prep_minutes": 10,

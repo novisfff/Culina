@@ -12,14 +12,6 @@ export interface MealFoodEntry {
   rating?: number | null;
 }
 
-export interface DeductionSuggestion {
-  id: string;
-  ingredient_name: string;
-  suggested_amount: number;
-  unit: string;
-  based_on_food_name: string;
-}
-
 export interface MealLog {
   id: string;
   family_id: string;
@@ -30,7 +22,6 @@ export interface MealLog {
   notes: string;
   mood: string;
   photos: MediaAsset[];
-  deduction_suggestions: DeductionSuggestion[];
   row_version: number;
   created_at: string;
   updated_at: string;
@@ -64,7 +55,7 @@ export type RecordMealNewFoodPayload = {
 
 export type RecordMealPlanCompletionPayload = {
   food_plan_item_id: string;
-  food_plan_item_base_updated_at: string;
+  expected_food_plan_item_row_version: number;
 };
 
 export type RecordMealPayload = {
@@ -75,6 +66,7 @@ export type RecordMealPayload = {
   new_foods?: RecordMealNewFoodPayload[];
   entries: RecordMealEntryPayload[];
   plan_item_completions?: RecordMealPlanCompletionPayload[];
+  participant_user_ids?: string[];
 };
 
 export type MealLogRecordStatus = 'applied' | 'reverted';
@@ -150,9 +142,10 @@ export type UpdateMealCompositionPayload = {
 };
 
 export type CompleteFoodPlanItemPayload = {
-  food_plan_item_base_updated_at: string;
+  expected_food_plan_item_row_version: number;
   target_meal_log_id?: string | null;
   expected_meal_log_row_version?: number | null;
+  participant_user_ids?: string[];
 };
 
 export type MealInsightKind =

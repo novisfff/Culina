@@ -12,7 +12,6 @@ from app.services.activity import ActivityHighlight
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
 
 
-AssertUpdatedAt = Callable[..., None]
 DraftNormalizePhase = Literal["proposal", "approval"]
 
 
@@ -34,7 +33,6 @@ class DraftExecuteContext:
     family_id: str
     user_id: str
     payload: dict[str, Any]
-    assert_updated_at_matches: AssertUpdatedAt
     operation_idempotency_key: str
     concurrency_strategy: ConcurrencyStrategy = "entity_version"
     conversation_id: str = ""

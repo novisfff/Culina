@@ -41,7 +41,7 @@ export type HomePlanCookArgs = {
   planDate: string;
   mealType: MealType;
   servings?: number;
-  planItemBaseUpdatedAt: string;
+  planItemRowVersion: number;
 };
 
 type UseAppHomeHandlersArgs = {
@@ -107,7 +107,7 @@ export function buildHomeHandlers(args: Pick<UseAppHomeHandlersArgs, 'navigate'>
       source: {
         kind: 'plan',
         foodPlanItemId: input.foodPlanItemId,
-        planItemBaseUpdatedAt: input.planItemBaseUpdatedAt,
+        planItemRowVersion: input.planItemRowVersion,
       },
     };
     navigate({

@@ -257,19 +257,19 @@ function EatFreeMealComposerBody(props: {
             id: item.id,
             foodId: item.food_id,
             foodName: item.food_name || food?.name || '未命名食物',
-            baseUpdatedAt: item.updated_at,
+            rowVersion: item.row_version,
             cover: food?.images[0] ?? null,
           };
         }),
     [props.foodPlanItems, props.foods, state.date, state.mealType],
   );
   const plannedFoodSeedsKey = plannedFoodSeeds
-    .map((item) => `${item.id}:${item.baseUpdatedAt}:${item.foodId}`)
+    .map((item) => `${item.id}:${item.rowVersion}:${item.foodId}`)
     .join(',');
   const plannedFoodRefsByFoodId = useMemo(() => {
-    const result: Record<string, Array<{ id: string; baseUpdatedAt: string }>> = {};
+    const result: Record<string, Array<{ id: string; rowVersion: number }>> = {};
     for (const item of plannedFoodSeeds) {
-      (result[item.foodId] ??= []).push({ id: item.id, baseUpdatedAt: item.baseUpdatedAt });
+      (result[item.foodId] ??= []).push({ id: item.id, rowVersion: item.rowVersion });
     }
     return result;
   }, [plannedFoodSeeds]);
@@ -560,7 +560,7 @@ function EatPrefixedMealCreateBody(props: {
       setBusy(true);
       try {
         const payload: CompleteFoodPlanItemPayload = {
-          food_plan_item_base_updated_at: planItem.updated_at,
+          expected_food_plan_item_row_version: planItem.row_version,
           ...(target.kind === 'existing'
             ? {
                 target_meal_log_id: target.meal_log_id,

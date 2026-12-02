@@ -27,6 +27,7 @@ export function useRecipeEditorState(args: {
 }) {
   const [view, setView] = useState<RecipeWorkspaceView>('library');
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
+  const [selectedRecipeRowVersion, setSelectedRecipeRowVersion] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState<RecipeQuickFilter>('recommend');
   const [sceneFilter, setSceneFilter] = useState('all');
@@ -57,17 +58,20 @@ export function useRecipeEditorState(args: {
   function openCreate() {
     resetForm();
     setSelectedRecipeId(null);
+    setSelectedRecipeRowVersion(null);
     setView('create');
   }
 
   function openDetail(card: RecipeCardViewModel) {
     setSelectedRecipeId(card.recipe.id);
+    setSelectedRecipeRowVersion(card.recipe.row_version);
     setView('detail');
   }
 
   function openEdit(card: RecipeCardViewModel) {
     const next = buildFormFromRecipe(card.recipe);
     setSelectedRecipeId(card.recipe.id);
+    setSelectedRecipeRowVersion(card.recipe.row_version);
     setForm(next.form);
     setIngredientRows(next.ingredients);
     setRecipeDraftAiForm(defaultRecipeDraftAiForm());
@@ -195,6 +199,8 @@ export function useRecipeEditorState(args: {
     setView,
     selectedRecipeId,
     setSelectedRecipeId,
+    selectedRecipeRowVersion,
+    setSelectedRecipeRowVersion,
     search,
     setSearch,
     quickFilter,

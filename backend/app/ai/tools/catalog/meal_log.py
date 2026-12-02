@@ -30,7 +30,6 @@ MEAL_LOG_ITEM_OUTPUT = {
         "mood": {"type": ["string", "null"]},
         "photos": {"type": "array", "items": {"type": "object"}},
         "rowVersion": {"type": "integer", "minimum": 1},
-        "deductionSuggestions": {"type": "array", "items": {"type": "object"}},
         "createdAt": {"type": ["string", "null"]},
         "updatedAt": {"type": ["string", "null"]},
     },
@@ -94,16 +93,6 @@ def _serialize_meal_log_tool_item(
         "mood": record["mood"],
         "photos": record["photos"],
         "rowVersion": int(record["row_version"]),
-        "deductionSuggestions": [
-            {
-                "id": item["id"],
-                "ingredientName": item["ingredient_name"],
-                "suggestedAmount": item["suggested_amount"],
-                "unit": item["unit"],
-                "basedOnFoodName": item["based_on_food_name"],
-            }
-            for item in record["deduction_suggestions"]
-        ],
         "createdAt": _tool_datetime(record["created_at"]),
         "updatedAt": _tool_datetime(record["updated_at"]),
     }
@@ -120,7 +109,7 @@ def meal_log_read_recent(context: ToolContext, payload: dict[str, Any]) -> dict[
     date_to = str(payload.get("dateTo") or payload.get("date_to") or "").strip()
     statement = (
         select(MealLog)
-        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food), selectinload(MealLog.deduction_suggestions))
+        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food))
         .where(MealLog.family_id == context.family_id)
     )
     if ids:
@@ -166,7 +155,7 @@ def meal_log_read_recent(context: ToolContext, payload: dict[str, Any]) -> dict[
 def meal_log_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     meal_log = context.db.scalar(
         select(MealLog)
-        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food), selectinload(MealLog.deduction_suggestions))
+        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food))
         .where(MealLog.family_id == context.family_id, MealLog.id == str(payload["id"]))
     )
     if meal_log is None:

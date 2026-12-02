@@ -1,4 +1,5 @@
 /** AI workspace contracts. */
+import type { AiCacheScope } from '../aiCacheScopes';
 import type { Food, FoodPlanItem } from './food';
 import type {
   Ingredient,
@@ -290,13 +291,7 @@ export interface AiOperationResultEntity {
   updatedAt?: string | null;
 }
 
-export type AiCacheScope =
-  | 'food'
-  | 'meal_log'
-  | 'meal_plan'
-  | 'shopping_list'
-  | 'inventory'
-  | 'ai_conversation';
+export type { AiCacheScope } from '../aiCacheScopes';
 
 export interface AiOperationResultProjection {
   draft_id: string;

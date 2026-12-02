@@ -413,7 +413,6 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         "mood": "",
                         "mediaIds": [],
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             db.commit()
 
@@ -454,7 +453,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
         response = self.client.post(
             f"/api/food-plan/{planned.id}/complete",
             json={
-                "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                "expected_food_plan_item_row_version": planned.row_version,
             },
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -478,7 +477,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": planned.id,
-                        "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                        "expected_food_plan_item_row_version": planned.row_version,
                     }
                 ],
             },
@@ -506,7 +505,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": planned.id,
-                        "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                        "expected_food_plan_item_row_version": planned.row_version,
                     }
                 ],
             },
@@ -537,7 +536,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": planned.id,
-                        "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                        "expected_food_plan_item_row_version": planned.row_version,
                     }
                 ],
             },
@@ -564,7 +563,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
             "plan_item_completions": [
                 {
                     "food_plan_item_id": planned.id,
-                    "food_plan_item_base_updated_at": planned.updated_at.isoformat(),
+                    "expected_food_plan_item_row_version": planned.row_version,
                 }
             ],
         }
@@ -600,7 +599,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
         response = self.client.post(
             f"/api/food-plan/{cooked.id}/complete",
             json={
-                "food_plan_item_base_updated_at": cooked.updated_at.isoformat(),
+                "expected_food_plan_item_row_version": cooked.row_version,
             },
         )
         # completeFoodPlanItem is idempotent: already-cooked plan returns the stored MealLog.
@@ -658,19 +657,16 @@ class MealLogReferencesTestCase(unittest.TestCase):
                             action="update",
                             item_id=item.id,
                             target_food_id=food_b.id,
-                            base_updated_at=None,
                         ),
                         FoodPlanWriteIntent(
                             action="create",
                             item_id=None,
                             target_food_id=food_a.id,
-                            base_updated_at=None,
                         ),
                         FoodPlanWriteIntent(
                             action="delete",
                             item_id=item.id,
                             target_food_id=None,
-                            base_updated_at=None,
                         ),
                     ],
                 )
@@ -733,7 +729,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                                 "operationId": "op-update",
                                 "action": "update",
                                 "targetId": item.id,
-                                "baseUpdatedAt": item.updated_at.isoformat(),
+                                "expectedRowVersion": item.row_version,
                                 "payload": {
                                     "foodId": self.food.id,
                                     "date": "2026-05-20",
@@ -745,12 +741,11 @@ class MealLogReferencesTestCase(unittest.TestCase):
                                 "operationId": "op-status",
                                 "action": "set_status",
                                 "targetId": item.id,
-                                "baseUpdatedAt": item.updated_at.isoformat(),
+                                "expectedRowVersion": item.row_version,
                                 "payload": {"status": "skipped"},
                             },
                         ]
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             db.commit()
 
@@ -841,12 +836,11 @@ class MealLogReferencesTestCase(unittest.TestCase):
                 payload={
                     "action": "rate_food",
                     "targetId": meal.id,
-                    "baseUpdatedAt": meal.updated_at.isoformat(),
+                    "expectedRowVersion": meal.row_version,
                     "payload": {
                         "foodEntryRatings": [{"id": entry.id, "rating": 5}],
                     },
                 },
-                assert_updated_at_matches=lambda **_kwargs: None,
             )
             db.commit()
             self.assertIn(meal.id, entity_ids)
@@ -871,9 +865,8 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
                         "participantUserIds": [self.user.id],
                         "planItemId": planned.id,
-                        "planItemBaseUpdatedAt": planned.updated_at.isoformat(),
+                        "expectedPlanItemRowVersion": planned.row_version,
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
                 self.assertTrue(mocked_lock.called)
                 self.assertTrue(result["id"])
@@ -894,9 +887,8 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
                         "participantUserIds": [self.user.id],
                         "planItemId": planned.id,
-                        "planItemBaseUpdatedAt": refreshed.updated_at.isoformat(),
+                        "expectedPlanItemRowVersion": refreshed.row_version,
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
             message = str(raised.exception)
             self.assertTrue(
@@ -1098,7 +1090,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
         self.assertEqual(float(detail["current"]["food_entries"][0]["rating"]), 4.5)
         self.assertEqual(detail["current"]["photos"][0]["id"], "meal-photo-stale-data")
         self.assertEqual(detail["current"]["food_entries"][0]["food_name"], self.food.name)
-        self.assertIn("deduction_suggestions", detail["current"])
+        self.assertNotIn("deduction_suggestions", detail["current"])
         self.assertEqual(detail["recovery_hint"], "refresh_and_review")
 
     def test_lock_meal_log_write_targets_locks_foods_before_meal_log(self) -> None:
@@ -1140,7 +1132,18 @@ class MealLogReferencesTestCase(unittest.TestCase):
         from app.services.inventory_operation_locking import lock_inventory_targets as real_inventory_lock
 
         target = self._create_seeded_meal()
-        plan = self._create_plan_item(food_id=self.food.id, plan_date=date.fromisoformat(target["date"]))
+        with self.SessionLocal() as db:
+            plan_food = Food(
+                id="food-plan-append-lock",
+                family_id=self.family.id,
+                name="清炒时蔬",
+                type=FoodType.READY_MADE.value,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(plan_food)
+            db.commit()
+        plan = self._create_plan_item(food_id="food-plan-append-lock", plan_date=date.fromisoformat(target["date"]))
         lock_calls: list[str] = []
         original_scalar = Session.scalar
 
@@ -1178,7 +1181,7 @@ class MealLogReferencesTestCase(unittest.TestCase):
                         family_id=self.family.id,
                         actor_user_id=self.user.id,
                         item_id=plan.id,
-                        food_plan_item_base_updated_at=item.updated_at,
+                        expected_food_plan_item_row_version=item.row_version,
                         target_meal_log_id=target["id"],
                         expected_meal_log_row_version=target["row_version"],
                     ),
@@ -1209,6 +1212,27 @@ class MealLogReferencesTestCase(unittest.TestCase):
             self.assertEqual(locked.meal_log.id, seeded["id"])
             self.assertEqual(set(locked.discovered_food_ids), {self.food.id})
             self.assertIs(locked.foods_by_id[self.food.id], food)
+
+    def test_meal_log_out_ignores_legacy_deduction_suggestions_key(self) -> None:
+        from app.schemas.meal_logs import MealLogOut
+
+        seeded = self._create_seeded_meal()
+        self.assertNotIn("deduction_suggestions", seeded)
+        legacy_payload = {
+            **seeded,
+            "deduction_suggestions": [
+                {
+                    "id": "suggestion-legacy-1",
+                    "ingredient_name": "鸡蛋",
+                    "suggested_amount": 2.0,
+                    "unit": "个",
+                    "based_on_food_name": self.food.name,
+                }
+            ],
+        }
+        parsed = MealLogOut.model_validate(legacy_payload)
+        self.assertEqual(parsed.id, seeded["id"])
+        self.assertNotIn("deduction_suggestions", parsed.model_dump())
 
 
 if __name__ == "__main__":

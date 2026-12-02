@@ -29,14 +29,6 @@ class MealLogFoodRatingIn(BaseModel):
     rating: float | None = Field(default=None, ge=0.5, le=5)
 
 
-class DeductionSuggestionOut(BaseModel):
-    id: str
-    ingredient_name: str
-    suggested_amount: float
-    unit: str
-    based_on_food_name: str
-
-
 class MealLogOut(BaseModel):
     id: str
     family_id: str
@@ -47,7 +39,6 @@ class MealLogOut(BaseModel):
     notes: str
     mood: str
     photos: list[MediaAssetOut]
-    deduction_suggestions: list[DeductionSuggestionOut]
     row_version: int
     created_at: datetime
     updated_at: datetime

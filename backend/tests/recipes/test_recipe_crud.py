@@ -84,7 +84,10 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
                         reference_kind=reference_kind,
                     )
 
-                    response = self.client.delete(f"/api/recipes/{recipe_id}")
+                    response = self.client.delete(
+                        f"/api/recipes/{recipe_id}",
+                        params={"expected_row_version": recipe["row_version"]},
+                    )
                     self.assertEqual(response.status_code, 409, response.text)
                     detail = response.json()["detail"]
                     self.assertEqual(detail["code"], "recipe_has_history")
@@ -107,7 +110,10 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
                 patch("app.services.recipe_deletion.replace_media_assets") as delete_media,
                 patch("app.services.recipe_deletion.delete_search_document") as delete_search,
             ):
-                response = self.client.delete(f"/api/recipes/{recipe_id}")
+                response = self.client.delete(
+                    f"/api/recipes/{recipe_id}",
+                    params={"expected_row_version": recipe["row_version"]},
+                )
                 self.assertEqual(response.status_code, 409, response.text)
                 delete_media.assert_not_called()
                 delete_search.assert_not_called()
@@ -117,7 +123,10 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
             recipe_id = recipe["id"]
             food_id = self._linked_food_id(recipe_id)
 
-            response = self.client.delete(f"/api/recipes/{recipe_id}")
+            response = self.client.delete(
+                f"/api/recipes/{recipe_id}",
+                params={"expected_row_version": recipe["row_version"]},
+            )
             self.assertEqual(response.status_code, 204, response.text)
 
             with self.SessionLocal() as db:
@@ -201,6 +210,7 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
                     "tips": "少油少盐",
                     "scene_tags": ["孩子也能吃"],
                     "media_ids": [],
+                    "expected_row_version": recipe["row_version"],
                 },
             )
             self.assertEqual(update_response.status_code, 200, update_response.text)
@@ -230,7 +240,10 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
             self.assertEqual(plan_response.json()["recipe_title"], "少油番茄炒蛋")
             self.assertEqual(plan_response.json()["food_id"], linked_food["id"])
 
-            plan_update = self.client.patch(f"/api/food-plan/{plan_id}", json={"meal_type": "lunch"})
+            plan_update = self.client.patch(
+                f"/api/food-plan/{plan_id}",
+                json={"meal_type": "lunch", "expected_row_version": plan_response.json()["row_version"]},
+            )
             self.assertEqual(plan_update.status_code, 200, plan_update.text)
             self.assertEqual(plan_update.json()["meal_type"], "lunch")
             self.assertEqual(plan_update.json()["status"], "planned")
@@ -255,11 +268,17 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
             scenes = self.client.get("/api/food-scenes").json()
             self.assertEqual(scenes[0]["name"], "孩子也能吃")
 
-            delete_plan = self.client.delete(f"/api/food-plan/{plan_id}")
+            delete_plan = self.client.delete(
+                f"/api/food-plan/{plan_id}",
+                params={"expected_row_version": plan_update.json()["row_version"]},
+            )
             self.assertEqual(delete_plan.status_code, 204, delete_plan.text)
             delete_scene = self.client.delete(f"/api/food-scenes/{scene_id}")
             self.assertEqual(delete_scene.status_code, 204, delete_scene.text)
-            delete_recipe = self.client.delete(f"/api/recipes/{recipe_id}")
+            delete_recipe = self.client.delete(
+                f"/api/recipes/{recipe_id}",
+                params={"expected_row_version": update_response.json()["row_version"]},
+            )
             self.assertEqual(delete_recipe.status_code, 204, delete_recipe.text)
             remaining_foods = self.client.get("/api/foods").json()
             self.assertFalse(any(item["recipe_id"] == recipe_id for item in remaining_foods))
@@ -292,6 +311,7 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
                     "tips": "加一点葱花",
                     "scene_tags": ["周末午餐"],
                     "media_ids": [],
+                    "expected_row_version": recipe["row_version"],
                 },
             )
             self.assertEqual(update_response.status_code, 200, update_response.text)
@@ -334,6 +354,7 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
                     "tips": "加一点葱花",
                     "scene_tags": ["周末午餐"],
                     "media_ids": [],
+                    "expected_row_version": recipe["row_version"],
                 },
             )
             self.assertEqual(update_response.status_code, 200, update_response.text)
@@ -386,6 +407,7 @@ class RecipeRecipeCrudTestCase(RecipeApiTestCase):
                     "tips": "菜谱技巧更新",
                     "scene_tags": ["周末午餐"],
                     "media_ids": [],
+                    "expected_row_version": recipe["row_version"],
                 },
             )
             self.assertEqual(update_recipe.status_code, 200, update_recipe.text)

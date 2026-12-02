@@ -60,8 +60,8 @@ REGISTERED_ADAPTERS = ai_revert_adapter_registry.keys
 class PolicyFavoriteProvider(BaseChatProvider):
     model_name = "policy-favorite-model"
 
-    def __init__(self, *, base_updated_at: str | None = None) -> None:
-        self.base_updated_at = base_updated_at
+    def __init__(self, *, expected_row_version: int | None = None) -> None:
+        self.expected_row_version = expected_row_version
         self.calls = 0
 
     def generate(self, *, system: str, user: str) -> ChatProviderResult:
@@ -110,8 +110,8 @@ class PolicyFavoriteProvider(BaseChatProvider):
                 "defaultedFields": [],
             },
         }
-        if self.base_updated_at is not None:
-            draft["baseUpdatedAt"] = self.base_updated_at
+        if self.expected_row_version is not None:
+            draft["expectedRowVersion"] = self.expected_row_version
         operation_output = tool_handler(
             "food_profile.create_draft",
             {"draft": draft},
@@ -192,7 +192,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": food.id,
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
                 "before": {
                     "id": food.id,
                     "favorite": bool(food.favorite),
@@ -349,7 +349,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                     "schemaVersion": "meal_log_operation.v1",
                     "action": "rate_food",
                     "targetId": meal.id,
-                    "baseUpdatedAt": meal.updated_at.isoformat(),
+                    "expectedRowVersion": int(meal.row_version),
                     "payload": {"foodEntryRatings": [{"id": entry.id, "rating": 3}]},
                 },
             )
@@ -391,7 +391,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                         "operationId": f"route-shopping-operation-{suffix}",
                         "action": "update",
                         "targetId": item.id,
-                        "baseUpdatedAt": item.updated_at.isoformat(),
+                        "expectedRowVersion": int(item.row_version),
                         "payload": {
                             "title": item.title,
                             "ingredient_id": item.ingredient_id,
@@ -1289,8 +1289,8 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             food = db.get(Food, "food-tomato")
             assert food is not None
-            base_updated_at = food.updated_at.isoformat()
-            provider = PolicyFavoriteProvider(base_updated_at=base_updated_at)
+            expected_row_version = int(food.row_version)
+            provider = PolicyFavoriteProvider(expected_row_version=expected_row_version)
             runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"
             terminal_error = OperationalError(
@@ -1392,8 +1392,8 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             food = db.get(Food, "food-tomato")
             assert food is not None
-            base_updated_at = food.updated_at.isoformat()
-            provider = PolicyFavoriteProvider(base_updated_at=base_updated_at)
+            expected_row_version = int(food.row_version)
+            provider = PolicyFavoriteProvider(expected_row_version=expected_row_version)
             runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"
             terminal_error = OperationalError(
@@ -1463,7 +1463,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             self.assertEqual(db.scalar(select(func.count(AIApprovalRequest.id))), 0)
             self.assertEqual(db.scalar(select(func.count(AIOperation.id))), 0)
 
-            recovered_provider = PolicyFavoriteProvider(base_updated_at=base_updated_at)
+            recovered_provider = PolicyFavoriteProvider(expected_row_version=expected_row_version)
             service = AIApplicationService(db, provider=recovered_provider)
             with self.assertRaisesRegex(ValueError, "只有失败、fallback 或已取消的任务可以重试"):
                 service.retry_run(

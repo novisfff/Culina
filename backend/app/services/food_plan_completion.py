@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -14,11 +13,14 @@ from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.food_plan_locking import (
     FoodPlanConflict,
-    assert_food_plan_base_updated_at_matches,
-    normalize_food_plan_datetime,
+    require_expected_food_plan_item_version,
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.meal_log_references import (
+    MealLogReferenceError,
+    normalize_and_validate_participant_user_ids,
+)
 from app.services.meal_log_versions import (
     MEAL_LOG_DATE_MISMATCH_CODE,
     MEAL_LOG_DATE_MISMATCH_MESSAGE,
@@ -44,9 +46,10 @@ class CompleteFoodPlanItemCommand:
     family_id: str
     actor_user_id: str
     item_id: str
-    food_plan_item_base_updated_at: datetime
+    expected_food_plan_item_row_version: int
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = None
+    participant_user_ids: tuple[str, ...] | None = None
 
 
 def _unique_sorted_ids(ids: list[str | None]) -> list[str]:
@@ -79,6 +82,9 @@ def _serialize_current_meal_log(
     family_id: str,
     meal_log_id: str,
 ) -> dict:
+    cached = db.get(MealLog, meal_log_id)
+    if cached is not None:
+        db.expire(cached)
     meal_log = load_meal_log_for_serialization(db, family_id=family_id, meal_log_id=meal_log_id)
     if meal_log is None:
         raise FoodPlanConflict(
@@ -118,8 +124,9 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
 
     Does not create a record operation or another completion table. Route owns commit.
     Lock order: sorted Food → optional target MealLog → plan item, then revalidate.
-    Completed replay is checked before base-timestamp staleness.
+    Completed replay is checked before row_version staleness.
     """
+    was_in_tx = db.in_transaction()
     discovered = _load_plan_item_unlocked(
         db,
         family_id=command.family_id,
@@ -145,6 +152,11 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
             )
         )
         additional_food_ids.extend(entry_food_ids)
+
+    # Reset the read-only discovery transaction before acquiring parent locks so
+    # MySQL REPEATABLE READ opens a fresh Read View after Food/MealLog locks.
+    if not was_in_tx and db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
 
     ordered_food_ids = _unique_sorted_ids(additional_food_ids)
     try:
@@ -195,7 +207,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     if plan_item.food_id not in foods_by_id:
         raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
 
-    # Completed replay BEFORE base timestamp staleness.
+    # Completed replay BEFORE row_version staleness.
     if plan_item.meal_log_id:
         stored_meal_log_id = plan_item.meal_log_id
         if requested_target_id is not None and requested_target_id != stored_meal_log_id:
@@ -204,17 +216,39 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
                 "该菜单项已经记录完成",
                 meal_log_id=stored_meal_log_id,
             )
-        return _serialize_current_meal_log(
+        replayed_payload = _serialize_current_meal_log(
             db,
             family_id=command.family_id,
             meal_log_id=stored_meal_log_id,
         )
+        if command.participant_user_ids is not None:
+            requested_participants: list[str] = []
+            for raw_id in command.participant_user_ids:
+                cleaned = str(raw_id or "").strip()
+                if not cleaned:
+                    raise MealLogReferenceError("meal_log_participant_not_found", "参与成员不存在或不属于当前家庭")
+                requested_participants.append(cleaned)
+            expected_participants = sorted(set(requested_participants)) if requested_participants else [command.actor_user_id]
+            actual_participants = sorted(set(replayed_payload.get("participant_user_ids") or []))
+            if expected_participants != actual_participants:
+                # Reject cross-family/invalid participants as 404 before reporting replay conflict.
+                normalize_and_validate_participant_user_ids(
+                    db,
+                    family_id=command.family_id,
+                    actor_user_id=command.actor_user_id,
+                    participant_user_ids=expected_participants,
+                )
+                raise FoodPlanConflict(
+                    "food_plan_item_already_completed",
+                    "该菜单项已经记录完成",
+                    meal_log_id=stored_meal_log_id,
+                )
+        return replayed_payload
 
-    # Only uncompleted items validate base timestamp / status / date / type.
-    assert_food_plan_base_updated_at_matches(
-        actual=plan_item.updated_at,
-        expected=command.food_plan_item_base_updated_at,
-        label="菜单计划",
+    # Only uncompleted items validate row_version / status / date / type.
+    require_expected_food_plan_item_version(
+        plan_item,
+        command.expected_food_plan_item_row_version,
     )
     if plan_item.status not in {"planned", "cooked"}:
         raise FoodPlanConflict(
@@ -231,6 +265,11 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     entry = MealEntryWrite(food_id=food.id, servings=Decimal("1"), note="")
 
     if locked_target_meal_log is not None:
+        if command.participant_user_ids is not None:
+            raise MealLogReferenceError(
+                "meal_log_participant_not_allowed",
+                "加入已有餐时不能通过此接口修改参与人，请留空并单独更新餐食详情",
+            )
         assert command.expected_meal_log_row_version is not None
         _validate_target_meal_log(
             locked_target_meal_log,
@@ -243,6 +282,17 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         activity_action = ActivityAction.UPDATE
         activity_summary = f"追加了{MEAL_TYPE_LABELS.get(plan_item.meal_type.value, plan_item.meal_type.value)}"
     else:
+        if command.participant_user_ids is not None:
+            resolved_participants = list(
+                normalize_and_validate_participant_user_ids(
+                    db,
+                    family_id=command.family_id,
+                    actor_user_id=command.actor_user_id,
+                    participant_user_ids=command.participant_user_ids,
+                )
+            )
+        else:
+            resolved_participants = [command.actor_user_id]
         meal_log, _ = create_meal_log_with_entries(
             db,
             family_id=command.family_id,
@@ -250,7 +300,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
             date=plan_item.plan_date,
             meal_type=plan_item.meal_type if isinstance(plan_item.meal_type, MealType) else MealType(plan_item.meal_type),
             entries=[entry],
-            participant_user_ids=[command.actor_user_id],
+            participant_user_ids=resolved_participants,
             notes="",
             mood="",
         )
@@ -290,7 +340,3 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         family_id=command.family_id,
         meal_log_id=meal_log.id,
     )
-
-
-# Re-export for tests / callers that may need datetime normalization helpers.
-normalize_plan_base_updated_at = normalize_food_plan_datetime

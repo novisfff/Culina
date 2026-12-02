@@ -166,7 +166,6 @@ def lock_meal_log_write_targets(
         .where(MealLog.id == meal_log_id, MealLog.family_id == family_id)
         .options(
             selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-            selectinload(MealLog.deduction_suggestions),
         )
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -218,8 +217,8 @@ def load_meal_log_for_serialization(
         .where(MealLog.id == meal_log_id, MealLog.family_id == family_id)
         .options(
             selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-            selectinload(MealLog.deduction_suggestions),
         )
+        .execution_options(populate_existing=True)
     )
 
 

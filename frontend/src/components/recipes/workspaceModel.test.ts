@@ -50,6 +50,7 @@ const recipes: Recipe[] = [
     scene_tags: ['晚餐'],
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-05-01T10:00:00Z',
     updated_at: '2026-05-04T10:00:00Z',
   },
@@ -66,6 +67,7 @@ const recipes: Recipe[] = [
     scene_tags: ['早餐'],
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-05-01T10:00:00Z',
     updated_at: '2026-05-03T10:00:00Z',
   },
@@ -148,7 +150,6 @@ const mealLogs: MealLog[] = [
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     row_version: 1,
     created_at: '2026-05-02T10:00:00Z',
     updated_at: '2026-05-02T10:00:00Z',
@@ -165,7 +166,6 @@ const weeklyMealLog: MealLog = {
   notes: '',
   mood: '',
   photos: [],
-  deduction_suggestions: [],
     row_version: 1,
     created_at: '2026-05-12T10:00:00Z',
   updated_at: '2026-05-12T10:00:00Z',
@@ -191,6 +191,7 @@ const planItem: FoodPlanItem = {
   updated_at: '2026-05-12T12:00:00Z',
   created_by: 'user-1',
   updated_by: 'user-1',
+  row_version: 1,
 };
 
 afterEach(() => {
@@ -245,6 +246,7 @@ describe('recipe workspace model', () => {
       scene_tags: ['凉菜'],
       images: [],
       cook_logs: [],
+      row_version: 1,
       created_at: '2026-05-01T10:00:00Z',
       updated_at: '2026-05-04T10:00:00Z',
     };

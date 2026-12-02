@@ -433,7 +433,7 @@ function App() {
     setFamilyOverlayMode,
   });
 
-  // Prefer latest foodPlanDetail.updated_at when cook originates from an open plan item.
+  // Prefer latest foodPlanDetail.row_version when cook originates from an open plan item.
   const startPlanRecipe = useAppPlanRecipeNavigation({
     foodPlanDetail,
     startPlanRecipe: startPlanRecipeRaw,
@@ -624,7 +624,8 @@ function App() {
     setActionDialogError,
     setActionDialogConflict,
     updateFoodPlanItem: (itemId, payload) => updateFoodPlanItemMutation.mutateAsync({ itemId, payload }),
-    deleteFoodPlanItem: (itemId) => deleteFoodPlanItemMutation.mutateAsync(itemId),
+    deleteFoodPlanItem: (itemId, expectedRowVersion) =>
+      deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion }),
     createFoodPlanItem: (payload) => createFoodPlanItemMutation.mutateAsync(payload),
     completeFoodPlanItem: (itemId, payload) =>
       completeFoodPlanItemMutation.mutateAsync({ itemId, payload }),

@@ -10,7 +10,7 @@ export function relatedSelfMadeFoods(foods: Food[], recipeId: string): Food[] {
 /** Build a direct or plan-backed cook launch context with an explicit OCC base. */
 export function buildCookLaunchContext(args: {
   foodPlanItemId?: string;
-  planItem?: Pick<FoodPlanItem, 'plan_date' | 'meal_type' | 'updated_at'> | null;
+  planItem?: Pick<FoodPlanItem, 'plan_date' | 'meal_type' | 'row_version'> | null;
   fallbackDate?: string;
   fallbackMealType?: MealType;
   servings?: number;
@@ -26,7 +26,7 @@ export function buildCookLaunchContext(args: {
       source: {
         kind: 'plan',
         foodPlanItemId: args.foodPlanItemId,
-        planItemBaseUpdatedAt: args.planItem?.updated_at ?? '',
+        planItemRowVersion: args.planItem?.row_version ?? 0,
       },
     };
   }
@@ -35,11 +35,11 @@ export function buildCookLaunchContext(args: {
 
 export function isCompletableCookLaunch(launch: CookLaunchContext): boolean {
   if (launch.source.kind === 'direct') return true;
-  return Boolean(launch.source.planItemBaseUpdatedAt?.trim());
+  return Number.isInteger(launch.source.planItemRowVersion) && launch.source.planItemRowVersion >= 1;
 }
 
 export function buildPlanCookLaunchContext(
-  item: Pick<FoodPlanItem, 'id' | 'plan_date' | 'meal_type' | 'updated_at'>,
+  item: Pick<FoodPlanItem, 'id' | 'plan_date' | 'meal_type' | 'row_version'>,
   recipe: Pick<Recipe, 'servings'>,
 ): CookLaunchContext {
   return buildCookLaunchContext({ foodPlanItemId: item.id, planItem: item, servings: recipe.servings });

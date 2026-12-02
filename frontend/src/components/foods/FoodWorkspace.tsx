@@ -275,6 +275,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     planDetailForm,
     planFoodSearch,
     planForm,
+    reloadPlanDetailForm,
     resetPlanDetailForm,
     selectedPlanFood,
     setIsPlanDetailEditing,
@@ -500,6 +501,10 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     recipeCards,
     recipeEditorOpenCreate: recipeEditor.openCreate,
     recipeEditorOpenEdit: recipeEditor.openEdit,
+    resetRecipeSelection: () => {
+      recipeEditor.setSelectedRecipeId(null);
+      recipeEditor.setSelectedRecipeRowVersion(null);
+    },
     setRecipeEditorOpen: setIsFoodRecipeEditorOpen,
     closeDetail,
   });
@@ -552,6 +557,11 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       ingredients: props.ingredients,
       recipes: props.recipes,
       selectedRecipeId: recipeEditor.selectedRecipeId,
+      selectedRecipeRowVersion: recipeEditor.selectedRecipeRowVersion,
+      onRecipeSaved: (saved) => {
+        recipeEditor.setSelectedRecipeId(saved.id);
+        recipeEditor.setSelectedRecipeRowVersion(saved.row_version);
+      },
       submitFood,
       updateRecipe: props.updateRecipe,
       createRecipe: props.createRecipe,
@@ -568,7 +578,13 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       recipeForm: recipeEditor.form,
       ingredientRows: recipeEditor.ingredientRows,
       ingredients: props.ingredients,
+      recipes: props.recipes,
       selectedRecipeId: recipeEditor.selectedRecipeId,
+      selectedRecipeRowVersion: recipeEditor.selectedRecipeRowVersion,
+      onRecipeSaved: (saved) => {
+        recipeEditor.setSelectedRecipeId(saved.id);
+        recipeEditor.setSelectedRecipeRowVersion(saved.row_version);
+      },
       updateRecipe: props.updateRecipe,
       createRecipe: props.createRecipe,
       showNotice,
@@ -876,7 +892,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       <FoodWorkspaceEditorSurface context={{ props, view, isFoodRecipeEditorOpen, isSelfMade, editorCompletedCount, closeFoodEditorIfAllowed, handleSubmitFood, editorView, recipeView, availableSceneTagOptions, canSubmit, editorCompletionItems, editorCompletionPercent, currentRecipe, editorProfile, editorRecipeCover, editorRecipeMeta, FOOD_EDITOR_FORM_ID, form, imageComposer, isSceneTagPickerOpen, newSceneTagName, editorSceneTags, foodEditorSubmitLabel, addSceneTag, createAndAddSceneTag, setForm, handleOpenRecipeEditor, removeSceneTag, setIsSceneTagPickerOpen, toggleMealType, resolveFoodAssetUrl, recipeEditor, closeFoodRecipeEditor, recipeEditorSceneSelectOptions, recipeEditorSceneTags, recipeEditorCoverUrl, recipeEditorCoverAsset, recipeEditorIngredientCount, recipeEditorStepCount, recipeEditorCompletionItems, recipeEditorCompletionPercent, recipeEditorImageComposer, getRecipeDraftGenerationButtonLabel, recipeEditorSubmitDisabled, closeFoodRecipeEditorIfAllowed, submitFoodRecipeEditor }} />
 
       {/* FoodWorkspaceOperationalOverlays owns <FoodWorkspaceMealOverlays, <FoodWorkspacePlanOverlays and <FoodWorkspaceDialogController. */}
-      <FoodWorkspaceOperationalOverlays c={{ props, quickRecord, quickMealDateOptions, setQuickRecord, submitCompactRecord, quickMealDialog, updateQuickMealDialog, submitCookConfirmDialog, detailFood, recipeCards, todayDate, closeDetail, handleOpenEdit, handleOpenRecipeEditorDirectly, openPlanDialog, openQuickMealDialog, getDefaultMealType, isPlanDialogOpen, selectedPlanFood, planFoodSearch, planForm, setPlanForm, setPlanFoodSearch, closePlanDialog, submitPlanItem, clearPlanFoodSelection, activePlanDetailItem, activePlanDetailFood, planDetailForm, isPlanDetailEditing, closePlanDetail, setPlanDetailForm, setIsPlanDetailEditing, resetPlanDetailForm, submitPlanDetail, completePlanItem, deletePlanDetail, planMealEnrichment, setPlanMealEnrichment, isSceneManagerOpen, sceneFormMode, sceneCards, sceneDraft, sceneImageState, setIsSceneManagerOpen, openCreateScene, openEditScene, deleteScene, closeSceneForm, submitScene, generateFoodSceneImage, setSceneDraft, resolveFoodAssetUrl, getFoodCover, getFoodCoverAsset, getFoodPlanDateParts, normalizeFoodType }} />
+      <FoodWorkspaceOperationalOverlays c={{ props, quickRecord, quickMealDateOptions, setQuickRecord, submitCompactRecord, quickMealDialog, updateQuickMealDialog, submitCookConfirmDialog, detailFood, recipeCards, todayDate, closeDetail, handleOpenEdit, handleOpenRecipeEditorDirectly, openPlanDialog, openQuickMealDialog, getDefaultMealType, isPlanDialogOpen, selectedPlanFood, planFoodSearch, planForm, setPlanForm, setPlanFoodSearch, closePlanDialog, submitPlanItem, clearPlanFoodSelection, activePlanDetailItem, activePlanDetailFood, planDetailForm, isPlanDetailEditing, closePlanDetail, setPlanDetailForm, setIsPlanDetailEditing, reloadPlanDetailForm, resetPlanDetailForm, submitPlanDetail, completePlanItem, deletePlanDetail, planMealEnrichment, setPlanMealEnrichment, isSceneManagerOpen, sceneFormMode, sceneCards, sceneDraft, sceneImageState, setIsSceneManagerOpen, openCreateScene, openEditScene, deleteScene, closeSceneForm, submitScene, generateFoodSceneImage, setSceneDraft, resolveFoodAssetUrl, getFoodCover, getFoodCoverAsset, getFoodPlanDateParts, normalizeFoodType }} />
     </main>
   );
 }

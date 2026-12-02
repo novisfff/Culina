@@ -1006,7 +1006,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                 "schemaVersion": "ingredient_profile_operation.v1",
                                 "action": "update",
                                 "targetId": "ingredient-secret",
-                                "baseUpdatedAt": utcnow().isoformat(),
+                                "expectedRowVersion": 1,
                                 "payload": {
                                     "name": "其他家庭牛排",
                                     "category": "肉类",
@@ -1026,7 +1026,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                 "schemaVersion": "food_profile_operation.v1",
                                 "action": "update",
                                 "targetId": other_food.id,
-                                "baseUpdatedAt": other_food.updated_at.isoformat(),
+                                "expectedRowVersion": int(other_food.row_version),
                                 "payload": {"name": "其他家庭食物", "type": "readyMade", "category": "测试"},
                             }
                         },
@@ -1040,7 +1040,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                 "schemaVersion": "recipe_operation.v1",
                                 "action": "delete",
                                 "targetId": other_recipe.id,
-                                "baseUpdatedAt": other_recipe.updated_at.isoformat(),
+                                "expectedRowVersion": int(other_recipe.row_version),
                                 "payload": {"reason": "测试"},
                             }
                         },
@@ -1056,7 +1056,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                     {
                                         "action": "set_status",
                                         "targetId": other_plan.id,
-                                        "baseUpdatedAt": other_plan.updated_at.isoformat(),
+                                        "expectedRowVersion": int(other_plan.row_version),
                                         "payload": {"status": "skipped"},
                                     }
                                 ],
@@ -1074,7 +1074,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                     {
                                         "action": "set_done",
                                         "targetId": other_shopping.id,
-                                        "baseUpdatedAt": other_shopping.updated_at.isoformat(),
+                                        "expectedRowVersion": int(other_shopping.row_version),
                                     "payload": {"done": False},
                                     }
                                 ],
@@ -1090,7 +1090,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                 "schemaVersion": "meal_log_operation.v1",
                                 "action": "update_details",
                                 "targetId": other_log.id,
-                                "baseUpdatedAt": other_log.updated_at.isoformat(),
+                                "expectedRowVersion": int(other_log.row_version),
                                 "payload": {"notes": "不应允许"},
                             }
                         },
@@ -1191,7 +1191,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     for branch in shopping_operation_branches
                     if branch.get("properties", {}).get("action", {}).get("enum") == [action]
                 )
-                self.assertNotIn("baseUpdatedAt", branch["required"])
+                self.assertNotIn("expectedRowVersion", branch["required"])
             meal_log_draft = registry.get("meal_log.create_draft")
             self.assertEqual(meal_log_draft.input_schema["properties"]["draft"]["properties"]["foods"]["minItems"], 1)
             self.assertIn("anyOf", meal_log_draft.input_schema["properties"]["draft"])
@@ -1200,7 +1200,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 for branch in meal_log_draft.input_schema["properties"]["draft"]["anyOf"]
                 if branch.get("properties", {}).get("action", {}).get("enum") == ["rate_food"]
             )
-            self.assertNotIn("baseUpdatedAt", rating_branch["required"])
+            self.assertNotIn("expectedRowVersion", rating_branch["required"])
             ingredient_profile_draft = registry.get("ingredient_profile.create_draft")
             self.assertIn("更新时还必须提供 targetId", ingredient_profile_draft.input_schema["properties"]["draft"]["description"])
             food_profile_draft = registry.get("food_profile.create_draft")
@@ -1213,7 +1213,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 for branch in food_profile_schema["anyOf"]
                 if branch.get("properties", {}).get("action", {}).get("enum") == ["set_favorite"]
             )
-            self.assertNotIn("baseUpdatedAt", favorite_branch["required"])
+            self.assertNotIn("expectedRowVersion", favorite_branch["required"])
             self.assertIn("即食/现成/盒装", food_profile_schema["properties"]["type"]["description"])
             self.assertIn("action=create", food_profile_schema["properties"]["payload"]["description"])
             recipe_draft = registry.get("recipe.create_draft")
@@ -1270,7 +1270,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "set_done",
                                     "targetId": found["items"][0]["id"],
-                                    "baseUpdatedAt": found["items"][0]["updatedAt"],
+                                    "expectedRowVersion": found["items"][0]["rowVersion"],
                                     "payload": {"done": False, "reason": "恢复待买"},
                                 }
                             ],

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import Decimal
+from typing import NoReturn
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -10,11 +11,10 @@ from sqlalchemy.orm.exc import StaleDataError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
-from app.core.enums import ActivityAction, Difficulty, MealType
-from app.core.utils import create_id
+from app.core.enums import Difficulty, MealType
 from app.db.session import get_db
 from app.db.transactions import commit_session
-from app.models.domain import Recipe, RecipeIngredient, RecipeStep
+from app.models.domain import Recipe
 from app.services.inventory_expiry_actions import STALE_INVENTORY_DETAIL
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.schemas.recipes import (
@@ -29,26 +29,33 @@ from app.schemas.recipes import (
     RecipeStatsOut,
     UpdateRecipeRequest,
 )
-from app.services.activity import log_activity
-from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import FoodPlanConflict, food_plan_conflict_detail
-from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.ingredient_units import UnitConversionError
 from app.services.inventory_usage import build_cook_inventory_plan, load_available_inventory_by_ingredient, recipe_availability_rank, recipe_availability_summary, serialize_cook_preview_item
 from app.services.meal_log_references import MealLogReferenceError, meal_log_reference_error_detail
 from app.services.meal_log_versions import MealLogConflictError, build_meal_log_conflict_detail
-from app.services.media import bind_media_assets, replace_media_assets
 from app.services.recipe_cook_completion import (
     CompletionConflict,
     RecipeCookCompletionCommand,
     complete_recipe_cook,
 )
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard, recipe_has_history_detail
-from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError, normalize_recipe_ingredient_items, recipe_ingredient_reference_error_detail
-from app.services.recipe_food_sync import ensure_food_for_recipe
+from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError, recipe_ingredient_reference_error_detail
+from app.services.recipe_versions import (
+    RECIPE_STALE_CODE,
+    RECIPE_STALE_MESSAGE,
+    RECIPE_STALE_RECOVERY_HINT,
+    RecipeConflictError,
+    recipe_conflict_detail,
+)
+from app.services.recipe_writes import (
+    RecipeMediaJobNotFoundError,
+    RecipeNotFoundError,
+    create_recipe as create_recipe_record,
+    update_recipe as update_recipe_record,
+)
 from app.services.search.hybrid import hybrid_search
-from app.services.search.jobs import enqueue_search_index_job
 from app.services.recipe_recommendations import build_availability_map, build_recipe_discovery, build_recipe_stats, load_recipes_for_family
 from app.services.serializers import serialize_recipe
 
@@ -69,48 +76,6 @@ def _load_recipe(db: Session, *, family_id: str, recipe_id: str, for_update: boo
     if recipe is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
     return recipe
-
-
-def _replace_recipe_children(db: Session, recipe: Recipe, payload: CreateRecipeRequest | UpdateRecipeRequest) -> None:
-    recipe.ingredient_items.clear()
-    recipe.steps.clear()
-    db.flush()
-
-    ingredient_items = normalize_recipe_ingredient_items(
-        db,
-        family_id=recipe.family_id,
-        items=payload.ingredient_items,
-    )
-    for index, item in enumerate(ingredient_items):
-        db.add(
-            RecipeIngredient(
-                id=create_id("recipe-ingredient"),
-                recipe_id=recipe.id,
-                ingredient_id=item["ingredient_id"],
-                ingredient_name=item["ingredient_name"],
-                quantity=Decimal(str(item["quantity"])),
-                unit=item["unit"],
-                note=item["note"],
-                sort_order=index,
-            )
-        )
-
-    for index, step in enumerate([value for value in payload.steps if value.text.strip()]):
-        db.add(
-            RecipeStep(
-                id=create_id("step"),
-                recipe_id=recipe.id,
-                title=step.title.strip() or None,
-                text=step.text.strip(),
-                icon=step.icon.strip() or "pan",
-                summary=step.summary.strip(),
-                estimated_minutes=step.estimated_minutes if step.estimated_minutes and step.estimated_minutes > 0 else None,
-                tip=step.tip.strip(),
-                key_points=[item.strip() for item in step.key_points if item.strip()],
-                sort_order=index,
-            )
-        )
-
 
 
 def _serialize_discovery_section(recipes: list[Recipe], media_map: dict[tuple[str, str], list[object]]) -> dict:
@@ -308,6 +273,18 @@ def get_recipe_stats(
     return build_recipe_stats(db, family_id=membership.family_id, date_from=date_from, date_to=date_to, limit=limit)
 
 
+def _raise_recipe_stale_http(db: Session, exc: StaleDataError) -> NoReturn:
+    db.rollback()
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": RECIPE_STALE_CODE,
+            "message": RECIPE_STALE_MESSAGE,
+            "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+        },
+    ) from exc
+
+
 @router.post("/api/recipes", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
 def create_recipe(
     payload: CreateRecipeRequest,
@@ -315,70 +292,43 @@ def create_recipe(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    recipe = Recipe(
-        id=create_id("recipe"),
-        family_id=membership.family_id,
-        title=payload.title,
-        servings=payload.servings,
-        prep_minutes=payload.prep_minutes,
-        difficulty=payload.difficulty,
-        tips=payload.tips,
-        scene_tags=list(dict.fromkeys(tag.strip() for tag in payload.scene_tags if tag.strip())),
-        created_by=user.id,
-        updated_by=user.id,
-    )
-    db.add(recipe)
-    db.flush()
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
-        _replace_recipe_children(db, recipe, payload)
+        result = create_recipe_record(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            payload=payload,
+        )
     except RecipeIngredientReferenceError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=recipe_ingredient_reference_error_detail(exc)) from exc
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=recipe_ingredient_reference_error_detail(exc),
+        ) from exc
+    except RecipeMediaJobNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except StaleDataError as exc:
+        _raise_recipe_stale_http(db, exc)
 
-    bind_media_assets(db, family_id=membership.family_id, media_ids=payload.media_ids, entity_type="recipe", entity_id=recipe.id)
-    food, food_created = ensure_food_for_recipe(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        recipe=recipe,
-        recipe_media_ids=payload.media_ids,
-        sync_media=True,
-    )
-    if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=membership.family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="recipe",
-                entity_id=recipe.id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.CREATE,
-        entity_type="Recipe",
-        entity_id=recipe.id,
-        summary=f"新增菜谱 {recipe.title}",
-    )
-    log_activity(
-        db,
-        family_id=membership.family_id,
-        actor_id=user.id,
-        action=ActivityAction.CREATE if food_created else ActivityAction.UPDATE,
-        entity_type="Food",
-        entity_id=food.id,
-        summary=f"{'自动创建' if food_created else '关联'}家常菜 {food.name}",
-    )
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)
-    enqueue_search_index_job(db, family_id=membership.family_id, user_id=user.id, entity_type="food", entity_id=food.id, target_name=food.name)
-
-    commit_session(db)
+    recipe = result.recipe
+    try:
+        commit_session(db)
+    except StaleDataError as exc:
+        _raise_recipe_stale_http(db, exc)
     db.refresh(recipe)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=[recipe.id]))
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=family_id,
+            entity_type="recipe",
+            entity_ids=[recipe.id],
+        )
+    )
     return serialize_recipe(recipe, media_map)
 
 
@@ -394,103 +344,94 @@ def update_recipe(
     family_id = membership.family_id
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
-    recipe = _load_recipe(db, family_id=family_id, recipe_id=recipe_id, for_update=True)
-    previous_title = recipe.title
-    previous_recipe_scene_tags = list(recipe.scene_tags or [])
-    recipe.title = payload.title
-    recipe.servings = payload.servings
-    recipe.prep_minutes = payload.prep_minutes
-    recipe.difficulty = payload.difficulty
-    recipe.tips = payload.tips
-    recipe.scene_tags = list(dict.fromkeys(tag.strip() for tag in payload.scene_tags if tag.strip()))
-    recipe.updated_by = user_id
     try:
-        _replace_recipe_children(db, recipe, payload)
-    except RecipeIngredientReferenceError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=recipe_ingredient_reference_error_detail(exc)) from exc
-    replace_media_assets(
-        db,
-        family_id=family_id,
-        media_ids=payload.media_ids,
-        entity_type="recipe",
-        entity_id=recipe.id,
-    )
-    synced_food, synced_food_created = ensure_food_for_recipe(
-        db,
-        family_id=family_id,
-        user_id=user_id,
-        recipe=recipe,
-        recipe_media_ids=payload.media_ids,
-        sync_media=True,
-        previous_recipe_scene_tags=previous_recipe_scene_tags,
-    )
-    if payload.pending_image_job_id:
-        try:
-            attach_image_generation_job_to_entity(
-                db,
-                family_id=family_id,
-                job_id=payload.pending_image_job_id,
-                entity_type="recipe",
-                entity_id=recipe.id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    log_activity(
-        db,
-        family_id=family_id,
-        actor_id=user_id,
-        action=ActivityAction.UPDATE,
-        entity_type="Recipe",
-        entity_id=recipe.id,
-        summary=f"更新菜谱 {recipe.title}",
-    )
-    log_activity(
-        db,
-        family_id=family_id,
-        actor_id=user_id,
-        action=ActivityAction.CREATE if synced_food_created else ActivityAction.UPDATE,
-        entity_type="Food",
-        entity_id=synced_food.id,
-        summary=f"{'补建' if synced_food_created else '同步更新'}家常菜 {synced_food.name}",
-    )
-    enqueue_search_index_job(db, family_id=family_id, user_id=user_id, entity_type="recipe", entity_id=recipe.id, target_name=recipe.title)
-    enqueue_search_index_job(db, family_id=family_id, user_id=user_id, entity_type="food", entity_id=synced_food.id, target_name=synced_food.name)
-    if recipe.title != previous_title:
-        enqueue_meal_plan_reindex_for_food(
+        result = update_recipe_record(
             db,
             family_id=family_id,
             user_id=user_id,
-            food_id=synced_food.id,
-            target_name=synced_food.name,
+            recipe_id=recipe_id,
+            payload=payload,
+            expected_row_version=payload.expected_row_version,
         )
-    commit_session(db)
+    except RecipeNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found") from exc
+    except RecipeConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=recipe_conflict_detail(exc),
+        ) from exc
+    except RecipeIngredientReferenceError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=recipe_ingredient_reference_error_detail(exc),
+        ) from exc
+    except RecipeMediaJobNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except StaleDataError as exc:
+        _raise_recipe_stale_http(db, exc)
+
+    recipe = result.recipe
+    try:
+        commit_session(db)
+    except StaleDataError as exc:
+        _raise_recipe_stale_http(db, exc)
     db.refresh(recipe)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[recipe.id]))
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=family_id,
+            entity_type="recipe",
+            entity_ids=[recipe.id],
+        )
+    )
     return serialize_recipe(recipe, media_map)
 
 
 @router.delete("/api/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def delete_recipe(
     recipe_id: str,
+    expected_row_version: int = Query(..., ge=1),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> None:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
         delete_recipe_with_guard(
             db,
-            family_id=membership.family_id,
-            actor_id=user.id,
+            family_id=family_id,
+            actor_id=user_id,
             recipe_id=recipe_id,
+            expected_row_version=expected_row_version,
         )
     except LookupError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found") from exc
+    except RecipeConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=recipe_conflict_detail(exc),
+        ) from exc
     except RecipeHasHistoryError as exc:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=recipe_has_history_detail(exc),
         ) from exc
-    commit_session(db)
+    except StaleDataError as exc:
+        _raise_recipe_stale_http(db, exc)
+    try:
+        commit_session(db)
+    except StaleDataError as exc:
+        _raise_recipe_stale_http(db, exc)
     return None
 
 
@@ -578,7 +519,7 @@ def cook_recipe(
         participant_user_ids=tuple(payload.participant_user_ids),
         notes=payload.notes,
         food_plan_item_id=payload.food_plan_item_id,
-        food_plan_item_base_updated_at=payload.food_plan_item_base_updated_at,
+        expected_food_plan_item_row_version=payload.expected_food_plan_item_row_version,
         result_note=payload.result_note.strip(),
         adjustments=payload.adjustments.strip(),
         rating=payload.rating,

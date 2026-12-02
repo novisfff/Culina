@@ -359,7 +359,7 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
                     "draft": {
                         "action": "update",
                         "targetId": "food-tomato",
-                        "baseUpdatedAt": food.updated_at.isoformat(),
+                        "expectedRowVersion": int(food.row_version),
                         "payload": {
                             "name": food.name,
                             "type": "selfMade",
@@ -393,7 +393,7 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
                     "draft": {
                         "action": "update",
                         "targetId": ingredient.id,
-                        "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                        "expectedRowVersion": int(ingredient.row_version),
                         "payload": {
                             "name": ingredient.name,
                             "category": ingredient.category,
@@ -415,7 +415,7 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
                     "draft": {
                         "action": "update",
                         "targetId": recipe.id,
-                        "baseUpdatedAt": recipe.updated_at.isoformat(),
+                        "expectedRowVersion": int(recipe.row_version),
                         "payload": {
                             "title": recipe.title,
                             "servings": recipe.servings,
@@ -453,7 +453,7 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
                     "draft": {
                         "action": "update_details",
                         "targetId": meal_log.id,
-                        "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                        "expectedRowVersion": int(meal_log.row_version),
                         "payload": {
                             "participantUserIds": [self.user.id],
                             "notes": "只更新备注",

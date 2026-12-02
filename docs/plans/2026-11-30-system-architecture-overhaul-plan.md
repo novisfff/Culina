@@ -151,15 +151,15 @@ flowchart TD
 | **PR-M1-01** | M1-01 | `Food` 唯一写内核（`food_writes.py`）+ `Recipe ↔ Food` 同步与 `pending_image_job_id` 时序修复 + 删 `_load_food_for_recipe` | 纯后端 | M0 (#153) | `[x] 已合入 (#154)` |
 | **PR-M1-02A** | M1-02 | `ShoppingListItem` 唯一写内核（`shopping_writes.py`）+ `OPEN-002` 同目标同单位合并 + 精度/单位校验 + AI 合并撤销保护（注：按 #76 首页动态契约，待买 CRUD 保持纯审计不刷首页动态，`SHOPPING` 动态专供采购入库） | 纯后端 | PR-M1-01 | `[x] 已合入 (#157)` |
 | **PR-M1-02B** | M1-02 | 放开 AI 购物清单自由文本待买项 + Skill 文档与前端 `AiShoppingListDraftView` 适配 | 前后端 | PR-M1-02A | `[x] 已合入 (#158)` |
-| **PR-M1-03A** | M1-03 | `FoodPlanItem` 唯一写内核（`food_plan_writes.py`）+ `OPEN-001` 防重 + 保护已关联餐食计划 + 补齐 6 处搜索索引 + 暴露 `row_version`（Expand） | 纯后端 | PR-M1-01 | `[x] 本 PR 落地` |
-| **PR-M1-03B** | M1-03 | 前端接入 `FoodPlanItem.row_version` + 后端 `PATCH/DELETE /api/food-plan/{id}` 强制 OCC（Switch） | 前后端 | PR-M1-03A | `[ ] 待开始` |
-| **PR-M1-04A** | M1-04 | `MealLog` 写内核收口 + 多菜/参与人修复 + 可选 `participant_user_ids` + 做菜/餐食评分语义统一 | 后端为主 | PR-M1-03A | `[ ] 待开始` |
-| **PR-M1-04B** | M1-04 | 彻底删除坏掉的 `InventoryDeductionSuggestion` 死表、阻塞查询与前后端契约（纯减法 + Alembic 迁移） | 迁移+前后端 | PR-M1-04A | `[ ] 待开始` |
-| **PR-M1-05A** | M1-05 | `Recipe` & `Ingredient` 写内核（`recipe_writes.py` / `ingredient_writes.py`）+ 追踪模式切换联动未完成待买项 | 纯后端 | PR-M1-01, 02A | `[ ] 待开始` |
-| **PR-M1-05B** | M1-05 | 统一 `AICacheScope` 单一事实源 + 补齐 `"recipe"` 与撤销作用域动态推导（前后端锁步） | 前后端 | PR-M1-05A | `[ ] 待开始` |
-| **PR-M1-06A** | M1-06 | OCC 基础层：`recipes.row_version` 迁移 + `bump_recipe_collection` + 全量 AI 读工具暴露 `rowVersion`（Expand） | 迁移+前后端 | PR-M1-05A | `[ ] 待开始` |
-| **PR-M1-06B** | M1-06 | REST 餐食计划完成、做菜完成与菜谱更新切换整数 `expected_row_version`（含旧 `localStorage` 会话兼容） | 前后端 | PR-M1-03B, 06A | `[ ] 待开始` |
-| **PR-M1-06C** | M1-06 | AI 全链路切换 `expectedRowVersion` + 升级 `commit_coordinator` 重试校验 + 删旧时间戳 OCC 代码（Contract） | 后端 AI+测试 | PR-M1-06A, 06B | `[ ] 待开始` |
+| **PR-M1-03A** | M1-03 | `FoodPlanItem` 唯一写内核（`food_plan_writes.py`）+ `OPEN-001` 防重 + 保护已关联餐食计划 + 补齐 6 处搜索索引 + 暴露 `row_version`（Expand） | 纯后端 | PR-M1-01 | `[x] 已合入 (#160)` |
+| **PR-M1-03B** | M1-03 | 前端接入 `FoodPlanItem.row_version` + 后端 `PATCH/DELETE /api/food-plan/{id}` 强制 OCC（Switch） | 前后端 | PR-M1-03A | `[x] 已合入 (#161)` |
+| **PR-M1-04A** | M1-04 | `MealLog` 写内核收口 + 多菜/参与人修复 + 可选 `participant_user_ids` + 做菜/餐食评分语义统一 | 后端为主 | PR-M1-03A | `[x] 已合入 (#163)` |
+| **PR-M1-04B** | M1-04 | 彻底删除坏掉的 `InventoryDeductionSuggestion` 死表、阻塞查询与前后端契约（纯减法 + Alembic 迁移） | 迁移+前后端 | PR-M1-04A | `[x] 已合入 (#164)` |
+| **PR-M1-05A** | M1-05 | `Recipe` & `Ingredient` 写内核（`recipe_writes.py` / `ingredient_writes.py`）+ 追踪模式切换联动未完成待买项 | 纯后端 | PR-M1-01, 02A | `[x] 已合入 (#165)` |
+| **PR-M1-05B** | M1-05 | 统一 `AICacheScope` 单一事实源 + 补齐 `"recipe"` 与撤销作用域动态推导（前后端锁步） | 前后端 | PR-M1-05A | `[x] 已合入 (#166)` |
+| **PR-M1-06A** | M1-06 | OCC 基础层：`recipes.row_version` 迁移 + `bump_recipe_collection` + 全量 AI 读工具暴露 `rowVersion`（Expand） | 迁移+前后端 | PR-M1-05A | `[x] 已合入 (#167)` |
+| **PR-M1-06B** | M1-06 | REST 餐食计划完成、做菜完成与菜谱更新切换整数 `expected_row_version`（含旧 `localStorage` 会话兼容） | 前后端 | PR-M1-03B, 06A | `[x] 已合入 (#168)` |
+| **PR-M1-06C** | M1-06 | AI 全链路切换 `expectedRowVersion` + 升级 `commit_coordinator` 重试校验 + 删旧时间戳 OCC 代码（Contract） | 后端 AI+测试 | PR-M1-06A, 06B | `[x] 本 PR 落地` |
 
 ### M1-01｜收口 `Food` 写入内核与 `Recipe ↔ Food` 同步契约
 - **新建**：`backend/app/services/food_writes.py`（提供 `create_food`、`update_food`、`set_food_favorite`）。
@@ -414,4 +414,4 @@ flowchart TD
 
 ### 后续推进节奏
 
-`M0`（`M0-01` ~ `M0-06`）已于 PR #153 合入 `main`。`M1` 已拆解为 `PR-M1-01` ~ `PR-M1-06C` 共 12 个单域可控小 PR，当前已率先落地 `PR-M1-01`（Food 写内核与菜谱同步/生图时序修复）。进入 `M2`–`M4` 前确认第二节的 4 项架构决策（`D1–D4`），后续持续按小 PR 地图逐步推进。
+`M0`（`M0-01` ~ `M0-06`）已于 PR #153 合入 `main`。`M1`（`PR-M1-01` ~ `PR-M1-06C`，共 12 个小 PR）已随本 PR 全部落地收口，完成全链路 Domain Write Service 收口与整数 `row_version` OCC 统一。进入 `M2`–`M4` 前确认第二节的 4 项架构决策（`D1–D4`），后续持续按小 PR 地图逐步推进。

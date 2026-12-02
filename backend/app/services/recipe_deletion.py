@@ -3,13 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction
 from app.models.domain import Food, FoodPlanItem, MealLogFood, Recipe, RecipeCookLog
 from app.services.activity import log_activity
-from app.services.inventory_operation_locking import lock_inventory_targets
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.media import replace_media_assets
+from app.services.recipe_versions import require_expected_recipe_version
 from app.services.search.indexing import delete_search_document
 
 
@@ -69,20 +70,60 @@ def lock_recipe_deletion_target(
     *,
     family_id: str,
     recipe_id: str,
+    expected_row_version: int | None = None,
 ) -> LockedRecipeDeletionTarget:
     recipe = db.scalar(
         select(Recipe)
         .where(Recipe.family_id == family_id, Recipe.id == recipe_id)
-        .options(selectinload(Recipe.foods))
+        .execution_options(populate_existing=True)
         .with_for_update()
     )
     if recipe is None:
         raise LookupError("Recipe not found")
+    if expected_row_version is not None:
+        require_expected_recipe_version(recipe, expected_row_version)
 
-    food_ids = sorted(food.id for food in recipe.foods)
-    foods_by_id = (
-        lock_inventory_targets(db, family_id=family_id, food_ids=food_ids).foods if food_ids else {}
+    # Recipe PK is locked FOR UPDATE, serializing ensure_food_for_recipe writers for
+    # this recipe. Discover linked Food IDs across both the session and committed MySQL
+    # state (avoiding stale selectinload snapshots and gap locks on uq_foods_recipe_id),
+    # then lock those Food rows strictly by primary key.
+    linked_food_ids_stmt = select(Food.id).where(
+        Food.family_id == family_id,
+        Food.recipe_id == recipe.id,
     )
+    probed, probed_food_ids = probe_committed_mysql_ids(db, linked_food_ids_stmt)
+    if probed:
+        candidate_food_ids = sorted(
+            {
+                *(str(food_id) for food_id in db.scalars(linked_food_ids_stmt) if food_id),
+                *probed_food_ids,
+            }
+        )
+        locked_foods = (
+            list(
+                db.scalars(
+                    select(Food)
+                    .where(Food.family_id == family_id, Food.id.in_(candidate_food_ids))
+                    .order_by(Food.id.asc())
+                    .execution_options(populate_existing=True)
+                    .with_for_update()
+                )
+            )
+            if candidate_food_ids
+            else []
+        )
+    else:
+        locked_foods = list(
+            db.scalars(
+                select(Food)
+                .where(Food.family_id == family_id, Food.recipe_id == recipe.id)
+                .order_by(Food.id.asc())
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+        )
+    foods_by_id = {food.id: food for food in locked_foods if food.recipe_id == recipe.id}
+    food_ids = sorted(foods_by_id.keys())
 
     # The caller may already have a REPEATABLE READ snapshot from before a
     # competing writer committed. After parent locks, use current locking reads
@@ -110,13 +151,19 @@ def delete_recipe_with_guard(
     family_id: str,
     actor_id: str,
     recipe_id: str,
+    expected_row_version: int | None = None,
     activity_summary: str | None = None,
 ) -> LockedRecipeDeletionTarget:
-    """Lock Recipe→Food parents, recheck history refs, then delete media/search/entities.
+    """Lock Recipe→Food parents, recheck version/history refs, then delete media/search/entities.
 
     Commit ownership stays with the REST/AI transaction boundary.
     """
-    locked = lock_recipe_deletion_target(db, family_id=family_id, recipe_id=recipe_id)
+    locked = lock_recipe_deletion_target(
+        db,
+        family_id=family_id,
+        recipe_id=recipe_id,
+        expected_row_version=expected_row_version,
+    )
     recipe = locked.recipe
     title = recipe.title
     food_ids = list(locked.foods_by_id.keys())

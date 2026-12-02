@@ -86,6 +86,7 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     tips: '',
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -132,6 +133,7 @@ function makePlanItem(overrides: Partial<FoodPlanItem> = {}): FoodPlanItem {
     meal_type: 'dinner',
     note: '',
     status: 'planned',
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -246,7 +248,6 @@ describe('buildEatTaskBodies plan complete', () => {
       notes: '',
       mood: '',
       photos: [],
-      deduction_suggestions: [],
       row_version: 1,
       created_at: '2026-07-15T00:00:00.000Z',
       updated_at: '2026-07-15T00:00:00.000Z',
@@ -296,7 +297,7 @@ describe('buildEatTaskBodies plan complete', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     expect(recordMeal).not.toHaveBeenCalled();
@@ -374,6 +375,150 @@ describe('EatPlanTaskBody record failure', () => {
     expect(screen.queryByText('评价这顿晚餐')).not.toBeInTheDocument();
   });
 
+  it('forwards expected_row_version on plan update/delete and surfaces 409 errors in modal alert', async () => {
+    const planItem = makePlanItem({ recipe_id: null, row_version: 4, note: '旧备注' });
+    const onUpdate = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('菜单计划已被其他修改更新，请刷新后重试'))
+      .mockResolvedValueOnce({ ...planItem, row_version: 5 });
+    const onDelete = vi.fn().mockRejectedValueOnce(new Error('菜单计划已被其他修改更新，请刷新后重试'));
+    const onClose = vi.fn();
+
+    renderWithQuery(
+      <EatPlanTaskBody
+        item={planItem}
+        food={makeFood({ recipe_id: null })}
+        recipes={[]}
+        members={[]}
+        onClose={onClose}
+        onUpdate={onUpdate}
+        onDelete={onDelete}
+        onComplete={vi.fn()}
+        updateMealLog={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '修改' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    expect(onUpdate).toHaveBeenCalledWith(planItem.id, {
+      plan_date: planItem.plan_date,
+      meal_type: planItem.meal_type,
+      note: '旧备注',
+      expected_row_version: 4,
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('菜单计划已被其他修改更新，请刷新后重试');
+
+    await userEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(onDelete).toHaveBeenCalledWith(planItem.id, 4);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent('菜单计划已被其他修改更新，请刷新后重试');
+  });
+
+  it('prevents stale edit draft from overwriting concurrent family note update after refresh', async () => {
+    const v1 = makePlanItem({ recipe_id: null, row_version: 1, meal_type: 'dinner', note: '旧备注' });
+    const v2 = makePlanItem({ recipe_id: null, row_version: 2, meal_type: 'dinner', note: '家人新备注' });
+    const onUpdate = vi.fn(async () => ({ ...v2, meal_type: 'lunch', row_version: 3 }));
+    const food = makeFood({ recipe_id: null });
+
+    const { rerender } = renderWithQuery(
+      <EatPlanTaskBody
+        item={v1}
+        food={food}
+        recipes={[]}
+        members={[]}
+        onClose={vi.fn()}
+        onUpdate={onUpdate}
+        onDelete={vi.fn()}
+        onComplete={vi.fn()}
+        updateMealLog={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '修改' }));
+    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+
+    // Simulate background or 409-triggered refresh delivering v2 while user is editing v1.
+    rerender(
+      <EatPlanTaskBody
+        item={v2}
+        food={food}
+        recipes={[]}
+        members={[]}
+        onClose={vi.fn()}
+        onUpdate={onUpdate}
+        onDelete={vi.fn()}
+        onComplete={vi.fn()}
+        updateMealLog={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('这项计划已被家人更新');
+    expect(screen.getByRole('status')).toHaveTextContent('家人新备注');
+    expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled();
+
+    // User reloads latest plan, re-applies meal type change, and saves with v2 while preserving family note.
+    await userEvent.click(screen.getByRole('button', { name: '载入最新计划' }));
+    expect(screen.getByDisplayValue('家人新备注')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith(v1.id, {
+      plan_date: v2.plan_date,
+      meal_type: 'lunch',
+      note: '家人新备注',
+      expected_row_version: 2,
+    });
+  });
+
+  it('routes recorded plans in Eat workspace to the linked meal record without showing delete', async () => {
+    const planItem = makePlanItem({
+      recipe_id: null,
+      status: 'cooked',
+      meal_log_id: 'meal-99',
+      completed_at: '2026-07-15T12:00:00.000Z',
+    });
+    const onViewMealLog = vi.fn();
+    const bodies = buildEatTaskBodies({
+      resolvedTask: {
+        kind: 'plan',
+        item: planItem,
+        week: { start: '2026-07-13', end: '2026-07-19' },
+      },
+      recipes: [makeRecipe()],
+      foods: [makeFood({ recipe_id: null })],
+      ingredients: [],
+      inventoryItems: [],
+      mealLogs: [],
+      foodPlanItems: [planItem],
+      members: [],
+      cookRecipe: vi.fn(),
+      previewCookRecipe: vi.fn(),
+      updateFoodPlanItem: vi.fn(),
+      deleteFoodPlanItem: vi.fn(),
+      createFoodPlanItem: vi.fn(),
+      updateFood: vi.fn(),
+      updateRecipe: vi.fn(),
+      updateMealLog: vi.fn(),
+      createShoppingItem: vi.fn(),
+      recordMeal: vi.fn(),
+      completeFoodPlanItem: vi.fn(),
+      onClose: vi.fn(),
+      onOpenLogs: vi.fn(),
+      onNavigateRecipe: vi.fn(),
+      onStartCook: vi.fn(),
+      onStartCookWithFood: vi.fn(),
+      onQuickAdd: vi.fn(),
+      onCookCompleted: vi.fn(),
+      onViewMealLog,
+    });
+
+    renderWithQuery(<>{bodies.planTaskContent}</>);
+    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '餐食记录' }));
+    expect(onViewMealLog).toHaveBeenCalledWith('meal-99');
+  });
+
   it('clears recorded meal state when switching directly to another plan item', async () => {
     const firstItem = makePlanItem({ id: 'plan-1', recipe_id: null, food_name: 'First meal' });
     const secondItem = makePlanItem({ id: 'plan-2', recipe_id: null, food_name: 'Second meal' });
@@ -387,7 +532,6 @@ describe('EatPlanTaskBody record failure', () => {
       notes: '',
       mood: '',
       photos: [],
-      deduction_suggestions: [],
       row_version: 1,
       created_at: '2026-07-15T00:00:00Z',
       updated_at: '2026-07-15T00:00:00Z',
@@ -451,7 +595,6 @@ describe('EatPlanTaskBody record failure', () => {
       notes: '',
       mood: '',
       photos: [],
-      deduction_suggestions: [],
     row_version: 1,
     created_at: '2026-07-15T00:00:00Z',
       updated_at: '2026-07-15T00:00:00Z',
@@ -476,7 +619,6 @@ describe('EatMealCreateTaskBody', () => {
       notes: '',
       mood: '',
       photos: [],
-      deduction_suggestions: [],
       row_version: 1,
       created_at: '2026-07-15T00:00:00.000Z',
       updated_at: '2026-07-15T00:00:00.000Z',
@@ -504,7 +646,7 @@ describe('EatMealCreateTaskBody', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     expect(recordMeal).not.toHaveBeenCalled();
@@ -525,7 +667,6 @@ describe('EatMealCreateTaskBody', () => {
         notes: '',
         mood: '',
         photos: [],
-        deduction_suggestions: [],
         row_version: 1,
         created_at: '2026-07-15T00:00:00.000Z',
         updated_at: '2026-07-15T00:00:00.000Z',
@@ -599,7 +740,6 @@ describe('EatMealCreateTaskBody', () => {
         notes: '',
         mood: '',
         photos: [],
-        deduction_suggestions: [],
         row_version: 1,
         created_at: '2026-07-15T00:00:00.000Z',
         updated_at: '2026-07-15T00:00:00.000Z',
@@ -685,7 +825,6 @@ describe('EatMealCreateTaskBody', () => {
         notes: '',
         mood: '',
         photos: [],
-        deduction_suggestions: [],
         row_version: 1,
         created_at: '2026-07-15T00:00:00.000Z',
         updated_at: '2026-07-15T00:00:00.000Z',
@@ -726,7 +865,7 @@ describe('EatMealCreateTaskBody', () => {
         plan_item_completions: [
           {
             food_plan_item_id: plannedItem.id,
-            food_plan_item_base_updated_at: plannedItem.updated_at,
+            expected_food_plan_item_row_version: plannedItem.row_version,
           },
         ],
       }),
@@ -762,7 +901,6 @@ describe('EatMealCreateTaskBody', () => {
       notes: '',
       mood: '',
       photos: [],
-      deduction_suggestions: [],
       row_version: 1,
       created_at: '2026-07-15T00:00:00.000Z',
       updated_at: '2026-07-15T00:00:00.000Z',
@@ -822,7 +960,7 @@ describe('EatMealCreateTaskBody', () => {
     expect(completeFoodPlanItem).toHaveBeenCalledWith(
       planItem.id,
       expect.objectContaining({
-        food_plan_item_base_updated_at: planItem.updated_at,
+        expected_food_plan_item_row_version: planItem.row_version,
       }),
     );
     // completeFoodPlanItem never receives UI date/mealType — backend uses plan slot.
@@ -1044,5 +1182,64 @@ describe('EatRecipeTaskBody mode edit', () => {
     await waitFor(() => {
       expect(imageComposerSpies.upload).toHaveBeenCalled();
     });
+  });
+
+  it('submits expected_row_version captured at openEdit even after recipes prop refreshes in background', async () => {
+    const initialRecipe = makeRecipe({
+      row_version: 3,
+      ingredient_items: [
+        { id: 'ri-1', ingredient_id: 'ing-1', ingredient_name: '鸡蛋', quantity: 2, unit: '个', note: '' },
+      ],
+    });
+    const refreshedRecipe = { ...initialRecipe, row_version: 4, updated_at: '2026-07-02T00:00:00.000Z' };
+    const food = makeFood();
+    const updateRecipe = vi.fn(async () => refreshedRecipe);
+    const onClose = vi.fn();
+
+    const { rerender } = renderWithQuery(
+      <EatRecipeTaskBody
+        foodId={food.id}
+        recipeId={initialRecipe.id}
+        mode="edit"
+        recipes={[initialRecipe]}
+        foods={[food]}
+        ingredients={[]}
+        inventoryItems={[]}
+        mealLogs={[]}
+        updateRecipe={updateRecipe}
+        onClose={onClose}
+        onCook={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('eat-recipe-task-body')).toHaveAttribute('data-mode', 'edit');
+    });
+
+    // Simulate background React Query refresh bumping row_version to 4 while user is editing.
+    rerender(
+      <EatRecipeTaskBody
+        foodId={food.id}
+        recipeId={initialRecipe.id}
+        mode="edit"
+        recipes={[refreshedRecipe]}
+        foods={[food]}
+        ingredients={[]}
+        inventoryItems={[]}
+        mealLogs={[]}
+        updateRecipe={updateRecipe}
+        onClose={onClose}
+        onCook={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '保存做法' }));
+    await waitFor(() => expect(updateRecipe).toHaveBeenCalledTimes(1));
+    expect(updateRecipe).toHaveBeenCalledWith(
+      initialRecipe.id,
+      expect.objectContaining({ expected_row_version: 3 }),
+    );
   });
 });

@@ -23,6 +23,7 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     tips: '',
     images: [],
     cook_logs: [],
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -69,6 +70,7 @@ function makePlanItem(overrides: Partial<FoodPlanItem> = {}): FoodPlanItem {
     meal_type: 'dinner',
     note: '',
     status: 'planned',
+    row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
     ...overrides,
@@ -86,7 +88,6 @@ function makeMealLog(overrides: Partial<MealLog> = {}): MealLog {
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     created_at: '2026-07-12T12:00:00.000Z',
     updated_at: '2026-07-12T12:00:00.000Z',
     ...overrides,
@@ -150,7 +151,7 @@ describe('buildCookLaunchContext', () => {
       source: {
         kind: 'plan',
         foodPlanItemId: 'plan-missing',
-        planItemBaseUpdatedAt: '',
+        planItemRowVersion: 0,
       },
     });
     // Incomplete OCC base: callers must resolve plan detail before submit.
@@ -162,7 +163,7 @@ describe('buildCookLaunchContext', () => {
       id: 'plan-1',
       plan_date: '2026-07-15',
       meal_type: 'breakfast',
-      updated_at: '2026-07-10T00:00:00.000Z',
+      row_version: 3,
     });
     expect(buildCookLaunchContext({ foodPlanItemId: 'plan-1', planItem })).toEqual({
       date: '2026-07-15',
@@ -171,23 +172,23 @@ describe('buildCookLaunchContext', () => {
       source: {
         kind: 'plan',
         foodPlanItemId: 'plan-1',
-        planItemBaseUpdatedAt: '2026-07-10T00:00:00.000Z',
+        planItemRowVersion: 3,
       },
     });
   });
 
   it('launches plan Cook from the loaded detail version via buildPlanCookLaunchContext', () => {
-    const item = makePlanItem({ id: 'plan-1', updated_at: '2026-07-12T10:00:00Z' });
+    const item = makePlanItem({ id: 'plan-1', row_version: 4 });
     expect(buildPlanCookLaunchContext(item, makeRecipe({ servings: 4 }))).toEqual({
       date: item.plan_date,
       mealType: item.meal_type,
       servings: 4,
-      source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemBaseUpdatedAt: item.updated_at },
+      source: { kind: 'plan', foodPlanItemId: 'plan-1', planItemRowVersion: 4 },
     });
   });
 
   it('uses recipe servings when provided to buildCookLaunchContext', () => {
-    const planItem = makePlanItem({ id: 'plan-2', updated_at: '2026-07-11T00:00:00.000Z' });
+    const planItem = makePlanItem({ id: 'plan-2', row_version: 2 });
     expect(
       buildCookLaunchContext({
         foodPlanItemId: 'plan-2',
@@ -199,7 +200,7 @@ describe('buildCookLaunchContext', () => {
       source: {
         kind: 'plan',
         foodPlanItemId: 'plan-2',
-        planItemBaseUpdatedAt: '2026-07-11T00:00:00.000Z',
+        planItemRowVersion: 2,
       },
     });
   });
@@ -531,7 +532,7 @@ describe('resolveEatTask', () => {
       source: {
         kind: 'plan',
         foodPlanItemId: 'plan-1',
-        planItemBaseUpdatedAt: '2026-07-01T00:00:00.000Z',
+        planItemRowVersion: 1,
       },
       foodId: 'food-1',
       returnTo: 'plan',

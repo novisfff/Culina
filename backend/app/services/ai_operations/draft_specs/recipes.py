@@ -31,12 +31,12 @@ RECIPE_COOK_APPROVAL_PROTECTED_FIELDS = (
     "schemaVersion",
     "recipeId",
     "title",
-    "baseUpdatedAt",
+    "expectedRowVersion",
     "before",
     "servings",
     "participantUserIds",
     "planItemId",
-    "planItemBaseUpdatedAt",
+    "expectedPlanItemRowVersion",
     "previewItems",
     "shortages",
     "inventoryBoundaries",
@@ -63,8 +63,24 @@ def _validate_recipe_approval_value(original: Any, submitted: Any) -> None:
 def _validate_recipe_cook_approval_value(original: Any, submitted: Any) -> None:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         raise ValueError("做菜草稿格式不正确")
-    if any(original.get(field) != submitted.get(field) for field in RECIPE_COOK_APPROVAL_PROTECTED_FIELDS):
-        raise ValueError("菜谱目标、份数、关联计划或库存预览不能在确认阶段修改，请重新生成做菜草稿")
+    for alias in (
+        "expected_row_version",
+        "expected_plan_item_row_version",
+        "expected_food_plan_item_row_version",
+        "plan_item_id",
+        "food_plan_item_id",
+        "recipe_id",
+    ):
+        if alias in submitted and submitted.get(alias) != original.get(alias):
+            raise ValueError("菜谱目标、份数、关联计划或库存预览不能在确认阶段修改，请重新生成做菜草稿")
+    for field in RECIPE_COOK_APPROVAL_PROTECTED_FIELDS:
+        orig_val = original.get(field)
+        sub_val = submitted.get(field)
+        if orig_val != sub_val or (
+            field in {"expectedRowVersion", "expectedPlanItemRowVersion"}
+            and type(orig_val) is not type(sub_val)
+        ):
+            raise ValueError("菜谱目标、份数、关联计划或库存预览不能在确认阶段修改，请重新生成做菜草稿")
 
 
 def _approval_config_for_recipe(payload: dict[str, Any]) -> dict[str, str]:
@@ -101,7 +117,12 @@ def _approval_config_for_recipe(payload: dict[str, Any]) -> dict[str, str]:
 
 def _normalize_recipe(context: DraftNormalizeContext) -> dict[str, Any]:
     try:
-        return normalize_recipe_draft_for_tools(context.db, family_id=context.family_id, payload=context.payload)
+        return normalize_recipe_draft_for_tools(
+            context.db,
+            family_id=context.family_id,
+            payload=context.payload,
+            phase=context.phase,
+        )
     except ValidationError as exc:
         raise ValueError("菜谱草稿字段不完整或格式不正确") from exc
 
@@ -113,6 +134,7 @@ def _normalize_recipe_cook(context: DraftNormalizeContext) -> dict[str, Any]:
             family_id=context.family_id,
             user_id=context.user_id,
             payload=context.payload,
+            phase=context.phase,
         )
         if context.phase == "approval":
             for field in RECIPE_COOK_APPROVAL_PROTECTED_FIELDS:
@@ -133,21 +155,26 @@ def _execute_recipe(context: DraftExecuteContext) -> DraftExecutionReceipt:
             family_id=context.family_id,
             user_id=context.user_id,
             payload=payload,
-            assert_updated_at_matches=context.assert_updated_at_matches,
         )
         return DraftExecutionReceipt(
             business_entity={"id": recipe_id, "title": title, "deleted": True},
             entity_ids=(recipe_id,),
-            cache_scopes=("food", "ai_conversation"),
+            cache_scopes=("recipe", "food", "ai_conversation"),
             revert_adapter_key=None,
             revert_context=None,
         )
+    before_title = (
+        str((payload.get("before") or {}).get("title"))
+        if payload.get("action") == "update"
+        and isinstance(payload.get("before"), dict)
+        and isinstance((payload.get("before") or {}).get("title"), str)
+        else None
+    )
     recipe = execute_recipe_draft(
         context.db,
         family_id=context.family_id,
         user_id=context.user_id,
         payload=payload,
-        assert_updated_at_matches=context.assert_updated_at_matches,
     )
     media_map = build_media_map(
         get_media_assets_for_entities(
@@ -157,10 +184,14 @@ def _execute_recipe(context: DraftExecuteContext) -> DraftExecutionReceipt:
             entity_ids=[recipe.id],
         )
     )
+    scopes: list[AICacheScope] = ["recipe", "food"]
+    if before_title is not None and recipe.title != before_title:
+        scopes.append("meal_plan")
+    scopes.append("ai_conversation")
     return DraftExecutionReceipt(
         business_entity=serialize_recipe(recipe, media_map),
         entity_ids=(recipe.id,),
-        cache_scopes=("food", "ai_conversation"),
+        cache_scopes=tuple(scopes),
         revert_adapter_key=None,
         revert_context=None,
     )
@@ -174,7 +205,7 @@ def _execute_recipe_cook(context: DraftExecuteContext) -> DraftExecutionReceipt:
         payload=context.payload,
         operation_idempotency_key=context.operation_idempotency_key,
     )
-    scopes: list[AICacheScope] = ["meal_log"]
+    scopes: list[AICacheScope] = ["recipe", "meal_log"]
     if business_entity.get("plan_item_id"):
         scopes.append("meal_plan")
     if business_entity.get("consumed_items"):

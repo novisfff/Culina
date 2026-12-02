@@ -68,6 +68,7 @@ const recipe: Recipe = {
   scene_tags: ['家常菜'],
   images: [],
   cook_logs: [],
+  row_version: 1,
   created_at: '2026-06-01T00:00:00Z',
   updated_at: '2026-06-01T00:00:00Z',
 };
@@ -87,6 +88,7 @@ const mealPlan: FoodPlanItem = {
   status: 'planned',
   completed_at: null,
   meal_log_id: null,
+  row_version: 1,
   created_at: '2026-06-01T00:00:00Z',
   updated_at: '2026-06-01T00:00:00Z',
 };

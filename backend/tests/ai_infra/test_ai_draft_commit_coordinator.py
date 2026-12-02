@@ -79,7 +79,7 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
             "schemaVersion": "food_profile_operation.v1",
             "action": "set_favorite",
             "targetId": food.id,
-            "baseUpdatedAt": food.updated_at.isoformat(),
+            "expectedRowVersion": int(food.row_version),
             "before": {"favorite": bool(food.favorite)},
             "payload": {"favorite": favorite},
         }
@@ -1054,7 +1054,7 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "set_favorite",
                     "targetId": food.id,
-                    "baseUpdatedAt": food.updated_at.isoformat(),
+                    "expectedRowVersion": int(food.row_version),
                     "before": {"favorite": False},
                     "payload": {"favorite": True},
                 }

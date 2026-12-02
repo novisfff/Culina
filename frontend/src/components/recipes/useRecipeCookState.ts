@@ -66,9 +66,15 @@ function sourceRefForCook(
     : { kind: 'direct' };
 }
 
-function planItemBaseFromLaunch(launch: CookLaunchContext | null | undefined, planItemId: string | null): string | null {
+function isValidPlanItemRowVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
+function planItemRowVersionFromLaunch(launch: CookLaunchContext | null | undefined, planItemId: string | null): number | null {
   if (!planItemId || !launch || launch.source.kind !== 'plan') return null;
-  return launch.source.planItemBaseUpdatedAt || null;
+  return isValidPlanItemRowVersion(launch.source.planItemRowVersion)
+    ? launch.source.planItemRowVersion
+    : null;
 }
 
 function resolveCompletionRequestId(
@@ -81,11 +87,11 @@ function resolveCompletionRequestId(
   return `cook-legacy-${recipeId}`;
 }
 
-function resolvePlanItemBaseUpdatedAt(
+function resolvePlanItemRowVersion(
   session: RecipeCookSessionState | RecipeCookSessionRuntime,
-): string | null {
-  if ('planItemBaseUpdatedAt' in session && typeof session.planItemBaseUpdatedAt === 'string' && session.planItemBaseUpdatedAt) {
-    return session.planItemBaseUpdatedAt;
+): number | null {
+  if ('planItemRowVersion' in session && isValidPlanItemRowVersion(session.planItemRowVersion)) {
+    return session.planItemRowVersion;
   }
   return null;
 }
@@ -283,8 +289,10 @@ export function useRecipeCookState(args: {
             : runtime.planItemId
               ? 'plan'
               : 'direct',
-        planItemBaseUpdatedAt:
-          'planItemBaseUpdatedAt' in runtime ? (runtime.planItemBaseUpdatedAt as string | null) : null,
+        planItemRowVersion:
+          'planItemRowVersion' in runtime && isValidPlanItemRowVersion(runtime.planItemRowVersion)
+            ? runtime.planItemRowVersion
+            : null,
       });
       const descriptor = saveCookSessionV3({
         scope,
@@ -368,7 +376,7 @@ export function useRecipeCookState(args: {
         recipe: card.recipe,
         foodId: args.foodId ?? '',
         source,
-        planItemBaseUpdatedAt: planItemBaseFromLaunch(launch, planItemId),
+        planItemRowVersion: planItemRowVersionFromLaunch(launch, planItemId),
         ownershipVerified: Boolean(args.ownershipVerified && args.foodId),
         launch:
           forceNew || !launch
@@ -805,15 +813,15 @@ export function useRecipeCookState(args: {
     if (scope) {
       clearScopedSessionIfMatches();
       const source = sourceRefForCook(planItemId, cookSession ?? args.launchContext);
+      const resetPlanItemRowVersion =
+        planItemRowVersionFromLaunch(args.launchContext, planItemId)
+        ?? (cookSession ? resolvePlanItemRowVersion(cookSession) : null);
       const loaded = loadOrMigrateCookSession({
         scope,
         recipe: activeCookCard.recipe,
         foodId: args.foodId ?? '',
         source,
-        planItemBaseUpdatedAt:
-          cookSession && 'planItemBaseUpdatedAt' in cookSession
-            ? (cookSession.planItemBaseUpdatedAt as string | null)
-            : planItemBaseFromLaunch(args.launchContext, planItemId),
+        planItemRowVersion: resetPlanItemRowVersion,
         ownershipVerified: false,
         launch: args.launchContext
           ? {
@@ -837,7 +845,7 @@ export function useRecipeCookState(args: {
           recipe: activeCookCard.recipe,
           foodId: args.foodId ?? '',
           source,
-          planItemBaseUpdatedAt: planItemBaseFromLaunch(args.launchContext, planItemId),
+          planItemRowVersion: resetPlanItemRowVersion,
           ownershipVerified: false,
           launch: args.launchContext
             ? {
@@ -976,7 +984,7 @@ export function useRecipeCookState(args: {
     setCookFinishStatusMessage(null);
     try {
       const completionRequestId = resolveCompletionRequestId(cookSession, activeCookCard.recipe.id);
-      const planItemBaseUpdatedAt = resolvePlanItemBaseUpdatedAt(cookSession);
+      const planItemRowVersion = resolvePlanItemRowVersion(cookSession);
       const targetMealLogId =
         cookTarget.kind === 'existing' ? cookTarget.meal_log_id : null;
       const expectedMealLogRowVersion =
@@ -992,7 +1000,7 @@ export function useRecipeCookState(args: {
           adjustments: cookSession.adjustments,
           rating: cookSession.rating,
           completionRequestId,
-          planItemBaseUpdatedAt,
+          planItemRowVersion,
           allowPartialInventoryDeduction: true,
           targetMealLogId,
           expectedMealLogRowVersion,

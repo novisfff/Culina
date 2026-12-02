@@ -37,6 +37,7 @@ def detach_legacy_synced_food_media(
             )
             .order_by(MediaAsset.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     if not current_food_assets:

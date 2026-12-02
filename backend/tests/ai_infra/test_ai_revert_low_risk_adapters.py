@@ -41,7 +41,6 @@ from app.models.family_model_settings import (
     FamilySearchProfile,
     FamilySearchProfileDocument,
 )
-from app.services.ai_operations.common import assert_updated_at_matches
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.ai_operations.result_projection import (
@@ -128,7 +127,6 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 user_id=user_id or self.user.id,
                 payload=payload,
-                assert_updated_at_matches=assert_updated_at_matches,
                 operation_idempotency_key=f"task-11:{suffix}",
                 concurrency_strategy=concurrency_strategy,
                 conversation_id=f"conversation-task-11-{suffix}",
@@ -403,7 +401,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "schemaVersion": "meal_log_operation.v1",
                     "action": "rate_food",
                     "targetId": meal_log.id,
-                    "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                    "expectedRowVersion": int(meal_log.row_version),
                     "before": {},
                     "payload": {
                         "foodEntryRatings": [{"id": entries[0].id, "rating": 4.0}]
@@ -453,7 +451,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "operationId": f"permission-{suffix}",
                     "action": "update" if fixture_name == "shopping_update" else "set_done",
                     "targetId": item.id,
-                    "baseUpdatedAt": item.updated_at.isoformat(),
+                    "expectedRowVersion": int(item.row_version),
                     "before": {},
                     "payload": (
                         {
@@ -554,7 +552,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": food.id,
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
                 "before": {"favorite": False},
                 "payload": {"favorite": True},
             }
@@ -597,7 +595,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": food.id,
-                "baseUpdatedAt": "2020-01-01T00:00:00+00:00",
+                "expectedRowVersion": 999,
                 "before": {"favorite": bool(food.favorite)},
                 "payload": {"favorite": True},
             }
@@ -622,7 +620,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "rate_food",
                 "targetId": meal_log.id,
-                "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                "expectedRowVersion": int(meal_log.row_version),
                 "before": {},
                 "payload": {
                     "foodEntryRatings": [
@@ -684,7 +682,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "rate_food",
                 "targetId": meal_log.id,
-                "baseUpdatedAt": "2020-01-01T00:00:00+00:00",
+                "expectedRowVersion": 999,
                 "before": {},
                 "payload": {"foodEntryRatings": [{"id": entries[0].id, "rating": 4.0}]},
             }
@@ -710,7 +708,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "rate_food",
                 "targetId": meal_log.id,
-                "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                "expectedRowVersion": int(meal_log.row_version),
                 "before": {},
                 "payload": {
                     "foodEntryRatings": [{"id": entries[0].id, "rating": 4.234}]
@@ -846,7 +844,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                         "operationId": "shopping-update",
                         "action": "update",
                         "targetId": item.id,
-                        "baseUpdatedAt": item.updated_at.isoformat(),
+                        "expectedRowVersion": int(item.row_version),
                         "before": {},
                         "payload": {
                             "title": item.title,
@@ -925,7 +923,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                         "operationId": "shopping-update-decimal",
                         "action": "update",
                         "targetId": item.id,
-                        "baseUpdatedAt": item.updated_at.isoformat(),
+                        "expectedRowVersion": int(item.row_version),
                         "before": {},
                         "payload": {
                             "title": item.title,
@@ -1010,7 +1008,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "operationId": "shopping-stale-update",
                     "action": "update",
                     "targetId": item.id,
-                    "baseUpdatedAt": "2020-01-01T00:00:00+00:00",
+                    "expectedRowVersion": 999,
                     "before": {},
                     "payload": {
                         "title": item.title,
@@ -1124,7 +1122,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                         "operationId": "shopping-restore",
                         "action": "set_done",
                         "targetId": item.id,
-                        "baseUpdatedAt": item.updated_at.isoformat(),
+                        "expectedRowVersion": int(item.row_version),
                         "before": {},
                         "payload": {"done": False, "reason": ""},
                     }
@@ -1225,7 +1223,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "set_favorite",
                     "targetId": food.id,
-                    "baseUpdatedAt": food.updated_at.isoformat(),
+                    "expectedRowVersion": int(food.row_version),
                     "before": {"favorite": False},
                     "payload": {"favorite": True},
                     "displayText": "must not enter private context",
@@ -1245,7 +1243,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "schemaVersion": "meal_log_operation.v1",
                     "action": "rate_food",
                     "targetId": meal_log.id,
-                    "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                    "expectedRowVersion": int(meal_log.row_version),
                     "before": {},
                     "payload": {"foodEntryRatings": [{"id": entries[0].id, "rating": 4.0}]},
                     "displayText": "not allowlisted",
@@ -1400,7 +1398,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                             "operationId": "shopping-completed-update",
                             "action": "update",
                             "targetId": item.id,
-                            "baseUpdatedAt": item.updated_at.isoformat(),
+                            "expectedRowVersion": int(item.row_version),
                             "before": {},
                             "payload": {
                                 "title": item.title,
@@ -1432,7 +1430,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "set_favorite",
                     "targetId": food.id,
-                    "baseUpdatedAt": food.updated_at.isoformat(),
+                    "expectedRowVersion": int(food.row_version),
                     "before": {"favorite": False},
                     "payload": {"favorite": False},
                 },
@@ -1451,7 +1449,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "schemaVersion": "meal_log_operation.v1",
                     "action": "rate_food",
                     "targetId": meal_log.id,
-                    "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                    "expectedRowVersion": int(meal_log.row_version),
                     "before": {},
                     "payload": {
                         "foodEntryRatings": [
@@ -1492,7 +1490,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                             "operationId": "shopping-no-change",
                             "action": "update",
                             "targetId": item.id,
-                            "baseUpdatedAt": item.updated_at.isoformat(),
+                            "expectedRowVersion": int(item.row_version),
                             "before": {},
                             "payload": {
                                 "title": item.title,
@@ -1552,7 +1550,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                             "operationId": "shopping-relink",
                             "action": "update",
                             "targetId": item.id,
-                            "baseUpdatedAt": item.updated_at.isoformat(),
+                            "expectedRowVersion": int(item.row_version),
                             "before": {},
                             "payload": {
                                 "title": egg.name,
@@ -1611,7 +1609,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                                 "operationId": f"restore-{item.id}",
                                 "action": "set_done",
                                 "targetId": item.id,
-                                "baseUpdatedAt": item.updated_at.isoformat(),
+                                "expectedRowVersion": int(item.row_version),
                                 "before": {},
                                 "payload": {"done": False, "reason": ""},
                             }
@@ -1818,7 +1816,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": food.id,
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
                 "before": {"favorite": False},
                 "payload": {"favorite": True},
             }
@@ -1848,7 +1846,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": food.id,
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
                 "before": {"favorite": False},
                 "payload": {"favorite": True},
             }
@@ -1895,7 +1893,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": food.id,
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
                 "before": {"favorite": False},
                 "payload": {"favorite": True},
             }
@@ -2018,7 +2016,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": local_food.id,
-                "baseUpdatedAt": local_food.updated_at.isoformat(),
+                "expectedRowVersion": int(local_food.row_version),
                 "before": {"favorite": False},
                 "payload": {"favorite": True},
             }
@@ -2065,7 +2063,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "rate_food",
                 "targetId": meal_log.id,
-                "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                "expectedRowVersion": int(meal_log.row_version),
                 "before": {},
                 "payload": {"foodEntryRatings": [{"id": entries[0].id, "rating": 4.0}]},
             }
@@ -2230,7 +2228,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "rate_food",
                 "targetId": meal_log.id,
-                "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                "expectedRowVersion": int(meal_log.row_version),
                 "before": {},
                 "payload": {
                     "foodEntryRatings": [
@@ -2266,7 +2264,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "rate_food",
                 "targetId": meal_log.id,
-                "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                "expectedRowVersion": int(meal_log.row_version),
                 "before": {},
                 "payload": {
                     "foodEntryRatings": [
@@ -2576,7 +2574,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "schemaVersion": "food_profile_operation.v1",
                 "action": "set_favorite",
                 "targetId": food.id,
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
                 "before": {"favorite": False},
                 "payload": {"favorite": True},
             }
@@ -2603,7 +2601,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
             assert food is not None
             second_payload = {
                 **payload,
-                "baseUpdatedAt": food.updated_at.isoformat(),
+                "expectedRowVersion": int(food.row_version),
             }
             second_receipt = self._execute_receipt(
                 db,

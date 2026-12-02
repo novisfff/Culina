@@ -475,7 +475,7 @@ describe('MealComposer', () => {
           food_id: 'food-1',
           name: '番茄炒蛋',
           servings: 1,
-          planItems: [{ id: 'plan-1', baseUpdatedAt: '2026-07-15T08:00:00Z' }],
+          planItems: [{ id: 'plan-1', rowVersion: 2 }],
         },
       ],
     });

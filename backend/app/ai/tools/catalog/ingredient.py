@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.ai.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
-from app.ai.tools.catalog.common import decimal_text, register_tool
+from app.ai.tools.catalog.common import decimal_text, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
@@ -20,7 +20,7 @@ from app.services.serializers import serialize_ingredient
 
 INGREDIENT_ITEM_OUTPUT = {
     "type": "object",
-    "required": ["id", "name", "category", "defaultUnit", "quantityTrackingMode", "supportedUnits"],
+    "required": ["id", "name", "category", "defaultUnit", "quantityTrackingMode", "supportedUnits", "rowVersion"],
     "properties": {
         "id": {"type": "string"},
         "name": {"type": "string"},
@@ -34,6 +34,7 @@ INGREDIENT_ITEM_OUTPUT = {
         "defaultExpiryDays": {"type": ["integer", "null"]},
         "defaultLowStockThreshold": {"type": ["string", "null"]},
         "notes": {"type": ["string", "null"]},
+        "rowVersion": {"type": "integer", "minimum": 1},
         "updatedAt": {"type": ["string", "null"]},
         "score": {"type": "number"},
         "keywordScore": {"type": "number"},
@@ -142,6 +143,7 @@ def _ingredient_search_response(
                 "defaultExpiryDays": item.default_expiry_days,
                 "defaultLowStockThreshold": decimal_text(item.default_low_stock_threshold) if item.default_low_stock_threshold is not None else None,
                 "notes": item.notes,
+                "rowVersion": row_version_int(item.row_version),
                 "updatedAt": item.updated_at.isoformat() if item.updated_at is not None else None,
                 **_ingredient_search_meta(search_meta_by_id, item.id),
             }
@@ -226,6 +228,7 @@ def ingredient_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict
             "quantityTrackingMode": ingredient.quantity_tracking_mode.value if hasattr(ingredient.quantity_tracking_mode, "value") else str(ingredient.quantity_tracking_mode),
             "supportedUnits": get_supported_units(ingredient.default_unit, ingredient.unit_conversions),
             "unitConversions": serialize_unit_conversions(ingredient.default_unit, ingredient.unit_conversions),
+            "rowVersion": row_version_int(ingredient.row_version),
             "trackingTransitionContext": {
                 "ingredientRowVersion": int(ingredient.row_version),
                 "currentMode": current_mode,

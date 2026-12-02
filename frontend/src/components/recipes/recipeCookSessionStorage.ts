@@ -26,7 +26,7 @@ export type RecipeCookSessionStateV3 = RecipeCookSessionState & {
   completionRequestId: string;
   source: RecipeCookSessionSource;
   planItemId: string | null;
-  planItemBaseUpdatedAt: string | null;
+  planItemRowVersion: number | null;
 };
 
 export type PersistedRecipeCookSessionV3 = {
@@ -96,12 +96,16 @@ export function newCompletionRequestId(): string {
   return newDraftId('cook');
 }
 
+function normalizePlanItemRowVersion(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : null;
+}
+
 export function buildDefaultCookSessionV3(
   recipe: Pick<Recipe, 'servings' | 'steps'>,
   args: {
     source: RecipeCookSessionSource;
     planItemId: string | null;
-    planItemBaseUpdatedAt?: string | null;
+    planItemRowVersion?: number | null;
     date?: string;
     mealType?: MealType;
     servings?: string | number;
@@ -141,7 +145,7 @@ export function buildDefaultCookSessionV3(
     aiAssistantMessages: [],
     completionRequestId: args.completionRequestId ?? newCompletionRequestId(),
     source: args.source,
-    planItemBaseUpdatedAt: args.source === 'plan' ? args.planItemBaseUpdatedAt ?? null : null,
+    planItemRowVersion: args.source === 'plan' ? normalizePlanItemRowVersion(args.planItemRowVersion) : null,
   };
 }
 
@@ -151,7 +155,7 @@ export function sanitizeCookSessionV3(
   args: {
     source: RecipeCookSessionSource;
     planItemId: string | null;
-    planItemBaseUpdatedAt?: string | null;
+    planItemRowVersion?: number | null;
     completionRequestId?: string;
   },
 ): RecipeCookSessionStateV3 {
@@ -159,6 +163,7 @@ export function sanitizeCookSessionV3(
   if (!value || typeof value !== 'object') return fallback;
   const parsed = value as Partial<RecipeCookSessionStateV3> & {
     createMealLog?: unknown;
+    planItemBaseUpdatedAt?: unknown;
     timerSeconds?: unknown;
     timerRunning?: unknown;
     timerMode?: unknown;
@@ -268,11 +273,10 @@ export function sanitizeCookSessionV3(
       : [],
     completionRequestId,
     source: args.source,
-    planItemBaseUpdatedAt:
+    planItemRowVersion:
       args.source === 'plan'
-        ? typeof parsed.planItemBaseUpdatedAt === 'string'
-          ? parsed.planItemBaseUpdatedAt
-          : (args.planItemBaseUpdatedAt ?? null)
+        ? (normalizePlanItemRowVersion(parsed.planItemRowVersion)
+          ?? normalizePlanItemRowVersion(args.planItemRowVersion))
         : null,
   };
 }
@@ -456,8 +460,12 @@ export function saveCookSessionV3(args: {
   }
   const savedAt = args.savedAt ?? new Date().toISOString();
   const planItemId = sourceRef.kind === 'plan' ? sourceRef.foodPlanItemId : null;
-  const sessionWithoutLegacy = { ...args.session } as RecipeCookSessionStateV3 & { createMealLog?: unknown };
+  const sessionWithoutLegacy = { ...args.session } as RecipeCookSessionStateV3 & {
+    createMealLog?: unknown;
+    planItemBaseUpdatedAt?: unknown;
+  };
   delete sessionWithoutLegacy.createMealLog;
+  delete sessionWithoutLegacy.planItemBaseUpdatedAt;
   const bundle: PersistedRecipeCookSessionV3 = {
     version: 3,
     savedAt,
@@ -467,6 +475,8 @@ export function saveCookSessionV3(args: {
       ...sessionWithoutLegacy,
       source: sourceRef.kind,
       planItemId,
+      planItemRowVersion:
+        sourceRef.kind === 'plan' ? normalizePlanItemRowVersion(sessionWithoutLegacy.planItemRowVersion) : null,
     },
   };
 
@@ -576,7 +586,7 @@ export type LoadOrMigrateCookSessionInput = {
   /** Caller-verified unique Food relation for this recipe (ownership already checked). */
   foodId: string;
   source: RecipeCookSessionSourceRef;
-  planItemBaseUpdatedAt?: string | null;
+  planItemRowVersion?: number | null;
   /** Optional launch seed used only when creating a brand-new session. */
   launch?: {
     date?: string;
@@ -659,7 +669,7 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
     const session = buildDefaultCookSessionV3(input.recipe, {
       source,
       planItemId,
-      planItemBaseUpdatedAt: input.planItemBaseUpdatedAt,
+      planItemRowVersion: input.planItemRowVersion,
       date: input.launch?.date,
       mealType: input.launch?.mealType,
       servings: input.launch?.servings,
@@ -684,8 +694,7 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
     const session = sanitizeCookSessionV3(readResult.bundle.session, input.recipe, {
       source,
       planItemId,
-      planItemBaseUpdatedAt:
-        input.planItemBaseUpdatedAt ?? readResult.bundle.session.planItemBaseUpdatedAt ?? null,
+      planItemRowVersion: normalizePlanItemRowVersion(input.planItemRowVersion),
       completionRequestId: readResult.bundle.session.completionRequestId,
     });
     const descriptor: ActiveCookDescriptor = {
@@ -781,10 +790,10 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
       const session = sanitizeCookSessionV3(legacy.session, input.recipe, {
         source,
         planItemId,
-        planItemBaseUpdatedAt: input.planItemBaseUpdatedAt,
+        planItemRowVersion: input.planItemRowVersion,
         completionRequestId,
       });
-      // Ignore legacy createMealLog (already omitted by V3 type / sanitize).
+      // Ignore legacy createMealLog / planItemBaseUpdatedAt (already omitted by V3 type / sanitize).
       const descriptor = saveCookSessionV3({
         storage,
         scope: input.scope,
@@ -813,7 +822,7 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
   const session = buildDefaultCookSessionV3(input.recipe, {
     source,
     planItemId,
-    planItemBaseUpdatedAt: input.planItemBaseUpdatedAt,
+    planItemRowVersion: input.planItemRowVersion,
     date: input.launch?.date,
     mealType: input.launch?.mealType,
     servings: input.launch?.servings,
@@ -851,8 +860,9 @@ export function toRuntimeCookSession(session: RecipeCookSessionStateV3): RecipeC
 
 export function toPersistedCookSessionV3(session: RecipeCookSessionRuntime | RecipeCookSessionStateV3): RecipeCookSessionStateV3 {
   const {
-    createMealLog: _ignored,
+    createMealLog: _ignoredCreateMealLog,
+    planItemBaseUpdatedAt: _ignoredPlanItemBaseUpdatedAt,
     ...rest
-  } = session as RecipeCookSessionStateV3 & { createMealLog?: unknown };
+  } = session as RecipeCookSessionStateV3 & { createMealLog?: unknown; planItemBaseUpdatedAt?: unknown };
   return rest;
 }

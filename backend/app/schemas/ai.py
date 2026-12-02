@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.enums import AiMode, AIConversationVisibility, Difficulty
 from app.schemas.ai_auto_execution import AIOperationResultProjectionOut
+from app.services.ai_auto_execution.policy_types import AICacheScope
 from app.schemas.media import MediaAssetOut
 from app.schemas.recipes import RecipeIngredientIn, RecipeStepIn
 
@@ -332,7 +333,7 @@ class AIOperationResultCardDataDTO(BaseModel):
     revertible_until: datetime | None = None
     revert_blocked_code: str | None = None
     server_now: datetime | None = None
-    cache_scopes: list[str] = Field(default_factory=list)
+    cache_scopes: list[AICacheScope] = Field(default_factory=list)
 
 
 class AIUiActionDTO(BaseModel):
@@ -963,4 +964,4 @@ class AIApprovalDecisionResponse(BaseModel):
     operation_result: AIOperationResultProjectionOut | None = None
     result_part: AIMessagePartDTO | None = None
     artifacts: list[AIOperationResultArtifactDTO] = Field(default_factory=list)
-    cache_scopes: list[str] = Field(default_factory=list)
+    cache_scopes: list[AICacheScope] = Field(default_factory=list)

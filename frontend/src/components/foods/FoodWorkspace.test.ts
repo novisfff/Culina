@@ -72,6 +72,7 @@ const recipe: Recipe = {
   scene_tags: ['晚餐'],
   images: [],
   cook_logs: [],
+  row_version: 1,
   created_at: '2026-05-01T10:00:00Z',
   updated_at: '2026-05-01T10:00:00Z',
 };
@@ -219,7 +220,6 @@ function makeMealLog(food: Food, date: string, mealType: MealLog['meal_type'] = 
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     row_version: 1,
     created_at: `${date}T10:00:00Z`,
     updated_at: `${date}T10:00:00Z`,
@@ -695,14 +695,14 @@ describe('food workspace helpers', () => {
     );
   });
 
-  it('builds plan Cook launch context from the loaded detail timestamp', () => {
+  it('builds plan Cook launch context from the loaded detail row_version', () => {
     expect(
       buildPlanCookLaunchContext(
         {
           id: 'plan-1',
           plan_date: '2026-07-15',
           meal_type: 'dinner',
-          updated_at: '2026-07-12T10:00:00Z',
+          row_version: 3,
         },
         { servings: 4 },
       ),
@@ -713,7 +713,7 @@ describe('food workspace helpers', () => {
       source: {
         kind: 'plan',
         foodPlanItemId: 'plan-1',
-        planItemBaseUpdatedAt: '2026-07-12T10:00:00Z',
+        planItemRowVersion: 3,
       },
     });
   });

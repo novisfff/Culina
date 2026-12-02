@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast, get_args
 
 from sqlalchemy.orm import Session
 
@@ -31,12 +31,29 @@ AuthorizationSource = Literal[
 ]
 AICacheScope = Literal[
     "food",
+    "recipe",
     "meal_log",
     "meal_plan",
     "shopping_list",
     "inventory",
     "ai_conversation",
 ]
+AI_CACHE_SCOPES: tuple[AICacheScope, ...] = get_args(AICacheScope)
+VALID_AI_CACHE_SCOPES: frozenset[str] = frozenset(AI_CACHE_SCOPES)
+
+
+def normalize_ai_cache_scopes(values: object) -> tuple[AICacheScope, ...]:
+    """Filter, deduplicate, and guarantee ``ai_conversation`` on persisted/runtime cache scopes."""
+    if not isinstance(values, (tuple, list)):
+        return ("ai_conversation",)
+    normalized: list[AICacheScope] = []
+    for value in values:
+        if value not in VALID_AI_CACHE_SCOPES or value in normalized:
+            continue
+        normalized.append(cast(AICacheScope, value))
+    if "ai_conversation" not in normalized:
+        normalized.append("ai_conversation")
+    return tuple(normalized)
 RevertAvailability = Literal["available", "expired", "unsupported", "blocked", "reverted"]
 
 

@@ -79,7 +79,6 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={"name": "伪造家常菜", "type": "selfMade", "category": "家常菜"},
-                    assert_updated_at_matches=_noop_updated_at,
                 )
             self.assertEqual(str(self_made_err.exception), SYNCED_SELF_MADE_MESSAGE)
 
@@ -89,7 +88,6 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={"name": "挂菜谱速食", "type": "instant", "category": "速食", "recipe_id": "recipe-fake"},
-                    assert_updated_at_matches=_noop_updated_at,
                 )
             self.assertEqual(str(recipe_err.exception), "普通食物不能关联菜谱")
 
@@ -174,10 +172,9 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     payload={
                         "action": "update",
                         "targetId": target_food.id,
-                        "baseUpdatedAt": target_food.updated_at.isoformat(),
+                        "expectedRowVersion": target_food.row_version,
                         "payload": normalized,
                     },
-                    assert_updated_at_matches=_noop_updated_at,
                 )
                 db.commit()
 
@@ -199,7 +196,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                         payload={
                             "action": "update",
                             "targetId": target_food.id,
-                            "baseUpdatedAt": target_food.updated_at.isoformat(),
+                            "expectedRowVersion": target_food.row_version,
                             "payload": {
                                 "name": target_food.name,
                                 "type": "instant",
@@ -207,7 +204,6 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                                 "recipe_id": None,
                             },
                         },
-                        assert_updated_at_matches=_noop_updated_at,
                     )
                 with self.assertRaises(FoodWriteValidationError):
                     execute_food_profile_draft(
@@ -217,7 +213,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                         payload={
                             "action": "update",
                             "targetId": target_food.id,
-                            "baseUpdatedAt": target_food.updated_at.isoformat(),
+                            "expectedRowVersion": target_food.row_version,
                             "payload": {
                                 "name": target_food.name,
                                 "type": "selfMade",
@@ -225,7 +221,6 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                                 "recipe_id": "recipe-other",
                             },
                         },
-                        assert_updated_at_matches=_noop_updated_at,
                     )
 
     def test_ai_food_profile_update_non_synced_preserves_storage_and_attaches_image_job(self) -> None:
@@ -272,10 +267,9 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     payload={
                         "action": "update",
                         "targetId": food.id,
-                        "baseUpdatedAt": food.updated_at.isoformat(),
+                        "expectedRowVersion": food.row_version,
                         "payload": {"name": "伪装家常水饺", "type": "selfMade", "category": "家常菜"},
                     },
-                    assert_updated_at_matches=_noop_updated_at,
                 )
 
             updated = execute_food_profile_draft(
@@ -285,7 +279,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 payload={
                     "action": "update",
                     "targetId": food.id,
-                    "baseUpdatedAt": food.updated_at.isoformat(),
+                    "expectedRowVersion": food.row_version,
                     "payload": {
                         "name": "速食三鲜水饺",
                         "type": "instant",
@@ -301,7 +295,6 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                         "pending_image_job_id": job.id,
                     },
                 },
-                assert_updated_at_matches=_noop_updated_at,
             )
             db.commit()
 
@@ -361,10 +354,9 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 payload={
                     "action": "set_favorite",
                     "targetId": food.id,
-                    "baseUpdatedAt": food.updated_at.isoformat(),
+                    "expectedRowVersion": food.row_version,
                     "payload": {"favorite": True},
                 },
-                assert_updated_at_matches=_noop_updated_at,
                 revert_capture=revert_capture,
             )
             db.commit()
@@ -446,6 +438,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "更新小贴士",
                 "scene_tags": ["周日家宴"],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(update_response.status_code, 200, update_response.text)
@@ -598,6 +591,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "scene_tags": ["周末"],
                 "media_ids": [],
                 "pending_image_job_id": update_job.id,
+                "expected_row_version": create_resp.json()["row_version"],
             },
         )
         self.assertEqual(update_resp.status_code, 200, update_resp.text)
@@ -642,7 +636,6 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     "media_ids": [],
                     "pending_image_job_id": ai_create_job.id,
                 },
-                assert_updated_at_matches=_noop_updated_at,
             )
             db.commit()
 
@@ -727,6 +720,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "只改小贴士",
                 "scene_tags": ["工作日晚餐"],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(tips_only_resp.status_code, 200, tips_only_resp.text)
@@ -761,6 +755,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "换场景标签",
                 "scene_tags": ["周末午餐"],
                 "media_ids": [],
+                "expected_row_version": tips_only_resp.json()["row_version"],
             },
         )
         self.assertEqual(change_tags_resp.status_code, 200, change_tags_resp.text)
@@ -784,7 +779,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     "schemaVersion": "food_profile_operation.v1",
                     "action": "update",
                     "targetId": linked_food.id,
-                    "baseUpdatedAt": linked_food.updated_at.isoformat(),
+                    "expectedRowVersion": linked_food.row_version,
                     "payload": {
                         "name": linked_food.name,
                         "type": "selfMade",
@@ -799,7 +794,6 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload=normalized_op,
-                assert_updated_at_matches=_noop_updated_at,
             )
             db.commit()
             self.assertEqual(updated.recipe_id, recipe_id)
@@ -822,7 +816,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                                 "schemaVersion": "food_profile_operation.v1",
                                 "action": "update",
                                 "targetId": linked_food.id,
-                                "baseUpdatedAt": linked_food.updated_at.isoformat(),
+                                "expectedRowVersion": linked_food.row_version,
                                 "payload": {
                                     "name": linked_food.name,
                                     "type": "selfMade",
@@ -967,7 +961,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                         "schemaVersion": "food_profile_operation.v1",
                         "action": "update",
                         "targetId": food.id,
-                        "baseUpdatedAt": food.updated_at.isoformat(),
+                        "expectedRowVersion": food.row_version,
                         "payload": {
                             "name": "老封面速食面",
                             "type": "instant",
@@ -1032,6 +1026,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "追加场景标签",
                 "scene_tags": ["工作日晚餐", "周末"],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(append_resp.status_code, 200, append_resp.text)
@@ -1057,6 +1052,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 "tips": "再次追加场景标签",
                 "scene_tags": ["工作日晚餐", "周末", "快手"],
                 "media_ids": [],
+                "expected_row_version": append_resp.json()["row_version"],
             },
         )
         self.assertEqual(append_again.status_code, 200, append_again.text)

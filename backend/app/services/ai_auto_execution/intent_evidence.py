@@ -345,7 +345,13 @@ def trusted_sources_from_tool_output(
                     continue
                 entity_id = str(candidate.get("id") or "").strip()
                 if entity_id:
-                    versions[entity_id] = None
+                    if "rowVersion" in candidate:
+                        version = candidate.get("rowVersion")
+                    elif "row_version" in candidate:
+                        version = candidate.get("row_version")
+                    else:
+                        version = None
+                    versions[entity_id] = version
                     candidate_name = normalize_intent_text(candidate.get("name"))
                     values[entity_id] = {
                         "entity_id": entity_id,

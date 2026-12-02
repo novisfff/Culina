@@ -124,7 +124,7 @@ export function buildMealEnrichmentRecordPayload(args: {
           plan_item_completions: [
             {
               food_plan_item_id: args.planItem.id,
-              food_plan_item_base_updated_at: args.planItem.updated_at,
+              expected_food_plan_item_row_version: args.planItem.row_version,
             },
           ],
         }

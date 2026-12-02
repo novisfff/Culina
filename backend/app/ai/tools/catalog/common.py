@@ -56,6 +56,10 @@ def decimal_text(value: Decimal | int | float | None) -> str:
     return f"{float(value):g}"
 
 
+def row_version_int(value: Any) -> int:
+    return 1 if value is None else int(value)
+
+
 def entity_media_map(db, *, family_id: str, entity_types: set[str], entity_ids: list[str]) -> dict[tuple[str, str], list[MediaAsset]]:
     ids = list(dict.fromkeys(item for item in entity_ids if item))
     if not ids:

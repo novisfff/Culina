@@ -21,7 +21,6 @@ const meal: MealLog = {
   notes: '',
   mood: '',
   photos: [],
-  deduction_suggestions: [],
   row_version: 1,
   created_at: '2026-07-07T12:00:00Z',
   updated_at: '2026-07-07T12:00:00Z',
@@ -131,7 +130,7 @@ describe('MealEnrichmentModal', () => {
     const pending: FoodPlanItem = {
       id: 'plan-rice', family_id: 'family-1', user_id: 'user-1', food_id: 'food-rice',
       food_name: '米饭', food_type: 'selfMade', recipe_id: null, recipe_title: '',
-      plan_date: meal.date, meal_type: meal.meal_type, note: '', status: 'planned',
+      plan_date: meal.date, meal_type: meal.meal_type, note: '', status: 'planned', row_version: 1,
       created_at: '2026-07-07T00:00:00Z', updated_at: '2026-07-07T00:00:00Z',
     };
     const onRecordPlanItem = vi.fn(async () => ({
@@ -162,7 +161,7 @@ describe('MealEnrichmentModal', () => {
     const pending: FoodPlanItem = {
       id: 'plan-rice', family_id: 'family-1', user_id: 'user-1', food_id: rice.id,
       food_name: rice.name, food_type: rice.type, recipe_id: null, recipe_title: '',
-      plan_date: meal.date, meal_type: meal.meal_type, note: '', status: 'planned',
+      plan_date: meal.date, meal_type: meal.meal_type, note: '', status: 'planned', row_version: 1,
       created_at: '2026-07-07T00:00:00Z', updated_at: '2026-07-07T00:00:00Z',
     };
     const { view } = renderModal({
@@ -183,7 +182,7 @@ describe('MealEnrichmentModal', () => {
     const pending: FoodPlanItem = {
       id: 'plan-rice', family_id: 'family-1', user_id: 'user-1', food_id: 'food-rice', food_name: '米饭',
       food_type: 'selfMade', recipe_id: null, recipe_title: '', plan_date: meal.date, meal_type: meal.meal_type,
-      note: '', status: 'planned', created_at: '', updated_at: '2026-07-07T00:00:00Z',
+      note: '', status: 'planned', row_version: 1, created_at: '', updated_at: '2026-07-07T00:00:00Z',
     };
     const appendedMeal: MealLog = {
       ...meal,

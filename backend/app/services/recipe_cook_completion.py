@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -50,6 +50,7 @@ from app.services.inventory_versions import (
     require_expected_version,
 )
 from app.services.meal_log_references import (
+    MealLogReferenceError,
     ValidatedMealLogReferences,
     lock_and_validate_meal_log_references,
     normalize_and_validate_participant_user_ids,
@@ -63,7 +64,14 @@ from app.services.meal_log_versions import (
     lock_meal_log_write_targets,
     require_meal_log_version,
 )
-from app.services.meal_log_writes import MealEntryWrite, append_meal_log_entries, create_meal_log_with_entries
+from app.services.meal_log_writes import (
+    DUPLICATE_MEAL_LOG_FOOD_CODE,
+    DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
+    MealEntryWrite,
+    append_meal_log_entries,
+    canonicalize_meal_rating,
+    create_meal_log_with_entries,
+)
 from app.services.recipe_food_sync import ensure_food_for_recipe
 
 COMPLETION_RESULT_VERSION = 1
@@ -94,13 +102,13 @@ class RecipeCookCompletionCommand:
     participant_user_ids: tuple[str, ...]
     notes: str
     food_plan_item_id: str | None
-    food_plan_item_base_updated_at: datetime | None
-    result_note: str
-    adjustments: str
-    rating: int | None
-    allow_partial_inventory_deduction: bool
+    expected_food_plan_item_row_version: int | None = None
+    result_note: str = ""
+    adjustments: str = ""
+    rating: int | None = None
+    allow_partial_inventory_deduction: bool = False
     inventory_expectation: RecipeCookInventoryExpectation | None = None
-    recipe_base_updated_at: datetime | None = None
+    expected_recipe_row_version: int | None = None
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = None
 
@@ -128,29 +136,16 @@ def _decimal_string(value: Decimal) -> str:
     return "0" if normalized == 0 else format(normalized, "f")
 
 
-def _canonicalize_datetime(value: datetime | None) -> str | None:
-    """Normalize datetimes to UTC ISO-8601 with Z for stable hashing."""
-    if value is None:
-        return None
-    dt = value
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    else:
-        dt = dt.astimezone(UTC)
-    # Use microseconds-preserving ISO then force Z suffix for UTC.
-    text = dt.isoformat().replace("+00:00", "Z")
-    if not text.endswith("Z"):
-        text = f"{text}Z"
-    return text
-
-
 def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dict[str, Any]:
     """Build the stable business payload used for completion request hashing.
 
     Intentionally excludes completion_request_id, replayed, and other
     transport-only fields so retries with the same business intent hash equal.
+    Keeps the legacy ``food_plan_item_base_updated_at: None`` key and omits
+    ``expected_food_plan_item_row_version`` when None so pre-deploy direct cooks
+    replay with byte-for-byte identical SHA-256 hashes.
     """
-    return {
+    payload: dict[str, Any] = {
         "family_id": command.family_id,
         "actor_user_id": command.actor_user_id,
         "recipe_id": command.recipe_id,
@@ -160,7 +155,7 @@ def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dic
         "participant_user_ids": sorted(set(command.participant_user_ids)),
         "notes": command.notes,
         "food_plan_item_id": command.food_plan_item_id,
-        "food_plan_item_base_updated_at": _canonicalize_datetime(command.food_plan_item_base_updated_at),
+        "food_plan_item_base_updated_at": None,
         "result_note": command.result_note,
         "adjustments": command.adjustments,
         "rating": command.rating,
@@ -169,6 +164,9 @@ def canonicalize_completion_command(command: RecipeCookCompletionCommand) -> dic
         "target_meal_log_id": command.target_meal_log_id,
         "expected_meal_log_row_version": command.expected_meal_log_row_version,
     }
+    if command.expected_food_plan_item_row_version is not None:
+        payload["expected_food_plan_item_row_version"] = command.expected_food_plan_item_row_version
+    return payload
 
 
 def hash_completion_command(command: RecipeCookCompletionCommand) -> str:
@@ -301,17 +299,12 @@ def lock_recipe_for_completion(db: Session, command: RecipeCookCompletionCommand
             selectinload(Recipe.cook_logs),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if recipe is None:
         raise CompletionConflict("recipe_not_found", "菜谱不存在或不属于当前家庭")
-    if command.recipe_base_updated_at is not None:
-        actual = recipe.updated_at
-        expected = command.recipe_base_updated_at
-        if actual is None:
-            raise CompletionConflict("recipe_stale", "菜谱已被其他成员更新，请刷新后重试")
-        actual_dt = actual if actual.tzinfo is not None else actual.replace(tzinfo=UTC)
-        expected_dt = expected if expected.tzinfo is not None else expected.replace(tzinfo=UTC)
-        if actual_dt.astimezone(UTC) != expected_dt.astimezone(UTC):
+    if command.expected_recipe_row_version is not None:
+        if int(recipe.row_version) != int(command.expected_recipe_row_version):
             raise CompletionConflict("recipe_stale", "菜谱已被其他成员更新，请刷新后重试")
     return recipe
 
@@ -607,7 +600,7 @@ def lock_optional_completion_plan_item(
     locked_foods: Mapping[str, Food],
 ) -> FoodPlanItem | None:
     if command.food_plan_item_id is None:
-        if command.food_plan_item_base_updated_at is not None:
+        if command.expected_food_plan_item_row_version is not None:
             raise CompletionConflict("food_plan_source_invalid", "菜单版本不能脱离菜单项使用")
         return None
     if candidate_plan_food_id is None or candidate_plan_food_id not in locked_foods:
@@ -618,7 +611,7 @@ def lock_optional_completion_plan_item(
         user_id=command.actor_user_id,
         item_id=command.food_plan_item_id,
         expected_food_id=candidate_plan_food_id,
-        base_updated_at=command.food_plan_item_base_updated_at,
+        expected_row_version=command.expected_food_plan_item_row_version,
         require_planned=True,
     )
 
@@ -705,6 +698,8 @@ def validate_target_meal_log_for_completion(
     meal_log: MealLog,
     *,
     command: RecipeCookCompletionCommand,
+    recipe: Recipe | None = None,
+    locked_foods: Mapping[str, Food] | None = None,
 ) -> None:
     """First business checks after target MealLog is locked (before inventory mutation)."""
     if meal_log.date != command.cook_date or meal_log.meal_type != command.meal_type:
@@ -716,6 +711,19 @@ def validate_target_meal_log_for_completion(
     if command.expected_meal_log_row_version is None:
         raise CompletionConflict("meal_log_target_invalid", "加入已有餐时必须提供 expected_meal_log_row_version")
     require_meal_log_version(meal_log, command.expected_meal_log_row_version)
+    if recipe is not None and locked_foods is not None:
+        for existing_food in locked_foods.values():
+            if (
+                existing_food.family_id == command.family_id
+                and existing_food.recipe_id == recipe.id
+                and existing_food.type == FoodType.SELF_MADE.value
+            ):
+                if any(entry.food_id == existing_food.id for entry in meal_log.food_entries):
+                    raise MealLogReferenceError(
+                        DUPLICATE_MEAL_LOG_FOOD_CODE,
+                        DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
+                    )
+                break
 
 
 def create_completion_meal_log(
@@ -728,7 +736,12 @@ def create_completion_meal_log(
 ) -> MealLog:
     if food.id not in references.foods_by_id:
         raise CompletionConflict("meal_log_food_not_found", "食物不存在或不属于当前家庭")
-    entry = MealEntryWrite(food_id=food.id, servings=command.servings, note="", rating=None)
+    entry = MealEntryWrite(
+        food_id=food.id,
+        servings=command.servings,
+        note="",
+        rating=canonicalize_meal_rating(command.rating),
+    )
     if target_meal_log is not None:
         # Version/date already validated immediately after locks; only append here.
         append_meal_log_entries(db, meal_log=target_meal_log, entries=[entry])
@@ -946,7 +959,12 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
         locked_foods=locked_foods,
     )
     if target_meal_log is not None:
-        validate_target_meal_log_for_completion(target_meal_log, command=normalized_command)
+        validate_target_meal_log_for_completion(
+            target_meal_log,
+            command=normalized_command,
+            recipe=recipe,
+            locked_foods=locked_foods,
+        )
     consumed_items = apply_locked_inventory_plan(
         db,
         plan=plan,

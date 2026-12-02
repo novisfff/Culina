@@ -16,7 +16,6 @@ function makeMealLog(overrides: Partial<MealLog> = {}): MealLog {
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     row_version: 1,
     created_at: '2026-06-02T10:30:00Z',
     updated_at: '2026-06-02T10:30:00Z',
@@ -49,13 +48,13 @@ describe('MealLogEnrichmentModel', () => {
       planItem: {
         id: 'plan-rice', family_id: 'family-1', user_id: 'user-1', food_id: 'food-rice', food_name: '米饭',
         food_type: 'selfMade', recipe_id: null, recipe_title: '', plan_date: currentMeal.date,
-        meal_type: currentMeal.meal_type, note: '', status: 'planned', created_at: '', updated_at: '2026-07-07T01:00:00Z',
+        meal_type: currentMeal.meal_type, note: '', status: 'planned', row_version: 1, created_at: '', updated_at: '2026-07-07T01:00:00Z',
       },
     })).toEqual({
       client_request_id: 'request-plan', date: currentMeal.date, meal_type: currentMeal.meal_type,
       target: { kind: 'existing', meal_log_id: currentMeal.id, expected_row_version: currentMeal.row_version },
       entries: [{ food_id: 'food-rice', servings: 1 }],
-      plan_item_completions: [{ food_plan_item_id: 'plan-rice', food_plan_item_base_updated_at: '2026-07-07T01:00:00Z' }],
+      plan_item_completions: [{ food_plan_item_id: 'plan-rice', expected_food_plan_item_row_version: 1 }],
     });
     expect(buildMealEnrichmentRecordPayload({ meal: currentMeal, clientRequestId: 'request-existing', food: { kind: 'existing', foodId: 'food-soup' } }).entries).toEqual([{ food_id: 'food-soup', servings: 1 }]);
     expect(buildMealEnrichmentRecordPayload({ meal: currentMeal, clientRequestId: 'request-new', food: { kind: 'new', clientFoodId: 'tmp-fruit', name: '水果', type: 'readyMade' } })).toMatchObject({

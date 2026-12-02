@@ -39,6 +39,7 @@ function buildPlanItem(): FoodPlanItem {
     meal_type: 'dinner',
     note: '',
     status: 'planned',
+    row_version: 1,
     created_at: '2026-07-07T00:00:00Z',
     updated_at: '2026-07-07T00:00:00Z',
   };
@@ -83,22 +84,25 @@ function findButton(view: HTMLElement, text: string) {
 function renderModal(options: {
   food?: Food | null;
   item?: FoodPlanItem;
+  form?: { planDate: string; mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack'; note: string; baseRowVersion: number };
   isCompleting?: boolean;
   isEditing?: boolean;
   isUpdatingPlan?: boolean;
 } = {}) {
+  const item = options.item ?? buildPlanItem();
   const onClose = vi.fn();
   const onComplete = vi.fn();
   const onRecordEaten = vi.fn();
   const onOpenMealRecord = vi.fn();
+  const onReloadLatest = vi.fn();
   const view = attachRoot();
   act(() => {
     root?.render(
       <FoodPlanDetailModal
-        item={options.item ?? buildPlanItem()}
+        item={item}
         food={options.food === undefined ? null : options.food}
         recipes={[]}
-        form={{ planDate: '2026-07-07', mealType: 'dinner', note: '' }}
+        form={options.form ?? { planDate: '2026-07-07', mealType: 'dinner', note: '', baseRowVersion: item.row_version }}
         isEditing={Boolean(options.isEditing)}
         isUpdatingPlan={options.isUpdatingPlan}
         isCompleting={options.isCompleting}
@@ -106,6 +110,7 @@ function renderModal(options: {
         onChangeForm={vi.fn()}
         onEditingChange={vi.fn()}
         onResetEdit={vi.fn()}
+        onReloadLatest={onReloadLatest}
         onSubmit={vi.fn()}
         onComplete={onComplete}
         onRecordEaten={onRecordEaten}
@@ -116,7 +121,7 @@ function renderModal(options: {
       />,
     );
   });
-  return { onClose, onComplete, onRecordEaten, onOpenMealRecord, view };
+  return { onClose, onComplete, onRecordEaten, onOpenMealRecord, onReloadLatest, view };
 }
 
 describe('FoodPlanDetailModal', () => {
@@ -163,16 +168,22 @@ describe('FoodPlanDetailModal', () => {
     expect(view.querySelector('.recipe-plan-detail-actions.is-standard')).not.toBeNull();
   });
 
-  it('opens the linked meal record after a plan item was recorded', () => {
+  it('opens the linked meal record and hides delete after a plan item was recorded', () => {
     const { view, onOpenMealRecord } = renderModal({
       item: { ...buildPlanItem(), status: 'cooked', meal_log_id: 'meal-1', completed_at: '2026-07-07T12:00:00Z' },
     });
 
-    expect(findButton(view, '餐食记录')).toBeDefined();
+    const actionButtons = Array.from(
+      view.querySelectorAll<HTMLButtonElement>('.workspace-overlay-footer-actions button'),
+    );
+    expect(actionButtons.map((button) => button.textContent?.trim())).toEqual(['餐食记录']);
     expect(findButton(view, '修改')).toBeUndefined();
+    expect(findButton(view, '删除')).toBeUndefined();
     expect(view.querySelector('.recipe-plan-detail-actions.is-recorded')).not.toBeNull();
     expect(view.textContent).toContain('已关联餐食记录');
     expect(view.textContent).toContain('记录于');
+    expect(view.textContent).toContain('可查看这餐详情');
+    expect(view.textContent).not.toContain('先撤销对应餐食记录');
     act(() => findButton(view, '餐食记录')?.click());
     expect(onOpenMealRecord).toHaveBeenCalledTimes(1);
   });
@@ -223,5 +234,22 @@ describe('FoodPlanDetailModal', () => {
     expect(Array.from(view.querySelectorAll<HTMLButtonElement>('.recipe-plan-date-strip button')).every((button) => button.disabled)).toBe(true);
     expect(Array.from(view.querySelectorAll<HTMLButtonElement>('.recipe-plan-meal-segment button')).every((button) => button.disabled)).toBe(true);
     expect(view.querySelector('.recipe-plan-detail-actions.is-editing')).not.toBeNull();
+  });
+
+  it('blocks stale edit submission when item version advanced and offers reload latest', () => {
+    const { view, onReloadLatest } = renderModal({
+      item: { ...buildPlanItem(), row_version: 2, note: '家人刚改的备注' },
+      form: { planDate: '2026-07-07', mealType: 'lunch', note: '旧备注', baseRowVersion: 1 },
+      isEditing: true,
+    });
+
+    expect(view.querySelector('.food-plan-detail-stale-notice')?.textContent).toContain('这项计划已被家人更新');
+    expect(view.querySelector('.food-plan-detail-stale-notice')?.textContent).toContain('家人刚改的备注');
+    expect(findButton(view, '保存修改')?.disabled).toBe(true);
+    expect(findButton(view, '删除')?.disabled).toBe(true);
+    expect(findButton(view, '取消修改')?.disabled).toBe(false);
+
+    act(() => findButton(view, '载入最新计划')?.click());
+    expect(onReloadLatest).toHaveBeenCalledTimes(1);
   });
 });

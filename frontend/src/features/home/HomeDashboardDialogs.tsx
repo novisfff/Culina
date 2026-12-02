@@ -24,7 +24,11 @@ import type {
   ExpiryInventoryActionGroup,
   InventoryActionGroup,
 } from '../inventory/inventoryActionModel';
-import type { HomeActionCompletionSummary, HomePlanAddFormState } from './useHomeDashboardState';
+import {
+  createHomePlanDetailForm,
+  type HomeActionCompletionSummary,
+  type HomePlanAddFormState,
+} from './useHomeDashboardState';
 import { Avatar, Badge, FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
 import {
   formatDate,
@@ -247,6 +251,20 @@ export function HomeDashboardDialogs(props: Props) {
       />
     ) : null;
 
+  useEffect(() => {
+    if (!homePlanDetailItem || props.isHomePlanDetailEditing) return;
+    props.setHomePlanDetailForm(createHomePlanDetailForm(props.businessDateKey, homePlanDetailItem));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    props.businessDateKey,
+    props.isHomePlanDetailEditing,
+    homePlanDetailItem?.id,
+    homePlanDetailItem?.plan_date,
+    homePlanDetailItem?.meal_type,
+    homePlanDetailItem?.note,
+    homePlanDetailItem?.row_version,
+  ]);
+
   return (
     <>
       {homePlanDetailItem && (
@@ -261,8 +279,20 @@ export function HomeDashboardDialogs(props: Props) {
           completeExtras={planCompleteExtras}
           onClose={props.closeHomePlanDetail}
           onChangeForm={props.setHomePlanDetailForm}
-          onEditingChange={props.setIsHomePlanDetailEditing}
+          onEditingChange={(editing) => {
+            if (editing) {
+              props.setHomePlanDetailForm(
+                createHomePlanDetailForm(props.businessDateKey, homePlanDetailItem),
+              );
+            }
+            props.setIsHomePlanDetailEditing(editing);
+          }}
           onResetEdit={() => props.resetHomePlanDetailForm(homePlanDetailItem)}
+          onReloadLatest={() =>
+            props.setHomePlanDetailForm(
+              createHomePlanDetailForm(props.businessDateKey, homePlanDetailItem),
+            )
+          }
           onSubmit={(event) => void props.submitHomePlanDetail(event)}
           onComplete={() => handleHomePlanDetailComplete(homePlanDetailItem)}
           onRecordEaten={() => handleHomePlanDetailRecordEaten(homePlanDetailItem)}

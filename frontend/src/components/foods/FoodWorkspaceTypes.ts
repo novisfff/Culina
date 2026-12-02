@@ -21,7 +21,9 @@ import type {
   RecipePayload,
   ShoppingListItem,
   UpdateFoodPayload,
+  UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
+import type { UpdateRecipePayload } from '../../api/types/recipe';
 import type { UpdateShoppingItemPayload } from '../../api/ingredientsApi';
 import type { MealRecordResult } from '../../features/meals/useMealRecordResultState';
 
@@ -44,7 +46,7 @@ export type FoodWorkspaceProps = {
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<Food>;
   updateFoodFavorite: (foodId: string, favorite: boolean, expectedRowVersion: number) => Promise<Food>;
   createRecipe: (payload: RecipePayload) => Promise<Recipe>;
-  updateRecipe: (recipeId: string, payload: RecipePayload) => Promise<Recipe>;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<Recipe>;
   recordMeal: (payload: RecordMealPayload) => Promise<RecordMealResponse>;
   loadMealCandidates?: (date: string, mealType: MealType) => Promise<MealLogCandidate[]>;
   onRecordSuccess?: (response: RecordMealResponse) => void;
@@ -65,8 +67,8 @@ export type FoodWorkspaceProps = {
   }) => Promise<unknown>;
   updateShoppingItem: (itemId: string, payload: UpdateShoppingItemPayload) => Promise<unknown>;
   createFoodPlanItem: (payload: { food_id: string; plan_date: string; meal_type: MealType; note: string }) => Promise<FoodPlanItem>;
-  updateFoodPlanItem: (itemId: string, payload: { food_id?: string; plan_date?: string; meal_type?: MealType; note?: string; status?: 'planned' | 'skipped' }) => Promise<FoodPlanItem>;
-  deleteFoodPlanItem: (itemId: string) => Promise<void>;
+  updateFoodPlanItem: (itemId: string, payload: UpdateFoodPlanItemPayload) => Promise<FoodPlanItem>;
+  deleteFoodPlanItem: (itemId: string, expectedRowVersion: number) => Promise<void>;
   createFoodScene: (payload: { name: string; description: string; image_prompt: string; image_asset_id?: string; hidden: boolean; custom: boolean; sort_order: number }) => Promise<FoodScene>;
   updateFoodScene: (sceneId: string, payload: { name?: string; description?: string; image_prompt?: string; image_asset_id?: string; hidden?: boolean; custom?: boolean; sort_order?: number }) => Promise<FoodScene>;
   deleteFoodScene: (sceneId: string) => Promise<void>;

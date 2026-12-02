@@ -38,6 +38,7 @@ from app.services.food_plan_writes import (
     delete_plan_item,
     update_plan_item,
 )
+from app.services.meal_log_references import MealLogReferenceError, meal_log_reference_error_detail
 from app.services.meal_log_versions import MealLogConflictError, build_meal_log_conflict_detail
 from app.services.media import replace_media_assets
 from app.services.search.hybrid import hybrid_search
@@ -416,13 +417,22 @@ def complete_food_plan_item_route(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     command = CompleteFoodPlanItemCommand(
-        family_id=membership.family_id,
-        actor_user_id=user.id,
+        family_id=family_id,
+        actor_user_id=user_id,
         item_id=item_id,
-        food_plan_item_base_updated_at=payload.food_plan_item_base_updated_at,
+        expected_food_plan_item_row_version=payload.expected_food_plan_item_row_version,
         target_meal_log_id=payload.target_meal_log_id,
         expected_meal_log_row_version=payload.expected_meal_log_row_version,
+        participant_user_ids=(
+            tuple(payload.participant_user_ids)
+            if payload.participant_user_ids is not None
+            else None
+        ),
     )
     try:
         result = complete_food_plan_item(db, command)
@@ -430,14 +440,45 @@ def complete_food_plan_item_route(
     except FoodPlanConflict as exc:
         db.rollback()
         _raise_food_plan_conflict(exc)
+    except MealLogReferenceError as exc:
+        db.rollback()
+        status_code = (
+            status.HTTP_404_NOT_FOUND
+            if exc.code in {"meal_log_food_not_found", "meal_log_participant_not_found"}
+            else status.HTTP_422_UNPROCESSABLE_ENTITY
+        )
+        raise HTTPException(
+            status_code=status_code,
+            detail=meal_log_reference_error_detail(exc),
+        ) from exc
     except MealLogConflictError as exc:
         db.rollback()
         _raise_meal_log_conflict(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             meal_log_id=payload.target_meal_log_id,
             exc=exc,
         )
+    except StaleDataError as exc:
+        db.rollback()
+        if payload.target_meal_log_id:
+            _raise_meal_log_conflict(
+                db,
+                family_id=family_id,
+                meal_log_id=payload.target_meal_log_id,
+                exc=MealLogConflictError(
+                    "meal_log_stale",
+                    "餐食记录已被其他修改更新，请刷新后重试",
+                    recovery_hint="refresh_and_review",
+                ),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "food_plan_item_stale",
+                "message": "菜单计划已被其他修改更新，请刷新后重试",
+            },
+        ) from exc
     return result
 
 
@@ -482,7 +523,7 @@ def update_food_plan_item(
 @router.delete("/api/food-plan/{item_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def delete_food_plan_item(
     item_id: str,
-    expected_row_version: int | None = Query(default=None, ge=1),
+    expected_row_version: int = Query(ge=1),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> None:

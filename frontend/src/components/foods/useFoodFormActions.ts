@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import type { Food, FoodPayload, Ingredient, Recipe } from '../../api/types';
+import type { Food, FoodPayload, Ingredient, Recipe, UpdateRecipePayload } from '../../api/types';
 import { getMediaIds, getPendingImageJobId } from '../../lib/aiImages';
 import { parseOptionalFoodStockQuantity } from '../../lib/foodStockQuantity';
 import { buildRecipePayload, type RecipeDraftIngredient, type RecipeFormState } from '../recipes/RecipeWorkspaceModel';
@@ -17,8 +17,10 @@ type Args = {
   ingredients: Ingredient[];
   recipes: Recipe[];
   selectedRecipeId: string | null;
+  selectedRecipeRowVersion?: number | null;
+  onRecipeSaved?: (recipe: Recipe) => void;
   submitFood: (event: FormEvent<HTMLFormElement>, canSubmit: boolean, payloadOverride?: FoodPayload) => Promise<void>;
-  updateRecipe: (recipeId: string, payload: ReturnType<typeof buildRecipePayload>) => Promise<unknown>;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<Recipe | unknown>;
   createRecipe: (payload: ReturnType<typeof buildRecipePayload>) => Promise<Recipe>;
   setView: (view: 'list' | 'create' | 'edit') => void;
   resetFoodImage: () => void;
@@ -49,7 +51,21 @@ export async function submitFoodFormAction(args: Args) {
   try {
     const recipeId = args.form.recipeId || args.selectedRecipeId;
     if (recipeId) {
-      await args.updateRecipe(recipeId, recipePayload);
+      const matchedEditorVersion =
+        args.selectedRecipeId === recipeId ? args.selectedRecipeRowVersion : null;
+      const expectedRowVersion =
+        matchedEditorVersion ?? args.recipes.find((entry) => entry.id === recipeId)?.row_version ?? null;
+      if (expectedRowVersion == null || !Number.isInteger(expectedRowVersion) || expectedRowVersion < 1) {
+        args.showNotice({ tone: 'warning', title: '保存菜谱失败', message: '菜谱版本信息缺失，请刷新后重试。' });
+        return;
+      }
+      const updated = await args.updateRecipe(recipeId, {
+        ...recipePayload,
+        expected_row_version: expectedRowVersion,
+      });
+      if (updated && typeof updated === 'object' && 'row_version' in updated) {
+        args.onRecipeSaved?.(updated as Recipe);
+      }
       const payload = buildFoodPayloadFromForm({ ...args.form, recipeId, name: recipePayload.title }, args.recipes, getMediaIds(args.form.images), getPendingImageJobId(args.form.images));
       await args.submitFood(args.event, true, payload);
       args.showNotice({ tone: 'success', title: '家常菜谱已更新', message: `${recipePayload.title} 的菜谱和食物信息已保存。` });

@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import or_, select
 
 from app.ai.tools.base import ToolContext
-from app.ai.tools.catalog.common import register_tool
+from app.ai.tools.catalog.common import register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_shopping_list_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import (
@@ -19,7 +19,7 @@ from app.models.domain import ShoppingListItem
 
 SHOPPING_ITEM_OUTPUT = {
     "type": "object",
-    "required": ["id", "ingredientId", "foodId", "targetType", "title", "quantity", "unit", "quantityMode", "done"],
+    "required": ["id", "ingredientId", "foodId", "targetType", "title", "quantity", "unit", "quantityMode", "done", "rowVersion"],
     "properties": {
         "id": {"type": "string"},
         "ingredientId": {"type": ["string", "null"]},
@@ -32,6 +32,7 @@ SHOPPING_ITEM_OUTPUT = {
         "displayLabel": {"type": ["string", "null"]},
         "reason": {"type": ["string", "null"]},
         "done": {"type": "boolean"},
+        "rowVersion": {"type": "integer", "minimum": 1},
         "updatedAt": {"type": ["string", "null"]},
     },
 }
@@ -100,6 +101,7 @@ def serialize_shopping_tool_item(item: ShoppingListItem) -> dict[str, Any]:
         "displayLabel": item.display_label,
         "reason": item.reason,
         "done": item.done,
+        "rowVersion": row_version_int(item.row_version),
         "updatedAt": item.updated_at.isoformat() if item.updated_at is not None else None,
     }
 

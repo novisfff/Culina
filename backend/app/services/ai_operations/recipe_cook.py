@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +13,12 @@ from app.ai.draft_contracts import require_recipe_cook_schema_version
 from app.ai.errors import AIConflictError
 from app.core.enums import MealType
 from app.models.domain import Recipe, RecipeCookLog
+from app.services.ai_operations.common import (
+    assert_row_version_matches,
+    extract_supplied_row_version,
+    parse_expected_row_version,
+    parse_optional_expected_row_version,
+)
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import FoodPlanConflict
 from app.services.inventory_versions import InventoryConflictError, STALE_INVENTORY_DETAIL
@@ -25,31 +31,10 @@ from app.services.recipe_cook_completion import (
     complete_recipe_cook,
 )
 from app.services.serializers import serialize_recipe_cook_log
-from app.services.ai_operations.common import assert_updated_at_matches
 
 logger = logging.getLogger(__name__)
 
 SHORTAGE_CONFLICT_MESSAGE = "当前库存不足，不能直接完成做菜，请刷新预览或先补采购"
-
-
-def _parse_optional_datetime(value: Any) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        dt = value
-    else:
-        text = str(value).strip()
-        if not text:
-            return None
-        if text.endswith("Z"):
-            text = f"{text[:-1]}+00:00"
-        try:
-            dt = datetime.fromisoformat(text)
-        except ValueError as exc:
-            raise ValueError("planItemBaseUpdatedAt 格式不正确") from exc
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
 
 
 def _map_completion_conflict(exc: CompletionConflict) -> AIConflictError:
@@ -142,16 +127,32 @@ def recipe_cook_command_from_ai_payload(
     if not participants:
         participants = (user_id,)
 
-    plan_item_id = payload.get("planItemId") or payload.get("food_plan_item_id")
+    plan_item_id = payload.get("planItemId") or payload.get("plan_item_id") or payload.get("food_plan_item_id")
     plan_item_id = str(plan_item_id) if plan_item_id else None
-    plan_item_base_updated_at = _parse_optional_datetime(
-        payload.get("planItemBaseUpdatedAt")
-        if "planItemBaseUpdatedAt" in payload
-        else payload.get("plan_item_base_updated_at")
+    for legacy_key in ("baseUpdatedAt", "base_updated_at", "planItemBaseUpdatedAt", "plan_item_base_updated_at"):
+        if legacy_key in payload:
+            if (
+                legacy_key in {"planItemBaseUpdatedAt", "plan_item_base_updated_at"}
+                and payload[legacy_key] is None
+                and not plan_item_id
+            ):
+                continue
+            raise ValueError("该做菜草稿生成于系统版本校验升级前，请刷新后重新生成草稿")
+
+    raw_plan_item_version = extract_supplied_row_version(
+        payload,
+        "expectedPlanItemRowVersion",
+        "expected_plan_item_row_version",
     )
-    # Match REST final contract: plan source requires OCC base.
-    if plan_item_id and plan_item_base_updated_at is None:
-        raise AIConflictError("计划来源做菜草稿缺少 planItemBaseUpdatedAt，请重新生成后确认")
+    # Match REST final contract: plan source requires integer OCC version.
+    if plan_item_id and raw_plan_item_version is None:
+        raise AIConflictError("计划来源做菜草稿缺少 expectedPlanItemRowVersion，请重新生成后确认")
+    if raw_plan_item_version is not None and not plan_item_id:
+        raise AIConflictError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
+    expected_plan_item_row_version = parse_optional_expected_row_version(
+        raw_plan_item_version,
+        field_name="expectedPlanItemRowVersion",
+    )
 
     boundaries = payload.get("inventoryBoundaries")
     if boundaries is None:
@@ -167,19 +168,25 @@ def recipe_cook_command_from_ai_payload(
         shortages=tuple(item for item in shortages if isinstance(item, dict)),
     )
 
-    recipe_base_updated_at = _parse_optional_datetime(
-        payload.get("baseUpdatedAt") if "baseUpdatedAt" in payload else payload.get("base_updated_at")
+    raw_recipe_version = extract_supplied_row_version(
+        payload, "expectedRowVersion", "expected_row_version"
+    )
+    if raw_recipe_version is None:
+        raise AIConflictError("做菜草稿缺少菜谱版本校验信息 expectedRowVersion，请重新生成后确认")
+    expected_recipe_row_version = parse_expected_row_version(
+        raw_recipe_version,
+        field_name="expectedRowVersion",
     )
 
     target_meal_log_id_raw = payload.get("targetMealLogId")
     if target_meal_log_id_raw is None:
         target_meal_log_id_raw = payload.get("target_meal_log_id")
     target_meal_log_id = str(target_meal_log_id_raw).strip() if target_meal_log_id_raw else None
-    expected_row_version_raw = payload.get("expectedMealLogRowVersion")
-    if expected_row_version_raw is None:
-        expected_row_version_raw = payload.get("expected_meal_log_row_version")
-    expected_meal_log_row_version = (
-        int(expected_row_version_raw) if expected_row_version_raw is not None and str(expected_row_version_raw).strip() != "" else None
+    expected_meal_log_row_version = parse_optional_expected_row_version(
+        extract_supplied_row_version(
+            payload, "expectedMealLogRowVersion", "expected_meal_log_row_version"
+        ),
+        field_name="expectedMealLogRowVersion",
     )
     if target_meal_log_id and expected_meal_log_row_version is None:
         raise AIConflictError("加入已有餐时必须提供 expectedMealLogRowVersion")
@@ -197,13 +204,13 @@ def recipe_cook_command_from_ai_payload(
         participant_user_ids=participants,
         notes=str(payload.get("notes") or ""),
         food_plan_item_id=plan_item_id,
-        food_plan_item_base_updated_at=plan_item_base_updated_at,
+        expected_food_plan_item_row_version=expected_plan_item_row_version,
         result_note=str(payload.get("resultNote") or payload.get("result_note") or "").strip(),
         adjustments=str(payload.get("adjustments") or "").strip(),
         rating=payload.get("rating"),
         allow_partial_inventory_deduction=False,
         inventory_expectation=inventory_expectation,
-        recipe_base_updated_at=recipe_base_updated_at,
+        expected_recipe_row_version=expected_recipe_row_version,
         target_meal_log_id=target_meal_log_id,
         expected_meal_log_row_version=expected_meal_log_row_version,
     )
@@ -225,14 +232,17 @@ def execute_recipe_cook_draft(
     if recipe is None:
         raise AIConflictError("菜谱不存在或已被删除")
     # Soft pre-check for early conflict messaging; hard re-check happens after
-    # FOR UPDATE inside lock_recipe_for_completion via recipe_base_updated_at.
-    base_updated_at = payload.get("baseUpdatedAt")
-    if base_updated_at:
-        assert_updated_at_matches(
-            actual=recipe.updated_at,
-            expected=str(base_updated_at),
-            label=f"菜谱 {recipe.title}",
-        )
+    # FOR UPDATE inside lock_recipe_for_completion via expected_recipe_row_version.
+    raw_recipe_version = extract_supplied_row_version(
+        payload, "expectedRowVersion", "expected_row_version"
+    )
+    if raw_recipe_version is None:
+        raise AIConflictError("做菜草稿缺少菜谱版本校验信息 expectedRowVersion，请重新生成后确认")
+    assert_row_version_matches(
+        actual=recipe.row_version,
+        expected=raw_recipe_version,
+        label=f"菜谱 {recipe.title}",
+    )
 
     command = recipe_cook_command_from_ai_payload(
         family_id=family_id,

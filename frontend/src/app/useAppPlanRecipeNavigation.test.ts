@@ -6,10 +6,10 @@ describe('useAppPlanRecipeNavigation', () => {
   it('prefers the latest fetched plan detail version', () => {
     const start = vi.fn();
     const { result } = renderHook(() => useAppPlanRecipeNavigation({
-      foodPlanDetail: { id: 'plan-1', plan_date: '2026-08-31', meal_type: 'lunch', updated_at: 'new' },
+      foodPlanDetail: { id: 'plan-1', plan_date: '2026-08-31', meal_type: 'lunch', row_version: 3 },
       startPlanRecipe: start,
     }));
-    act(() => result.current({ foodPlanItemId: 'plan-1', planDate: 'old', mealType: 'dinner', planItemBaseUpdatedAt: 'old' }));
-    expect(start).toHaveBeenCalledWith({ foodPlanItemId: 'plan-1', planDate: '2026-08-31', mealType: 'lunch', planItemBaseUpdatedAt: 'new' });
+    act(() => result.current({ foodPlanItemId: 'plan-1', planDate: 'old', mealType: 'dinner', planItemRowVersion: 1 }));
+    expect(start).toHaveBeenCalledWith({ foodPlanItemId: 'plan-1', planDate: '2026-08-31', mealType: 'lunch', planItemRowVersion: 3 });
   });
 });

@@ -213,7 +213,7 @@ SHOPPING_LIST_DRAFT_SCHEMA: dict[str, Any] = {
                     "operationId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
                     "action": {"type": "string", "enum": SHOPPING_OPERATION_ACTION_VALUES},
                     "targetId": {"type": ["string", "null"]},
-                    "baseUpdatedAt": {"type": ["string", "null"]},
+                    "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
                     "before": {"type": ["object", "null"]},
                     "payload": {
                         "type": "object",
@@ -297,7 +297,7 @@ MEAL_PLAN_DRAFT_SCHEMA: dict[str, Any] = {
                     "operationId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
                     "action": {"type": "string", "enum": MEAL_PLAN_OPERATION_ACTION_VALUES},
                     "targetId": {"type": ["string", "null"]},
-                    "baseUpdatedAt": {"type": ["string", "null"]},
+                    "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
                     "before": {"type": ["object", "null"]},
                     "payload": {
                         "type": "object",
@@ -347,7 +347,6 @@ INGREDIENT_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
         "schemaVersion": {"type": "string", "enum": ["ingredient_profile.v1", "ingredient_profile_operation.v1"]},
         "action": {"type": "string", "enum": ["create", "update", "transition_tracking_mode"]},
         "targetId": {"type": ["string", "null"]},
-        "baseUpdatedAt": {"type": ["string", "null"]},
         "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
         "before": {"type": ["object", "null"]},
         "payload": {
@@ -437,7 +436,7 @@ MEAL_LOG_DRAFT_SCHEMA: dict[str, Any] = {
         "schemaVersion": {"type": "string", "enum": ["meal_log.v1", "meal_log_operation.v1"]},
         "action": {"type": "string", "enum": ["create", "update_details", "rate_food", "update_composition"]},
         "targetId": {"type": ["string", "null"]},
-        "baseUpdatedAt": {"type": ["string", "null"]},
+        "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
         "before": {"type": ["object", "null"]},
         "date": {"type": "string", "minLength": 10, "maxLength": 10},
         "mealType": {"type": "string", "enum": MEAL_TYPE_VALUES},
@@ -445,7 +444,7 @@ MEAL_LOG_DRAFT_SCHEMA: dict[str, Any] = {
         "mood": {"type": "string", "maxLength": 255},
         "mediaIds": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
         "planItemId": {"type": ["string", "null"]},
-        "planItemBaseUpdatedAt": {"type": ["string", "null"]},
+        "expectedPlanItemRowVersion": {"type": ["integer", "null"], "minimum": 1},
         "foods": {
             "type": "array",
             "minItems": 1,
@@ -655,9 +654,10 @@ SHOPPING_OPERATION_ITEM_SCHEMA["anyOf"] = [
         "properties": {
             "action": {"enum": ["update"]},
             "targetId": {"type": "string", "minLength": 1},
-            "baseUpdatedAt": {
-                "type": ["string", "null"],
-                "description": "可省略；服务端按目标当前版本归一化，模型不需要填写。",
+            "expectedRowVersion": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "可省略；服务端按目标当前整数版本归一化，模型不需要填写。",
             },
             "payload": {**SHOPPING_OPERATION_PAYLOAD_SCHEMA, "required": ["title"]},
         },
@@ -668,9 +668,10 @@ SHOPPING_OPERATION_ITEM_SCHEMA["anyOf"] = [
         "properties": {
             "action": {"enum": ["set_done"]},
             "targetId": {"type": "string", "minLength": 1},
-            "baseUpdatedAt": {
-                "type": ["string", "null"],
-                "description": "可省略；服务端按目标当前版本归一化，模型不需要填写。",
+            "expectedRowVersion": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "可省略；服务端按目标当前整数版本归一化，模型不需要填写。",
             },
             "payload": {
                 "type": "object",
@@ -682,8 +683,8 @@ SHOPPING_OPERATION_ITEM_SCHEMA["anyOf"] = [
     },
     {
         "description": "删除购物项。",
-        "required": ["action", "targetId", "baseUpdatedAt"],
-        "properties": {"action": {"enum": ["delete"]}, "targetId": {"type": "string", "minLength": 1}, "baseUpdatedAt": {"type": "string", "minLength": 1}},
+        "required": ["action", "targetId", "expectedRowVersion"],
+        "properties": {"action": {"enum": ["delete"]}, "targetId": {"type": "string", "minLength": 1}, "expectedRowVersion": {"type": "integer", "minimum": 1}},
     },
 ]
 
@@ -706,21 +707,21 @@ MEAL_PLAN_OPERATION_ITEM_SCHEMA["anyOf"] = [
     },
     {
         "description": "更新餐食计划项。",
-        "required": ["action", "targetId", "baseUpdatedAt", "payload"],
+        "required": ["action", "targetId", "expectedRowVersion", "payload"],
         "properties": {
             "action": {"enum": ["update"]},
             "targetId": {"type": "string", "minLength": 1},
-            "baseUpdatedAt": {"type": "string", "minLength": 1},
+            "expectedRowVersion": {"type": "integer", "minimum": 1},
             "payload": {**MEAL_PLAN_OPERATION_PAYLOAD_SCHEMA, "required": ["date", "mealType", "title", "foodId"]},
         },
     },
     {
         "description": "更新餐食计划状态。",
-        "required": ["action", "targetId", "baseUpdatedAt", "payload"],
+        "required": ["action", "targetId", "expectedRowVersion", "payload"],
         "properties": {
             "action": {"enum": ["set_status"]},
             "targetId": {"type": "string", "minLength": 1},
-            "baseUpdatedAt": {"type": "string", "minLength": 1},
+            "expectedRowVersion": {"type": "integer", "minimum": 1},
             "payload": {
                 "type": "object",
                 "additionalProperties": False,
@@ -731,8 +732,8 @@ MEAL_PLAN_OPERATION_ITEM_SCHEMA["anyOf"] = [
     },
     {
         "description": "删除餐食计划项。",
-        "required": ["action", "targetId", "baseUpdatedAt"],
-        "properties": {"action": {"enum": ["delete"]}, "targetId": {"type": "string", "minLength": 1}, "baseUpdatedAt": {"type": "string", "minLength": 1}},
+        "required": ["action", "targetId", "expectedRowVersion"],
+        "properties": {"action": {"enum": ["delete"]}, "targetId": {"type": "string", "minLength": 1}, "expectedRowVersion": {"type": "integer", "minimum": 1}},
     },
 ]
 
@@ -749,11 +750,11 @@ INGREDIENT_PROFILE_DRAFT_SCHEMA.update(
             },
             {
                 "description": "更新食材档案。",
-                "required": ["draftType", "schemaVersion", "action", "targetId", "baseUpdatedAt", "payload"],
+                "required": ["draftType", "schemaVersion", "action", "targetId", "expectedRowVersion", "payload"],
                 "properties": {
                     "action": {"enum": ["update"]},
                     "targetId": {"type": "string", "minLength": 1},
-                    "baseUpdatedAt": {"type": "string", "minLength": 1},
+                    "expectedRowVersion": {"type": "integer", "minimum": 1},
                     "payload": INGREDIENT_PROFILE_PAYLOAD_SCHEMA,
                 },
             },
@@ -766,11 +767,11 @@ INGREDIENT_PROFILE_DRAFT_SCHEMA.update(
             },
             {
                 "description": "切换已有食材的数量记录方式，并明确新的库存表示。",
-                "required": ["draftType", "schemaVersion", "action", "targetId", "baseUpdatedAt", "payload"],
+                "required": ["draftType", "schemaVersion", "action", "targetId", "expectedRowVersion", "payload"],
                 "properties": {
                     "action": {"enum": ["transition_tracking_mode"]},
                     "targetId": {"type": "string", "minLength": 1},
-                    "baseUpdatedAt": {"type": "string", "minLength": 1},
+                    "expectedRowVersion": {"type": "integer", "minimum": 1},
                     "payload": {
                         "type": "object",
                         "additionalProperties": False,
@@ -801,7 +802,7 @@ MEAL_LOG_CREATE_PAYLOAD_SCHEMA = {
         "mood": MEAL_LOG_DRAFT_SCHEMA["properties"]["mood"],
         "mediaIds": MEAL_LOG_DRAFT_SCHEMA["properties"]["mediaIds"],
         "planItemId": MEAL_LOG_DRAFT_SCHEMA["properties"]["planItemId"],
-        "planItemBaseUpdatedAt": MEAL_LOG_DRAFT_SCHEMA["properties"]["planItemBaseUpdatedAt"],
+        "expectedPlanItemRowVersion": MEAL_LOG_DRAFT_SCHEMA["properties"]["expectedPlanItemRowVersion"],
         "foods": MEAL_LOG_DRAFT_SCHEMA["properties"]["foods"],
         "notes": MEAL_LOG_DRAFT_SCHEMA["properties"]["notes"],
     },
@@ -822,6 +823,7 @@ MEAL_LOG_RATING_PAYLOAD_SCHEMA = {
     "required": ["foodEntryRatings"],
     "properties": {"foodEntryRatings": {**MEAL_LOG_DRAFT_SCHEMA["properties"]["payload"]["properties"]["foodEntryRatings"], "minItems": 1}},
 }
+MEAL_LOG_DRAFT_SCHEMA["properties"]["payload"] = {"type": "object"}
 MEAL_LOG_COMPOSITION_PAYLOAD_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -859,12 +861,12 @@ MEAL_LOG_DRAFT_SCHEMA.update(
             },
             {
                 "description": "更新餐食记录详情。",
-                "required": ["draftType", "schemaVersion", "action", "targetId", "baseUpdatedAt", "payload"],
+                "required": ["draftType", "schemaVersion", "action", "targetId", "expectedRowVersion", "payload"],
                 "properties": {
                     "schemaVersion": {"enum": ["meal_log_operation.v1"]},
                     "action": {"enum": ["update_details"]},
                     "targetId": {"type": "string", "minLength": 1},
-                    "baseUpdatedAt": {"type": "string", "minLength": 1},
+                    "expectedRowVersion": {"type": "integer", "minimum": 1},
                     "payload": MEAL_LOG_UPDATE_PAYLOAD_SCHEMA,
                 },
             },
@@ -875,21 +877,21 @@ MEAL_LOG_DRAFT_SCHEMA.update(
                     "schemaVersion": {"enum": ["meal_log_operation.v1"]},
                     "action": {"enum": ["rate_food"]},
                     "targetId": {"type": "string", "minLength": 1},
-                    "baseUpdatedAt": {
-                        "type": ["string", "null"],
-                        "description": "可省略；服务端按目标当前版本归一化，模型不需要填写。",
+                    "expectedRowVersion": {
+                        "type": ["integer", "null"],
+                        "minimum": 1,
+                        "description": "可省略；服务端按目标当前整数版本归一化，模型不需要填写。",
                     },
                     "payload": MEAL_LOG_RATING_PAYLOAD_SCHEMA,
                 },
             },
             {
                 "description": "纠正餐食记录组成；不会调整历史库存或计划事实。",
-                "required": ["draftType", "schemaVersion", "action", "targetId", "baseUpdatedAt", "payload"],
+                "required": ["draftType", "schemaVersion", "action", "targetId", "expectedRowVersion", "payload"],
                 "properties": {
                     "schemaVersion": {"enum": ["meal_log_operation.v1"]},
                     "action": {"enum": ["update_composition"]},
                     "targetId": {"type": "string", "minLength": 1},
-                    "baseUpdatedAt": {"type": "string", "minLength": 1},
                     "expectedRowVersion": {"type": "integer", "minimum": 1},
                     "payload": MEAL_LOG_COMPOSITION_PAYLOAD_SCHEMA,
                 },
@@ -902,7 +904,7 @@ _RECIPE_COOK_SHARED_PROPERTIES: dict[str, Any] = {
     "draftType": {"type": "string", "enum": ["recipe_cook"]},
     "recipeId": {"type": "string", "minLength": 1},
     "title": {"type": "string", "minLength": 1, "maxLength": 120},
-    "baseUpdatedAt": {"type": ["string", "null"]},
+    "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
     "before": {"type": ["object", "null"]},
     "servings": {"type": "number", "exclusiveMinimum": 0},
     "date": {"type": "string", "minLength": 10, "maxLength": 10},
@@ -910,7 +912,7 @@ _RECIPE_COOK_SHARED_PROPERTIES: dict[str, Any] = {
     "participantUserIds": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1}},
     "notes": {"type": "string", "maxLength": 1000},
     "planItemId": {"type": ["string", "null"]},
-    "planItemBaseUpdatedAt": {"type": ["string", "null"]},
+    "expectedPlanItemRowVersion": {"type": ["integer", "null"], "minimum": 1},
     "resultNote": {"type": "string", "maxLength": 2000},
     "adjustments": {"type": "string", "maxLength": 2000},
     "rating": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
@@ -1085,12 +1087,12 @@ FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
         },
         {
             "description": "操作式更新食物资料草稿。",
-            "required": ["draftType", "schemaVersion", "action", "targetId", "baseUpdatedAt", "payload"],
+            "required": ["draftType", "schemaVersion", "action", "targetId", "expectedRowVersion", "payload"],
             "properties": {
                 "schemaVersion": {"enum": ["food_profile_operation.v1"]},
                 "action": {"enum": ["update"]},
                 "targetId": {"type": "string", "minLength": 1},
-                "baseUpdatedAt": {"type": "string", "minLength": 1},
+                "expectedRowVersion": {"type": "integer", "minimum": 1},
                 "payload": {
                     "type": "object",
                     "required": ["name", "type", "category"],
@@ -1109,9 +1111,10 @@ FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
                 "schemaVersion": {"enum": ["food_profile_operation.v1"]},
                 "action": {"enum": ["set_favorite"]},
                 "targetId": {"type": "string", "minLength": 1},
-                "baseUpdatedAt": {
-                    "type": ["string", "null"],
-                    "description": "可省略；服务端按目标当前版本归一化，模型不需要填写。",
+                "expectedRowVersion": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "description": "可省略；服务端按目标当前整数版本归一化，模型不需要填写。",
                 },
                 "payload": {
                     "type": "object",
@@ -1134,7 +1137,7 @@ FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
             "description": "操作式草稿动作。action=create 时 payload.name、payload.type、payload.category 必填。",
         },
         "targetId": {"type": ["string", "null"]},
-        "baseUpdatedAt": {"type": ["string", "null"]},
+        "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
         "before": {"type": ["object", "null"]},
         "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": "食物名称，创建草稿必填，例如 盒装牛奶。"},
         "type": {

@@ -317,7 +317,6 @@ function makeRecordResponse(foodName = '推荐菜 0'): RecordMealResponse {
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     row_version: 1,
     created_at: '2026-07-15T12:00:00.000Z',
     updated_at: '2026-07-15T12:00:00.000Z',
@@ -477,6 +476,7 @@ describe('HomeDashboard three-question desktop', () => {
                 meal_type: 'dinner',
                 note: '',
                 status: 'planned',
+                row_version: 1,
                 created_at: '2026-07-01T00:00:00.000Z',
                 updated_at: '2026-07-01T00:00:00.000Z',
               },
@@ -493,6 +493,7 @@ describe('HomeDashboard three-question desktop', () => {
                 meal_type: 'dinner',
                 note: '',
                 status: 'planned',
+                row_version: 1,
                 created_at: '2026-07-01T00:00:00.000Z',
                 updated_at: '2026-07-01T00:00:00.000Z',
               },
@@ -596,6 +597,7 @@ describe('HomeDashboard three-question desktop', () => {
       meal_type: 'dinner',
       note: '',
       status: 'planned',
+      row_version: 1,
       created_at: '2026-07-01T00:00:00.000Z',
       updated_at: '2026-07-01T00:00:00.000Z',
     } satisfies FoodPlanItem;
@@ -690,6 +692,7 @@ describe('HomeDashboard three-question desktop', () => {
       meal_type: 'breakfast' as const,
       note: '',
       status: 'planned',
+      row_version: 1,
       created_at: '2026-07-01T00:00:00.000Z',
       updated_at: '2026-07-01T00:00:00.000Z',
     };
@@ -745,6 +748,7 @@ describe('HomeDashboard three-question desktop', () => {
       note: '',
       status: 'cooked',
       meal_log_id: 'meal-1',
+      row_version: 1,
       created_at: '2026-07-01T00:00:00.000Z',
       updated_at: '2026-07-01T00:00:00.000Z',
     };

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date as date_type, datetime
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.enums import Difficulty, MealType
 from app.schemas.media import MediaAssetOut
@@ -74,6 +74,7 @@ class RecipeOut(BaseModel):
     scene_tags: list[str] = Field(default_factory=list)
     images: list[MediaAssetOut]
     cook_logs: list[RecipeCookLogOut] = Field(default_factory=list)
+    row_version: int = 1
     created_at: datetime
     updated_at: datetime
     created_by: str | None = None
@@ -132,7 +133,7 @@ class CreateRecipeRequest(BaseModel):
 
 
 class UpdateRecipeRequest(CreateRecipeRequest):
-    pass
+    expected_row_version: int = Field(ge=1)
 
 
 class CookRecipePreviewRequest(BaseModel):
@@ -159,14 +160,24 @@ class CookRecipeDraftFields(BaseModel):
 class CookRecipeRequest(CookRecipeDraftFields):
     completion_request_id: str = Field(min_length=1, max_length=120)
     food_plan_item_id: str | None = None
-    food_plan_item_base_updated_at: datetime | None = None
+    expected_food_plan_item_row_version: int | None = Field(default=None, ge=1)
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = Field(default=None, ge=1)
 
+    @field_validator("food_plan_item_id", "target_meal_log_id", mode="before")
+    @classmethod
+    def normalize_optional_target_ids(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
     @model_validator(mode="after")
-    def require_plan_base_timestamp(self) -> Self:
-        if self.food_plan_item_id and self.food_plan_item_base_updated_at is None:
-            raise ValueError("计划来源完成请求必须提供 food_plan_item_base_updated_at")
+    def require_occ_version_pairs(self) -> Self:
+        if self.food_plan_item_id and self.expected_food_plan_item_row_version is None:
+            raise ValueError("计划来源完成请求必须提供 expected_food_plan_item_row_version")
+        if self.expected_food_plan_item_row_version is not None and not self.food_plan_item_id:
+            raise ValueError("expected_food_plan_item_row_version 不能脱离 food_plan_item_id 使用")
         if self.target_meal_log_id and self.expected_meal_log_row_version is None:
             raise ValueError("加入已有餐时必须提供 expected_meal_log_row_version")
         if self.expected_meal_log_row_version is not None and not self.target_meal_log_id:
@@ -297,13 +308,35 @@ class UpdateFoodPlanItemRequest(BaseModel):
     meal_type: MealType | None = None
     note: str | None = None
     status: str | None = Field(default=None, description="可更新为 planned 或 skipped；cooked 由做菜完成或记餐流程设置")
-    expected_row_version: int | None = Field(default=None, ge=1)
+    expected_row_version: int = Field(ge=1)
 
 
 class CompleteFoodPlanItemRequest(BaseModel):
-    food_plan_item_base_updated_at: datetime
+    expected_food_plan_item_row_version: int = Field(ge=1)
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = Field(default=None, ge=1)
+    participant_user_ids: list[str] | None = None
+
+    @field_validator("target_meal_log_id", mode="before")
+    @classmethod
+    def normalize_target_meal_log_id(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+    @field_validator("participant_user_ids")
+    @classmethod
+    def normalize_participant_user_ids(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned_list: list[str] = []
+        for item in value:
+            cleaned = str(item or "").strip()
+            if not cleaned:
+                raise ValueError("参与成员 ID 不能为空")
+            cleaned_list.append(cleaned)
+        return cleaned_list
 
     @model_validator(mode="after")
     def require_target_version_pair(self) -> Self:
@@ -311,5 +344,7 @@ class CompleteFoodPlanItemRequest(BaseModel):
             raise ValueError("加入已有餐时必须提供 expected_meal_log_row_version")
         if self.expected_meal_log_row_version is not None and not self.target_meal_log_id:
             raise ValueError("expected_meal_log_row_version 不能脱离 target_meal_log_id 使用")
+        if self.target_meal_log_id and self.participant_user_ids is not None:
+            raise ValueError("加入已有餐时不能通过此接口修改参与人，请留空并单独更新餐食详情")
         return self
 

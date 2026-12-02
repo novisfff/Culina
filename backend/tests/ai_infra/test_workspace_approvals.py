@@ -39,7 +39,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 "schemaVersion": "meal_log_operation.v1",
                 "action": "update_composition",
                 "targetId": "meal-log-1",
-                "baseUpdatedAt": "2026-07-20T00:00:00Z",
                 "expectedRowVersion": 3,
                 "before": {"foods": []},
                 "payload": {"foods": [], "inventoryAdjustment": "none"},
@@ -64,7 +63,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 "schemaVersion": "ingredient_profile_operation.v1",
                 "action": "transition_tracking_mode",
                 "targetId": "ingredient-1",
-                "baseUpdatedAt": "2026-07-20T00:00:00Z",
+                "expectedRowVersion": 3,
                 "before": {"quantity_tracking_mode": "track_quantity"},
                 "payload": {
                     "target_mode": "not_track_quantity",
@@ -98,7 +97,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         "operationId": "operation-original",
                         "action": "set_status",
                         "targetId": "plan-1",
-                        "baseUpdatedAt": "2026-07-12T00:00:00+00:00",
+                        "expectedRowVersion": 1,
                         "payload": {"status": "cooked"},
                     }
                 ],
@@ -488,7 +487,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
             approval = data["included"]["approvals"][0]
             draft = data["included"]["drafts"][0]
 
-            with patch("app.services.ai_operations.recipes.ensure_food_for_recipe", side_effect=RuntimeError("sync failed")):
+            with patch("app.services.recipe_writes.ensure_food_for_recipe", side_effect=RuntimeError("sync failed")):
                 decision_response = self.client.post(
                     f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
                     json={
@@ -639,7 +638,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "recipe_operation.v1",
                             "action": "update",
                             "targetId": recipe.id,
-                            "baseUpdatedAt": recipe.updated_at.isoformat(),
+                            "expectedRowVersion": int(recipe.row_version),
                             "payload": {
                                 "title": "升级版番茄炒蛋",
                                 "servings": 3,
@@ -743,7 +742,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "recipe_operation.v1",
                             "action": "delete",
                             "targetId": recipe.id,
-                            "baseUpdatedAt": recipe.updated_at.isoformat(),
+                            "expectedRowVersion": int(recipe.row_version),
                             "payload": {"reason": "不再需要"},
                         },
                     },
@@ -852,7 +851,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "recipe_operation.v1",
                             "action": "delete",
                             "targetId": recipe.id,
-                            "baseUpdatedAt": recipe.updated_at.isoformat(),
+                            "expectedRowVersion": int(recipe.row_version),
                             "payload": {"reason": "不再需要"},
                         },
                     },
@@ -1245,7 +1244,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "set_status",
                                     "targetId": item.id,
-                                    "baseUpdatedAt": item.updated_at.isoformat(),
+                                    "expectedRowVersion": int(item.row_version),
                                     "payload": {"status": "skipped", "reason": "今晚外出"},
                                 }
                             ],
@@ -1318,7 +1317,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "set_done",
                                     "targetId": item.id,
-                                    "baseUpdatedAt": item.updated_at.isoformat(),
+                                    "expectedRowVersion": int(item.row_version),
                                     "payload": {"done": True, "reason": "已采购"},
                                 }
                             ],
@@ -1899,8 +1898,8 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 self.assertTrue(any(asset.source == MediaSource.UPLOAD for asset in synced_food_assets))
                 self.assertTrue(any(asset.source == MediaSource.AI and asset.reference_media_id == recipe_reference.id for asset in synced_food_assets))
 
-        def test_target_bound_operation_approvals_create_retry_on_stale_base_updated_at(self) -> None:
-            stale_base_updated_at = "2026-01-01T00:00:00Z"
+        def test_target_bound_operation_approvals_create_retry_on_stale_expected_row_version(self) -> None:
+            stale_expected_row_version = 999
             with self.SessionLocal() as db:
                 food = db.scalar(select(Food).where(Food.id == "food-tomato"))
                 ingredient = db.scalar(select(Ingredient).where(Ingredient.id == "ingredient-tomato"))
@@ -1987,7 +1986,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "ingredient_profile_operation.v1",
                             "action": "update",
                             "targetId": ingredient.id,
-                            "baseUpdatedAt": stale_base_updated_at,
+                            "expectedRowVersion": stale_expected_row_version,
                             "payload": {
                                 "name": ingredient.name,
                                 "category": ingredient.category,
@@ -2008,7 +2007,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "food_profile_operation.v1",
                             "action": "update",
                             "targetId": food.id,
-                            "baseUpdatedAt": stale_base_updated_at,
+                            "expectedRowVersion": stale_expected_row_version,
                             "payload": {
                                 "name": food.name,
                                 "type": "selfMade",
@@ -2035,7 +2034,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "recipe_operation.v1",
                             "action": "update",
                             "targetId": recipe.id,
-                            "baseUpdatedAt": stale_base_updated_at,
+                            "expectedRowVersion": stale_expected_row_version,
                             "payload": {
                                 "title": recipe.title,
                                 "servings": 2,
@@ -2064,7 +2063,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "set_status",
                                     "targetId": plan.id,
-                                    "baseUpdatedAt": stale_base_updated_at,
+                                    "expectedRowVersion": stale_expected_row_version,
                                     "payload": {"status": "skipped", "reason": "冲突测试"},
                                 }
                             ],
@@ -2080,7 +2079,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "set_done",
                                     "targetId": shopping.id,
-                                    "baseUpdatedAt": stale_base_updated_at,
+                                    "expectedRowVersion": stale_expected_row_version,
                                     "payload": {"done": True, "reason": "冲突测试"},
                                 }
                             ],
@@ -2094,7 +2093,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "meal_log_operation.v1",
                             "action": "update_details",
                             "targetId": meal_log.id,
-                            "baseUpdatedAt": stale_base_updated_at,
+                            "expectedRowVersion": stale_expected_row_version,
                             "payload": {"notes": "冲突测试", "participantUserIds": [self.user.id], "mood": "", "mediaIds": []},
                         },
                     ),
@@ -2105,7 +2104,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "draftType": "recipe_cook",
                             "schemaVersion": "recipe_cook_operation.v2",
                             "recipeId": recipe.id,
-                            "baseUpdatedAt": stale_base_updated_at,
+                            "expectedRowVersion": stale_expected_row_version,
                             "servings": 1,
                             "date": date.today().isoformat(),
                             "mealType": "dinner",
@@ -2187,7 +2186,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "set_status",
                                     "targetId": item.id,
-                                    "baseUpdatedAt": "2026-01-01T00:00:00Z",
+                                    "expectedRowVersion": 999,
                                     "payload": {"status": "skipped", "reason": "今晚外出"},
                                 }
                             ],
@@ -2334,7 +2333,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 {
                                     "action": "delete",
                                     "targetId": item.id,
-                                    "baseUpdatedAt": item.updated_at.isoformat(),
+                                    "expectedRowVersion": int(item.row_version),
                                 },
                             ],
                         },
@@ -2403,7 +2402,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "meal_log_operation.v1",
                             "action": "update_details",
                             "targetId": meal_log.id,
-                            "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                            "expectedRowVersion": int(meal_log.row_version),
                             "payload": {
                                 "participantUserIds": [self.user.id, friend.id],
                                 "notes": "补充后的备注",
@@ -2487,7 +2486,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "meal_log_operation.v1",
                             "action": "rate_food",
                             "targetId": meal_log.id,
-                            "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                            "expectedRowVersion": int(meal_log.row_version),
                             "payload": {
                                 "foodEntryRatings": [{"id": entry.id, "rating": 4.5}],
                             },
@@ -2567,7 +2566,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "meal_log_operation.v1",
                             "action": "update_details",
                             "targetId": meal_log.id,
-                            "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                            "expectedRowVersion": int(meal_log.row_version),
                             "payload": {
                                 "participantUserIds": [self.user.id],
                                 "notes": "补充后的备注",
@@ -2649,7 +2648,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         "schemaVersion": "meal_log_operation.v1",
                         "action": "update_composition",
                         "targetId": meal_log.id,
-                        "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                        "expectedRowVersion": int(meal_log.row_version),
                         "payload": {
                             "foods": [
                                 {
@@ -2737,7 +2736,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     payload={
                         "action": "update_composition",
                         "targetId": meal_log.id,
-                        "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                        "expectedRowVersion": int(meal_log.row_version),
                         "payload": {
                             "foods": [
                                 {
@@ -2784,7 +2783,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload=approval_payload,
-                        assert_updated_at_matches=lambda **_kwargs: None,
                     )
 
         def test_meal_log_composition_executor_updates_entries_without_changing_food_stock(self) -> None:
@@ -2844,7 +2842,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     payload={
                         "action": "update_composition",
                         "targetId": meal_log.id,
-                        "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                        "expectedRowVersion": int(meal_log.row_version),
                         "payload": {
                             "foods": [
                                 {
@@ -2868,7 +2866,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload=normalized,
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
 
                 db.refresh(bread)
@@ -2939,7 +2936,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "meal_log_operation.v1",
                             "action": "rate_food",
                             "targetId": meal_log.id,
-                            "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                            "expectedRowVersion": int(meal_log.row_version),
                             "payload": {
                                 "foodEntryRatings": [{"id": entry.id, "rating": 4.5}],
                             },
@@ -3013,7 +3010,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             payload={
                                 "action": "update_details",
                                 "targetId": meal_log.id,
-                                "baseUpdatedAt": meal_log.updated_at.isoformat(),
+                                "expectedRowVersion": int(meal_log.row_version),
                                 "payload": {
                                     "participantUserIds": [self.user.id],
                                     "notes": "锁序验证",
@@ -3021,7 +3018,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                     "mediaIds": [],
                                 },
                             },
-                            assert_updated_at_matches=lambda **_kwargs: None,
                         )
             self.assertEqual(lock_calls, ["food", "meal_log"])
 
@@ -3048,7 +3044,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "mediaIds": [],
                         },
                     },
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
                 db.commit()
                 self.assertEqual(len(entity_ids), 1)
@@ -3114,7 +3109,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "food_profile_operation.v1",
                             "action": "update",
                             "targetId": food.id,
-                            "baseUpdatedAt": food.updated_at.isoformat(),
+                            "expectedRowVersion": int(food.row_version),
                             "payload": {
                                 "name": "蓝莓酸奶升级版",
                                 "type": "readyMade",
@@ -3213,7 +3208,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "food_profile_operation.v1",
                             "action": "set_favorite",
                             "targetId": food.id,
-                            "baseUpdatedAt": food.updated_at.isoformat(),
+                            "expectedRowVersion": int(food.row_version),
                             "payload": {"favorite": True},
                         },
                     },
@@ -3299,7 +3294,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "ingredient_profile_operation.v1",
                             "action": "update",
                             "targetId": ingredient.id,
-                            "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                            "expectedRowVersion": int(ingredient.row_version),
                             "payload": {
                                 "name": "希腊酸奶",
                                 "category": "乳品",
@@ -3361,7 +3356,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         "schemaVersion": "ingredient_profile_operation.v1",
                         "action": "update",
                         "targetId": ingredient.id,
-                        "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                        "expectedRowVersion": int(ingredient.row_version),
                         "payload": {
                             "name": "香菜",
                             "category": "蔬菜",
@@ -3426,7 +3421,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         "schemaVersion": "ingredient_profile_operation.v1",
                         "action": "transition_tracking_mode",
                         "targetId": ingredient.id,
-                        "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                        "expectedRowVersion": int(ingredient.row_version),
                         "payload": {
                             "target_mode": "not_track_quantity",
                             "presence_resolution": {
@@ -3506,7 +3501,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     payload={
                         "action": "transition_tracking_mode",
                         "targetId": ingredient.id,
-                        "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                        "expectedRowVersion": int(ingredient.row_version),
                         "payload": {
                             "target_mode": "not_track_quantity",
                             "presence_resolution": {
@@ -3562,7 +3557,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload=approval_payload,
-                        assert_updated_at_matches=lambda **_kwargs: None,
                     )
 
         def test_ingredient_tracking_transition_executor_reuses_atomic_transition_service(self) -> None:
@@ -3610,7 +3604,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     payload={
                         "action": "transition_tracking_mode",
                         "targetId": ingredient.id,
-                        "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                        "expectedRowVersion": int(ingredient.row_version),
                         "payload": {
                             "target_mode": "not_track_quantity",
                             "presence_resolution": {
@@ -3631,7 +3625,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload=normalized,
-                    assert_updated_at_matches=lambda **_kwargs: None,
                 )
 
                 db.refresh(ingredient)
@@ -3674,7 +3667,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             "schemaVersion": "ingredient_profile_operation.v1",
                             "action": "update",
                             "targetId": ingredient.id,
-                            "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                            "expectedRowVersion": int(ingredient.row_version),
                             "payload": {
                                 "name": "葱花",
                                 "category": "蔬菜",
@@ -3717,7 +3710,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         payload={
                             "action": "update",
                             "targetId": ingredient.id,
-                            "baseUpdatedAt": ingredient.updated_at.isoformat(),
+                            "expectedRowVersion": int(ingredient.row_version),
                             "payload": {
                                 "name": "蒜末",
                                 "category": "蔬菜",
@@ -3730,7 +3723,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 "media_ids": [],
                             },
                         },
-                        assert_updated_at_matches=lambda actual, expected, label: None,
                     )
 
                 self.assertEqual(

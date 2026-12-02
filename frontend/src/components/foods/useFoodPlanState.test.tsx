@@ -56,6 +56,7 @@ const planItem: FoodPlanItem = {
   meal_type: 'dinner',
   note: '',
   status: 'planned',
+  row_version: 3,
   created_at: '2026-06-01T00:00:00.000Z',
   updated_at: '2026-06-01T00:00:00.000Z',
 };
@@ -73,7 +74,6 @@ function makeCreatedMeal(overrides: Partial<MealLog> = {}): MealLog {
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     row_version: 1,
     created_at: '2026-07-15T00:00:00.000Z',
     updated_at: '2026-07-15T00:00:00.000Z',
@@ -273,7 +273,7 @@ describe('useFoodPlanState completion', () => {
     });
 
     expect(completeFoodPlanItem).toHaveBeenCalledWith(planItem.id, {
-      food_plan_item_base_updated_at: planItem.updated_at,
+      expected_food_plan_item_row_version: planItem.row_version,
     });
     expect(onMealRecorded).toHaveBeenCalledWith(createdMeal, planItem);
     expect(publishRecordResult).not.toHaveBeenCalled();
@@ -298,7 +298,7 @@ describe('useFoodPlanState completion', () => {
     });
 
     expect(completeFoodPlanItem).toHaveBeenCalledWith(planItem.id, {
-      food_plan_item_base_updated_at: planItem.updated_at,
+      expected_food_plan_item_row_version: planItem.row_version,
       target_meal_log_id: 'meal-existing',
       expected_meal_log_row_version: 3,
     });
@@ -338,5 +338,139 @@ describe('useFoodPlanState completion', () => {
 
     expect(onStartRecipe).toHaveBeenCalledWith('recipe-1', 'plan-recipe');
     expect(completeFoodPlanItem).not.toHaveBeenCalled();
+  });
+
+  it('forwards expected_row_version when updating and deleting a plan detail item', async () => {
+    const updateFoodPlanItem = vi.fn(async () => ({ ...planItem, row_version: 4 }));
+    const deleteFoodPlanItem = vi.fn(async () => undefined);
+    renderPlanState({
+      updateFoodPlanItem,
+      deleteFoodPlanItem,
+    });
+
+    act(() => {
+      latestPlanState!.openPlanDetail(planItem);
+    });
+    act(() => {
+      latestPlanState!.setPlanDetailForm({
+        planDate: '2026-07-18',
+        mealType: 'lunch',
+        note: '  少放盐  ',
+        baseRowVersion: planItem.row_version,
+      });
+    });
+
+    await act(async () => {
+      await latestPlanState!.submitPlanDetail({
+        preventDefault: vi.fn(),
+      } as unknown as Parameters<PlanState['submitPlanDetail']>[0]);
+    });
+
+    expect(updateFoodPlanItem).toHaveBeenCalledWith(planItem.id, {
+      plan_date: '2026-07-18',
+      meal_type: 'lunch',
+      note: '少放盐',
+      expected_row_version: 3,
+    });
+
+    await act(async () => {
+      await latestPlanState!.deletePlanDetail(planItem);
+    });
+
+    expect(deleteFoodPlanItem).toHaveBeenCalledWith(planItem.id, 3);
+  });
+
+  it('syncs non-editing detail form on server refresh before entering edit mode', async () => {
+    const updateFoodPlanItem = vi.fn(async () => ({ ...planItem, row_version: 5 }));
+    const v1: FoodPlanItem = { ...planItem, plan_date: '2026-07-18', meal_type: 'dinner', note: '原备注', row_version: 1 };
+    const v2: FoodPlanItem = { ...v1, plan_date: '2026-07-19', meal_type: 'lunch', note: '改成明天午饭', row_version: 2 };
+    renderPlanState({ foodPlanItems: [v1], updateFoodPlanItem });
+
+    act(() => {
+      latestPlanState!.openPlanDetail(v1);
+    });
+    expect(latestPlanState!.planDetailForm).toMatchObject({
+      planDate: '2026-07-18',
+      mealType: 'dinner',
+      note: '原备注',
+      baseRowVersion: 1,
+    });
+
+    // Server item refreshes while modal is open in view mode (isEditing === false).
+    renderPlanState({ foodPlanItems: [v2], updateFoodPlanItem });
+    act(() => {
+      latestPlanState!.setIsPlanDetailEditing(true);
+    });
+    expect(latestPlanState!.planDetailForm).toEqual({
+      planDate: '2026-07-19',
+      mealType: 'lunch',
+      note: '改成明天午饭',
+      baseRowVersion: 2,
+    });
+  });
+
+  it('keeps draft baseRowVersion pinned during concurrent refresh so sibling note edits are preserved', async () => {
+    const updateFoodPlanItem = vi.fn(async () => ({ ...planItem, row_version: 3 }));
+    const v1: FoodPlanItem = { ...planItem, plan_date: '2026-07-18', meal_type: 'dinner', note: '旧备注', row_version: 1 };
+    const v2: FoodPlanItem = { ...v1, note: '家人新备注', row_version: 2 };
+    renderPlanState({ foodPlanItems: [v1], updateFoodPlanItem });
+
+    act(() => {
+      latestPlanState!.openPlanDetail(v1);
+    });
+    act(() => {
+      latestPlanState!.setIsPlanDetailEditing(true);
+    });
+    act(() => {
+      latestPlanState!.setPlanDetailForm({
+        ...latestPlanState!.planDetailForm,
+        mealType: 'lunch',
+      });
+    });
+
+    // Family member saves a new note (v2) and React Query refreshes foodPlanItems while editing.
+    renderPlanState({ foodPlanItems: [v2], updateFoodPlanItem });
+
+    // Submitting without reloading MUST still send baseRowVersion=1 (not 2), preventing silent clobber.
+    await act(async () => {
+      await latestPlanState!.submitPlanDetail({
+        preventDefault: vi.fn(),
+      } as unknown as Parameters<PlanState['submitPlanDetail']>[0]);
+    });
+    expect(updateFoodPlanItem).toHaveBeenLastCalledWith(v1.id, {
+      plan_date: '2026-07-18',
+      meal_type: 'lunch',
+      note: '旧备注',
+      expected_row_version: 1,
+    });
+
+    // After reloading latest into edit mode and re-applying mealType='lunch', the family note is preserved at v2.
+    act(() => {
+      latestPlanState!.setIsPlanDetailEditing(true);
+      latestPlanState!.reloadPlanDetailForm();
+    });
+    expect(latestPlanState!.planDetailForm).toEqual({
+      planDate: '2026-07-18',
+      mealType: 'dinner',
+      note: '家人新备注',
+      baseRowVersion: 2,
+    });
+    act(() => {
+      latestPlanState!.setPlanDetailForm({
+        ...latestPlanState!.planDetailForm,
+        mealType: 'lunch',
+      });
+    });
+    await act(async () => {
+      await latestPlanState!.submitPlanDetail({
+        preventDefault: vi.fn(),
+      } as unknown as Parameters<PlanState['submitPlanDetail']>[0]);
+    });
+    expect(updateFoodPlanItem).toHaveBeenLastCalledWith(v1.id, {
+      plan_date: '2026-07-18',
+      meal_type: 'lunch',
+      note: '家人新备注',
+      expected_row_version: 2,
+    });
   });
 });

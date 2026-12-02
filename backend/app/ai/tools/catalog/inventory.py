@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.ai.tools.base import ToolContext, ToolDefinition
-from app.ai.tools.catalog.common import decimal_text, entity_media_map, first_entity_media, register_tool
+from app.ai.tools.catalog.common import decimal_text, entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_inventory_operation_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import (
@@ -28,34 +28,9 @@ from app.services.inventory_overview import build_inventory_overview
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
 
 
-INVENTORY_SUMMARY_OUTPUT = {
-    "type": "object",
-    "required": ["queryFocus", "availableCount", "expiringCount", "expiredCount", "lowStockCount", "foodStockCount", "items", "card"],
-    "additionalProperties": False,
-    "properties": {
-        "queryFocus": {"type": "string", "enum": ["overview"]},
-        "availableCount": {"type": "integer", "minimum": 0},
-        "expiringCount": {"type": "integer", "minimum": 0},
-        "expiredCount": {"type": "integer", "minimum": 0},
-        "lowStockCount": {"type": "integer", "minimum": 0},
-        "foodStockCount": {"type": "integer", "minimum": 0},
-        "items": {"type": "array", "items": {"type": "object"}},
-        "card": {
-            "type": "object",
-            "required": ["id", "type", "title", "data"],
-            "properties": {
-                "id": {"type": "string"},
-                "type": {"type": "string", "enum": ["inventory_summary"]},
-                "title": {"type": "string"},
-                "data": {"type": "object"},
-            },
-        },
-    },
-}
-
 INVENTORY_ITEM_OUTPUT = {
     "type": "object",
-    "required": ["id", "sourceType", "ingredientId", "foodId", "inventoryItemId", "name", "quantity", "unit", "status", "displayStatus", "quantityTrackingMode"],
+    "required": ["id", "sourceType", "ingredientId", "foodId", "inventoryItemId", "name", "quantity", "unit", "status", "displayStatus", "quantityTrackingMode", "rowVersion"],
     "properties": {
         "id": {"type": "string"},
         "sourceType": {"type": "string", "enum": ["ingredient", "food"]},
@@ -74,7 +49,33 @@ INVENTORY_ITEM_OUTPUT = {
         "lowStockThreshold": {"type": ["string", "null"]},
         "purchaseDate": {"type": "string"},
         "storageLocation": {"type": ["string", "null"]},
+        "rowVersion": {"type": "integer", "minimum": 1},
         "suggestedAction": {"type": "string", "enum": ["consume", "dispose", "restock"]},
+    },
+}
+
+INVENTORY_SUMMARY_OUTPUT = {
+    "type": "object",
+    "required": ["queryFocus", "availableCount", "expiringCount", "expiredCount", "lowStockCount", "foodStockCount", "items", "card"],
+    "additionalProperties": False,
+    "properties": {
+        "queryFocus": {"type": "string", "enum": ["overview"]},
+        "availableCount": {"type": "integer", "minimum": 0},
+        "expiringCount": {"type": "integer", "minimum": 0},
+        "expiredCount": {"type": "integer", "minimum": 0},
+        "lowStockCount": {"type": "integer", "minimum": 0},
+        "foodStockCount": {"type": "integer", "minimum": 0},
+        "items": {"type": "array", "items": INVENTORY_ITEM_OUTPUT},
+        "card": {
+            "type": "object",
+            "required": ["id", "type", "title", "data"],
+            "properties": {
+                "id": {"type": "string"},
+                "type": {"type": "string", "enum": ["inventory_summary"]},
+                "title": {"type": "string"},
+                "data": {"type": "object"},
+            },
+        },
     },
 }
 
@@ -131,6 +132,7 @@ def inventory_record(
         "lowStockThreshold": decimal_text(item.low_stock_threshold) if item.low_stock_threshold is not None else None,
         "purchaseDate": item.purchase_date.isoformat(),
         "storageLocation": item.storage_location,
+        "rowVersion": row_version_int(item.row_version),
     }
     if suggested_action:
         record["suggestedAction"] = suggested_action
@@ -180,6 +182,7 @@ def inventory_state_record(
         "lowStockThreshold": None,
         "purchaseDate": state.purchase_date.isoformat() if state.purchase_date else "",
         "storageLocation": state.storage_location,
+        "rowVersion": row_version_int(state.row_version),
     }
     if suggested_action:
         record["suggestedAction"] = suggested_action
@@ -213,6 +216,7 @@ def overview_inventory_record(row: dict[str, Any]) -> dict[str, Any]:
         "lowStockThreshold": None,
         "purchaseDate": "",
         "storageLocation": row["storage_location"],
+        "rowVersion": row_version_int(row.get("row_version")),
     }
 
 
@@ -665,6 +669,7 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
             "lowStockThreshold": decimal_text(ingredient.default_low_stock_threshold),
             "purchaseDate": "",
             "storageLocation": ingredient.default_storage,
+            "rowVersion": row_version_int(ingredient.row_version),
             "suggestedAction": "restock",
         }
         for ingredient in configured_ingredients

@@ -16,7 +16,6 @@ from app.models.domain import (
     AIOperation,
     Food,
     FoodPlanItem,
-    InventoryDeductionSuggestion,
     InventoryItem,
     MealLog,
     MealLogFood,
@@ -26,7 +25,6 @@ from app.models.domain import (
     RecipeCookLog,
 )
 from app.repos.meal_log_record_operations import MealRecordIdempotencyError
-from app.services.ai_operations.common import assert_updated_at_matches
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.ai_operations.result_projection import (
@@ -66,7 +64,7 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
             "mood": "开心",
             "mediaIds": [],
             "planItemId": None,
-            "planItemBaseUpdatedAt": None,
+            "expectedPlanItemRowVersion": None,
         }
 
     def _execute(self, db, *, payload: dict, key: str = "draft-simple-meal"):
@@ -77,7 +75,6 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload=payload,
-                assert_updated_at_matches=assert_updated_at_matches,
                 operation_idempotency_key=key,
                 conversation_id="conversation-simple-meal",
                 committed_at=NOW,
@@ -244,7 +241,6 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload=replay_payload,
-                    assert_updated_at_matches=assert_updated_at_matches,
                     operation_idempotency_key="canonical-rating",
                     committed_at=NOW,
                     revertible_until=NOW + timedelta(hours=2),
@@ -267,7 +263,6 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload=self._payload(),
-                    assert_updated_at_matches=assert_updated_at_matches,
                     operation_idempotency_key="invalid-deadline",
                     committed_at=NOW,
                     revertible_until=NOW - timedelta(microseconds=1),
@@ -388,16 +383,6 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                     meal_log_id=meal_id,
                     created_by=self.user.id,
                     updated_by=self.user.id,
-                )
-            ),
-            "inventory": lambda db, meal_id: db.add(
-                InventoryDeductionSuggestion(
-                    id="suggestion-simple-meal-dependent",
-                    meal_log_id=meal_id,
-                    ingredient_name="番茄",
-                    suggested_amount=Decimal("1"),
-                    unit="个",
-                    based_on_food_name="番茄小炒",
                 )
             ),
             "cook": self._add_cook_dependency,

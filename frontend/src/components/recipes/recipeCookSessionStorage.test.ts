@@ -182,7 +182,7 @@ describe('readCookSessionV3', () => {
       source: 'plan',
       planItemId: 'p1',
       completionRequestId: 'cook-plan-1',
-      planItemBaseUpdatedAt: '2026-07-01T00:00:00.000Z',
+      planItemRowVersion: 2,
     });
     const within = memoryStorage({
       [planKey]: JSON.stringify({
@@ -515,7 +515,7 @@ describe('legacy parser and migration', () => {
       source: 'plan',
       planItemId: 'p1',
       completionRequestId: 'cook-404',
-      planItemBaseUpdatedAt: '2026-07-01T00:00:00.000Z',
+      planItemRowVersion: 1,
     });
     const storage = memoryStorage();
     const desc = saveCookSessionV3({
@@ -618,5 +618,103 @@ describe('save and default session', () => {
     expect(readActiveCook(storage, SCOPE)).toEqual(desc);
     // No side effect beyond read — storage unchanged, no task opened.
     expect(Object.keys(storage.data)).toEqual([buildActiveCookDescriptorKey(SCOPE)]);
+  });
+
+  it('restores pre-upgrade V3 plan session with legacy planItemBaseUpdatedAt without crashing and hydrates fresh row_version', () => {
+    const recipe = makeRecipe({
+      steps: [
+        { id: 'step-1', title: '备菜', text: '备菜', icon: 'pan', summary: '', estimated_minutes: null, tip: '', key_points: [] },
+        { id: 'step-2', title: '炖煮', text: '小火炖汤', icon: 'flame', summary: '', estimated_minutes: 15, tip: '', key_points: [] },
+      ],
+    });
+    const planKey = buildCookSessionV3Key(SCOPE, recipe.id, { kind: 'plan', foodPlanItemId: 'plan-legacy-1' });
+    const legacySession = {
+      ...buildDefaultCookSessionV3(recipe, {
+        source: 'plan',
+        planItemId: 'plan-legacy-1',
+        completionRequestId: 'cook-legacy-inflight',
+      }),
+      currentStepIndex: 1,
+      resultNote: '正在炖汤',
+      planItemBaseUpdatedAt: '2026-07-11T10:00:00.000Z',
+    } as Record<string, unknown>;
+    delete legacySession.planItemRowVersion;
+
+    const storage = memoryStorage({
+      [planKey]: JSON.stringify({
+        version: 3,
+        savedAt: NOW_ISO,
+        source: 'plan',
+        planItemId: 'plan-legacy-1',
+        session: legacySession,
+      }),
+    });
+
+    const loaded = loadOrMigrateCookSession({
+      storage,
+      scope: SCOPE,
+      recipe,
+      foodId: 'food-1',
+      source: { kind: 'plan', foodPlanItemId: 'plan-legacy-1' },
+      planItemRowVersion: 3,
+      ownershipVerified: true,
+      now: NOW,
+    });
+
+    expect(loaded.restored).toBe(true);
+    expect(loaded.session.completionRequestId).toBe('cook-legacy-inflight');
+    expect(loaded.session.currentStepIndex).toBe(1);
+    expect(loaded.session.resultNote).toBe('正在炖汤');
+    expect(loaded.session.planItemRowVersion).toBe(3);
+    expect('planItemBaseUpdatedAt' in loaded.session).toBe(false);
+
+    // Persisting back strips legacy planItemBaseUpdatedAt and writes integer planItemRowVersion.
+    saveCookSessionV3({
+      storage,
+      scope: SCOPE,
+      recipeId: recipe.id,
+      session: {
+        ...loaded.session,
+        planItemBaseUpdatedAt: '2026-07-11T10:00:00.000Z',
+      } as never,
+      savedAt: NOW_ISO,
+    });
+    const persisted = JSON.parse(storage.getItem(planKey)!);
+    expect(persisted.session.planItemRowVersion).toBe(3);
+    expect(persisted.session.planItemBaseUpdatedAt).toBeUndefined();
+  });
+
+  it('preserves existing persisted planItemRowVersion over newer launch row_version so OCC detects stale plans', () => {
+    const recipe = makeRecipe();
+    const planKey = buildCookSessionV3Key(SCOPE, recipe.id, { kind: 'plan', foodPlanItemId: 'plan-v2' });
+    const savedSession = buildDefaultCookSessionV3(recipe, {
+      source: 'plan',
+      planItemId: 'plan-v2',
+      planItemRowVersion: 2,
+      completionRequestId: 'cook-preserve-occ',
+    });
+    const storage = memoryStorage({
+      [planKey]: JSON.stringify({
+        version: 3,
+        savedAt: NOW_ISO,
+        source: 'plan',
+        planItemId: 'plan-v2',
+        session: savedSession,
+      }),
+    });
+
+    const loaded = loadOrMigrateCookSession({
+      storage,
+      scope: SCOPE,
+      recipe,
+      foodId: 'food-1',
+      source: { kind: 'plan', foodPlanItemId: 'plan-v2' },
+      planItemRowVersion: 5,
+      ownershipVerified: true,
+      now: NOW,
+    });
+
+    expect(loaded.restored).toBe(true);
+    expect(loaded.session.planItemRowVersion).toBe(2);
   });
 });

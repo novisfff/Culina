@@ -77,7 +77,8 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
         food = self.create_stock_food()
         plan = self.create_plan(food["id"])
         response = self.client.patch(
-            f"/api/food-plan/{plan['id']}", json={"status": "cooked", "note": "不应落库"}
+            f"/api/food-plan/{plan['id']}",
+            json={"status": "cooked", "note": "不应落库", "expected_row_version": plan["row_version"]},
         )
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()["detail"]["code"], "food_plan_completion_required")
@@ -97,7 +98,7 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
                 "operationId": "complete-without-record",
                 "action": "set_status",
                 "targetId": plan["id"],
-                "baseUpdatedAt": plan["updated_at"],
+                "expectedRowVersion": plan["row_version"],
                 "payload": {"status": "cooked"},
             }],
         }
@@ -112,7 +113,6 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload=payload,
-                    assert_updated_at_matches=lambda *_: None,
                 )
             db.rollback()
         self.assertEqual(self.client.get(f"/api/food-plan/{plan['id']}").json()["status"], "planned")
@@ -125,7 +125,7 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
             item.status = "cooked"
             db.commit()
         current = self.client.get(f"/api/food-plan/{plan['id']}").json()
-        payload = {"food_plan_item_base_updated_at": current["updated_at"]}
+        payload = {"expected_food_plan_item_row_version": current["row_version"]}
         first = self.client.post(f"/api/food-plan/{plan['id']}/complete", json=payload)
         self.assertEqual(first.status_code, 200, first.text)
         replay = self.client.post(f"/api/food-plan/{plan['id']}/complete", json=payload)
@@ -149,7 +149,7 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
             "entries": [{"food_id": food["id"], "servings": 1}],
             "plan_item_completions": [{
                 "food_plan_item_id": plan["id"],
-                "food_plan_item_base_updated_at": current["updated_at"],
+                "expected_food_plan_item_row_version": current["row_version"],
             }],
         }
         first = self.client.post("/api/meal-logs/record", json=payload)

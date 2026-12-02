@@ -102,7 +102,10 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
         self.assertEqual(dup.json()["detail"]["existing_plan_item_id"], first["id"])
 
         # Updating note in place does NOT self-conflict.
-        note_update = self.client.patch(f"/api/food-plan/{first['id']}", json={"note": "加个荷包蛋"})
+        note_update = self.client.patch(
+            f"/api/food-plan/{first['id']}",
+            json={"note": "加个荷包蛋", "expected_row_version": first["row_version"]},
+        )
         self.assertEqual(note_update.status_code, 200, note_update.text)
         self.assertEqual(note_update.json()["row_version"], 2)
 
@@ -110,19 +113,25 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
         second_day = self._create_plan(food["id"], plan_date="2026-07-03", meal_type="dinner", note="次日")
         move_conflict = self.client.patch(
             f"/api/food-plan/{second_day['id']}",
-            json={"plan_date": "2026-07-02", "meal_type": "dinner"},
+            json={"plan_date": "2026-07-02", "meal_type": "dinner", "expected_row_version": second_day["row_version"]},
         )
         self.assertEqual(move_conflict.status_code, 409, move_conflict.text)
         self.assertEqual(move_conflict.json()["detail"]["code"], "food_plan_duplicate_planned")
 
         # Once the first item is skipped, a new planned item can occupy that slot.
-        skipped = self.client.patch(f"/api/food-plan/{first['id']}", json={"status": "skipped"})
+        skipped = self.client.patch(
+            f"/api/food-plan/{first['id']}",
+            json={"status": "skipped", "expected_row_version": note_update.json()["row_version"]},
+        )
         self.assertEqual(skipped.status_code, 200, skipped.text)
         replacement = self._create_plan(food["id"], plan_date="2026-07-02", meal_type="dinner", note="重新安排")
         self.assertNotEqual(replacement["id"], first["id"])
 
         # Restoring the skipped item back to planned now conflicts with replacement.
-        restore_conflict = self.client.patch(f"/api/food-plan/{first['id']}", json={"status": "planned"})
+        restore_conflict = self.client.patch(
+            f"/api/food-plan/{first['id']}",
+            json={"status": "planned", "expected_row_version": skipped.json()["row_version"]},
+        )
         self.assertEqual(restore_conflict.status_code, 409, restore_conflict.text)
         self.assertEqual(restore_conflict.json()["detail"]["code"], "food_plan_duplicate_planned")
 
@@ -156,7 +165,6 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                         ],
                         "source": {},
                     },
-                    assert_updated_at_matches=lambda *_: None,
                 )
             db.rollback()
 
@@ -173,7 +181,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                             "operationId": "op-skip",
                             "action": "set_status",
                             "targetId": first["id"],
-                            "baseUpdatedAt": first["updated_at"],
+                            "expectedRowVersion": first["row_version"],
                             "payload": {"status": "skipped", "reason": "重排"},
                         },
                         {
@@ -190,7 +198,6 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                         },
                     ],
                 },
-                assert_updated_at_matches=lambda *_: None,
             )
             db.commit()
             self.assertEqual(len(batch_result["operations"]), 2)
@@ -204,7 +211,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
 
         completed = self.client.post(
             f"/api/food-plan/{plan['id']}/complete",
-            json={"food_plan_item_base_updated_at": plan["updated_at"]},
+            json={"expected_food_plan_item_row_version": plan["row_version"]},
         )
         self.assertEqual(completed.status_code, 200, completed.text)
         meal_log_id = completed.json()["id"]
@@ -213,29 +220,38 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
 
         # REST PATCH status back to planned/skipped is blocked.
         for next_status in ("planned", "skipped"):
-            res = self.client.patch(f"/api/food-plan/{plan['id']}", json={"status": next_status})
+            res = self.client.patch(
+                f"/api/food-plan/{plan['id']}",
+                json={"status": next_status, "expected_row_version": linked_plan["row_version"]},
+            )
             self.assertEqual(res.status_code, 409, res.text)
             self.assertEqual(res.json()["detail"]["code"], "food_plan_item_linked_to_meal_log")
             self.assertEqual(res.json()["detail"]["meal_log_id"], meal_log_id)
 
         # REST PATCH changing food/date/meal_type is blocked.
         for patch_body in (
-            {"food_id": food_b["id"]},
-            {"plan_date": "2026-07-06"},
-            {"meal_type": "lunch"},
+            {"food_id": food_b["id"], "expected_row_version": linked_plan["row_version"]},
+            {"plan_date": "2026-07-06", "expected_row_version": linked_plan["row_version"]},
+            {"meal_type": "lunch", "expected_row_version": linked_plan["row_version"]},
         ):
             res = self.client.patch(f"/api/food-plan/{plan['id']}", json=patch_body)
             self.assertEqual(res.status_code, 409, res.text)
             self.assertEqual(res.json()["detail"]["code"], "food_plan_item_linked_to_meal_log")
 
         # REST PATCH note-only is allowed and preserves meal_log_id & cooked status.
-        note_ok = self.client.patch(f"/api/food-plan/{plan['id']}", json={"note": "吃得很香"})
+        note_ok = self.client.patch(
+            f"/api/food-plan/{plan['id']}",
+            json={"note": "吃得很香", "expected_row_version": linked_plan["row_version"]},
+        )
         self.assertEqual(note_ok.status_code, 200, note_ok.text)
         self.assertEqual(note_ok.json()["status"], "cooked")
         self.assertEqual(note_ok.json()["meal_log_id"], meal_log_id)
 
         # REST DELETE is blocked.
-        delete_res = self.client.delete(f"/api/food-plan/{plan['id']}")
+        delete_res = self.client.delete(
+            f"/api/food-plan/{plan['id']}",
+            params={"expected_row_version": note_ok.json()["row_version"]},
+        )
         self.assertEqual(delete_res.status_code, 409, delete_res.text)
         self.assertEqual(delete_res.json()["detail"]["code"], "food_plan_item_linked_to_meal_log")
 
@@ -246,19 +262,19 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 {
                     "action": "delete",
                     "targetId": plan["id"],
-                    "baseUpdatedAt": refreshed["updated_at"],
+                    "expectedRowVersion": refreshed["row_version"],
                     "payload": {"reason": "清理"},
                 },
                 {
                     "action": "set_status",
                     "targetId": plan["id"],
-                    "baseUpdatedAt": refreshed["updated_at"],
+                    "expectedRowVersion": refreshed["row_version"],
                     "payload": {"status": "planned", "reason": "改回"},
                 },
                 {
                     "action": "update",
                     "targetId": plan["id"],
-                    "baseUpdatedAt": refreshed["updated_at"],
+                    "expectedRowVersion": refreshed["row_version"],
                     "payload": {
                         "date": "2026-07-06",
                         "mealType": "breakfast",
@@ -282,7 +298,6 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload=draft_payload,
-                        assert_updated_at_matches=lambda *_: None,
                     )
                 db.rollback()
 
@@ -292,15 +307,34 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
             row = db.get(FoodPlanItem, legacy["id"])
             row.status = "cooked"
             db.commit()
-        restored = self.client.patch(f"/api/food-plan/{legacy['id']}", json={"status": "planned"})
+        legacy_current = self.client.get(f"/api/food-plan/{legacy['id']}").json()
+        restored = self.client.patch(
+            f"/api/food-plan/{legacy['id']}",
+            json={"status": "planned", "expected_row_version": legacy_current["row_version"]},
+        )
         self.assertEqual(restored.status_code, 200, restored.text)
         self.assertEqual(restored.json()["status"], "planned")
-        self.assertEqual(self.client.delete(f"/api/food-plan/{legacy['id']}").status_code, 204)
+        self.assertEqual(
+            self.client.delete(
+                f"/api/food-plan/{legacy['id']}",
+                params={"expected_row_version": restored.json()["row_version"]},
+            ).status_code,
+            204,
+        )
 
-    def test_optional_expected_row_version_occ_on_patch_and_delete(self) -> None:
+    def test_required_expected_row_version_occ_on_patch_and_delete(self) -> None:
         food = self._create_instant_food("麻酱凉面")
         plan = self._create_plan(food["id"], plan_date="2026-07-06", meal_type="lunch")
         self.assertEqual(plan["row_version"], 1)
+
+        # Omitting expected_row_version on PATCH or DELETE is rejected with 422.
+        missing_patch = self.client.patch(
+            f"/api/food-plan/{plan['id']}",
+            json={"note": "漏传版本"},
+        )
+        self.assertEqual(missing_patch.status_code, 422, missing_patch.text)
+        missing_delete = self.client.delete(f"/api/food-plan/{plan['id']}")
+        self.assertEqual(missing_delete.status_code, 422, missing_delete.text)
 
         # Matching expected_row_version succeeds and increments row_version.
         updated = self.client.patch(
@@ -336,7 +370,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
         self._process_pending_jobs(entity_type="meal_plan", entity_id=plan_1["id"])
         complete_res = self.client.post(
             f"/api/food-plan/{plan_1['id']}/complete",
-            json={"food_plan_item_base_updated_at": plan_1["updated_at"]},
+            json={"expected_food_plan_item_row_version": plan_1["row_version"]},
         )
         self.assertEqual(complete_res.status_code, 200, complete_res.text)
         self.assertGreaterEqual(self._process_pending_jobs(entity_type="meal_plan", entity_id=plan_1["id"]), 1)
@@ -366,7 +400,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": plan_2["id"],
-                        "food_plan_item_base_updated_at": plan_2["updated_at"],
+                        "expected_food_plan_item_row_version": plan_2["row_version"],
                     }
                 ],
             },
@@ -415,10 +449,9 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                     "mood": "",
                     "mediaIds": [],
                     "planItemId": plan_3["id"],
-                    "planItemBaseUpdatedAt": plan_3["updated_at"],
+                    "expectedPlanItemRowVersion": plan_3["row_version"],
                     "foods": [{"foodId": food_3["id"], "name": food_3["name"], "servings": 1, "note": ""}],
                 },
-                assert_updated_at_matches=lambda *_: None,
             )
             db.commit()
             plan_logs = list(
@@ -473,7 +506,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "participant_user_ids": [self.user.id],
                 "allow_partial_inventory_deduction": True,
                 "food_plan_item_id": plan_4["id"],
-                "food_plan_item_base_updated_at": plan_4["updated_at"],
+                "expected_food_plan_item_row_version": plan_4["row_version"],
             },
         )
         self.assertEqual(cook_with_plan.status_code, 200, cook_with_plan.text)
@@ -546,6 +579,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "tips": "",
                 "scene_tags": [],
                 "media_ids": [],
+                "expected_row_version": recipe["row_version"],
             },
         )
         self.assertEqual(recipe_rename.status_code, 200, recipe_rename.text)
@@ -580,7 +614,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 "plan_item_completions": [
                     {
                         "food_plan_item_id": plan_a["id"],
-                        "food_plan_item_base_updated_at": plan_a["updated_at"],
+                        "expected_food_plan_item_row_version": plan_a["row_version"],
                     }
                 ],
             },

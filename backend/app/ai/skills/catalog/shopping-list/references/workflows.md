@@ -21,7 +21,7 @@
 ## 修改购物清单
 
 1. 优先通过 `shopping.read_pending` 或 `shopping.read_by_id` 定位真实购物项。
-2. 修改、恢复待买或删除正式购物项时，生成 `operations` 草稿；每项必须带真实 `targetId`、`baseUpdatedAt` 和可编辑 payload；create/update payload 优先绑定真实 `ingredientId` 或 ready-like 食物 `foodId`，自由文本项可直接编辑 `title`/数量/单位/备注。
+2. 修改、恢复待买或删除正式购物项时，生成 `operations` 草稿；每项必须带真实 `targetId`、`expectedRowVersion`（来自工具返回的 `rowVersion`）和可编辑 payload；create/update payload 优先绑定真实 `ingredientId` 或 ready-like 食物 `foodId`，自由文本项可直接编辑 `title`/数量/单位/备注。
 3. 普通草稿只允许 `set_done.payload.done=false` 恢复待买；新的“买到”请求进入 `inventory_analysis` 的统一入库流程。
 4. 用户修改当前运行中的 `shopping_list` 草稿时，可以基于 artifact 生成新的完整草稿版本，但不能把 `in_run:*` 草稿 ID 当作正式购物项 ID。
 5. 调用 `shopping.create_draft` 返回待确认草稿。

@@ -1,14 +1,45 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { isApiError } from '../../api/request';
 import { invalidateAfterFoodPlanChanged, invalidateAfterFoodPlanCompleted, invalidateAfterFoodSceneChanged } from '../../api/cacheInvalidation';
+
 export function useFoodPlanMutations() {
   const queryClient = useQueryClient();
-  const createFoodPlanItemMutation = useMutation({ mutationFn: api.createFoodPlanItem, onSuccess: async () => invalidateAfterFoodPlanChanged(queryClient) });
-  const updateFoodPlanItemMutation = useMutation({ mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.updateFoodPlanItem>[1] }) => api.updateFoodPlanItem(itemId, payload), onSuccess: async () => invalidateAfterFoodPlanChanged(queryClient) });
-  const deleteFoodPlanItemMutation = useMutation({ mutationFn: api.deleteFoodPlanItem, onSuccess: async () => invalidateAfterFoodPlanChanged(queryClient) });
+  const refreshFoodPlan = async () => invalidateAfterFoodPlanChanged(queryClient);
+  const refreshOnConflict = async (reason: unknown) => {
+    if (isApiError(reason) && reason.status === 409) {
+      await invalidateAfterFoodPlanChanged(queryClient);
+    }
+  };
+  const createFoodPlanItemMutation = useMutation({
+    mutationFn: api.createFoodPlanItem,
+    retry: false,
+    onSuccess: refreshFoodPlan,
+    onError: refreshOnConflict,
+  });
+  const updateFoodPlanItemMutation = useMutation({
+    mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.updateFoodPlanItem>[1] }) =>
+      api.updateFoodPlanItem(itemId, payload),
+    retry: false,
+    onSuccess: refreshFoodPlan,
+    onError: refreshOnConflict,
+  });
+  const deleteFoodPlanItemMutation = useMutation({
+    mutationFn: ({ itemId, expectedRowVersion }: { itemId: string; expectedRowVersion: number }) =>
+      api.deleteFoodPlanItem(itemId, expectedRowVersion),
+    retry: false,
+    onSuccess: refreshFoodPlan,
+    onError: refreshOnConflict,
+  });
   const createFoodSceneMutation = useMutation({ mutationFn: api.createFoodScene, onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
   const updateFoodSceneMutation = useMutation({ mutationFn: ({ sceneId, payload }: { sceneId: string; payload: Parameters<typeof api.updateFoodScene>[1] }) => api.updateFoodScene(sceneId, payload), onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
   const deleteFoodSceneMutation = useMutation({ mutationFn: api.deleteFoodScene, onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
-  const completeFoodPlanItemMutation = useMutation({ mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.completeFoodPlanItem>[1] }) => api.completeFoodPlanItem(itemId, payload), onSuccess: async () => invalidateAfterFoodPlanCompleted(queryClient) });
+  const completeFoodPlanItemMutation = useMutation({
+    mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.completeFoodPlanItem>[1] }) =>
+      api.completeFoodPlanItem(itemId, payload),
+    retry: false,
+    onSuccess: async () => invalidateAfterFoodPlanCompleted(queryClient),
+    onError: refreshOnConflict,
+  });
   return { createFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, completeFoodPlanItemMutation };
 }

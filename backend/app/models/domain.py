@@ -438,6 +438,7 @@ class Recipe(AuditMixin, Base):
     difficulty: Mapped[Difficulty] = mapped_column(SqlEnum(Difficulty, native_enum=False), nullable=False)
     tips: Mapped[str] = mapped_column(Text, default="", nullable=False)
     scene_tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     family: Mapped["Family"] = relationship(back_populates="recipes")
     ingredient_items: Mapped[list["RecipeIngredient"]] = relationship(
@@ -456,6 +457,8 @@ class Recipe(AuditMixin, Base):
         cascade="all, delete-orphan",
         order_by=lambda: RecipeCookLog.created_at.desc(),
     )
+
+    __mapper_args__ = {"version_id_col": row_version}
 
 
 class RecipeIngredient(Base):
@@ -624,11 +627,6 @@ class MealLog(AuditMixin, Base):
         cascade="all, delete-orphan",
         order_by="MealLogFood.created_at",
     )
-    deduction_suggestions: Mapped[list["InventoryDeductionSuggestion"]] = relationship(
-        back_populates="meal_log",
-        cascade="all, delete-orphan",
-        order_by="InventoryDeductionSuggestion.created_at",
-    )
 
     __mapper_args__ = {"version_id_col": row_version}
 
@@ -683,20 +681,6 @@ class MealLogRecordOperation(Base):
     reverted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
-
-
-class InventoryDeductionSuggestion(Base):
-    __tablename__ = "inventory_deduction_suggestions"
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("suggestion"))
-    meal_log_id: Mapped[str] = mapped_column(ForeignKey("meal_logs.id", ondelete="CASCADE"), nullable=False, index=True)
-    ingredient_name: Mapped[str] = mapped_column(String(120), nullable=False)
-    suggested_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
-    unit: Mapped[str] = mapped_column(String(32), nullable=False)
-    based_on_food_name: Mapped[str] = mapped_column(String(120), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-
-    meal_log: Mapped["MealLog"] = relationship(back_populates="deduction_suggestions")
 
 
 class MediaAsset(Base):

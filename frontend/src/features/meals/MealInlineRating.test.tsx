@@ -34,7 +34,6 @@ function mealLog(overrides: Partial<MealLog> = {}): MealLog {
     notes: '',
     mood: '',
     photos: [],
-    deduction_suggestions: [],
     row_version: 4,
     created_at: '2026-07-15T11:00:00.000Z',
     updated_at: '2026-07-15T11:00:00.000Z',

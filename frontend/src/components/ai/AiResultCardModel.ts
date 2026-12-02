@@ -1,5 +1,5 @@
+import { isAiCacheScope } from '../../api/aiCacheScopes';
 import type {
-  AiCacheScope,
   AiOperationResultEntity,
   AiOperationResultProjection,
   AiInventoryDisplayStatus,
@@ -65,7 +65,6 @@ const RESULT_STATUSES = new Set<AiOperationResultProjection['result_status']>(['
 const EXECUTION_MODES = new Set<AiOperationResultProjection['execution_mode']>(['manual_approval', 'policy_auto', 'policy_no_change']);
 const OPERATION_STATUSES = new Set<NonNullable<AiOperationResultProjection['operation_status']>>(['pending', 'completed', 'failed', 'reverted']);
 const REVERT_AVAILABILITIES = new Set<AiOperationResultProjection['revert_availability']>(['available', 'expired', 'unsupported', 'blocked', 'reverted']);
-const CACHE_SCOPES = new Set<AiCacheScope>(['food', 'meal_log', 'meal_plan', 'shopping_list', 'inventory', 'ai_conversation']);
 
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
@@ -105,7 +104,7 @@ export function operationResultProjection(card: AiResultCard): AiOperationResult
     || !Array.isArray(data.entities)
     || !data.entities.every(isOperationResultEntity)
     || !Array.isArray(data.cache_scopes)
-    || !data.cache_scopes.every((scope) => CACHE_SCOPES.has(scope as AiCacheScope))
+    || !data.cache_scopes.every(isAiCacheScope)
   ) return null;
   const projection = data as unknown as AiOperationResultProjection;
   if (projection.revert_availability === 'available') {

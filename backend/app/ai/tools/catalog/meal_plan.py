@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.ai.tools.base import ToolContext
-from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool
+from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_meal_plan_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import MEAL_PLAN_DRAFT_SCHEMA, READ_BY_ID_INPUT, draft_input_schema, draft_output_schema
@@ -22,7 +22,7 @@ from app.services.serializers import serialize_food_plan_item
 
 MEAL_PLAN_ITEM_OUTPUT = {
     "type": "object",
-    "required": ["id", "date", "mealType", "title", "foodId", "status"],
+    "required": ["id", "date", "mealType", "title", "foodId", "status", "rowVersion"],
     "properties": {
         "id": {"type": "string"},
         "date": {"type": "string"},
@@ -32,6 +32,7 @@ MEAL_PLAN_ITEM_OUTPUT = {
         "note": {"type": ["string", "null"]},
         "status": {"type": "string"},
         "recipeId": {"type": ["string", "null"]},
+        "rowVersion": {"type": "integer", "minimum": 1},
         "updatedAt": {"type": ["string", "null"]},
     },
 }
@@ -195,6 +196,7 @@ def serialize_meal_plan_tool_item(item: FoodPlanItem) -> dict[str, Any]:
         "note": record["note"],
         "status": record["status"],
         "recipeId": record.get("recipe_id"),
+        "rowVersion": row_version_int(record.get("row_version")),
         "updatedAt": updated_at.isoformat() if hasattr(updated_at, "isoformat") else updated_at,
     }
 

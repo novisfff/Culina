@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.ai.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
-from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool
+from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
 from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
@@ -20,7 +20,7 @@ from app.services.serializers import serialize_food
 
 FOOD_ITEM_OUTPUT = {
     "type": "object",
-    "required": ["id", "name", "type", "category"],
+    "required": ["id", "name", "type", "category", "rowVersion"],
     "properties": {
         "id": {"type": "string"},
         "name": {"type": "string"},
@@ -33,6 +33,7 @@ FOOD_ITEM_OUTPUT = {
         "scene": {"type": ["string", "null"]},
         "recipeId": {"type": ["string", "null"]},
         "routineNote": {"type": ["string", "null"]},
+        "rowVersion": {"type": "integer", "minimum": 1},
         "updatedAt": {"type": ["string", "null"]},
     },
 }
@@ -131,6 +132,7 @@ def _food_search_response(context: ToolContext, foods: list[Food], *, limit: int
                 "scene": item.scene,
                 "recipeId": item.recipe_id,
                 "routineNote": item.routine_note,
+                "rowVersion": row_version_int(item.row_version),
                 "updatedAt": item.updated_at.isoformat() if item.updated_at is not None else None,
             }
             for item in foods
@@ -155,7 +157,12 @@ def food_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str, 
         food_ids=[food.id],
         foods=[food],
     )
-    return {"item": jsonable_encoder(serialize_food(food, media_map))}
+    return {
+        "item": {
+            **jsonable_encoder(serialize_food(food, media_map)),
+            "rowVersion": row_version_int(food.row_version),
+        }
+    }
 
 
 def food_profile_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:

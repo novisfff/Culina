@@ -22,7 +22,7 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 - `create`：食物、日期和餐别明确后生成新记录；`foods[].servings` 必须大于 0，未说明时默认 1 份。
 - 已发生的用餐可选联动成品库存，但必须由用户明确提出或在审批表单主动勾选 `deductStock=true`；默认始终为 `false`。
 - 只有 `readyMade`、`instant`、`packaged` Food 可联动库存；扣减项必须填写与 Food 当前库存完全一致的 `stockUnit` 和大于 0 的 `stockQuantity`。
-- `update`：补充详情使用 `update_details`，评分使用 `rate_food`，纠正实际吃了什么、份数或条目备注使用 `update_composition`；先读取真实记录，新增 Food 还必须逐个通过 `food.search` / `food.read_by_id` 绑定当前家庭真实对象。
+- `update`：补充详情使用 `update_details`，评分使用 `rate_food`，纠正实际吃了什么、份数或条目备注使用 `update_composition`；先读取真实记录（获取整数 `rowVersion`），`update_details` / `update_composition` 必须传入 `targetId` 与 `expectedRowVersion`（`rate_food` 可省略，由服务端按目标当前版本归一化）；新增 Food 还必须逐个通过 `food.search` / `food.read_by_id` 绑定当前家庭真实对象。
 - `mealType` 只能是 `breakfast`、`lunch`、`dinner`、`snack`；评分只能在 0.5 到 5 之间，没有明确评分时留空。
 - `mood` 使用适合展示的短词，不输出长句或营养诊断式评价。
 
@@ -31,7 +31,7 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 - 调用 `food.search` 匹配当前家庭真实 Food；`foods[].foodId` 必须来自工具结果，名称与 ID 对应。
 - 不得仅因 Food 出现在餐食记录中推断扣库存；“吃了”“记录一餐”本身不代表同意修改库存。
 - 联动库存前必须重新读取当前家庭 Food 的真实类型、库存数量和单位；不得使用历史摘要或模型自填的类型、数量、单位。
-- `participantUserIds`、`planItemId` 只来自真实上下文或工具结果，不从文字和历史摘要推断。
+- `participantUserIds`、`planItemId`（及关联计划时的整数 `expectedPlanItemRowVersion`）只来自真实上下文或工具结果，不从文字和历史摘要推断。
 - 当前消息图片只有在用户明确要求作为本次用餐记录照片时，才把 `currentAttachments` 中真实 `mediaId` 写入 `mediaIds`；不得引用历史或跨家庭媒体。
 - 历史记录更新必须先读取详情；需要完整历史 artifact 时调用 `workspace.read_artifact`。
 - `update_composition` 必须提交完整最终 Food 列表，现有条目保留真实 `entryId`，新增条目不填 `entryId`；至少保留一个 Food，同一餐不能重复 Food。组成纠错只修改 MealLog，不补回、追加或重新计算历史库存，也不改变关联计划事实。
@@ -64,4 +64,4 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 - 草稿前说明记录的日期、餐别、Food、份数以及会绑定的当前消息图片；若选择扣库存，同时展示当前库存、`stockQuantity`、`stockUnit` 和审批后预计库存。
 - 组成纠错草稿必须展示更新前后 Food、份数和备注差异，并明确说明不会补回、追加或重新计算历史库存，也不会改变关联计划事实。
 - Food 缺失时说明先确认 Food 资料，再继续记录；不声称已记录成功。
-- “安排并记录”明确说明分步确认顺序，并在 MealLog 阶段尽量关联已确认计划项的真实 `planItemId`。
+- “安排并记录”明确说明分步确认顺序，并在 MealLog 阶段尽量关联已确认计划项的真实 `planItemId` 与 `expectedPlanItemRowVersion`。

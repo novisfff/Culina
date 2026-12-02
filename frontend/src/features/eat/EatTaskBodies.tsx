@@ -14,10 +14,12 @@ import type {
   CookRecipePreviewRequest,
   CookRecipePreviewResponse,
   CookRecipeResponse,
+  UpdateRecipePayload,
 } from '../../api/types/recipe';
 import type {
   Food,
   FoodPlanItem,
+  UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
 import type {
   CompleteFoodPlanItemPayload,
@@ -168,9 +170,9 @@ export function buildEatTaskBodies(args: {
   previewCookRecipe: (recipeId: string, payload: CookRecipePreviewRequest) => Promise<CookRecipePreviewResponse>;
   updateFoodPlanItem: (
     itemId: string,
-    payload: { plan_date?: string; meal_type?: MealType; note?: string },
+    payload: UpdateFoodPlanItemPayload,
   ) => Promise<unknown>;
-  deleteFoodPlanItem: (itemId: string) => Promise<unknown>;
+  deleteFoodPlanItem: (itemId: string, expectedRowVersion: number) => Promise<unknown>;
   createFoodPlanItem: (payload: {
     food_id: string;
     plan_date: string;
@@ -178,7 +180,7 @@ export function buildEatTaskBodies(args: {
     note: string;
   }) => Promise<unknown>;
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<unknown>;
-  updateRecipe: (recipeId: string, payload: RecipePayload) => Promise<unknown>;
+  updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
   updateMealLog: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;
   createShoppingItem: (payload: {
     title: string;
@@ -278,11 +280,19 @@ export function buildEatTaskBodies(args: {
           onClose={args.onClose}
           onUpdate={args.updateFoodPlanItem}
           onDelete={args.deleteFoodPlanItem}
+          onOpenMealRecord={
+            args.onViewMealLog && resolved.item.meal_log_id
+              ? () => {
+                  const mealLogId = resolved.item.meal_log_id;
+                  if (mealLogId) args.onViewMealLog?.(mealLogId);
+                }
+              : undefined
+          }
           onComplete={async (item, target) => {
             // Recipe plan opens cook; non-recipe uses completeFoodPlanItem.
             // Never publishes ordinary record undo (caller may open enrichment).
             const payload: CompleteFoodPlanItemPayload = {
-              food_plan_item_base_updated_at: item.updated_at,
+              expected_food_plan_item_row_version: item.row_version,
               ...(target?.target_meal_log_id
                 ? {
                     target_meal_log_id: target.target_meal_log_id,

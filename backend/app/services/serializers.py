@@ -21,7 +21,6 @@ from app.models.domain import (
     FoodPlanItem,
     Ingredient,
     IngredientInventoryState,
-    InventoryDeductionSuggestion,
     InventoryItem,
     MealLog,
     MediaAsset,
@@ -315,6 +314,7 @@ def serialize_recipe(recipe: Recipe, media_map: dict[tuple[str, str], list[Media
         "scene_tags": list(recipe.scene_tags or []),
         "images": [serialize_media(asset) for asset in media_map.get(("recipe", recipe.id), [])],
         "cook_logs": [serialize_recipe_cook_log(item) for item in list(recipe.cook_logs)[:5]],
+        "row_version": 1 if recipe.row_version is None else int(recipe.row_version),
         "created_at": _utc_datetime(recipe.created_at),
         "updated_at": _utc_datetime(recipe.updated_at),
         "created_by": recipe.created_by,
@@ -427,16 +427,6 @@ def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]
     }
 
 
-def serialize_deduction_suggestion(item: InventoryDeductionSuggestion) -> dict:
-    return {
-        "id": item.id,
-        "ingredient_name": item.ingredient_name,
-        "suggested_amount": _to_float(item.suggested_amount),
-        "unit": item.unit,
-        "based_on_food_name": item.based_on_food_name,
-    }
-
-
 def serialize_meal_log(meal_log: MealLog, media_map: dict[tuple[str, str], list[MediaAsset]]) -> dict:
     return {
         "id": meal_log.id,
@@ -458,7 +448,6 @@ def serialize_meal_log(meal_log: MealLog, media_map: dict[tuple[str, str], list[
         "notes": meal_log.notes,
         "mood": meal_log.mood,
         "photos": [serialize_media(asset) for asset in media_map.get(("meal_log", meal_log.id), [])],
-        "deduction_suggestions": [serialize_deduction_suggestion(item) for item in meal_log.deduction_suggestions],
         "row_version": int(meal_log.row_version),
         "created_at": _utc_datetime(meal_log.created_at),
         "updated_at": _utc_datetime(meal_log.updated_at),

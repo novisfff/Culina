@@ -9,11 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.deps import get_current_auth
 from app.core.enums import ActivityAction, ActivityHighlightKind
-from app.core.utils import create_id, utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.ai.images.jobs import attach_image_generation_job_to_entity
-from app.models.domain import Food, InventoryDeductionSuggestion, MealLog, MealLogFood, Recipe
+from app.models.domain import MealLog, MealLogFood
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.schemas.meal_logs import (
     CreateMealLogRequest,
@@ -47,7 +46,15 @@ from app.services.meal_log_versions import (
     lock_meal_log_write_targets,
     require_meal_log_version,
 )
-from app.services.meal_log_writes import MealEntryWrite, append_meal_log_entries, create_meal_log_with_entries
+from app.services.meal_log_writes import (
+    MEAL_LOG_ENTRY_NOT_FOUND_CODE,
+    MealEntryRatingUpdate,
+    MealEntryWrite,
+    append_meal_log_entries,
+    apply_meal_log_entry_ratings,
+    canonicalize_meal_rating,
+    create_meal_log_with_entries,
+)
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
 from app.services.serializers import serialize_meal_log
@@ -126,34 +133,6 @@ def _raise_meal_log_reference_error(exc: MealLogReferenceError) -> None:
     raise HTTPException(status_code=status_code, detail=meal_log_reference_error_detail(exc)) from exc
 
 
-def _build_deduction_suggestions(db: Session, food_entries: list[MealLogFood]) -> list[InventoryDeductionSuggestion]:
-    suggestions: list[InventoryDeductionSuggestion] = []
-    food_ids = [entry.food_id for entry in food_entries]
-    foods = list(
-        db.scalars(
-            select(Food)
-            .where(Food.id.in_(food_ids))
-            .options(selectinload(Food.recipe).selectinload(Recipe.ingredient_items))
-        )
-    )
-    food_map = {food.id: food for food in foods}
-    for entry in food_entries:
-        food = food_map.get(entry.food_id)
-        if not food or not food.recipe:
-            continue
-        for ingredient in food.recipe.ingredient_items:
-            suggestions.append(
-                InventoryDeductionSuggestion(
-                    id=create_id("suggestion"),
-                    ingredient_name=ingredient.ingredient_name,
-                    suggested_amount=Decimal(str(ingredient.quantity)) * Decimal(str(entry.servings)),
-                    unit=ingredient.unit,
-                    based_on_food_name=food.name,
-                )
-            )
-    return suggestions
-
-
 @router.get("/api/meal-logs", response_model=list[MealLogOut])
 def list_meal_logs(auth: tuple = Depends(get_current_auth), db: Session = Depends(get_db)) -> list[dict]:
     _, membership = auth
@@ -163,7 +142,6 @@ def list_meal_logs(auth: tuple = Depends(get_current_auth), db: Session = Depend
             .where(MealLog.family_id == membership.family_id)
             .options(
                 selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-                selectinload(MealLog.deduction_suggestions),
             )
             .order_by(MealLog.date.desc(), MealLog.created_at.desc())
         )
@@ -187,32 +165,28 @@ def create_meal_log(
             food_ids=[entry.food_id for entry in payload.food_entries],
             participant_user_ids=payload.participant_user_ids,
         )
+        meal_log, _ = create_meal_log_with_entries(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            date=payload.date,
+            meal_type=payload.meal_type,
+            entries=[
+                MealEntryWrite(
+                    food_id=item.food_id,
+                    servings=Decimal(str(item.servings)),
+                    note=item.note,
+                    rating=canonicalize_meal_rating(item.rating),
+                )
+                for item in payload.food_entries
+            ],
+            participant_user_ids=list(references.participant_user_ids),
+            notes=payload.notes,
+            mood=payload.mood,
+        )
     except MealLogReferenceError as exc:
+        db.rollback()
         _raise_meal_log_reference_error(exc)
-
-    meal_log, entries = create_meal_log_with_entries(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-        date=payload.date,
-        meal_type=payload.meal_type,
-        entries=[
-            MealEntryWrite(
-                food_id=item.food_id,
-                servings=Decimal(str(item.servings)),
-                note=item.note,
-                rating=Decimal(str(item.rating)) if item.rating is not None else None,
-            )
-            for item in payload.food_entries
-        ],
-        participant_user_ids=list(references.participant_user_ids),
-        notes=payload.notes,
-        mood=payload.mood,
-    )
-
-    for suggestion in _build_deduction_suggestions(db, entries):
-        suggestion.meal_log_id = meal_log.id
-        db.add(suggestion)
 
     bind_media_assets(db, family_id=membership.family_id, media_ids=payload.media_ids, entity_type="meal_log", entity_id=meal_log.id)
     if payload.pending_image_job_id:
@@ -306,6 +280,9 @@ def patch_meal_log_composition(
                 "message": "食物不存在或不属于当前家庭",
             },
         ) from exc
+    except MealLogReferenceError as exc:
+        db.rollback()
+        _raise_meal_log_reference_error(exc)
     except MealLogConflictError as exc:
         db.rollback()
         _raise_meal_log_conflict(
@@ -383,12 +360,24 @@ def update_meal_log(
     if payload.mood is not None:
         meal_log.mood = payload.mood
     if payload.food_entry_ratings is not None:
-        entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
-        for item in payload.food_entry_ratings:
-            entry = entries_by_id.get(item.id)
-            if entry is None:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Meal food entry not found")
-            entry.rating = item.rating
+        try:
+            apply_meal_log_entry_ratings(
+                db,
+                meal_log=meal_log,
+                ratings=[
+                    MealEntryRatingUpdate(entry_id=item.id, rating=item.rating)
+                    for item in payload.food_entry_ratings
+                ],
+                actor_user_id=user.id,
+            )
+        except MealLogReferenceError as exc:
+            db.rollback()
+            if exc.code == MEAL_LOG_ENTRY_NOT_FOUND_CODE:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Meal food entry not found",
+                ) from exc
+            _raise_meal_log_reference_error(exc)
 
     if payload.media_ids is not None:
         replace_media_assets(

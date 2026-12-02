@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.pool import NullPool, QueuePool
 
 from app.models.domain import (
     Food,
@@ -13,6 +15,35 @@ from app.models.domain import (
     InventoryItem,
     ShoppingListItem,
 )
+
+
+def probe_committed_mysql_ids(db: Session, statement: Any) -> tuple[bool, list[str]]:
+    """Read committed scalar IDs on MySQL without taking gap locks or resetting the session snapshot.
+
+    Returns ``(True, ids)`` when the caller can safely rely on session + probed IDs (including
+    non-MySQL dialects where no separate committed-read probe is required), or ``(False, [])``
+    when on MySQL without spare pool capacity so the caller can fall back to a current locking read.
+    Intended only AFTER the owning parent entity PK is already locked ``FOR UPDATE``.
+    """
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    dialect = getattr(engine, "dialect", None)
+    if getattr(dialect, "name", None) != "mysql":
+        return True, []
+    pool = getattr(engine, "pool", None)
+    if isinstance(pool, QueuePool):
+        max_overflow = getattr(pool, "_max_overflow", 0)
+        if max_overflow >= 0:
+            capacity = pool.size() + max_overflow
+            if capacity <= 1 or pool.checkedout() >= capacity:
+                return False, []
+    elif not isinstance(pool, NullPool):
+        return False, []
+    with engine.connect() as probe_conn:
+        try:
+            return True, [str(value) for value in probe_conn.execute(statement).scalars().all() if value]
+        finally:
+            probe_conn.rollback()
 
 
 class InventoryTargetNotFoundError(ValueError):

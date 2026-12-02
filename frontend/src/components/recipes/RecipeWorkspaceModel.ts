@@ -1019,15 +1019,18 @@ export function buildCookPayload(args: {
   adjustments: string;
   rating: string;
   completionRequestId: string;
-  planItemBaseUpdatedAt?: string | null;
+  planItemRowVersion?: number | null;
   allowPartialInventoryDeduction?: boolean;
   /** Optional target meal when appending to an existing same-date/type meal. */
   targetMealLogId?: string | null;
   expectedMealLogRowVersion?: number | null;
 }): CookRecipeRequest {
-  const planBase = typeof args.planItemBaseUpdatedAt === 'string' ? args.planItemBaseUpdatedAt.trim() : '';
-  if (args.planItemId && !planBase) {
-    // Match backend final contract: plan source requires OCC base. Fail closed in the
+  const planRowVersion =
+    typeof args.planItemRowVersion === 'number' && Number.isInteger(args.planItemRowVersion) && args.planItemRowVersion >= 1
+      ? args.planItemRowVersion
+      : null;
+  if (args.planItemId && planRowVersion == null) {
+    // Match backend final contract: plan source requires integer OCC version. Fail closed in the
     // client instead of POSTing a body that only 422s after the user finishes cooking.
     throw new Error('这项餐食计划的信息已更新，请重新打开后再试。');
   }
@@ -1052,7 +1055,7 @@ export function buildCookPayload(args: {
     completion_request_id: args.completionRequestId,
     food_plan_item_id: args.planItemId ?? undefined,
     ...(args.planItemId
-      ? { food_plan_item_base_updated_at: planBase }
+      ? { expected_food_plan_item_row_version: planRowVersion as number }
       : {}),
     ...(targetMealLogId
       ? {

@@ -9,14 +9,15 @@ import {
   AI_RESULT_CARD_TYPES,
   AI_RESULT_CARD_RENDERERS,
 } from './aiWorkspaceContracts';
+import { AI_CACHE_SCOPES } from '../api/aiCacheScopes';
 import type { AiTaskDraftType } from '../api/types';
 
-function readBackendLiteralValues(typeName: string) {
-  const schemaPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../backend/app/schemas/ai.py');
+function readBackendLiteralValues(typeName: string, relativePath = '../../../backend/app/schemas/ai.py') {
+  const schemaPath = resolve(dirname(fileURLToPath(import.meta.url)), relativePath);
   const source = readFileSync(schemaPath, 'utf8');
   const match = source.match(new RegExp(`${typeName}\\s*=\\s*Literal\\[([^\\]]+)\\]`));
   if (!match) {
-    throw new Error(`Could not find backend Literal ${typeName}`);
+    throw new Error(`Could not find backend Literal ${typeName} in ${relativePath}`);
   }
   return [...match[1].matchAll(/"([^"]+)"/g)].map((item) => item[1]).sort();
 }
@@ -63,6 +64,14 @@ describe('AI workspace contract coverage', () => {
     const backendTypes = readBackendLiteralValues('AITaskDraftType');
     const frontendTypes = readFrontendDraftTypeValues();
     expect(frontendTypes).toEqual(backendTypes);
+  });
+
+  it('keeps frontend and backend cache scopes aligned', () => {
+    const backendScopes = readBackendLiteralValues(
+      'AICacheScope',
+      '../../../backend/app/services/ai_auto_execution/policy_types.py',
+    );
+    expect([...AI_CACHE_SCOPES].sort()).toEqual(backendScopes);
   });
 
   it('includes cancelling and cancelled run and event statuses', () => {
