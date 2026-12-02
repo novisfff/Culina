@@ -1953,15 +1953,15 @@
   display: flex;
   align-items: center;
   width: 100%;
-  border: 1px solid var(--line-normal);
-  border-radius: var(--radius-sm, 10px);
-  background: var(--surface, #ffffff);
-  transition: border-color 180ms ease, box-shadow 180ms ease;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color var(--motion-normal) ease, box-shadow var(--motion-normal) ease;
 }
 
 .ui-quantity-unit-control-group:focus-within {
-  border-color: var(--brand, #c86928);
-  box-shadow: 0 0 0 3px rgba(200, 105, 40, 0.12);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .ui-quantity-unit-number {

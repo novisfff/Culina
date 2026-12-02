@@ -3981,12 +3981,16 @@
 
 .recipe-shopping-candidate-row button:disabled {
   width: auto;
-  min-width: 46px;
-  padding: 0 8px;
-  border-radius: 12px;
-  background: #fff4e8;
+  min-width: 60px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--text-xs);
+  white-space: nowrap;
   cursor: not-allowed;
-  opacity: 0.8;
+  opacity: 0.9;
 }
 
 .recipe-shopping-custom-row {
@@ -4022,6 +4026,14 @@
   border-radius: 10px;
   background: #fff0e4;
   color: #e57526;
+}
+
+.recipe-shopping-modal .recipe-ui-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .recipe-shopping-footer-summary .recipe-ui-icon {
@@ -4087,11 +4099,13 @@
   }
 
   .recipe-shopping-section-head .badge {
-    min-width: 42px;
-    min-height: 42px;
+    min-width: auto;
+    min-height: 28px;
     justify-content: center;
-    padding: 6px 8px;
-    font-size: 0.82rem;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-xs);
+    white-space: nowrap;
   }
 
   .recipe-shopping-draft-list {
@@ -4166,9 +4180,20 @@
   }
 
   .recipe-shopping-draft-row .ui-quantity-unit-field {
-    grid-template-columns: minmax(0, 1fr) minmax(96px, 0.72fr);
-    gap: 8px;
+    gap: 0;
   }
+
+  .recipe-shopping-draft-row .ui-quantity-unit-control-group {
+    min-height: var(--control-height-touch);
+    border-radius: var(--radius-sm);
+  }
+
+  .recipe-shopping-draft-row .ui-quantity-unit-number input,
+  .recipe-shopping-draft-row .ui-quantity-unit-select .ui-dropdown-select-trigger {
+    height: 46px;
+    min-height: 46px;
+  }
+
   .recipe-shopping-presence-control input {
     min-height: 48px;
   }
@@ -4192,27 +4217,38 @@
   .recipe-shopping-candidate-list {
     grid-template-columns: 1fr;
     gap: 8px;
-    max-height: 188px;
+    max-height: 244px;
     overflow: auto;
     padding-right: 2px;
   }
 
   .recipe-shopping-candidate-row {
-    grid-template-columns: 40px minmax(0, 1fr) 44px;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
     gap: 10px;
-    min-height: 56px;
-    padding: 7px 9px;
+    min-height: 60px;
+    padding: 8px 10px;
   }
 
   .recipe-shopping-candidate-media {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-xs);
   }
 
   .recipe-shopping-candidate-row button {
     width: var(--tap-min);
+    min-width: var(--tap-min);
     min-height: var(--tap-min);
+    white-space: nowrap;
+  }
+
+  .recipe-shopping-candidate-row button:disabled {
+    width: auto;
+    min-width: 64px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
   }
 
   .recipe-shopping-custom-row {

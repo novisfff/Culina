@@ -2,15 +2,23 @@ import type { CompositionEventHandler, ReactNode } from 'react';
 import type { Food, FoodPlanItem, MealType, MediaAsset, Recipe } from '../../api/types/food';
 import type { MealLog } from '../../api/types/meal';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import { todayKey } from '../../lib/date';
+import { parseDateKey, parseDateKeyParts, todayKey } from '../../lib/date';
 import { focusMobileInput } from '../../lib/mobileFocus';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, getFoodCoverAsset } from '../../lib/ui';
 import { usePagedList } from '../../hooks/usePagedList';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { OptionChipGroup, SearchField, StateBlock, StatusBadge } from '../ui-kit';
+import { OptionChipGroup, SearchField, StateBlock, StatusBadge, type StatusBadgeTone } from '../ui-kit';
 import { resolveMobileSceneCoverSource } from './FoodMobileSceneModel';
 import { describeExpiry, type FoodCookingSummary } from './FoodWorkspaceHelpers';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
+
+const COMPACT_WEEKDAY_CHARS = ['日', '一', '二', '三', '四', '五', '六'];
+
+function getCookingAvailabilityTone(label: string): StatusBadgeTone {
+  if (label.includes('不足') || label.includes('缺')) return 'warning';
+  if (label.includes('齐') || label.includes('直接') || label.includes('可做')) return 'success';
+  return 'neutral';
+}
 
 function focusMobileFoodSearch() {
   focusMobileInput('mobile-food-search', { containerSelector: '.mobile-food-library-filters' });
@@ -168,6 +176,26 @@ export function FoodMobileView(props: {
             </div>
           </div>
           <p className="mobile-food-week-summary-preview">{weekPlanPreview}</p>
+          {weekDays.length === 7 ? (
+            <div className="mobile-food-week-mini-strip" aria-hidden="true">
+              {weekDays.map((day) => {
+                const { day: dayNumber } = parseDateKeyParts(day.date);
+                const weekdayChar = COMPACT_WEEKDAY_CHARS[parseDateKey(day.date).getDay()];
+                const isToday = day.date === currentDate;
+                const hasItems = day.items.length > 0;
+                return (
+                  <span
+                    key={day.date}
+                    className={`mobile-food-week-mini-day${isToday ? ' is-today' : ''}${hasItems ? ' has-items' : ''}`}
+                  >
+                    <small>{weekdayChar}</small>
+                    <strong>{dayNumber}</strong>
+                    <i />
+                  </span>
+                );
+              })}
+            </div>
+          ) : null}
           <div className="mobile-food-week-summary-actions">
             <button
               type="button"
@@ -295,9 +323,19 @@ export function FoodMobileView(props: {
               const expiryTone = expiryLabel
                 ? (expiryLabel.includes('已过期') || expiryLabel === '今天到期' ? 'danger' as const : 'warning' as const)
                 : null;
-              const labels = (cookingSummary
-                ? [cookingSummary.availabilityLabel, `${cookingSummary.linkedRecipeCard?.recipe.ingredient_items.length ?? 0} 种食材`]
-                : tagLabels.length > 0 ? tagLabels : food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal])
+              const badgeItems: Array<{ label: string; tone: StatusBadgeTone }> = (cookingSummary
+                ? [
+                    {
+                      label: cookingSummary.availabilityLabel,
+                      tone: getCookingAvailabilityTone(cookingSummary.availabilityLabel),
+                    },
+                    {
+                      label: `${cookingSummary.linkedRecipeCard?.recipe.ingredient_items.length ?? 0} 种食材`,
+                      tone: 'neutral' as const,
+                    },
+                  ]
+                : (tagLabels.length > 0 ? tagLabels : food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]))
+                    .map((label) => ({ label, tone: 'neutral' as const }))
               ).slice(0, expiryLabel ? 2 : 3);
               const shoppingEligible = ['readyMade', 'instant', 'packaged'].includes(food.type)
                 || (food.type === 'selfMade' && Boolean(food.recipe_id));
@@ -305,12 +343,13 @@ export function FoodMobileView(props: {
                 <article key={food.id} className="mobile-food-library-card">
                   <div className="mobile-food-library-top">
                     <div className="mobile-food-library-media">
-                      <div className="mobile-food-library-cover">
+                      <div className={`mobile-food-library-cover${cover ? '' : ' is-empty'}`}>
                         <MediaWithPlaceholder
                           src={cover}
                           srcSet={buildMediaSrcSet(coverAsset)}
                           sizes={buildMediaSizes('card')}
                           alt={food.name}
+                          showLabel={false}
                         />
                       </div>
                     </div>
@@ -340,13 +379,13 @@ export function FoodMobileView(props: {
                           ? ['家常菜谱', usageCount > 0 ? `做过 ${usageCount} 次` : cookingSummary.availabilityDetail].join(' · ')
                           : [FOOD_TYPE_LABELS[food.type === 'packaged' ? 'readyMade' : food.type], usageCount > 0 ? `吃过 ${usageCount} 次` : '还没有用餐记录'].join(' · ')}
                       </p>
-                      {(expiryLabel || labels.length > 0) ? (
+                      {(expiryLabel || badgeItems.length > 0) ? (
                         <div className="mobile-food-badge-row">
                           {expiryLabel && expiryTone ? (
                             <StatusBadge tone={expiryTone} size="compact">{expiryLabel}</StatusBadge>
                           ) : null}
-                          {labels.map((label) => (
-                            <StatusBadge key={label} size="compact">{label}</StatusBadge>
+                          {badgeItems.map((badge) => (
+                            <StatusBadge key={badge.label} tone={badge.tone} size="compact">{badge.label}</StatusBadge>
                           ))}
                         </div>
                       ) : null}
