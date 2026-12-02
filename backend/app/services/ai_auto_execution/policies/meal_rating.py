@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.domain import MealLog
+from app.models.domain import MealLog, MealLogFood, RecipeCookLog
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policies._common import (
     active_actor,
@@ -21,9 +21,14 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.meal_log_references import MealLogReferenceError
 from app.services.meal_log_versions import lock_meal_log_write_targets
-from app.services.meal_log_writes import canonicalize_meal_rating
+from app.services.meal_log_writes import (
+    canonicalize_meal_rating,
+    probe_linked_rated_cook_log_recipe_ids,
+    resolve_meal_entry_recipe_id,
+)
 
 
 class MealRatingPolicy:
@@ -119,7 +124,7 @@ class MealRatingPolicy:
         meal_log = context.db.scalar(
             select(MealLog)
             .where(MealLog.family_id == context.family_id, MealLog.id == str(payload.get("targetId") or ""))
-            .options(selectinload(MealLog.food_entries))
+            .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food))
         )
         if meal_log is None:
             return denied()
@@ -139,8 +144,29 @@ class MealRatingPolicy:
         )
         if not requirements_verified(context, requirements):
             return denied("intent_evidence_missing")
+        clear_check_recipe_ids: dict[str, str] = {}
+        for entry_id, rating in requested.items():
+            if rating is None and canonicalize_meal_rating(entries[entry_id].rating) is None:
+                recipe_id = resolve_meal_entry_recipe_id(
+                    context.db,
+                    family_id=context.family_id,
+                    entry=entries[entry_id],
+                )
+                if recipe_id:
+                    clear_check_recipe_ids[entry_id] = recipe_id
+        rated_cook_log_recipe_ids: set[str] = set()
+        if clear_check_recipe_ids:
+            probed, rated_cook_log_recipe_ids = probe_linked_rated_cook_log_recipe_ids(
+                context.db,
+                family_id=context.family_id,
+                meal_log_id=meal_log.id,
+                recipe_ids=list(clear_check_recipe_ids.values()),
+            )
+            if not probed:
+                return denied("no_change_target_lock_unavailable")
         satisfied = [
             canonicalize_meal_rating(entries[entry_id].rating) == rating
+            and clear_check_recipe_ids.get(entry_id) not in rated_cook_log_recipe_ids
             for entry_id, rating in requested.items()
         ]
         if any(satisfied) and not all(satisfied):
@@ -156,4 +182,45 @@ class MealRatingPolicy:
             family_id=context.family_id,
             meal_log_id=meal_log_id,
         )
-        return locked.meal_log.id == meal_log_id
+        if locked.meal_log.id != meal_log_id:
+            return False
+        rating_payload = context.payload.get("payload")
+        ratings = rating_payload.get("foodEntryRatings") if isinstance(rating_payload, dict) else None
+        has_clear_target = isinstance(ratings, list) and any(
+            isinstance(item, dict) and item.get("rating") is None
+            for item in ratings
+        )
+        if not has_clear_target:
+            return True
+        # Preserve Food -> MealLog -> RecipeCookLog lock order without taking
+        # empty-range gap locks when no cook logs exist for this meal.
+        cook_id_stmt = select(RecipeCookLog.id).where(
+            RecipeCookLog.family_id == context.family_id,
+            RecipeCookLog.meal_log_id == meal_log_id,
+        )
+        probed, probed_cook_ids = probe_committed_mysql_ids(context.db, cook_id_stmt)
+        if not probed:
+            return False
+        bind = context.db.get_bind()
+        engine = getattr(bind, "engine", bind)
+        dialect = getattr(engine, "dialect", None)
+        if getattr(dialect, "name", None) == "mysql":
+            candidate_cook_ids = sorted(set(probed_cook_ids))
+        else:
+            candidate_cook_ids = sorted(
+                {str(cook_id) for cook_id in context.db.scalars(cook_id_stmt) if cook_id}
+            )
+        if candidate_cook_ids:
+            list(
+                context.db.scalars(
+                    select(RecipeCookLog)
+                    .where(
+                        RecipeCookLog.family_id == context.family_id,
+                        RecipeCookLog.id.in_(candidate_cook_ids),
+                    )
+                    .order_by(RecipeCookLog.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+        return True

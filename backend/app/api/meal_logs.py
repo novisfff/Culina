@@ -12,7 +12,7 @@ from app.core.enums import ActivityAction, ActivityHighlightKind
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.ai.images.jobs import attach_image_generation_job_to_entity
-from app.models.domain import MealLog, MealLogFood
+from app.models.domain import AIImageGenerationJob, MealLog, MealLogFood
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.schemas.meal_logs import (
     CreateMealLogRequest,
@@ -157,6 +157,17 @@ def create_meal_log(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Food/MediaAsset locks to preserve
+        # global AIImageGenerationJob -> Food -> MealLog -> MediaAsset lock order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == membership.family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     try:
         references = lock_and_validate_meal_log_references(
             db,
@@ -200,8 +211,10 @@ def create_meal_log(
                 entity_type="meal_log",
                 entity_id=meal_log.id,
                 bump_parent=True,
+                locked_target=meal_log,
             )
         except ValueError as exc:
+            db.rollback()
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     log_activity(
@@ -301,6 +314,17 @@ def update_meal_log(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Food -> MealLog FOR UPDATE to
+        # preserve global AIImageGenerationJob -> Food -> MealLog -> MediaAsset order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == membership.family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     try:
         locked = lock_meal_log_write_targets(
             db,
@@ -327,6 +351,7 @@ def update_meal_log(
             exc=exc,
         )
 
+    initial_row_version = int(meal_log.row_version)
     if payload.participant_user_ids is not None or payload.food_entry_ratings is not None:
         # Rating-only updates re-validate actor foods but must not revalidate historical
         # participants (a departed family member would otherwise block ratings).
@@ -359,6 +384,7 @@ def update_meal_log(
         meal_log.notes = payload.notes
     if payload.mood is not None:
         meal_log.mood = payload.mood
+    meal_log.updated_by = user.id
     if payload.food_entry_ratings is not None:
         try:
             apply_meal_log_entry_ratings(
@@ -388,8 +414,12 @@ def update_meal_log(
             entity_id=meal_log.id,
         )
     if payload.pending_image_job_id:
+        if payload.media_ids is not None:
+            # Flush detached media assets before late-bind inspection under autoflush=False.
+            db.flush()
         try:
-            # Outer writer owns the single row_version bump below.
+            # Reuse the already-locked MealLog so outer edits are preserved and
+            # row_version is bumped at most once across the PATCH transaction.
             attach_image_generation_job_to_entity(
                 db,
                 family_id=membership.family_id,
@@ -397,11 +427,14 @@ def update_meal_log(
                 entity_type="meal_log",
                 entity_id=meal_log.id,
                 bump_parent=False,
+                locked_target=meal_log,
             )
         except ValueError as exc:
+            db.rollback()
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-    bump_meal_log_collection(meal_log, user_id=user.id)
+    if int(meal_log.row_version) == initial_row_version and not db.is_modified(meal_log, include_collections=False):
+        bump_meal_log_collection(meal_log, user_id=user.id)
     log_activity(
         db,
         family_id=membership.family_id,

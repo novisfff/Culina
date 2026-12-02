@@ -1009,3 +1009,55 @@ def test_manual_draft_merging_duplicate_items_deduplicates_receipt_items(
         assert business_entity["items"][0]["id"] == entity_ids[0]
         assert business_entity["items"][0]["quantity"] == 5.0
         assert business_entity["items"][0]["reason"] == "早餐；加餐"
+
+
+def test_reopen_completed_ingredient_item_with_reason_syncs_legacy_unit_and_validates_explicit_unit(
+    shopping_api_context: ShoppingApiContext,
+) -> None:
+    with shopping_api_context.SessionLocal() as db:
+        ingredient = db.get(Ingredient, shopping_api_context.ingredient_id)
+        item = db.get(ShoppingListItem, shopping_api_context.item_id)
+        assert ingredient is not None and item is not None
+        item.done = True
+        item.unit = "袋"
+        item.quantity = Decimal("2.00")
+        ingredient.default_unit = "克"
+        ingredient.unit_conversions = []
+        db.commit()
+        row_version = int(item.row_version)
+
+    # Reopening done=False alongside reason normalizes legacy unit "袋" -> "克".
+    ok_res = shopping_api_context.client.patch(
+        f"/api/shopping-list/{shopping_api_context.item_id}",
+        json={
+            "done": False,
+            "reason": "周末做菜补买",
+            "expected_row_version": row_version,
+        },
+    )
+    assert ok_res.status_code == 200, ok_res.text
+    body = ok_res.json()
+    assert body["done"] is False
+    assert body["unit"] == "克"
+    assert body["reason"] == "周末做菜补买"
+
+    # Re-complete with stale unit again, then explicitly submit an unsupported unit:
+    # explicit unit must still be rejected.
+    with shopping_api_context.SessionLocal() as db:
+        item = db.get(ShoppingListItem, shopping_api_context.item_id)
+        assert item is not None
+        item.done = True
+        item.unit = "袋"
+        db.commit()
+        next_version = int(item.row_version)
+
+    bad_unit_res = shopping_api_context.client.patch(
+        f"/api/shopping-list/{shopping_api_context.item_id}",
+        json={
+            "done": False,
+            "reason": "改原因并填错单位",
+            "unit": "升",
+            "expected_row_version": next_version,
+        },
+    )
+    assert bad_unit_res.status_code in {400, 422}, bad_unit_res.text

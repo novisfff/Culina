@@ -15,6 +15,7 @@ from app.models.domain import AIImageGenerationJob, Food, Recipe, RecipeIngredie
 from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.activity import log_activity
 from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.recipe_food_sync import ensure_food_for_recipe
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
@@ -49,6 +50,7 @@ def _attach_recipe_image_job(
     job_id: str,
     recipe_id: str,
     bump_parent: bool = False,
+    locked_recipe: Recipe | None = None,
 ) -> None:
     # Local import breaks the services -> ai.images -> ai -> ai_operations -> services cycle.
     from app.ai.images.jobs import attach_image_generation_job_to_entity
@@ -61,6 +63,7 @@ def _attach_recipe_image_job(
             entity_type="recipe",
             entity_id=recipe_id,
             bump_parent=bump_parent,
+            locked_target=locked_recipe,
         )
     except ValueError as exc:
         raise RecipeMediaJobNotFoundError(str(exc)) from exc
@@ -97,6 +100,33 @@ def _next_updated_at(previous: datetime | None) -> datetime:
     return now
 
 
+def _delete_recipe_children_by_pk(
+    db: Session,
+    model: type[RecipeIngredient] | type[RecipeStep],
+    *,
+    recipe_id: str,
+) -> None:
+    """Delete child rows by PK under a held parent Recipe FOR UPDATE lock.
+
+    Probes committed MySQL IDs so an already-open REPEATABLE READ snapshot cannot
+    miss recently committed child rows, while deleting strictly by PRIMARY KEY
+    avoids non-unique recipe_id secondary-index gap locks across concurrent recipes.
+    """
+    id_stmt = select(model.id).where(model.recipe_id == recipe_id)
+    probed, probed_ids = probe_committed_mysql_ids(db, id_stmt)
+    if probed:
+        candidate_ids = sorted(
+            {
+                *(str(child_id) for child_id in db.scalars(id_stmt) if child_id),
+                *probed_ids,
+            }
+        )
+        if candidate_ids:
+            db.execute(delete(model).where(model.id.in_(candidate_ids)))
+    else:
+        db.execute(delete(model).where(model.recipe_id == recipe_id))
+
+
 def _write_recipe_children(
     db: Session,
     *,
@@ -106,11 +136,8 @@ def _write_recipe_children(
     clear_existing: bool,
 ) -> None:
     if clear_existing:
-        # Use set-based locking DELETEs instead of ORM collection.clear() so an
-        # already-open REPEATABLE READ snapshot cannot miss or collide with
-        # recently committed child rows.
-        db.execute(delete(RecipeIngredient).where(RecipeIngredient.recipe_id == recipe.id))
-        db.execute(delete(RecipeStep).where(RecipeStep.recipe_id == recipe.id))
+        _delete_recipe_children_by_pk(db, RecipeIngredient, recipe_id=recipe.id)
+        _delete_recipe_children_by_pk(db, RecipeStep, recipe_id=recipe.id)
         db.expire(recipe, ["ingredient_items", "steps"])
         db.flush()
 
@@ -177,6 +204,17 @@ def create_recipe(
 
     Never commits; caller owns the surrounding transaction boundary.
     """
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Recipe/Food/MediaAsset locks to
+        # preserve global AIImageGenerationJob -> Recipe -> Food -> MediaAsset order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     normalized_ingredients = normalize_recipe_ingredient_items(
         db,
         family_id=family_id,
@@ -229,6 +267,7 @@ def create_recipe(
             job_id=payload.pending_image_job_id,
             recipe_id=recipe.id,
             bump_parent=False,
+            locked_recipe=recipe,
         )
 
     recipe_summary = _resolve_recipe_summary(activity_summary, recipe, f"新增菜谱 {recipe.title}")
@@ -384,6 +423,7 @@ def update_recipe(
             job_id=payload.pending_image_job_id,
             recipe_id=recipe.id,
             bump_parent=False,
+            locked_recipe=recipe,
         )
 
     if int(recipe.row_version) == initial_row_version and not db.is_modified(recipe, include_collections=False):

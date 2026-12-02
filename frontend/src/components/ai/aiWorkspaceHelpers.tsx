@@ -1,4 +1,5 @@
-import type { AiApprovalRequest, AiChatResponse, AiConversationSnapshot, AiMessage, AiMessagePart, AiResultCard, AiRunEvent } from '../../api/types';
+import { isAiCacheScope } from '../../api/aiCacheScopes';
+import type { AiApprovalRequest, AiCacheScope, AiChatResponse, AiConversationSnapshot, AiMessage, AiMessagePart, AiResultCard, AiRunEvent } from '../../api/types';
 
 export function updateAiConversationSnapshot(
   snapshot: AiConversationSnapshot | undefined,
@@ -39,6 +40,56 @@ export function hasSuccessfulOperationResult(message: AiMessage | null | undefin
   return Boolean(message?.parts.some((part) => (
     part.type === 'result_card' && isSuccessfulOperationResultCard(part.card)
   )));
+}
+
+export function collectSettledOperationCardCacheScopes(card: AiResultCard | null | undefined): AiCacheScope[] {
+  if (!card || card.type !== 'operation_result' || !isSuccessfulOperationResultCard(card)) return [];
+  const data = card.data as Record<string, unknown>;
+  const rawScopes = data.cache_scopes;
+  if (!Array.isArray(rawScopes)) return [];
+  const scopes = new Set<AiCacheScope>();
+  for (const scope of rawScopes) {
+    if (isAiCacheScope(scope)) scopes.add(scope);
+  }
+  return Array.from(scopes);
+}
+
+export function settledOperationResultInvalidationKey(
+  card: AiResultCard,
+  scopes: AiCacheScope[],
+): string {
+  const data = (card.data ?? {}) as Record<string, unknown>;
+  const operationId = String(data.operation_id ?? data.operationId ?? '');
+  const resultStatus = String(data.result_status ?? data.resultStatus ?? '');
+  return `${card.id}:${operationId}:${resultStatus}:${scopes.join(',')}`;
+}
+
+export function collectSettledOperationCards(response: AiChatResponse): AiResultCard[] {
+  const cards: AiResultCard[] = [];
+  for (const part of response.message?.parts ?? []) {
+    if (part.type === 'result_card' && part.card) cards.push(part.card);
+  }
+  for (const card of response.included?.result_cards ?? []) {
+    if (card) cards.push(card);
+  }
+  for (const event of response.timeline_events ?? []) {
+    const part = event.payload?.part;
+    if (part && typeof part === 'object' && !Array.isArray(part) && (part as { type?: unknown }).type === 'result_card') {
+      const card = (part as { card?: AiResultCard }).card;
+      if (card) cards.push(card);
+    }
+  }
+  return cards;
+}
+
+export function collectSettledOperationCacheScopes(response: AiChatResponse): AiCacheScope[] {
+  const scopes = new Set<AiCacheScope>();
+  for (const card of collectSettledOperationCards(response)) {
+    for (const scope of collectSettledOperationCardCacheScopes(card)) {
+      scopes.add(scope);
+    }
+  }
+  return Array.from(scopes);
 }
 
 function comparableOperationResultText(value: unknown) {

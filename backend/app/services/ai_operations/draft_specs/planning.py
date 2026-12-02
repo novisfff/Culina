@@ -227,9 +227,10 @@ def _preview_meal_plan(payload: dict[str, Any]) -> str:
 def _preview_meal_log(payload: dict[str, Any]) -> str:
     if payload.get("action"):
         before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
+        nested = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
         action = str(payload.get("action") or "create")
         action_label = {"create": "创建", "update_details": "补充", "rate_food": "评分", "update_composition": "纠正组成"}.get(action, "处理")
-        label = before.get("date") or payload.get("targetId") or payload.get("date")
+        label = before.get("date") or payload.get("targetId") or payload.get("date") or nested.get("date")
         return f"{action_label}餐食记录 · {label}"
     return f"{payload.get('date')} · {payload.get('mealType')} · {len(payload.get('foods') or [])} 个食物项"
 

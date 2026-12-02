@@ -226,6 +226,7 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
                 user_id=self.user.id,
                 entity_type="recipe",
                 entity_id="recipe-coalesce",
+                target_name="旧菜名",
             )
             second = enqueue_search_index_job(
                 db,
@@ -233,10 +234,76 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
                 user_id=self.user.id,
                 entity_type="recipe",
                 entity_id="recipe-coalesce",
+                target_name="新菜名",
+            )
+            # Under autoflush=False, a third coalesce with empty target_name must not
+            # overwrite the updated target_name via populate_existing=True.
+            third = enqueue_search_index_job(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                entity_type="recipe",
+                entity_id="recipe-coalesce",
+                target_name="",
             )
             db.commit()
 
         self.assertEqual(first.id, second.id)
+        self.assertEqual(first.id, third.id)
+        with self.SessionLocal() as db:
+            persisted = db.get(SearchIndexJob, first.id)
+            assert persisted is not None
+            self.assertEqual(persisted.target_name, "新菜名")
+
+    def test_enqueue_search_index_job_skips_for_update_when_empty_and_falls_back_when_unprobed(
+        self,
+    ) -> None:
+        from sqlalchemy import event
+
+        executed_sql: list[str] = []
+
+        def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+            executed_sql.append(statement)
+
+        with self.SessionLocal() as db:
+            engine = db.get_bind()
+            event.listen(engine, "before_cursor_execute", _capture_sql)
+            try:
+                created = enqueue_search_index_job(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    entity_type="recipe",
+                    entity_id="recipe-empty-zero-lock",
+                    target_name="空集合测试",
+                )
+                db.commit()
+            finally:
+                event.remove(engine, "before_cursor_execute", _capture_sql)
+
+            # Empty candidate set must not issue any PK FOR UPDATE query.
+            self.assertFalse(
+                any("search_index_jobs.id IN" in sql for sql in executed_sql),
+                f"Unexpected PK lock query on empty candidate set: {executed_sql}",
+            )
+
+            # Unprobed fallback ((False, [])) still coalesces to the existing queued job.
+            with patch(
+                "app.services.search.jobs.probe_committed_mysql_ids",
+                return_value=(False, []),
+            ):
+                reused = enqueue_search_index_job(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    entity_type="recipe",
+                    entity_id="recipe-empty-zero-lock",
+                    target_name="回退合并测试",
+                )
+                db.commit()
+
+            self.assertEqual(reused.id, created.id)
+            self.assertEqual(reused.target_name, "回退合并测试")
 
     def test_recovery_requeues_stale_canonical_jobs_without_provider_state(self) -> None:
         stale_delta = -(JOB_LOCK_STALE_AFTER + timedelta(minutes=1))

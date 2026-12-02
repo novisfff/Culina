@@ -66,10 +66,9 @@ describe('MealInlineRating', () => {
     expect(onRate).toHaveBeenCalledWith(
       expect.objectContaining({
         expected_row_version: 4,
-        food_entry_ratings: expect.arrayContaining([
-          expect.objectContaining({ id: 'entry-1' }),
-          expect.objectContaining({ id: 'entry-2' }),
-        ]),
+        food_entry_ratings: [
+          { id: 'entry-1', rating: 3 },
+        ],
       }),
     );
   });
