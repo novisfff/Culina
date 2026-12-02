@@ -15,6 +15,7 @@ from app.core.enums import (
     InventoryOperationStatus,
     InventoryOperationType,
     InventoryStatus,
+    InventoryTargetType,
 )
 from app.core.utils import create_id
 from app.models.domain import Ingredient, InventoryItem, InventoryOperation
@@ -297,6 +298,8 @@ def dispose_inventory_quantity(
         raise ValueError("请填写销毁原因")
 
     if already_locked:
+        if item.target_type != InventoryTargetType.INGREDIENT.value or item.ingredient_id is None:
+            raise ValueError("库存批次不存在或不属于当前家庭")
         ingredient = item.ingredient
         if ingredient is None or ingredient.id != item.ingredient_id:
             ingredient = require_ingredient(
@@ -315,6 +318,8 @@ def dispose_inventory_quantity(
                 inventory_item_id=item.id,
                 for_update=False,
             )
+        if provisional.target_type != InventoryTargetType.INGREDIENT.value or provisional.ingredient_id is None:
+            raise ValueError("库存批次不存在或不属于当前家庭")
         locked = lock_inventory_targets(
             db,
             family_id=family_id,

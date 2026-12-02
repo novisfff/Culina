@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, FoodType
@@ -14,6 +15,10 @@ from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.food_stock_quantity import (
     normalize_food_stock_quantity,
     validate_food_stock_quantity_precision,
+)
+from app.services.ingredient_units import (
+    UnitConversionError,
+    validate_unit_conversions,
 )
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
@@ -89,12 +94,30 @@ def resolve_food_stock_quantity(value: float | Decimal | None) -> Decimal | None
     return normalize_food_stock_quantity(quantity)
 
 
+def _normalize_optional_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _resolve_food_threshold(value: float | Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    parsed = Decimal(str(value))
+    if parsed <= 0:
+        raise FoodWriteValidationError("默认低库存提醒值必须大于 0")
+    return parsed.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def _apply_food_payload(
     food: Food,
     payload: CreateFoodRequest | UpdateFoodRequest,
     *,
+    is_create: bool,
     preserve_ready_storage_when_blank: bool = False,
 ) -> None:
+    fields_set = payload.model_fields_set
     next_type = _food_type_value(payload.type)
     flavor_tags = merge_food_tags(payload.flavor_tags)
     food.name = payload.name
@@ -117,19 +140,85 @@ def _apply_food_payload(
     food.repurchase = payload.repurchase
     food.expiry_date = payload.expiry_date
     food.stock_quantity = resolve_food_stock_quantity(payload.stock_quantity)
-    food.stock_unit = payload.stock_unit
-    if not (
-        preserve_ready_storage_when_blank
-        and next_type in READY_LIKE_TYPES
-        and not payload.storage_location
-        and food.storage_location
-    ):
-        food.storage_location = payload.storage_location
+
+    # Expand-phase sync between default_unit/default_storage and legacy stock_unit/storage_location.
+    has_explicit_default_unit = "default_unit" in fields_set and payload.default_unit is not None
+    has_explicit_stock_unit = "stock_unit" in fields_set
+    if has_explicit_default_unit:
+        food.default_unit = payload.default_unit.strip()
+        if has_explicit_stock_unit:
+            food.stock_unit = payload.stock_unit
+        else:
+            food.stock_unit = food.default_unit
+    elif is_create or has_explicit_stock_unit:
+        food.stock_unit = payload.stock_unit
+        food.default_unit = payload.stock_unit.strip()
+
+    has_explicit_default_storage = "default_storage" in fields_set and payload.default_storage is not None
+    has_explicit_storage_location = "storage_location" in fields_set
+    if has_explicit_default_storage:
+        next_default_storage = payload.default_storage.strip()
+        if not (
+            preserve_ready_storage_when_blank
+            and next_type in READY_LIKE_TYPES
+            and not next_default_storage
+            and (food.default_storage or food.storage_location)
+        ):
+            food.default_storage = next_default_storage
+        if has_explicit_storage_location:
+            if not (
+                preserve_ready_storage_when_blank
+                and next_type in READY_LIKE_TYPES
+                and not payload.storage_location
+                and food.storage_location
+            ):
+                food.storage_location = payload.storage_location
+        else:
+            food.storage_location = food.default_storage
+    elif is_create or has_explicit_storage_location:
+        if not (
+            preserve_ready_storage_when_blank
+            and next_type in READY_LIKE_TYPES
+            and not payload.storage_location
+            and food.storage_location
+        ):
+            food.storage_location = payload.storage_location
+        food.default_storage = (food.storage_location or "").strip()
+
+    if is_create or "linked_ingredient_id" in fields_set:
+        food.linked_ingredient_id = _normalize_optional_id(payload.linked_ingredient_id)
+
+    if is_create or "default_low_stock_threshold" in fields_set:
+        food.default_low_stock_threshold = _resolve_food_threshold(payload.default_low_stock_threshold)
+
+    if is_create or "unit_conversions" in fields_set:
+        raw_conversions = [
+            entry.model_dump() for entry in (payload.unit_conversions or [])
+        ]
+        if raw_conversions:
+            try:
+                food.unit_conversions = validate_unit_conversions(food.default_unit, raw_conversions)
+            except UnitConversionError as exc:
+                raise FoodWriteValidationError(str(exc)) from exc
+        else:
+            food.unit_conversions = []
+    elif food.unit_conversions:
+        # Revalidate existing conversions if default_unit changed under a legacy payload.
+        try:
+            food.unit_conversions = validate_unit_conversions(food.default_unit, food.unit_conversions)
+        except UnitConversionError as exc:
+            raise FoodWriteValidationError(str(exc)) from exc
+
     food.favorite = payload.favorite
     food.recipe_id = payload.recipe_id
 
 
 def _apply_self_made_food_profile(food: Food, payload: UpdateFoodRequest) -> None:
+    if (
+        "linked_ingredient_id" in payload.model_fields_set
+        and _normalize_optional_id(payload.linked_ingredient_id) is not None
+    ):
+        raise FoodWriteValidationError("家常菜由菜谱自动同步，不支持关联单一食材")
     flavor_tags = merge_food_tags(payload.flavor_tags)
     food.flavor_tags = flavor_tags
     food.scene_tags = merge_food_tags(
@@ -153,6 +242,24 @@ def _lock_food(db: Session, *, family_id: str, food_id: str) -> Food:
         ).foods[food_id]
     except (InventoryTargetNotFoundError, KeyError) as exc:
         raise FoodNotFoundError("Food not found") from exc
+
+
+def _lock_linked_ingredient_if_present(
+    db: Session,
+    *,
+    family_id: str,
+    linked_ingredient_id: str | None,
+) -> None:
+    if linked_ingredient_id is None:
+        return
+    try:
+        lock_inventory_targets(
+            db,
+            family_id=family_id,
+            ingredient_ids=[linked_ingredient_id],
+        )
+    except InventoryTargetNotFoundError as exc:
+        raise FoodWriteValidationError("关联食材不存在或不属于当前家庭") from exc
 
 
 def _attach_food_image_job(
@@ -196,13 +303,19 @@ def create_food(
 ) -> Food:
     """Create a non-synced Food, bind media/jobs, log activity, and enqueue search indexing."""
     validate_non_synced_food_payload(payload.type, payload.recipe_id)
+    linked_ingredient_id = _normalize_optional_id(payload.linked_ingredient_id)
+    _lock_linked_ingredient_if_present(
+        db,
+        family_id=family_id,
+        linked_ingredient_id=linked_ingredient_id,
+    )
     food = Food(
         id=create_id("food"),
         family_id=family_id,
         created_by=user_id,
         updated_by=user_id,
     )
-    _apply_food_payload(food, payload)
+    _apply_food_payload(food, payload, is_create=True)
     db.add(food)
     db.flush()
     bind_media_assets(
@@ -252,6 +365,23 @@ def update_food(
     activity_summary: str | Callable[[Food], str] | None = None,
 ) -> Food:
     """Lock, validate, update a Food (protecting synced selfMade fields/media), log, and index."""
+    requested_linked_ingredient_id = (
+        _normalize_optional_id(payload.linked_ingredient_id)
+        if "linked_ingredient_id" in payload.model_fields_set
+        else None
+    )
+    # Preserve global lock order: Ingredient -> Food.
+    if requested_linked_ingredient_id is not None:
+        if (
+            db.scalar(select(Food.id).where(Food.family_id == family_id, Food.id == food_id))
+            is None
+        ):
+            raise FoodNotFoundError("Food not found")
+        _lock_linked_ingredient_if_present(
+            db,
+            family_id=family_id,
+            linked_ingredient_id=requested_linked_ingredient_id,
+        )
     food = _lock_food(db, family_id=family_id, food_id=food_id)
     if expected_row_version is not None:
         require_expected_version(
@@ -273,6 +403,7 @@ def update_food(
         _apply_food_payload(
             food,
             payload,
+            is_create=False,
             preserve_ready_storage_when_blank=preserve_ready_storage_when_blank,
         )
         food.updated_by = user_id

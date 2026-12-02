@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.enums import FoodType, InventoryConfirmationSource, MealType
+from app.schemas.ingredients import IngredientUnitConversion
 from app.schemas.media import MediaAssetOut
 from app.schemas.recipes import CookRecipeShortageOut
 
@@ -32,6 +33,11 @@ class FoodOut(BaseModel):
     stock_quantity: float | None = None
     stock_unit: str
     storage_location: str
+    default_unit: str = ""
+    default_storage: str = ""
+    linked_ingredient_id: str | None = None
+    default_low_stock_threshold: float | None = None
+    unit_conversions: list[IngredientUnitConversion] = Field(default_factory=list)
     favorite: bool
     recipe_id: str | None = None
     created_at: datetime
@@ -101,6 +107,11 @@ class CreateFoodRequest(BaseModel):
     stock_quantity: float | None = None
     stock_unit: str = ""
     storage_location: str = ""
+    default_unit: str | None = Field(default=None, max_length=32)
+    default_storage: str | None = Field(default=None, max_length=120)
+    linked_ingredient_id: str | None = Field(default=None, max_length=64)
+    default_low_stock_threshold: float | None = None
+    unit_conversions: list[IngredientUnitConversion] | None = None
     favorite: bool = False
     recipe_id: str | None = None
     media_ids: list[str] = Field(default_factory=list)
@@ -114,6 +125,8 @@ class CreateFoodRequest(BaseModel):
             raise ValueError("价格不能为负数")
         if self.stock_quantity is not None and self.stock_quantity < 0:
             raise ValueError("剩余数量不能为负数")
+        if self.default_low_stock_threshold is not None and self.default_low_stock_threshold <= 0:
+            raise ValueError("默认低库存提醒值必须大于 0")
         return self
 
 

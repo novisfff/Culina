@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import AiMode, FoodType
+from app.core.enums import AiMode, FoodType, InventoryTargetType
 from app.models.domain import Family, Food, Ingredient, IngredientInventoryState, InventoryItem, MealLog, MealLogFood, Recipe
 from app.services.inventory_usage import tracks_quantity
 
@@ -60,7 +60,11 @@ def load_agent_context(
         raw_items = list(
             db.scalars(
                 select(InventoryItem)
-                .where(InventoryItem.family_id == family_id)
+                .where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                    InventoryItem.ingredient_id.is_not(None),
+                )
                 .options(selectinload(InventoryItem.ingredient))
             )
         )

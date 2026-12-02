@@ -154,7 +154,10 @@ def lock_inventory_targets(
                     InventoryItem.family_id == family_id,
                     InventoryItem.id.in_(ordered_inventory_item_ids),
                 )
-                .options(selectinload(InventoryItem.ingredient))
+                .options(
+                    selectinload(InventoryItem.ingredient),
+                    selectinload(InventoryItem.food),
+                )
                 .order_by(InventoryItem.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)

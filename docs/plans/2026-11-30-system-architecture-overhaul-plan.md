@@ -1,6 +1,6 @@
 # Culina 系统架构与业务逻辑全面整改方案
 
-> **状态**：`M0`（`M0-01` ~ `M0-06`）已于 PR #153（`1ea5c5da`）合入 `main`；`M1` 已拆解为 12 个单域可控小 PR（`PR-M1-01` ~ `PR-M1-06C`）逐步推进，其中 `PR-M1-01` 已于 PR #154（`005754b2`）合入，当前正在落地 **`PR-M1-02A`**；`M2` ~ `M5` 同步按小 PR 地图分步实施（`M4` 阶段一已于 PR #155 合入）。
+> **状态**：`M0`（#153）、`M1`（`PR-M1-01` ~ `PR-M1-06C` + 后置审计修复 #170）与 `M4`（#155/#156/#159/#162）均已合入 `main`；当前进入 **`M2`**（拆解为 10 个单域可控小 PR：`PR-M2-01` ~ `PR-M2-06`，严格遵循 Expand → Backfill → Switch → Contract），正在落地 **`PR-M2-01`**。
 > **背景与范围**：基于全仓后端领域、AI 运行时、安全/检索/部署和前端交互审计形成 6 个递进里程碑（28 个原子任务），聚焦收口双写、统一库存模型、精简过度设计与改善移动端/离线体验；不在单次 PR 中跨里程碑混改。
 > **方案目标**：不是继续往系统里叠新层，而是通过 **6 个递进里程碑（M0 → M5）、28 个按依赖排序的原子任务**，一次性解决审计暴露的 P0/P1 故障、三套库存本体分裂、REST/AI 双写漂移、AI 高摩擦审批、企业级计费倒挂和前端双树/伪离线问题，实现**业务逻辑收口、系统净复杂度显著下降**。
 
@@ -159,7 +159,8 @@ flowchart TD
 | **PR-M1-05B** | M1-05 | 统一 `AICacheScope` 单一事实源 + 补齐 `"recipe"` 与撤销作用域动态推导（前后端锁步） | 前后端 | PR-M1-05A | `[x] 已合入 (#166)` |
 | **PR-M1-06A** | M1-06 | OCC 基础层：`recipes.row_version` 迁移 + `bump_recipe_collection` + 全量 AI 读工具暴露 `rowVersion`（Expand） | 迁移+前后端 | PR-M1-05A | `[x] 已合入 (#167)` |
 | **PR-M1-06B** | M1-06 | REST 餐食计划完成、做菜完成与菜谱更新切换整数 `expected_row_version`（含旧 `localStorage` 会话兼容） | 前后端 | PR-M1-03B, 06A | `[x] 已合入 (#168)` |
-| **PR-M1-06C** | M1-06 | AI 全链路切换 `expectedRowVersion` + 升级 `commit_coordinator` 重试校验 + 删旧时间戳 OCC 代码（Contract） | 后端 AI+测试 | PR-M1-06A, 06B | `[x] 本 PR 落地` |
+| **PR-M1-06C** | M1-06 | AI 全链路切换 `expectedRowVersion` + 升级 `commit_coordinator` 重试校验 + 删旧时间戳 OCC 代码（Contract） | 后端 AI+测试 | PR-M1-06A, 06B | `[x] 已合入 (#169)` |
+| **M1 后置修复** | M1 收口 | 10 项外审问题 + 3 轮双审计与 MySQL 8.4 并发死锁/快照加固 | 前后端 | PR-M1-06C | `[x] 已合入 (#170)` |
 
 ### M1-01｜收口 `Food` 写入内核与 `Recipe ↔ Food` 同步契约
 - **新建**：`backend/app/services/food_writes.py`（提供 `create_food`、`update_food`、`set_food_favorite`）。
@@ -220,21 +221,38 @@ flowchart TD
 
 ## 五、Milestone 2（M2）：核心领域模型重构——统一库存批次 + 统一撤销 + 生命周期 + 分页
 
-> **目标**：根治“三套库存本体分裂”“无归档/无成员退场”“全表无分页”三大长期瓶颈。严格按 **Expand → Backfill → Switch → Contract** 四步推进。
+> **目标**：根治“三套库存本体分裂”“无归档/无成员退场”“全表无分页”三大长期瓶颈。严格按 **Expand → Backfill → Switch → Contract** 四步推进，共拆解为 **10 个可控小 PR（`PR-M2-01` ～ `PR-M2-06`）**、**4 个 Alembic 迁移**。
+
+### M2 小 PR 执行进度表（10 个小 PR）
+
+| 编号 | 对应任务 | 核心主题 | 迁移 | 依赖 | 状态 |
+| --- | --- | --- | :---: | --- | --- |
+| **PR-M2-01** | M2-01 | `inventory_items` + `foods`（含 `default_unit`/`default_storage`）+ `meal_log_record_operations` 扩展、幂等 Backfill 与 `ingredient_id` NULL 隔离守卫 | Mig 1 (`j3e4f5a6b7c8`) | M1 (#170) | `[x] 本 PR 落地` |
+| **PR-M2-02A** | M2-02 | 统一库存批次核心读写同源 Switch（库存/入库/盘点后端/概览/序列化/搜索/AI 读） | 无 | PR-M2-01 | `[ ] 待开始` |
+| **PR-M2-02B** | M2-02 | 餐食/计划完成扣成品库存（含 `linked_ingredient_id` 与撤销联动）+ AI `inventory_operation` 成品化 + 盘点多批次前端 | 无 | PR-M2-02A | `[ ] 待开始` |
+| **PR-M2-02C** | M2-02 | 首页临期提醒纳入成品食物 + 3 个临期操作接口泛化支持 `food_id` + 食材页计数隔离 | 无 | PR-M2-02A | `[ ] 待开始` |
+| **PR-M2-03** | M2-03 | Contract 纯减法：删除 `foods` 7 个旧库存列与 `food_stock.py` + AI Skill/契约与前端档案去库存旁路 | Mig 2 | PR-M2-02B, 02C | `[ ] 待开始` |
+| **PR-M2-04A** | M2-04 | 直接 REST 写口补 `InventoryOperation` 台账 + 统一 1h 撤销窗 + REST 快记纯净守卫 + `AIRevertCoordinator` 锁序/权限/扫描修复 | 无 | PR-M2-03 | `[ ] 待开始` |
+| **PR-M2-04B** | M2-04 | 新增 `RecipeCookLog` 整单撤销（批次+餐食+计划全回滚 + 下游过滤 `reverted` + 前端撤销 UI） | Mig 3 | PR-M2-04A | `[ ] 待开始` |
+| **PR-M2-05A** | M2-05 | DB 强约束 + `foods/ingredients/recipes` 软归档闭环 + `ActivityAction.DELETE/ARCHIVE` 与消除 4 处重复动态 | Mig 4 | PR-M2-04B | `[ ] 待开始` |
+| **PR-M2-05B** | M2-05 | 成员停用/移除/转交 Owner/重置密码 + CLI + Refresh Token 复用吊销 + 家庭/成员忌口接入推荐引擎 | 无 | PR-M2-05A | `[ ] 待开始` |
+| **PR-M2-06** | M2-06 | `inventory`/`shopping-list`/`meal-logs` 分页与默认窗口 + 推荐/发现/洞察 SQL 下推 + 活跃撤销索引化 + 搜索 `total` 修正 | 无 | PR-M2-05B | `[ ] 待开始` |
 
 ### M2-01｜统一库存批次模型：Expand + Backfill（按决策 D1）
 - **Schema 设计（Alembic Migration 1）**：
   1. 扩展 `inventory_items` 表：
-     - 新增 `target_type`（枚举 `'ingredient' | 'food'`，默认 `'ingredient'`）；
-     - 新增 `food_id`（FK `foods.id ON DELETE CASCADE`，可空，建索引 `(family_id, food_id)`）；
+     - 新增 `target_type`（`'ingredient' | 'food'`，默认 `'ingredient'`）；
+     - 新增 `food_id`（FK `foods.id ON DELETE CASCADE`，可空，建索引 `(family_id, food_id)` 与 `(family_id, target_type)`）；
      - 将 `ingredient_id` 改为可空；
      - 增加数据库 `CheckConstraint`：`(target_type = 'ingredient' AND ingredient_id IS NOT NULL AND food_id IS NULL) OR (target_type = 'food' AND food_id IS NOT NULL AND ingredient_id IS NULL)`；
      - 增加数量防负约束：`quantity >= 0 AND consumed_quantity >= 0 AND disposed_quantity >= 0 AND consumed_quantity + disposed_quantity <= quantity`。
   2. 扩展 `foods` 表：
+     - 新增 `default_unit`（由 `TRIM(stock_unit)` 回填）与 `default_storage`（由 `TRIM(storage_location)` 回填），使成品档案与 `Ingredient` 完全对称并支撑 `unit_conversions` 及 0 库存默认配置；
      - 新增可选 `linked_ingredient_id`（FK `ingredients.id ON DELETE SET NULL`），解决牛奶/鸡蛋/豆腐等双角色项联动；
-     - 新增可选 `default_low_stock_threshold`（`Numeric(10, 2)`）与 `unit_conversions`（`JSON`，默认空数组），让成品食物支持低库存提醒和单位换算（如箱↔盒）。
-  3. 编写幂等 Backfill 迁移脚本：将所有现有 `foods.stock_quantity > 0` 的成品/速食/包装记录迁移为对应的 `inventory_items(target_type='food', food_id=food.id)` 初始批次，保留 `expiry_date`、`storage_location`、`inventory_last_confirmed_*` 事实，并输出前后总量对账断言。
-- **验收**：在真实 MySQL 执行 `alembic upgrade head` 与对账脚本，确认历史库存数量/过期日 100% 守恒。
+     - 新增可选 `default_low_stock_threshold`（`Numeric(10, 2)`，非负约束）与 `unit_conversions`（`JSON`，默认空数组），让成品食物支持低库存提醒和单位换算（如箱↔盒）。
+  3. 扩展 `meal_log_record_operations` 表：新增可选 `inventory_operation_id`（FK `inventory_operations.id ON DELETE SET NULL`），为 `PR-M2-02B` 记餐扣库撤销联动预留外键。
+  4. 编写幂等 Backfill 迁移脚本：将所有现有 `foods.stock_quantity > 0` 的成品/速食/包装记录迁移为对应的 `inventory_items(target_type='food', food_id=food.id)` 初始批次，保留 `expiry_date`、`storage_location`、`inventory_last_confirmed_*` 事实，并输出前后总量与过期日守恒断言。
+- **验收**：在 SQLite 与真实 MySQL 8.4 执行 `alembic upgrade head` 与对账脚本，确认历史库存数量/过期日 100% 守恒，且既有只认 `ingredient_id` 的查询不会因回填成品批次报错或串行。
 
 ### M2-02｜统一库存读写与业务闭环：Switch
 - **整改方案**：
@@ -414,4 +432,4 @@ flowchart TD
 
 ### 后续推进节奏
 
-`M0`（`M0-01` ~ `M0-06`）已于 PR #153 合入 `main`。`M1`（`PR-M1-01` ~ `PR-M1-06C`，共 12 个小 PR）已随本 PR 全部落地收口，完成全链路 Domain Write Service 收口与整数 `row_version` OCC 统一。进入 `M2`–`M4` 前确认第二节的 4 项架构决策（`D1–D4`），后续持续按小 PR 地图逐步推进。
+`M0`（#153）、`M1`（`PR-M1-01` ~ `PR-M1-06C` + 后置审计修复 #170）与 `M4`（#155/#156/#159/#162）已全部合入 `main`。当前已正式启动 **`M2`**（10 个小 PR），自 `PR-M2-01` 起按依赖顺序持续推进。
