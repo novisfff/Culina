@@ -7,7 +7,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects import mysql
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.sql.expression import ClauseElement
 
 from app.core.enums import (
     ActivityAction,
@@ -35,6 +37,20 @@ from app.core.enums import (
     UserRole,
 )
 from app.core.utils import create_id, utcnow
+
+
+class _EmptyJsonArrayDefault(ClauseElement):
+    """Dialect-aware empty JSON array server default ('[]' on SQLite, (JSON_ARRAY()) on MySQL)."""
+
+
+@compiles(_EmptyJsonArrayDefault)
+def _compile_empty_json_array_default(element: _EmptyJsonArrayDefault, compiler: Any, **kw: Any) -> str:
+    return "'[]'"
+
+
+@compiles(_EmptyJsonArrayDefault, "mysql")
+def _compile_empty_json_array_default_mysql(element: _EmptyJsonArrayDefault, compiler: Any, **kw: Any) -> str:
+    return "(JSON_ARRAY())"
 
 
 class Base(DeclarativeBase):
@@ -255,7 +271,7 @@ class InventoryItem(AuditMixin, Base):
         ),
         CheckConstraint(
             "quantity >= 0 AND consumed_quantity >= 0 AND disposed_quantity >= 0 "
-            "AND consumed_quantity + disposed_quantity <= quantity",
+            "AND ROUND(consumed_quantity + disposed_quantity, 2) <= ROUND(quantity, 2)",
             name="ck_inventory_items_quantities_valid",
         ),
     )
@@ -629,7 +645,12 @@ class Food(AuditMixin, Base):
         nullable=True,
     )
     default_low_stock_threshold: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
-    unit_conversions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    unit_conversions: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=sa.DefaultClause(_EmptyJsonArrayDefault()),
+        nullable=False,
+    )
     favorite: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recipe_id: Mapped[str | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")

@@ -311,6 +311,8 @@ def dispose_inventory_quantity(
     else:
         # Discover ingredient_id without locking child first, then lock parent→child.
         provisional = item
+        if provisional.target_type != InventoryTargetType.INGREDIENT.value:
+            raise ValueError("库存批次不存在或不属于当前家庭")
         if provisional.ingredient_id is None:
             provisional = require_inventory_item(
                 db,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import date as date_type, datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import math
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -110,7 +112,7 @@ class CreateFoodRequest(BaseModel):
     default_unit: str | None = Field(default=None, max_length=32)
     default_storage: str | None = Field(default=None, max_length=120)
     linked_ingredient_id: str | None = Field(default=None, max_length=64)
-    default_low_stock_threshold: float | None = None
+    default_low_stock_threshold: float | None = Field(default=None, allow_inf_nan=False)
     unit_conversions: list[IngredientUnitConversion] | None = None
     favorite: bool = False
     recipe_id: str | None = None
@@ -125,8 +127,20 @@ class CreateFoodRequest(BaseModel):
             raise ValueError("价格不能为负数")
         if self.stock_quantity is not None and self.stock_quantity < 0:
             raise ValueError("剩余数量不能为负数")
-        if self.default_low_stock_threshold is not None and self.default_low_stock_threshold <= 0:
-            raise ValueError("默认低库存提醒值必须大于 0")
+        if self.default_low_stock_threshold is not None:
+            if not math.isfinite(self.default_low_stock_threshold):
+                raise ValueError("默认低库存提醒值必须是有限数字")
+            try:
+                quantized = Decimal(str(self.default_low_stock_threshold)).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+            except (InvalidOperation, ValueError) as exc:
+                raise ValueError("默认低库存提醒值格式不正确") from exc
+            if quantized <= Decimal("0.00"):
+                raise ValueError("默认低库存提醒值必须大于 0")
+            if quantized > Decimal("99999999.99"):
+                raise ValueError("默认低库存提醒值超出合法范围")
         return self
 
 

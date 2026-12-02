@@ -249,8 +249,9 @@ def backfill_food_stock_batches(bind: sa.Connection) -> dict[str, Any]:
 
     # Conservation assertion: verify exact quantity and expiry-date parity for every eligible food.
     expected_by_food: dict[str, tuple[Decimal, date | None]] = {
-        str(row["id"]): (_quantize_quantity(row["stock_quantity"]), _coerce_date(row["expiry_date"]))
+        str(row["id"]): (quantized, _coerce_date(row["expiry_date"]))
         for row in eligible_rows
+        if (quantized := _quantize_quantity(row["stock_quantity"])) > 0
     }
     expected_total = sum((qty for qty, _ in expected_by_food.values()), Decimal("0.00"))
 
@@ -309,8 +310,8 @@ def _upgrade_inventory_items(bind: sa.Connection) -> None:
     op.execute(
         """
         UPDATE inventory_items
-        SET quantity = consumed_quantity + disposed_quantity
-        WHERE consumed_quantity + disposed_quantity > quantity
+        SET quantity = ROUND(consumed_quantity + disposed_quantity, 2)
+        WHERE ROUND(consumed_quantity + disposed_quantity, 2) > ROUND(quantity, 2)
         """
     )
 
@@ -325,7 +326,7 @@ def _upgrade_inventory_items(bind: sa.Connection) -> None:
     )
     quantities_expr = (
         "quantity >= 0 AND consumed_quantity >= 0 AND disposed_quantity >= 0 "
-        "AND consumed_quantity + disposed_quantity <= quantity"
+        "AND ROUND(consumed_quantity + disposed_quantity, 2) <= ROUND(quantity, 2)"
     )
 
     if bind.dialect.name == "sqlite":
@@ -389,16 +390,39 @@ def _upgrade_foods(bind: sa.Connection) -> None:
         return
 
     columns = _table_columns(bind, "foods")
-    if "default_unit" not in columns:
-        op.add_column("foods", sa.Column("default_unit", sa.String(length=32), nullable=False, server_default=""))
-    if "default_storage" not in columns:
-        op.add_column("foods", sa.Column("default_storage", sa.String(length=120), nullable=False, server_default=""))
-    if "linked_ingredient_id" not in columns:
-        op.add_column("foods", sa.Column("linked_ingredient_id", sa.String(length=64), nullable=True))
-    if "default_low_stock_threshold" not in columns:
-        op.add_column("foods", sa.Column("default_low_stock_threshold", sa.Numeric(10, 2), nullable=True))
-    if "unit_conversions" not in columns:
-        op.add_column("foods", sa.Column("unit_conversions", sa.JSON(), nullable=True))
+    threshold_expr = "default_low_stock_threshold IS NULL OR default_low_stock_threshold >= 0"
+
+    if bind.dialect.name == "sqlite":
+        # Use in-place ALTER TABLE ADD COLUMN on SQLite instead of batch table recreation:
+        # recreating foods via DROP TABLE triggers inbound ON DELETE CASCADE / SET NULL on
+        # meal_log_foods, food_plan_items, and shopping_list_items when PRAGMA foreign_keys = ON.
+        if "default_unit" not in columns:
+            op.execute("ALTER TABLE foods ADD COLUMN default_unit VARCHAR(32) NOT NULL DEFAULT ''")
+        if "default_storage" not in columns:
+            op.execute("ALTER TABLE foods ADD COLUMN default_storage VARCHAR(120) NOT NULL DEFAULT ''")
+        if "linked_ingredient_id" not in columns:
+            op.execute(
+                "ALTER TABLE foods ADD COLUMN linked_ingredient_id VARCHAR(64) "
+                "REFERENCES ingredients(id) ON DELETE SET NULL"
+            )
+        if "default_low_stock_threshold" not in columns:
+            op.execute(
+                "ALTER TABLE foods ADD COLUMN default_low_stock_threshold NUMERIC(10, 2) "
+                f"CHECK ({threshold_expr})"
+            )
+        if "unit_conversions" not in columns:
+            op.execute("ALTER TABLE foods ADD COLUMN unit_conversions JSON NOT NULL DEFAULT '[]'")
+    else:
+        if "default_unit" not in columns:
+            op.add_column("foods", sa.Column("default_unit", sa.String(length=32), nullable=False, server_default=""))
+        if "default_storage" not in columns:
+            op.add_column("foods", sa.Column("default_storage", sa.String(length=120), nullable=False, server_default=""))
+        if "linked_ingredient_id" not in columns:
+            op.add_column("foods", sa.Column("linked_ingredient_id", sa.String(length=64), nullable=True))
+        if "default_low_stock_threshold" not in columns:
+            op.add_column("foods", sa.Column("default_low_stock_threshold", sa.Numeric(10, 2), nullable=True))
+        if "unit_conversions" not in columns:
+            op.add_column("foods", sa.Column("unit_conversions", sa.JSON(), nullable=True))
 
     op.execute("UPDATE foods SET unit_conversions = '[]' WHERE unit_conversions IS NULL")
     if "stock_unit" in columns:
@@ -422,28 +446,18 @@ def _upgrade_foods(bind: sa.Connection) -> None:
             """
         )
 
-    foreign_keys = _table_foreign_keys(bind, "foods")
-    checks = _table_check_constraints(bind, "foods")
-    threshold_expr = "default_low_stock_threshold IS NULL OR default_low_stock_threshold >= 0"
-
-    if bind.dialect.name == "sqlite":
-        with op.batch_alter_table("foods", recreate="always") as batch_op:
-            batch_op.alter_column("unit_conversions", existing_type=sa.JSON(), nullable=False)
-            if "fk_foods_linked_ingredient_id_ingredients" not in foreign_keys:
-                batch_op.create_foreign_key(
-                    "fk_foods_linked_ingredient_id_ingredients",
-                    "ingredients",
-                    ["linked_ingredient_id"],
-                    ["id"],
-                    ondelete="SET NULL",
-                )
-            if "ck_foods_default_low_stock_threshold_non_negative" not in checks:
-                batch_op.create_check_constraint(
-                    "ck_foods_default_low_stock_threshold_non_negative",
-                    threshold_expr,
-                )
-    else:
-        op.alter_column("foods", "unit_conversions", existing_type=sa.JSON(), nullable=False)
+    if bind.dialect.name != "sqlite":
+        foreign_keys = _table_foreign_keys(bind, "foods")
+        checks = _table_check_constraints(bind, "foods")
+        # Keep expression server_default so rolling upgrades from older app instances
+        # that omit unit_conversions on INSERT INTO foods succeed under MySQL strict mode.
+        op.alter_column(
+            "foods",
+            "unit_conversions",
+            existing_type=sa.JSON(),
+            nullable=False,
+            server_default=sa.text("(JSON_ARRAY())"),
+        )
         if "fk_foods_linked_ingredient_id_ingredients" not in foreign_keys:
             op.create_foreign_key(
                 "fk_foods_linked_ingredient_id_ingredients",
@@ -478,22 +492,34 @@ def _upgrade_meal_log_record_operations(bind: sa.Connection) -> None:
     foreign_keys = _table_foreign_keys(bind, "meal_log_record_operations")
 
     if bind.dialect.name == "sqlite":
-        with op.batch_alter_table("meal_log_record_operations", recreate="always") as batch_op:
-            if "inventory_operation_id" not in columns:
-                batch_op.add_column(sa.Column("inventory_operation_id", sa.String(length=64), nullable=True))
-            if "fk_meal_log_record_operations_inventory_op" not in foreign_keys:
-                batch_op.create_foreign_key(
-                    "fk_meal_log_record_operations_inventory_op",
-                    "inventory_operations",
-                    ["inventory_operation_id"],
-                    ["id"],
-                    ondelete="SET NULL",
-                )
+        if "inventory_operation_id" not in columns:
+            op.execute(
+                "ALTER TABLE meal_log_record_operations ADD COLUMN inventory_operation_id VARCHAR(64) "
+                "REFERENCES inventory_operations(id) ON DELETE SET NULL"
+            )
+        indexes = _table_indexes(bind, "meal_log_record_operations")
+        if "ix_meal_log_record_operations_inventory_op" not in indexes:
+            op.create_index(
+                "ix_meal_log_record_operations_inventory_op",
+                "meal_log_record_operations",
+                ["inventory_operation_id"],
+                unique=False,
+            )
     else:
         if "inventory_operation_id" not in columns:
             op.add_column(
                 "meal_log_record_operations",
                 sa.Column("inventory_operation_id", sa.String(length=64), nullable=True),
+            )
+        # Create explicit index before FK on MySQL so InnoDB reuses it instead of
+        # generating a redundant implicit single-column FK index.
+        indexes = _table_indexes(bind, "meal_log_record_operations")
+        if "ix_meal_log_record_operations_inventory_op" not in indexes:
+            op.create_index(
+                "ix_meal_log_record_operations_inventory_op",
+                "meal_log_record_operations",
+                ["inventory_operation_id"],
+                unique=False,
             )
         if "fk_meal_log_record_operations_inventory_op" not in foreign_keys:
             op.create_foreign_key(
@@ -504,15 +530,6 @@ def _upgrade_meal_log_record_operations(bind: sa.Connection) -> None:
                 ["id"],
                 ondelete="SET NULL",
             )
-
-    indexes = _table_indexes(bind, "meal_log_record_operations")
-    if "ix_meal_log_record_operations_inventory_op" not in indexes:
-        op.create_index(
-            "ix_meal_log_record_operations_inventory_op",
-            "meal_log_record_operations",
-            ["inventory_operation_id"],
-            unique=False,
-        )
 
 
 def upgrade() -> None:
@@ -538,11 +555,8 @@ def downgrade() -> None:
         if bind.dialect.name == "sqlite":
             if "ix_meal_log_record_operations_inventory_op" in indexes:
                 op.drop_index("ix_meal_log_record_operations_inventory_op", table_name="meal_log_record_operations")
-            with op.batch_alter_table("meal_log_record_operations", recreate="always") as batch_op:
-                if "fk_meal_log_record_operations_inventory_op" in foreign_keys:
-                    batch_op.drop_constraint("fk_meal_log_record_operations_inventory_op", type_="foreignkey")
-                if "inventory_operation_id" in columns:
-                    batch_op.drop_column("inventory_operation_id")
+            if "inventory_operation_id" in columns:
+                op.execute("ALTER TABLE meal_log_record_operations DROP COLUMN inventory_operation_id")
         else:
             if "fk_meal_log_record_operations_inventory_op" in foreign_keys:
                 op.drop_constraint(
@@ -564,20 +578,16 @@ def downgrade() -> None:
         if bind.dialect.name == "sqlite":
             if "ix_foods_family_linked_ingredient" in indexes:
                 op.drop_index("ix_foods_family_linked_ingredient", table_name="foods")
-            with op.batch_alter_table("foods", recreate="always") as batch_op:
-                if "ck_foods_default_low_stock_threshold_non_negative" in checks:
-                    batch_op.drop_constraint("ck_foods_default_low_stock_threshold_non_negative", type_="check")
-                if "fk_foods_linked_ingredient_id_ingredients" in foreign_keys:
-                    batch_op.drop_constraint("fk_foods_linked_ingredient_id_ingredients", type_="foreignkey")
-                for column_name in (
-                    "unit_conversions",
-                    "default_low_stock_threshold",
-                    "linked_ingredient_id",
-                    "default_storage",
-                    "default_unit",
-                ):
-                    if column_name in columns:
-                        batch_op.drop_column(column_name)
+            # Drop columns in-place so DROP TABLE foods never cascades inbound child references.
+            for column_name in (
+                "unit_conversions",
+                "default_low_stock_threshold",
+                "linked_ingredient_id",
+                "default_storage",
+                "default_unit",
+            ):
+                if column_name in columns:
+                    op.execute(f"ALTER TABLE foods DROP COLUMN {column_name}")
         else:
             if "ck_foods_default_low_stock_threshold_non_negative" in checks:
                 op.drop_constraint("ck_foods_default_low_stock_threshold_non_negative", "foods", type_="check")

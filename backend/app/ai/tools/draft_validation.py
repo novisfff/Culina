@@ -1076,7 +1076,18 @@ def normalize_food_profile_draft_for_tools(
     ):
         raw_payload["recipe_id"] = existing_food.recipe_id
 
-    food = _strip_transport_fields(CreateFoodRequest.model_validate(raw_payload).model_dump(mode="json"))
+    validated_food = CreateFoodRequest.model_validate(raw_payload)
+    dumped_food = validated_food.model_dump(mode="json")
+    for optional_field in (
+        "default_unit",
+        "default_storage",
+        "linked_ingredient_id",
+        "default_low_stock_threshold",
+        "unit_conversions",
+    ):
+        if optional_field not in validated_food.model_fields_set:
+            dumped_food.pop(optional_field, None)
+    food = _strip_transport_fields(dumped_food)
     if existing_food is not None and is_synced_self_made_food(existing_food):
         validate_synced_food_update_payload(existing_food, food["type"], food.get("recipe_id"))
         recipe_id = food.get("recipe_id")
@@ -1141,6 +1152,14 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
         )
     if isinstance(incoming_payload, dict) and "storage_location" not in incoming_payload and "storageLocation" not in incoming_payload:
         normalized["storage_location"] = before.get("storage_location", "")
+    if (
+        isinstance(incoming_payload, dict)
+        and "stock_unit" not in incoming_payload
+        and "stockUnit" not in incoming_payload
+        and "default_unit" not in incoming_payload
+        and "defaultUnit" not in incoming_payload
+    ):
+        normalized.pop("stock_unit", None)
     return {
         "draftType": "food_profile",
         "schemaVersion": "food_profile_operation.v1",

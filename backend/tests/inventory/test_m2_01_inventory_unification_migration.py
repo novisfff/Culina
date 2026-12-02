@@ -15,10 +15,11 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import create_engine, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 
@@ -32,6 +33,9 @@ from app.ai.tools.catalog.inventory import (
     inventory_read_summary,
     read_inventory,
 )
+from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
+from app.ai.tools.schemas import FOOD_PROFILE_DRAFT_SCHEMA
+from app.ai.tools.validation import validate_json_value
 from app.core.deps import get_current_auth
 from app.core.enums import (
     Difficulty,
@@ -56,6 +60,9 @@ from app.models.domain import (
     Recipe,
     User,
 )
+from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
+from app.services.ai_operations.foods import execute_food_profile_draft
+from app.services.food_writes import FoodWriteValidationError, _resolve_food_threshold, update_food
 from app.services.inventory_expiry_actions import correct_inventory_expiry_date
 from app.services.inventory_operations import dispose_inventory_quantity
 from app.services.inventory_overview import build_inventory_overview
@@ -203,6 +210,36 @@ def _create_pre_m2_01_sqlite_tables(conn: sa.Connection) -> None:
             """
         )
     )
+    conn.execute(
+        sa.text(
+            """
+            CREATE TABLE meal_log_foods (
+                id VARCHAR(64) PRIMARY KEY,
+                food_id VARCHAR(64) NOT NULL REFERENCES foods(id) ON DELETE CASCADE
+            )
+            """
+        )
+    )
+    conn.execute(
+        sa.text(
+            """
+            CREATE TABLE food_plan_items (
+                id VARCHAR(64) PRIMARY KEY,
+                food_id VARCHAR(64) NOT NULL REFERENCES foods(id) ON DELETE CASCADE
+            )
+            """
+        )
+    )
+    conn.execute(
+        sa.text(
+            """
+            CREATE TABLE shopping_list_items (
+                id VARCHAR(64) PRIMARY KEY,
+                food_id VARCHAR(64) NULL REFERENCES foods(id) ON DELETE SET NULL
+            )
+            """
+        )
+    )
 
 
 def test_sqlite_migration_upgrade_backfill_idempotency_conservation_and_downgrade() -> None:
@@ -233,7 +270,8 @@ def test_sqlite_migration_upgrade_backfill_idempotency_conservation_and_downgrad
             {"ts": ts},
         )
 
-        # Seed foods covering packaged (refrigerated + confirmation), instant (frozen), long id, zero stock, and takeout.
+        # Seed foods covering packaged (refrigerated + confirmation), instant (frozen), long id,
+        # zero stock, sub-cent stock with expiry_date (quantizes to 0.00), and takeout.
         conn.execute(
             sa.text(
                 """
@@ -246,15 +284,24 @@ def test_sqlite_migration_upgrade_backfill_idempotency_conservation_and_downgrad
                 ('food-dumpling', 'fam-1', '速冻水饺', 'instant', '2026-09-01', 4.00, '袋', '冷冻', NULL, NULL, NULL, :ts, :ts, 'user-1', 'user-1'),
                 (:long_id, 'fam-1', '即食鸡胸', 'readyMade', NULL, 1.00, '', '冷藏', NULL, NULL, NULL, :ts, :ts, 'user-1', 'user-1'),
                 ('food-empty', 'fam-1', '空酸奶', 'packaged', NULL, 0.00, '杯', '冷藏', NULL, NULL, NULL, :ts, :ts, 'user-1', 'user-1'),
+                ('food-tiny-dust', 'fam-1', '极少量试吃', 'packaged', '2026-08-01', 0.004, '盒', '冷藏', NULL, NULL, NULL, :ts, :ts, 'user-1', 'user-1'),
                 ('food-takeout', 'fam-1', '外卖披萨', 'takeout', NULL, 3.00, '份', '', NULL, NULL, NULL, :ts, :ts, 'user-1', 'user-1')
                 """
             ),
             {"ts": ts, "long_id": long_food_id},
         )
+        # Inbound references to foods with ON DELETE CASCADE / SET NULL must survive SQLite upgrade & downgrade.
+        conn.execute(sa.text("INSERT INTO meal_log_foods (id, food_id) VALUES ('mlf-1', 'food-milk')"))
+        conn.execute(sa.text("INSERT INTO food_plan_items (id, food_id) VALUES ('fpi-1', 'food-milk')"))
+        conn.execute(sa.text("INSERT INTO shopping_list_items (id, food_id) VALUES ('shop-1', 'food-milk')"))
 
         ctx = MigrationContext.configure(conn)
         with Operations.context(ctx):
             migration.upgrade()
+
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM meal_log_foods WHERE food_id = 'food-milk'")).scalar_one() == 1
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM food_plan_items WHERE food_id = 'food-milk'")).scalar_one() == 1
+        assert conn.execute(sa.text("SELECT food_id FROM shopping_list_items WHERE id = 'shop-1'")).scalar_one() == "food-milk"
 
         # Verify schema columns & indexes exist.
         inspector = sa.inspect(conn)
@@ -356,9 +403,26 @@ def test_sqlite_migration_upgrade_backfill_idempotency_conservation_and_downgrad
                     {"ts": ts},
                 )
 
-        # Verify downgrade cleanly reverses everything.
+        # Verify foods CHECK and FK constraints are enforced on SQLite after in-place upgrade.
+        with pytest.raises(IntegrityError):
+            with conn.begin_nested():
+                conn.execute(
+                    sa.text("UPDATE foods SET default_low_stock_threshold = -1 WHERE id = 'food-milk'")
+                )
+        with pytest.raises(IntegrityError):
+            with conn.begin_nested():
+                conn.execute(
+                    sa.text("UPDATE foods SET linked_ingredient_id = 'missing-ing' WHERE id = 'food-milk'")
+                )
+        conn.execute(sa.text("UPDATE foods SET linked_ingredient_id = 'ing-1' WHERE id = 'food-milk'"))
+
+        # Verify downgrade cleanly reverses everything WITHOUT cascading inbound references to foods.
         with Operations.context(ctx):
             migration.downgrade()
+
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM meal_log_foods WHERE food_id = 'food-milk'")).scalar_one() == 1
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM food_plan_items WHERE food_id = 'food-milk'")).scalar_one() == 1
+        assert conn.execute(sa.text("SELECT food_id FROM shopping_list_items WHERE id = 'shop-1'")).scalar_one() == "food-milk"
 
         inspector_after = sa.inspect(conn)
         inv_cols_after = {col["name"]: col for col in inspector_after.get_columns("inventory_items")}
@@ -372,6 +436,13 @@ def test_sqlite_migration_upgrade_backfill_idempotency_conservation_and_downgrad
         assert "unit_conversions" not in food_cols_after
         record_op_cols_after = {col["name"] for col in inspector_after.get_columns("meal_log_record_operations")}
         assert "inventory_operation_id" not in record_op_cols_after
+
+        # Verify re-upgrade after downgrade also preserves inbound child rows and backfills cleanly.
+        with Operations.context(ctx):
+            migration.upgrade()
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM meal_log_foods WHERE food_id = 'food-milk'")).scalar_one() == 1
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM food_plan_items WHERE food_id = 'food-milk'")).scalar_one() == 1
+        assert conn.execute(sa.text("SELECT food_id FROM shopping_list_items WHERE id = 'shop-1'")).scalar_one() == "food-milk"
 
 
 @pytest.fixture()
@@ -646,6 +717,71 @@ def test_orm_check_constraints_enforce_target_xor_and_quantities(
             db.flush()
         db.rollback()
 
+    # 5. SQLite binary floating-point edge case: 0.10 + 0.20 <= 0.30 must pass CHECK (not fail as 0.30000000000000004 > 0.3),
+    # while 0.10 + 0.21 <= 0.30 must still be rejected.
+    with factory() as db:
+        decimal_batch = InventoryItem(
+            id="inv-decimal-dispose",
+            family_id=ids["family_id"],
+            target_type=InventoryTargetType.INGREDIENT.value,
+            ingredient_id=ids["ingredient_id"],
+            food_id=None,
+            quantity=Decimal("0.30"),
+            consumed_quantity=Decimal("0.10"),
+            disposed_quantity=Decimal("0.00"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=date(2026, 12, 1),
+        )
+        db.add(decimal_batch)
+        db.commit()
+
+        dispose_inventory_quantity(
+            db,
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            item=decimal_batch,
+            quantity=Decimal("0.20"),
+            unit="盒",
+            reason="小数清零验证",
+        )
+        db.commit()
+        db.refresh(decimal_batch)
+        assert decimal_batch.disposed_quantity == Decimal("0.20")
+
+        decimal_batch.disposed_quantity = Decimal("0.21")
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()
+
+    # 6. ORM metadata creates DB-level default for foods.unit_conversions (legacy INSERT omitting column succeeds).
+    with factory() as db:
+        now_ts = "2026-12-02 08:00:00+00:00"
+        db.execute(
+            sa.text(
+                """
+                INSERT INTO foods (
+                    id, family_id, name, type, category,
+                    flavor_tags, scene_tags, suitable_meal_types,
+                    source_name, purchase_source, scene, notes, routine_note,
+                    stock_unit, storage_location, favorite, row_version,
+                    created_at, updated_at
+                ) VALUES (
+                    'food-orm-default-check', :fam_id, '默认换算测试', 'packaged', '零食',
+                    '[]', '[]', '[]',
+                    '', '', '', '', '',
+                    '包', '常温', 0, 1,
+                    :now, :now
+                )
+                """
+            ),
+            {"fam_id": ids["family_id"], "now": now_ts},
+        )
+        db.commit()
+        loaded = db.get(Food, "food-orm-default-check")
+        assert loaded is not None
+        assert loaded.unit_conversions == []
+
 
 def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_paths(
     m2_01_env: tuple[sessionmaker[Session], TestClient, dict[str, str]],
@@ -876,6 +1012,254 @@ def test_food_api_supports_new_profile_fields_and_preserves_them_on_legacy_patch
     assert bad_threshold.status_code == 422
 
 
+def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
+    m2_01_env: tuple[sessionmaker[Session], TestClient, dict[str, str]],
+) -> None:
+    sessions, client, ids = m2_01_env
+
+    # 1. Threshold quantization & numeric range guards at schema and service layers.
+    for invalid_threshold in (0.001, 1e8, -0.5):
+        resp = client.post(
+            "/api/foods",
+            json={
+                "name": "异常阈值食物",
+                "type": "packaged",
+                "category": "零食",
+                "default_low_stock_threshold": invalid_threshold,
+            },
+        )
+        assert resp.status_code == 422, (invalid_threshold, resp.text)
+
+    for non_finite in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValidationError):
+            CreateFoodRequest(
+                name="非有限阈值",
+                type=FoodType.PACKAGED,
+                category="零食",
+                default_low_stock_threshold=non_finite,
+            )
+        with pytest.raises(FoodWriteValidationError):
+            _resolve_food_threshold(non_finite)
+
+    for bad_service_val in (0.001, 0.0, 1e8):
+        with pytest.raises(FoodWriteValidationError):
+            _resolve_food_threshold(bad_service_val)
+
+    # 2. Expand-phase stock restock backfills blank default_unit/default_storage so subsequent
+    # PATCH adding unit_conversions succeeds without re-sending default_unit.
+    created = client.post(
+        "/api/foods",
+        json={
+            "name": "纯牛奶",
+            "type": "packaged",
+            "category": "乳制品",
+        },
+    )
+    assert created.status_code == 201, created.text
+    created_body = created.json()
+    food_id = created_body["id"]
+    assert created_body["default_unit"] == ""
+    assert created_body["default_storage"] == ""
+
+    restocked = client.post(
+        f"/api/foods/{food_id}/stock/restock",
+        json={
+            "quantity": 3,
+            "unit": "盒",
+            "storage_location": "冷藏",
+            "expected_row_version": created_body["row_version"],
+        },
+    )
+    assert restocked.status_code == 200, restocked.text
+    restocked_body = restocked.json()
+    assert restocked_body["stock_unit"] == "盒"
+    assert restocked_body["default_unit"] == "盒"
+    assert restocked_body["storage_location"] == "冷藏"
+    assert restocked_body["default_storage"] == "冷藏"
+
+    patched_conv = client.patch(
+        f"/api/foods/{food_id}",
+        json={
+            "name": "纯牛奶",
+            "type": "packaged",
+            "category": "乳制品",
+            "unit_conversions": [{"unit": "箱", "ratio_to_default": 6}],
+            "expected_row_version": restocked_body["row_version"],
+        },
+    )
+    assert patched_conv.status_code == 200, patched_conv.text
+    patched_body = patched_conv.json()
+    assert patched_body["default_unit"] == "盒"
+    assert patched_body["stock_unit"] == "盒"
+    assert patched_body["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 6.0}]
+
+    # 3. preserve_ready_storage_when_blank keeps trimmed default_storage even when storage_location is whitespace.
+    with sessions() as db:
+        food_row = db.get(Food, food_id)
+        assert food_row is not None
+        food_row.linked_ingredient_id = ids["ingredient_id"]
+        food_row.default_low_stock_threshold = Decimal("2.50")
+        db.commit()
+        current_version = food_row.row_version
+
+        updated_row = update_food(
+            db,
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            food_id=food_id,
+            payload=UpdateFoodRequest(
+                name="纯牛奶",
+                type=FoodType.PACKAGED,
+                category="乳制品",
+                storage_location="   ",
+                expected_row_version=current_version,
+            ),
+            preserve_ready_storage_when_blank=True,
+        )
+        db.commit()
+        assert updated_row.storage_location == "冷藏"
+        assert updated_row.default_storage == "冷藏"
+
+        # 4. AI food_profile create & update drafts conform to FOOD_PROFILE_DRAFT_SCHEMA
+        # (additionalProperties=False) and do not wipe existing M2-01 fields on update.
+        create_draft = normalize_food_profile_draft_for_tools(
+            db,
+            family_id=ids["family_id"],
+            payload={
+                "name": "燕麦奶",
+                "type": "readyMade",
+                "category": "饮品",
+                "storage_location": "冷藏",
+            },
+        )
+        validate_json_value(create_draft, FOOD_PROFILE_DRAFT_SCHEMA, location="food_profile.create")
+        for m2_field in (
+            "default_unit",
+            "default_storage",
+            "linked_ingredient_id",
+            "default_low_stock_threshold",
+            "unit_conversions",
+        ):
+            assert m2_field not in create_draft
+
+        update_draft = normalize_food_profile_draft_for_tools(
+            db,
+            family_id=ids["family_id"],
+            payload={
+                "action": "update",
+                "targetId": food_id,
+                "expectedRowVersion": updated_row.row_version,
+                "payload": {
+                    "name": "纯牛奶",
+                    "type": "packaged",
+                    "category": "乳制品",
+                    "notes": "AI 更新备注",
+                },
+            },
+        )
+        validate_json_value(update_draft, FOOD_PROFILE_DRAFT_SCHEMA, location="food_profile.update")
+        for m2_field in (
+            "default_unit",
+            "default_storage",
+            "linked_ingredient_id",
+            "default_low_stock_threshold",
+            "unit_conversions",
+        ):
+            assert m2_field not in update_draft["payload"]
+
+        committed_food = execute_food_profile_draft(
+            db,
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            payload=update_draft,
+        )
+        db.commit()
+        assert committed_food.notes == "AI 更新备注"
+        assert committed_food.linked_ingredient_id == ids["ingredient_id"]
+        assert committed_food.default_low_stock_threshold == Decimal("2.50")
+        assert committed_food.unit_conversions == [{"unit": "箱", "ratio_to_default": 6.0}]
+        assert committed_food.default_unit == "盒"
+        assert committed_food.default_storage == "冷藏"
+
+    # 5. Legacy client editing only notes on a food whose stock_unit/storage_location differ from
+    # its profile default_unit/default_storage (e.g. stock_unit='箱', default_unit='盒', 1箱=12盒)
+    # must NOT overwrite independent profile defaults or raise 400 on duplicate conversion unit.
+    dual_resp = client.post(
+        "/api/foods",
+        json={
+            "name": "整箱酸奶",
+            "type": "packaged",
+            "category": "乳制品",
+            "stock_quantity": 1,
+            "stock_unit": "箱",
+            "storage_location": "常温",
+            "default_unit": "盒",
+            "default_storage": "冷藏",
+            "unit_conversions": [{"unit": "箱", "ratio_to_default": 12}],
+        },
+    )
+    assert dual_resp.status_code == 201, dual_resp.text
+    dual = dual_resp.json()
+    assert dual["stock_unit"] == "箱"
+    assert dual["default_unit"] == "盒"
+    assert dual["storage_location"] == "常温"
+    assert dual["default_storage"] == "冷藏"
+    assert dual["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 12.0}]
+
+    legacy_note_edit = client.patch(
+        f"/api/foods/{dual['id']}",
+        json={
+            "name": "整箱酸奶",
+            "type": "packaged",
+            "category": "乳制品",
+            "stock_quantity": 1,
+            "stock_unit": "箱",
+            "storage_location": "常温",
+            "notes": "仅修改备注",
+            "expected_row_version": dual["row_version"],
+        },
+    )
+    assert legacy_note_edit.status_code == 200, legacy_note_edit.text
+    edited_dual = legacy_note_edit.json()
+    assert edited_dual["notes"] == "仅修改备注"
+    assert edited_dual["stock_unit"] == "箱"
+    assert edited_dual["default_unit"] == "盒"
+    assert edited_dual["storage_location"] == "常温"
+    assert edited_dual["default_storage"] == "冷藏"
+    assert edited_dual["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 12.0}]
+
+    # Same legacy edit with empty conversions also preserves independent default_unit / default_storage.
+    no_conv_dual_resp = client.post(
+        "/api/foods",
+        json={
+            "name": "无换算双字段食物",
+            "type": "packaged",
+            "category": "零食",
+            "stock_unit": "箱",
+            "storage_location": "常温",
+            "default_unit": "盒",
+            "default_storage": "冷藏",
+        },
+    )
+    assert no_conv_dual_resp.status_code == 201, no_conv_dual_resp.text
+    no_conv_dual = no_conv_dual_resp.json()
+    no_conv_patch = client.patch(
+        f"/api/foods/{no_conv_dual['id']}",
+        json={
+            "name": "无换算双字段食物",
+            "type": "packaged",
+            "category": "零食",
+            "stock_unit": "箱",
+            "storage_location": "常温",
+            "notes": "只改备注不覆盖默认值",
+            "expected_row_version": no_conv_dual["row_version"],
+        },
+    )
+    assert no_conv_patch.status_code == 200, no_conv_patch.text
+    assert no_conv_patch.json()["default_unit"] == "盒"
+    assert no_conv_patch.json()["default_storage"] == "冷藏"
+
+
 @pytest.mark.mysql
 def test_mysql_alembic_m2_01_upgrade_backfill_constraints_and_downgrade() -> None:
     """Exercise full Alembic upgrade -> seed -> M2-01 upgrade/backfill -> checks -> downgrade -> upgrade on MySQL 8.4."""
@@ -982,6 +1366,46 @@ def test_mysql_alembic_m2_01_upgrade_backfill_constraints_and_downgrade() -> Non
 
             command.upgrade(alembic_cfg, "j3e4f5a6b7c8")
 
+            # Verify no redundant implicit single-column FK index was created on meal_log_record_operations.
+            with engine.connect() as conn:
+                record_op_indexes = sa.inspect(conn).get_indexes("meal_log_record_operations")
+                op_id_indexes = [
+                    idx["name"]
+                    for idx in record_op_indexes
+                    if idx.get("column_names") == ["inventory_operation_id"]
+                ]
+                assert op_id_indexes == ["ix_meal_log_record_operations_inventory_op"]
+
+                # Rolling-upgrade compatibility: legacy INSERT INTO foods omitting unit_conversions succeeds under strict mode.
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO foods (
+                            id, family_id, name, type, category,
+                            flavor_tags, scene_tags, suitable_meal_types,
+                            source_name, purchase_source, scene, notes, routine_note,
+                            stock_unit, storage_location,
+                            favorite, row_version,
+                            created_at, updated_at
+                        ) VALUES (
+                            'food-mysql-rolling-legacy', 'fam-mysql-m201', '滚动升级测试', 'packaged', '零食',
+                            JSON_ARRAY(), JSON_ARRAY(), JSON_ARRAY(),
+                            '', '', '', '', '',
+                            '包', '常温',
+                            0, 1,
+                            :now, :now
+                        )
+                        """
+                    ),
+                    {"now": now},
+                )
+                legacy_conv = conn.execute(
+                    sa.text("SELECT unit_conversions FROM foods WHERE id = 'food-mysql-rolling-legacy'")
+                ).scalar_one()
+                assert legacy_conv in ("[]", [])
+                conn.execute(sa.text("DELETE FROM foods WHERE id = 'food-mysql-rolling-legacy'"))
+                conn.commit()
+
             # Verify ORM loads backfilled food batches cleanly with uppercase InventoryStatus & source enums.
             SessionLocal = sessionmaker(bind=engine, future=True)
             with SessionLocal() as db:
@@ -1002,7 +1426,7 @@ def test_mysql_alembic_m2_01_upgrade_backfill_constraints_and_downgrade() -> Non
                 assert by_food["food-mysql-m201"].quantity == Decimal("3.50")
                 assert by_food["food-mysql-m201-frozen"].status is InventoryStatus.FROZEN
 
-                # Verify MySQL 8.4 enforces CHECK constraints.
+                # Verify MySQL 8.4 enforces all 3 CHECK constraints (PyMySQL maps errno 3819 to OperationalError).
                 db.add(
                     InventoryItem(
                         id="bad-mysql-xor",
@@ -1016,7 +1440,42 @@ def test_mysql_alembic_m2_01_upgrade_backfill_constraints_and_downgrade() -> Non
                         purchase_date=date(2026, 7, 10),
                     )
                 )
-                with pytest.raises(IntegrityError):
+                with pytest.raises((IntegrityError, OperationalError), match="ck_inventory_items_target_xor"):
+                    db.flush()
+                db.rollback()
+
+                db.add(
+                    InventoryItem(
+                        id="bad-mysql-qty",
+                        family_id="fam-mysql-m201",
+                        target_type=InventoryTargetType.FOOD.value,
+                        ingredient_id=None,
+                        food_id="food-mysql-m201",
+                        quantity=Decimal("2.00"),
+                        consumed_quantity=Decimal("3.00"),
+                        disposed_quantity=Decimal("0.00"),
+                        unit="盒",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=date(2026, 7, 10),
+                    )
+                )
+                with pytest.raises((IntegrityError, OperationalError), match="ck_inventory_items_quantities_valid"):
+                    db.flush()
+                db.rollback()
+
+                db.add(
+                    Food(
+                        id="bad-mysql-threshold",
+                        family_id="fam-mysql-m201",
+                        name="负阈值",
+                        type=FoodType.PACKAGED.value,
+                        default_low_stock_threshold=Decimal("-1.00"),
+                    )
+                )
+                with pytest.raises(
+                    (IntegrityError, OperationalError),
+                    match="ck_foods_default_low_stock_threshold_non_negative",
+                ):
                     db.flush()
                 db.rollback()
 
