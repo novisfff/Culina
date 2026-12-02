@@ -137,27 +137,28 @@ function GlobalSearchDialog(props: {
   const isLoading = isWaitingForDebounce || searchQuery.isFetching;
   const hasResolvedSearch = searchDataMatchesCurrentQuery && Boolean(searchValue);
   const hasSearchError = Boolean(searchValue) && searchQuery.isError && !searchQuery.isFetching;
+  const visibleResults = hasSearchError ? [] : results;
   const showContent = hasResolvedSearch || hasSearchError;
   const degradedNotice = onsiteModelUsageOption(searchQuery.data?.degradation_code, 'rerank');
 
   useEffect(() => {
     setActiveIndex(-1);
-  }, [searchValue, results.length]);
+  }, [searchValue, visibleResults.length, hasSearchError]);
 
-  const activeResult = activeIndex >= 0 && activeIndex < results.length ? results[activeIndex] : null;
+  const activeResult = activeIndex >= 0 && activeIndex < visibleResults.length ? visibleResults[activeIndex] : null;
   const activeOptionId = activeResult ? `${listboxId}-option-${activeIndex}` : undefined;
 
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (searchComposition.isComposing) return;
-    if (results.length === 0) return;
+    if (visibleResults.length === 0) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setActiveIndex((current) => (current + 1) % results.length);
+      setActiveIndex((current) => (current + 1) % visibleResults.length);
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveIndex((current) => (current <= 0 ? results.length - 1 : current - 1));
+      setActiveIndex((current) => (current <= 0 ? visibleResults.length - 1 : current - 1));
       return;
     }
     if (event.key === 'Home') {
@@ -167,7 +168,7 @@ function GlobalSearchDialog(props: {
     }
     if (event.key === 'End') {
       event.preventDefault();
-      setActiveIndex(results.length - 1);
+      setActiveIndex(visibleResults.length - 1);
       return;
     }
     if (event.key === 'Enter' && activeResult) {
@@ -192,8 +193,8 @@ function GlobalSearchDialog(props: {
             ref={inputRef}
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={showContent && results.length > 0}
-            aria-controls={listboxId}
+            aria-expanded={showContent && visibleResults.length > 0}
+            aria-controls={visibleResults.length > 0 ? listboxId : undefined}
             aria-activedescendant={activeOptionId}
             value={query}
             placeholder="搜索食材、食物、菜谱、餐食计划"
@@ -245,9 +246,9 @@ function GlobalSearchDialog(props: {
                     <p className="global-search-degraded">搜索结果可能不完整</p>
                   )
                 )}
-                {results.length > 0 && (
+                {visibleResults.length > 0 && (
                   <div id={listboxId} className="global-search-result-list" role="listbox" aria-label="搜索结果">
-                    {results.map((result, index) => (
+                    {visibleResults.map((result, index) => (
                       <GlobalSearchResultRow
                         key={result.id}
                         id={`${listboxId}-option-${index}`}
@@ -259,7 +260,7 @@ function GlobalSearchDialog(props: {
                     ))}
                   </div>
                 )}
-                {hasResolvedSearch && results.length === 0 && (
+                {hasResolvedSearch && visibleResults.length === 0 && (
                   <p className="global-search-empty" role="status">
                     没找到匹配内容
                   </p>

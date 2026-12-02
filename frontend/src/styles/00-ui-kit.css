@@ -1729,8 +1729,8 @@
   box-shadow: 0 1px 2px rgba(74, 54, 40, 0.03);
 }
 
-.workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button):hover,
-.workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button):hover {
+.workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button):not(.ui-form-actions-danger):hover,
+.workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button):not(.ui-form-actions-danger):hover {
   background: var(--surface);
   border-color: var(--accent-line);
   color: var(--accent-strong);
@@ -1748,6 +1748,15 @@
   border-color: var(--danger-line);
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .ui-form-actions-danger:hover,
+.workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .ui-form-actions-danger:hover {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 
 .workspace-modal > .workspace-overlay-body {
@@ -2012,6 +2021,15 @@
   border-radius: 0;
   padding: 0 8px 0 10px;
   font-weight: 700;
+}
+
+.ui-quantity-unit-select .ui-dropdown-select-trigger:hover:not(:disabled),
+.ui-quantity-unit-select .ui-dropdown-select-trigger:focus-visible,
+.ui-quantity-unit-select .ui-dropdown-select.is-open .ui-dropdown-select-trigger {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .ui-quantity-unit-reason {
@@ -2754,6 +2772,15 @@
   margin: calc(var(--space-1) * -1) 0 0;
   color: var(--text-faint);
   font-size: var(--text-xs);
+}
+
+.ui-page-loading-action {
+  margin-top: var(--space-2);
+}
+
+.ui-page-loading-action button {
+  min-height: var(--tap-min);
+  padding-inline: var(--space-5);
 }
 
 @keyframes ui-page-loading-orbit {

@@ -72,7 +72,11 @@ function App() {
   const navigation = useAppNavigationState();
   const [selectedRecipePlanDate, setSelectedRecipePlanDate] = useState(todayKey());
   const foodPlanWeekRange = useMemo(() => getWeekRange(selectedRecipePlanDate), [selectedRecipePlanDate]);
-  const [hasBooted, setHasBooted] = useState(false);
+  const sessionBootKey = isAuthenticated
+    ? `${user?.id ?? 'auth'}:${membership?.family_id ?? ''}`
+    : null;
+  const [bootedSessionKey, setBootedSessionKey] = useState<string | null>(null);
+  const hasBooted = sessionBootKey !== null && bootedSessionKey === sessionBootKey;
   const [homeMealEnrichmentRequest, setHomeMealEnrichmentRequest] = useState<HomeMealEnrichmentOpenRequest | null>(null);
   const [cookResumePromptOpen, setCookResumePromptOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
@@ -237,10 +241,14 @@ function App() {
     navigate: navigation.navigate,
   });
   useEffect(() => {
-    if (!authLoading && !isWorkspaceBootLoading) {
-      setHasBooted(true);
+    if (sessionBootKey === null) {
+      setBootedSessionKey(null);
+      return;
     }
-  }, [authLoading, isWorkspaceBootLoading]);
+    if (!authLoading && !isWorkspaceBootLoading) {
+      setBootedSessionKey(sessionBootKey);
+    }
+  }, [sessionBootKey, authLoading, isWorkspaceBootLoading]);
 
   const {
     createIngredientMutation,
@@ -824,9 +832,43 @@ function App() {
       {/* routes={{...}} is owned by AppWorkspaceRouteComposition. */}
       {/* <AppMealLogWorkspaceRoute foods={foods} /> and upsertInventoryState={(ingredientId, payload) are wired in the route composition. */}
       {isInitialWorkspaceLoading ? (
-        <PageLoadingState title="家庭厨房" description="正在同步家庭数据，请稍候。" eyebrow="加载中" />
+        <PageLoadingState
+          title="家庭厨房"
+          description="正在同步家庭数据，请稍候。"
+          eyebrow="加载中"
+          action={
+            navigation.state.primaryTab === 'ai' ? (
+              <button
+                className="ghost-button"
+                type="button"
+                onClick={() => handlePrimaryTabChange('home')}
+              >
+                返回首页
+              </button>
+            ) : undefined
+          }
+        />
       ) : (
-        <Suspense fallback={<PageLoadingState title="家庭厨房" description="页面内容正在加载，请稍候。" eyebrow="正在准备" />}>
+        <Suspense
+          fallback={(
+            <PageLoadingState
+              title="家庭厨房"
+              description="页面内容正在加载，请稍候。"
+              eyebrow="正在准备"
+              action={
+                navigation.state.primaryTab === 'ai' ? (
+                  <button
+                    className="ghost-button"
+                    type="button"
+                    onClick={() => handlePrimaryTabChange('home')}
+                  >
+                    返回首页
+                  </button>
+                ) : undefined
+              }
+            />
+          )}
+        >
           <AppWorkspaceRouteComposition
             context={routeContext}
             inventoryRevertPending={revertInventoryOperationMutation.isPending}

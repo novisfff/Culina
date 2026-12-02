@@ -129,6 +129,10 @@ describe('WorkspaceOverlayShell', () => {
     expect(foodDetailStyles).toContain('.food-detail-actions-mobile .ui-form-actions-primary');
     expect(foodDetailStyles).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
     expect(foodDetailStyles).toContain('.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
+    expect(foodDetailStyles).not.toContain('!important');
+    expect(uiKitStyles).toContain(':is(.ghost-button, .tertiary-button):not(.ui-form-actions-danger):hover');
+    expect(uiKitStyles).toContain('.ui-form-actions-danger:hover');
+    expect(uiKitStyles).toContain('.ui-quantity-unit-select .ui-dropdown-select.is-open .ui-dropdown-select-trigger');
     expect(sharedOverlayStyles).toMatch(
       /\.workspace-overlay-root \.workspace-modal,\s*\.workspace-overlay-root \.workspace-drawer \{[^}]*width: 100%;[^}]*max-width: none;[^}]*border-radius: 24px 24px 0 0;/s,
     );

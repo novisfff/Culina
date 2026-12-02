@@ -1,8 +1,11 @@
+import type { ReactNode } from 'react';
+
 export type PageLoadingStateProps = {
   title: string;
   description: string;
   eyebrow?: string;
   className?: string;
+  action?: ReactNode;
 };
 
 /**
@@ -41,6 +44,7 @@ export function PageLoadingState(props: PageLoadingStateProps) {
           <span />
         </div>
         <p className="ui-page-loading-hint">正在同步家庭空间</p>
+        {props.action ? <div className="ui-page-loading-action">{props.action}</div> : null}
       </section>
     </main>
   );

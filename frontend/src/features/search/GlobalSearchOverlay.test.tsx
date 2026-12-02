@@ -493,4 +493,83 @@ describe('GlobalSearchOverlay', () => {
     });
     expect(document.activeElement).toBe(trigger);
   });
+
+  it('blocks keyboard selection of hidden cached results when a repeat search fails', async () => {
+    const onSelect = vi.fn();
+    vi.spyOn(api, 'search')
+      .mockResolvedValueOnce({
+        items: [
+          {
+            entity_type: 'ingredient',
+            entity_id: ingredient.id,
+            score: 2.9,
+            keyword_score: 1,
+            semantic_score: 0.8,
+            business_score: 0,
+            match_reason: ['名称匹配'],
+            entity: ingredient,
+          },
+        ],
+        total: 1,
+        query: '番茄',
+        search_mode: 'hybrid',
+        degraded: false,
+      })
+      .mockRejectedValueOnce(new Error('搜索服务临时繁忙'));
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient = client;
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open onClose={vi.fn()} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    changeInput(document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!, '番茄');
+    await waitForSearchRequest();
+    await waitForBodyText('番茄');
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open={false} onClose={vi.fn()} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+    });
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open onClose={vi.fn()} onSelect={onSelect} />
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!;
+    changeInput(input, '番茄');
+    await waitForSearchRequest();
+    await waitForBodyText('搜索暂时不可用');
+
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+    expect(input.getAttribute('aria-controls')).toBeNull();
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });
