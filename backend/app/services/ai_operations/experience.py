@@ -8,17 +8,24 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.enums import InventoryTargetType
 from app.core.utils import utcnow
 from app.models.domain import (
     AIApprovalRequest,
     AIConversation,
     AIMessage,
     AITaskDraft,
+    Food,
     FoodPlanItem,
     Ingredient,
     InventoryItem,
 )
 from app.services.clock import today_for_family
+from app.services.food_inventory import (
+    food_canonical_storage,
+    food_canonical_unit,
+    is_food_stock_managed,
+)
 from app.services.inventory_operations import require_inventory_item
 from app.services.inventory_usage import tracks_quantity
 from app.services.serializers import serialize_ai_approval_request, serialize_ai_task_draft
@@ -41,8 +48,19 @@ def build_batch_backed_quick_operation(
     quantity = Decimal("1") if action != "dispose" else available
     if action == "consume":
         quantity = min(quantity, available)
+    if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
+        return {
+            "action": action,
+            "targetType": "food",
+            "foodId": item.food_id,
+            "inventoryItemId": item.id,
+            "quantity": float(quantity),
+            "unit": str(matched_item.get("unit") or item.unit),
+            "reason": "用户从库存卡发起销毁" if action == "dispose" else "",
+        }
     return {
         "action": action,
+        "targetType": "ingredient",
         "ingredientId": item.ingredient_id,
         "inventoryItemId": item.id,
         "quantity": float(quantity),
@@ -226,58 +244,114 @@ def create_inventory_quick_draft_from_card(
         raise ValueError("不支持的库存操作")
 
     if action == "restock":
-        ingredient_id = str(matched_item.get("ingredientId") or "").strip()
-        if not ingredient_id or matched_item.get("sourceType") != "ingredient":
-            raise ValueError("该卡片项目不支持此库存操作")
-        ingredient = db.scalar(
-            select(Ingredient).where(
-                Ingredient.family_id == family_id,
-                Ingredient.id == ingredient_id,
+        source_type = matched_item.get("sourceType")
+        if source_type == "food":
+            food_id = str(matched_item.get("foodId") or "").strip()
+            if not food_id:
+                raise ValueError("该卡片项目不支持此库存操作")
+            food = db.scalar(
+                select(Food).where(
+                    Food.family_id == family_id,
+                    Food.id == food_id,
+                )
             )
-        )
-        if ingredient is None:
-            raise ValueError("食材不存在或不属于当前家庭")
-        is_exact = tracks_quantity(ingredient)
-        intake_payload = {
-            "draftType": "inventory_intake",
-            "schemaVersion": "inventory_intake.v1",
-            "sourceType": "manual_text",
-            "sourceReference": {
-                "messageId": message.id,
-                "partId": part_id,
-                "cardId": effective_card_id,
-                "itemId": item_id,
-            },
-            "intakeDate": today_for_family(family_id).isoformat(),
-            "intakeDateSource": "family_today",
-            "items": [
-                {
-                    "lineId": f"card:{item_id}",
-                    "sourceLineId": item_id,
-                    "sourceText": ingredient.name,
-                    "sourceKind": "direct",
-                    "action": "stock_only",
-                    "targetKind": "exact_ingredient" if is_exact else "presence_ingredient",
-                    "targetId": ingredient.id,
-                    "enteredQuantity": "1" if is_exact else None,
-                    "enteredUnit": ingredient.default_unit if is_exact else None,
-                    "inventoryStatus": "fresh",
-                    "storageLocation": ingredient.default_storage,
-                    "notes": "",
-                }
-            ],
-            "ignoredItems": [],
-        }
-        draft_payload = {
-            "draft_type": "inventory_intake",
-            "schema_version": "inventory_intake.v1",
-            "payload": intake_payload,
-        }
-        metadata_extra = {
-            "action": action,
-            "ingredientId": ingredient.id,
-            "inventoryItemId": matched_item.get("inventoryItemId"),
-        }
+            if food is None or not is_food_stock_managed(food):
+                raise ValueError("食物不存在或不支持库存操作")
+            canonical_unit = food_canonical_unit(food) or str(matched_item.get("unit") or "").strip() or "份"
+            storage = food_canonical_storage(food) or str(matched_item.get("storageLocation") or "").strip() or "冷藏"
+            intake_payload = {
+                "draftType": "inventory_intake",
+                "schemaVersion": "inventory_intake.v1",
+                "sourceType": "manual_text",
+                "sourceReference": {
+                    "messageId": message.id,
+                    "partId": part_id,
+                    "cardId": effective_card_id,
+                    "itemId": item_id,
+                },
+                "intakeDate": today_for_family(family_id).isoformat(),
+                "intakeDateSource": "family_today",
+                "items": [
+                    {
+                        "lineId": f"card:{item_id}",
+                        "sourceLineId": item_id,
+                        "sourceText": food.name,
+                        "sourceKind": "direct",
+                        "action": "stock_only",
+                        "targetKind": "food",
+                        "targetId": food.id,
+                        "enteredQuantity": "1",
+                        "enteredUnit": canonical_unit,
+                        "inventoryStatus": "fresh",
+                        "storageLocation": storage,
+                        "notes": "",
+                    }
+                ],
+                "ignoredItems": [],
+            }
+            draft_payload = {
+                "draft_type": "inventory_intake",
+                "schema_version": "inventory_intake.v1",
+                "payload": intake_payload,
+            }
+            metadata_extra = {
+                "action": action,
+                "foodId": food.id,
+                "inventoryItemId": matched_item.get("inventoryItemId"),
+            }
+        else:
+            ingredient_id = str(matched_item.get("ingredientId") or "").strip()
+            if not ingredient_id or source_type != "ingredient":
+                raise ValueError("该卡片项目不支持此库存操作")
+            ingredient = db.scalar(
+                select(Ingredient).where(
+                    Ingredient.family_id == family_id,
+                    Ingredient.id == ingredient_id,
+                )
+            )
+            if ingredient is None:
+                raise ValueError("食材不存在或不属于当前家庭")
+            is_exact = tracks_quantity(ingredient)
+            intake_payload = {
+                "draftType": "inventory_intake",
+                "schemaVersion": "inventory_intake.v1",
+                "sourceType": "manual_text",
+                "sourceReference": {
+                    "messageId": message.id,
+                    "partId": part_id,
+                    "cardId": effective_card_id,
+                    "itemId": item_id,
+                },
+                "intakeDate": today_for_family(family_id).isoformat(),
+                "intakeDateSource": "family_today",
+                "items": [
+                    {
+                        "lineId": f"card:{item_id}",
+                        "sourceLineId": item_id,
+                        "sourceText": ingredient.name,
+                        "sourceKind": "direct",
+                        "action": "stock_only",
+                        "targetKind": "exact_ingredient" if is_exact else "presence_ingredient",
+                        "targetId": ingredient.id,
+                        "enteredQuantity": "1" if is_exact else None,
+                        "enteredUnit": ingredient.default_unit if is_exact else None,
+                        "inventoryStatus": "fresh",
+                        "storageLocation": ingredient.default_storage,
+                        "notes": "",
+                    }
+                ],
+                "ignoredItems": [],
+            }
+            draft_payload = {
+                "draft_type": "inventory_intake",
+                "schema_version": "inventory_intake.v1",
+                "payload": intake_payload,
+            }
+            metadata_extra = {
+                "action": action,
+                "ingredientId": ingredient.id,
+                "inventoryItemId": matched_item.get("inventoryItemId"),
+            }
     else:
         inventory_item_id = str(matched_item.get("inventoryItemId") or "").strip()
         if not inventory_item_id:
@@ -311,7 +385,11 @@ def create_inventory_quick_draft_from_card(
         }
         metadata_extra = {
             "action": action,
-            "ingredientId": raw_operation["ingredientId"],
+            **(
+                {"foodId": raw_operation["foodId"]}
+                if raw_operation.get("targetType") == "food"
+                else {"ingredientId": raw_operation["ingredientId"]}
+            ),
             "inventoryItemId": raw_operation.get("inventoryItemId"),
         }
 

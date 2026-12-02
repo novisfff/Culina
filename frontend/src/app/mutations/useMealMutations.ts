@@ -30,7 +30,12 @@ export function useMealMutations() {
     mutationFn: api.recordMeal,
     retry: false,
     onSuccess: (response) => {
-      void invalidateAfterMealRecorded(queryClient, { createdFood: (response.created_foods?.length ?? 0) > 0 }).catch(() => undefined);
+      const createdFood = (response.created_foods?.length ?? 0) > 0;
+      const deductedStock = Boolean(response.operation?.inventory_operation_id);
+      void invalidateAfterMealRecorded(
+        queryClient,
+        deductedStock ? { createdFood, deductedStock } : { createdFood },
+      ).catch(() => undefined);
     },
     onError: refreshMealAndPlanOnConflict,
   });
@@ -41,6 +46,17 @@ export function useMealMutations() {
     onSuccess: async () => invalidateAfterMealCompositionChanged(queryClient),
     onError: refreshMealAndPlanOnConflict,
   });
-  const revertMealRecordMutation = useMutation({ mutationFn: api.revertMealRecordOperation, retry: false, onSuccess: async (response) => invalidateAfterMealRecordReverted(queryClient, { removedFood: (response.removed_food_ids?.length ?? 0) > 0 }) });
+  const revertMealRecordMutation = useMutation({
+    mutationFn: api.revertMealRecordOperation,
+    retry: false,
+    onSuccess: async (response) => {
+      const removedFood = (response.removed_food_ids?.length ?? 0) > 0;
+      const revertedStock = Boolean(response.reverted_inventory_operation_id);
+      return invalidateAfterMealRecordReverted(
+        queryClient,
+        revertedStock ? { removedFood, revertedStock } : { removedFood },
+      );
+    },
+  });
   return { updateMealMutation, recordMealMutation, updateMealCompositionMutation, revertMealRecordMutation };
 }

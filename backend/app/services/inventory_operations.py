@@ -96,7 +96,7 @@ def require_inventory_item(
     statement = (
         select(InventoryItem)
         .where(InventoryItem.family_id == family_id, InventoryItem.id == inventory_item_id)
-        .options(selectinload(InventoryItem.ingredient))
+        .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
     )
     if for_update:
         statement = statement.with_for_update()

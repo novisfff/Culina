@@ -85,7 +85,9 @@ describe('cacheInvalidation', () => {
 
     expect(invalidatedKeys(foodQueryClient)).toEqual([
       ['foods'],
+      ['inventory'],
       ['inventory', 'overview'],
+      ['inventory', 'operations'],
       ['food-recommendations'],
       ['meal-logs', 'insights'],
       ['activity-logs'],
@@ -117,6 +119,8 @@ describe('cacheInvalidation', () => {
       ['inventory'],
       ['inventory', 'states'],
       ['inventory', 'overview'],
+      ['inventory', 'operations'],
+      ['foods'],
       ['food-recommendations'],
       ['activity-logs'],
       ['activity-highlights'],
@@ -136,6 +140,8 @@ describe('cacheInvalidation', () => {
       ['inventory'],
       ['inventory', 'states'],
       ['inventory', 'overview'],
+      ['inventory', 'operations'],
+      ['foods'],
       ['food-recommendations'],
       ['activity-logs'],
       ['activity-highlights'],
@@ -344,6 +350,39 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.inventory)).toBe(true);
     expect(containsKey(keys, queryKeys.foodPlanRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.recipes)).toBe(true);
+  });
+
+  it('record with stock deduction invalidates inventory, overview, operations and foods', async () => {
+    const queryClient = fakeQueryClient();
+    await invalidateAfterMealRecorded(queryClient, { createdFood: false, deductedStock: true });
+    const keys = invalidatedKeys(queryClient);
+
+    expect(containsKey(keys, queryKeys.foods)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventory)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
+  });
+
+  it('revert with stock rollback invalidates inventory, overview, operations and foods', async () => {
+    const queryClient = fakeQueryClient();
+    await invalidateAfterMealRecordReverted(queryClient, { removedFood: false, revertedStock: true });
+    const keys = invalidatedKeys(queryClient);
+
+    expect(containsKey(keys, queryKeys.foods)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventory)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
+  });
+
+  it('plan completion with stock deduction invalidates inventory and foods', async () => {
+    const queryClient = fakeQueryClient();
+    await invalidateAfterFoodPlanCompleted(queryClient, { deductedStock: true });
+    const keys = invalidatedKeys(queryClient);
+
+    expect(containsKey(keys, queryKeys.foods)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventory)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
+    expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
   });
 
   it('plan completion invalidates candidates and insights plus plan domain keys', async () => {

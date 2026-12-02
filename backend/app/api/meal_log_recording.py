@@ -28,6 +28,8 @@ from app.services.meal_log_record_history import (
     revert_record_operation,
 )
 from app.services.food_plan_locking import FoodPlanConflict, food_plan_conflict_detail
+from app.services.ingredient_inventory_state import PresenceStateRequiredError
+from app.services.inventory_versions import InventoryConflictError, conflict_detail as inventory_conflict_detail
 from app.services.meal_log_references import MealLogReferenceError
 from app.services.meal_log_versions import (
     MEAL_LOG_NOT_FOUND_CODE,
@@ -224,6 +226,18 @@ def post_record_meal(
             meal_log_id=meal_log_id_for_conflict,
             exc=exc,
         )
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=inventory_conflict_detail(exc),
+        ) from exc
+    except PresenceStateRequiredError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "presence_state_required", "message": str(exc)},
+        ) from exc
     except StaleDataError as exc:
         db.rollback()
         if meal_log_id_for_conflict is None:

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
+from app.core.enums import InventoryTargetType
 from app.core.utils import utcnow
 from app.ai.tools.catalog.common import entity_media_map
 from app.models.domain import (
@@ -20,6 +21,7 @@ from app.models.domain import (
 )
 from app.ai.tools.catalog.inventory import inventory_record, inventory_state_record
 from app.services.clock import today_for_family
+from app.services.food_inventory import food_canonical_unit, is_food_stock_managed
 from app.services.ingredient_inventory_state import PresenceStateRequiredError
 from app.services.inventory_expiry_actions import STALE_INVENTORY_DETAIL
 from app.services.inventory_operation_locking import (
@@ -29,7 +31,9 @@ from app.services.inventory_operation_locking import (
 )
 from app.services.inventory_operations import (
     apply_inventory_quantity_operations,
+    consume_food_inventory,
     consume_ingredient_inventory,
+    dispose_food_inventory_quantity,
     dispose_inventory_quantity,
 )
 from app.services.inventory_usage import tracks_quantity
@@ -62,6 +66,15 @@ def _optional_row_version(operation: dict[str, Any], key: str) -> int | None:
     return _required_row_version(operation, key)
 
 
+def _operation_target_type(operation: dict[str, Any]) -> str:
+    raw = str(operation.get("targetType") or operation.get("target_type") or "").strip().lower()
+    if raw == "food":
+        return "food"
+    if not raw and (operation.get("foodId") or operation.get("food_id")):
+        return "food"
+    return "ingredient"
+
+
 def _lock_and_validate_inventory_boundaries(
     db: Session,
     *,
@@ -72,31 +85,40 @@ def _lock_and_validate_inventory_boundaries(
         raise ValueError("库存操作草稿不能为空")
 
     ingredient_ids: list[str] = []
+    food_ids: list[str] = []
     state_ingredient_ids: list[str] = []
     optional_state_ingredient_ids: list[str] = []
     inventory_item_ids: list[str] = []
     for operation in operations:
         if not isinstance(operation, dict):
             raise ValueError("库存操作项格式不正确")
-        ingredient_id = str(operation.get("ingredientId") or "")
-        if not ingredient_id:
-            raise ValueError("库存操作必须引用真实食材")
-        ingredient_ids.append(ingredient_id)
-        if "quantityTrackingMode" not in operation:
-            raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
-        _required_row_version(operation, "expectedIngredientRowVersion")
-        state_id = operation.get("stateId")
-        expected_state_version = _optional_row_version(operation, "expectedStateRowVersion")
-        if state_id is not None:
-            if not str(state_id):
+        target_type = _operation_target_type(operation)
+        if target_type == "food":
+            food_id = str(operation.get("foodId") or operation.get("food_id") or "")
+            if not food_id:
+                raise ValueError("食物库存操作必须引用真实食物")
+            food_ids.append(food_id)
+            _required_row_version(operation, "expectedFoodRowVersion")
+        else:
+            ingredient_id = str(operation.get("ingredientId") or "")
+            if not ingredient_id:
+                raise ValueError("库存操作必须引用真实食材")
+            ingredient_ids.append(ingredient_id)
+            if "quantityTrackingMode" not in operation:
                 raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
-            if expected_state_version is None:
+            _required_row_version(operation, "expectedIngredientRowVersion")
+            state_id = operation.get("stateId")
+            expected_state_version = _optional_row_version(operation, "expectedStateRowVersion")
+            if state_id is not None:
+                if not str(state_id):
+                    raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
+                if expected_state_version is None:
+                    raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
+                state_ingredient_ids.append(ingredient_id)
+            elif expected_state_version is not None:
                 raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
-            state_ingredient_ids.append(ingredient_id)
-        elif expected_state_version is not None:
-            raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
-        elif str(operation["quantityTrackingMode"]) == "not_track_quantity":
-            optional_state_ingredient_ids.append(ingredient_id)
+            elif str(operation["quantityTrackingMode"]) == "not_track_quantity":
+                optional_state_ingredient_ids.append(ingredient_id)
 
         explicit_item_id = operation.get("inventoryItemId")
         expected_item_version = _optional_row_version(operation, "expectedInventoryItemRowVersion")
@@ -119,6 +141,7 @@ def _lock_and_validate_inventory_boundaries(
             db,
             family_id=family_id,
             ingredient_ids=ingredient_ids,
+            food_ids=food_ids,
             state_ingredient_ids=state_ingredient_ids,
             optional_state_ingredient_ids=optional_state_ingredient_ids,
             inventory_item_ids=inventory_item_ids,
@@ -127,6 +150,68 @@ def _lock_and_validate_inventory_boundaries(
         raise AIConflictError(STALE_INVENTORY_DETAIL) from exc
 
     for operation in operations:
+        target_type = _operation_target_type(operation)
+        action = str(operation.get("action") or "")
+        if action not in {"consume", "dispose"}:
+            raise ValueError("不支持的库存操作")
+
+        if target_type == "food":
+            food_id = str(operation.get("foodId") or operation.get("food_id") or "")
+            food = locked.foods.get(food_id)
+            if food is None or not is_food_stock_managed(food):
+                raise AIConflictError(STALE_INVENTORY_DETAIL)
+            require_expected_version(
+                food,
+                _required_row_version(operation, "expectedFoodRowVersion"),
+                entity_type="food",
+                entity_id=food.id,
+            )
+            explicit_item_id = operation.get("inventoryItemId")
+            expected_item_version = _optional_row_version(operation, "expectedInventoryItemRowVersion")
+            if explicit_item_id:
+                explicit_item = locked.inventory_items.get(str(explicit_item_id))
+                if (
+                    explicit_item is None
+                    or explicit_item.target_type != InventoryTargetType.FOOD.value
+                    or explicit_item.food_id != food.id
+                ):
+                    raise AIConflictError(STALE_INVENTORY_DETAIL)
+                if expected_item_version is not None:
+                    require_expected_version(
+                        explicit_item,
+                        expected_item_version,
+                        entity_type="inventory_item",
+                        entity_id=explicit_item.id,
+                    )
+            elif expected_item_version is not None:
+                raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
+
+            batch_options = operation["batchOptions"]
+            batch_ids: set[str] = set()
+            for option in batch_options:
+                option_id = str(option["id"])
+                batch_ids.add(option_id)
+                item = locked.inventory_items.get(option_id)
+                if (
+                    item is None
+                    or item.target_type != InventoryTargetType.FOOD.value
+                    or item.food_id != food.id
+                ):
+                    raise AIConflictError(STALE_INVENTORY_DETAIL)
+                require_expected_version(
+                    item,
+                    _required_row_version(option, "rowVersion"),
+                    entity_type="inventory_item",
+                    entity_id=item.id,
+                )
+
+            if action == "consume" and explicit_item_id and str(explicit_item_id) not in batch_ids:
+                raise ValueError("消耗库存指定的批次不在原草稿候选范围内")
+            if action == "dispose":
+                if not explicit_item_id or expected_item_version is None or str(explicit_item_id) not in batch_ids:
+                    raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
+            continue
+
         ingredient_id = str(operation["ingredientId"])
         ingredient = locked.ingredients.get(ingredient_id)
         if ingredient is None:
@@ -144,9 +229,6 @@ def _lock_and_validate_inventory_boundaries(
         )
         if str(operation["quantityTrackingMode"]) != actual_tracking_mode:
             raise AIConflictError("食材数量记录方式已变化，请重新生成库存草稿")
-        action = str(operation.get("action") or "")
-        if action not in {"consume", "dispose"}:
-            raise ValueError("不支持的库存操作")
 
         state_id = operation.get("stateId")
         expected_state_version = _optional_row_version(operation, "expectedStateRowVersion")
@@ -168,7 +250,11 @@ def _lock_and_validate_inventory_boundaries(
         expected_item_version = _optional_row_version(operation, "expectedInventoryItemRowVersion")
         if explicit_item_id:
             explicit_item = locked.inventory_items.get(str(explicit_item_id))
-            if explicit_item is None or explicit_item.ingredient_id != ingredient.id:
+            if (
+                explicit_item is None
+                or explicit_item.target_type != InventoryTargetType.INGREDIENT.value
+                or explicit_item.ingredient_id != ingredient.id
+            ):
                 raise AIConflictError(STALE_INVENTORY_DETAIL)
             if expected_item_version is not None:
                 require_expected_version(
@@ -181,12 +267,16 @@ def _lock_and_validate_inventory_boundaries(
             raise AIConflictError(MISSING_INVENTORY_BOUNDARY_DETAIL)
 
         batch_options = operation["batchOptions"]
-        batch_ids: set[str] = set()
+        batch_ids = set()
         for option in batch_options:
             option_id = str(option["id"])
             batch_ids.add(option_id)
             item = locked.inventory_items.get(option_id)
-            if item is None or item.ingredient_id != ingredient.id:
+            if (
+                item is None
+                or item.target_type != InventoryTargetType.INGREDIENT.value
+                or item.ingredient_id != ingredient.id
+            ):
                 raise AIConflictError(STALE_INVENTORY_DETAIL)
             require_expected_version(
                 item,
@@ -223,6 +313,43 @@ def execute_inventory_operation_draft(
         )
         for operation in operations:
             action = str(operation["action"])
+            target_type = _operation_target_type(operation)
+            if target_type == "food":
+                food = locked.foods[str(operation.get("foodId") or operation.get("food_id"))]
+                if action == "consume":
+                    result = consume_food_inventory(
+                        db,
+                        family_id=family_id,
+                        user_id=user_id,
+                        food=food,
+                        quantity=Decimal(str(operation["quantity"])) if operation.get("quantity") is not None else None,
+                        unit=str(operation.get("unit") or food_canonical_unit(food) or "份"),
+                        today=today,
+                        inventory_item_id=operation.get("inventoryItemId"),
+                        already_locked=True,
+                        enforce_one_decimal=False,
+                    )
+                    entity_ids.extend(result["affected_item_ids"])
+                elif action == "dispose":
+                    result = dispose_food_inventory_quantity(
+                        db,
+                        family_id=family_id,
+                        user_id=user_id,
+                        food=food,
+                        quantity=Decimal(str(operation["quantity"])) if operation.get("quantity") is not None else None,
+                        unit=str(operation.get("unit") or food_canonical_unit(food) or "份"),
+                        reason=str(operation["reason"]),
+                        today=today,
+                        inventory_item_id=operation.get("inventoryItemId"),
+                        already_locked=True,
+                        enforce_one_decimal=False,
+                    )
+                    entity_ids.extend(result.get("affected_item_ids") or ([result["inventory_item_id"]] if result.get("inventory_item_id") else []))
+                else:
+                    raise ValueError("不支持的库存操作")
+                results.append(result)
+                continue
+
             ingredient = locked.ingredients[str(operation["ingredientId"])]
             if action == "consume":
                 result = consume_ingredient_inventory(
@@ -298,18 +425,36 @@ def execute_inventory_operation_draft_with_ledger(
         return business_entity, entity_ids, None
 
     today = today_for_family(family_id)
-    quantity_operations = [
-        {
-            "operation_type": str(item["action"]),
-            "ingredient_id": str(item["ingredientId"]),
-            "inventory_item_id": item.get("inventoryItemId"),
-            "quantity": Decimal(str(item["quantity"])) if item.get("quantity") is not None else None,
-            "unit": str(item.get("unit") or ""),
-            "reason": str(item.get("reason") or ""),
-            "today": today,
-        }
-        for item in operations
-    ]
+    quantity_operations: list[dict[str, Any]] = []
+    for item in operations:
+        target_type = _operation_target_type(item)
+        if target_type == "food":
+            quantity_operations.append(
+                {
+                    "operation_type": str(item["action"]),
+                    "target_type": "food",
+                    "food_id": str(item.get("foodId") or item.get("food_id")),
+                    "inventory_item_id": item.get("inventoryItemId"),
+                    "quantity": Decimal(str(item["quantity"])) if item.get("quantity") is not None else None,
+                    "unit": str(item.get("unit") or ""),
+                    "reason": str(item.get("reason") or ""),
+                    "today": today,
+                    "enforce_one_decimal": False,
+                }
+            )
+        else:
+            quantity_operations.append(
+                {
+                    "operation_type": str(item["action"]),
+                    "target_type": "ingredient",
+                    "ingredient_id": str(item["ingredientId"]),
+                    "inventory_item_id": item.get("inventoryItemId"),
+                    "quantity": Decimal(str(item["quantity"])) if item.get("quantity") is not None else None,
+                    "unit": str(item.get("unit") or ""),
+                    "reason": str(item.get("reason") or ""),
+                    "today": today,
+                }
+            )
     try:
         ledger = apply_inventory_quantity_operations(
             db,
@@ -391,10 +536,16 @@ def refresh_inventory_result_card(
         db.scalars(
             select(InventoryItem)
             .where(InventoryItem.family_id == family_id, InventoryItem.id.in_(inventory_ids))
-            .options(selectinload(InventoryItem.ingredient))
+            .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
         )
     )
-    media_map = entity_media_map(db, family_id=family_id, entity_types={"ingredient"}, entity_ids=[item.ingredient_id for item in rows])
+    media_map: dict = {}
+    ing_ids = [item.ingredient_id for item in rows if item.ingredient_id]
+    food_ids = [item.food_id for item in rows if item.food_id]
+    if ing_ids:
+        media_map.update(entity_media_map(db, family_id=family_id, entity_types={"ingredient"}, entity_ids=ing_ids))
+    if food_ids:
+        media_map.update(entity_media_map(db, family_id=family_id, entity_types={"food"}, entity_ids=food_ids))
     today = today_for_family(family_id)
     records = {item.id: inventory_record(item, media_map, today=today) for item in rows}
     state_rows = list(

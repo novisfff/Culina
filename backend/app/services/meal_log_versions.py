@@ -7,6 +7,7 @@ from typing import Any
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.domain import Food, MealLog, MealLogFood
 from app.repos.media import build_media_map, get_media_assets_for_entities
@@ -164,9 +165,7 @@ def lock_meal_log_write_targets(
     meal_log = db.scalar(
         select(MealLog)
         .where(MealLog.id == meal_log_id, MealLog.family_id == family_id)
-        .options(
-            selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-        )
+        .options(selectinload(MealLog.food_entries))
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -184,6 +183,9 @@ def lock_meal_log_write_targets(
             MEAL_LOG_TARGETS_CHANGED_MESSAGE,
             recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
         )
+    for entry in meal_log.food_entries:
+        if entry.food_id in foods_by_id:
+            set_committed_value(entry, "food", foods_by_id[entry.food_id])
 
     return LockedMealLogWriteTargets(
         meal_log=meal_log,

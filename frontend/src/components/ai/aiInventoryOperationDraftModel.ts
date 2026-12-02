@@ -79,6 +79,13 @@ function mediaFromUnknown(value: unknown) {
   return isDraftRecord(value) ? value as unknown as MediaAsset : null;
 }
 
+export function inventoryOperationItemDisplayName(item: Pick<InventoryOperationDraftItemViewModel, 'targetType' | 'foodName' | 'ingredientName'>) {
+  if (item.targetType === 'food') {
+    return item.foodName?.trim() || item.ingredientName?.trim() || '成品食物';
+  }
+  return item.ingredientName?.trim() || item.foodName?.trim() || '食材';
+}
+
 export function inventoryOperationDraftFromRecord(draft: Record<string, unknown>): InventoryOperationDraftViewModel {
   return {
     draftType: 'inventory_operation',
@@ -87,14 +94,28 @@ export function inventoryOperationDraftFromRecord(draft: Record<string, unknown>
     operations: asDraftArray(draft.operations).map((item) => {
       const actionText = asText(item.action);
       const statusText = asText(item.status);
+      const rawTargetType = asText(item.targetType ?? item.target_type).trim().toLowerCase();
+      const foodId = nullableText(item.foodId ?? item.food_id);
+      const ingredientId = nullableText(item.ingredientId ?? item.ingredient_id);
+      const isFood = rawTargetType === 'food' || (!rawTargetType && Boolean(foodId));
+      const foodName = nullableText(item.foodName ?? item.food_name);
+      const ingredientName = nullableText(item.ingredientName ?? item.ingredient_name);
       return {
         action: isInventoryAction(actionText) ? actionText : '',
-        ingredientId: asText(item.ingredientId) || asText(item.ingredient_id),
-        ingredientName: asText(item.ingredientName, '食材') || asText(item.ingredient_name, '食材'),
+        targetType: isFood ? 'food' : 'ingredient',
+        ingredientId: isFood ? null : (ingredientId ?? ''),
+        ingredientName: isFood ? null : (ingredientName ?? '食材'),
+        foodId: isFood ? foodId : null,
+        foodName: isFood ? (foodName ?? '成品食物') : null,
         quantityTrackingMode: asText(item.quantityTrackingMode ?? item.quantity_tracking_mode) === 'not_track_quantity'
           ? 'not_track_quantity'
           : 'track_quantity',
-        expectedIngredientRowVersion: optionalVersion(item.expectedIngredientRowVersion ?? item.expected_ingredient_row_version),
+        expectedIngredientRowVersion: isFood
+          ? null
+          : optionalVersion(item.expectedIngredientRowVersion ?? item.expected_ingredient_row_version),
+        expectedFoodRowVersion: isFood
+          ? (optionalVersion(item.expectedFoodRowVersion ?? item.expected_food_row_version) ?? null)
+          : null,
         stateId: nullableText(item.stateId ?? item.state_id),
         expectedStateRowVersion: optionalVersion(item.expectedStateRowVersion ?? item.expected_state_row_version) ?? null,
         inventoryItemId: nullableText(item.inventoryItemId ?? item.inventory_item_id),
@@ -134,15 +155,15 @@ export function inventoryOperationDraftFromRecord(draft: Record<string, unknown>
 export function validateInventoryOperationDraftForSubmit(draft: InventoryOperationDraftViewModel) {
   if (draft.operations.length === 0) return '请至少保留一项库存变更';
   for (const item of draft.operations) {
-    const ingredientName = item.ingredientName || '食材';
+    const itemName = inventoryOperationItemDisplayName(item);
     if (!item.action) {
-      return `${ingredientName} 的库存变更方式无法识别，请重新选择`;
+      return `${itemName} 的库存变更方式无法识别，请重新选择`;
     }
     if (typeof item.quantity !== 'number' || !Number.isFinite(item.quantity) || item.quantity <= 0) {
-      return `${ingredientName} 的变更数量需要大于 0`;
+      return `${itemName} 的变更数量需要大于 0`;
     }
     if (!item.unit.trim()) {
-      return `${ingredientName} 的单位不能为空`;
+      return `${itemName} 的单位不能为空`;
     }
     if (item.action === 'dispose' && !item.reason.trim()) {
       return '丢弃库存必须填写原因';
@@ -150,7 +171,7 @@ export function validateInventoryOperationDraftForSubmit(draft: InventoryOperati
     if (item.action === 'consume' && item.inventoryItemId) {
       const hasBatch = item.batchOptions.some((option) => option.id === item.inventoryItemId);
       if (!hasBatch) {
-        return `请从库存列表中选择要处理的${ingredientName}库存`;
+        return `请从库存列表中选择要处理的${itemName}库存`;
       }
     }
   }

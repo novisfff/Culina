@@ -859,7 +859,11 @@ FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
 
 INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "description": "库存消耗/销毁草稿：consume 可省略 inventoryItemId 由后端按批次扣减；dispose 必填真实 inventoryItemId；版本与 batchOptions 由后端固化。",
+    "description": (
+        "库存消耗/销毁草稿：支持食材（targetType='ingredient'+ingredientId）或成品/速食/包装食品"
+        "（targetType='food'+foodId）；consume 可省略 inventoryItemId 由后端按批次扣减；"
+        "dispose 必填真实 inventoryItemId；版本与 batchOptions 由后端固化。"
+    ),
     "additionalProperties": False,
     "required": ["draftType", "schemaVersion", "operations"],
     "properties": {
@@ -873,13 +877,17 @@ INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["action", "ingredientId"],
+                "required": ["action"],
                 "properties": {
                     "action": {"type": "string", "enum": ["consume", "dispose"]},
-                    "ingredientId": {"type": "string", "minLength": 1, "maxLength": 64},
-                    "ingredientName": {"type": "string", "maxLength": 120},
+                    "targetType": {"type": "string", "enum": ["ingredient", "food"]},
+                    "ingredientId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "ingredientName": {"type": ["string", "null"], "maxLength": 120},
+                    "foodId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "foodName": {"type": ["string", "null"], "maxLength": 120},
                     "quantityTrackingMode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
-                    "expectedIngredientRowVersion": {"type": "integer", "minimum": 1},
+                    "expectedIngredientRowVersion": {"type": ["integer", "null"], "minimum": 1},
+                    "expectedFoodRowVersion": {"type": ["integer", "null"], "minimum": 1},
                     "stateId": {"type": ["string", "null"], "maxLength": 64},
                     "expectedStateRowVersion": {"type": ["integer", "null"], "minimum": 1},
                     "inventoryItemId": {"type": ["string", "null"], "maxLength": 64},
@@ -911,20 +919,28 @@ INVENTORY_OPERATION_DRAFT_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["action", "ingredientId"],
+                "required": ["action"],
                 "properties": {
                     "action": {"type": "string", "enum": ["consume", "dispose"]},
-                    "ingredientId": {"type": "string", "minLength": 1, "maxLength": 64},
-                    "ingredientName": {"type": "string", "maxLength": 120},
+                    "targetType": {"type": "string", "enum": ["ingredient", "food"]},
+                    "ingredientId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "ingredientName": {"type": ["string", "null"], "maxLength": 120},
+                    "foodId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "foodName": {"type": ["string", "null"], "maxLength": 120},
                     "quantityTrackingMode": {
                         "type": "string",
                         "enum": ["track_quantity", "not_track_quantity"],
-                        "description": "后端归一化草稿时固化的食材数量记录方式；模型不需要自行填写。",
+                        "description": "后端归一化草稿时固化的数量记录方式；模型不需要自行填写。",
                     },
                     "expectedIngredientRowVersion": {
-                        "type": "integer",
+                        "type": ["integer", "null"],
                         "minimum": 1,
                         "description": "后端归一化草稿时固化的食材库存集合版本；模型不需要自行填写。",
+                    },
+                    "expectedFoodRowVersion": {
+                        "type": ["integer", "null"],
+                        "minimum": 1,
+                        "description": "后端归一化草稿时固化的成品食物库存集合版本；模型不需要自行填写。",
                     },
                     "stateId": {
                         "type": ["string", "null"],
