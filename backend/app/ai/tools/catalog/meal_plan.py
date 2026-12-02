@@ -154,10 +154,20 @@ def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> di
             offset=0,
         )
         candidate_ids = [item.entity_id for item in search_result.items if item.entity_type == "meal_plan"]
-        if not candidate_ids:
+        explicit_narrowing = bool(plan_date or ids)
+        if not candidate_ids and not explicit_narrowing:
             return {"items": [], "count": 0, "hasMore": False}
         rank_by_id = {item_id: index for index, item_id in enumerate(candidate_ids)}
-        statement = statement.where(FoodPlanItem.id.in_(candidate_ids))
+        if explicit_narrowing:
+            match_clauses = [
+                FoodPlanItem.note.contains(query),
+                FoodPlanItem.food.has(Food.name.contains(query)),
+            ]
+            if candidate_ids:
+                match_clauses.insert(0, FoodPlanItem.id.in_(candidate_ids))
+            statement = statement.where(or_(*match_clauses))
+        else:
+            statement = statement.where(FoodPlanItem.id.in_(candidate_ids))
         plans = list(context.db.scalars(statement))
         plans.sort(key=lambda item: (rank_by_id.get(item.id, len(rank_by_id)), item.plan_date, item.id))
         has_more = len(plans) > offset + limit

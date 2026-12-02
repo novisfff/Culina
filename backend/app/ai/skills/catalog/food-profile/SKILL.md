@@ -46,7 +46,7 @@ description: 查询、创建、更新或收藏当前家庭的食物资料，适�
 - 接收 `inventory_intake_missing_target.v1` 时，只创建缺失 ready-like Food 的 `food_profile` 草稿；完整保留 continuation state 中的入库证据与已确认决策，不得写库存、完成购物项或改写其他行。
 - Food 审批成功后只恢复 `inventory_analysis`；由库存 Skill 替换 `currentMissingSourceLineId` 对应目标并继续统一入库，不在本 Skill 自动生成 `inventory_intake`。
 - `plan_after_create`：仅当用户明确要求先新建或整理 Food 资料、再继续“安排为今天晚餐/放到今晚菜单”时，创建 `food_profile` 草稿并携带 typed `continuation`：`nextSkillKey=meal_plan`、`resumeSkillKey=meal_plan`、`requiredDraftType=meal_plan`、`stateSchema=food_to_meal_plan.v1`；若承接的是 `meal_plan` / `meal_log` 发来的 `missing_food`（`meal_missing_food.v1`），则保留该 `missing_food` continuation，不得改写为 `plan_after_create`。
-- continuation state 只保留 `targetDate`、`mealType` 和简短 `instruction`，不复制 Food 或餐食计划完整 payload。
+- continuation state 字段按 schema 严格区分：`food_to_meal_plan.v1` 只保留 `targetDate`、`mealType` 和简短 `instruction`；`meal_missing_food.v1` 必须保留 `targetName`、`targetDate`、`mealType` 和简短 `instruction`，两者均不复制 Food 或餐食计划完整 payload。
 - 用户要求“安排并记录”时，instruction 必须保留完整目标：Food 确认后先生成餐食计划草稿；计划确认后再由后续流程生成 `meal_log`，尽量关联真实计划项。
 - 只有 Food 审批成功后才恢复目标 Skill；本 Skill 不自动生成或提交下一个草稿。
 

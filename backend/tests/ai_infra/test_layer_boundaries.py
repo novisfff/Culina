@@ -102,55 +102,66 @@ def _matches_prefix(target: str, forbidden_prefixes: tuple[str, ...]) -> bool:
     return any(target == prefix or target.startswith(f"{prefix}.") for prefix in forbidden_prefixes)
 
 
-def _dynamic_import_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
-    """Collect module aliases for `importlib` and direct aliases for `importlib.import_module`."""
+def _dynamic_import_aliases(tree: ast.AST) -> tuple[set[str], set[str], set[str], set[str]]:
+    """Collect module/function aliases for `importlib`, `import_module`, `builtins`, and `__import__`."""
     importlib_modules: set[str] = set()
     import_module_funcs: set[str] = set()
+    builtins_modules: set[str] = {"builtins"}
+    builtin_import_funcs: set[str] = {"__import__"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "importlib":
                     importlib_modules.add(alias.asname or "importlib")
-        elif isinstance(node, ast.ImportFrom) and node.module == "importlib":
-            for alias in node.names:
-                if alias.name == "import_module":
-                    import_module_funcs.add(alias.asname or "import_module")
-    return importlib_modules, import_module_funcs
+                elif alias.name == "builtins":
+                    builtins_modules.add(alias.asname or "builtins")
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "importlib":
+                for alias in node.names:
+                    if alias.name == "import_module":
+                        import_module_funcs.add(alias.asname or "import_module")
+            elif node.module == "builtins":
+                for alias in node.names:
+                    if alias.name == "__import__":
+                        builtin_import_funcs.add(alias.asname or "__import__")
+    return importlib_modules, import_module_funcs, builtins_modules, builtin_import_funcs
 
 
-def _extract_dynamic_import_call(
+def _extract_dynamic_import_calls(
     node: ast.Call,
     *,
     module_name: str,
     is_package: bool,
     importlib_modules: set[str],
     import_module_funcs: set[str],
-) -> tuple[str, str] | None:
-    """Return `(resolved_target, display)` if `node` is an `importlib.import_module` or `__import__` call."""
+    builtins_modules: set[str],
+    builtin_import_funcs: set[str],
+) -> list[tuple[str, str]]:
+    """Return `[(resolved_target, display), ...]` for `importlib.import_module` or `__import__` calls."""
     callee: str | None = None
+    is_builtin_import = False
     if isinstance(node.func, ast.Name):
-        if node.func.id == "__import__":
-            callee = "__import__"
+        if node.func.id in builtin_import_funcs:
+            callee = node.func.id
+            is_builtin_import = True
         elif node.func.id in import_module_funcs:
             callee = node.func.id
-    elif isinstance(node.func, ast.Attribute):
-        if (
-            isinstance(node.func.value, ast.Name)
-            and node.func.value.id in importlib_modules
-            and node.func.attr == "import_module"
-        ):
+    elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+        if node.func.value.id in importlib_modules and node.func.attr == "import_module":
             callee = f"{node.func.value.id}.import_module"
-        elif (
-            isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "builtins"
-            and node.func.attr == "__import__"
-        ):
-            callee = "builtins.__import__"
-    if callee is None or not node.args:
-        return None
-    first = node.args[0]
+        elif node.func.value.id in builtins_modules and node.func.attr == "__import__":
+            callee = f"{node.func.value.id}.__import__"
+            is_builtin_import = True
+    if callee is None:
+        return []
+    first = node.args[0] if node.args else next(
+        (kw.value for kw in node.keywords if kw.arg == "name"),
+        None,
+    )
+    if first is None:
+        return [("<dynamic>", f"{callee}(<missing-name>)")]
     if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
-        return ("<dynamic>", f"{callee}(<non-literal>)")
+        return [("<dynamic>", f"{callee}(<non-literal>)")]
     raw_target = first.value.strip()
     if raw_target.startswith("."):
         package_arg = node.args[1] if len(node.args) > 1 else next(
@@ -163,7 +174,18 @@ def _extract_dynamic_import_call(
             resolved = _resolve_relative_target(module_name, is_package, raw_target)
     else:
         resolved = raw_target
-    return (resolved, f"{callee}({raw_target!r})")
+    results: list[tuple[str, str]] = [(resolved, f"{callee}({raw_target!r})")]
+    if is_builtin_import:
+        fromlist_arg = node.args[3] if len(node.args) > 3 else next(
+            (kw.value for kw in node.keywords if kw.arg == "fromlist"),
+            None,
+        )
+        if isinstance(fromlist_arg, (ast.Tuple, ast.List)):
+            for elt in fromlist_arg.elts:
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str) and elt.value.strip():
+                    sub = f"{resolved}.{elt.value.strip()}" if resolved else elt.value.strip()
+                    results.append((sub, f"{callee}({raw_target!r}, fromlist=({elt.value!r},))"))
+    return results
 
 
 def collect_forbidden_imports_from_source(
@@ -175,7 +197,7 @@ def collect_forbidden_imports_from_source(
 ) -> list[tuple[int, str]]:
     """Inspect all static & dynamic imports in source (including deferred and relative imports)."""
     tree = ast.parse(source, filename=module_name)
-    importlib_modules, import_module_funcs = _dynamic_import_aliases(tree)
+    importlib_modules, import_module_funcs, builtins_modules, builtin_import_funcs = _dynamic_import_aliases(tree)
     violations: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -193,15 +215,15 @@ def collect_forbidden_imports_from_source(
                 if _matches_prefix(candidate, forbidden_prefixes):
                     violations.append((node.lineno, f"from {resolved or '.'} import {alias.name}"))
         elif isinstance(node, ast.Call):
-            dyn = _extract_dynamic_import_call(
+            for resolved_target, display in _extract_dynamic_import_calls(
                 node,
                 module_name=module_name,
                 is_package=is_package,
                 importlib_modules=importlib_modules,
                 import_module_funcs=import_module_funcs,
-            )
-            if dyn is not None:
-                resolved_target, display = dyn
+                builtins_modules=builtins_modules,
+                builtin_import_funcs=builtin_import_funcs,
+            ):
                 if resolved_target == "<dynamic>" or _matches_prefix(resolved_target, forbidden_prefixes):
                     violations.append((node.lineno, display))
     return sorted(violations)
@@ -236,7 +258,7 @@ def collect_harness_business_orm_violations_from_source(
 ) -> list[tuple[int, str]]:
     """Enforce allowlist-only ORM imports inside `app.ai.harness` (no whole-module or business-table imports)."""
     tree = ast.parse(source, filename=module_name)
-    importlib_modules, import_module_funcs = _dynamic_import_aliases(tree)
+    importlib_modules, import_module_funcs, builtins_modules, builtin_import_funcs = _dynamic_import_aliases(tree)
     violations: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -245,7 +267,7 @@ def collect_harness_business_orm_violations_from_source(
                     violations.append((node.lineno, f"import {alias.name}"))
         elif isinstance(node, ast.ImportFrom):
             resolved = _resolve_import_from(module_name, is_package, node)
-            if resolved == "app.models.domain":
+            if resolved in {"app.models", "app.models.domain"}:
                 for alias in node.names:
                     if alias.name == "*" or alias.name not in AI_HARNESS_ALLOWED_ORM_MODELS:
                         violations.append((node.lineno, f"from {resolved} import {alias.name}"))
@@ -258,15 +280,15 @@ def collect_harness_business_orm_violations_from_source(
                     if _matches_prefix(candidate, ("app.models",)):
                         violations.append((node.lineno, f"from {resolved or '.'} import {alias.name}"))
         elif isinstance(node, ast.Call):
-            dyn = _extract_dynamic_import_call(
+            for resolved_target, display in _extract_dynamic_import_calls(
                 node,
                 module_name=module_name,
                 is_package=is_package,
                 importlib_modules=importlib_modules,
                 import_module_funcs=import_module_funcs,
-            )
-            if dyn is not None:
-                resolved_target, display = dyn
+                builtins_modules=builtins_modules,
+                builtin_import_funcs=builtin_import_funcs,
+            ):
                 if resolved_target == "<dynamic>" or _matches_prefix(resolved_target, ("app.models",)):
                     violations.append((node.lineno, display))
     return sorted(violations)
@@ -299,6 +321,7 @@ def _python_files(target: Path) -> list[Path]:
 def test_ast_guard_detects_top_level_deferred_relative_and_dynamic_violations() -> None:
     sample = """
 import importlib
+import builtins as bi
 from importlib import import_module as load_mod
 from ...ai.errors import AIConflictError
 from ... import ai
@@ -308,8 +331,11 @@ import app.ai.runtime.provider
 def deferred():
     from app.services.ai_operations.common import parse_expected_row_version
     importlib.import_module("app.ai.errors")
+    importlib.import_module(name="app.ai.errors")
     load_mod("...ai.errors", __package__)
     __import__("app.ai.runtime.provider")
+    __import__("app", fromlist=("ai",))
+    bi.__import__(name="app.ai.errors")
     return parse_expected_row_version
 """
     hits = collect_forbidden_imports_from_source(
@@ -319,14 +345,17 @@ def deferred():
         forbidden_prefixes=("app.ai", "app.services.ai_operations"),
     )
     assert hits == [
-        (4, "from app.ai.errors import AIConflictError"),
-        (5, "from app import ai"),
-        (6, "from app.services.ai_operations.common import assert_row_version_matches"),
-        (7, "import app.ai.runtime.provider"),
-        (10, "from app.services.ai_operations.common import parse_expected_row_version"),
-        (11, "importlib.import_module('app.ai.errors')"),
-        (12, "load_mod('...ai.errors')"),
-        (13, "__import__('app.ai.runtime.provider')"),
+        (5, "from app.ai.errors import AIConflictError"),
+        (6, "from app import ai"),
+        (7, "from app.services.ai_operations.common import assert_row_version_matches"),
+        (8, "import app.ai.runtime.provider"),
+        (11, "from app.services.ai_operations.common import parse_expected_row_version"),
+        (12, "importlib.import_module('app.ai.errors')"),
+        (13, "importlib.import_module('app.ai.errors')"),
+        (14, "load_mod('...ai.errors')"),
+        (15, "__import__('app.ai.runtime.provider')"),
+        (16, "__import__('app', fromlist=('ai',))"),
+        (17, "bi.__import__('app.ai.errors')"),
     ]
 
 
@@ -336,9 +365,10 @@ import importlib
 import app.models.domain as domain
 from ...models import domain as rel_domain
 from app import models
+from app.models import AIAgentRun
 from app.models.domain import AIAgentRun, AIRunTapeEntry, Food, InventoryOperationLine, MealLogRecordOperation, MediaAsset
 from app.models.auth import AuthSession
-importlib.import_module("app.models.domain")
+importlib.import_module(name="app.models.domain")
 """
     hits = collect_harness_business_orm_violations_from_source(
         sample,
@@ -349,12 +379,12 @@ importlib.import_module("app.models.domain")
         (3, "import app.models.domain"),
         (4, "from app.models import domain"),
         (5, "from app import models"),
-        (6, "from app.models.domain import Food"),
-        (6, "from app.models.domain import InventoryOperationLine"),
-        (6, "from app.models.domain import MealLogRecordOperation"),
-        (6, "from app.models.domain import MediaAsset"),
-        (7, "from app.models.auth import AuthSession"),
-        (8, "importlib.import_module('app.models.domain')"),
+        (7, "from app.models.domain import Food"),
+        (7, "from app.models.domain import InventoryOperationLine"),
+        (7, "from app.models.domain import MealLogRecordOperation"),
+        (7, "from app.models.domain import MediaAsset"),
+        (8, "from app.models.auth import AuthSession"),
+        (9, "importlib.import_module('app.models.domain')"),
     ]
 
 
@@ -396,7 +426,17 @@ def test_ai_contracts_reexports_preserve_class_and_lock_identity() -> None:
     assert ai_image_generation.ImageGenerationRequest is contract_image_requests.ImageGenerationRequest
     assert ai_resume_claim.StreamResumeClaim is contract_resume_claims.StreamResumeClaim
     assert ai_conversation_access.require_ai_run_access is contract_access.require_ai_run_access
+    from app.services.ai_operations import checkpoint_cleanup, execution_lease
+
     assert ai_checkpoint._SQLITE_CHECKPOINT_LOCK is contract_locks.SHARED_SQLITE_WRITE_LOCK
+    assert checkpoint_cleanup.SHARED_SQLITE_WRITE_LOCK is contract_locks.SHARED_SQLITE_WRITE_LOCK
+    sqlite_engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    with Session(sqlite_engine) as db:
+        assert execution_lease.shared_sqlite_lock(db) is contract_locks.SHARED_SQLITE_WRITE_LOCK
 
 
 def test_ai_contracts_has_no_reverse_imports_into_ai_or_ai_operations() -> None:
@@ -417,16 +457,13 @@ def test_ai_contracts_has_no_reverse_imports_into_ai_or_ai_operations() -> None:
 
 
 def test_ai_contracts_cold_import_does_not_load_ai_or_ai_operations() -> None:
+    contracts_dir = APP_DIR / "services" / "ai_contracts"
+    modules = [_module_name_for_path(path) for path in _python_files(contracts_dir)]
+    assert modules, "expected modules under app/services/ai_contracts"
     env = {**os.environ, "PYTHONPATH": str(BACKEND_DIR), "PYTHONDONTWRITEBYTECODE": "1"}
-    script = """
+    script = f"""
 import importlib, sys
-for mod in (
-    "app.services.ai_contracts",
-    "app.services.ai_contracts.draft_validation",
-    "app.services.ai_contracts.inventory_projections",
-    "app.services.ai_contracts.result_hydration",
-    "app.services.ai_contracts.status",
-):
+for mod in {modules!r}:
     importlib.import_module(mod)
 forbidden = sorted(
     name
@@ -440,7 +477,7 @@ forbidden = sorted(
     or name == "app.services.ai_revert"
     or name.startswith("app.services.ai_revert.")
 )
-assert forbidden == [], f"Transitive forbidden modules loaded: {forbidden}"
+assert forbidden == [], f"Transitive forbidden modules loaded: {{forbidden}}"
 """
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -499,6 +536,8 @@ def test_meal_log_skill_exposes_meal_plan_read_tools_and_followup_contract() -> 
     definitions = {definition.name: definition for definition in tool_defs}
     assert "生成或更新 meal_log 草稿" not in definitions["meal_plan.read_by_id"].followup_hint
     assert "生成 meal_log 草稿" not in definitions["meal_plan.read_existing"].followup_hint
+    assert "摘要" in definitions["meal_plan.read_existing"].followup_hint
+    assert "摘要" in definitions["meal_plan.read_by_id"].followup_hint
 
 
 def test_meal_plan_read_existing_supports_historical_plan_date_and_ids_for_meal_log() -> None:
@@ -553,11 +592,20 @@ def test_meal_plan_read_existing_supports_historical_plan_date_and_ids_for_meal_
             default_res = meal_plan_read_existing(ctx, {})
             by_date_res = meal_plan_read_existing(ctx, {"planDate": yesterday.isoformat(), "mealType": "dinner"})
             by_id_res = meal_plan_read_existing(ctx, {"ids": ["plan-yesterday"]})
+            with patch(
+                "app.ai.tools.catalog.meal_plan.hybrid_search",
+                return_value=SimpleNamespace(items=[]),
+            ):
+                by_date_and_query_res = meal_plan_read_existing(
+                    ctx,
+                    {"planDate": yesterday.isoformat(), "query": "番茄炒蛋", "limit": 1},
+                )
 
         assert [item["id"] for item in default_res["items"]] == ["plan-today"]
         assert [item["id"] for item in by_date_res["items"]] == ["plan-yesterday"]
         assert by_date_res["items"][0]["rowVersion"] == 2
         assert [item["id"] for item in by_id_res["items"]] == ["plan-yesterday"]
+        assert [item["id"] for item in by_date_and_query_res["items"]] == ["plan-yesterday"]
 
 
 def test_takeout_dinner_planning_routes_to_meal_plan_without_food_profile_conflict() -> None:

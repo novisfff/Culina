@@ -58,7 +58,7 @@ routing:
     when: 用户管理的是可计量原料、调料或食材单位
     route_to: ingredient_profile
   - with: meal_plan
-    when: 用户要求安排餐食或把外卖安排为某餐计划（目标 Food 缺失时由 meal_plan 经 missing_food handoff 转入建档）
+    when: 用户单纯要求安排餐食或把外卖安排为某餐计划，未明确要求先新建食物资料（目标 Food 缺失时由 meal_plan 经 missing_food handoff 转入建档）
     route_to: meal_plan
 handoffs:
   plan_after_create:
