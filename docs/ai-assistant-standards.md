@@ -307,17 +307,18 @@ Script 约束：
 
 ```text
 模型调用 requires_confirmation=True 的 draft tool
-  -> Tool 校验并归一化业务 payload，Runtime 分离 intentEvidence
+  -> Runtime 校验顶层 arguments.intentEvidence（严禁嵌套进 draft/payload），Tool 校验并归一化业务 payload
   -> WorkspaceGraphRunner 持久化 AITaskDraft
   -> route_draft 取得并锁定 Run，执行服务端 policy preflight
   -> 不满足策略：创建唯一 AIApprovalRequest，等待真实用户决定
-  -> 满足策略：复核 catalog 授权与目标，标记本消息的单次门禁
+  -> 满足策略：复核 catalog 授权与目标，标记本消息的单次门禁（auto_execution_attempted=True）
   -> 两条路径统一进入 DraftCommitCoordinator
+  -> 首次 policy_auto 提交命中可恢复 row_version/领域冲突或校验错误：回滚内层 savepoint（不残留失败 AIOperation），降级为携带安全 currentValue 与 recoveryHint 的可编辑 AIApprovalRequest
   -> 领域 Service 在事务内写入，记录 AIOperation
   -> 以同一 Draft key 原位写入 operation_result 卡片
 ```
 
-每条用户消息最多一个免确认 Draft。实现以该消息对应 Run 上持久化的 `auto_execution_attempted` 为单次门禁；成功、无变化和已落库的失败都会消费名额，第二个 Draft 降级人工确认。并发请求必须先锁 Run，不能依赖前端串行调用。
+每条用户消息最多一个免确认 Draft。实现以该消息对应 Run 上持久化的 `auto_execution_attempted` 为单次门禁；成功、无变化、可恢复冲突降级和已落库的失败都会消费名额，第二个 Draft 降级人工确认。并发请求必须先锁 Run，不能依赖前端串行调用。
 
 人工与策略提交共享 `DraftCommitCoordinator`、同一领域 executor、事务、锁顺序、`draft_id + draft_version` 幂等键和结果投影，不维护第二套“自动写入”业务逻辑。人工提交必须引用状态和决定均为 `approved` 的真实 `AIApprovalRequest`，并逐项核对家庭、会话、Draft、Draft version、审批人及提交值；策略提交必须引用原 Run 执行人、锁定 Draft payload hash、最终策略版本和锁后授权快照。以下事实一经写入不得在重放时改写：
 
@@ -332,7 +333,7 @@ Script 约束：
 
 ### 8.2 意图清晰度与逐值证据
 
-`intentEvidence` 是模型可见、服务端验证的证据输入，必须与归一化业务 payload 分开保存；正式 payload 中出现 `intentEvidence` 必须拒绝。模型只能按 schema 选择一个档位，不生成置信度，四档定义原样对模型可见：
+`intentEvidence` 是模型可见、服务端验证的证据输入，必须固定放在工具参数的顶层 `arguments.intentEvidence`（与 `arguments.draft`、`arguments.continuation` 平级），由 Runtime 独立保存并禁止嵌套在 `arguments.draft`、`arguments.draft.payload` 或 `arguments.draft.operations` 中；正式业务 payload 中出现 `intentEvidence` 必须直接拒绝。模型只能按 schema 选择一个档位，不生成置信度，四档定义原样对模型可见：
 
 - `explicit_complete`：当前用户明确要求该操作，并直接给出唯一目标和全部关键值。
 - `explicit_context_resolved`：当前用户明确要求该操作；只有唯一目标或指代来自当前 UI、本轮 Tool 结果或可信 Artifact，且没有关键默认值。
@@ -343,7 +344,7 @@ Script 约束：
 
 证据字段固定为 `sourceQuotes`、`resolutionSources`、`ambiguityCodes` 和 `defaultedFields`。`sourceQuotes` 必须是当前用户消息中的真实连续文本；`resolutionSources` 只接受同家庭的 `current_ui_context`、本轮受信 Tool 结果或成功读取的 `conversation_artifact`，并绑定 reference、entity 和服务端 provenance。`rowVersion` 可由模型省略，服务端会按可信来源自动补全；模型提供的非空版本仍必须与服务端 provenance 一致。通配数组路径不能证明所有项目；歧义或关键默认值会关闭免确认。
 
-服务端按动作策略生成关键字段清单，然后进行逐值验证，不采信“模型声称已覆盖该字段”：每个具体 payload 路径都必须从 quote 或可信 source 得出唯一 canonical value，再按字段类型与归一化业务 payload 的期望值比较。数量/份数/评分使用精确十进制比较，单位先做服务端别名归一化，日期、餐别、布尔方向、动作、实体 ID 和文本分别使用其 canonical matcher。只有值相等的路径进入服务端 `verified_values`；证据原文、服务端验证值/reason codes 与业务 payload 分栏持久化。
+服务端按动作策略生成关键字段清单，然后进行逐值验证，不采信“模型声称已覆盖该字段”：每个具体 payload 路径都必须从 quote 或可信 source 得出唯一 canonical value，再按字段类型与归一化业务 payload 的期望值比较。数量/份数/评分使用精确十进制比较，单位先做服务端别名归一化；具体数组项（如 `items[i]`）按作用域实体绑定校验——允许自然口语修饰词与语序（如“1 盒有机牛奶”、“牛奶买 1 盒”），但目标实体名缺失、混入其他受信实体、出现多个数量/单位对或否定表达时一律 fail-closed。日期、餐别、布尔方向、动作、实体 ID 和文本分别使用其 canonical matcher。只有值相等的路径进入服务端 `verified_values`；证据原文、服务端验证值/reason codes 与业务 payload 分栏持久化。
 
 购物清单按 payload 模式使用不同证据字段，不能用一个笼统的“购物意图”覆盖全部值：
 
@@ -493,4 +494,14 @@ npm run backend:test:ai
 CULINA_AI_EVAL_REPORT_PATH=.artifacts/ai-skill-eval-report.json npm run backend:test:ai-evals
 npm run backend:check:ai-evals
 npm --prefix frontend test -- src/lib/aiWorkspaceContracts.test.ts
+```
+
+### Agent Harness 合成端到端基准（本地波次对照，非阻塞 CI）
+
+- 三个家庭中性高压合成场景位于 `backend/tests/ai_evals/cases/v2_baseline.jsonl`（今晚吃什么 / 做菜页暂停计时器并切到下一步 / 排五天晚餐并改周三两人份及缺料待买），与 `core.jsonl` 确定性 CI 门禁分离。
+- `pytest` 与 `--mode dry-run` 必须保持 100% 离线确定性；`--mode real` 仅限开发者在本地显式设置 `CULINA_BENCHMARK_ADAPTER`、`CULINA_BENCHMARK_BASE_URL`、`CULINA_BENCHMARK_MODEL`、`CULINA_BENCHMARK_API_KEY` 后手动执行，报告落盘于 `backend/.artifacts/` 且不提交凭据或本地产物，并通过 `compare` 子命令生成波次前后量化对照。
+
+```bash
+npm run backend:bench:ai-harness -- run --mode dry-run --samples 1 --output backend/.artifacts/harness-dry-run.json --force
+npm run backend:bench:ai-harness -- compare --baseline backend/.artifacts/harness-baseline-wave0.json --candidate backend/.artifacts/harness-wave1.json
 ```

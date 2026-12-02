@@ -1,6 +1,7 @@
 from ._support import *
 
 from app.ai.errors import AIExecutionCancelled
+from app.ai.evals.benchmark_loader import collect_tool_catalog_audit
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import INTENT_CLARITY_MODEL_DESCRIPTION
@@ -24,14 +25,18 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 "shopping.create_draft",
             ):
                 with self.subTest(tool_name=tool_name):
-                    evidence_schema = registry.get(tool_name).input_schema["properties"]["draft"]["properties"][
-                        "intentEvidence"
-                    ]
+                    tool_props = registry.get(tool_name).input_schema["properties"]
+                    self.assertNotIn("intentEvidence", tool_props["draft"]["properties"])
+                    evidence_schema = tool_props["intentEvidence"]
                     self.assertEqual(evidence_schema["description"], INTENT_CLARITY_MODEL_DESCRIPTION)
                     self.assertEqual(evidence_schema["properties"]["sourceQuotes"]["maxItems"], 12)
                     self.assertEqual(
                         evidence_schema["properties"]["sourceQuotes"]["items"]["properties"]["fields"]["maxItems"],
                         24,
+                    )
+                    self.assertLessEqual(
+                        len(json.dumps(evidence_schema, ensure_ascii=False, separators=(",", ":"))),
+                        1800,
                     )
 
         def test_batch_resolution_keeps_semantic_matches_as_candidates(self) -> None:
@@ -580,14 +585,14 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 with self.assertRaises(ValueError):
                     executor.call("meal_plan.create_draft", {})
                 empty_draft_cases = [
-                    ("meal_plan.create_draft", {"draftType": "meal_plan", "schemaVersion": "meal_plan.v1"}),
-                    ("shopping.create_draft", {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1"}),
-                    ("meal_log.create_draft", {"draftType": "meal_log", "schemaVersion": "meal_log.v1"}),
-                    ("recipe.create_draft", {}),
+                    ("meal_plan.create_draft", {"draftType": "meal_plan", "schemaVersion": "meal_plan.v1"}, "餐食计划草稿不能为空"),
+                    ("shopping.create_draft", {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1"}, "购物清单草稿不能为空"),
+                    ("meal_log.create_draft", {"draftType": "meal_log", "schemaVersion": "meal_log.v1"}, "餐食记录草稿不能为空"),
+                    ("recipe.create_draft", {}, "title"),
                 ]
-                for tool_name, draft in empty_draft_cases:
+                for tool_name, draft, expected_msg in empty_draft_cases:
                     with self.subTest(tool_name=tool_name):
-                        with self.assertRaisesRegex(ValueError, "does not match any allowed shape"):
+                        with self.assertRaisesRegex(ValueError, expected_msg):
                             executor.call(tool_name, {"draft": draft})
                 missing_target_cases = [
                     (
@@ -606,6 +611,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                 },
                             }
                         },
+                        "必须引用真实食材",
                     ),
                     (
                         "food_profile.create_draft",
@@ -617,18 +623,19 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                                 "payload": {"name": "牛奶", "type": "readyMade", "category": "饮品"},
                             }
                         },
+                        "必须引用真实食物",
                     ),
                 ]
-                for tool_name, payload in missing_target_cases:
+                for tool_name, payload, expected_msg in missing_target_cases:
                     with self.subTest(tool_name=tool_name):
-                        with self.assertRaisesRegex(ValueError, "does not match any allowed shape"):
+                        with self.assertRaisesRegex(ValueError, expected_msg):
                             executor.call(tool_name, payload)
-                with self.assertRaisesRegex(ValueError, "does not match any allowed shape"):
+                with self.assertRaisesRegex(ValueError, "name"):
                     executor.call(
                         "food_profile.create_draft",
                         {"draft": {"draftType": "food_profile", "schemaVersion": "food_profile.v1"}},
                     )
-                with self.assertRaisesRegex(ValueError, "does not match any allowed shape"):
+                with self.assertRaisesRegex(ValueError, "name"):
                     executor.call(
                         "food_profile.create_draft",
                         {
@@ -640,6 +647,133 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                             }
                         },
                     )
+
+        def test_slimmed_draft_tools_still_reject_invalid_bounds_and_misplaced_operation_payloads(self) -> None:
+            with self.SessionLocal() as db:
+                meal_log = MealLog(
+                    id="meal-log-audit-regression",
+                    family_id=self.family.id,
+                    date=date.today(),
+                    meal_type=MealType.DINNER,
+                    participant_user_ids=[self.user.id],
+                    notes="原有备注",
+                    mood="开心",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                db.add(meal_log)
+                db.flush()
+                executor = ToolExecutor(
+                    build_workspace_tool_registry(),
+                    ToolContext(
+                        db=db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conversation-test",
+                        run_id="run-test",
+                    ),
+                )
+                # 1) meal_log update_details missing payload or putting edit fields at top level must fail.
+                with self.assertRaises(ValueError):
+                    executor.call(
+                        "meal_log.create_draft",
+                        {
+                            "draft": {
+                                "draftType": "meal_log",
+                                "schemaVersion": "meal_log_operation.v1",
+                                "action": "update_details",
+                                "targetId": meal_log.id,
+                                "expectedRowVersion": int(meal_log.row_version),
+                                "notes": "少盐",
+                            }
+                        },
+                    )
+                # 2) meal_log servings <= 0 and out-of-range rating must fail in both v1 and operation.v1.
+                for invalid_food in (
+                    {"foodId": "food-tomato", "name": "番茄小炒", "servings": 0, "note": ""},
+                    {"foodId": "food-tomato", "name": "番茄小炒", "servings": -2, "note": ""},
+                    {"foodId": "food-tomato", "name": "番茄小炒", "servings": 1, "note": "", "rating": 99},
+                ):
+                    with self.subTest(invalid_food=invalid_food):
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "meal_log.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "meal_log",
+                                        "schemaVersion": "meal_log.v1",
+                                        "date": date.today().isoformat(),
+                                        "mealType": "dinner",
+                                        "foods": [invalid_food],
+                                        "notes": "",
+                                    }
+                                },
+                            )
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "meal_log.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "meal_log",
+                                        "schemaVersion": "meal_log_operation.v1",
+                                        "action": "create",
+                                        "payload": {
+                                            "date": date.today().isoformat(),
+                                            "mealType": "dinner",
+                                            "foods": [invalid_food],
+                                            "notes": "",
+                                        },
+                                    }
+                                },
+                            )
+                # 3) food_profile operation.v1 must reject blank name/category, invalid storage_location, and 0.01 stock precision.
+                for invalid_food_payload in (
+                    {"name": "", "type": "readyMade", "category": "饮品"},
+                    {"name": "牛奶", "type": "readyMade", "category": ""},
+                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "storage_location": "火星"},
+                    {"name": "牛奶", "type": "readyMade", "category": "饮品", "stock_quantity": 1.25},
+                ):
+                    with self.subTest(invalid_food_payload=invalid_food_payload):
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "food_profile.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "food_profile",
+                                        "schemaVersion": "food_profile_operation.v1",
+                                        "action": "create",
+                                        "payload": invalid_food_payload,
+                                    }
+                                },
+                            )
+                # 4) ingredient_profile batch operations must reject blank name and non-positive default_expiry_days.
+                valid_ingredient = {
+                    "name": "青菜",
+                    "category": "蔬菜",
+                    "default_unit": "把",
+                    "default_storage": "冷藏",
+                    "default_expiry_mode": "days",
+                    "default_expiry_days": 3,
+                }
+                for bad_ingredient in (
+                    {**valid_ingredient, "name": ""},
+                    {**valid_ingredient, "name": "菠菜", "default_expiry_days": -5},
+                ):
+                    with self.subTest(bad_ingredient=bad_ingredient):
+                        with self.assertRaises(ValueError):
+                            executor.call(
+                                "ingredient_profile.create_draft",
+                                {
+                                    "draft": {
+                                        "draftType": "ingredient_profile",
+                                        "schemaVersion": "ingredient_profile_operation.v1",
+                                        "operations": [
+                                            {"action": "create", "payload": valid_ingredient},
+                                            {"action": "create", "payload": bad_ingredient},
+                                        ],
+                                    }
+                                },
+                            )
 
         def test_draft_tools_reject_or_normalize_catalog_bound_fields(self) -> None:
             with self.SessionLocal() as db:
@@ -777,7 +911,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     },
                 )
                 self.assertEqual(recipe["draft"]["ingredient_items"][0]["ingredient_name"], "番茄")
-                with self.assertRaisesRegex(ValueError, "recipe.create_draft input.draft does not match any allowed shape"):
+                with self.assertRaisesRegex(ValueError, "title"):
                     executor.call("recipe.create_draft", {"draft": {}})
 
                 with self.assertRaisesRegex(ValueError, "未解析的食材"):
@@ -1180,51 +1314,32 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             self.assertIn("operations", meal_plan_draft.input_schema["properties"]["draft"]["properties"])
 
             self.assertIn("items", meal_plan_draft.input_schema["properties"]["draft"]["properties"])
-            self.assertIn("anyOf", meal_plan_draft.input_schema["properties"]["draft"])
             self.assertTrue(meal_plan_draft.requires_confirmation)
             shopping_draft = registry.get("shopping.create_draft")
-            self.assertIn("不要提交只有 draftType/schemaVersion", shopping_draft.input_schema["properties"]["draft"]["description"])
-            shopping_operation_branches = shopping_draft.input_schema["properties"]["draft"]["properties"]["operations"]["items"]["anyOf"]
-            for action in ("update", "set_done"):
-                branch = next(
-                    branch
-                    for branch in shopping_operation_branches
-                    if branch.get("properties", {}).get("action", {}).get("enum") == [action]
-                )
-                self.assertNotIn("expectedRowVersion", branch["required"])
+            self.assertIn("不可提交空草稿", shopping_draft.input_schema["properties"]["draft"]["description"])
+            shopping_operation_item = shopping_draft.input_schema["properties"]["draft"]["properties"]["operations"]["items"]
+            self.assertNotIn("expectedRowVersion", shopping_operation_item.get("required", []))
             meal_log_draft = registry.get("meal_log.create_draft")
             self.assertEqual(meal_log_draft.input_schema["properties"]["draft"]["properties"]["foods"]["minItems"], 1)
-            self.assertIn("anyOf", meal_log_draft.input_schema["properties"]["draft"])
-            rating_branch = next(
-                branch
-                for branch in meal_log_draft.input_schema["properties"]["draft"]["anyOf"]
-                if branch.get("properties", {}).get("action", {}).get("enum") == ["rate_food"]
-            )
-            self.assertNotIn("expectedRowVersion", rating_branch["required"])
+            self.assertNotIn("expectedRowVersion", meal_log_draft.input_schema["properties"]["draft"].get("required", []))
             ingredient_profile_draft = registry.get("ingredient_profile.create_draft")
-            self.assertIn("更新时还必须提供 targetId", ingredient_profile_draft.input_schema["properties"]["draft"]["description"])
+            self.assertIn("targetId", ingredient_profile_draft.input_schema["properties"]["draft"]["description"])
             food_profile_draft = registry.get("food_profile.create_draft")
             self.assertIn("必须提供 name、type、category", food_profile_draft.description)
             food_profile_schema = food_profile_draft.input_schema["properties"]["draft"]
-            self.assertIn("必须填写 name、type、category", food_profile_schema["description"])
-            self.assertIn("anyOf", food_profile_schema)
-            favorite_branch = next(
-                branch
-                for branch in food_profile_schema["anyOf"]
-                if branch.get("properties", {}).get("action", {}).get("enum") == ["set_favorite"]
-            )
-            self.assertNotIn("expectedRowVersion", favorite_branch["required"])
-            self.assertIn("即食/现成/盒装", food_profile_schema["properties"]["type"]["description"])
-            self.assertIn("action=create", food_profile_schema["properties"]["payload"]["description"])
+            self.assertIn("name/type/category", food_profile_schema["description"])
+            self.assertNotIn("expectedRowVersion", food_profile_schema.get("required", []))
+            self.assertIn("name/type/category", food_profile_schema["properties"]["payload"]["description"])
             recipe_draft = registry.get("recipe.create_draft")
             recipe_schema = recipe_draft.input_schema["properties"]["draft"]
-            self.assertIn("不要提交空对象", recipe_schema["description"])
-            self.assertIn("anyOf", recipe_schema)
-            create_recipe_schema = recipe_schema["anyOf"][0]
-            self.assertEqual(
-                create_recipe_schema["required"],
-                ["title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"],
-            )
+            self.assertIn("不可提交空对象", recipe_schema["description"])
+            for required_key in ("title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"):
+                self.assertIn(required_key, recipe_schema["properties"])
+
+            # PR-H1-01 permanent budget: 9 Draft tools total serialized schema must drop >= 60% from Wave 0 (63,520 -> <= 25,408).
+            audit = collect_tool_catalog_audit(registry)
+            self.assertEqual(audit.draftToolCount, 9)
+            self.assertLessEqual(audit.draftSchemaChars, 25408)
 
         def test_shopping_completed_items_can_be_found_by_name_and_restored(self) -> None:
             with self.SessionLocal() as db:

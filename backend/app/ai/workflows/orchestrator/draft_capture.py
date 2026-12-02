@@ -23,83 +23,23 @@ class PreparedToolPayload:
     continuation: dict[str, Any] = field(default_factory=dict)
 
 
-_INTENT_EVIDENCE_FIELDS = (
-    "intentClarity",
-    "sourceQuotes",
-    "resolutionSources",
-    "ambiguityCodes",
-    "defaultedFields",
-)
-
-
-def _normalize_model_intent_evidence(payload: dict[str, Any]) -> dict[str, Any]:
-    """Put evidence back on the draft boundary before strict validation.
-
-    The model sometimes treats ``payload`` as the complete draft object and
-    nests the policy metadata below it.  Evidence is not business data: the
-    stable contract is ``arguments.draft.intentEvidence`` (a sibling of
-    ``arguments.draft.payload``).  Repair only these known placements and keep
-    conflicting copies visible to validation instead of silently choosing one.
-    """
-    draft = payload.get("draft")
-    if not isinstance(draft, dict):
-        return payload
-
-    normalized_draft = dict(draft)
-    business_payload = normalized_draft.get("payload")
-    normalized_business_payload = dict(business_payload) if isinstance(business_payload, dict) else None
-
-    evidence_candidates: list[tuple[str, dict[str, Any]]] = []
-    for location, mapping in (
-        ("draft", normalized_draft),
-        ("root", payload),
-        ("draft.payload", normalized_business_payload),
-    ):
-        if mapping is None:
-            continue
-        explicit = mapping.get("intentEvidence")
-        if "intentEvidence" in mapping and not isinstance(explicit, dict):
-            raise ValueError(f"{location}.intentEvidence must be an object")
-        candidate = dict(explicit) if isinstance(explicit, dict) else {}
-        has_candidate = isinstance(explicit, dict)
-        for key in _INTENT_EVIDENCE_FIELDS:
-            if key not in mapping:
+def _reject_nested_intent_evidence(draft: dict[str, Any]) -> None:
+    if "intentEvidence" in draft:
+        raise ValueError("intentEvidence must be placed at top-level arguments.intentEvidence, not inside arguments.draft")
+    nested_payload = draft.get("payload")
+    if isinstance(nested_payload, dict) and "intentEvidence" in nested_payload:
+        raise ValueError("intentEvidence must be placed at top-level arguments.intentEvidence, not inside arguments.draft.payload")
+    operations = draft.get("operations")
+    if isinstance(operations, list):
+        for operation in operations:
+            if not isinstance(operation, dict):
                 continue
-            has_candidate = True
-            value = mapping[key]
-            if key in candidate and candidate[key] != value:
-                raise ValueError(f"{key} conflicts with the value inside intentEvidence")
-            candidate[key] = value
-        if has_candidate:
-            evidence_candidates.append((location, candidate))
-
-    merged_evidence: dict[str, Any] | None = None
-    for location, candidate in evidence_candidates:
-        if merged_evidence is None:
-            merged_evidence = dict(candidate)
-            continue
-        for key, value in candidate.items():
-            if key in merged_evidence and merged_evidence[key] != value:
-                raise ValueError("intentEvidence appears in multiple locations with conflicting values")
-            merged_evidence[key] = value
-
-    if merged_evidence is not None:
-        normalized_draft["intentEvidence"] = merged_evidence
-        # Evidence fields are metadata, never business-draft fields.  Remove
-        # every flattened copy from the draft boundary after collecting it;
-        # leaving even one behind still trips the draft schema's
-        # ``additionalProperties: false`` check.
-        for key in _INTENT_EVIDENCE_FIELDS:
-            normalized_draft.pop(key, None)
-        if normalized_business_payload is not None:
-            for key in _INTENT_EVIDENCE_FIELDS:
-                normalized_business_payload.pop(key, None)
-            normalized_business_payload.pop("intentEvidence", None)
-            normalized_draft["payload"] = normalized_business_payload
-
-    if normalized_draft == draft:
-        return payload
-    return {**payload, "draft": normalized_draft}
+            if "intentEvidence" in operation or (
+                isinstance(operation.get("payload"), dict) and "intentEvidence" in operation["payload"]
+            ):
+                raise ValueError(
+                    "intentEvidence must be placed at top-level arguments.intentEvidence, not inside arguments.draft.operations"
+                )
 
 
 def prepare_tool_payload(
@@ -112,17 +52,22 @@ def prepare_tool_payload(
 ) -> PreparedToolPayload:
     if execution_definition.side_effect != "draft" or not isinstance(payload.get("draft"), dict):
         return PreparedToolPayload(payload=payload)
-    payload = _normalize_model_intent_evidence(payload)
+    _reject_nested_intent_evidence(payload["draft"])
     input_properties = (
         execution_definition.input_schema.get("properties")
         if isinstance(execution_definition.input_schema, dict)
         else {}
     )
-    tool_payload = (
+    tool_payload: dict[str, Any] = (
         {"draft": payload["draft"]}
         if isinstance(input_properties, dict) and "draft" in input_properties
         else payload["draft"]
     )
+    if "intentEvidence" in payload and payload["intentEvidence"] is not None:
+        if not isinstance(payload["intentEvidence"], dict):
+            raise ValueError("intentEvidence must be an object")
+        if isinstance(tool_payload, dict) and isinstance(input_properties, dict) and "draft" in input_properties:
+            tool_payload["intentEvidence"] = payload["intentEvidence"]
     raw_continuation = payload.get("continuation")
     if raw_continuation is None:
         return PreparedToolPayload(payload=tool_payload)
@@ -178,7 +123,11 @@ def capture_draft_output(
     trusted_resolution_sources: dict[str, TrustedResolutionSource] | None = None,
 ) -> dict[str, Any] | None:
     input_draft = tool_payload.get("draft") if isinstance(tool_payload.get("draft"), dict) else {}
-    raw_intent_evidence = input_draft.get("intentEvidence") if isinstance(input_draft.get("intentEvidence"), dict) else None
+    raw_intent_evidence = (
+        tool_payload.get("intentEvidence")
+        if isinstance(tool_payload.get("intentEvidence"), dict)
+        else None
+    )
     draft = output.get("draft")
     if isinstance(draft, dict):
         draft_type = injection_manager.draft_type_from_tool_output(tool_name, draft, state.active_skill_keys)

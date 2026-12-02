@@ -14,13 +14,14 @@ from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import (
     DAYS_INPUT,
     DAYS_LIMIT_INPUT,
+    INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA,
     INVENTORY_OPERATION_DRAFT_SCHEMA,
     LIMIT_INPUT,
     draft_input_schema,
     draft_output_schema,
 )
 from app.core.utils import create_id
-from app.core.enums import IngredientQuantityTrackingMode, InventoryAvailabilityLevel
+from app.core.enums import IngredientQuantityTrackingMode, InventoryAvailabilityLevel, InventoryTargetType
 from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem
 from app.services.clock import today_for_family
 from app.services.ingredient_inventory_state import state_is_physically_present, state_is_usable
@@ -379,7 +380,11 @@ def read_inventory(context: ToolContext, *, limit: int = 80) -> list[InventoryIt
         context.db.scalars(
             select(InventoryItem)
             .options(selectinload(InventoryItem.ingredient))
-            .where(InventoryItem.family_id == context.family_id)
+            .where(
+                InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
+            )
             .order_by(InventoryItem.purchase_date.asc(), InventoryItem.id.asc())
             .limit(limit)
         )
@@ -397,7 +402,12 @@ def inventory_read_available_items(context: ToolContext, payload: dict[str, Any]
         context.db.scalars(
             select(InventoryItem)
             .options(selectinload(InventoryItem.ingredient))
-            .where(InventoryItem.family_id == context.family_id, _remaining_expression() > 0)
+            .where(
+                InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
+                _remaining_expression() > 0,
+            )
             .order_by(
                 InventoryItem.expiry_date.is_(None),
                 InventoryItem.expiry_date.asc(),
@@ -460,6 +470,8 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
             .options(selectinload(InventoryItem.ingredient))
             .where(
                 InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
                 _remaining_expression() > 0,
                 InventoryItem.expiry_date.is_not(None),
                 InventoryItem.expiry_date >= today,
@@ -531,6 +543,8 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
             .options(selectinload(InventoryItem.ingredient))
             .where(
                 InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
                 _remaining_expression() > 0,
                 InventoryItem.expiry_date.is_not(None),
                 InventoryItem.expiry_date < today,
@@ -598,6 +612,8 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
             .options(selectinload(InventoryItem.ingredient))
             .where(
                 InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
                 remaining > 0,
                 InventoryItem.low_stock_threshold.is_not(None),
                 InventoryItem.low_stock_threshold > 0,
@@ -626,7 +642,11 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
                 InventoryItem.ingredient_id,
                 func.coalesce(func.sum(remaining), 0),
             )
-            .where(InventoryItem.family_id == context.family_id)
+            .where(
+                InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
+            )
             .group_by(InventoryItem.ingredient_id)
         ).all()
     }
@@ -693,6 +713,8 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
             .options(selectinload(InventoryItem.ingredient))
             .where(
                 InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
                 remaining > 0,
                 InventoryItem.expiry_date.is_not(None),
                 InventoryItem.expiry_date >= today,
@@ -722,6 +744,8 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
             .options(selectinload(InventoryItem.ingredient))
             .where(
                 InventoryItem.family_id == context.family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                InventoryItem.ingredient_id.is_not(None),
                 remaining > 0,
                 InventoryItem.low_stock_threshold.is_not(None),
                 InventoryItem.low_stock_threshold > 0,
@@ -851,7 +875,7 @@ def register_inventory_tools(registry: ToolRegistry) -> None:
         description="生成消耗或销毁库存的可编辑草稿，不直接写入库存。统一入库请使用 inventory.create_intake_draft。",
         side_effect="draft",
         handler=inventory_create_operation_draft,
-        input_schema=draft_input_schema(INVENTORY_OPERATION_DRAFT_SCHEMA),
+        input_schema=draft_input_schema(INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA),
         output_schema=draft_output_schema(INVENTORY_OPERATION_DRAFT_SCHEMA),
         draft_types=["inventory_operation"],
     )

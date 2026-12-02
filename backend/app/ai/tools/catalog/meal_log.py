@@ -173,12 +173,11 @@ def meal_log_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[s
 
 def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     raw_draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
-    business_draft = {key: value for key, value in raw_draft.items() if key != "intentEvidence"}
     normalized = normalize_meal_log_draft(
         context.db,
         family_id=context.family_id,
         user_id=context.user_id,
-        payload=business_draft,
+        payload=raw_draft,
     )
     meal_payload = (
         normalized.get("payload")
@@ -244,7 +243,7 @@ def register_meal_log_tools(registry: ToolRegistry) -> None:
         description="生成餐食记录草稿，不写入业务表。",
         side_effect="draft",
         handler=meal_log_create_draft,
-        input_schema=draft_input_schema(MEAL_LOG_DRAFT_SCHEMA),
+        input_schema=draft_input_schema(MEAL_LOG_DRAFT_SCHEMA, include_intent_evidence=True),
         output_schema=draft_output_schema(MEAL_LOG_DRAFT_SCHEMA),
         draft_types=["meal_log"],
     )

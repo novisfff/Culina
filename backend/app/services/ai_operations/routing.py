@@ -28,10 +28,12 @@ from app.services.ai_auto_execution.policy_types import (
 from app.services.ai_auto_execution.settings import resolve_effective_authorization
 from app.services.ai_operations.commit_coordinator import (
     DraftCommitCoordinator,
+    PolicyCommitDegradedError,
     derive_draft_payload_hash,
 )
 from app.services.ai_operations.drafts import draft_preview_summary
 from app.services.ai_operations.messages import persist_message_artifacts
+from app.services.ai_operations.recovery import build_failure_summary
 from app.services.ai_operations.result_projection import (
     build_operation_result_card,
     operation_result_artifacts,
@@ -209,28 +211,52 @@ def route_draft(
     # change can then be represented by the canonical terminal/retry status.
     draft.status = DRAFT_PENDING_CONFIRMATION
     db.flush()
-    commit = coordinator.commit_locked(
-        db,
-        request=DraftCommitRequest(
+    try:
+        commit = coordinator.commit_locked(
+            db,
+            request=DraftCommitRequest(
+                family_id=request.family_id,
+                actor_user_id=request.actor_user_id,
+                conversation_id=request.conversation_id,
+                run_id=request.run_id,
+                draft_id=draft.id,
+                draft_version=draft.version,
+                committed_payload=dict(request.payload),
+                execution_mode="policy_auto",
+                authorization_source=final_authorization.source,
+                authorization_snapshot=dict(final_authorization.snapshot),
+                approval_request_id=None,
+                policy_key=final_decision.policy_key,
+                policy_version=final_decision.policy_version,
+                policy_reason_codes=tuple(final_decision.reason_codes),
+                committed_at=utcnow(),
+            ),
+            locked_run=run,
+            locked_draft=draft,
+            degrade_recoverable_conflicts=True,
+        )
+    except PolicyCommitDegradedError as degraded:
+        run.auto_operation_id = None
+        failure_summary = build_failure_summary(
+            db,
             family_id=request.family_id,
-            actor_user_id=request.actor_user_id,
-            conversation_id=request.conversation_id,
-            run_id=request.run_id,
-            draft_id=draft.id,
-            draft_version=draft.version,
-            committed_payload=dict(request.payload),
-            execution_mode="policy_auto",
-            authorization_source=final_authorization.source,
-            authorization_snapshot=dict(final_authorization.snapshot),
-            approval_request_id=None,
-            policy_key=final_decision.policy_key,
-            policy_version=final_decision.policy_version,
-            policy_reason_codes=tuple(final_decision.reason_codes),
-            committed_at=utcnow(),
-        ),
-        locked_run=run,
-        locked_draft=draft,
-    )
+            draft_type=draft.draft_type,
+            payload=dict(draft.payload),
+            error_message=degraded.safe_error_message,
+            error_code=degraded.error_code,
+            recovery_hint=degraded.recovery_hint,
+        )
+        degraded_decision = _manual_decision_with_reason(
+            final_decision,
+            degraded.degrade_reason_code,
+        )
+        return _route_manual(
+            db,
+            request=request,
+            draft=draft,
+            decision=degraded_decision,
+            failure_summary=failure_summary,
+        )
     status = "auto_executed" if commit.projection.result_status == "completed" else "execution_failed"
     result_part = commit.result_part
     if status == "execution_failed":
@@ -426,7 +452,14 @@ def _create_draft(
     return draft
 
 
-def _route_manual(db: Session, *, request: DraftRouteRequest, draft: AITaskDraft, decision: Any) -> DraftRouteOutcome:
+def _route_manual(
+    db: Session,
+    *,
+    request: DraftRouteRequest,
+    draft: AITaskDraft,
+    decision: Any,
+    failure_summary: dict[str, Any] | None = None,
+) -> DraftRouteOutcome:
     draft.status = DRAFT_PENDING_CONFIRMATION
     draft.execution_route = "manual_confirmation"
     draft.policy_key = decision.policy_key
@@ -434,7 +467,7 @@ def _route_manual(db: Session, *, request: DraftRouteRequest, draft: AITaskDraft
     draft.policy_reason_codes = list(decision.reason_codes)
     draft.policy_evaluated_at = utcnow()
     draft.updated_by = request.actor_user_id
-    approval = _ensure_approval(db, request=request, draft=draft)
+    approval = _ensure_approval(db, request=request, draft=draft, failure_summary=failure_summary)
     outcome = DraftRouteOutcome(
         status="waiting_approval",
         draft_id=draft.id,
@@ -448,7 +481,13 @@ def _route_manual(db: Session, *, request: DraftRouteRequest, draft: AITaskDraft
     return outcome
 
 
-def _ensure_approval(db: Session, *, request: DraftRouteRequest, draft: AITaskDraft) -> AIApprovalRequest:
+def _ensure_approval(
+    db: Session,
+    *,
+    request: DraftRouteRequest,
+    draft: AITaskDraft,
+    failure_summary: dict[str, Any] | None = None,
+) -> AIApprovalRequest:
     existing = db.scalar(
         select(AIApprovalRequest)
         .where(
@@ -462,6 +501,15 @@ def _ensure_approval(db: Session, *, request: DraftRouteRequest, draft: AITaskDr
     if existing is not None:
         return existing
     config = draft_operation_registry.approval_config_for_payload(draft.draft_type, draft.payload)
+    request_payload: dict[str, Any] = {
+        "title": config["title"],
+        "instruction": config["instruction"],
+        "approveLabel": config["approve_label"],
+        "rejectLabel": config["reject_label"],
+        "requireRejectComment": False,
+    }
+    if failure_summary is not None:
+        request_payload["failureSummary"] = failure_summary
     approval = AIApprovalRequest(
         id=create_id("ai_approval"),
         family_id=request.family_id,
@@ -473,13 +521,7 @@ def _ensure_approval(db: Session, *, request: DraftRouteRequest, draft: AITaskDr
         draft_schema_version=draft.schema_version,
         approval_type=config["approval_type"],
         status="pending",
-        request_payload={
-            "title": config["title"],
-            "instruction": config["instruction"],
-            "approveLabel": config["approve_label"],
-            "rejectLabel": config["reject_label"],
-            "requireRejectComment": False,
-        },
+        request_payload=request_payload,
         field_schema=[
             {
                 "name": config["value_key"],

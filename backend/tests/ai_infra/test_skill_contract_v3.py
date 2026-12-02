@@ -939,8 +939,10 @@ def test_draft_model_tool_schema_exposes_continuation_not_after_approval() -> No
     food_model_tool = chat_tool_definition_to_model_tool(
         build_workspace_tool_registry().get("food_profile.create_draft")
     )
-    assert "arguments.draft.intentEvidence" in food_model_tool["function"]["description"]
-    assert "never nest it inside arguments.draft.payload" in food_model_tool["function"]["description"]
+    assert "arguments.intentEvidence" in food_model_tool["function"]["description"]
+    assert "intentEvidence" in food_model_tool["function"]["parameters"]["properties"]
+    assert "intentEvidence" not in food_model_tool["function"]["parameters"]["properties"]["draft"]["properties"]
+    assert "never nest it inside arguments.draft or arguments.draft.payload" in food_model_tool["function"]["description"]
 
 
 def test_new_draft_payload_does_not_capture_legacy_after_approval() -> None:
@@ -966,32 +968,7 @@ def test_new_draft_payload_does_not_capture_legacy_after_approval() -> None:
     assert not hasattr(prepared, "after_approval")
 
 
-def test_prepare_tool_payload_repairs_misnested_intent_clarity() -> None:
-    definition = build_workspace_tool_registry().get("food_profile.create_draft")
-    draft = {
-        "draftType": "food_profile",
-        "schemaVersion": "food_profile_operation.v1",
-        "action": "set_favorite",
-        "targetId": "food-1",
-        "expectedRowVersion": 1,
-        "payload": {"favorite": True},
-        "intentClarity": "explicit_context_resolved",
-        "intentEvidence": {
-            "sourceQuotes": [{"fields": ["payload.favorite"], "text": "收藏这个"}],
-            "resolutionSources": [],
-            "ambiguityCodes": [],
-            "defaultedFields": [],
-        },
-    }
-
-    prepared = prepare_tool_payload(payload={"draft": draft}, execution_definition=definition)
-
-    assert prepared.payload["draft"]["intentEvidence"]["intentClarity"] == "explicit_context_resolved"
-    assert "intentClarity" not in prepared.payload["draft"]
-    validate_json_value(prepared.payload, definition.input_schema, location="food_profile.create_draft input")
-
-
-def test_prepare_tool_payload_keeps_root_intent_evidence_inside_draft() -> None:
+def test_prepare_tool_payload_passes_top_level_intent_evidence_separately() -> None:
     definition = build_workspace_tool_registry().get("food_profile.create_draft")
     draft = {
         "draftType": "food_profile",
@@ -1003,31 +980,65 @@ def test_prepare_tool_payload_keeps_root_intent_evidence_inside_draft() -> None:
     }
     evidence = {
         "intentClarity": "explicit_context_resolved",
-        "sourceQuotes": [{"fields": ["payload.favorite"], "text": "收藏这个"}],
+        "sourceQuotes": [{"fields": ["action", "payload.favorite"], "text": "收藏这个"}],
         "resolutionSources": [],
         "ambiguityCodes": [],
         "defaultedFields": [],
     }
 
     prepared = prepare_tool_payload(
-        payload={"draft": draft, "intentClarity": evidence["intentClarity"], "intentEvidence": evidence},
+        payload={"draft": draft, "intentEvidence": evidence},
         execution_definition=definition,
     )
 
-    assert prepared.payload == {"draft": {**draft, "intentEvidence": evidence}}
+    assert prepared.payload == {"draft": draft, "intentEvidence": evidence}
+    assert "intentEvidence" not in prepared.payload["draft"]
     validate_json_value(prepared.payload, definition.input_schema, location="food_profile.create_draft input")
 
 
-def test_prepare_tool_payload_moves_misnested_intent_evidence_out_of_business_payload() -> None:
+def test_prepare_tool_payload_rejects_non_object_top_level_intent_evidence() -> None:
+    definition = build_workspace_tool_registry().get("food_profile.create_draft")
+    draft = {
+        "draftType": "food_profile",
+        "schemaVersion": "food_profile_operation.v1",
+        "action": "set_favorite",
+        "targetId": "food-1",
+        "expectedRowVersion": 1,
+        "payload": {"favorite": True},
+    }
+
+    with pytest.raises(ValueError, match="intentEvidence must be an object"):
+        prepare_tool_payload(
+            payload={"draft": draft, "intentEvidence": "explicit_complete"},
+            execution_definition=definition,
+        )
+
+
+def test_misnested_intent_evidence_in_draft_or_payload_is_rejected_without_shim() -> None:
+    from app.ai.workflows.orchestrator import draft_capture
+
+    assert not hasattr(draft_capture, "_normalize_model_intent_evidence")
     definition = build_workspace_tool_registry().get("food_profile.create_draft")
     evidence = {
         "intentClarity": "explicit_context_resolved",
-        "sourceQuotes": [{"fields": ["payload.favorite"], "text": "收藏这个"}],
+        "sourceQuotes": [{"fields": ["action", "payload.favorite"], "text": "收藏这个"}],
         "resolutionSources": [],
         "ambiguityCodes": [],
         "defaultedFields": [],
     }
-    draft = {
+    in_draft = {
+        "draftType": "food_profile",
+        "schemaVersion": "food_profile_operation.v1",
+        "action": "set_favorite",
+        "targetId": "food-1",
+        "expectedRowVersion": 1,
+        "payload": {"favorite": True},
+        "intentEvidence": evidence,
+    }
+    with pytest.raises(ValueError, match="top-level arguments.intentEvidence"):
+        prepare_tool_payload(payload={"draft": in_draft}, execution_definition=definition)
+
+    in_payload = {
         "draftType": "food_profile",
         "schemaVersion": "food_profile_operation.v1",
         "action": "set_favorite",
@@ -1035,112 +1046,8 @@ def test_prepare_tool_payload_moves_misnested_intent_evidence_out_of_business_pa
         "expectedRowVersion": 1,
         "payload": {"favorite": True, "intentEvidence": evidence},
     }
-
-    prepared = prepare_tool_payload(payload={"draft": draft}, execution_definition=definition)
-
-    assert prepared.payload["draft"]["intentEvidence"] == evidence
-    assert prepared.payload["draft"]["payload"] == {"favorite": True}
-    validate_json_value(prepared.payload, definition.input_schema, location="food_profile.create_draft input")
-
-
-def test_prepare_tool_payload_rejects_conflicting_duplicate_evidence() -> None:
-    definition = build_workspace_tool_registry().get("food_profile.create_draft")
-    draft_evidence = {
-        "intentClarity": "explicit_context_resolved",
-        "sourceQuotes": [{"fields": ["payload.favorite"], "text": "收藏这个"}],
-        "resolutionSources": [],
-        "ambiguityCodes": [],
-        "defaultedFields": [],
-    }
-    root_evidence = {**draft_evidence, "intentClarity": "explicit_incomplete"}
-
-    with pytest.raises(ValueError, match="intentEvidence appears in multiple locations"):
-        prepare_tool_payload(
-            payload={
-                "draft": {
-                    "draftType": "food_profile",
-                    "schemaVersion": "food_profile_operation.v1",
-                    "action": "set_favorite",
-                    "targetId": "food-1",
-                    "expectedRowVersion": 1,
-                    "payload": {"favorite": True},
-                    "intentEvidence": draft_evidence,
-                },
-                "intentEvidence": root_evidence,
-            },
-            execution_definition=definition,
-        )
-
-
-def test_prepare_tool_payload_rejects_non_object_misnested_evidence() -> None:
-    definition = build_workspace_tool_registry().get("food_profile.create_draft")
-
-    with pytest.raises(ValueError, match="draft.payload.intentEvidence must be an object"):
-        prepare_tool_payload(
-            payload={
-                "draft": {
-                    "draftType": "food_profile",
-                    "schemaVersion": "food_profile_operation.v1",
-                    "action": "set_favorite",
-                    "targetId": "food-1",
-                    "expectedRowVersion": 1,
-                    "payload": {"favorite": True, "intentEvidence": None},
-                }
-            },
-            execution_definition=definition,
-        )
-
-
-def test_prepare_tool_payload_reassembles_flattened_evidence_fields() -> None:
-    definition = build_workspace_tool_registry().get("food_profile.create_draft")
-    draft = {
-        "draftType": "food_profile",
-        "schemaVersion": "food_profile_operation.v1",
-        "action": "set_favorite",
-        "targetId": "food-1",
-        "expectedRowVersion": 1,
-        "payload": {
-            "favorite": True,
-            "intentClarity": "explicit_context_resolved",
-            "sourceQuotes": [{"fields": ["payload.favorite"], "text": "收藏这个"}],
-            "resolutionSources": [],
-            "ambiguityCodes": [],
-            "defaultedFields": [],
-        },
-    }
-
-    prepared = prepare_tool_payload(payload={"draft": draft}, execution_definition=definition)
-
-    assert prepared.payload["draft"]["intentEvidence"]["intentClarity"] == "explicit_context_resolved"
-    assert prepared.payload["draft"]["payload"] == {"favorite": True}
-    validate_json_value(prepared.payload, definition.input_schema, location="food_profile.create_draft input")
-
-
-def test_prepare_tool_payload_removes_flattened_evidence_from_draft_boundary() -> None:
-    definition = build_workspace_tool_registry().get("food_profile.create_draft")
-    evidence = {
-        "intentClarity": "explicit_context_resolved",
-        "sourceQuotes": [{"fields": ["payload.favorite"], "text": "收藏这个"}],
-        "resolutionSources": [],
-        "ambiguityCodes": [],
-        "defaultedFields": [],
-    }
-    draft = {
-        "draftType": "food_profile",
-        "schemaVersion": "food_profile_operation.v1",
-        "action": "set_favorite",
-        "targetId": "food-1",
-        "expectedRowVersion": 1,
-        "payload": {"favorite": True},
-        **evidence,
-    }
-
-    prepared = prepare_tool_payload(payload={"draft": draft}, execution_definition=definition)
-
-    assert prepared.payload["draft"]["intentEvidence"] == evidence
-    for key in ("intentClarity", "sourceQuotes", "resolutionSources", "ambiguityCodes", "defaultedFields"):
-        assert key not in prepared.payload["draft"]
-    validate_json_value(prepared.payload, definition.input_schema, location="food_profile.create_draft input")
+    with pytest.raises(ValueError, match="top-level arguments.intentEvidence"):
+        prepare_tool_payload(payload={"draft": in_payload}, execution_definition=definition)
 
 
 def test_tool_error_message_preserves_stable_validation_code() -> None:

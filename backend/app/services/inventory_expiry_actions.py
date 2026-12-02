@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core.enums import ActivityAction, ActivityHighlightKind, InventoryAvailabilityLevel
+from app.core.enums import ActivityAction, ActivityHighlightKind, InventoryAvailabilityLevel, InventoryTargetType
 from app.core.utils import utcnow
 from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem
 from app.services.activity import ActivityHighlight, log_activity
@@ -272,10 +272,12 @@ def correct_inventory_expiry_date(
         .where(
             InventoryItem.family_id == family_id,
             InventoryItem.id == inventory_item_id,
+            InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+            InventoryItem.ingredient_id.is_not(None),
         )
         .options(selectinload(InventoryItem.ingredient))
     )
-    if provisional is None:
+    if provisional is None or provisional.ingredient_id is None:
         raise ValueError("库存批次不存在或不属于当前家庭")
 
     locked = lock_inventory_targets(

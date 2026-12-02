@@ -114,11 +114,16 @@ def apply_food_stock_restock(
         incoming_expiry=expiry_date,
     )
     food.stock_unit = normalized_unit
+    if not (food.default_unit or "").strip():
+        food.default_unit = normalized_unit
     food.stock_quantity = normalize_food_stock_quantity(current_quantity + quantity)
     if purchase_source is not None:
         food.purchase_source = purchase_source.strip()
     if storage_location is not None:
-        food.storage_location = storage_location.strip()
+        cleaned_storage = storage_location.strip()
+        food.storage_location = cleaned_storage
+        if cleaned_storage and not (food.default_storage or "").strip():
+            food.default_storage = cleaned_storage
     detail = f"补充食物库存 {food.name} {_format_quantity(quantity, normalized_unit)}"
     if note.strip():
         detail = f"{detail}：{note.strip()}"
@@ -164,9 +169,13 @@ def apply_food_stock_intake(
         incoming_expiry=expiry_date,
     )
     food.stock_unit = normalized_unit
+    if not (food.default_unit or "").strip():
+        food.default_unit = normalized_unit
     food.stock_quantity = normalize_food_stock_quantity(current_quantity + quantity)
     food.expiry_date = merged_expiry
     food.storage_location = location
+    if not (food.default_storage or "").strip():
+        food.default_storage = location
     food.inventory_last_confirmed_at = utcnow()
     food.inventory_last_confirmed_by = user_id
     food.inventory_confirmation_source = InventoryConfirmationSource.SHOPPING_INTAKE
@@ -306,14 +315,20 @@ def apply_food_inventory_set_stock(
         if not location:
             raise ValueError("存放位置不能为空")
         food.stock_unit = normalized_unit
+        if not (food.default_unit or "").strip():
+            food.default_unit = normalized_unit
         food.stock_quantity = normalize_food_stock_quantity(stock_quantity)
         food.storage_location = location
+        if not (food.default_storage or "").strip():
+            food.default_storage = location
         food.expiry_date = expiry_date
         summary = f"调整食物库存 {food.name} 为 {_format_quantity(stock_quantity, normalized_unit)}"
     else:
         # Absent: zero stock; keep unit if provided else existing; clear location.
         if stock_unit:
             food.stock_unit = _normalize_unit(stock_unit, food.stock_unit)
+            if not (food.default_unit or "").strip():
+                food.default_unit = food.stock_unit
         food.stock_quantity = normalize_food_stock_quantity(Decimal("0"))
         # Zero means absent — always overwrite location (empty clears it; column is NOT NULL).
         food.storage_location = (storage_location or "").strip()
