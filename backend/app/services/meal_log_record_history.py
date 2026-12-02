@@ -22,7 +22,7 @@ from app.repos.meal_log_record_operations import (
     get_family_record_operation,
     list_active_record_operations_for_actor,
 )
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.schemas.meal_recording import (
     MealLogRecordOperationSummaryOut,
     RevertMealRecordResponse,
@@ -246,13 +246,11 @@ def _build_summary_foods(
                 select(Food).where(Food.family_id == family_id, Food.id.in_(missing_ids))
             )
         }
-        food_media_map = build_media_map(
-            get_media_assets_for_entities(
-                db,
-                family_id=family_id,
-                entity_type="food",
-                entity_ids=missing_ids,
-            )
+        food_media_map = get_food_media_map(
+            db,
+            family_id=family_id,
+            food_ids=missing_ids,
+            foods=live_foods.values(),
         )
         for food in foods:
             live = live_foods.get(food["food_id"])

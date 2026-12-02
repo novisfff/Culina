@@ -361,6 +361,18 @@ def _collection_vector_size(body: object) -> int | None:
     return None
 
 
+def is_search_vector_backend_enabled(
+    settings: Settings | object | None = None,
+) -> bool:
+    """Return whether the platform vector search backend (Qdrant) is enabled."""
+
+    resolved_settings = settings or get_settings()
+    return (
+        str(getattr(resolved_settings, "search_vector_backend", "qdrant")).strip().lower()
+        == "qdrant"
+    )
+
+
 def build_vector_store(
     settings: Settings | object | None = None,
     *,
@@ -374,7 +386,7 @@ def build_vector_store(
     """
 
     resolved_settings = settings or get_settings()
-    if str(getattr(resolved_settings, "search_vector_backend", "")).strip().lower() != "qdrant":
+    if not is_search_vector_backend_enabled(resolved_settings):
         return DisabledVectorStore()
     if not qdrant_collection.strip():
         raise VectorStoreUnavailableError("search profile collection required")

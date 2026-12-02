@@ -11,7 +11,7 @@ from app.core.deps import get_current_auth
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.schemas.search import SearchIndexJobResponse, SearchResponseOut
 from app.services.search.hybrid import HybridSearchResult, hybrid_search
 from app.services.search.jobs import get_search_index_job, list_active_search_index_jobs, retry_failed_search_index_job
@@ -155,7 +155,12 @@ def _load_entities(db: Session, *, family_id: str, user_id: str, hits: list[Hybr
                 )
             )
         )
-        media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="food", entity_ids=[item.id for item in foods]))
+        media_map = get_food_media_map(
+            db,
+            family_id=family_id,
+            food_ids=[item.id for item in foods],
+            foods=foods,
+        )
         payloads.update({("food", item.id): serialize_food(item, media_map) for item in foods})
 
     if ids_by_type["recipe"]:

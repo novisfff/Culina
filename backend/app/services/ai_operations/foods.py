@@ -7,7 +7,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.ai.errors import AIConflictError
 from app.models.domain import Food
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import get_food_media_map
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
 from app.services.ai_operations.common import (
@@ -125,13 +125,11 @@ def execute_food_profile_draft_receipt(context: DraftExecuteContext) -> DraftExe
         concurrency_strategy=context.concurrency_strategy,
         revert_capture=revert_context,
     )
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            context.db,
-            family_id=context.family_id,
-            entity_type="food",
-            entity_ids=[food.id],
-        )
+    media_map = get_food_media_map(
+        context.db,
+        family_id=context.family_id,
+        food_ids=[food.id],
+        foods=[food],
     )
     favorite_payload = context.payload.get("payload")
     eligible = (

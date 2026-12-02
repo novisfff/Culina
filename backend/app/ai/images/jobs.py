@@ -776,6 +776,7 @@ def _bind_generated_asset_to_target(
             generated=generated,
             linked_food=linked_food,
             append_to_existing=append_to_existing,
+            previous_recipe_file_paths={asset.file_path for asset in current_assets},
         )
     if locked_meal_log is not None and bump_parent:
         # Bind only attaches media; never overwrite MealLog business fields.
@@ -797,7 +798,18 @@ def _sync_recipe_image_to_food(
     generated: MediaAsset,
     linked_food: Food | None = None,
     append_to_existing: bool = False,
+    previous_recipe_file_paths: set[str] | None = None,
 ) -> None:
+    """Ensure linked self-made foods fall back to the recipe's updated media.
+
+    Linked self-made foods no longer create duplicate ``MediaAsset`` rows.
+    Detach only legacy duplicated recipe copies (or legacy AI rows) on the
+    linked food one asset at a time so independent food-only uploads stay
+    intact without leaving stale recipe copies behind.
+    """
+    from app.services.recipe_food_sync import detach_legacy_synced_food_media
+
+    del append_to_existing
     if not job.target_entity_id:
         return
     food = linked_food
@@ -807,40 +819,15 @@ def _sync_recipe_image_to_food(
         )
     if food is None:
         return
-    current_food_assets = _list_target_assets(
+    extra_paths = set(previous_recipe_file_paths or ())
+    extra_paths.add(generated.file_path)
+    detach_legacy_synced_food_media(
         db,
         family_id=job.family_id,
-        entity_type="food",
-        entity_id=food.id,
-        for_update=True,
-    )
-    if append_to_existing:
-        current_food_assets = []
-    if any(asset.source != MediaSource.AI for asset in current_food_assets):
-        return
-    detached_at = utcnow()
-    for asset in current_food_assets:
-        asset.entity_type = None
-        asset.entity_id = None
-        asset.detached_at = detached_at
-    db.add(
-        MediaAsset(
-            id=create_id("photo"),
-            family_id=generated.family_id,
-            name=generated.name,
-            url=generated.url,
-            file_path=generated.file_path,
-            source=generated.source,
-            alt=generated.alt,
-            generation_mode=generated.generation_mode,
-            reference_media_id=generated.reference_media_id,
-            style_key=generated.style_key,
-            prompt_version=generated.prompt_version,
-            variants=generated.variants,
-            entity_type="food",
-            entity_id=food.id,
-            created_by=job.user_id,
-        )
+        food_id=food.id,
+        recipe_id=job.target_entity_id,
+        extra_recipe_file_paths=extra_paths,
+        detach_ai_assets=True,
     )
 
 

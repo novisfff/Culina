@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import FoodType
 from app.repos.meal_log_insights import MealFoodOccurrence, list_meal_food_occurrences
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import get_food_media_map
 from app.schemas.meal_log_insights import (
     MealInsightEvidenceOut,
     MealInsightFoodOut,
@@ -283,13 +283,11 @@ def _pick_first(
 def _load_cover_map(db: Session, *, family_id: str, food_ids: list[str]) -> dict[str, dict | None]:
     if not food_ids:
         return {}
-    assets = get_media_assets_for_entities(
+    media_map = get_food_media_map(
         db,
         family_id=family_id,
-        entity_type="food",
-        entity_ids=food_ids,
+        food_ids=food_ids,
     )
-    media_map = build_media_map(assets)
     covers: dict[str, dict | None] = {}
     for food_id in food_ids:
         food_assets = sorted(
