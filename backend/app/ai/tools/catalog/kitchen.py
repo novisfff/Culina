@@ -1,0 +1,327 @@
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
+
+from app.ai.tools.base import ToolContext
+from app.ai.tools.catalog.common import register_tool, row_version_int
+from app.ai.tools.catalog.family_context import execute_family_read_context
+from app.ai.tools.catalog.inventory import (
+    _load_food_low_stock_records,
+    _load_ingredient_low_stock_batches,
+    _presence_low_stock_records,
+    inventory_record,
+    overview_inventory_record,
+)
+from app.ai.tools.registry import ToolRegistry
+from app.core.enums import AIConversationVisibility
+from app.models.domain import AIConversation, Food, FoodPlanItem, MealLog, MealLogFood, ShoppingListItem
+from app.services.clock import today_for_family
+from app.services.inventory_overview import build_inventory_overview
+
+
+KITCHEN_PLANNING_SNAPSHOT_INPUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "recentMealDays": {"type": "integer", "minimum": 1, "maximum": 14},
+        "upcomingPlanDays": {"type": "integer", "minimum": 1, "maximum": 14},
+        "expiringDays": {"type": "integer", "minimum": 1, "maximum": 14},
+        "itemLimit": {"type": "integer", "minimum": 1, "maximum": 50},
+    },
+}
+
+KITCHEN_PLANNING_SNAPSHOT_OUTPUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "audienceScope",
+        "today",
+        "family",
+        "inventory",
+        "recentMeals",
+        "upcomingPlans",
+        "pendingShopping",
+    ],
+    "properties": {
+        "audienceScope": {"type": "string", "enum": ["family", "private"]},
+        "today": {"type": "string"},
+        "family": {"type": "object"},
+        "inventory": {
+            "type": "object",
+            "required": [
+                "availableCount",
+                "expiringCount",
+                "expiredCount",
+                "lowStockCount",
+                "foodStockCount",
+                "expiringItems",
+                "lowStockItems",
+                "availableHighlights",
+            ],
+            "properties": {
+                "availableCount": {"type": "integer", "minimum": 0},
+                "expiringCount": {"type": "integer", "minimum": 0},
+                "expiredCount": {"type": "integer", "minimum": 0},
+                "lowStockCount": {"type": "integer", "minimum": 0},
+                "foodStockCount": {"type": "integer", "minimum": 0},
+                "expiringItems": {"type": "array", "items": {"type": "object"}},
+                "lowStockItems": {"type": "array", "items": {"type": "object"}},
+                "availableHighlights": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+        "recentMeals": {"type": "array", "items": {"type": "object"}},
+        "upcomingPlans": {"type": "array", "items": {"type": "object"}},
+        "pendingShopping": {
+            "type": "object",
+            "required": ["pendingCount", "items"],
+            "properties": {
+                "pendingCount": {"type": "integer", "minimum": 0},
+                "items": {"type": "array", "items": {"type": "object"}},
+            },
+        },
+    },
+}
+
+
+def _resolve_audience_scope(context: ToolContext) -> str:
+    """Resolve safe audience scope for this conversation (fail-closed to 'family')."""
+    if not context.conversation_id:
+        return "family"
+    conversation = context.db.scalar(
+        select(AIConversation).where(
+            AIConversation.family_id == context.family_id,
+            AIConversation.id == context.conversation_id,
+        )
+    )
+    if (
+        conversation is not None
+        and conversation.visibility == AIConversationVisibility.PRIVATE
+        and conversation.owner_user_id is not None
+        and conversation.owner_user_id == context.user_id
+    ):
+        return "private"
+    return "family"
+
+
+def _compact_inventory_item(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": record.get("id"),
+        "sourceType": record.get("sourceType"),
+        "ingredientId": record.get("ingredientId"),
+        "foodId": record.get("foodId"),
+        "name": record.get("name"),
+        "quantity": record.get("quantity"),
+        "unit": record.get("unit"),
+        "displayStatus": record.get("displayStatus"),
+        "expiryDate": record.get("expiryDate"),
+        "daysUntilExpiry": record.get("daysUntilExpiry"),
+        "rowVersion": record.get("rowVersion"),
+    }
+
+
+def _enum_text(value: Any) -> str:
+    return value.value if hasattr(value, "value") else str(value)
+
+
+def _date_text(value: Any) -> str:
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    recent_meal_days = int(payload.get("recentMealDays") or 7)
+    upcoming_plan_days = int(payload.get("upcomingPlanDays") or 3)
+    expiring_days = int(payload.get("expiringDays") or 5)
+    item_limit = int(payload.get("itemLimit") or 20)
+
+    today = today_for_family(context.family_id)
+    audience_scope = _resolve_audience_scope(context)
+    family_context = execute_family_read_context(context, {})
+
+    overview = build_inventory_overview(
+        context.db,
+        family_id=context.family_id,
+        scope="all",
+        query="",
+        today=today,
+    )
+    active_rows = [row for row in overview["items"] if row.get("tone") != "empty"]
+    expiring_rows = [
+        row
+        for row in active_rows
+        if row.get("days_until_expiry") is not None and 0 <= row["days_until_expiry"] <= expiring_days
+    ]
+    expiring_rows.sort(
+        key=lambda row: (int(row["days_until_expiry"]), str(row.get("name") or ""), str(row["id"]))
+    )
+    expired_count = sum(
+        1
+        for row in active_rows
+        if row.get("days_until_expiry") is not None and row["days_until_expiry"] < 0
+    )
+
+    low_stock_batches = _load_ingredient_low_stock_batches(context)
+    presence_low = _presence_low_stock_records(context, today=today)
+    food_low = _load_food_low_stock_records(context, today=today)
+    low_stock_records = [
+        *[inventory_record(item, {}, today=today) for item in low_stock_batches],
+        *presence_low,
+        *food_low,
+    ]
+
+    non_expired_rows = [
+        row
+        for row in active_rows
+        if row.get("days_until_expiry") is None or row["days_until_expiry"] >= 0
+    ]
+    non_expired_rows.sort(
+        key=lambda row: (
+            row.get("days_until_expiry") is None,
+            int(row["days_until_expiry"]) if row.get("days_until_expiry") is not None else 999999,
+            str(row.get("name") or ""),
+            str(row["id"]),
+        )
+    )
+
+    recent_start = today - timedelta(days=recent_meal_days - 1)
+    recent_logs = list(
+        context.db.scalars(
+            select(MealLog)
+            .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food))
+            .where(
+                MealLog.family_id == context.family_id,
+                MealLog.date >= recent_start,
+                MealLog.date <= today,
+            )
+            .order_by(MealLog.date.desc(), MealLog.created_at.desc(), MealLog.id.desc())
+            .limit(item_limit)
+        )
+    )
+
+    plan_end = today + timedelta(days=upcoming_plan_days - 1)
+    upcoming_plans = list(
+        context.db.scalars(
+            select(FoodPlanItem)
+            .options(selectinload(FoodPlanItem.food))
+            .where(
+                FoodPlanItem.family_id == context.family_id,
+                FoodPlanItem.plan_date >= today,
+                FoodPlanItem.plan_date <= plan_end,
+            )
+            .order_by(FoodPlanItem.plan_date.asc(), FoodPlanItem.meal_type.asc(), FoodPlanItem.id.asc())
+            .limit(item_limit)
+        )
+    )
+
+    pending_shopping_count = int(
+        context.db.scalar(
+            select(func.count(ShoppingListItem.id)).where(
+                ShoppingListItem.family_id == context.family_id,
+                ShoppingListItem.done.is_(False),
+            )
+        )
+        or 0
+    )
+    pending_shopping_items = list(
+        context.db.scalars(
+            select(ShoppingListItem)
+            .where(
+                ShoppingListItem.family_id == context.family_id,
+                ShoppingListItem.done.is_(False),
+            )
+            .order_by(ShoppingListItem.updated_at.desc(), ShoppingListItem.id.asc())
+            .limit(item_limit)
+        )
+    )
+
+    return {
+        "audienceScope": audience_scope,
+        "today": today.isoformat(),
+        "family": family_context,
+        "inventory": {
+            "availableCount": len(non_expired_rows),
+            "expiringCount": len(expiring_rows),
+            "expiredCount": expired_count,
+            "lowStockCount": len(low_stock_records),
+            "foodStockCount": sum(1 for row in non_expired_rows if row.get("source_type") == "food"),
+            "expiringItems": [
+                _compact_inventory_item(overview_inventory_record(row))
+                for row in expiring_rows[:item_limit]
+            ],
+            "lowStockItems": [
+                _compact_inventory_item(record)
+                for record in low_stock_records[:item_limit]
+            ],
+            "availableHighlights": [
+                _compact_inventory_item(overview_inventory_record(row))
+                for row in non_expired_rows[:item_limit]
+            ],
+        },
+        "recentMeals": [
+            {
+                "id": log.id,
+                "date": _date_text(log.date),
+                "mealType": _enum_text(log.meal_type),
+                "foods": [
+                    {
+                        "foodId": entry.food_id,
+                        "foodName": entry.food.name if entry.food is not None else "",
+                        "rating": float(entry.rating) if entry.rating is not None else None,
+                    }
+                    for entry in log.food_entries
+                ],
+                "notes": (log.notes or "")[:120] or None,
+            }
+            for log in recent_logs
+        ],
+        "upcomingPlans": [
+            {
+                "id": item.id,
+                "date": _date_text(item.plan_date),
+                "mealType": _enum_text(item.meal_type),
+                "title": item.food.name if item.food is not None else (item.note or ""),
+                "foodId": item.food_id,
+                "recipeId": item.food.recipe_id if item.food is not None else None,
+                "status": _enum_text(item.status),
+                "rowVersion": row_version_int(item.row_version),
+            }
+            for item in upcoming_plans
+        ],
+        "pendingShopping": {
+            "pendingCount": pending_shopping_count,
+            "items": [
+                {
+                    "id": item.id,
+                    "title": item.title,
+                    "quantity": float(item.quantity),
+                    "unit": item.unit,
+                    "targetType": "food" if item.food_id else ("ingredient" if item.ingredient_id else "free_text"),
+                    "ingredientId": item.ingredient_id,
+                    "foodId": item.food_id,
+                    "rowVersion": row_version_int(item.row_version),
+                }
+                for item in pending_shopping_items
+            ],
+        },
+    }
+
+
+def register_kitchen_tools(registry: ToolRegistry) -> None:
+    register_tool(
+        registry,
+        name="kitchen.read_planning_snapshot",
+        display_name="家庭厨房规划快照",
+        description=(
+            "一次只读调用返回当前家庭饮食偏好与忌口、可用/临期/低库存摘要、近 7 天餐食记录、"
+            "未来 3 天已排计划与待买清单摘要，适合“今晚吃什么”和排期前快速摸底。"
+        ),
+        side_effect="read",
+        handler=kitchen_read_planning_snapshot,
+        input_schema=KITCHEN_PLANNING_SNAPSHOT_INPUT,
+        output_schema=KITCHEN_PLANNING_SNAPSHOT_OUTPUT,
+        requires_followup=True,
+        followup_hint="读取规划快照后，继续结合缺口、临期食材和避重约束检索候选、追问或生成推荐/计划。",
+    )

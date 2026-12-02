@@ -56,8 +56,7 @@ class SkillRegistry:
         del tool_registry
         for skill in self.list():
             manifest = skill.manifest
-            if manifest.contract_version == 3:
-                self._validate_attachment_policy(manifest)
+            self._validate_attachment_policy(manifest)
             for reason, handoff in manifest.handoffs.items():
                 if handoff.target_skill not in self._skills:
                     raise ValueError(

@@ -93,6 +93,7 @@ class ProviderUserInput:
     text: str
     images: list[ProviderImageInput] = field(default_factory=list)
     prefix_messages: list[str] = field(default_factory=list)
+    messages: list[dict[str, Any]] = field(default_factory=list)
 
 
 ToolCallHandler = Callable[..., dict[str, Any]]

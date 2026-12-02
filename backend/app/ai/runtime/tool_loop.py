@@ -13,6 +13,7 @@ from app.ai.errors import (
     ToolBudgetHardStop,
 )
 from app.ai.runtime.family_transport import closing_provider_stream
+from app.ai.runtime.messages import offload_historical_image_blocks
 from app.ai.runtime.prompt_cache import prompt_cache_request_options
 from app.ai.runtime.single_turn import (
     SingleTurnModelProvider,
@@ -343,6 +344,11 @@ def run_single_turn_tool_loop(
 
         messages.append(_canonical_assistant_turn_message(turn_result, resolved_assistant_calls))
         messages.extend(tool_result_messages)
+        if round_index == 0:
+            # Offload raw vision image payloads after Round 1 so subsequent tool
+            # rounds never resend multi-kilotoken base64 blocks while keeping
+            # Round 2+ strictly append-only.
+            messages = offload_historical_image_blocks(messages)
 
     logger.warning(
         "AI provider tool-call exceeded max rounds protocol=%s model=%s max_rounds=%s requested_calls=%s",

@@ -132,7 +132,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
             self.assertNotIn("general_chat", skill_registry.keys())
             self.assertNotIn("today_recommendation", skill_registry.keys())
             self.assertIsInstance(skill_registry.get("inventory_analysis"), CatalogSkill)
-            catalog_record = skill_registry.get("inventory_analysis").manifest.to_catalog_record()
+            catalog_record = skill_registry.get("inventory_analysis").manifest.to_execution_record()
             self.assertEqual(catalog_record["key"], "inventory_analysis")
             self.assertEqual(catalog_record["displayName"], "库存查看与处理")
             self.assertNotIn("slug", catalog_record)
@@ -183,8 +183,8 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
             self.assertIn("未来安排交给 `meal_plan`", meal_record)
 
             registry = build_workspace_skill_registry()
-            food_profile_record = registry.get("food_profile").manifest.to_catalog_record()
-            meal_plan_record = registry.get("meal_plan").manifest.to_catalog_record()
+            food_profile_record = registry.get("food_profile").manifest.to_execution_record()
+            meal_plan_record = registry.get("meal_plan").manifest.to_execution_record()
             self.assertNotIn("安排外卖晚餐", food_profile_record["routeHints"])
             self.assertNotIn("外卖安排", food_profile_record["routeHints"])
             self.assertNotIn("把棒约翰意面安排为今天晚餐", food_profile_record["examples"])
@@ -222,7 +222,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: none\n"
@@ -238,7 +246,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 self.assertNotIn("workflow content", instructions)
                 self.assertNotIn("name: simple-skill", instructions)
 
-        def test_skill_loader_accepts_v2_skill_yaml_runtime_contract(self) -> None:
+        def test_skill_loader_accepts_v3_skill_yaml_runtime_contract_and_rejects_v2(self) -> None:
             with tempfile.TemporaryDirectory() as tmp_dir:
                 catalog_dir = Path(tmp_dir)
                 skill_dir = catalog_dir / "simple-skill"
@@ -253,7 +261,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: none\n"
@@ -294,13 +310,13 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 )
                 self.assertTrue(skills[0].manifest.completion_policy.requires_terminal_output)
                 self.assertFalse(skills[0].manifest.completion_policy.terminal_text_allowed)
-                self.assertEqual(skills[0].manifest.to_catalog_record()["routeHints"], ["simple_quick_task"])
+                self.assertEqual(skills[0].manifest.to_execution_record()["routeHints"], ["simple_quick_task"])
                 self.assertEqual(
-                    skills[0].manifest.to_catalog_record()["toolBudget"],
+                    skills[0].manifest.to_execution_record()["toolBudget"],
                     {"max_tool_calls": 5, "max_same_read_calls": 1},
                 )
                 self.assertEqual(
-                    skills[0].manifest.to_catalog_record()["completionPolicy"],
+                    skills[0].manifest.to_execution_record()["completionPolicy"],
                     {
                         "requiresTerminalOutput": True,
                         "terminalTextAllowed": False,
@@ -430,7 +446,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                             else "inventory.read_summary"
                         )
                         base_runtime = (
-                            "version: 2\n"
+                            "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                             f"key: {slug.replace('-', '_')}\n"
                             "display_name: Malformed Skill\n"
                             f"approval_policy: {approval_policy}\n"
@@ -440,7 +464,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                         )
                         if approval_policy == "draft_then_confirm":
                             base_runtime = (
-                                "version: 2\n"
+                                "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                                 f"key: {slug.replace('-', '_')}\n"
                                 "display_name: Malformed Skill\n"
                                 "approval_policy: draft_then_confirm\n"
@@ -466,7 +498,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: draft_then_confirm\n"
@@ -494,7 +534,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                         }
                     },
                 )
-                self.assertEqual(skills[0].manifest.to_catalog_record()["draftContract"], skills[0].manifest.draft_contract)
+                self.assertEqual(skills[0].manifest.to_execution_record()["draftContract"], skills[0].manifest.draft_contract)
 
         def test_skill_loader_rejects_draft_contract_for_undeclared_draft_type(self) -> None:
             with tempfile.TemporaryDirectory() as tmp_dir:
@@ -510,7 +550,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: draft_then_confirm\n"
@@ -546,7 +594,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: draft_then_confirm\n"
@@ -577,7 +633,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: draft_then_confirm\n"
@@ -611,7 +675,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: none\n"
@@ -644,7 +716,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: none\n"
@@ -676,7 +756,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: none\n"
@@ -710,7 +798,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: draft_then_confirm\n"
@@ -746,7 +842,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: draft_then_confirm\n"
@@ -780,7 +884,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: simple_skill\n"
                     "display_name: 简单 Skill\n"
                     "approval_policy: none\n"
@@ -1118,7 +1230,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: unsafe_skill\n"
                     "display_name: Unsafe Skill\n"
                     "approval_policy: none\n"
@@ -1151,7 +1271,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: unsafe_skill\n"
                     "display_name: Unsafe Skill\n"
                     "approval_policy: none\n"
@@ -1215,7 +1343,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: bad_skill\n"
                     "display_name: Bad Skill\n"
                     "approval_policy: none\n"
@@ -1239,7 +1375,15 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     encoding="utf-8",
                 )
                 (skill_dir / "skill.yaml").write_text(
-                    "version: 2\n"
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
                     "key: bad_skill\n"
                     "display_name: Bad Skill\n"
                     "approval_policy: none\n"
@@ -1256,4 +1400,30 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 skill_dir = catalog_dir / "broken_skill"
                 skill_dir.mkdir()
                 with self.assertRaises(FileNotFoundError):
+                    SkillDirectoryLoader(catalog_dir).load()
+
+        def test_skill_loader_rejects_legacy_v2_runtime_contract_and_removes_to_catalog_record(self) -> None:
+            self.assertFalse(hasattr(SkillManifest, "to_catalog_record"))
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                catalog_dir = Path(tmp_dir)
+                skill_dir = catalog_dir / "legacy-v2"
+                skill_dir.mkdir()
+                (skill_dir / "SKILL.md").write_text(
+                    "---\n"
+                    "name: legacy-v2\n"
+                    "description: Legacy v2.\n"
+                    "---\n"
+                    "# Legacy\n",
+                    encoding="utf-8",
+                )
+                (skill_dir / "skill.yaml").write_text(
+                    "version: 2\n"
+                    "key: legacy_v2\n"
+                    "display_name: Legacy V2\n"
+                    "approval_policy: none\n"
+                    "allowed_tools: []\n"
+                    "draft_types: []\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "must declare version: 3"):
                     SkillDirectoryLoader(catalog_dir).load()

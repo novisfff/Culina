@@ -64,6 +64,7 @@ def build_workspace_tool_registry() -> ToolRegistry:
         register_intent_tools,
         register_inventory_tools,
         register_inventory_intake_tools,
+        register_kitchen_tools,
         register_meal_log_tools,
         register_meal_idea_tools,
         register_meal_plan_tools,
@@ -82,6 +83,7 @@ def build_workspace_tool_registry() -> ToolRegistry:
     register_ingredient_tools(registry)
     register_inventory_tools(registry)
     register_inventory_intake_tools(registry)
+    register_kitchen_tools(registry)
     register_meal_log_tools(registry)
     register_meal_idea_tools(registry)
     register_food_tools(registry)

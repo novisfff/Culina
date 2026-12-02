@@ -4,9 +4,9 @@ from typing import Any
 
 from app.ai.skills.base import SkillContext
 from app.ai.tools.base import ToolDefinition
+from app.ai.workflows.orchestrator.context_assembler import visible_tools
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionBundle, SkillInjectionManager
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
-from app.ai.workflows.orchestrator.tool_schemas import provider_visible_tools
 
 
 def skill_injection_request(payload: dict[str, Any]) -> tuple[list[str], str | None]:
@@ -118,7 +118,7 @@ def execute_skill_injection(
         context,
         state.capability_policy,
     )
-    next_tools = provider_visible_tools(next_tools, injection_manager=injection_manager, state=state)
+    next_tools = visible_tools(next_tools, injection_manager=injection_manager, state=state)
     return {
         "injectedSkills": [_injected_skill_payload(bundle) for bundle in added],
         "alreadyInjected": requested_existing,

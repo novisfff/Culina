@@ -1,9 +1,91 @@
 from __future__ import annotations
 
 import base64
+import json
+from collections.abc import Mapping
 from typing import Any
 
-from app.ai.runtime.types import ProviderUserContent, ProviderUserInput
+from app.ai.runtime.types import ProviderImageInput, ProviderUserContent, ProviderUserInput
+
+
+def _image_url_part(image: ProviderImageInput) -> dict[str, Any]:
+    encoded = base64.b64encode(image.payload).decode("ascii")
+    part: dict[str, Any] = {
+        "type": "image_url",
+        "image_url": {
+            "url": f"data:{image.content_type};base64,{encoded}",
+        },
+        "_media_id": image.media_id,
+    }
+    if image.filename:
+        part["_filename"] = image.filename
+    return part
+
+
+def _has_image_content_blocks(messages: list[dict[str, Any]]) -> bool:
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, Mapping) and part.get("type") in {"image_url", "input_image"}:
+                return True
+    return False
+
+
+def format_image_ref_text(
+    *,
+    media_id: str,
+    extracted_summary: str = "",
+    offloaded: bool = True,
+) -> str:
+    payload: dict[str, Any] = {
+        "type": "image_ref",
+        "mediaId": media_id,
+    }
+    if extracted_summary:
+        payload["extractedSummary"] = extracted_summary
+    if offloaded:
+        payload["offloaded"] = True
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def offload_historical_image_blocks(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replace raw base64/URL image blocks with compact `image_ref` text pointers."""
+    changed = False
+    updated: list[dict[str, Any]] = []
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            updated.append(message)
+            continue
+        new_parts: list[dict[str, Any]] = []
+        message_changed = False
+        for part in content:
+            if isinstance(part, Mapping) and part.get("type") in {"image_url", "input_image"}:
+                media_id = str(part.get("_media_id") or "").strip() or "unknown"
+                summary = str(part.get("_filename") or part.get("_alt") or "").strip()
+                new_parts.append(
+                    {
+                        "type": "text",
+                        "text": format_image_ref_text(
+                            media_id=media_id,
+                            extracted_summary=summary,
+                            offloaded=True,
+                        ),
+                    }
+                )
+                message_changed = True
+            else:
+                new_parts.append(dict(part) if isinstance(part, Mapping) else part)
+        if message_changed:
+            changed = True
+            copied = dict(message)
+            copied["content"] = new_parts
+            updated.append(copied)
+        else:
+            updated.append(message)
+    return updated if changed else messages
 
 
 def openai_chat_content(user: ProviderUserContent, *, supports_vision: bool) -> str | list[dict[str, Any]]:
@@ -11,17 +93,11 @@ def openai_chat_content(user: ProviderUserContent, *, supports_vision: bool) -> 
         return user
     if user.images and not supports_vision:
         raise ValueError("当前 AI 模型暂不支持图片识别，请切换支持视觉输入的模型后再试。")
+    if not user.images:
+        return user.text
     content: list[dict[str, Any]] = [{"type": "text", "text": user.text}]
     for image in user.images:
-        encoded = base64.b64encode(image.payload).decode("ascii")
-        content.append(
-            {
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:{image.content_type};base64,{encoded}",
-                },
-            }
-        )
+        content.append(_image_url_part(image))
     return content
 
 
@@ -33,6 +109,34 @@ def openai_chat_messages(system: str, user: ProviderUserContent, *, supports_vis
             for prefix in user.prefix_messages
             if isinstance(prefix, str) and prefix
         )
+        if user.messages:
+            if (user.images or _has_image_content_blocks(user.messages)) and not supports_vision:
+                raise ValueError("当前 AI 模型暂不支持图片识别，请切换支持视觉输入的模型后再试。")
+            copied = [dict(item) for item in user.messages]
+            if user.images:
+                last_user_idx = next(
+                    (idx for idx in range(len(copied) - 1, -1, -1) if copied[idx].get("role") == "user"),
+                    None,
+                )
+                image_parts = [_image_url_part(image) for image in user.images]
+                if last_user_idx is not None:
+                    last_content = copied[last_user_idx].get("content", "")
+                    if isinstance(last_content, list):
+                        copied[last_user_idx]["content"] = [*last_content, *image_parts]
+                    else:
+                        copied[last_user_idx]["content"] = [
+                            {"type": "text", "text": str(last_content or "")},
+                            *image_parts,
+                        ]
+                else:
+                    copied.append(
+                        {
+                            "role": "user",
+                            "content": [{"type": "text", "text": user.text}, *image_parts],
+                        }
+                    )
+            messages.extend(copied)
+            return messages
     messages.append({"role": "user", "content": openai_chat_content(user, supports_vision=supports_vision)})
     return messages
 
@@ -40,15 +144,61 @@ def openai_chat_messages(system: str, user: ProviderUserContent, *, supports_vis
 def responses_input(user: ProviderUserContent, *, supports_vision: bool) -> list[dict[str, Any]]:
     if isinstance(user, str):
         return [responses_text_message("user", user)]
-    if user.images and not supports_vision:
+    if (user.images or _has_image_content_blocks(user.messages)) and not supports_vision:
         raise ValueError("当前 AI 模型暂不支持图片识别，请切换支持视觉输入的模型后再试。")
     messages: list[dict[str, Any]] = [
         responses_text_message("user", prefix)
         for prefix in user.prefix_messages
         if isinstance(prefix, str) and prefix
     ]
+    if user.messages:
+        last_user_idx = next(
+            (idx for idx in range(len(user.messages) - 1, -1, -1) if str(user.messages[idx].get("role") or "user") == "user"),
+            None,
+        )
+        for idx, item in enumerate(user.messages):
+            role = str(item.get("role") or "user")
+            raw_content = item.get("content", "")
+            if role == "assistant":
+                text = raw_content if isinstance(raw_content, str) else str(raw_content or "")
+                messages.append(
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": text}],
+                    }
+                )
+            else:
+                text = raw_content if isinstance(raw_content, str) else str(raw_content or "")
+                if idx == last_user_idx and user.images:
+                    content: list[dict[str, Any]] = [{"type": "input_text", "text": text}]
+                    for image in user.images:
+                        encoded = base64.b64encode(image.payload).decode("ascii")
+                        content.append(
+                            {
+                                "type": "input_image",
+                                "image_url": f"data:{image.content_type};base64,{encoded}",
+                                "detail": "auto",
+                            }
+                        )
+                    messages.append({"type": "message", "role": "user", "content": content})
+                else:
+                    messages.append(responses_text_message("user", text))
+        if last_user_idx is None and user.images:
+            content = [{"type": "input_text", "text": user.text}]
+            for image in user.images:
+                encoded = base64.b64encode(image.payload).decode("ascii")
+                content.append(
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:{image.content_type};base64,{encoded}",
+                        "detail": "auto",
+                    }
+                )
+            messages.append({"type": "message", "role": "user", "content": content})
+        return messages
     if user.images:
-        content: list[dict[str, Any]] = [{"type": "input_text", "text": user.text}]
+        content = [{"type": "input_text", "text": user.text}]
         for image in user.images:
             encoded = base64.b64encode(image.payload).decode("ascii")
             content.append(

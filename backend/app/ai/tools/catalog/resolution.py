@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool, row_version_int
 from app.ai.tools.registry import ToolRegistry
-from app.core.enums import FoodType
+from app.core.enums import FOOD_TYPE_VALUES, FoodType
 from app.models.domain import Food, Ingredient
 from app.services.ingredient_units import get_supported_units
 from app.services.search.hybrid import hybrid_search
@@ -347,6 +347,150 @@ def purchasable_resolve_candidates(context: ToolContext, payload: dict[str, Any]
     return {"results": results}
 
 
+BATCH_RESOLVE_INPUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["names"],
+    "properties": {
+        "names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 30,
+            "items": {"type": "string", "minLength": 1, "maxLength": 120},
+        },
+        "limitPerItem": {"type": "integer", "minimum": 1, "maximum": 5},
+    },
+}
+
+FOOD_BATCH_RESOLVE_INPUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["names"],
+    "properties": {
+        "names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 30,
+            "items": {"type": "string", "minLength": 1, "maxLength": 120},
+        },
+        "limitPerItem": {"type": "integer", "minimum": 1, "maximum": 5},
+        "foodTypes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": len(FOOD_TYPE_VALUES),
+            "items": {"type": "string", "enum": sorted(FOOD_TYPE_VALUES)},
+        },
+    },
+}
+
+BATCH_RESOLVE_OUTPUT = {
+    "type": "object",
+    "required": ["results", "exactCount", "missingNames", "ambiguousNames"],
+    "additionalProperties": False,
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["name", "status", "candidates"],
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string"},
+                    "status": {
+                        "type": "string",
+                        "enum": ["exact", "candidate", "ambiguous", "missing"],
+                    },
+                    "candidates": {
+                        "type": "array",
+                        "items": RESOLUTION_CANDIDATE_OUTPUT,
+                    },
+                },
+            },
+        },
+        "exactCount": {"type": "integer", "minimum": 0},
+        "missingNames": {"type": "array", "items": {"type": "string"}},
+        "ambiguousNames": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+
+def _summarize_batch_resolve(raw_results: list[dict[str, Any]]) -> dict[str, Any]:
+    projected = [
+        {
+            "name": row["name"],
+            "status": row["status"],
+            "candidates": row["candidates"],
+        }
+        for row in raw_results
+    ]
+    return {
+        "results": projected,
+        "exactCount": sum(1 for row in projected if row["status"] == "exact"),
+        "missingNames": [row["name"] for row in projected if row["status"] == "missing"],
+        "ambiguousNames": [row["name"] for row in projected if row["status"] == "ambiguous"],
+    }
+
+
+def ingredient_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    names = [str(item).strip() for item in payload["names"] if str(item).strip()]
+    wrapped = {
+        "items": [
+            {"clientKey": f"ing-{idx}", "name": name}
+            for idx, name in enumerate(names, start=1)
+        ],
+        "limitPerItem": int(payload.get("limitPerItem") or 3),
+    }
+    resolved = ingredient_resolve_candidates(context, wrapped)
+    return _summarize_batch_resolve(resolved["results"])
+
+
+def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    names = [str(item).strip() for item in payload["names"] if str(item).strip()]
+    normalized_names = list({_normalized_name(name) for name in names})
+    raw_food_types = payload.get("foodTypes")
+    allowed_types = (
+        {FoodType(str(item)) for item in raw_food_types if str(item) in FOOD_TYPE_VALUES}
+        if isinstance(raw_food_types, list) and raw_food_types
+        else None
+    )
+
+    exact_stmt = select(Food).where(
+        Food.family_id == context.family_id,
+        func.lower(func.trim(Food.name)).in_(normalized_names),
+    )
+    if allowed_types is not None:
+        exact_stmt = exact_stmt.where(Food.type.in_(allowed_types))
+    exact_entities = list(context.db.scalars(exact_stmt))
+
+    def load(ids: list[str]) -> list[Food]:
+        if not ids:
+            return []
+        stmt = select(Food).where(
+            Food.family_id == context.family_id,
+            Food.id.in_(ids),
+        )
+        if allowed_types is not None:
+            stmt = stmt.where(Food.type.in_(allowed_types))
+        return list(context.db.scalars(stmt))
+
+    wrapped = {
+        "items": [
+            {"clientKey": f"food-{idx}", "name": name}
+            for idx, name in enumerate(names, start=1)
+        ],
+        "limitPerItem": int(payload.get("limitPerItem") or 3),
+    }
+    resolved = _resolve_items(
+        context,
+        wrapped,
+        entity_type="food",
+        exact_entities=exact_entities,
+        load_semantic_entities=load,
+        serialize_candidate=_food_candidate,
+    )
+    return _summarize_batch_resolve(resolved["results"])
+
+
 def register_resolution_tools(registry: ToolRegistry) -> None:
     register_tool(
         registry,
@@ -359,6 +503,30 @@ def register_resolution_tools(registry: ToolRegistry) -> None:
         output_schema=RESOLVE_CANDIDATES_OUTPUT,
         requires_followup=True,
         followup_hint="遇到 ambiguous 必须请用户选择，遇到 missing 必须进入食材档案 handoff。",
+    )
+    register_tool(
+        registry,
+        name="ingredient.batch_resolve",
+        display_name="按名称批量解析食材",
+        description="单次按名称列表批量解析最多 30 个当前家庭食材，返回精确匹配、语义候选与缺失项。",
+        side_effect="read",
+        handler=ingredient_batch_resolve,
+        input_schema=BATCH_RESOLVE_INPUT,
+        output_schema=BATCH_RESOLVE_OUTPUT,
+        requires_followup=True,
+        followup_hint="批量解析后仅 exact 可直接绑定；ambiguous 或 candidate 需请用户确认，missing 需进入建档或明确处理。",
+    )
+    register_tool(
+        registry,
+        name="food.batch_resolve",
+        display_name="按名称批量解析食物",
+        description="单次按名称列表批量解析最多 30 个当前家庭食物资料（支持可选 foodTypes 过滤），返回精确匹配、语义候选与缺失项。",
+        side_effect="read",
+        handler=food_batch_resolve,
+        input_schema=FOOD_BATCH_RESOLVE_INPUT,
+        output_schema=BATCH_RESOLVE_OUTPUT,
+        requires_followup=True,
+        followup_hint="批量解析后仅 exact 可直接绑定；ambiguous 或 candidate 需请用户确认，missing 需进入食物资料 handoff 或明确处理。",
     )
     register_tool(
         registry,

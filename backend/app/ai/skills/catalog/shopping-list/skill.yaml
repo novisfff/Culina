@@ -9,12 +9,15 @@ context_policy:
 - ingredients
 - artifacts
 allowed_tools:
+- kitchen.read_planning_snapshot
 - human.request_input
 - workspace.read_artifact
 - ingredient.search
 - ingredient.read_by_id
+- ingredient.batch_resolve
 - food.search
 - food.read_by_id
+- food.batch_resolve
 - purchasable.resolve_candidates
 - shopping.read_pending
 - shopping.read_by_id
@@ -39,10 +42,13 @@ tool_budget:
   max_same_read_calls: 2
 completion_policy:
   followup_required_tools:
+    kitchen.read_planning_snapshot: 读取规划快照后必须结合待买清单、已有计划与低库存继续去重、追问或生成 shopping_list 草稿。
     ingredient.search: 食材检索后必须说明候选、请求用户选择，或生成 shopping_list 草稿。
     ingredient.read_by_id: 读取食材档案后必须说明如何加入清单、请求补充信息，或生成 shopping_list 草稿。
+    ingredient.batch_resolve: 批量解析食材后仅 exact 可直接绑定，ambiguous 需请用户选择，missing 需进入建档 handoff 或明确记为自由文本。
     food.search: 食物检索后必须说明可采购的成品、速食或包装食品候选，请求用户选择，或生成 shopping_list 草稿。
     food.read_by_id: 读取食物资料后必须确认它属于 readyMade、instant 或 packaged，再说明如何加入清单、请求补充信息，或生成 shopping_list 草稿。
+    food.batch_resolve: 批量解析食物后仅 exact 且为可采购类型可直接绑定，ambiguous 需请用户选择，missing 需进入建档 handoff 或明确记为自由文本。
     purchasable.resolve_candidates: 批量解析后必须对 ambiguous 请求用户选择；需要建档的 missing 项进入对应资料 handoff，非库存日用品或用户只需直接记进清单的项可省略绑定字段生成自由文本 shopping_list 草稿。
     shopping.read_pending: 购物清单读取后必须按 pending/completed/all 状态说明结果、请求补充信息，或生成 shopping_list 草稿；恢复待买必须先读取 completed 项。完成并入库请路由到 inventory_analysis。
     shopping.read_by_id: 读取购物清单详情后必须说明可调整项、请求补充信息，或生成 shopping_list 草稿。

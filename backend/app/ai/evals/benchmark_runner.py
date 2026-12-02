@@ -251,18 +251,9 @@ class DryRunBenchmarkProvider(BaseChatProvider):
 
     @staticmethod
     def _extract_current_message(user: ProviderUserContent) -> str:
-        raw = user.text if isinstance(user, ProviderUserInput) else str(user)
-        import json
+        from app.ai.workflows.orchestrator.context_assembler import extract_current_user_text
 
-        try:
-            parsed = json.loads(raw)
-        except Exception:
-            return raw
-        if isinstance(parsed, dict):
-            current = parsed.get("currentMessage")
-            if isinstance(current, str) and current.strip():
-                return current
-        return raw
+        return extract_current_user_text(user)
 
     def _record_exchange(
         self,

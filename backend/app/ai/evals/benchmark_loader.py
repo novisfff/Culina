@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from app.ai.evals.benchmark_models import (
     HarnessBenchmarkCase,
@@ -113,3 +114,86 @@ def collect_tool_catalog_audit(
         estimatedDraftSchemaTokens=_estimate_tokens(draft_chars),
         largestTools=items[: max(1, top_n)],
     )
+
+
+def compare_tool_prefix_strategies(
+    *,
+    registry: ToolRegistry | None = None,
+) -> dict[str, Any]:
+    """Compare per-skill lazy tool loading vs. all-static tool prefix footprint (Spec §5.2)."""
+    from app.ai.skills.registry import build_workspace_skill_registry
+    from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
+
+    tool_registry = registry if registry is not None else build_workspace_tool_registry()
+    skill_registry = build_workspace_skill_registry()
+    base_names = set(MAIN_WORKSPACE_PROFILE.capability_policy.base_tools)
+
+    def _measure(tool_names: set[str]) -> dict[str, int]:
+        total_chars = 0
+        for name in sorted(tool_names):
+            definition = tool_registry.get(name)
+            total_chars += len(
+                json.dumps(
+                    {
+                        "name": definition.name,
+                        "description": definition.description,
+                        "input_schema": definition.input_schema,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+            )
+        return {
+            "toolCount": len(tool_names),
+            "schemaChars": total_chars,
+            "estimatedTokens": _estimate_tokens(total_chars),
+        }
+
+    all_workspace_names = {tool.name for tool in tool_registry.list()}
+    base_only = _measure(base_names)
+    all_static = _measure(all_workspace_names)
+
+    per_skill: dict[str, dict[str, int]] = {}
+    for skill_key in MAIN_WORKSPACE_PROFILE.capability_policy.allowed_skill_keys:
+        manifest = skill_registry.get(skill_key).manifest
+        per_skill[skill_key] = _measure(base_names | set(manifest.tools))
+
+    avg_single_chars = (
+        round(sum(entry["schemaChars"] for entry in per_skill.values()) / len(per_skill))
+        if per_skill
+        else base_only["schemaChars"]
+    )
+    max_single_chars = max((entry["schemaChars"] for entry in per_skill.values()), default=base_only["schemaChars"])
+    composite_plan_shopping = _measure(
+        base_names
+        | set(skill_registry.get("meal_plan").manifest.tools)
+        | set(skill_registry.get("shopping_list").manifest.tools)
+    )
+    cold_start_savings_pct = (
+        round((1.0 - base_only["schemaChars"] / all_static["schemaChars"]) * 100.0, 2)
+        if all_static["schemaChars"] > 0
+        else 0.0
+    )
+    single_skill_savings_pct = (
+        round((1.0 - avg_single_chars / all_static["schemaChars"]) * 100.0, 2)
+        if all_static["schemaChars"] > 0
+        else 0.0
+    )
+    return {
+        "defaultStrategy": "per_skill_lazy_canonical",
+        "baseOnly": base_only,
+        "perSkillAverage": {
+            "schemaChars": avg_single_chars,
+            "estimatedTokens": _estimate_tokens(avg_single_chars),
+        },
+        "perSkillMax": {
+            "schemaChars": max_single_chars,
+            "estimatedTokens": _estimate_tokens(max_single_chars),
+        },
+        "twoSkillPlanAndShopping": composite_plan_shopping,
+        "allStatic": all_static,
+        "coldStartSavingsPct": cold_start_savings_pct,
+        "singleSkillAvgSavingsPct": single_skill_savings_pct,
+        "perSkill": per_skill,
+    }

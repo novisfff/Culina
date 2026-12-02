@@ -6,6 +6,7 @@ from app.ai.errors import ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.skills.base import SkillContext
 from app.ai.tools.base import ToolDefinition
+from app.ai.workflows.orchestrator.context_assembler import visible_tools
 from app.ai.workflows.orchestrator.draft_capture import (
     capture_draft_output,
     enforce_single_draft_per_call,
@@ -22,7 +23,6 @@ from app.ai.workflows.orchestrator.skill_injection import (
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.ai.workflows.orchestrator.tool_budget import evaluate_tool_budget
 from app.ai.workflows.orchestrator.tool_outputs import capture_tool_contract_metadata
-from app.ai.workflows.orchestrator.tool_schemas import provider_visible_tools
 from app.ai.workflows.runner_support.run_summary import (
     record_continuation_started,
     record_continuation_rejected,
@@ -96,7 +96,7 @@ class OrchestratorToolGateway:
             self.context,
             self.state.capability_policy,
         )
-        tools = provider_visible_tools(tools, injection_manager=self.injection_manager, state=self.state)
+        tools = visible_tools(tools, injection_manager=self.injection_manager, state=self.state)
         self.state.current_scoped_executor = scoped_executor
         self.state.current_script_executors = script_executors
         self.state.current_tool_names = {definition.name for definition in tools}
