@@ -99,6 +99,7 @@ function App() {
     foodPlanQuery,
     foodPlanDetailQuery,
     foodScenesQuery,
+    foodRecommendationsQuery,
     foodsQuery,
     mealLogsQuery,
     mealInsightsQuery,
@@ -184,12 +185,6 @@ function App() {
     completeActionGroup,
     openNextActionGroup,
     dismissCompletionSummary,
-    homeRestockShoppingItemId,
-    setHomeRestockShoppingItemId,
-    homeRestockForm,
-    setHomeRestockForm,
-    homeMealDetailId,
-    setHomeMealDetailId,
     openHomePlanDetail,
     closeHomePlanDetail,
     resetHomePlanDetailForm,
@@ -422,10 +417,6 @@ function App() {
     openIngredientDetail,
     openIngredientShopping,
     openIngredientPriority,
-    openHomeRestock,
-    closeHomeRestock,
-    closeHomeMealDetail,
-    updateHomeRestockForm,
     startRecommendedRecipe,
     startPlanRecipe: startPlanRecipeRaw,
     openFamilyActivity,
@@ -433,11 +424,6 @@ function App() {
     ingredientNavigationRequestIdRef,
     setIngredientNavigationRequest,
     navigate: navigation.navigate,
-    setHomeRestockShoppingItemId,
-    setHomeRestockForm,
-    setHomeMealDetailId,
-    ingredients,
-    openShoppingIntake,
     openIngredientShoppingDialog: openHomeIngredientShoppingDialog,
     setFamilyOverlayMode,
   });
@@ -464,12 +450,9 @@ function App() {
     currentUser,
     isOwner,
     inventoryAlerts,
-    pendingShoppingCount,
-    aiRecommendationCount,
     recentMeals,
     editingMember,
     headerName,
-    sidebarRoleLabel,
     sidebarFamilyName,
     sidebarLocation,
     sidebarMotto,
@@ -480,11 +463,6 @@ function App() {
     today,
     homeEligibleInventoryActionGroups,
     homeInventoryActionGroups,
-    hasLaterInventoryActionGroups,
-    hasFullListInventoryActionGroups,
-    activeFoodPlanItems,
-    pendingShoppingPreview,
-    todaysMeals,
     dashboardStats,
     dashboardRecommendationItems,
     desktopRecommendations,
@@ -492,12 +470,13 @@ function App() {
     dashboardPlanDays,
     selectedDashboardPlanDay,
     selectedDashboardPlanDateLabel,
-    homeMealDetail,
-    homeMealDetailParticipants,
     homeHighlightsViewModel,
     homeRequiredActions,
     hasMoreHomeActions,
+    homeRecommendationsState,
+    homeWeekPlanState,
   } = useAppHomeViewModel({
+    isHomeActive: navigation.state.primaryTab === 'home',
     user,
     membershipRole: membership?.role,
     family,
@@ -511,6 +490,19 @@ function App() {
     foods,
     foodPlanItems,
     foodRecommendations,
+    recommendationsQuery: {
+      data: foodRecommendationsQuery.data,
+      isLoading: foodRecommendationsQuery.isLoading,
+      isError: foodRecommendationsQuery.isError,
+      isFetching: foodRecommendationsQuery.isFetching,
+    },
+    foodPlanQuery: {
+      hasData: foodPlanQuery.data !== undefined,
+      isLoading: foodPlanQuery.isLoading,
+      isError: foodPlanQuery.isError,
+      isFetching: foodPlanQuery.isFetching,
+      isPlaceholderData: foodPlanQuery.isPlaceholderData,
+    },
     mealLogs,
     activityHighlights: {
       data: activityHighlightsQuery.data,
@@ -523,14 +515,12 @@ function App() {
     selectedDashboardPlanDate,
     foodPlanWeekRange,
     homePlanDetailItemId,
+    isHomePlanAddDialogOpen,
     homePlanAddFoodId,
     homePlanAddFoodSearch,
-    homeRestockShoppingItemId,
-    homeMealDetailId,
-    homeRestockForm,
     inventoryActionGroups: homePreparedActionGroups,
     inventoryReadState: homeInventoryReadState,
-    resolveDashboardAssetUrl,
+    businessDateKey: homeBusinessDateKey,
   });
 
   const familyActivityQuery = {
@@ -565,6 +555,14 @@ function App() {
 
   function retryHomeHighlights() {
     void activityHighlightsQuery.refetch();
+  }
+
+  function retryHomeRecommendations() {
+    void foodRecommendationsQuery.refetch();
+  }
+
+  function retryHomeFoodPlan() {
+    void foodPlanQuery.refetch();
   }
 
   const selectedPlanSummary = selectedDashboardPlanDay
@@ -735,9 +733,6 @@ function App() {
     submitHomePlanAdd: submitHomePlanAdd,
     closeHomePlanAddDialog: closeHomePlanAddDialog,
     createFoodPlanItemPending: createFoodPlanItemMutation.isPending,
-    homeMealDetail: homeMealDetail,
-    homeMealDetailParticipants: homeMealDetailParticipants,
-    closeHomeMealDetail: closeHomeMealDetail,
     selectedActionGroup: selectedActionGroup,
     businessDateKey: today,
     actionDialogBusy: actionDialogBusy,
@@ -799,7 +794,7 @@ function App() {
   }
   const isInitialWorkspaceLoading = !hasBooted && isWorkspaceBootLoading;
 
-  const routeContext = { navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members, foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching: mealLogsQuery.isFetching, mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation, updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation, updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport, mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations, dashboardRecommendationItems, homeInventoryActionGroups, hasLaterInventoryActionGroups, hasFullListInventoryActionGroups, homeRequiredActions, hasMoreHomeActions, activeFoodPlanItems, foodRecommendations, pendingShoppingCount, pendingShoppingPreview, homeHighlightsViewModel, selectedDashboardPlanDay, selectedDashboardPlanDateLabel, selectedPlanSummary, homeBusinessDateKey, recordMeal: (payload: any) => recordMealMutation.mutateAsync(payload), loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation, startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog, openHomePlanAddEmptyDialog, openHomePlanDetail, openHomeRestock, handleOpenActionGroup, openIngredientShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake, openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, openReconciliation, foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen, user, membership, family, familyQuery, familyQueryError: familyQuery.error, currentUser, familyHeroImageUrl, familyStatCards, currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner, editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm, isCreatingMember, isUpdatingProfile, isUpdatingMember, isUpdatingPassword, isUpdatingFamily, familyFormError, profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation, sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode, setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit, submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect };
+  const routeContext = { navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members, foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching: mealLogsQuery.isFetching, mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation, updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation, updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport, mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations, dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions, foodRecommendations, homeRecommendationsState, homeWeekPlanState, homeHighlightsViewModel, selectedDashboardPlanDay, selectedPlanSummary, homeBusinessDateKey, recordMeal: (payload: any) => recordMealMutation.mutateAsync(payload), loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation, startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog, openHomePlanAddEmptyDialog, openHomePlanDetail, handleOpenActionGroup, openIngredientsCatalog, openIngredientShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake, openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, retryHomeRecommendations, retryHomeFoodPlan, openReconciliation, foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen, user, membership, family, familyQuery, familyQueryError: familyQuery.error, currentUser, familyHeroImageUrl, familyStatCards, currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner, editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm, isCreatingMember, isUpdatingProfile, isUpdatingMember, isUpdatingPassword, isUpdatingFamily, familyFormError, profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation, sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode, setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit, submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect };
   Object.assign(routeContext, { handleLogout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery, dashboardPlanDays, previewCookRecipeMutation, businessDateKey, updateShoppingMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation, openOperationHistory, recentBannerOperation, handleRevertInventoryOperation, ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation, updateIngredientMutation, transitionIngredientTrackingModeMutation, createInventoryMutation, upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation });
   return (
     <AppShell

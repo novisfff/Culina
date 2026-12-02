@@ -234,25 +234,15 @@ function buildProps(overrides: Partial<HomeDashboardProps> = {}): HomeDashboardP
     mobileRecommendations: [],
     recommendationCount: 0,
     foodRecommendations: null,
-    homeInventoryActionGroups: [tomato, milk, eggs],
-    hasLaterInventoryActionGroups: false,
-    hasFullListInventoryActionGroups: false,
     requiredActions: [
       { kind: 'inventory', group: tomato },
       { kind: 'inventory', group: milk },
       { kind: 'inventory', group: eggs },
     ],
     hasMoreHomeActions: false,
-    activeFoodPlanItems: [],
-    foodPlanItems: [],
-    dashboardPlanDays: [],
     compactPlanDays: [],
     selectedDashboardPlanDay: undefined,
-    selectedDashboardPlanDateLabel: '今天 · 7月6日',
     selectedPlanSummary: '今天 · 7月6日 · 0 项餐食安排',
-    pendingShoppingCount: 0,
-    pendingShoppingPreview: [],
-    foodPlanWeekRange: { start: '2026-07-06', end: '2026-07-12' },
     homeHighlights: emptyHighlights(),
     foods: [],
     recipes: [],
@@ -268,21 +258,17 @@ function buildProps(overrides: Partial<HomeDashboardProps> = {}): HomeDashboardP
     },
     loadMealCandidates: async () => [],
     onRecordSuccess: vi.fn(),
-    createFoodPlanItem: async () => {
-      throw new Error('unused');
-    },
     onNavigate: vi.fn(),
     onOpenGlobalSearch: vi.fn(),
     onNextDesktopRecommendations: vi.fn(),
     onNextMobileRecommendation: vi.fn(),
     onStartRecommendedRecipe: vi.fn(),
-    onStartPlanRecipe: vi.fn(),
     onSelectedPlanDateChange: vi.fn(),
     onHomePlanAddDialogOpen: vi.fn(),
     onHomePlanAddEmptyDialogOpen: vi.fn(),
     onHomePlanDetailOpen: vi.fn(),
-    onHomeRestockOpen: vi.fn(),
     onOpenActionGroup: vi.fn(),
+    onOpenIngredientsCatalog: vi.fn(),
     onOpenIngredientShopping: vi.fn(),
     onOpenIngredientCreate: vi.fn(),
     onOpenIngredientPriority: vi.fn(),
@@ -290,6 +276,8 @@ function buildProps(overrides: Partial<HomeDashboardProps> = {}): HomeDashboardP
     onOpenFamilyActivity: vi.fn(),
     onOpenFullWeek: vi.fn(),
     onRetryHighlights: vi.fn(),
+    onRetryRecommendations: vi.fn(),
+    onRetryFoodPlan: vi.fn(),
     onFoodPlanPreviousWeek: vi.fn(),
     onFoodPlanCurrentWeek: vi.fn(),
     onFoodPlanNextWeek: vi.fn(),
@@ -381,66 +369,40 @@ function desktopSurface(view: HTMLElement) {
 }
 
 describe('HomeDashboard three-question desktop', () => {
-  it('keeps the dashboard dense without clipping content on iPad widths', () => {
+  it('mounts only a single surface tree per viewport with semantic h1 and unique ARIA ids', () => {
+    const desktopView = renderDashboard({ isPhoneViewport: false });
+    expect(desktopView.querySelector('.dashboard-page')).not.toBeNull();
+    expect(desktopView.querySelector('.mobile-dashboard-page')).toBeNull();
+    expect(desktopView.querySelector('img[src="/assets/kitchen_transparent.webp"]')).toBeNull();
+    expect(desktopView.querySelectorAll('h1')).toHaveLength(1);
+    expect(desktopView.querySelector('h1')?.textContent).toBe('首页');
+    expect(desktopView.querySelector('#home-required-title')).toBeNull();
+    expect(desktopView.querySelector('#home-highlight-title')).toBeNull();
+
+    act(() => root?.unmount());
+    container?.remove();
+
+    const phoneView = renderDashboard({ isPhoneViewport: true });
+    expect(phoneView.querySelector('.mobile-dashboard-page')).not.toBeNull();
+    expect(phoneView.querySelector('.dashboard-page')).toBeNull();
+    expect(phoneView.querySelectorAll('h1')).toHaveLength(1);
+  });
+
+  it('uses canonical breakpoints, container-responsive 2-col recommendations, 2x2 meals, and full-height covers', () => {
     const homeStyles = readFileSync(resolve(__dirname, '../../styles/01-home-dashboard.css'), 'utf8');
 
-    expect(homeStyles).toMatch(/@media \(min-width: 768px\) and \(max-width: 1280px\)/);
-    expect(homeStyles).toMatch(/\.dashboard-stat-card span:not\(\.dashboard-stat-icon\)[\s\S]*?white-space: nowrap/);
-    expect(homeStyles).toMatch(/\.dashboard-stat-card p[\s\S]*?text-overflow: ellipsis/);
-    expect(homeStyles).toMatch(/\.dashboard-food-row[\s\S]*?grid-template-columns: repeat\(3, minmax\(260px, 1fr\)\)/);
-    expect(homeStyles).toMatch(/\.dashboard-food-row[\s\S]*?overflow-x: auto/);
-    expect(homeStyles).toMatch(/\.dashboard-food-row[\s\S]*?scrollbar-width: none/);
+    expect(homeStyles).toMatch(/@media \(min-width: 768px\) and \(max-width: 1023px\)/);
+    expect(homeStyles).toMatch(/\.dashboard-food-cover \{[^}]*align-self: stretch;/s);
     expect(homeStyles).toMatch(
-      /@media \(min-width: 1024px\) and \(max-width: 1159px\) \{[\s\S]*?\.dashboard-food-row \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/,
+      /@container home-dashboard \(max-width: 920px\) \{[\s\S]*?\.dashboard-food-row,[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/,
     );
     expect(homeStyles).toMatch(
-      /@media \(min-width: 1024px\) and \(max-width: 1159px\) \{[\s\S]*?\.dashboard-food-card \{[^}]*grid-template-columns: clamp\(84px, 8\.5vw, 104px\) minmax\(0, 1fr\);/,
+      /@container home-dashboard \(max-width: 920px\) \{[\s\S]*?\.home-compact-meal-grid \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/,
     );
-    expect(homeStyles).toMatch(
-      /@media \(min-width: 768px\) and \(max-width: 1023px\) \{[\s\S]*?\.dashboard-food-row \{[^}]*grid-template-columns: repeat\(3, minmax\(260px, 1fr\)\);/,
-    );
-    expect(homeStyles).toMatch(
-      /@media \(min-width: 768px\) and \(max-width: 1280px\) \{[\s\S]*?\.dashboard-food-card \{[^}]*grid-template-columns: minmax\(96px, 0\.65fr\) minmax\(0, 1fr\);/,
-    );
-    expect(homeStyles).toMatch(/\.dashboard-food-scroller\.can-scroll-left \.dashboard-food-row[\s\S]*?mask-image/);
-    expect(homeStyles).toMatch(/\.dashboard-food-scroller\.can-scroll-left\.can-scroll-right \.dashboard-food-row/);
-    expect(homeStyles).toMatch(/\.dashboard-food-scroller \{[\s\S]*?overflow: hidden[\s\S]*?border-radius: 14px/);
-    expect(homeStyles).not.toMatch(/\.dashboard-food-card \{[^}]*box-shadow:/);
-    expect(homeStyles).not.toMatch(/\.dashboard-food-card:hover \{[^}]*box-shadow:/);
-    expect(homeStyles).toMatch(/\.dashboard-food-card:hover \{[^}]*border-color: var\(--accent\)/);
-    expect(homeStyles).not.toMatch(/\.dashboard-food-card:hover \{[^}]*border-width:/);
-    expect(homeStyles).not.toMatch(/\.dashboard-food-card:hover \{[^}]*transform:/);
-    expect(homeStyles).toMatch(
-      /\.home-dashboard-lower-grid \.home-highlight-copy strong \{[^}]*flex: 0 0 3\.5em;[^}]*min-width: 3\.5em;[^}]*max-width: 3\.5em;/s,
-    );
-    expect(homeStyles).toMatch(/\.home-question-one \{[\s\S]*?gap: 6px[\s\S]*?padding: 8px 18px/);
-    expect(homeStyles).toMatch(/\.home-compact-days > button[\s\S]*?min-height: 60px[\s\S]*?align-content: start/);
-    expect(homeStyles).toMatch(
-      /@media \(min-width: 768px\) and \(max-width: 1180px\) \{[\s\S]*?\.home-compact-meal-grid \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/,
-    );
-    expect(homeStyles).toMatch(
-      /\.home-compact-meal-foods \{[^}]*grid-template-columns: minmax\(0, 1fr\);/s,
-    );
-    expect(homeStyles).toMatch(
-      /\.home-compact-meal-status-long \{[^}]*display: none;[^}]*\}[\s\S]*?\.home-compact-meal-status-tablet \{[^}]*display: block;/s,
-    );
-    expect(homeStyles).toMatch(
-      /\.home-compact-meal-actions \{[^}]*grid-template-columns: 44px minmax\(0, 1fr\);/s,
-    );
-    expect(homeStyles).toMatch(
-      /@media \(min-width: 1181px\) \{[\s\S]*?\.home-compact-meal-item\.has-cover \{[^}]*overflow: hidden;[^}]*gap: 4px;[^}]*padding-left: 0;[^}]*padding-right: 3px;/,
-    );
-    expect(homeStyles).toMatch(
-      /\.home-compact-meal-item-media:not\(\.is-empty\) \.home-compact-meal-item-image \{[^}]*display: block;[^}]*object-fit: cover;/s,
-    );
-    expect(homeStyles).toMatch(
-      /\.home-compact-meal-foods > \.home-compact-meal-item \{[^}]*flex: 1 1 0;/s,
-    );
-    expect(homeStyles).toMatch(
-      /\.home-compact-meal-foods > \.home-compact-meal-item \.home-compact-meal-item-label \{[^}]*flex: 1 1 0;/s,
-    );
-    expect(homeStyles).not.toContain('.home-compact-meal-item.is-condensed');
-    expect(homeStyles).not.toContain('.home-compact-meal-item.is-cooked::before');
+    expect(homeStyles).not.toContain('var(--tap-large)');
+    expect(homeStyles).not.toContain('--home-ink');
+    expect(homeStyles).not.toContain('!important');
+    expect(homeStyles).not.toContain('.sidebar-shell');
   });
 
   it('passes food cover images into the desktop and tablet compact meal schedule', () => {
@@ -658,16 +620,28 @@ describe('HomeDashboard three-question desktop', () => {
     ]);
   });
 
-  it('adds a non-recipe recommendation to the selected meal plan', () => {
+  it('opens compact quick-record for a non-recipe recommendation and keeps plan add on the calendar button', async () => {
     const onHomePlanAddDialogOpen = vi.fn();
+    const loadMealCandidates = vi.fn(async () => []);
     const view = renderDashboard({
       desktopRecommendations: [makeRecommendation(0)],
       recommendationCount: 1,
       onHomePlanAddDialogOpen,
+      loadMealCandidates,
     });
 
-    const addPlanButton = buttonByText(desktopSurface(view), '加入餐食计划');
-    act(() => addPlanButton.click());
+    const recordButton = buttonByText(desktopSurface(view), '记录吃了');
+    await act(async () => {
+      recordButton.click();
+    });
+    expect(view.textContent).toContain('快速记录');
+    expect(onHomePlanAddDialogOpen).not.toHaveBeenCalled();
+
+    const addPlanButton = desktopSurface(view).querySelector<HTMLButtonElement>(
+      'button[aria-label="加入餐食计划：推荐菜 0"]',
+    );
+    expect(addPlanButton).not.toBeNull();
+    act(() => addPlanButton?.click());
 
     expect(onHomePlanAddDialogOpen).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'food-0' }),
@@ -855,36 +829,94 @@ describe('HomeDashboard three-question desktop', () => {
     expect(desktopSurface(two).querySelectorAll('[data-testid="home-recommendation-card"]')).toHaveLength(2);
   });
 
-  it('shows only the available horizontal recommendation directions while scrolling', () => {
+  it('renders loading, error, and stale refresh states for recommendations and week plan without clearing other sections', () => {
+    const onRetryRecommendations = vi.fn();
+    const onRetryFoodPlan = vi.fn();
     const view = renderDashboard({
-      desktopRecommendations: [0, 1, 2].map(makeRecommendation),
-      recommendationCount: 3,
+      recommendationsState: { phase: 'error', hasRefreshError: false, isRefreshing: false },
+      weekPlanState: { phase: 'error', hasRefreshError: false, isRefreshing: false, isPlaceholderData: false },
+      onRetryRecommendations,
+      onRetryFoodPlan,
     });
     const desktop = desktopSurface(view);
-    const scroller = desktop.querySelector('[data-testid="home-recommendation-scroller"]') as HTMLDivElement | null;
-    const row = desktop.querySelector('[data-testid="home-recommendation-row"]') as HTMLDivElement | null;
-    expect(scroller).not.toBeNull();
-    expect(row).not.toBeNull();
+    expect(desktop.textContent).toContain('今日推荐暂时加载失败');
+    expect(desktop.textContent).toContain('餐食计划暂时加载失败');
+    expect(desktop.textContent).toContain('今天需要处理什么');
 
-    Object.defineProperties(row!, {
-      clientWidth: { configurable: true, value: 300 },
-      scrollWidth: { configurable: true, value: 900 },
-      scrollLeft: { configurable: true, writable: true, value: 0 },
+    act(() => buttonByText(desktop, '重试今日推荐').click());
+    act(() => buttonByText(desktop, '重试餐食计划').click());
+    expect(onRetryRecommendations).toHaveBeenCalledTimes(1);
+    expect(onRetryFoodPlan).toHaveBeenCalledTimes(1);
+
+    act(() => root?.render(<HomeDashboard {...buildProps({
+      desktopRecommendations: [makeRecommendation(0)],
+      recommendationCount: 1,
+      recommendationsState: { phase: 'ready', hasRefreshError: true, isRefreshing: false },
+      compactPlanDays: Array.from({ length: 7 }, (_, index) => makePlanDay(index)),
+      selectedDashboardPlanDay: makePlanDay(0),
+      weekPlanState: { phase: 'ready', hasRefreshError: true, isRefreshing: true, isPlaceholderData: true },
+      onRetryRecommendations,
+      onRetryFoodPlan,
+    })} />));
+    expect(desktopSurface(view).textContent).toContain('正在同步本周餐食计划…');
+    expect(desktopSurface(view).textContent).toContain('今日推荐暂时无法更新，请重试');
+    expect(desktopSurface(view).textContent).toContain('餐食计划暂时无法更新，请重试');
+  });
+
+  it('maintains a single solid terracotta primary CTA hierarchy and clickable stat card navigation', () => {
+    const onOpenIngredientsCatalog = vi.fn();
+    const onOpenIngredientPriority = vi.fn();
+    const onOpenShoppingIntake = vi.fn();
+    const onOpenFullWeek = vi.fn();
+
+    // Recommendation row keeps 1 solid primary CTA on the lead card while urgent panel highlights 1 top expired action.
+    const urgentView = renderDashboard({
+      desktopRecommendations: [0, 1, 2].map(makeRecommendation),
+      recommendationCount: 3,
+      requiredActions: [{ kind: 'inventory', group: tomato }],
+      dashboardStats: [
+        { label: '在库食材', value: '4', unit: '种', detail: '库存充足', icon: 'leaf', tone: 'green' },
+        { label: '需要处理的食材', value: '1', unit: '种', detail: '过期、临期或需要补货', icon: 'bell', tone: 'coral' },
+        { label: '待采购', value: '2', unit: '项', detail: '建议尽快补齐', icon: 'cart', tone: 'yellow' },
+        { label: '本周已安排餐食', value: '3', unit: '顿', detail: '按家庭节奏规划', icon: 'pot', tone: 'violet' },
+      ],
+      compactPlanDays: [makePlanDay(0)],
+      selectedDashboardPlanDay: makePlanDay(0),
+      onOpenIngredientsCatalog,
+      onOpenIngredientPriority,
+      onOpenShoppingIntake,
+      onOpenFullWeek,
     });
+    const urgentDesktop = desktopSurface(urgentView);
+    expect(urgentDesktop.querySelectorAll('[data-testid="home-recommendation-row"] .solid-button')).toHaveLength(1);
+    expect(urgentDesktop.querySelectorAll('.home-required-actions .solid-button')).toHaveLength(1);
+    expect(urgentDesktop.querySelector('.home-required-actions .solid-button')?.textContent?.trim()).toBe('集中处理');
 
-    act(() => row?.dispatchEvent(new Event('scroll', { bubbles: true })));
-    expect(scroller?.classList.contains('can-scroll-left')).toBe(false);
-    expect(scroller?.classList.contains('can-scroll-right')).toBe(true);
+    const statButtons = Array.from(urgentDesktop.querySelectorAll<HTMLButtonElement>('.dashboard-stat-card'));
+    expect(statButtons).toHaveLength(4);
+    act(() => {
+      statButtons[0]?.click();
+      statButtons[1]?.click();
+      statButtons[2]?.click();
+      statButtons[3]?.click();
+    });
+    expect(onOpenIngredientsCatalog).toHaveBeenCalledTimes(1);
+    expect(onOpenIngredientPriority).toHaveBeenCalledTimes(1);
+    expect(onOpenShoppingIntake).toHaveBeenCalledTimes(1);
+    expect(onOpenFullWeek).toHaveBeenCalledWith('2026-07-06');
 
-    row!.scrollLeft = 300;
-    act(() => row?.dispatchEvent(new Event('scroll', { bubbles: true })));
-    expect(scroller?.classList.contains('can-scroll-left')).toBe(true);
-    expect(scroller?.classList.contains('can-scroll-right')).toBe(true);
+    act(() => root?.unmount());
+    container?.remove();
 
-    row!.scrollLeft = 600;
-    act(() => row?.dispatchEvent(new Event('scroll', { bubbles: true })));
-    expect(scroller?.classList.contains('can-scroll-left')).toBe(true);
-    expect(scroller?.classList.contains('can-scroll-right')).toBe(false);
+    // When no expired urgent action exists, only the first recommendation gets solid primary CTA.
+    const calmView = renderDashboard({
+      desktopRecommendations: [0, 1, 2].map(makeRecommendation),
+      recommendationCount: 3,
+      requiredActions: [],
+    });
+    const calmDesktop = desktopSurface(calmView);
+    expect(calmDesktop.querySelectorAll('.solid-button')).toHaveLength(1);
+    expect(calmDesktop.querySelector('.solid-button')?.textContent?.trim()).toBe('记录吃了');
   });
 
   it('renders at most three prepared required actions and never re-sorts them', () => {
@@ -919,10 +951,7 @@ describe('HomeDashboard three-question desktop', () => {
       '处理完这一项后，今天暂时没有其他需要处理的事。',
     );
     expect(homeStyles).toMatch(
-      /\.home-dashboard-lower-grid \.home-required-actions\.is-single-action \{[^}]*grid-template-rows: auto auto minmax\(0, 1fr\);/s,
-    );
-    expect(homeStyles).toMatch(
-      /\.home-dashboard-lower-grid \.home-required-actions\.is-single-action \.home-action-list \{[^}]*grid-auto-rows: auto;[^}]*align-self: start;/s,
+      /\.home-required-actions\.is-single-action \{[^}]*grid-template-rows: auto auto minmax\(0, 1fr\);/s,
     );
   });
 
@@ -1001,17 +1030,16 @@ describe('HomeDashboard three-question desktop', () => {
         { kind: 'inventory', group: milk },
         { kind: 'inventory', group: eggs },
       ],
-      homeInventoryActionGroups: [tomato, milk, eggs, fourth],
     });
     const desktop = desktopSurface(view);
     expect(desktop.querySelectorAll('[data-testid="home-action-group"]')).toHaveLength(3);
-    expect(desktop.textContent).not.toContain('豆腐');
+    expect(desktop.textContent).not.toContain(fourth.ingredientName);
   });
 
   it('emits semantic history/ingredients targets instead of legacy TabKey values', () => {
     const onNavigate = vi.fn();
     const onOpenIngredientCreate = vi.fn();
-    const view = renderDashboard({ onNavigate, onOpenIngredientCreate });
+    const view = renderDashboard({ isPhoneViewport: true, onNavigate, onOpenIngredientCreate });
     const logsButton = Array.from(view.querySelectorAll('button')).find((button) => button.textContent === '查看记录');
     const ingredientsButton = Array.from(view.querySelectorAll('button')).find((button) => button.textContent === '新增食材');
     expect(logsButton).toBeDefined();
@@ -1028,7 +1056,6 @@ describe('HomeDashboard three-question desktop', () => {
 
   it('starts direct cook from food detail with complete recommendation launch context', () => {
     const onStartRecommendedRecipe = vi.fn();
-    const onStartPlanRecipe = vi.fn();
     const food = {
       ...makeFood(0),
       recipe_id: 'recipe-direct-1',
@@ -1059,13 +1086,14 @@ describe('HomeDashboard three-question desktop', () => {
         ],
       },
       onStartRecommendedRecipe,
-      onStartPlanRecipe,
     });
     const desktop = desktopSurface(view);
-    const card = desktop.querySelector('[data-testid="home-recommendation-card"]') as HTMLElement | null;
-    expect(card).not.toBeNull();
-    act(() => card?.click());
-    const startCook = Array.from(view.querySelectorAll('button')).find((button) => button.textContent?.includes('开始做'));
+    const cardLink = desktop.querySelector<HTMLButtonElement>('.dashboard-food-card-link');
+    expect(cardLink).not.toBeNull();
+    act(() => cardLink?.click());
+    const detailOverlay = view.querySelector('.workspace-overlay-root');
+    expect(detailOverlay).not.toBeNull();
+    const startCook = Array.from(detailOverlay?.querySelectorAll('button') ?? []).find((button) => button.textContent?.includes('开始做'));
     expect(startCook).toBeDefined();
     act(() => startCook?.click());
     // Detail cook opens the confirmation dialog (no Recipe-ID-only shortcut).
@@ -1082,15 +1110,10 @@ describe('HomeDashboard three-question desktop', () => {
       mealType: 'lunch',
       servings: 1,
     });
-    expect(onStartPlanRecipe).not.toHaveBeenCalled();
   });
 
   it('starts direct cook from quick-meal dialog without creating a plan item', async () => {
     const onStartRecommendedRecipe = vi.fn();
-    const onStartPlanRecipe = vi.fn();
-    const createFoodPlanItem = vi.fn(async () => {
-      throw new Error('quick-meal cook should not create a plan item');
-    });
     const food = {
       ...makeFood(0),
       recipe_id: 'recipe-plan-1',
@@ -1120,9 +1143,7 @@ describe('HomeDashboard three-question desktop', () => {
           },
         ],
       },
-      createFoodPlanItem,
       onStartRecommendedRecipe,
-      onStartPlanRecipe,
     });
     const desktop = desktopSurface(view);
     const startButton = Array.from(desktop.querySelectorAll('button')).find((button) => button.textContent?.includes('开始做'));
@@ -1133,8 +1154,6 @@ describe('HomeDashboard three-question desktop', () => {
     await act(async () => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(createFoodPlanItem).not.toHaveBeenCalled();
-    expect(onStartPlanRecipe).not.toHaveBeenCalled();
     expect(onStartRecommendedRecipe).toHaveBeenCalledWith({
       foodId: 'food-0',
       recipeId: 'recipe-plan-1',
@@ -1173,8 +1192,8 @@ describe('HomeDashboard meal recording ownership', () => {
       },
     });
     const desktop = desktopSurface(view);
-    const recommendationCard = desktop.querySelector<HTMLElement>('[data-testid="home-recommendation-card"]');
-    act(() => recommendationCard?.click());
+    const recommendationCardLink = desktop.querySelector<HTMLButtonElement>('.dashboard-food-card-link');
+    act(() => recommendationCardLink?.click());
     const recordButton = Array.from(view.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('记录这顿'),
     );
@@ -1263,8 +1282,8 @@ describe('HomeDashboard meal recording ownership', () => {
     const view = container;
 
     const desktop = desktopSurface(view);
-    const recommendationCard = desktop.querySelector<HTMLElement>('[data-testid="home-recommendation-card"]');
-    act(() => recommendationCard?.click());
+    const recommendationCardLink = desktop.querySelector<HTMLButtonElement>('.dashboard-food-card-link');
+    act(() => recommendationCardLink?.click());
     const recordButton = Array.from(view.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('记录这顿'),
     );
@@ -1357,8 +1376,8 @@ describe('HomeDashboard meal recording ownership', () => {
       loadMealCandidates,
     });
     const desktop = desktopSurface(view);
-    const recommendationCard = desktop.querySelector<HTMLElement>('[data-testid="home-recommendation-card"]');
-    act(() => recommendationCard?.click());
+    const recommendationCardLink = desktop.querySelector<HTMLButtonElement>('.dashboard-food-card-link');
+    act(() => recommendationCardLink?.click());
     const recordButton = Array.from(view.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('记录这顿'),
     );

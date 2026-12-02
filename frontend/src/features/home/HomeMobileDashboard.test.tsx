@@ -401,22 +401,89 @@ describe('HomeMobileDashboard three-question mobile', () => {
     expect(recommendations?.contains(weeklyMenu)).toBe(false);
   });
 
-  it('uses the same add-plan action for a non-recipe recommendation', () => {
+  it('records a non-recipe recommendation directly from the primary button and keeps plan add on the calendar button', () => {
     const onHomePlanAddDialogOpen = vi.fn();
     const onQuickStartFood = vi.fn();
+    const onOpenDetail = vi.fn();
     const view = renderMobile({
       mobileRecommendations: [makeRecommendation(0)],
       onHomePlanAddDialogOpen,
       onQuickStartFood,
+      onOpenDetail,
     });
 
-    act(() => buttonByText(view, '加入计划').click());
+    // No nested button inside role="button" article.
+    const card = view.querySelector('[data-testid="home-recommendation-card"]');
+    expect(card?.getAttribute('role')).toBeNull();
+    const detailTrigger = view.querySelector<HTMLButtonElement>('button[aria-label="查看食物详情：推荐菜 0"]');
+    expect(detailTrigger).not.toBeNull();
+    act(() => detailTrigger?.click());
+    expect(onOpenDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'food-0' }));
 
+    act(() => buttonByText(view, '记录吃了').click());
+    expect(onQuickStartFood).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'food-0' }),
+      undefined,
+    );
+    expect(onHomePlanAddDialogOpen).not.toHaveBeenCalled();
+
+    const addPlanIcon = view.querySelector<HTMLButtonElement>('button[aria-label="加入餐食计划：推荐菜 0"]');
+    expect(addPlanIcon).not.toBeNull();
+    act(() => addPlanIcon?.click());
     expect(onHomePlanAddDialogOpen).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'food-0' }),
       'dinner',
     );
-    expect(onQuickStartFood).not.toHaveBeenCalled();
+  });
+
+  it('promotes required actions ahead of the compact calendar when urgent items exist and restores order when empty', () => {
+    const urgentView = renderMobile({
+      requiredActions: [{ kind: 'inventory', group: tomato }],
+      compactPlanDays: Array.from({ length: 7 }, (_, index) => makePlanDay(index)),
+    });
+    const urgentActions = urgentView.querySelector('.home-required-actions');
+    const urgentCalendar = urgentView.querySelector('[data-testid="mobile-week-plan"]');
+    expect(urgentActions).not.toBeNull();
+    expect(urgentCalendar).not.toBeNull();
+    expect(
+      Boolean(urgentActions && urgentCalendar && (urgentActions.compareDocumentPosition(urgentCalendar) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    ).toBe(true);
+
+    act(() => root?.unmount());
+    container?.remove();
+
+    const calmView = renderMobile({
+      requiredActions: [],
+      compactPlanDays: Array.from({ length: 7 }, (_, index) => makePlanDay(index)),
+    });
+    const calmActions = calmView.querySelector('.home-required-actions');
+    const calmCalendar = calmView.querySelector('[data-testid="mobile-week-plan"]');
+    expect(
+      Boolean(calmCalendar && calmActions && (calmCalendar.compareDocumentPosition(calmActions) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    ).toBe(true);
+  });
+
+  it('auto-expands the mobile calendar day detail on day tap and embeds inventory feedback under the heading', () => {
+    const onSelectDate = vi.fn();
+    const days = Array.from({ length: 7 }, (_, index) => makePlanDay(index));
+    const view = renderMobile({
+      compactPlanDays: days,
+      selectedDashboardPlanDay: days[0],
+      onSelectedPlanDateChange: onSelectDate,
+      inventoryFeedback: <div className="home-inventory-feedback">库存反馈内容</div>,
+    });
+
+    expect(view.textContent).toContain('今天需要处理什么');
+    expect(buttonByText(view, '核对库存')).toBeTruthy();
+    expect(view.querySelector('.home-required-actions .home-inventory-feedback')?.textContent).toContain('库存反馈内容');
+
+    const detail = view.querySelector<HTMLElement>('.home-compact-day-detail');
+    expect(detail?.hidden).toBe(true);
+    const secondDay = view.querySelector<HTMLButtonElement>(`button[aria-label^="选择 ${days[1]!.date}"]`);
+    expect(secondDay).not.toBeNull();
+    act(() => secondDay?.click());
+    expect(onSelectDate).toHaveBeenCalledWith(days[1]!.date);
+    expect(detail?.hidden).toBe(false);
   });
 
   it('disables 换一个 only when N <= 1', () => {
@@ -622,104 +689,29 @@ describe('HomeMobileDashboard three-question mobile', () => {
     expect(buttonByText(view, '回到本周')).toBeTruthy();
   });
 
-  it('keeps the weekly menu mobile layout vertically compact', () => {
+  it('keeps mobile home styles canonical, compact, and touch-safe without viewport font scaling', () => {
     const mobileStyles = readFileSync(resolve(__dirname, '../../styles/home-responsive.css'), 'utf8');
+    const dashboardStyles = readFileSync(resolve(__dirname, '../../styles/01-home-dashboard.css'), 'utf8');
+
+    expect(mobileStyles).toMatch(/\.mobile-dashboard-stat-strip \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/s);
+    expect(mobileStyles).not.toMatch(/\d+vw\b/);
+    expect(mobileStyles).not.toMatch(/border-radius:\s*(13|17)px/);
+    expect(mobileStyles).not.toMatch(/rgba\(0,\s*0,\s*0/);
+    expect(mobileStyles).not.toContain('.app-shell:has(');
+    expect(mobileStyles).not.toContain('scale(');
     expect(mobileStyles).toMatch(/\.home-compact-days\.is-mobile-grid > button \{[^}]*min-height: 60px;/s);
-    expect(mobileStyles).toMatch(
-      /\.home-compact-calendar \{[^}]*padding: 8px 8px 4px;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.mobile-home-question\.mobile-dashboard-panel \{[^}]*padding-bottom: 8px;/s,
-    );
-    expect(mobileStyles).toMatch(/\.home-compact-meal-grid\.is-mobile-list \{[^}]*gap: 4px;/s);
     expect(mobileStyles).toMatch(
       /\.home-compact-meal-grid\.is-mobile-list \.home-compact-meal-slot \{[^}]*min-height: 72px;/s,
     );
-  });
-
-  it('gives mobile meal content the full row before fixed more and add actions', () => {
-    const mobileStyles = readFileSync(resolve(__dirname, '../../styles/home-responsive.css'), 'utf8');
-
-    expect(mobileStyles).toMatch(
-      /\.home-compact-meal-grid\.is-mobile-list \.home-compact-meal-slot \{[^}]*grid-template-columns: minmax\(0, 1fr\);[^}]*min-height: 72px;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-compact-meal-grid\.is-mobile-list \.home-compact-meal-slot-head \{[^}]*display: flex;[^}]*justify-content: space-between;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-compact-meal-grid\.is-mobile-list \.home-compact-meal-items \{[^}]*width: 100%;[^}]*overflow: hidden;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-compact-meal-grid\.is-mobile-list \.home-compact-meal-slot:not\(\.has-items\) \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;[^}]*min-height: 52px;/s,
-    );
-  });
-
-  it('keeps required actions vertically compact on mobile without shrinking touch targets', () => {
-    const mobileStyles = readFileSync(resolve(__dirname, '../../styles/home-responsive.css'), 'utf8');
-
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \{[^}]*gap: var\(--space-1\);[^}]*padding-block: var\(--space-4\);[^}]*padding-bottom: var\(--space-1\);/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \.home-action-list \{[^}]*gap: 0;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \.home-action-row \{[^}]*grid-template-columns: var\(--space-9\) minmax\(0, 1fr\) auto;[^}]*min-height: 56px;[^}]*padding: var\(--space-1\) 0;[^}]*border-bottom: 1px solid var\(--line-soft\);[^}]*background: transparent;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \.home-action-row::before \{[^}]*display: none;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \.home-action-row-copy \{[^}]*display: flex;[^}]*align-items: baseline;[^}]*overflow: hidden;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \.home-action-row \.solid-button \{[^}]*min-height: var\(--control-height\);[^}]*height: var\(--control-height\);[^}]*border: 0;[^}]*background: transparent;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \.home-question-more \{[^}]*position: relative;[^}]*width: auto;[^}]*min-height: var\(--control-height\);[^}]*height: var\(--control-height\);[^}]*justify-self: end;[^}]*margin: 0;/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-required-actions \.home-question-more::before \{[^}]*position: absolute;[^}]*inset: calc\(var\(--space-1\) \* -1\) 0;/s,
-    );
-  });
-
-  it('keeps recommendation badges on one line without overflowing the card', () => {
-    const mobileStyles = readFileSync(resolve(__dirname, '../../styles/home-responsive.css'), 'utf8');
-
     expect(mobileStyles).toMatch(
       /\.mobile-dashboard-badge-row :is\(\.badge, \.ui-status-badge\) \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s,
     );
-  });
-
-  it('keeps compact stat descriptions on one line', () => {
-    const mobileStyles = readFileSync(resolve(__dirname, '../../styles/home-responsive.css'), 'utf8');
-
     expect(mobileStyles).toMatch(
       /\.mobile-dashboard-stat-card p \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s,
     );
-  });
-
-  it('matches the established food and inventory palette without over-darkening light surfaces', () => {
-    const dashboardStyles = readFileSync(resolve(__dirname, '../../styles/01-home-dashboard.css'), 'utf8');
-    const mobileStyles = readFileSync(resolve(__dirname, '../../styles/home-responsive.css'), 'utf8');
-
-    expect(dashboardStyles).toMatch(
-      /\.home-question-one,\s*\.home-question-panel,\s*\.home-compact-calendar \{[^}]*--home-ink: #241714;[^}]*--home-muted: #776a61;[^}]*--home-faint: #a2948a;/s,
-    );
-    expect(dashboardStyles).toMatch(
-      /\.home-question-panel \{[^}]*border: 1px solid rgba\(92, 67, 48, 0\.09\);[^}]*background: #fff;[^}]*box-shadow: 0 14px 32px rgba\(74, 54, 40, 0\.04\);/s,
-    );
-    expect(dashboardStyles).toMatch(/\.home-question-head h2 \{[^}]*color: var\(--home-ink\);/s);
-    expect(dashboardStyles).toMatch(/\.home-action-row\.tone-expired \{[^}]*background: rgba\(253, 235, 232, 0\.5\);/s);
-    expect(dashboardStyles).toMatch(/\.home-action-row\.tone-soon \{[^}]*background: rgba\(253, 244, 219, 0\.52\);/s);
-    expect(dashboardStyles).toMatch(/\.home-action-row\.tone-later \{[^}]*background: rgba\(235, 245, 233, 0\.5\);/s);
-    expect(dashboardStyles).toMatch(/\.home-compact-days > button\.is-selected \{[^}]*background: #fff2e9;/s);
-    expect(mobileStyles).toMatch(
-      /\.mobile-home-question\.mobile-dashboard-panel \{[^}]*border: 1px solid rgba\(92, 67, 48, 0\.09\);[^}]*background: #fff;[^}]*box-shadow: 0 14px 32px rgba\(74, 54, 40, 0\.04\);/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.home-compact-day-toggle \{[^}]*border: 1px solid rgba\(92, 67, 48, 0\.09\);[^}]*color: var\(--home-ink\);[^}]*background: #fffdfa;/s,
-    );
+    expect(dashboardStyles).not.toContain('--home-ink');
+    expect(dashboardStyles).not.toContain('--tap-large');
+    expect(dashboardStyles).not.toContain('!important');
   });
 
   it('uses 本周协作暂未统计 for no-cache failure and Q2 shopping copy 项待采购', () => {
@@ -748,9 +740,6 @@ describe('HomeMobileDashboard three-question mobile', () => {
     );
     expect(mobileStyles).toMatch(
       /\.mobile-dashboard-icon-actions button \{[^}]*width: var\(--tap-min\);[^}]*height: var\(--tap-min\);[^}]*min-width: var\(--tap-min\);/s,
-    );
-    expect(mobileStyles).toMatch(
-      /\.mobile-dashboard-icon-actions svg,[\s\S]*?\.mobile-notification-center \.app-notification-icon svg \{[^}]*width: 26px;[^}]*height: 26px;[^}]*flex: 0 0 26px;/s,
     );
     expect(compatibilityStyles).toMatch(
       /\.mobile-dashboard-hero > \.mobile-dashboard-topbar \{[^}]*margin: 0;[^}]*padding-top: 14px;/s,

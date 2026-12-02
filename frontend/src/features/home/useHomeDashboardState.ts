@@ -3,7 +3,7 @@ import type { Food, FoodPlanItem, MealType } from '../../api/types';
 import type { FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
 import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
 import { todayKey } from '../../lib/ui';
-import { advanceRecommendationCursor, type HomeRestockFormState } from './homeDashboardModel';
+import { advanceRecommendationCursor } from './homeDashboardModel';
 import { resolveFoodPlanDate } from '../../components/foods/foodPlanDateOptions';
 
 export type HomePlanAddFormState = {
@@ -106,9 +106,6 @@ export function useHomeDashboardState(input: {
   const [actionDialogBusy, setActionDialogBusy] = useState(false);
   const [actionDialogError, setActionDialogError] = useState<string | null>(null);
   const [actionDialogConflict, setActionDialogConflict] = useState<ActionDialogConflictState>('none');
-  const [homeRestockShoppingItemId, setHomeRestockShoppingItemId] = useState<string | null>(null);
-  const [homeRestockForm, setHomeRestockForm] = useState<HomeRestockFormState | null>(null);
-  const [homeMealDetailId, setHomeMealDetailId] = useState<string | null>(null);
 
   const eligibleGroups = input.homeEligibleInventoryActionGroups ?? EMPTY_ACTION_GROUPS;
   const groupsKey = useMemo(() => groupsKeyOf(eligibleGroups), [eligibleGroups]);
@@ -311,12 +308,6 @@ export function useHomeDashboardState(input: {
     completeActionGroup,
     openNextActionGroup,
     dismissCompletionSummary,
-    homeRestockShoppingItemId,
-    setHomeRestockShoppingItemId,
-    homeRestockForm,
-    setHomeRestockForm,
-    homeMealDetailId,
-    setHomeMealDetailId,
     openHomePlanDetail,
     closeHomePlanDetail,
     resetHomePlanDetailForm,
