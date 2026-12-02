@@ -63,8 +63,19 @@ _UNIT_ALIASES = {
     "升": "l",
     "l": "l",
 }
-_UNIT_PATTERN = re.compile(
-    r"(公斤|千克|毫升|kg|ml|盒|个|袋|瓶|包|斤|克|升|份|碗|罐|条|棵|颗|块|片)",
+_NUMBER_TOKEN_SOURCE = r"[0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+"
+_UNIT_TOKEN_SOURCE = r"公斤|千克|毫升|kg|ml|盒|个|袋|瓶|包|斤|克|升|份|碗|罐|条|棵|颗|块|片"
+_UNIT_PATTERN = re.compile(rf"({_UNIT_TOKEN_SOURCE})", re.IGNORECASE)
+_QUANTITY_UNIT_PAIR_PATTERN = re.compile(
+    rf"(?P<number>{_NUMBER_TOKEN_SOURCE})\s*(?P<unit>{_UNIT_TOKEN_SOURCE})",
+    re.IGNORECASE,
+)
+_QUANTITY_VERB_NUMBER_PATTERN = re.compile(
+    rf"(?:数量|买|改成|调整为)\s*(?P<number>{_NUMBER_TOKEN_SOURCE})(?![\d-])"
+)
+_SERVINGS_PATTERN = re.compile(rf"(?P<number>{_NUMBER_TOKEN_SOURCE})\s*(?:人?份)")
+_LEADING_QUANTITY_UNIT_PATTERN = re.compile(
+    rf"^\s*(?:{_NUMBER_TOKEN_SOURCE})\s*(?:{_UNIT_TOKEN_SOURCE})\s*",
     re.IGNORECASE,
 )
 _RATING_TOKEN_PATTERN = re.compile(
@@ -528,10 +539,7 @@ def _canonical_from_quote(
                 sources=sources,
                 source_trust=source_trust,
             )
-        matches = {
-            _UNIT_ALIASES.get(value.strip().lower(), value.strip().lower())
-            for value in _UNIT_PATTERN.findall(quote)
-        }
+        matches = {_normalize_unit(value) for value in _UNIT_PATTERN.findall(quote)}
         return next(iter(matches)) if len(matches) == 1 else _UNVERIFIABLE
     if matcher_key == "date":
         return _date_value(quote, family_id=family_id)
@@ -540,8 +548,8 @@ def _canonical_from_quote(
     if matcher_key == "servings":
         matches = {
             parsed
-            for value in re.findall(r"([0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+)\s*(?:人?份)", quote)
-            if (parsed := _number_value(value)) is not None
+            for match in _SERVINGS_PATTERN.finditer(quote)
+            if (parsed := _number_value(match.group("number"))) is not None
         }
         return next(iter(matches)) if len(matches) == 1 else _UNVERIFIABLE
     if matcher_key == "text":
@@ -594,10 +602,23 @@ def _canonical_from_bound_item_tuple(
     if matching_entity_ids != {entity_id}:
         return _UNVERIFIABLE
 
-    item_tuples = _item_tuples_for_name(quote, name=canonical_name)
-    if len(item_tuples) != 1:
+    other_trusted_names = {
+        name
+        for trusted in source_trust.values()
+        if trusted is not None
+        for candidate_id, facts in trusted.entity_values.items()
+        if candidate_id != entity_id
+        and (name := normalize_intent_text(facts.get("text")))
+        and name != canonical_name
+    }
+    bound = _bound_item_quantity_unit(
+        quote,
+        canonical_name=canonical_name,
+        other_trusted_names=other_trusted_names,
+    )
+    if bound is None:
         return _UNVERIFIABLE
-    quantity, unit = item_tuples[0]
+    quantity, unit = bound
     return quantity if matcher_key == "quantity" else unit
 
 
@@ -606,35 +627,65 @@ def _concrete_item_scope(field: str) -> str | None:
     return match.group(1) if match is not None else None
 
 
-def _item_tuples_for_name(quote: str, *, name: str) -> list[tuple[Decimal, str]]:
-    number_pattern = r"[0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+"
-    unit_pattern = _UNIT_PATTERN.pattern[1:-1]
-    escaped_name = re.escape(name)
-    trailing_boundary = r"(?=$|[\s和与及、,，。；;])"
-    patterns = (
-        re.compile(
-            rf"(?P<number>{number_pattern})\s*(?P<unit>{unit_pattern})\s*"
-            rf"{escaped_name}{trailing_boundary}",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            rf"(?:^|[\s和与及、,，。；;]|买|购买|添加|加入)\s*{escaped_name}\s*"
-            rf"(?P<number>{number_pattern})\s*(?P<unit>{unit_pattern}){trailing_boundary}",
-            re.IGNORECASE,
-        ),
-    )
-    matches: dict[tuple[int, int], tuple[Decimal, str]] = {}
-    for pattern in patterns:
-        for match in pattern.finditer(quote):
-            parsed = _number_value(match.group("number"))
-            if parsed is None:
-                continue
-            unit = match.group("unit").strip().lower()
-            matches[match.span()] = (
-                parsed,
-                _UNIT_ALIASES.get(unit, unit),
-            )
-    return list(matches.values())
+def _bound_item_quantity_unit(
+    quote: str,
+    *,
+    canonical_name: str,
+    other_trusted_names: set[str],
+) -> tuple[Decimal, str] | None:
+    """Bind a single (quantity, unit) pair to one resolved entity within a quote.
+
+    Allows natural Chinese modifiers and word order (e.g. "1 盒有机牛奶", "牛奶买 1 盒")
+    while failing closed when the target entity name is absent, another non-overlapping
+    trusted entity is named in the same quote, multiple quantity/unit pairs appear,
+    or the item is negated.
+    """
+    if not canonical_name or canonical_name not in quote:
+        return None
+    for other_name in other_trusted_names:
+        if other_name and other_name not in canonical_name and other_name in quote:
+            return None
+    pairs = _extract_quantity_unit_pairs(quote)
+    if len(pairs) != 1:
+        return None
+    quantity, unit, span = pairs[0]
+    if _NEGATION_PREFIX_PATTERN.search(quote[: span[0]]):
+        return None
+    name_index = quote.find(canonical_name)
+    if name_index >= 0 and _NEGATION_PREFIX_PATTERN.search(quote[:name_index]):
+        return None
+    return quantity, unit
+
+
+_POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "meal_log.simple_create": (
+        (r"(?:记录|记下|记一笔|记一下)", r"(?:把|将).{1,24}(?:记录下来|记下来|记下)"),
+        (*(re.escape(phrase) for phrase in _MEAL_LOG_ACTION_PHRASES), r"^(?:请|帮我|给我)?\s*(?:记录|记下|记一笔|记一下)", r"把.{1,24}(?:记录下来|记下来|记下)"),
+        (r"(?:取消|撤销|删除)(?:餐食)?记录", r"(?:不要|别|无需|不用|停止|放弃|不再)\s*(?:记录|记下|记一笔|记一下)"),
+    ),
+    "meal_plan.simple_create": (
+        (r"(?:安排|制定)", r"(?:把|将).{1,24}(?:安排到计划|加入计划|加到计划|添加到计划)"),
+        (*(re.escape(phrase) for phrase in _MEAL_PLAN_ACTION_PHRASES), r"^(?:请|帮我|给我)?\s*(?:安排|制定)"),
+        (r"(?:取消|撤销)(?:安排|计划)", r"(?:不要|别|无需|不用|停止|放弃|不再)\s*(?:安排|制定|加入计划|添加到计划)"),
+    ),
+    "shopping_list.create": (
+        (r"(?:买|购买|加入购物清单|添加到购物清单)", r"(?:把|将).{1,24}(?:加入购物清单|添加到购物清单)"),
+        (r"加入购物清单", r"添加到购物清单", r"购买", r"买"),
+        (r"(?:取消|撤销)(?:购买|买|加入购物清单|添加到购物清单)",),
+    ),
+    "update": (
+        (r"(?:修改|调整|改成)", r"(?:把|将).{1,24}(?:修改|调整|改成)"),
+        (r"修改", r"改成", r"调整"),
+        (r"(?:取消|撤销)(?:修改|调整)",),
+    ),
+    "restore": (
+        (r"(?:恢复|取消完成|重新加入)", r"(?:把|将).{1,24}(?:恢复|取消完成|重新加入)"),
+        (r"恢复", r"取消完成", r"重新加入"),
+        (),
+    ),
+}
+_POSITIVE_ACTION_SPECS["create"] = _POSITIVE_ACTION_SPECS["shopping_list.create"]
+_POSITIVE_ACTION_SPECS["set_done:false"] = _POSITIVE_ACTION_SPECS["restore"]
 
 
 def _explicit_action_value(
@@ -666,51 +717,6 @@ def _explicit_action_value(
         if polarity == "positive":
             return "set_favorite:true"
         return _UNVERIFIABLE
-    if expected == "meal_log.simple_create":
-        if not _is_explicit_action_request(
-            quote,
-            request_context=request_context,
-            imperative_patterns=(
-                r"(?:记录|记下|记一笔|记一下)",
-                r"(?:把|将).{1,24}(?:记录下来|记下来|记下)",
-            ),
-        ):
-            return _UNVERIFIABLE
-        polarity = _command_polarity(
-            quote,
-            positive_patterns=(
-                *(re.escape(phrase) for phrase in _MEAL_LOG_ACTION_PHRASES),
-                r"^(?:请|帮我|给我)?\s*(?:记录|记下|记一笔|记一下)",
-                r"把.{1,24}(?:记录下来|记下来|记下)",
-            ),
-            negative_patterns=(
-                r"(?:取消|撤销|删除)(?:餐食)?记录",
-                r"(?:不要|别|无需|不用|停止|放弃|不再)\s*(?:记录|记下|记一笔|记一下)",
-            ),
-        )
-        return expected if polarity == "positive" else _UNVERIFIABLE
-    if expected == "meal_plan.simple_create":
-        if not _is_explicit_action_request(
-            quote,
-            request_context=request_context,
-            imperative_patterns=(
-                r"(?:安排|制定)",
-                r"(?:把|将).{1,24}(?:安排到计划|加入计划|加到计划|添加到计划)",
-            ),
-        ):
-            return _UNVERIFIABLE
-        polarity = _command_polarity(
-            quote,
-            positive_patterns=(
-                *(re.escape(phrase) for phrase in _MEAL_PLAN_ACTION_PHRASES),
-                r"^(?:请|帮我|给我)?\s*(?:安排|制定)",
-            ),
-            negative_patterns=(
-                r"(?:取消|撤销)(?:安排|计划)",
-                r"(?:不要|别|无需|不用|停止|放弃|不再)\s*(?:安排|制定|加入计划|添加到计划)",
-            ),
-        )
-        return expected if polarity == "positive" else _UNVERIFIABLE
     if expected in {"rate_food", "meal_log.rate_food"}:
         if not _is_explicit_action_request(
             quote,
@@ -736,54 +742,22 @@ def _explicit_action_value(
             negative_patterns=(r"(?:取消|撤销)(?:评分|打分)",),
         )
         return expected if polarity == "positive" else _UNVERIFIABLE
-    if expected in {"create", "shopping_list.create"}:
-        if not _is_explicit_action_request(
-            quote,
-            request_context=request_context,
-            imperative_patterns=(
-                r"(?:买|购买|加入购物清单|添加到购物清单)",
-                r"(?:把|将).{1,24}(?:加入购物清单|添加到购物清单)",
-            ),
-        ):
-            return _UNVERIFIABLE
-        polarity = _command_polarity(
-            quote,
-            positive_patterns=(r"加入购物清单", r"添加到购物清单", r"购买", r"买"),
-            negative_patterns=(r"(?:取消|撤销)(?:购买|买|加入购物清单|添加到购物清单)",),
-        )
-        return expected if polarity == "positive" else _UNVERIFIABLE
-    if expected == "update":
-        if not _is_explicit_action_request(
-            quote,
-            request_context=request_context,
-            imperative_patterns=(
-                r"(?:修改|调整|改成)",
-                r"(?:把|将).{1,24}(?:修改|调整|改成)",
-            ),
-        ):
-            return _UNVERIFIABLE
-        polarity = _command_polarity(
-            quote,
-            positive_patterns=(r"修改", r"改成", r"调整"),
-            negative_patterns=(r"(?:取消|撤销)(?:修改|调整)",),
-        )
-        return expected if polarity == "positive" else _UNVERIFIABLE
-    if expected in {"set_done:false", "restore"}:
-        if not _is_explicit_action_request(
-            quote,
-            request_context=request_context,
-            imperative_patterns=(
-                r"(?:恢复|取消完成|重新加入)",
-                r"(?:把|将).{1,24}(?:恢复|取消完成|重新加入)",
-            ),
-        ):
-            return _UNVERIFIABLE
-        polarity = _command_polarity(
-            quote,
-            positive_patterns=(r"恢复", r"取消完成", r"重新加入"),
-        )
-        return expected if polarity == "positive" else _UNVERIFIABLE
-    return _UNVERIFIABLE
+    spec = _POSITIVE_ACTION_SPECS.get(expected)
+    if spec is None:
+        return _UNVERIFIABLE
+    imperative_patterns, positive_patterns, negative_patterns = spec
+    if not _is_explicit_action_request(
+        quote,
+        request_context=request_context,
+        imperative_patterns=imperative_patterns,
+    ):
+        return _UNVERIFIABLE
+    polarity = _command_polarity(
+        quote,
+        positive_patterns=positive_patterns,
+        negative_patterns=negative_patterns,
+    )
+    return expected if polarity == "positive" else _UNVERIFIABLE
 
 
 def _is_explicit_action_request(
@@ -935,9 +909,7 @@ def _canonical_values_equal(matcher_key: str, actual: Any, expected: Any) -> boo
         except InvalidOperation:
             return False
     if matcher_key == "unit":
-        actual_unit = _UNIT_ALIASES.get(str(actual).strip().lower(), str(actual).strip().lower())
-        expected_unit = _UNIT_ALIASES.get(str(expected).strip().lower(), str(expected).strip().lower())
-        return actual_unit == expected_unit
+        return _normalize_unit(str(actual)) == _normalize_unit(str(expected))
     if matcher_key == "text":
         return normalize_intent_text(actual) == normalize_intent_text(expected)
     return actual == expected
@@ -979,15 +951,7 @@ def _text_value(quote: str) -> Any:
 
 
 def _strip_quantity_unit_prefix(value: str) -> str:
-    number_pattern = r"[0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+"
-    unit_pattern = _UNIT_PATTERN.pattern[1:-1]
-    stripped = re.sub(
-        rf"^\s*(?:{number_pattern})\s*(?:{unit_pattern})\s*",
-        "",
-        normalize_intent_text(value),
-        count=1,
-        flags=re.IGNORECASE,
-    )
+    stripped = _LEADING_QUANTITY_UNIT_PATTERN.sub("", normalize_intent_text(value), count=1)
     return stripped.strip(" \t\r\n。.!！?？")
 
 
@@ -1216,19 +1180,28 @@ def _append_reason(reason_codes: list[str], reason: str) -> None:
         reason_codes.append(reason)
 
 
+def _normalize_unit(value: str) -> str:
+    cleaned = value.strip().lower()
+    return _UNIT_ALIASES.get(cleaned, cleaned)
+
+
+def _extract_quantity_unit_pairs(text: str) -> list[tuple[Decimal, str, tuple[int, int]]]:
+    pairs: list[tuple[Decimal, str, tuple[int, int]]] = []
+    for match in _QUANTITY_UNIT_PAIR_PATTERN.finditer(text):
+        parsed = _number_value(match.group("number"))
+        if parsed is None:
+            continue
+        pairs.append((parsed, _normalize_unit(match.group("unit")), match.span()))
+    return pairs
+
+
 def _quantity_value(text: str) -> Decimal | None:
-    number_pattern = r"([0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+)"
-    unit_pattern = r"(?:公斤|千克|毫升|kg|ml|盒|个|袋|瓶|包|斤|克|升|份|碗|罐|条|棵|颗|块|片)"
-    matches = {
-        parsed
-        for value in re.findall(rf"{number_pattern}\s*{unit_pattern}", text, re.IGNORECASE)
-        if (parsed := _number_value(value)) is not None
-    }
+    matches = {quantity for quantity, _, _ in _extract_quantity_unit_pairs(text)}
     if not matches:
         matches = {
             parsed
-            for value in re.findall(rf"(?:数量|买|改成|调整为)\s*{number_pattern}(?![\d-])", text)
-            if (parsed := _number_value(value)) is not None
+            for match in _QUANTITY_VERB_NUMBER_PATTERN.finditer(text)
+            if (parsed := _number_value(match.group("number"))) is not None
         }
     return next(iter(matches)) if len(matches) == 1 else None
 

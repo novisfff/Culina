@@ -2817,7 +2817,7 @@ class AIEvalContext:
                         "entityId": str(subject["foodId"]),
                     }
                 ]
-            payload["draft"]["intentEvidence"] = evidence
+            payload["intentEvidence"] = evidence
         if continuation:
             payload["continuation"] = continuation
         return payload

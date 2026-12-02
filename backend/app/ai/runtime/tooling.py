@@ -66,28 +66,26 @@ def chat_tool_definition_to_model_tool(definition: ToolDefinition) -> dict[str, 
     if definition.side_effect == "draft":
         from app.ai.workflows.orchestrator.continuation import CONTINUATION_INPUT_SCHEMA
 
+        root_properties = definition.input_schema.get("properties") if isinstance(definition.input_schema, dict) else None
         draft_schema = definition.input_schema
-        if isinstance(definition.input_schema.get("properties"), dict) and isinstance(
-            definition.input_schema["properties"].get("draft"),
-            dict,
-        ):
-            draft_schema = definition.input_schema["properties"]["draft"]
+        if isinstance(root_properties, dict) and isinstance(root_properties.get("draft"), dict):
+            draft_schema = root_properties["draft"]
         description = f"{description}. Use arguments.draft for the draft object."
-        draft_properties = draft_schema.get("properties") if isinstance(draft_schema, dict) else None
-        if isinstance(draft_properties, dict) and "intentEvidence" in draft_properties:
+        model_properties: dict[str, Any] = {
+            "draft": draft_schema,
+            "continuation": CONTINUATION_INPUT_SCHEMA,
+        }
+        if isinstance(root_properties, dict) and isinstance(root_properties.get("intentEvidence"), dict):
+            model_properties["intentEvidence"] = root_properties["intentEvidence"]
             description += (
-                " Put intentEvidence only at arguments.draft.intentEvidence, as a sibling of "
-                "arguments.draft.payload; never nest it inside arguments.draft.payload or put it "
-                "beside arguments.draft."
+                " Put optional intentEvidence only at arguments.intentEvidence, as a sibling of "
+                "arguments.draft; never nest it inside arguments.draft or arguments.draft.payload."
             )
         description += " Use arguments.continuation only for a declared typed Skill handoff after user approval."
         parameters = {
             "type": "object",
             "additionalProperties": False,
-            "properties": {
-                "draft": draft_schema,
-                "continuation": CONTINUATION_INPUT_SCHEMA,
-            },
+            "properties": model_properties,
             "required": ["draft"],
         }
     return {

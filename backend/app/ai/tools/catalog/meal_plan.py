@@ -217,12 +217,11 @@ def meal_plan_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[
 
 def meal_plan_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     raw_draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
-    business_draft = {key: value for key, value in raw_draft.items() if key != "intentEvidence"}
     normalized = normalize_meal_plan_draft(
         context.db,
         family_id=context.family_id,
         user_id=context.user_id,
-        payload=business_draft,
+        payload=raw_draft,
     )
     item_count = len(normalized.get("operations") or normalized.get("items") or [])
     return {"draft": normalized, "itemCount": item_count}
@@ -451,7 +450,7 @@ def register_meal_plan_tools(registry: ToolRegistry) -> None:
         description="生成餐食计划草稿，不写入业务表。",
         side_effect="draft",
         handler=meal_plan_create_draft,
-        input_schema=draft_input_schema(MEAL_PLAN_DRAFT_SCHEMA),
+        input_schema=draft_input_schema(MEAL_PLAN_DRAFT_SCHEMA, include_intent_evidence=True),
         output_schema=draft_output_schema(MEAL_PLAN_DRAFT_SCHEMA),
         draft_types=["meal_plan"],
     )

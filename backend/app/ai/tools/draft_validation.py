@@ -303,9 +303,12 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                 existing=target,
             ).model_dump(mode="json", exclude={"merge_strategy"})
         elif action == "set_done":
+            op_payload = operation.get("payload")
+            if not isinstance(op_payload, dict) or not isinstance(op_payload.get("done"), bool):
+                raise ValueError("标记购物项完成状态必须提供布尔值 done")
             normalized_record["payload"] = {
-                "done": bool((operation.get("payload") or {}).get("done")),
-                "reason": str((operation.get("payload") or {}).get("reason") or ""),
+                "done": op_payload["done"],
+                "reason": str(op_payload.get("reason") or ""),
             }
         normalized_operations.append(normalized_record)
     return {
@@ -1118,7 +1121,10 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
     food = _load_by_id(db, Food, family_id=family_id, ids=[target_id], label="食物")[target_id]
     supplied_version = _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
     if action == "set_favorite":
-        favorite = bool((payload.get("payload") or {}).get("favorite"))
+        op_payload = payload.get("payload")
+        if not isinstance(op_payload, dict) or not isinstance(op_payload.get("favorite"), bool):
+            raise ValueError("设置食物收藏状态必须提供布尔值 favorite")
+        favorite = op_payload["favorite"]
         return {
             "draftType": "food_profile",
             "schemaVersion": "food_profile_operation.v1",

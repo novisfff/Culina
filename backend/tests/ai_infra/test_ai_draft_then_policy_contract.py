@@ -229,9 +229,9 @@ def test_policy_skill_instructions_and_rendered_tool_schema_share_intent_contrac
         )
         rendered_tool = chat_tool_definition_to_model_tool(draft_tool)
         rendered_schema = json.dumps(rendered_tool, ensure_ascii=False)
-        evidence_schema = rendered_tool["function"]["parameters"]["properties"]["draft"][
-            "properties"
-        ]["intentEvidence"]
+        root_props = rendered_tool["function"]["parameters"]["properties"]
+        assert "intentEvidence" not in root_props["draft"]["properties"]
+        evidence_schema = root_props["intentEvidence"]
         assert evidence_schema["description"] == INTENT_CLARITY_MODEL_DESCRIPTION
         assert all(value in rendered_schema for value in clarity_values)
         assert "事实陈述、称赞或可能的未来打算都不是操作指令" in rendered_schema

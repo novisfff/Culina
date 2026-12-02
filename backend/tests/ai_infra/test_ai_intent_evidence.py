@@ -989,6 +989,195 @@ def test_item_tuple_rejects_a_name_shared_by_multiple_trusted_entity_candidates(
     assert validation.verified_fields == frozenset({"items[0].ingredient_id"})
 
 
+def test_scoped_item_binding_accepts_natural_oral_modifiers_and_word_order() -> None:
+    for message, quote in (
+        ("买 1 盒有机牛奶", "1 盒有机牛奶"),
+        ("把 1 盒脱脂纯牛奶加入购物清单", "1 盒脱脂纯牛奶"),
+        ("牛奶买 1 盒", "牛奶买 1 盒"),
+    ):
+        sources, trusted = _shopping_item_sources(reversed_targets=False)
+        validation = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {"fields": ["items[0].quantity", "items[0].unit"], "text": quote},
+                ],
+                sources=[sources[0]],
+            ),
+            current_message=message,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+                CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+                CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+            ),
+            trusted_sources=trusted,
+        )
+        assert validation.reason_codes == (), f"unexpected reasons for {message!r}: {validation.reason_codes}"
+        assert validation.verified_fields == frozenset(
+            {"items[0].ingredient_id", "items[0].quantity", "items[0].unit"}
+        )
+
+
+def test_scoped_item_binding_accepts_multi_item_oral_modifiers_while_blocking_cross_entity_leaks() -> None:
+    message = "买 1 盒鲜牛奶和 2 盒土鸡蛋"
+    sources, trusted = _shopping_item_sources(reversed_targets=False)
+    validation = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["items[0].quantity", "items[0].unit"], "text": "1 盒鲜牛奶"},
+                {"fields": ["items[1].quantity", "items[1].unit"], "text": "2 盒土鸡蛋"},
+            ],
+            sources=sources,
+        ),
+        current_message=message,
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+            CriticalEvidenceRequirement("items[1].ingredient_id", "ingredient-egg", "entity_id"),
+            CriticalEvidenceRequirement("items[1].quantity", 2, "quantity"),
+            CriticalEvidenceRequirement("items[1].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted,
+    )
+    assert validation.reason_codes == ()
+    assert validation.verified_fields == frozenset(
+        {
+            "items[0].ingredient_id",
+            "items[0].quantity",
+            "items[0].unit",
+            "items[1].ingredient_id",
+            "items[1].quantity",
+            "items[1].unit",
+        }
+    )
+
+    # Quoting a negated oral item or an entire multi-item sentence must still fail closed.
+    negated_message = "别买 1 盒有机牛奶"
+    negated = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": negated_message},
+                {"fields": ["items[0].quantity", "items[0].unit"], "text": negated_message},
+            ],
+            sources=[sources[0]],
+        ),
+        current_message=negated_message,
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "shopping_list.create", "explicit_action"),
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted,
+    )
+    assert "source_value_unverifiable" in negated.reason_codes
+    assert negated.verified_fields == frozenset({"items[0].ingredient_id"})
+
+    ambiguous_span = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["items[0].quantity", "items[0].unit"], "text": message},
+            ],
+            sources=[sources[0]],
+        ),
+        current_message=message,
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted,
+    )
+    assert "source_value_unverifiable" in ambiguous_span.reason_codes
+    assert ambiguous_span.verified_fields == frozenset({"items[0].ingredient_id"})
+
+    # Same quantity repeated across two items in one quote must also fail closed.
+    same_qty_message = "买 1 盒牛奶和 1 盒鸡蛋"
+    same_qty = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["items[0].quantity", "items[0].unit"], "text": same_qty_message}],
+            sources=[sources[0]],
+        ),
+        current_message=same_qty_message,
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted,
+    )
+    assert "source_value_unverifiable" in same_qty.reason_codes
+    assert same_qty.verified_fields == frozenset({"items[0].ingredient_id"})
+
+    # When a more specific trusted catalog entity ("有机牛奶") exists, quoting it
+    # must NOT bind to plain "牛奶", while binding to "有机牛奶" itself succeeds.
+    competing_trusted = {
+        "call-milk-specific": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-milk-specific",
+            family_id="family-ai",
+            entity_versions={"ingredient-milk": None, "ingredient-organic-milk": None},
+            entity_values={
+                "ingredient-milk": {"entity_id": "ingredient-milk", "text": "牛奶"},
+                "ingredient-organic-milk": {"entity_id": "ingredient-organic-milk", "text": "有机牛奶"},
+            },
+        )
+    }
+    wrong_target = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["items[0].quantity", "items[0].unit"], "text": "1 盒有机牛奶"}],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-milk-specific",
+                    "entityId": "ingredient-milk",
+                }
+            ],
+        ),
+        current_message="买 1 盒有机牛奶",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=competing_trusted,
+    )
+    assert "source_value_unverifiable" in wrong_target.reason_codes
+
+    right_target = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["items[0].quantity", "items[0].unit"], "text": "1 盒有机牛奶"}],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-milk-specific",
+                    "entityId": "ingredient-organic-milk",
+                }
+            ],
+        ),
+        current_message="买 1 盒有机牛奶",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ingredient-organic-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=competing_trusted,
+    )
+    assert right_target.reason_codes == ()
+    assert right_target.verified_fields == frozenset(
+        {"items[0].ingredient_id", "items[0].quantity", "items[0].unit"}
+    )
+
+
 def test_server_matcher_does_not_accept_one_value_from_an_ambiguous_meal_type_quote() -> None:
     message = "明天午餐或晚餐安排番茄小炒"
     validation = validate_intent_evidence(

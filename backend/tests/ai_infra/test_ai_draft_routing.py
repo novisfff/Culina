@@ -90,31 +90,31 @@ class PolicyFavoriteProvider(BaseChatProvider):
             "action": "set_favorite",
             "targetId": "food-tomato",
             "payload": {"favorite": True},
-            "intentEvidence": {
-                "intentClarity": "explicit_context_resolved",
-                "sourceQuotes": [
-                    {
-                        "fields": ["action", "payload.favorite"],
-                        "text": "收藏这个",
-                    }
-                ],
-                "resolutionSources": [
-                    {
-                        "fields": ["targetId"],
-                        "kind": "current_ui_context",
-                        "referenceId": "current-ui-context",
-                        "entityId": "food-tomato",
-                    }
-                ],
-                "ambiguityCodes": [],
-                "defaultedFields": [],
-            },
+        }
+        evidence = {
+            "intentClarity": "explicit_context_resolved",
+            "sourceQuotes": [
+                {
+                    "fields": ["action", "payload.favorite"],
+                    "text": "收藏这个",
+                }
+            ],
+            "resolutionSources": [
+                {
+                    "fields": ["targetId"],
+                    "kind": "current_ui_context",
+                    "referenceId": "current-ui-context",
+                    "entityId": "food-tomato",
+                }
+            ],
+            "ambiguityCodes": [],
+            "defaultedFields": [],
         }
         if self.expected_row_version is not None:
             draft["expectedRowVersion"] = self.expected_row_version
         operation_output = tool_handler(
             "food_profile.create_draft",
-            {"draft": draft},
+            {"draft": draft, "intentEvidence": evidence},
         )
         operation_result = operation_output.get("operation_result") if isinstance(operation_output, dict) else None
         if not isinstance(operation_result, dict):
@@ -717,12 +717,146 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             assert draft is not None
             self.assertIn("auto_execution_already_attempted", draft.policy_reason_codes)
 
-    def test_domain_conflict_is_persisted_as_execution_failed_without_approval(self) -> None:
-        request, run_id = self._seed_route(suffix="conflict")
+    def test_recoverable_domain_validation_error_degrades_to_editable_approval(self) -> None:
+        request, run_id = self._seed_route(suffix="validation-degrade")
+        raw_secret = "RAW-INTERNAL-VALIDATION-DETAIL"
 
         with patch(
             "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
-            side_effect=ValueError("forced domain conflict"),
+            side_effect=ValueError(raw_secret),
+        ):
+            outcome = self._route(request)
+
+        self.assertEqual(outcome.status, "waiting_approval")
+        self.assertIsNotNone(outcome.approval_id)
+        self.assertIsNone(outcome.operation_id)
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            draft = db.get(AITaskDraft, outcome.draft_id)
+            approval = db.get(AIApprovalRequest, outcome.approval_id)
+            assert run is not None and draft is not None and approval is not None
+            self.assertTrue(run.auto_execution_attempted)
+            self.assertIsNone(run.auto_operation_id)
+            self.assertEqual(draft.status, "pending_confirmation")
+            self.assertEqual(draft.execution_route, "manual_confirmation")
+            self.assertIn("policy_commit_validation_degraded", draft.policy_reason_codes)
+            self.assertEqual(db.scalar(select(func.count(AIOperation.id))), 0)
+            self.assertEqual(db.scalar(select(func.count(AIApprovalRequest.id))), 1)
+            failure_summary = approval.request_payload.get("failureSummary")
+            self.assertIsInstance(failure_summary, dict)
+            self.assertNotIn(raw_secret, json.dumps(failure_summary, ensure_ascii=False))
+            summaries = failure_summary.get("failedOperationSummaries") or []
+            self.assertEqual(len(summaries), 1)
+            self.assertEqual(summaries[0]["targetId"], "food-tomato")
+            self.assertEqual(summaries[0]["currentValue"]["id"], "food-tomato")
+            self.assertTrue(summaries[0]["recoveryHint"])
+
+            # Because the inner savepoint rolled back with zero failed AIOperation,
+            # subsequent manual approval on the same draft version succeeds cleanly.
+            value_key = approval.field_schema[0]["name"]
+            service = AIApplicationService(db, provider=FakeChatProvider())
+            decided = service.decide_approval(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=request.conversation_id,
+                approval_id=approval.id,
+                decision="approved",
+                draft_version=draft.version,
+                values={value_key: dict(draft.payload)},
+            )
+            db.commit()
+            self.assertEqual(decided["draft"]["status"], "executed")
+            self.assertEqual(decided["operation"]["status"], "completed")
+            self.assertTrue(db.get(Food, "food-tomato").favorite)
+
+    def test_stale_row_version_conflict_degrades_to_approval_with_current_value_and_preserves_occ(self) -> None:
+        request, run_id = self._seed_route(suffix="conflict-degrade")
+        raw_secret = "PRIVATE-STALE-ROW-VERSION-DETAIL"
+
+        with self.SessionLocal() as db:
+            food = db.get(Food, "food-tomato")
+            assert food is not None
+            food.row_version += 1
+            db.commit()
+
+        with patch(
+            "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
+            side_effect=AIConflictError(raw_secret),
+        ):
+            outcome = self._route(request)
+
+        self.assertEqual(outcome.status, "waiting_approval")
+        self.assertIsNotNone(outcome.approval_id)
+        self.assertIsNone(outcome.operation_id)
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            draft = db.get(AITaskDraft, outcome.draft_id)
+            approval = db.get(AIApprovalRequest, outcome.approval_id)
+            assert run is not None and draft is not None and approval is not None
+            self.assertTrue(run.auto_execution_attempted)
+            self.assertIsNone(run.auto_operation_id)
+            self.assertEqual(draft.status, "pending_confirmation")
+            self.assertEqual(draft.execution_route, "manual_confirmation")
+            self.assertIn("policy_commit_conflict_degraded", draft.policy_reason_codes)
+            self.assertEqual(db.scalar(select(func.count(AIOperation.id))), 0)
+            self.assertEqual(db.scalar(select(func.count(AIApprovalRequest.id))), 1)
+            failure_summary = approval.request_payload.get("failureSummary")
+            self.assertIsInstance(failure_summary, dict)
+            self.assertNotIn(raw_secret, json.dumps(failure_summary, ensure_ascii=False))
+            summaries = failure_summary.get("failedOperationSummaries") or []
+            self.assertEqual(len(summaries), 1)
+            self.assertEqual(summaries[0]["targetId"], "food-tomato")
+            self.assertEqual(summaries[0]["currentValue"]["id"], "food-tomato")
+            self.assertEqual(summaries[0]["currentValue"]["label"], "番茄小炒")
+            self.assertIn("变化", summaries[0]["recoveryHint"])
+
+            # Replaying the exact same route returns the same approval without re-attempting commit.
+            replayed = route_draft(
+                db,
+                request,
+                registered_revert_adapters=REGISTERED_ADAPTERS,
+            )
+            self.assertEqual(replayed.status, "waiting_approval")
+            self.assertEqual(replayed.approval_id, outcome.approval_id)
+
+            # Strict OCC still blocks forging expectedRowVersion; user can safely reject after inspecting currentValue.
+            food = db.get(Food, "food-tomato")
+            assert food is not None
+            value_key = approval.field_schema[0]["name"]
+            service = AIApplicationService(db, provider=FakeChatProvider())
+            with self.assertRaisesRegex(ValueError, "版本基线"):
+                service.decide_approval(
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id=request.conversation_id,
+                    approval_id=approval.id,
+                    decision="approved",
+                    draft_version=draft.version,
+                    values={value_key: {**draft.payload, "expectedRowVersion": int(food.row_version)}},
+                )
+            rejected = service.decide_approval(
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=request.conversation_id,
+                approval_id=approval.id,
+                decision="rejected",
+                draft_version=draft.version,
+                values={value_key: dict(draft.payload)},
+            )
+            db.commit()
+            self.assertEqual(rejected["draft"]["status"], "rejected")
+            self.assertFalse(db.get(Food, "food-tomato").favorite)
+
+    def test_idempotency_key_reused_conflict_stays_execution_failed_without_approval(self) -> None:
+        request, run_id = self._seed_route(suffix="idempotency-reused")
+
+        with patch(
+            "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
+            side_effect=AIConflictError(
+                "相同请求标识已用于不同内容",
+                code="idempotency_key_reused",
+                recovery_hint="请重新生成新的草稿后再提交",
+            ),
         ):
             outcome = self._route(request)
 
