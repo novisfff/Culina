@@ -52,19 +52,31 @@ class AIRunWorkerPool:
             self._active_count += 1
             executor = self._executor
 
+        released = False
+
+        def _release_slot() -> None:
+            nonlocal released
+            with self._lock:
+                if released:
+                    return
+                released = True
+                self._active_count = max(0, self._active_count - 1)
+
         def _wrapped() -> _T:
             try:
                 return fn(*args, **kwargs)
             finally:
-                with self._lock:
-                    self._active_count = max(0, self._active_count - 1)
+                _release_slot()
 
         try:
-            return executor.submit(_wrapped)
+            future = executor.submit(_wrapped)
         except Exception:
-            with self._lock:
-                self._active_count = max(0, self._active_count - 1)
+            _release_slot()
             raise
+        # Ensure cancelled queued futures (via `shutdown(cancel_futures=True)`)
+        # still release their admission slot even when `_wrapped` never executes.
+        future.add_done_callback(lambda _f: _release_slot())
+        return future
 
     def shutdown(self, *, wait: bool = True, cancel_futures: bool = False) -> None:
         with self._lock:

@@ -145,6 +145,26 @@ def find_existing_tool_result(
     )
 
 
+_INTERNAL_OPERATION_RESULT_KEYS = frozenset(
+    {
+        "revert_context",
+        "revert_adapter_key",
+        "revertContext",
+        "revertAdapterKey",
+    }
+)
+
+
+def _sanitize_operation_result(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(k): v
+        for k, v in raw.items()
+        if str(k) not in _INTERNAL_OPERATION_RESULT_KEYS and not str(k).startswith("_")
+    }
+
+
 def find_existing_side_effect_receipt(
     db: Session,
     *,
@@ -156,7 +176,8 @@ def find_existing_side_effect_receipt(
 
     Prevents duplicate business writes or duplicate drafts if a worker crashed
     after committing a side effect (Breakpoint 2 / Breakpoint 3) before writing
-    the `tool_result` entry to Tape.
+    the `tool_result` entry to Tape. Strips internal revert snapshots so private
+    operational metadata is never serialized back to the model.
     """
     if not tool_call_id:
         return None
@@ -175,7 +196,7 @@ def find_existing_side_effect_receipt(
             "operationType": operation.operation_type,
             "businessEntityType": operation.business_entity_type,
             "businessEntityIds": list(operation.business_entity_ids or []),
-            "result": dict(operation.result_json or {}),
+            "result": _sanitize_operation_result(operation.result_json),
         }
 
     drafts = list(
@@ -209,7 +230,7 @@ def find_existing_side_effect_receipt(
                     "operationType": linked_operation.operation_type,
                     "businessEntityType": linked_operation.business_entity_type,
                     "businessEntityIds": list(linked_operation.business_entity_ids or []),
-                    "result": dict(linked_operation.result_json or {}),
+                    "result": _sanitize_operation_result(linked_operation.result_json),
                 }
             return {
                 "recoveredFrom": "ai_task_draft",

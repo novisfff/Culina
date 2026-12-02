@@ -53,6 +53,20 @@ def _compile_empty_json_array_default_mysql(element: _EmptyJsonArrayDefault, com
     return "(JSON_ARRAY())"
 
 
+class _EmptyJsonObjectDefault(ClauseElement):
+    """Dialect-aware empty JSON object server default ('{}' on SQLite, (JSON_OBJECT()) on MySQL)."""
+
+
+@compiles(_EmptyJsonObjectDefault)
+def _compile_empty_json_object_default(element: _EmptyJsonObjectDefault, compiler: Any, **kw: Any) -> str:
+    return "'{}'"
+
+
+@compiles(_EmptyJsonObjectDefault, "mysql")
+def _compile_empty_json_object_default_mysql(element: _EmptyJsonObjectDefault, compiler: Any, **kw: Any) -> str:
+    return "(JSON_OBJECT())"
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -954,7 +968,12 @@ class AIAgentRun(Base):
     input: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     output: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     tool_calls: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
-    execution_state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    execution_state: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        server_default=_EmptyJsonObjectDefault(),
+        nullable=False,
+    )
     next_tape_seq: Mapped[int] = mapped_column(sa.BigInteger(), default=0, server_default="0", nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

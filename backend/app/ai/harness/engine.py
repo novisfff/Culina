@@ -67,6 +67,7 @@ from app.ai.runtime.types import (
 )
 from app.ai.tools.base import ToolDefinition
 from app.models.domain import AIAgentRun, AIRunExecutionLease
+from app.services.ai_contracts.status import is_draft_pending
 from app.services.ai_operations.execution_lease import ExecutionFence, ExecutionLease, ExecutionLeaseLost
 from app.services.ai_operations.run_cancellation import cancellation_wins
 from app.services.model_usage.errors import ModelUsageError
@@ -144,6 +145,11 @@ class AgentLoopEngine:
         on_after_tx_b: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_after_tx_c: Callable[[int, list[ToolDispatchResult]], None] | None = None,
     ) -> None:
+        if lease.family_id != family_id or lease.run_id != run_id:
+            raise ValueError(
+                f"ExecutionLease mismatch: lease=({lease.family_id}, {lease.run_id}) "
+                f"!= target=({family_id}, {run_id})"
+            )
         self.session_factory = session_factory
         self.provider = provider
         self.lease = lease
@@ -345,13 +351,21 @@ class AgentLoopEngine:
 
             resolved_calls: list[dict[str, Any]] = []
             for call in turn_result.tool_calls:
-                if not call.id or call.synthetic_id or call.id in used_call_ids:
+                # Provider tool_call_id must fit VARCHAR(128) cleanly and have no
+                # trailing whitespace (MySQL utf8mb4_bin PAD SPACE compares 'a' == 'a ').
+                raw_id = call.id or ""
+                invalid_storage_id = (
+                    not raw_id
+                    or len(raw_id) > 128
+                    or raw_id != raw_id.rstrip()
+                )
+                if invalid_storage_id or call.synthetic_id or raw_id in used_call_ids:
                     while f"{id_prefix}_{next_synthetic_seq}" in used_call_ids:
                         next_synthetic_seq += 1
                     call_id = f"{id_prefix}_{next_synthetic_seq}"
                     next_synthetic_seq += 1
                 else:
-                    call_id = call.id
+                    call_id = raw_id
                 used_call_ids.add(call_id)
                 resolved_calls.append(
                     {
@@ -363,34 +377,46 @@ class AgentLoopEngine:
                     }
                 )
 
+            finalization_rejected = bool(finalization_round and resolved_calls)
+            persisted_calls = [] if finalization_rejected else resolved_calls
+
             # --- Transaction B: PersistAssistant (MUST commit BEFORE tool dispatch!) ---
-            execution_state = self._tx_b_persist_assistant(
+            tx_b_cancelled, execution_state = self._tx_b_persist_assistant(
                 step_index=step_index,
                 turn_result=turn_result,
-                resolved_calls=resolved_calls,
+                resolved_calls=persisted_calls,
                 next_synthetic_seq=next_synthetic_seq,
                 execution_state=execution_state,
+                terminal_error_code="max_steps_exceeded" if finalization_rejected else None,
             )
+            if tx_b_cancelled:
+                return AgentLoopResult(
+                    status="cancelled",
+                    model=self.provider.model_name,
+                    step_count=step_index,
+                    tool_calls=requested_calls,
+                    execution_state=execution_state,
+                )
             if self.on_after_tx_b is not None:
-                self.on_after_tx_b(step_index, resolved_calls)
+                self.on_after_tx_b(step_index, persisted_calls)
 
+            if finalization_rejected:
+                return AgentLoopResult(
+                    status="failed",
+                    model=self.provider.model_name,
+                    error=f"agent loop exceeded hard_step_limit={self.hard_step_limit}",
+                    error_code="max_steps_exceeded",
+                    step_count=step_index,
+                    tool_calls=requested_calls,
+                    execution_state=execution_state,
+                    no_progress_interventions=int(execution_state.get("noProgressInterventions") or 0),
+                )
             if not resolved_calls:
                 final_text = "".join(text_parts).strip() or turn_result.text.strip() or None
                 return AgentLoopResult(
                     status="completed",
                     text=final_text,
                     model=self.provider.model_name,
-                    step_count=step_index,
-                    tool_calls=requested_calls,
-                    execution_state=execution_state,
-                    no_progress_interventions=int(execution_state.get("noProgressInterventions") or 0),
-                )
-            if finalization_round:
-                return AgentLoopResult(
-                    status="failed",
-                    model=self.provider.model_name,
-                    error=f"agent loop exceeded hard_step_limit={self.hard_step_limit}",
-                    error_code="max_steps_exceeded",
                     step_count=step_index,
                     tool_calls=requested_calls,
                     execution_state=execution_state,
@@ -434,6 +460,64 @@ class AgentLoopEngine:
             signatures.add(_step_signature(str(entry.tool_name or ""), call_args, output_dict))
         return signatures
 
+    @staticmethod
+    def _reconstruct_tool_calls(entries: list[TapeEntrySnapshot]) -> list[dict[str, Any]]:
+        reconstructed: list[dict[str, Any]] = []
+        for entry in entries:
+            if entry.entry_type != "assistant_turn":
+                continue
+            raw_calls = entry.content_json.get("toolCalls")
+            if not isinstance(raw_calls, list):
+                continue
+            for call in raw_calls:
+                if isinstance(call, dict) and call.get("id"):
+                    reconstructed.append(
+                        {
+                            "id": str(call["id"]),
+                            "name": str(call.get("name") or ""),
+                            "args": dict(call["args"]) if isinstance(call.get("args"), dict) else {},
+                        }
+                    )
+        return reconstructed
+
+    @staticmethod
+    def _pending_interrupt_from_tape(
+        entries: list[TapeEntrySnapshot],
+        execution_state: dict[str, Any],
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """Return `(waiting_status, payload)` if run is still paused without a matching user outcome."""
+        last_waiting_approval_seq = -1
+        last_waiting_approval_payload: dict[str, Any] = {}
+        last_approval_outcome_seq = -1
+        last_waiting_input_seq = -1
+        last_waiting_input_payload: dict[str, Any] = {}
+        last_input_outcome_seq = -1
+
+        for entry in entries:
+            if entry.entry_type == "tool_result":
+                st = str(entry.content_json.get("status") or "")
+                out = entry.content_json.get("output") if isinstance(entry.content_json.get("output"), dict) else {}
+                if st == "waiting_approval":
+                    last_waiting_approval_seq = entry.seq
+                    last_waiting_approval_payload = dict(out.get("draft") or out)
+                elif st == "waiting_input":
+                    last_waiting_input_seq = entry.seq
+                    last_waiting_input_payload = dict(out.get("request") or out)
+            elif entry.entry_type == "approval_outcome":
+                last_approval_outcome_seq = entry.seq
+            elif entry.entry_type == "human_input_outcome":
+                last_input_outcome_seq = entry.seq
+
+        if last_waiting_approval_seq > last_approval_outcome_seq:
+            return "waiting_approval", last_waiting_approval_payload
+        if last_waiting_input_seq > last_input_outcome_seq:
+            return "waiting_input", last_waiting_input_payload
+        if execution_state.get("pendingApproval") and last_approval_outcome_seq < 0:
+            return "waiting_approval", {}
+        if execution_state.get("pendingHumanInput") and last_input_outcome_seq < 0:
+            return "waiting_input", {}
+        return None, None
+
     def _initial_recovery_check(
         self,
         *,
@@ -455,6 +539,12 @@ class AgentLoopEngine:
                 )
                 if run is None:
                     raise LookupError(f"AI agent run not found: {self.run_id}")
+                if run.conversation_id is not None:
+                    if self.conversation_id is not None and self.conversation_id != run.conversation_id:
+                        raise ValueError(
+                            f"conversation_id mismatch: engine={self.conversation_id} != run={run.conversation_id}"
+                        )
+                    self.conversation_id = run.conversation_id
                 execution_state = dict(run.execution_state or {})
                 current_step = int(execution_state.get("currentStepIndex") or 0)
                 if cancellation_wins(db, run=run):
@@ -492,6 +582,44 @@ class AgentLoopEngine:
 
                 tape_snapshots = load_run_tape_snapshots(db, family_id=self.family_id, run_id=self.run_id)
                 seen_signatures.update(self._rebuild_seen_signatures(tape_snapshots))
+                prior_tool_calls = self._reconstruct_tool_calls(tape_snapshots)
+                requested_calls.extend(prior_tool_calls)
+
+                terminal_err = str(execution_state.get("terminalErrorCode") or "")
+                if terminal_err == "max_steps_exceeded":
+                    db.rollback()
+                    return AgentLoopResult(
+                        status="failed",
+                        model=self.provider.model_name,
+                        error=f"agent loop exceeded hard_step_limit={self.hard_step_limit}",
+                        error_code="max_steps_exceeded",
+                        step_count=current_step,
+                        tool_calls=requested_calls,
+                        execution_state=execution_state,
+                        no_progress_interventions=int(execution_state.get("noProgressInterventions") or 0),
+                    )
+
+                paused_status, paused_payload = self._pending_interrupt_from_tape(tape_snapshots, execution_state)
+                if paused_status == "waiting_approval":
+                    db.rollback()
+                    return AgentLoopResult(
+                        status="waiting_approval",
+                        model=self.provider.model_name,
+                        step_count=current_step,
+                        tool_calls=requested_calls,
+                        execution_state=execution_state,
+                        pending_approval=paused_payload or {},
+                    )
+                if paused_status == "waiting_input":
+                    db.rollback()
+                    return AgentLoopResult(
+                        status="waiting_input",
+                        model=self.provider.model_name,
+                        step_count=current_step,
+                        tool_calls=requested_calls,
+                        execution_state=execution_state,
+                        pending_human_input=paused_payload or {},
+                    )
 
                 if tape_snapshots:
                     last_entry = tape_snapshots[-1]
@@ -499,10 +627,16 @@ class AgentLoopEngine:
                         raw_calls = last_entry.content_json.get("toolCalls")
                         last_text = str(last_entry.content_json.get("text") or "").strip()
                         if (not isinstance(raw_calls, list) or not raw_calls) and last_text:
+                            # Combine all persisted assistant_turn text segments for full parity.
+                            all_text = "".join(
+                                str(e.content_json.get("text") or "")
+                                for e in tape_snapshots
+                                if e.entry_type == "assistant_turn"
+                            ).strip() or last_text
                             db.rollback()
                             return AgentLoopResult(
                                 status="completed",
-                                text=last_text,
+                                text=all_text,
                                 model=self.provider.model_name,
                                 step_count=max(current_step, int(last_entry.step_index)),
                                 tool_calls=requested_calls,
@@ -572,6 +706,8 @@ class AgentLoopEngine:
                         "next_synthetic_seq": int(execution_state.get("nextSyntheticCallSeq") or 1),
                     }
                 execution_state["currentStepIndex"] = next_step
+                execution_state.pop("pendingApproval", None)
+                execution_state.pop("pendingHumanInput", None)
                 run.execution_state = execution_state
                 db.execute(
                     update(AIRunExecutionLease)
@@ -639,12 +775,37 @@ class AgentLoopEngine:
         resolved_calls: list[dict[str, Any]],
         next_synthetic_seq: int,
         execution_state: dict[str, Any],
-    ) -> dict[str, Any]:
+        terminal_error_code: str | None = None,
+    ) -> tuple[bool, dict[str, Any]]:
         with self.session_factory() as db:
             fence = ExecutionFence(db, self.lease)
             fence.install()
             try:
                 fence.check(force=True)
+                run = db.scalar(
+                    select(AIAgentRun)
+                    .where(
+                        AIAgentRun.id == self.run_id,
+                        AIAgentRun.family_id == self.family_id,
+                    )
+                    .with_for_update()
+                )
+                if run is None:
+                    raise LookupError(f"AI agent run not found: {self.run_id}")
+                fresh_state = dict(run.execution_state or {})
+                if cancellation_wins(db, run=run):
+                    db.execute(
+                        update(AIRunExecutionLease)
+                        .where(
+                            AIRunExecutionLease.run_id == self.lease.run_id,
+                            AIRunExecutionLease.family_id == self.lease.family_id,
+                            AIRunExecutionLease.worker_id == self.lease.worker_id,
+                            AIRunExecutionLease.fencing_token == self.lease.fencing_token,
+                        )
+                        .values(provider_started=False)
+                    )
+                    db.commit()
+                    return True, fresh_state
                 append_tape_entry(
                     db,
                     family_id=self.family_id,
@@ -671,19 +832,13 @@ class AgentLoopEngine:
                     )
                     .values(provider_started=False)
                 )
-                run = db.scalar(
-                    select(AIAgentRun).where(
-                        AIAgentRun.id == self.run_id,
-                        AIAgentRun.family_id == self.family_id,
-                    )
-                )
-                updated_state = dict(execution_state)
-                updated_state["currentStepIndex"] = step_index
-                updated_state["nextSyntheticCallSeq"] = next_synthetic_seq
-                if run is not None:
-                    run.execution_state = updated_state
+                fresh_state["currentStepIndex"] = step_index
+                fresh_state["nextSyntheticCallSeq"] = next_synthetic_seq
+                if terminal_error_code:
+                    fresh_state["terminalErrorCode"] = terminal_error_code
+                run.execution_state = fresh_state
                 db.commit()
-                return updated_state
+                return False, fresh_state
             finally:
                 fence.remove()
 
@@ -703,6 +858,8 @@ class AgentLoopEngine:
         # connection is held across tool_preview_handler or tool execution.
         recovered_results: dict[str, ToolDispatchResult] = {}
         pending_specs: list[tuple[int, str, str, str, dict[str, Any], dict[str, Any] | None]] = []
+        recovered_approval_item: ToolDispatchItem | None = None
+        recovered_approval_exc: ApprovalRequired | None = None
 
         with self.session_factory() as check_db:
             db_bind = check_db.get_bind()
@@ -712,6 +869,10 @@ class AgentLoopEngine:
                 model_name = str(call.get("modelName") or name)
                 args = dict(call.get("args") or {})
                 requested_calls.append({"id": call_id, "name": name, "args": args})
+                if recovered_approval_item is not None:
+                    # A prior call in this batch already persisted a pending approval
+                    # draft before crash; NEVER execute trailing calls after it.
+                    continue
                 receipt = find_existing_side_effect_receipt(
                     check_db,
                     family_id=self.family_id,
@@ -719,6 +880,20 @@ class AgentLoopEngine:
                     tool_call_id=call_id,
                 )
                 if receipt is not None:
+                    if receipt.get("recoveredFrom") == "ai_task_draft" and is_draft_pending(receipt.get("status")):
+                        recovered_approval_item = ToolDispatchItem(
+                            call_id=call_id,
+                            name=name,
+                            model_name=model_name,
+                            args=args,
+                            definition=tools_by_name.get(name),
+                            raw=call.get("raw") if isinstance(call.get("raw"), dict) else None,
+                        )
+                        recovered_approval_exc = ApprovalRequired(
+                            "approval required",
+                            draft=receipt,
+                        )
+                        continue
                     recovered_results[call_id] = ToolDispatchResult(
                         call_id=call_id,
                         name=name,
@@ -771,8 +946,8 @@ class AgentLoopEngine:
         dispatched_by_id: dict[str, ToolDispatchResult] = {
             result.call_id: result for result in outcome.results
         }
-        interrupt_exc = outcome.interrupt
-        interrupt_item = outcome.interrupt_item
+        interrupt_exc = outcome.interrupt if outcome.interrupt is not None else recovered_approval_exc
+        interrupt_item = outcome.interrupt_item if outcome.interrupt is not None else recovered_approval_item
 
         # Reassemble strictly in original model `tool_call_id` order, preserving
         # completed prefix results AND emitting protocol-paired tool_result entries

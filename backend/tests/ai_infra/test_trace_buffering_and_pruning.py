@@ -303,3 +303,57 @@ class TraceBufferingAndPruningTestCase(AIAgentInfraTestCase):
             assert refreshed is not None
             self.assertEqual(refreshed.execution_state, {})
             self.assertEqual(refreshed.next_tape_seq, 0)
+
+    def test_execution_fence_holds_active_tx_lock_after_savepoint_and_concurrent_flush_serialized(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from sqlalchemy import event
+
+        with self.SessionLocal() as db:
+            conv, run = self._seed_run(db, run_id="run-savepoint-fence")
+            lease = claim_execution(db, family_id=self.family.id, run_id=run.id)
+            db.commit()
+
+            fence = ExecutionFence(db, lease)
+            fence.install()
+            try:
+                # Acquire lease lock INSIDE a nested SAVEPOINT then release the SAVEPOINT.
+                with db.begin_nested():
+                    fence.check(force=True)
+                # Outer tx STILL holds InnoDB X-lock on lease row after SAVEPOINT ends!
+                self.assertTrue(db.in_transaction())
+                self.assertTrue(fence.holds_active_tx_lock)
+
+                tracer = AIRunTracer(
+                    db=db,
+                    family_id=self.family.id,
+                    run_id=run.id,
+                    conversation_id=conv.id,
+                    user_id=self.user.id,
+                    batch_size=10,
+                    buffered=True,
+                )
+                durable_lease_locks: list[str] = []
+
+                def _capture_sql(_conn, _cursor, statement, _params, _ctx, _execmany) -> None:
+                    if "ai_run_execution_leases" in statement and "FOR UPDATE" in statement.upper():
+                        durable_lease_locks.append(statement)
+
+                engine = db.get_bind()
+                event.listen(engine, "before_cursor_execute", _capture_sql)
+                try:
+                    with tracer.start_span("tool_call", "sp-1"):
+                        pass
+                    with tracer.start_span("tool_call", "sp-2"):
+                        pass
+                    # Concurrent flush() calls must serialize cleanly with zero InvalidRequestError
+                    with ThreadPoolExecutor(max_workers=4) as pool:
+                        futs = [pool.submit(tracer.flush) for _ in range(4)]
+                        counts = [f.result(timeout=5) for f in futs]
+                    self.assertEqual(sum(counts), 2)
+                finally:
+                    event.remove(engine, "before_cursor_execute", _capture_sql)
+
+                # Must re-verify on self.db (not second-connection FOR UPDATE)
+                self.assertEqual(durable_lease_locks, [])
+            finally:
+                fence.remove()

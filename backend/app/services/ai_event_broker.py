@@ -108,10 +108,12 @@ def _on_session_after_commit(session: Session) -> None:
             pending_by_tx.setdefault(parent_key, []).extend(promoted)
         return
 
-    # Outermost root transaction commit: publish all accumulated committed events.
+    # Outermost root transaction commit: publish only this root tx's committed events.
+    root_tx = session.get_transaction()
     all_pending: list[tuple[str, str, int]] = []
-    for events in pending_by_tx.values():
-        all_pending.extend(events)
+    if root_tx is not None:
+        all_pending.extend(pending_by_tx.pop(id(root_tx), []))
+    all_pending.extend(pending_by_tx.pop(0, []))
     pending_by_tx.clear()
     session.info.pop(_PENDING_BY_TX_KEY, None)
     if not all_pending:
@@ -141,6 +143,18 @@ def _on_session_after_rollback(session: Session) -> None:
     session.info.pop(_PENDING_BY_TX_KEY, None)
 
 
+def _on_session_after_transaction_end(session: Session, transaction: Any) -> None:
+    pending_by_tx: dict[int, list[tuple[str, str, int]]] | None = session.info.get(_PENDING_BY_TX_KEY)
+    if not pending_by_tx:
+        return
+    pending_by_tx.pop(id(transaction), None)
+    if getattr(transaction, "parent", None) is None:
+        # Ensure closing or resetting a Session never leaks uncommitted events
+        # into a subsequent unrelated transaction on the same Session instance.
+        pending_by_tx.clear()
+        session.info.pop(_PENDING_BY_TX_KEY, None)
+
+
 def schedule_broker_publish_on_commit(
     db: Session,
     *,
@@ -152,6 +166,7 @@ def schedule_broker_publish_on_commit(
     if not db.info.get(_HOOKED_KEY):
         event.listen(db, "after_commit", _on_session_after_commit)
         event.listen(db, "after_rollback", _on_session_after_rollback)
+        event.listen(db, "after_transaction_end", _on_session_after_transaction_end)
         db.info[_HOOKED_KEY] = True
     tx = db.get_nested_transaction() or db.get_transaction()
     tx_key = id(tx) if tx is not None else 0

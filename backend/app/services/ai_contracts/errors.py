@@ -53,6 +53,10 @@ class HumanInputRequired(Exception):
 class ApprovalRequired(Exception):
     """The current AI run produced a draft and must wait for approval."""
 
+    def __init__(self, message: str = "approval required", *, draft: dict | None = None) -> None:
+        super().__init__(message)
+        self.draft = draft
+
 
 class ToolBudgetHardStop(Exception):
     """The model continued calling tools after the run tool budget was exhausted."""

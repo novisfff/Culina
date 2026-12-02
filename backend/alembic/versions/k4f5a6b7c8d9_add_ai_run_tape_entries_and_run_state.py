@@ -68,6 +68,7 @@ def upgrade() -> None:
                 "execution_state",
                 existing_type=sa.JSON(),
                 nullable=False,
+                server_default=sa.text("(JSON_OBJECT())"),
             )
         else:
             op.execute(
@@ -78,6 +79,7 @@ def upgrade() -> None:
                     "execution_state",
                     existing_type=sa.JSON(),
                     nullable=False,
+                    server_default=sa.text("'{}'"),
                 )
 
     if "next_tape_seq" not in run_cols:

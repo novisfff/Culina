@@ -33,13 +33,20 @@ _GLOBAL_READ_SEMAPHORE: BoundedSemaphore | None = None
 
 
 def get_global_read_tool_semaphore(limit: int | None = None) -> BoundedSemaphore:
-    """Return the process-wide bounded semaphore protecting DB connection headroom."""
+    """Return the process-wide bounded semaphore protecting DB connection headroom.
+
+    When an explicit test override `limit` is passed that differs from the
+    configured process-wide limit, returns a dedicated semaphore for that caller
+    without replacing or weakening the shared global semaphore.
+    """
     global _GLOBAL_SEMAPHORE_LIMIT, _GLOBAL_READ_SEMAPHORE
-    target_limit = max(1, int(limit if limit is not None else get_settings().ai_read_tool_global_max_concurrency))
+    configured_limit = max(1, int(get_settings().ai_read_tool_global_max_concurrency))
+    if limit is not None and max(1, int(limit)) != configured_limit:
+        return BoundedSemaphore(max(1, int(limit)))
     with _GLOBAL_SEMAPHORE_LOCK:
-        if _GLOBAL_READ_SEMAPHORE is None or _GLOBAL_SEMAPHORE_LIMIT != target_limit:
-            _GLOBAL_READ_SEMAPHORE = BoundedSemaphore(target_limit)
-            _GLOBAL_SEMAPHORE_LIMIT = target_limit
+        if _GLOBAL_READ_SEMAPHORE is None or _GLOBAL_SEMAPHORE_LIMIT != configured_limit:
+            _GLOBAL_READ_SEMAPHORE = BoundedSemaphore(configured_limit)
+            _GLOBAL_SEMAPHORE_LIMIT = configured_limit
         return _GLOBAL_READ_SEMAPHORE
 
 
@@ -259,23 +266,34 @@ class BoundedToolDispatcher:
                     return self._build_result(item, tool_error_message(item.name, exc), started, failed=True)
 
         # Preserve exact model `tool_call_id` order regardless of completion order.
+        # On interrupt, cancel unstarted futures and still record any sibling
+        # future that already completed normally instead of mislabeling it skipped.
         ordered_results: list[ToolDispatchResult] = []
         interrupt_exc: BaseException | None = None
         interrupt_item: ToolDispatchItem | None = None
         with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="ai-read-tool") as executor:
             pairs = [(item, executor.submit(_execute_one, item)) for item in chunk]
-            for item, future in pairs:
+            for idx, (item, future) in enumerate(pairs):
+                if interrupt_exc is not None and future.cancelled():
+                    continue
                 try:
                     result = future.result()
                 except (AIExecutionCancelled, ExecutionLeaseLost):
+                    for _rem_item, rem_future in pairs[idx + 1 :]:
+                        rem_future.cancel()
                     raise
                 except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop) as exc:
                     if interrupt_exc is None:
                         interrupt_exc = exc
                         interrupt_item = item
+                        for _rem_item, rem_future in pairs[idx + 1 :]:
+                            rem_future.cancel()
                     continue
-                if interrupt_exc is None:
-                    ordered_results.append(result)
+                except Exception:
+                    if future.cancelled():
+                        continue
+                    raise
+                ordered_results.append(result)
         return ToolBatchOutcome(
             results=ordered_results,
             interrupt=interrupt_exc,

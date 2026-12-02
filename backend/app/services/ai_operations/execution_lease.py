@@ -201,6 +201,7 @@ class ExecutionFence:
         self._tx_remaining_seconds: float | None = None
         self._tx_checked_monotonic: float = 0.0
         self._tx_acquired_in_nested: bool = False
+        self._root_tx_holds_lease_lock: bool = False
 
     def _reset_tx_latch(self) -> None:
         self._tx_remaining_seconds = None
@@ -248,6 +249,7 @@ class ExecutionFence:
         self._tx_remaining_seconds = (as_utc(lease_until) - db_now).total_seconds()
         self._tx_checked_monotonic = started_at
         self._tx_acquired_in_nested = self.db.in_nested_transaction()
+        self._root_tx_holds_lease_lock = True
 
     def _before_flush(self, *_args) -> None:
         self.check(force=False)
@@ -273,12 +275,15 @@ class ExecutionFence:
         _ = session
         if transaction.parent is None:
             self._reset_tx_latch()
+            self._root_tx_holds_lease_lock = False
             if self._sqlite_lock_held:
                 self._sqlite_lock_held = False
                 self._sqlite_lock.release()
         elif transaction.nested and self._tx_acquired_in_nested:
-            # A nested SAVEPOINT may have rolled back and released locks
-            # acquired inside it; require a fresh DB lock on the next write.
+            # A nested SAVEPOINT may have rolled back; clear TTL cache so the
+            # next write re-verifies on this connection, while keeping
+            # `_root_tx_holds_lease_lock` True because InnoDB holds row X-locks
+            # on the root transaction until root commit/rollback.
             self._reset_tx_latch()
 
     @property
@@ -286,7 +291,7 @@ class ExecutionFence:
         """True when this fence already holds the InnoDB X-lock on the lease row in an open tx."""
         return bool(
             self._installed
-            and self._tx_remaining_seconds is not None
+            and self._root_tx_holds_lease_lock
             and self.db.in_transaction()
         )
 
@@ -309,6 +314,7 @@ class ExecutionFence:
             event.remove(self.db, "do_orm_execute", self._before_execute)
             event.remove(self.db, "after_transaction_end", self._transaction_ended)
             self._reset_tx_latch()
+            self._root_tx_holds_lease_lock = False
             if self._sqlite_lock_held:
                 self._sqlite_lock_held = False
                 self._sqlite_lock.release()

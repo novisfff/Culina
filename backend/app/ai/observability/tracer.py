@@ -153,6 +153,7 @@ class AIRunTracer:
             int(batch_size if batch_size is not None else getattr(settings, "ai_trace_batch_size", 8) or 8),
         )
         self._explicit_buffered = buffered
+        self._flush_lock = Lock()
         self._buffer_lock = Lock()
         self._ready_buffered_spans: list[AIRunTraceSpan] = []
         self._active_critical_depth = 0
@@ -252,43 +253,46 @@ class AIRunTracer:
     def flush(self) -> int:
         """Flush all buffered non-critical spans in one short fenced durable transaction.
 
+        Serialized with `_flush_lock` (lock order: `_flush_lock -> _buffer_lock`)
+        so concurrent callers never attach the same ORM objects to two sessions.
         Only removes spans from the in-memory buffer AFTER the durable commit
         succeeds so transient DB failures can retry on subsequent flushes.
         """
-        with self._buffer_lock:
-            if not self._ready_buffered_spans:
+        with self._flush_lock:
+            with self._buffer_lock:
+                if not self._ready_buffered_spans:
+                    return 0
+                batch = list(self._ready_buffered_spans)
+            try:
+                self._commit_durable_span_batch(batch)
+            except ExecutionLeaseLost:
+                # Drop stale buffered spans belonging to a lost lease; do not retry.
+                with self._buffer_lock:
+                    flushed_ids = {id(span) for span in batch}
+                    self._ready_buffered_spans = [
+                        span for span in self._ready_buffered_spans if id(span) not in flushed_ids
+                    ]
+                logger.warning(
+                    "AI trace batch flush aborted by ExecutionLeaseLost run_id=%s trace_id=%s batch_size=%s",
+                    self.run_id,
+                    self.trace_id,
+                    len(batch),
+                )
                 return 0
-            batch = list(self._ready_buffered_spans)
-        try:
-            self._commit_durable_span_batch(batch)
-        except ExecutionLeaseLost:
-            # Drop stale buffered spans belonging to a lost lease; do not retry.
+            except Exception:
+                logger.exception(
+                    "AI trace batch flush failed run_id=%s trace_id=%s batch_size=%s",
+                    self.run_id,
+                    self.trace_id,
+                    len(batch),
+                )
+                return 0
             with self._buffer_lock:
                 flushed_ids = {id(span) for span in batch}
                 self._ready_buffered_spans = [
                     span for span in self._ready_buffered_spans if id(span) not in flushed_ids
                 ]
-            logger.warning(
-                "AI trace batch flush aborted by ExecutionLeaseLost run_id=%s trace_id=%s batch_size=%s",
-                self.run_id,
-                self.trace_id,
-                len(batch),
-            )
-            return 0
-        except Exception:
-            logger.exception(
-                "AI trace batch flush failed run_id=%s trace_id=%s batch_size=%s",
-                self.run_id,
-                self.trace_id,
-                len(batch),
-            )
-            return 0
-        with self._buffer_lock:
-            flushed_ids = {id(span) for span in batch}
-            self._ready_buffered_spans = [
-                span for span in self._ready_buffered_spans if id(span) not in flushed_ids
-            ]
-        return len(batch)
+            return len(batch)
 
     def _finish_buffered_span(self, span: AIRunTraceSpan, **values: Any) -> None:
         self._safe_update(span, buffered=True, **values)
@@ -371,16 +375,30 @@ class AIRunTracer:
         InnoDB X-lock on `ai_run_execution_leases(run_id)`, opening a second
         connection (`durable_db`) and running `SELECT ... FOR UPDATE` on the
         same row deadlocks against `self.db` until `innodb_lock_wait_timeout`.
-        Instead, verify ownership via the outer fence (reusing its X-lock) and
-        skip locking on `durable_db`. Outside an outer lock, install full
-        `inherited_execution_fence(self.db, durable_db)`.
+        Instead, verify ownership on `self.db` (reusing its X-lock) both before
+        writing AND via a `before_commit` hook on `durable_db` so slow writes
+        crossing lease expiry still fail closed without re-locking on a second
+        connection. Outside an outer lock, install full `inherited_execution_fence`.
         """
-        from contextlib import nullcontext
+        from contextlib import contextmanager
+        from sqlalchemy import event
 
         source_fence = self.db.info.get("ai_execution_fence")
         if source_fence is not None and getattr(source_fence, "holds_active_tx_lock", False):
-            source_fence.check(force=False)
-            return nullcontext()
+            @contextmanager
+            def _outer_fence_guard():
+                source_fence.check(force=False)
+
+                def _recheck_before_commit(_session: Session) -> None:
+                    source_fence.check(force=False)
+
+                event.listen(durable_db, "before_commit", _recheck_before_commit)
+                try:
+                    yield
+                finally:
+                    event.remove(durable_db, "before_commit", _recheck_before_commit)
+
+            return _outer_fence_guard()
         return inherited_execution_fence(self.db, durable_db)
 
     def _commit_durable_span(self, span: AIRunTraceSpan) -> None:

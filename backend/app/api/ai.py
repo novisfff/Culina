@@ -23,6 +23,7 @@ from app.models.domain import (
     AIConversation,
     AIConversationEvent,
     AIMessage,
+    AIRunExecutionLease,
     AIRunLLMExchange,
     AIRunEvent,
     AIRunTraceSpan,
@@ -643,16 +644,23 @@ async def stream_ai_timeline_events(
     family_id = membership.family_id
     user_id = user.id
     auth_session_id: str | None = None
+    auth_token_exp = None
     if credentials is not None:
         try:
-            auth_session_id = decode_access_token(credentials.credentials).session_id
-        except AccessTokenInvalid:
-            auth_session_id = None
+            claims = decode_access_token(credentials.credentials)
+            auth_session_id = claims.session_id
+            auth_token_exp = claims.expires_at
+        except AccessTokenInvalid as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "access_token_invalid", "message": "登录已失效，请重新登录"},
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
 
     db_bind = db.get_bind()
-    # Always release the request-scoped DB session BEFORE entering the long-lived
-    # async Live-Tail generator so idle SSE subscribers hold ZERO DB connections.
-    db.close()
+    # Always release the request-scoped DB session off the event loop BEFORE
+    # entering the long-lived async Live-Tail generator so idle SSE holds 0 DB connections.
+    await run_in_threadpool(db.close)
 
     def encode(event_dict: dict) -> str:
         projected = project_ai_timeline_event(event_dict, capabilities)
@@ -663,6 +671,8 @@ async def stream_ai_timeline_events(
         )
 
     def _verify_live_auth(short_db: Session) -> None:
+        if auth_token_exp is not None and utcnow() >= auth_token_exp:
+            raise PermissionError("登录已失效，请重新登录")
         active_membership = get_active_membership(short_db, user_id)
         if active_membership is None or active_membership.family_id != family_id:
             raise PermissionError("登录已失效，请重新登录")
@@ -728,12 +738,10 @@ async def stream_ai_timeline_events(
                 conversation_id=conversation_id,
                 capability="view",
             )
-            events = AITimelineService(short_db).replay(
-                family_id=family_id,
-                conversation_id=conversation_id,
-                after_sequence=after_seq,
-                limit=limit,
-            )
+            # Check active runs AND active execution leases BEFORE reading timeline
+            # events so READ COMMITTED / two-commit finalization can never miss
+            # a terminal event committed between the two queries.
+            now = utcnow()
             active_run_id = short_db.scalar(
                 select(AIAgentRun.id)
                 .where(
@@ -743,7 +751,28 @@ async def stream_ai_timeline_events(
                 )
                 .limit(1)
             )
-            return [event.to_dict() for event in events], active_run_id is not None
+            has_active_work = active_run_id is not None
+            if not has_active_work:
+                active_lease_run_id = short_db.scalar(
+                    select(AIRunExecutionLease.run_id)
+                    .join(AIAgentRun, AIAgentRun.id == AIRunExecutionLease.run_id)
+                    .where(
+                        AIAgentRun.family_id == family_id,
+                        AIAgentRun.conversation_id == conversation_id,
+                        AIRunExecutionLease.family_id == family_id,
+                        AIRunExecutionLease.worker_id.is_not(None),
+                        AIRunExecutionLease.lease_until > now,
+                    )
+                    .limit(1)
+                )
+                has_active_work = active_lease_run_id is not None
+            events = AITimelineService(short_db).replay(
+                family_id=family_id,
+                conversation_id=conversation_id,
+                after_sequence=after_seq,
+                limit=limit,
+            )
+            return [event.to_dict() for event in events], has_active_work
         finally:
             short_db.close()
 

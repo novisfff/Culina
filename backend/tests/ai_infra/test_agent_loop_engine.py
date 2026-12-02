@@ -902,3 +902,227 @@ def test_dispatcher_reraises_tool_budget_hard_stop_in_parallel_and_worker_pool_s
     finally:
         gate.set()
         pool.shutdown(wait=True)
+
+
+def test_recovery_pauses_on_pending_draft_and_strips_internal_revert_context() -> None:
+    from app.ai.harness.tape import find_existing_side_effect_receipt
+    from app.models.domain import AITaskDraft
+
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        with sf() as db:
+            append_tape_entry(
+                db,
+                family_id=family_id,
+                run_id=run_id,
+                conversation_id=conv_id,
+                step_index=1,
+                entry_type="assistant_turn",
+                role="assistant",
+                content_json={
+                    "text": "",
+                    "toolCalls": [
+                        {"id": "c_draft", "name": "shopping.create_draft", "modelName": "shopping_create_draft", "args": {}},
+                        {"id": "c_tail", "name": "food.search", "modelName": "food_search", "args": {}},
+                    ],
+                },
+            )
+            draft = AITaskDraft(
+                id="draft-pending-crash",
+                family_id=family_id,
+                conversation_id=conv_id,
+                source_run_id=run_id,
+                draft_type="shopping_list",
+                payload={"items": [{"name": "牛奶"}]},
+                payload_hash="h-pend",
+                idempotency_key="k-pend",
+                status="pending_confirmation",
+                ai_metadata={"sourceToolCallId": "c_draft"},
+            )
+            db.add(draft)
+            # Also seed an AIOperation with private revert_context to test receipt sanitization
+            draft_op = AITaskDraft(
+                id="draft-done-priv",
+                family_id=family_id,
+                conversation_id=conv_id,
+                source_run_id=run_id,
+                draft_type="shopping_list",
+                payload={},
+                payload_hash="h-priv",
+                idempotency_key="k-priv",
+                status="committed",
+                ai_metadata={"sourceToolCallId": "c_priv"},
+            )
+            db.add(draft_op)
+            db.flush()
+            db.add(
+                AIOperation(
+                    id="op-priv",
+                    family_id=family_id,
+                    draft_id=draft_op.id,
+                    run_id=run_id,
+                    operation_type="shopping_list.create",
+                    business_entity_type="shopping_list",
+                    business_entity_ids=["s1"],
+                    status="completed",
+                    idempotency_key=f"ai-draft:{draft_op.id}:1",
+                    result_json={
+                        "added": 1,
+                        "revert_context": {"secret": "internal"},
+                        "revert_adapter_key": "shopping_v1",
+                        "_internal": True,
+                    },
+                )
+            )
+            db.commit()
+
+            priv_receipt = find_existing_side_effect_receipt(
+                db,
+                family_id=family_id,
+                run_id=run_id,
+                tool_call_id="c_priv",
+            )
+            assert priv_receipt is not None
+            assert priv_receipt["result"] == {"added": 1}
+
+        executed: list[str] = []
+        provider = _ScriptedSingleTurnProvider([SingleTurnResult(text="should NOT be called")])
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "加牛奶",
+            tools_provider=lambda _s: [
+                _tool_def("shopping.create_draft", side_effect="draft", concurrency_mode="serial_stateful"),
+                _tool_def("food.search"),
+            ],
+            tool_handler=lambda n, _a, _p=None, cid=None: (executed.append(f"{n}:{cid}"), {})[1],
+        )
+        res = loop.run()
+        assert res.status == "waiting_approval"
+        assert res.pending_approval is not None and res.pending_approval["draftId"] == "draft-pending-crash"
+        assert executed == []
+        assert len(provider.requests) == 0
+
+        # Re-entering loop BEFORE an approval_outcome is appended MUST stay waiting_approval!
+        res_again = loop.run()
+        assert res_again.status == "waiting_approval"
+        assert len(provider.requests) == 0
+    finally:
+        engine_db.dispose()
+
+
+def test_tx_b_cancellation_lease_mismatch_long_call_id_and_pool_cancel_futures() -> None:
+    from threading import Event
+
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+
+        # 1. Mismatched lease MUST raise ValueError immediately
+        with pytest.raises(ValueError, match="ExecutionLease mismatch"):
+            AgentLoopEngine(
+                session_factory=sf,
+                provider=_ScriptedSingleTurnProvider([]),
+                lease=lease,
+                family_id="other-family",
+                run_id=run_id,
+                conversation_id=conv_id,
+                system_prompt_builder=lambda _s: "SYS",
+                user_input_builder=lambda _s: "x",
+                tools_provider=lambda _s: [],
+                tool_handler=lambda _n, _a, _p=None, _cid=None: {},
+            )
+
+        # 2. Cancellation committed during model turn stops at Tx B without dispatching tools
+        def cancel_during_turn(_idx: int, _req: SingleTurnRequest) -> None:
+            with sf() as db:
+                row = db.get(AIAgentRun, run_id)
+                assert row is not None
+                row.status = "cancelling"
+                db.commit()
+
+        executed: list[str] = []
+        provider = _ScriptedSingleTurnProvider(
+            [
+                SingleTurnResult(
+                    text="",
+                    tool_calls=[
+                        SingleTurnToolCall(id="x" * 150, name="recipe.search", model_name="recipe_search", args={})
+                    ],
+                )
+            ],
+            on_call=cancel_during_turn,
+        )
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "x",
+            tools_provider=lambda _s: [_tool_def("recipe.search")],
+            tool_handler=lambda n, _a, _p=None, _cid=None: (executed.append(n), {})[1],
+        )
+        res = loop.run()
+        assert res.status == "cancelled"
+        assert executed == []
+    finally:
+        engine_db.dispose()
+
+    # 3. Overlong (>128) or trailing-space provider tool_call_id is safely remapped before Tx B
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        provider = _ScriptedSingleTurnProvider(
+            [
+                SingleTurnResult(
+                    text="",
+                    tool_calls=[
+                        SingleTurnToolCall(id="a" * 140, name="recipe.search", model_name="recipe_search", args={}),
+                        SingleTurnToolCall(id="call_pad ", name="food.search", model_name="food_search", args={}),
+                    ],
+                ),
+                SingleTurnResult(text="完成"),
+            ]
+        )
+        loop = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "x",
+            tools_provider=lambda _s: [_tool_def("recipe.search"), _tool_def("food.search")],
+            tool_handler=lambda _n, _a, _p=None, _cid=None: {"ok": True},
+        )
+        res = loop.run()
+        assert res.status == "completed"
+        with sf() as probe:
+            tape = load_run_tape(probe, family_id=family_id, run_id=run_id)
+            result_ids = [e.tool_call_id for e in tape if e.entry_type == "tool_result"]
+            assert result_ids == ["tool_call_1", "tool_call_2"]
+    finally:
+        engine_db.dispose()
+
+    # 4. AIRunWorkerPool shutdown(cancel_futures=True) decrements active_count to 0 cleanly
+    gate = Event()
+    started = Event()
+    pool = AIRunWorkerPool(max_workers=1, max_queued=2)
+    f1 = pool.submit(lambda: (started.set(), gate.wait(timeout=5))[1])
+    assert started.wait(timeout=2)
+    f2 = pool.submit(lambda: "queued_to_cancel")
+    gate.set()
+    pool.shutdown(wait=True, cancel_futures=True)
+    assert f1.done()
+    assert f2.done()
+    assert pool.active_count == 0
