@@ -12,10 +12,6 @@
     overscroll-behavior: none;
   }
 
-  .page-glow {
-    display: none;
-  }
-
   .mobile-ingredient-detail-popover-panel .inventory-card-rich,
   .mobile-ingredient-detail-popover-panel .ingredient-related-row:has(.ingredient-detail-row-icon) {
     grid-template-columns: 24px minmax(0, 1fr) auto;
@@ -131,37 +127,39 @@
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
   }
 
   :is(.mobile-food-top-actions, .mobile-recipe-top-actions, .mobile-ingredient-top-actions, .mobile-log-top-actions, .mobile-dashboard-icon-actions, .mobile-family-top-actions) button {
     position: relative;
-    width: 38px;
-    height: 38px;
+    width: var(--tap-min);
+    min-width: var(--tap-min);
+    height: var(--tap-min);
+    min-height: var(--tap-min);
     display: grid;
     place-items: center;
     padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: transparent;
-    color: #18110d;
+    color: var(--text);
   }
 
   :is(.mobile-food-top-actions, .mobile-recipe-top-actions, .mobile-ingredient-top-actions, .mobile-log-top-actions, .mobile-dashboard-icon-actions, .mobile-family-top-actions) svg {
-    width: 26px;
-    height: 26px;
+    width: 20px;
+    height: 20px;
     stroke-width: 2;
   }
 
   :is(.mobile-food-top-actions, .mobile-recipe-top-actions, .mobile-ingredient-top-actions, .mobile-log-top-actions, .mobile-dashboard-icon-actions, .mobile-family-top-actions) i {
     position: absolute;
-    top: 7px;
-    right: 6px;
+    top: 8px;
+    right: 8px;
     width: 10px;
     height: 10px;
-    border: 2px solid #fff8f0;
-    border-radius: 999px;
-    background: #de7336;
+    border: 2px solid var(--bg);
+    border-radius: var(--radius-pill);
+    background: var(--accent);
   }
 
   :is(.mobile-food-top-actions, .mobile-recipe-top-actions, .mobile-ingredient-top-actions, .mobile-log-top-actions, .mobile-dashboard-icon-actions, .mobile-family-top-actions) .mobile-notification-center .app-notification-popover {

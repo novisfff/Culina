@@ -118,7 +118,7 @@ describe('WorkspaceOverlayShell', () => {
     expect(foundationStyles).not.toContain('.ui-form-actions-row');
     expect(uiKitStyles).toContain('grid-template-columns: repeat(6, minmax(0, 1fr));');
     expect(uiKitStyles).toContain('.workspace-modal > .workspace-overlay-footer > .workspace-overlay-footer-actions:has(.ui-form-actions[data-primary-placement="before-extra"])');
-    expect(uiKitStyles).toContain('@media (max-width: 900px)');
+    expect(uiKitStyles).toContain('@media (max-width: 1023px)');
     expect(uiKitStyles).toContain('.ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-primary');
     expect(uiKitStyles).toContain('button:nth-of-type(2):nth-last-of-type(2)');
     expect(mobileStyles).toContain('grid-template-columns: repeat(6, minmax(0, 1fr));');

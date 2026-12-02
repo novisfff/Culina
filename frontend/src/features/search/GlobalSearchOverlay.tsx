@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
 import type { SearchEntityType, SearchResultItem } from '../../api/types/search';
+import { messageFromApiError } from '../../app/appErrorModel';
 import { DashboardIcon } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
+import { StateBlock } from '../../components/ui-kit';
+import { useOverlayFocusLifecycle } from '../../components/ui-kit/useOverlayFocusLifecycle';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
 import { resolveAssetUrl } from '../../lib/assets';
 import { ModelUsageDegradationNotice, onsiteModelUsageOption } from '../model-usage/ModelUsageDegradationNotice';
@@ -28,15 +31,31 @@ export type GlobalSearchOverlayProps = {
 };
 
 function GlobalSearchResultRow(props: {
+  id: string;
   result: GlobalSearchResultView;
+  active: boolean;
+  onHighlight: () => void;
   onSelect: (selection: GlobalSearchSelection) => void;
 }) {
   const imageUrl = props.result.imageUrl ? resolveAssetUrl(props.result.imageUrl) ?? props.result.imageUrl : undefined;
+  const rowRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (props.active) {
+      rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [props.active]);
 
   return (
     <button
+      ref={rowRef}
+      id={props.id}
       type="button"
-      className={`global-search-result global-search-result-${props.result.tone}`}
+      role="option"
+      aria-selected={props.active}
+      className={`global-search-result global-search-result-${props.result.tone}${props.active ? ' is-active' : ''}`}
+      onMouseEnter={props.onHighlight}
+      onFocus={props.onHighlight}
       onClick={() =>
         props.onSelect({
           entityType: props.result.entityType,
@@ -76,23 +95,26 @@ function GlobalSearchResultRow(props: {
   );
 }
 
-export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {
+function GlobalSearchDialog(props: {
+  onClose: () => void;
+  onSelect: (selection: GlobalSearchSelection) => void;
+}) {
   const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listboxId = useId();
   const searchComposition = useSearchCompositionState();
   const searchValue = useDebouncedSearchValue(query, { isComposing: searchComposition.isComposing });
   const trimmedQuery = query.trim();
 
-  useLayoutEffect(() => {
-    if (!props.open) return;
-    inputRef.current?.focus({ preventScroll: true });
-  }, [props.open]);
-
-  useEffect(() => {
-    if (!props.open) {
-      setQuery('');
-    }
-  }, [props.open]);
+  useOverlayFocusLifecycle({
+    rootRef,
+    focusScopeRef: panelRef,
+    initialFocusRef: inputRef,
+    onClose: props.onClose,
+  });
 
   const searchQuery = useQuery({
     queryKey: queryKeys.search(searchValue, GLOBAL_SEARCH_SCOPES, GLOBAL_SEARCH_LIMIT, 0),
@@ -103,7 +125,7 @@ export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {
         limit: GLOBAL_SEARCH_LIMIT,
         offset: 0,
       }),
-    enabled: props.open && Boolean(searchValue),
+    enabled: Boolean(searchValue),
   });
 
   const searchDataMatchesCurrentQuery = Boolean(searchValue) && searchQuery.data?.query === searchValue;
@@ -114,32 +136,70 @@ export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {
   const isWaitingForDebounce = Boolean(trimmedQuery) && !searchValue;
   const isLoading = isWaitingForDebounce || searchQuery.isFetching;
   const hasResolvedSearch = searchDataMatchesCurrentQuery && Boolean(searchValue);
-  const showContent = hasResolvedSearch;
+  const hasSearchError = Boolean(searchValue) && searchQuery.isError && !searchQuery.isFetching;
+  const showContent = hasResolvedSearch || hasSearchError;
   const degradedNotice = onsiteModelUsageOption(searchQuery.data?.degradation_code, 'rerank');
 
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') {
-      props.onClose();
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [searchValue, results.length]);
+
+  const activeResult = activeIndex >= 0 && activeIndex < results.length ? results[activeIndex] : null;
+  const activeOptionId = activeResult ? `${listboxId}-option-${activeIndex}` : undefined;
+
+  function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (searchComposition.isComposing) return;
+    if (results.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setActiveIndex((current) => (current + 1) % results.length);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setActiveIndex((current) => (current <= 0 ? results.length - 1 : current - 1));
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setActiveIndex(0);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      setActiveIndex(results.length - 1);
+      return;
+    }
+    if (event.key === 'Enter' && activeResult) {
+      event.preventDefault();
+      props.onSelect({
+        entityType: activeResult.entityType,
+        entityId: activeResult.entityId,
+        item: activeResult.item,
+      });
     }
   }
 
-  if (!props.open) return null;
-
   return createPortal(
-    <div className="global-search-root" role="dialog" aria-modal="true" aria-label="全局搜索" onKeyDown={handleKeyDown}>
-      <button className="global-search-backdrop" type="button" aria-label="关闭全局搜索" onClick={props.onClose} />
-      <section className={showContent ? 'global-search-panel has-content' : 'global-search-panel'} aria-label="全局搜索">
+    <div ref={rootRef} className="global-search-root" role="dialog" aria-modal="true" aria-label="全局搜索">
+      <button className="global-search-backdrop" type="button" tabIndex={-1} aria-label="关闭全局搜索" onClick={props.onClose} />
+      <section ref={panelRef} className={showContent ? 'global-search-panel has-content' : 'global-search-panel'} aria-label="全局搜索">
         <div className="global-search-input-row">
           <span className="global-search-input-icon" aria-hidden="true">
             <DashboardIcon name="search" />
           </span>
           <input
             ref={inputRef}
-            autoFocus
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={showContent && results.length > 0}
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
             value={query}
             placeholder="搜索食材、食物、菜谱、餐食计划"
             aria-label="搜索食材、食物、菜谱、餐食计划"
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={handleInputKeyDown}
             onCompositionStart={searchComposition.onCompositionStart}
             onCompositionEnd={searchComposition.onCompositionEnd}
           />
@@ -147,7 +207,16 @@ export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {
             <span className="search-loading-indicator global-search-loading" aria-label="正在搜索" role="status" />
           )}
           {trimmedQuery && (
-            <button className="global-search-clear" type="button" aria-label="清空搜索" onClick={() => setQuery('')}>
+            <button
+              className="global-search-clear"
+              type="button"
+              aria-label="清空搜索"
+              onClick={() => {
+                setQuery('');
+                setActiveIndex(-1);
+                inputRef.current?.focus({ preventScroll: true });
+              }}
+            >
               <DashboardIcon name="x" />
             </button>
           )}
@@ -155,27 +224,47 @@ export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {
 
         {showContent && (
           <div className="global-search-content">
-            {searchDataMatchesCurrentQuery && searchQuery.data?.degraded && (
-              degradedNotice ? (
-                <ModelUsageDegradationNotice
-                  capability="rerank"
-                  code={searchQuery.data?.degradation_code}
-                />
-              ) : (
-                <p className="global-search-degraded">搜索结果可能不完整</p>
-              )
-            )}
-            {results.length > 0 && (
-              <div className="global-search-result-list" role="list" aria-label="搜索结果">
-                {results.map((result) => (
-                  <GlobalSearchResultRow key={result.id} result={result} onSelect={props.onSelect} />
-                ))}
-              </div>
-            )}
-            {hasResolvedSearch && results.length === 0 && (
-              <p className="global-search-empty" role="status">
-                没找到匹配内容
-              </p>
+            {hasSearchError ? (
+              <StateBlock
+                status="error"
+                className="global-search-error"
+                title="搜索暂时不可用"
+                description={messageFromApiError(searchQuery.error, '请检查网络连接后重试。')}
+                actionLabel="重试搜索"
+                onAction={() => void searchQuery.refetch()}
+              />
+            ) : (
+              <>
+                {searchDataMatchesCurrentQuery && searchQuery.data?.degraded && (
+                  degradedNotice ? (
+                    <ModelUsageDegradationNotice
+                      capability="rerank"
+                      code={searchQuery.data?.degradation_code}
+                    />
+                  ) : (
+                    <p className="global-search-degraded">搜索结果可能不完整</p>
+                  )
+                )}
+                {results.length > 0 && (
+                  <div id={listboxId} className="global-search-result-list" role="listbox" aria-label="搜索结果">
+                    {results.map((result, index) => (
+                      <GlobalSearchResultRow
+                        key={result.id}
+                        id={`${listboxId}-option-${index}`}
+                        result={result}
+                        active={index === activeIndex}
+                        onHighlight={() => setActiveIndex(index)}
+                        onSelect={props.onSelect}
+                      />
+                    ))}
+                  </div>
+                )}
+                {hasResolvedSearch && results.length === 0 && (
+                  <p className="global-search-empty" role="status">
+                    没找到匹配内容
+                  </p>
+                )}
+              </>
             )}
           </div>
         )}
@@ -183,4 +272,9 @@ export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {
     </div>,
     document.body
   );
+}
+
+export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {
+  if (!props.open) return null;
+  return <GlobalSearchDialog onClose={props.onClose} onSelect={props.onSelect} />;
 }

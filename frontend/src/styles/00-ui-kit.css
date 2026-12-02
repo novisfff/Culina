@@ -882,19 +882,19 @@
   font-size: 0.9375rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
 
 .ui-dropdown-select-option:hover,
 .ui-dropdown-select-option:focus-visible {
-  background: rgba(92, 67, 48, 0.045);
-  transform: translateX(3px);
-  color: #2f251e;
+  background: var(--surface-warm);
+  transform: translateX(2px);
+  color: var(--text);
 }
 
 .ui-dropdown-select-option.is-selected {
-  background: rgba(231, 118, 63, 0.07) !important;
-  color: #c75b28 !important;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .ui-dropdown-select-option-copy {
@@ -925,7 +925,7 @@
 
 .ui-dropdown-select-option-copy small {
   font-size: 0.78rem;
-  color: #7a6659;
+  color: var(--text-soft);
 }
 
 .ui-dropdown-select-option-mark {
@@ -935,8 +935,8 @@
   width: 14px;
   height: 14px;
   margin-right: 6px;
-  font-size: 0 !important;
-  color: transparent !important;
+  font-size: 0;
+  color: transparent;
 }
 
 .ui-dropdown-select-option-mark::after {
@@ -1269,7 +1269,7 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 1099px) {
+@media (max-width: 1023px) {
   .image-composer-intro-grid {
     grid-template-columns: 1fr;
     gap: 16px;
@@ -1484,29 +1484,29 @@
   min-height: var(--tap-min);
   max-height: var(--tap-min);
   padding: 0;
-  border-radius: 50% !important;
+  border-radius: var(--radius-pill);
   font-size: 1.05rem;
   overflow: hidden;
   white-space: nowrap;
   aspect-ratio: 1;
   line-height: 1;
-  background: #ffffff !important;
-  border: 1px solid rgba(92, 67, 48, 0.08) !important;
-  color: #5c4330 !important;
-  box-shadow: 0 4px 12px rgba(74, 54, 40, 0.03) !important;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  color: var(--text-soft);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease !important;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 
 .workspace-overlay-close:hover {
-  background: #faf8f5 !important;
-  border-color: rgba(92, 67, 48, 0.2) !important;
-  box-shadow: 0 6px 16px rgba(74, 54, 40, 0.06) !important;
-  transform: scale(1.04);
+  background: var(--bg);
+  border-color: var(--line-strong);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-md);
 }
 
 .workspace-overlay-close:active {
-  transform: scale(0.97);
+  transform: translateY(1px);
 }
 
 .workspace-overlay-close-icon {
@@ -1656,11 +1656,11 @@
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.solid-button, .ghost-button, .tertiary-button) {
   min-width: 120px;
   min-height: var(--control-height);
-  border-radius: 14px;
+  border-radius: var(--radius-sm);
   padding-inline: 22px;
-  font-size: 0.95rem;
+  font-size: var(--text-body);
   font-weight: 700;
-  transition: all 180ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+  transition: background-color var(--motion-normal) ease, border-color var(--motion-normal) ease, color var(--motion-normal) ease, box-shadow var(--motion-normal) ease, transform var(--motion-fast) ease;
 }
 
 .workspace-modal > .workspace-overlay-footer .ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-row :is(.solid-button, .ghost-button, .tertiary-button),
@@ -1690,29 +1690,29 @@
 .workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button,
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button {
   min-width: 156px;
-  background: linear-gradient(135deg, #e7763f 0%, #d26b33 100%) !important;
-  color: #ffffff !important;
-  border: 0 !important;
-  box-shadow: 0 6px 18px rgba(210, 107, 51, 0.18) !important;
+  background: var(--brand-button-bg);
+  color: var(--surface);
+  border: 0;
+  box-shadow: var(--brand-button-shadow);
 }
 
 .workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button.danger,
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button.danger {
-  background: linear-gradient(135deg, #e95a4b 0%, #c8382c 100%) !important;
-  box-shadow: 0 6px 18px rgba(200, 56, 44, 0.18) !important;
+  background: var(--danger);
+  box-shadow: var(--shadow-sm);
 }
 
 .workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button:hover,
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button:hover {
-  background: linear-gradient(135deg, #eb8451 0%, #db753d 100%) !important;
-  box-shadow: 0 8px 22px rgba(210, 107, 51, 0.28) !important;
+  background: var(--brand-button-bg-hover);
+  box-shadow: var(--brand-button-shadow-hover);
   transform: translateY(-1px);
 }
 
 .workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button.danger:hover,
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .solid-button.danger:hover {
-  background: linear-gradient(135deg, #ed6d60 0%, #d44337 100%) !important;
-  box-shadow: 0 8px 22px rgba(200, 56, 44, 0.28) !important;
+  background: var(--danger);
+  box-shadow: var(--shadow-md);
   transform: translateY(-1px);
 }
 
@@ -1723,16 +1723,18 @@
 
 .workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button),
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button) {
-  background: #ffffff !important;
-  border: 1px solid rgba(92, 67, 48, 0.16) !important;
-  color: #5c4330 !important;
-  box-shadow: 0 2px 6px rgba(74, 54, 40, 0.02) !important;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  color: var(--text-soft);
+  box-shadow: 0 1px 2px rgba(74, 54, 40, 0.03);
 }
 
 .workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button):hover,
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row :is(.ghost-button, .tertiary-button):hover {
-  background: #faf8f5 !important;
-  border-color: rgba(92, 67, 48, 0.28) !important;
+  background: var(--surface);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
 
@@ -1743,9 +1745,9 @@
 
 .workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .ui-form-actions-danger,
 .workspace-drawer > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row .ui-form-actions-danger {
-  border-color: rgba(217, 75, 61, 0.18) !important;
-  background: rgba(253, 235, 232, 0.74) !important;
-  color: #b84538 !important;
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .workspace-modal > .workspace-overlay-body {
@@ -1757,7 +1759,7 @@
   max-width: 100%;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1023px) {
   .workspace-modal > .workspace-overlay-footer > .workspace-overlay-footer-actions:has(.ui-form-actions),
   .workspace-drawer > .workspace-overlay-footer > .workspace-overlay-footer-actions:has(.ui-form-actions) {
     flex: 1 1 100%;
@@ -1969,10 +1971,10 @@
   width: 100%;
   height: var(--control-height);
   min-height: var(--control-height);
-  border: none !important;
-  outline: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
   padding: 0 12px;
   font-size: var(--text-md);
   font-weight: 700;
@@ -1986,7 +1988,7 @@
 .ui-quantity-unit-divider {
   width: 1px;
   height: 20px;
-  background: var(--line-soft, rgba(0, 0, 0, 0.08));
+  background: var(--line-soft);
   flex-shrink: 0;
 }
 
@@ -1996,14 +1998,14 @@
 }
 
 .ui-quantity-unit-select .ui-dropdown-select-trigger {
-  min-height: var(--control-height) !important;
-  height: var(--control-height) !important;
-  border: none !important;
-  outline: none !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  border-radius: 0 !important;
-  padding: 0 8px 0 10px !important;
+  min-height: var(--control-height);
+  height: var(--control-height);
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0 8px 0 10px;
   font-weight: 700;
 }
 
