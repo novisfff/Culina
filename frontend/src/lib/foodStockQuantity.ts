@@ -21,7 +21,8 @@ export function formatFoodStockAmount(value: number | null | undefined, unit: st
 
 export function parseFoodStockQuantity(
   value: string,
-  fieldLabel = '数量'
+  fieldLabel = '数量',
+  exactAllowedValue?: number | null
 ): { quantity: number | null; error: string | null } {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -30,6 +31,14 @@ export function parseFoodStockQuantity(
   const quantity = Number(trimmed);
   if (!Number.isFinite(quantity) || quantity <= 0) {
     return { quantity: null, error: `请输入大于 0 的${fieldLabel}。` };
+  }
+  if (
+    exactAllowedValue != null
+    && Number.isFinite(exactAllowedValue)
+    && FOOD_STOCK_TWO_DECIMAL_PATTERN.test(trimmed)
+    && Math.abs(quantity - Number(exactAllowedValue.toFixed(2))) < 1e-9
+  ) {
+    return { quantity: Number(exactAllowedValue.toFixed(2)), error: null };
   }
   if (!FOOD_STOCK_QUANTITY_PATTERN.test(trimmed)) {
     return { quantity: null, error: `${fieldLabel}最多保留 1 位小数。` };
@@ -72,9 +81,16 @@ export function resolveFoodStockDeductQuantity(
   if (availableQuantity === null || availableQuantity === undefined || availableQuantity <= 0) {
     return { quantity: null, error: '当前没有可扣减的库存。' };
   }
+  const exactAvailable = Number(availableQuantity.toFixed(2));
+  if (Math.abs(requestedQuantity - exactAvailable) < 1e-9) {
+    return { quantity: exactAvailable, error: null };
+  }
   const displayAvailable = normalizeFoodStockQuantity(availableQuantity);
   if (displayAvailable <= 0) {
-    return { quantity: null, error: '当前没有可扣减的库存。' };
+    return {
+      quantity: null,
+      error: `当前最多只能扣减 ${formatFoodStockEditableNumber(exactAvailable)} ${unit || '份'}。`,
+    };
   }
   if (requestedQuantity <= displayAvailable) {
     return { quantity: requestedQuantity, error: null };

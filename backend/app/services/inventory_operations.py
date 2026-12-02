@@ -23,6 +23,7 @@ from app.models.domain import Food, Ingredient, InventoryItem, InventoryOperatio
 from app.repos.inventory_operations import claim_inventory_operation
 from app.schemas.inventory_operations import InventoryOperationDisplaySummary
 from app.services.activity import log_activity
+from app.services.clock import today_for_family
 from app.services.food_inventory import (
     build_food_consumption_plan,
     ensure_legacy_food_stock_materialized,
@@ -1135,12 +1136,21 @@ def apply_inventory_quantity_operations(
             inventory_item_ids=inventory_item_ids,
         )
 
+    family_today = today_for_family(family_id)
+    food_today_by_id: dict[str, date] = {}
+    for operation in operations:
+        if _operation_target_type(operation) == "food":
+            op_food_id = str(operation["food_id"])
+            op_today = operation.get("today")
+            if isinstance(op_today, date) and op_food_id not in food_today_by_id:
+                food_today_by_id[op_food_id] = op_today
+
     for food_id in food_ids:
         ensure_legacy_food_stock_materialized(
             db,
             food=locked.foods[food_id],
             user_id=actor_user_id,
-            today=now.date(),
+            today=food_today_by_id.get(food_id, family_today),
         )
 
     # Consume/dispose without an explicit batch may span several rows. Lock and snapshot
@@ -1201,7 +1211,7 @@ def apply_inventory_quantity_operations(
                     food=food,
                     quantity=parsed_quantity,
                     unit=str(item.get("unit") or food_canonical_unit(food) or "份"),
-                    today=item.get("today") or now.date(),
+                    today=item.get("today") or family_today,
                     inventory_item_id=item.get("inventory_item_id"),
                     note=str(item.get("note") or ""),
                     already_locked=True,
@@ -1217,7 +1227,7 @@ def apply_inventory_quantity_operations(
                     quantity=parsed_quantity,
                     unit=str(item.get("unit") or food_canonical_unit(food) or "份"),
                     reason=str(item.get("reason") or "库存处理"),
-                    today=item.get("today") or now.date(),
+                    today=item.get("today") or family_today,
                     inventory_item_id=item.get("inventory_item_id"),
                     already_locked=True,
                     bump_parent=False,
@@ -1292,7 +1302,7 @@ def apply_inventory_quantity_operations(
         sync_food_legacy_stock_cache(
             db,
             food=food,
-            today=now.date(),
+            today=food_today_by_id.get(food_id, family_today),
             locked_batches=food_batches,
         )
         bump_food_collection(food, user_id=actor_user_id)

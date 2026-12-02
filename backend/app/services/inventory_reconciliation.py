@@ -492,6 +492,7 @@ def build_inventory_reconciliation(
                 food,
                 scoped_batches,
                 today=business_date,
+                check_stale_m2_backfill=False,
             )
             groups.append(
                 FoodReconciliationGroupOut(
@@ -1306,20 +1307,37 @@ def apply_inventory_reconciliation(
                         )
                 if group.action == "set_stock":
                     assert group.stock_quantity is not None
-                    try:
-                        validate_food_stock_quantity_precision(group.stock_quantity)
-                    except ValueError as exc:
-                        _raise_validation(
-                            str(exc),
-                            code="invalid_quantity",
-                            field="stock_quantity",
-                            entity_id=food.id,
-                        )
+                    current_food_summary = summarize_food_from_batches(
+                        food,
+                        effective_food_batches,
+                        today=business_date,
+                    )
+                    is_exact_two_decimal_echo = (
+                        group.stock_quantity > 0
+                        and group.stock_quantity == quantize_quantity(group.stock_quantity)
+                        and current_food_summary.total_quantity is not None
+                        and quantize_quantity(group.stock_quantity)
+                        == quantize_quantity(current_food_summary.total_quantity)
+                    )
+                    if not is_exact_two_decimal_echo:
+                        try:
+                            validate_food_stock_quantity_precision(group.stock_quantity)
+                        except ValueError as exc:
+                            _raise_validation(
+                                str(exc),
+                                code="invalid_quantity",
+                                field="stock_quantity",
+                                entity_id=food.id,
+                            )
                     canonical_unit = food_canonical_unit(food)
                     submitted_unit = normalize_unit_label(group.stock_unit) or canonical_unit or "份"
                     has_active_stock = has_any_active_batches or has_unmaterialized_legacy_stock
                     if group.stock_quantity > 0:
-                        qty_in_default = normalize_food_stock_quantity(group.stock_quantity)
+                        qty_in_default = (
+                            quantize_quantity(group.stock_quantity)
+                            if is_exact_two_decimal_echo
+                            else normalize_food_stock_quantity(group.stock_quantity)
+                        )
                         if (
                             canonical_unit
                             and submitted_unit != canonical_unit
@@ -1888,7 +1906,7 @@ def apply_inventory_reconciliation(
 
         else:  # group.action == "set_stock"
             assert group.stock_quantity is not None
-            qty = normalize_food_stock_quantity(group.stock_quantity)
+            qty = quantize_quantity(group.stock_quantity)
             current_items = list(all_items_for_food.get(food.id, []))
             if is_stale_m2_backfill_batch(food, current_items):
                 reconcile_stale_m2_backfill_batch(
@@ -2080,6 +2098,7 @@ def apply_inventory_reconciliation(
                         record_activity=False,
                         already_locked=True,
                         bump_parent=False,
+                        enforce_one_decimal=False,
                     )
                     current_items.append(new_item)
                     record_operation_line(

@@ -516,7 +516,9 @@ def read_inventory(context: ToolContext, *, limit: int = 80) -> list[InventoryIt
         )
     )
     return filter_out_stale_m2_food_backfill_items(
-        [item for item in items if _is_tracked_inventory_item(item)]
+        context.db,
+        family_id=context.family_id,
+        items=[item for item in items if _is_tracked_inventory_item(item)],
     )
 
 
@@ -547,7 +549,9 @@ def inventory_read_available_items(context: ToolContext, payload: dict[str, Any]
         )
     )
     items = filter_out_stale_m2_food_backfill_items(
-        [item for item in items if _is_tracked_inventory_item(item)]
+        context.db,
+        family_id=context.family_id,
+        items=[item for item in items if _is_tracked_inventory_item(item)],
     )
     states = list(
         context.db.scalars(
@@ -633,7 +637,9 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
         )
     )
     items = filter_out_stale_m2_food_backfill_items(
-        [item for item in items if _is_tracked_inventory_item(item)]
+        context.db,
+        family_id=context.family_id,
+        items=[item for item in items if _is_tracked_inventory_item(item)],
     )
     states = list(
         context.db.scalars(
@@ -712,7 +718,9 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
         )
     )
     items = filter_out_stale_m2_food_backfill_items(
-        [item for item in items if _is_tracked_inventory_item(item)]
+        context.db,
+        family_id=context.family_id,
+        items=[item for item in items if _is_tracked_inventory_item(item)],
     )
     states = list(
         context.db.scalars(
@@ -1045,7 +1053,9 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
         )
     )
     expiring_items = filter_out_stale_m2_food_backfill_items(
-        [item for item in expiring_items if _is_tracked_inventory_item(item)]
+        context.db,
+        family_id=context.family_id,
+        items=[item for item in expiring_items if _is_tracked_inventory_item(item)],
     )
     overview = build_inventory_overview(
         context.db,

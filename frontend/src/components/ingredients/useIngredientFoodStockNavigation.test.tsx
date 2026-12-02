@@ -78,6 +78,69 @@ describe('useIngredientFoodStockNavigation', () => {
         item: expect.objectContaining({
           id: 'food:inv-2',
           quantity: 7,
+          unit: '盒',
+          quantity_label: '7盒',
+        }),
+      }),
+    );
+  });
+
+  it('keeps food stock unit aligned with aggregated total quantity when batch unit differs from food stock_unit', () => {
+    const setQuickRecord = vi.fn();
+    const legacyBatchRow = {
+      id: 'food:inv-legacy',
+      source_type: 'food',
+      source_id: 'food-pack',
+      row_version: 2,
+      inventory_item_id: 'inv-legacy',
+      title: '苏打饼干',
+      category: '零食',
+      image: null,
+      quantity: 5,
+      unit: '盒',
+      quantity_label: '5盒',
+      quantity_tracking_mode: 'track_quantity',
+      status: 'fresh',
+      tone: 'stable',
+      expiry_date: '2026-12-20',
+      days_until_expiry: 18,
+      storage_location: '常温',
+      purchase_source: '山姆',
+      updated_at: '2026-12-02T00:00:00Z',
+      primary_action: 'record_meal',
+    } as const;
+    const food = {
+      id: 'food-pack',
+      family_id: 'fam-1',
+      name: '苏打饼干',
+      type: 'packaged',
+      category: '零食',
+      stock_quantity: 10,
+      stock_unit: '包',
+      default_unit: '包',
+      row_version: 2,
+    } as const;
+
+    const { result } = renderHook(() => useIngredientFoodStockNavigation({
+      unifiedInventoryItems: [legacyBatchRow as never],
+      foods: [food as never],
+      readyFoodOptions: [food as never],
+      lookupFood: vi.fn(),
+      setFoodStockAdjustDialog: vi.fn(),
+      setFoodStockDeductDialog: vi.fn(),
+      setQuickRecord,
+      mealBusinessDate: '2026-12-02',
+      showNotice: vi.fn(),
+      openShoppingOverlay: vi.fn(),
+    }));
+
+    act(() => result.current.handleRecordFoodStockMeal('food-pack', legacyBatchRow as never));
+    expect(setQuickRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        item: expect.objectContaining({
+          quantity: 10,
+          unit: '包',
+          quantity_label: '10包',
         }),
       }),
     );

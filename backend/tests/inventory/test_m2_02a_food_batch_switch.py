@@ -2065,3 +2065,234 @@ def test_stale_m2_01_backfill_row_reconciled_across_reads_and_writes(
             b2 = db.get(InventoryItem, deterministic_m2_food_batch_id("food-m2-upgrade-zeroed"))
             assert b1 is not None and b1.quantity == Decimal("2.00") and int(b1.row_version) == 2
             assert b2 is not None and remaining_quantity(b2) == Decimal("0.00") and int(b2.row_version) == 2
+
+
+def test_round2_regressions_filtered_m2_backfill_depleted_confirm_utc_date_and_unit_patch(
+    m2_02a_env: tuple[sessionmaker[Session], TestClient, dict[str, str]],
+) -> None:
+    """Cover Round 2 audit findings: filtered M2-01 multi-batch, depleted confirm, family today, omit-stock-unit PATCH, set_stock 2-dec echo."""
+    from app.ai.tools.catalog.inventory import read_inventory
+    from app.services.food_inventory import deterministic_m2_food_batch_id
+    from app.services.food_stock import apply_food_inventory_confirm
+
+    factory, client, ids = m2_02a_env
+    with patch("app.api.foods.today_for_family", return_value=TODAY), patch(
+        "app.services.food_inventory.today_for_family", return_value=TODAY
+    ), patch("app.api.inventory.today_for_family", return_value=TODAY), patch(
+        "app.ai.tools.catalog.inventory.today_for_family", return_value=TODAY
+    ):
+        # 1. PR-M2-01 migrated food (inv-food-<id>, row_version=1, 2 盒 expiring Dec 5 in 冷藏)
+        #    gets a 2nd batch (4 盒 expiring Dec 25 in 冷冻).
+        with factory() as db:
+            migrated = Food(
+                id="food-m2-multibatch",
+                family_id=ids["family_id"],
+                name="迁移多批鲜奶",
+                type=FoodType.PACKAGED.value,
+                category="乳制品",
+                stock_quantity=Decimal("2.00"),
+                stock_unit="盒",
+                default_unit="盒",
+                storage_location="冷藏",
+                default_storage="冷藏",
+                expiry_date=date(2026, 12, 5),
+                created_by=ids["user_id"],
+                updated_by=ids["user_id"],
+            )
+            migrated_batch = InventoryItem(
+                id=deterministic_m2_food_batch_id(migrated.id),
+                family_id=ids["family_id"],
+                target_type=InventoryTargetType.FOOD.value,
+                ingredient_id=None,
+                food_id=migrated.id,
+                quantity=Decimal("2.00"),
+                consumed_quantity=Decimal("0.00"),
+                disposed_quantity=Decimal("0.00"),
+                unit="盒",
+                entered_quantity=Decimal("2.00"),
+                entered_unit="盒",
+                status=InventoryStatus.FRESH,
+                purchase_date=TODAY,
+                expiry_date=date(2026, 12, 5),
+                storage_location="冷藏",
+                low_stock_threshold=Decimal("0"),
+                row_version=1,
+                created_by=ids["user_id"],
+                updated_by=ids["user_id"],
+            )
+            db.add_all([migrated, migrated_batch])
+            db.commit()
+
+        r_second = client.post(
+            "/api/foods/food-m2-multibatch/stock/restock",
+            json={
+                "expected_row_version": 1,
+                "quantity": 4,
+                "unit": "盒",
+                "expiry_date": "2026-12-25",
+                "storage_location": "冷冻",
+            },
+        )
+        assert r_second.status_code == 200, r_second.text
+        assert r_second.json()["stock_quantity"] == 6
+
+        # Filtered AI tools MUST NOT drop valid inv-food-<id> batch!
+        with factory() as db:
+            tool_ctx = ToolContext(
+                db=db,
+                family_id=ids["family_id"],
+                user_id=ids["user_id"],
+                conversation_id="conv-r2",
+                run_id="run-r2",
+            )
+            expiring = inventory_read_expiring_items(tool_ctx, {"days": 7, "limit": 20})
+            assert [item["inventoryItemId"] for item in expiring["items"]] == [
+                deterministic_m2_food_batch_id("food-m2-multibatch")
+            ]
+            summary = inventory_read_summary(tool_ctx, {"days": 7})
+            assert any(
+                item.get("inventoryItemId") == deterministic_m2_food_batch_id("food-m2-multibatch")
+                for item in summary["items"]
+            )
+            limited = read_inventory(tool_ctx, limit=1)
+            assert len(limited) == 1
+            assert limited[0].id == deterministic_m2_food_batch_id("food-m2-multibatch")
+
+        # Scoped reconciliation MUST aggregate ONLY scoped_batches (2 盒 in 冷藏, NOT 6 盒 in 冷冻)!
+        rec_fridge = client.get("/api/inventory/reconciliation?scope=refrigerated").json()
+        fridge_group = next(
+            g for g in rec_fridge["groups"] if g["kind"] == "food" and g["food_id"] == "food-m2-multibatch"
+        )
+        assert Decimal(str(fridge_group["stock_quantity"])) == Decimal("2.00")
+        assert fridge_group["storage_location"] == "冷藏"
+        assert len(fridge_group["batches"]) == 1
+
+        # 2. Depleted-batch confirm preserves Food.inventory_last_confirmed_at on summary reads.
+        dep = _create_packaged_milk(client, name="耗尽再确认奶")
+        r_d1 = client.post(
+            f"/api/foods/{dep['id']}/stock/restock",
+            json={"expected_row_version": 1, "quantity": 1, "unit": "盒", "storage_location": "冷藏"},
+        )
+        r_d2 = client.post(
+            f"/api/foods/{dep['id']}/stock/consume",
+            json={"expected_row_version": r_d1.json()["row_version"], "quantity": 1, "unit": "盒"},
+        )
+        assert r_d1.status_code == 200 and r_d2.status_code == 200
+        with factory() as db:
+            dep_food = db.get(Food, dep["id"])
+            assert dep_food is not None
+            apply_food_inventory_confirm(
+                db,
+                family_id=ids["family_id"],
+                user_id=ids["user_id"],
+                food=dep_food,
+            )
+            db.commit()
+            dep_summary = load_food_stock_summary(db, family_id=ids["family_id"], food=dep_food, today=TODAY)
+            assert dep_summary.last_confirmed_at is not None
+            assert dep_summary.last_confirmed_by == ids["user_id"]
+
+        # 3. apply_inventory_quantity_operations uses operation/family today (NOT UTC now.date()) for expiry cache sync!
+        tz_food = _create_packaged_milk(client, name="跨零点过期奶")
+        rt1 = client.post(
+            f"/api/foods/{tz_food['id']}/stock/restock",
+            json={"expected_row_version": 1, "quantity": 2, "unit": "盒", "expiry_date": "2026-12-02", "storage_location": "冷藏"},
+        )
+        rt2 = client.post(
+            f"/api/foods/{tz_food['id']}/stock/restock",
+            json={"expected_row_version": rt1.json()["row_version"], "quantity": 3, "unit": "盒", "expiry_date": "2026-12-10", "storage_location": "冷藏"},
+        )
+        assert rt1.status_code == 200 and rt2.status_code == 200
+        with factory() as db:
+            apply_inventory_quantity_operations(
+                db,
+                family_id=ids["family_id"],
+                actor_user_id=ids["user_id"],
+                operations=[
+                    {
+                        "operation_type": "consume",
+                        "target_type": "food",
+                        "food_id": tz_food["id"],
+                        "quantity": Decimal("1"),
+                        "unit": "盒",
+                        "today": date(2026, 12, 3),
+                    }
+                ],
+                client_request_id="qty-tz-business-date",
+                # 17:00 UTC on Dec 2 = 01:00 Asia/Shanghai on Dec 3!
+                now=datetime(2026, 12, 2, 17, 0, tzinfo=timezone.utc),
+            )
+            db.commit()
+            tz_after = db.get(Food, tz_food["id"])
+            assert tz_after is not None
+            # Dec 2 batch is expired on Dec 3 -> mirrored expiry_date MUST be usable Dec 10, NOT Dec 2!
+            assert tz_after.expiry_date == date(2026, 12, 10)
+
+        # 4. PATCH omitting stock_unit while switching default_unit="组" (1 盒 = 0.5 组) with stock_quantity=6 keeps 12 盒 (6 组)!
+        unit_food = _create_packaged_milk(client, name="省单位换主单位")
+        ru1 = client.post(
+            f"/api/foods/{unit_food['id']}/stock/restock",
+            json={"expected_row_version": 1, "quantity": 12, "unit": "盒", "storage_location": "冷藏"},
+        )
+        assert ru1.status_code == 200
+        patch_omit = client.patch(
+            f"/api/foods/{unit_food['id']}",
+            json={
+                "name": "省单位换主单位",
+                "type": "packaged",
+                "category": "乳制品",
+                "default_unit": "组",
+                "unit_conversions": [{"unit": "盒", "ratio_to_default": 0.5}],
+                "stock_quantity": 6,
+                "storage_location": "冷藏",
+                "expected_row_version": ru1.json()["row_version"],
+            },
+        )
+        assert patch_omit.status_code == 200, patch_omit.text
+        assert patch_omit.json()["stock_quantity"] == 6
+        assert patch_omit.json()["default_unit"] == "组"
+        with factory() as db:
+            batch = db.scalar(select(InventoryItem).where(InventoryItem.food_id == unit_food["id"]))
+            assert batch is not None and remaining_quantity(batch) == Decimal("12.00")
+
+        # 5. Legacy reconciliation set_stock echoing unchanged 2-decimal 1.25 succeeds (while new 2.25 still fails 422).
+        conv = client.post(
+            "/api/foods",
+            json={
+                "name": "盘点回传两位小数",
+                "type": "packaged",
+                "category": "烘焙",
+                "default_unit": "袋",
+                "default_storage": "常温",
+                "unit_conversions": [{"unit": "箱", "ratio_to_default": 2.5}],
+            },
+        ).json()
+        rc = client.post(
+            f"/api/foods/{conv['id']}/stock/restock",
+            json={"expected_row_version": 1, "quantity": 0.5, "unit": "箱", "storage_location": "常温"},
+        )
+        assert rc.status_code == 200 and rc.json()["stock_quantity"] == 1.25
+        rec_echo = client.post(
+            "/api/inventory/reconciliations",
+            json={
+                "client_request_id": "rec-legacy-set-stock-echo-125",
+                "scope": "all",
+                "groups": [
+                    {
+                        "kind": "food",
+                        "food_id": conv["id"],
+                        "expected_row_version": rc.json()["row_version"],
+                        "action": "set_stock",
+                        "stock_quantity": "1.25",
+                        "stock_unit": "袋",
+                        "expiry_date": "2026-12-30",
+                        "storage_location": "常温",
+                    }
+                ],
+            },
+        )
+        assert rec_echo.status_code == 200, rec_echo.text
+        with factory() as db:
+            conv_after = db.get(Food, conv["id"])
+            assert conv_after is not None and conv_after.stock_quantity == Decimal("1.25")
+            assert conv_after.expiry_date == date(2026, 12, 30)

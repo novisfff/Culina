@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.enums import (
@@ -124,21 +124,54 @@ def is_stale_m2_backfill_batch(food: Food, rows: list[InventoryItem]) -> bool:
     )
 
 
-def filter_out_stale_m2_food_backfill_items(items: list[InventoryItem]) -> list[InventoryItem]:
+def filter_out_stale_m2_food_backfill_items(
+    db: Session,
+    *,
+    family_id: str,
+    items: list[InventoryItem],
+) -> list[InventoryItem]:
     """Exclude untouched stale PR-M2-01 backfill rows from raw InventoryItem reads.
 
-    Foods whose only batch is a stale M2-01 backfill row are instead surfaced through the
-    legacy summary/overview fallback with their exact post-M2-01 ``foods.stock_*`` values
-    until the next write reconciles the batch in-place.
+    Verifies via a single batched ``GROUP BY food_id`` count query that any candidate
+    ``inv-food-<id>`` (``row_version == 1``) truly has only 1 total InventoryItem row
+    in the database before excluding it, so filtered/limited subsets (expiring, expired,
+    available, or ``limit`` queries) never drop a valid PR-M2-01 batch once a second
+    batch exists for the same food.
     """
-    food_rows_by_id: dict[str, list[InventoryItem]] = {}
+    candidates_by_food_id: dict[str, InventoryItem] = {}
     for item in items:
-        if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
-            food_rows_by_id.setdefault(item.food_id, []).append(item)
+        if (
+            item.target_type == InventoryTargetType.FOOD.value
+            and item.food_id
+            and item.food is not None
+            and item.id == deterministic_m2_food_batch_id(item.food_id)
+            and int(item.row_version) == 1
+            and item.consumed_quantity == 0
+            and item.disposed_quantity == 0
+        ):
+            candidates_by_food_id[item.food_id] = item
+    if not candidates_by_food_id:
+        return items
+
+    total_counts = {
+        str(food_id): int(count)
+        for food_id, count in db.execute(
+            select(InventoryItem.food_id, func.count(InventoryItem.id))
+            .where(
+                InventoryItem.family_id == family_id,
+                InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                InventoryItem.food_id.in_(sorted(candidates_by_food_id)),
+            )
+            .group_by(InventoryItem.food_id)
+        ).all()
+        if food_id is not None
+    }
     stale_item_ids: set[str] = set()
-    for rows in food_rows_by_id.values():
-        if len(rows) == 1 and rows[0].food is not None and is_stale_m2_backfill_batch(rows[0].food, rows):
-            stale_item_ids.add(rows[0].id)
+    for food_id, item in candidates_by_food_id.items():
+        if total_counts.get(food_id, 0) != 1:
+            continue
+        if item.food is not None and is_stale_m2_backfill_batch(item.food, [item]):
+            stale_item_ids.add(item.id)
     if not stale_item_ids:
         return items
     return [item for item in items if item.id not in stale_item_ids]
@@ -251,6 +284,7 @@ def summarize_food_from_batches(
     rows: list[InventoryItem],
     *,
     today: date,
+    check_stale_m2_backfill: bool = True,
 ) -> FoodStockSummary:
     if not is_food_stock_managed(food):
         return FoodStockSummary(
@@ -271,7 +305,7 @@ def summarize_food_from_batches(
             active_batches=(),
         )
 
-    if rows and not is_stale_m2_backfill_batch(food, rows):
+    if rows and (not check_stale_m2_backfill or not is_stale_m2_backfill_batch(food, rows)):
         active = [item for item in rows if remaining_quantity(item) > 0]
         active.sort(key=_fefo_sort_key)
         usable = [item for item in active if item.expiry_date is None or item.expiry_date >= today]
@@ -344,6 +378,16 @@ def summarize_food_from_batches(
             last_confirmed_at = None
             last_confirmed_by = None
             last_confirmation_source = None
+
+        # When all batches are depleted, empty-food confirm / set_stock(0) writes confirmation
+        # onto Food directly; surface whichever timestamp is newer so confirmation never disappears.
+        if not active and food.inventory_last_confirmed_at is not None:
+            if last_confirmed_at is None or _as_aware_dt(food.inventory_last_confirmed_at) >= _as_aware_dt(
+                last_confirmed_at
+            ):
+                last_confirmed_at = food.inventory_last_confirmed_at
+                last_confirmed_by = food.inventory_last_confirmed_by
+                last_confirmation_source = food.inventory_confirmation_source
 
         return FoodStockSummary(
             food_id=food.id,

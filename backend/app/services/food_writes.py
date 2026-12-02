@@ -612,6 +612,12 @@ def _sync_food_batches_on_update(
         return
 
     canonical_unit = food_canonical_unit(food) or "份"
+    raw_target_qty = food.stock_quantity
+    before_qty = (
+        quantize_quantity(before_summary.total_quantity)
+        if before_summary.total_quantity is not None
+        else None
+    )
     if has_submitted_stock_unit and submitted_stock_unit:
         qty_unit = submitted_stock_unit
     elif (
@@ -619,12 +625,15 @@ def _sync_food_batches_on_update(
         and before_summary.unit
         and before_summary.unit != canonical_unit
         and food.unit_conversions
+        and raw_target_qty is not None
+        and before_qty is not None
+        and quantize_quantity(raw_target_qty) == before_qty
     ):
+        # Caller omitted stock_unit while echoing the previous stock_quantity during a default_unit change.
         qty_unit = before_summary.unit
     else:
         qty_unit = canonical_unit
 
-    raw_target_qty = food.stock_quantity
     if (
         raw_target_qty is not None
         and raw_target_qty > Decimal("0")
@@ -641,11 +650,6 @@ def _sync_food_batches_on_update(
         except UnitConversionError as exc:
             raise FoodWriteValidationError(str(exc)) from exc
     target_qty = quantize_quantity(raw_target_qty) if raw_target_qty is not None else None
-    before_qty = (
-        quantize_quantity(before_summary.total_quantity)
-        if before_summary.total_quantity is not None
-        else None
-    )
     if active_batches:
         qty_changed = target_qty is None or target_qty != (before_qty or Decimal("0.00"))
     elif before_summary.active_batch_count > 0:

@@ -73,7 +73,9 @@ def load_agent_context(
         )
         # Historical not_track_quantity placeholders and non-stock-managed foods are excluded.
         inventory_items = filter_out_stale_m2_food_backfill_items(
-            [
+            db,
+            family_id=family_id,
+            items=[
                 item
                 for item in raw_items
                 if (
@@ -86,7 +88,7 @@ def load_agent_context(
                     and item.ingredient_id is not None
                     and (item.ingredient is None or tracks_quantity(item.ingredient))
                 )
-            ]
+            ],
         )
         presence_states = list(
             db.scalars(
