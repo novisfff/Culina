@@ -31,8 +31,8 @@ from app.models.domain import (
     ShoppingListItem,
     User,
 )
-from app.services.ai_operations.result_projection import hydrate_operation_result_server_now
-from app.services.ai_operations.status import normalize_draft_status, normalize_operation_status
+from app.services.ai_contracts.result_hydration import hydrate_operation_result_server_now
+from app.services.ai_contracts.status import normalize_draft_status, normalize_operation_status
 from app.services.food_stock_quantity import normalize_food_stock_quantity
 from app.services.ingredient_units import serialize_unit_conversions
 from app.services.media import signed_media_content_access, signed_media_variants

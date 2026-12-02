@@ -1,33 +1,57 @@
 from __future__ import annotations
 
 import ast
+from datetime import date, timedelta
+import os
 from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.ai.skills.registry import build_workspace_skill_registry
+from app.ai.tools.base import ToolContext
+from app.ai.tools.catalog.meal_plan import meal_plan_read_existing
+from app.ai.tools.registry import build_workspace_tool_registry
+from app.ai.workflows.orchestrator.profiles import (
+    MAIN_WORKSPACE_PROFILE,
+    profile_with_skill_route_hints,
+)
+from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
+from app.core.enums import FoodType, MealType
+from app.db.base import Base
+from app.models.domain import Family, Food, FoodPlanItem, User
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 APP_DIR = BACKEND_DIR / "app"
 
-BUSINESS_DOMAIN_ORM_MODELS = frozenset(
+# Explicit allowlist of AI runtime / harness ORM models that `app.ai.harness`
+# may import from `app.models.domain`. Every other ORM model (business domain,
+# auth, media, search, billing) is forbidden in `app.ai.harness` — all business
+# reads must go through Tools and all business writes through `ai_operations`.
+AI_HARNESS_ALLOWED_ORM_MODELS = frozenset(
     {
-        "Family",
-        "FamilyDietProfile",
-        "Food",
-        "FoodPlanItem",
-        "FoodScene",
-        "Ingredient",
-        "IngredientInventoryState",
-        "InventoryItem",
-        "InventoryOperation",
-        "MealLog",
-        "MealLogFood",
-        "Membership",
-        "Recipe",
-        "RecipeCookLog",
-        "RecipeIngredient",
-        "RecipeStep",
-        "ShoppingListItem",
-        "User",
+        "AIAgentRun",
+        "AIApprovalRequest",
+        "AIConversation",
+        "AIConversationEvent",
+        "AIMessage",
+        "AIOperation",
+        "AIRunCancelRequest",
+        "AIRunChangeset",
+        "AIRunEvent",
+        "AIRunExecutionLease",
+        "AIRunLLMExchange",
+        "AIRunSteerMessage",
+        "AIRunTapeEntry",
+        "AIRunTraceSpan",
+        "AITaskDraft",
+        "AIUserApproval",
+        "FamilyMemory",
     }
 )
 
@@ -56,8 +80,90 @@ def _resolve_import_from(module_name: str, is_package: bool, node: ast.ImportFro
     return ".".join(base)
 
 
+def _resolve_relative_target(module_name: str, is_package: bool, target: str) -> str:
+    if not target.startswith("."):
+        return target
+    dots = len(target) - len(target.lstrip("."))
+    rest = target[dots:]
+    package_parts = module_name.split(".") if is_package else module_name.split(".")[:-1]
+    up = dots - 1
+    if up > len(package_parts):
+        base: list[str] = []
+    elif up == 0:
+        base = package_parts
+    else:
+        base = package_parts[:-up]
+    if rest:
+        return ".".join([*base, rest]) if base else rest
+    return ".".join(base)
+
+
 def _matches_prefix(target: str, forbidden_prefixes: tuple[str, ...]) -> bool:
     return any(target == prefix or target.startswith(f"{prefix}.") for prefix in forbidden_prefixes)
+
+
+def _dynamic_import_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """Collect module aliases for `importlib` and direct aliases for `importlib.import_module`."""
+    importlib_modules: set[str] = set()
+    import_module_funcs: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "importlib":
+                    importlib_modules.add(alias.asname or "importlib")
+        elif isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            for alias in node.names:
+                if alias.name == "import_module":
+                    import_module_funcs.add(alias.asname or "import_module")
+    return importlib_modules, import_module_funcs
+
+
+def _extract_dynamic_import_call(
+    node: ast.Call,
+    *,
+    module_name: str,
+    is_package: bool,
+    importlib_modules: set[str],
+    import_module_funcs: set[str],
+) -> tuple[str, str] | None:
+    """Return `(resolved_target, display)` if `node` is an `importlib.import_module` or `__import__` call."""
+    callee: str | None = None
+    if isinstance(node.func, ast.Name):
+        if node.func.id == "__import__":
+            callee = "__import__"
+        elif node.func.id in import_module_funcs:
+            callee = node.func.id
+    elif isinstance(node.func, ast.Attribute):
+        if (
+            isinstance(node.func.value, ast.Name)
+            and node.func.value.id in importlib_modules
+            and node.func.attr == "import_module"
+        ):
+            callee = f"{node.func.value.id}.import_module"
+        elif (
+            isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "builtins"
+            and node.func.attr == "__import__"
+        ):
+            callee = "builtins.__import__"
+    if callee is None or not node.args:
+        return None
+    first = node.args[0]
+    if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
+        return ("<dynamic>", f"{callee}(<non-literal>)")
+    raw_target = first.value.strip()
+    if raw_target.startswith("."):
+        package_arg = node.args[1] if len(node.args) > 1 else next(
+            (kw.value for kw in node.keywords if kw.arg == "package"),
+            None,
+        )
+        if isinstance(package_arg, ast.Constant) and isinstance(package_arg.value, str):
+            resolved = _resolve_relative_target(package_arg.value, True, raw_target)
+        else:
+            resolved = _resolve_relative_target(module_name, is_package, raw_target)
+    else:
+        resolved = raw_target
+    return (resolved, f"{callee}({raw_target!r})")
 
 
 def collect_forbidden_imports_from_source(
@@ -67,8 +173,9 @@ def collect_forbidden_imports_from_source(
     is_package: bool,
     forbidden_prefixes: tuple[str, ...],
 ) -> list[tuple[int, str]]:
-    """Inspect all imports in source (including deferred function-body and relative imports)."""
+    """Inspect all static & dynamic imports in source (including deferred and relative imports)."""
     tree = ast.parse(source, filename=module_name)
+    importlib_modules, import_module_funcs = _dynamic_import_aliases(tree)
     violations: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -85,6 +192,18 @@ def collect_forbidden_imports_from_source(
                 candidate = f"{resolved}.{alias.name}" if resolved else alias.name
                 if _matches_prefix(candidate, forbidden_prefixes):
                     violations.append((node.lineno, f"from {resolved or '.'} import {alias.name}"))
+        elif isinstance(node, ast.Call):
+            dyn = _extract_dynamic_import_call(
+                node,
+                module_name=module_name,
+                is_package=is_package,
+                importlib_modules=importlib_modules,
+                import_module_funcs=import_module_funcs,
+            )
+            if dyn is not None:
+                resolved_target, display = dyn
+                if resolved_target == "<dynamic>" or _matches_prefix(resolved_target, forbidden_prefixes):
+                    violations.append((node.lineno, display))
     return sorted(violations)
 
 
@@ -115,15 +234,41 @@ def collect_harness_business_orm_violations_from_source(
     module_name: str,
     is_package: bool,
 ) -> list[tuple[int, str]]:
+    """Enforce allowlist-only ORM imports inside `app.ai.harness` (no whole-module or business-table imports)."""
     tree = ast.parse(source, filename=module_name)
+    importlib_modules, import_module_funcs = _dynamic_import_aliases(tree)
     violations: list[tuple[int, str]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if _matches_prefix(alias.name, ("app.models",)):
+                    violations.append((node.lineno, f"import {alias.name}"))
+        elif isinstance(node, ast.ImportFrom):
             resolved = _resolve_import_from(module_name, is_package, node)
-            if resolved in {"app.models", "app.models.domain"}:
+            if resolved == "app.models.domain":
                 for alias in node.names:
-                    if alias.name == "*" or alias.name in BUSINESS_DOMAIN_ORM_MODELS:
+                    if alias.name == "*" or alias.name not in AI_HARNESS_ALLOWED_ORM_MODELS:
                         violations.append((node.lineno, f"from {resolved} import {alias.name}"))
+            elif _matches_prefix(resolved, ("app.models",)):
+                for alias in node.names:
+                    violations.append((node.lineno, f"from {resolved} import {alias.name}"))
+            else:
+                for alias in node.names:
+                    candidate = f"{resolved}.{alias.name}" if resolved else alias.name
+                    if _matches_prefix(candidate, ("app.models",)):
+                        violations.append((node.lineno, f"from {resolved or '.'} import {alias.name}"))
+        elif isinstance(node, ast.Call):
+            dyn = _extract_dynamic_import_call(
+                node,
+                module_name=module_name,
+                is_package=is_package,
+                importlib_modules=importlib_modules,
+                import_module_funcs=import_module_funcs,
+            )
+            if dyn is not None:
+                resolved_target, display = dyn
+                if resolved_target == "<dynamic>" or _matches_prefix(resolved_target, ("app.models",)):
+                    violations.append((node.lineno, display))
     return sorted(violations)
 
 
@@ -151,8 +296,10 @@ def _python_files(target: Path) -> list[Path]:
     return sorted(path for path in target.rglob("*.py") if "__pycache__" not in path.parts)
 
 
-def test_ast_guard_detects_top_level_deferred_and_relative_violations() -> None:
+def test_ast_guard_detects_top_level_deferred_relative_and_dynamic_violations() -> None:
     sample = """
+import importlib
+from importlib import import_module as load_mod
 from ...ai.errors import AIConflictError
 from ... import ai
 from ..ai_operations.common import assert_row_version_matches
@@ -160,6 +307,9 @@ import app.ai.runtime.provider
 
 def deferred():
     from app.services.ai_operations.common import parse_expected_row_version
+    importlib.import_module("app.ai.errors")
+    load_mod("...ai.errors", __package__)
+    __import__("app.ai.runtime.provider")
     return parse_expected_row_version
 """
     hits = collect_forbidden_imports_from_source(
@@ -169,27 +319,83 @@ def deferred():
         forbidden_prefixes=("app.ai", "app.services.ai_operations"),
     )
     assert hits == [
-        (2, "from app.ai.errors import AIConflictError"),
-        (3, "from app import ai"),
-        (4, "from app.services.ai_operations.common import assert_row_version_matches"),
-        (5, "import app.ai.runtime.provider"),
-        (8, "from app.services.ai_operations.common import parse_expected_row_version"),
+        (4, "from app.ai.errors import AIConflictError"),
+        (5, "from app import ai"),
+        (6, "from app.services.ai_operations.common import assert_row_version_matches"),
+        (7, "import app.ai.runtime.provider"),
+        (10, "from app.services.ai_operations.common import parse_expected_row_version"),
+        (11, "importlib.import_module('app.ai.errors')"),
+        (12, "load_mod('...ai.errors')"),
+        (13, "__import__('app.ai.runtime.provider')"),
+    ]
+
+
+def test_ast_harness_guard_blocks_module_aliases_unlisted_business_tables_and_dynamic_imports() -> None:
+    sample = """
+import importlib
+import app.models.domain as domain
+from ...models import domain as rel_domain
+from app import models
+from app.models.domain import AIAgentRun, AIRunTapeEntry, Food, InventoryOperationLine, MealLogRecordOperation, MediaAsset
+from app.models.auth import AuthSession
+importlib.import_module("app.models.domain")
+"""
+    hits = collect_harness_business_orm_violations_from_source(
+        sample,
+        module_name="app.ai.harness.engine",
+        is_package=False,
+    )
+    assert hits == [
+        (3, "import app.models.domain"),
+        (4, "from app.models import domain"),
+        (5, "from app import models"),
+        (6, "from app.models.domain import Food"),
+        (6, "from app.models.domain import InventoryOperationLine"),
+        (6, "from app.models.domain import MealLogRecordOperation"),
+        (6, "from app.models.domain import MediaAsset"),
+        (7, "from app.models.auth import AuthSession"),
+        (8, "importlib.import_module('app.models.domain')"),
     ]
 
 
 def test_ai_contracts_reexports_preserve_class_and_lock_identity() -> None:
     from app.ai import draft_contracts as ai_draft_contracts
     from app.ai import errors as ai_errors
+    from app.ai.images import generation as ai_image_generation
     from app.ai.workflows import checkpoint as ai_checkpoint
+    from app.ai.workflows import conversation_access as ai_conversation_access
+    from app.ai.workflows.runner_support import human_input_resume_claim as ai_resume_claim
+    from app.ai.workflows.runner_support import timeline_reducer as ai_timeline_reducer
+    from app.ai.workflows.runner_support import timeline_types as ai_timeline_types
+    from app.services.ai_contracts import access as contract_access
     from app.services.ai_contracts import draft_contracts as contract_draft_contracts
     from app.services.ai_contracts import errors as contract_errors
+    from app.services.ai_contracts import image_requests as contract_image_requests
     from app.services.ai_contracts import locks as contract_locks
+    from app.services.ai_contracts import resume_claims as contract_resume_claims
+    from app.services.ai_contracts import timeline as contract_timeline
 
-    assert ai_errors.AIConflictError is contract_errors.AIConflictError
-    assert ai_errors.AIExecutionCancelled is contract_errors.AIExecutionCancelled
-    assert ai_errors.AutoExecutionBlockRequired is contract_errors.AutoExecutionBlockRequired
+    for error_name in (
+        "AIConflictError",
+        "AIExecutionCancelled",
+        "AIRuntimeFailurePersistenceError",
+        "ApprovalRequired",
+        "AutoExecutionBlockRequired",
+        "HumanInputRequired",
+        "ToolBudgetHardStop",
+        "ToolExecutionError",
+    ):
+        assert getattr(ai_errors, error_name) is getattr(contract_errors, error_name), error_name
+
     assert ai_draft_contracts.ClientContractUpgradeRequired is contract_draft_contracts.ClientContractUpgradeRequired
     assert ai_draft_contracts.DraftContractCapabilities is contract_draft_contracts.DraftContractCapabilities
+    assert ai_timeline_types.TimelineEvent is contract_timeline.TimelineEvent
+    assert ai_timeline_types.ConversationSnapshot is contract_timeline.ConversationSnapshot
+    assert ai_timeline_reducer.TimelineIntegrityError is contract_timeline.TimelineIntegrityError
+    assert ai_timeline_reducer.reduce_message_snapshot is contract_timeline.reduce_message_snapshot
+    assert ai_image_generation.ImageGenerationRequest is contract_image_requests.ImageGenerationRequest
+    assert ai_resume_claim.StreamResumeClaim is contract_resume_claims.StreamResumeClaim
+    assert ai_conversation_access.require_ai_run_access is contract_access.require_ai_run_access
     assert ai_checkpoint._SQLITE_CHECKPOINT_LOCK is contract_locks.SHARED_SQLITE_WRITE_LOCK
 
 
@@ -208,6 +414,43 @@ def test_ai_contracts_has_no_reverse_imports_into_ai_or_ai_operations() -> None:
         ),
     )
     assert violations == [], "Forbidden imports in app.services.ai_contracts:\n" + "\n".join(violations)
+
+
+def test_ai_contracts_cold_import_does_not_load_ai_or_ai_operations() -> None:
+    env = {**os.environ, "PYTHONPATH": str(BACKEND_DIR), "PYTHONDONTWRITEBYTECODE": "1"}
+    script = """
+import importlib, sys
+for mod in (
+    "app.services.ai_contracts",
+    "app.services.ai_contracts.draft_validation",
+    "app.services.ai_contracts.inventory_projections",
+    "app.services.ai_contracts.result_hydration",
+    "app.services.ai_contracts.status",
+):
+    importlib.import_module(mod)
+forbidden = sorted(
+    name
+    for name in sys.modules
+    if name == "app.ai"
+    or name.startswith("app.ai.")
+    or name == "app.services.ai_operations"
+    or name.startswith("app.services.ai_operations.")
+    or name == "app.services.ai_auto_execution"
+    or name.startswith("app.services.ai_auto_execution.")
+    or name == "app.services.ai_revert"
+    or name.startswith("app.services.ai_revert.")
+)
+assert forbidden == [], f"Transitive forbidden modules loaded: {forbidden}"
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(BACKEND_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"stdout={result.stdout}\nstderr={result.stderr}"
 
 
 def test_ai_service_layers_never_import_app_ai() -> None:
@@ -236,28 +479,85 @@ def test_ai_harness_never_imports_business_domain_orm_models() -> None:
 
 
 def test_meal_log_skill_exposes_meal_plan_read_tools_and_followup_contract() -> None:
-    manifest = build_workspace_skill_registry().get("meal_log").manifest
+    registry = build_workspace_skill_registry()
+    manifest = registry.get("meal_log").manifest
     assert "meal_plan" in manifest.context_policy
     assert "meal_plan.read_existing" in manifest.tools
     assert "meal_plan.read_by_id" in manifest.tools
     assert "meal_plan.read_existing" in manifest.completion_policy.followup_required_tools
     assert "meal_plan.read_by_id" in manifest.completion_policy.followup_required_tools
 
-
-def test_ast_harness_guard_detects_business_orm_imports() -> None:
-    sample = """
-from app.models.domain import AIAgentRun, Food
-from ...models.domain import InventoryItem
-"""
-    hits = collect_harness_business_orm_violations_from_source(
-        sample,
-        module_name="app.ai.harness.engine",
-        is_package=False,
+    # When both meal_plan and meal_log are active (e.g. "安排并记录"), shared read tools
+    # must not prematurely push the model to emit a meal_log draft before meal_plan settles.
+    manager = SkillInjectionManager(registry)
+    fake_context = SimpleNamespace(tool_executor=SimpleNamespace(registry=build_workspace_tool_registry()))
+    tool_defs, _ = manager.tool_definitions(
+        ["meal_plan", "meal_log"],
+        fake_context,  # type: ignore[arg-type]
+        MAIN_WORKSPACE_PROFILE.capability_policy,
     )
-    assert hits == [
-        (2, "from app.models.domain import Food"),
-        (3, "from app.models.domain import InventoryItem"),
-    ]
+    definitions = {definition.name: definition for definition in tool_defs}
+    assert "生成或更新 meal_log 草稿" not in definitions["meal_plan.read_by_id"].followup_hint
+    assert "生成 meal_log 草稿" not in definitions["meal_plan.read_existing"].followup_hint
+
+
+def test_meal_plan_read_existing_supports_historical_plan_date_and_ids_for_meal_log() -> None:
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    fixed_today = date(2026, 12, 2)
+    yesterday = fixed_today - timedelta(days=1)
+
+    with Session(engine) as db:
+        family = Family(id="family-hist", name="测试家庭")
+        user = User(id="user-hist", username="hist_user", display_name="小厨", email="hist@example.com")
+        food = Food(
+            id="food-hist",
+            family_id=family.id,
+            name="番茄炒蛋",
+            type=FoodType.READY_MADE,
+            category="家常菜",
+        )
+        past_plan = FoodPlanItem(
+            id="plan-yesterday",
+            family_id=family.id,
+            food_id=food.id,
+            plan_date=yesterday,
+            meal_type=MealType.DINNER,
+            status="planned",
+        )
+        today_plan = FoodPlanItem(
+            id="plan-today",
+            family_id=family.id,
+            food_id=food.id,
+            plan_date=fixed_today,
+            meal_type=MealType.DINNER,
+            status="planned",
+        )
+        db.add_all([family, user, food, past_plan, today_plan])
+        db.commit()
+        past_plan.note = "少放油"
+        db.commit()
+
+        ctx = ToolContext(
+            db=db,
+            family_id=family.id,
+            user_id=user.id,
+            conversation_id="conv-hist",
+            run_id="run-hist",
+        )
+        with patch("app.ai.tools.catalog.meal_plan.today_for_family", return_value=fixed_today):
+            default_res = meal_plan_read_existing(ctx, {})
+            by_date_res = meal_plan_read_existing(ctx, {"planDate": yesterday.isoformat(), "mealType": "dinner"})
+            by_id_res = meal_plan_read_existing(ctx, {"ids": ["plan-yesterday"]})
+
+        assert [item["id"] for item in default_res["items"]] == ["plan-today"]
+        assert [item["id"] for item in by_date_res["items"]] == ["plan-yesterday"]
+        assert by_date_res["items"][0]["rowVersion"] == 2
+        assert [item["id"] for item in by_id_res["items"]] == ["plan-yesterday"]
 
 
 def test_takeout_dinner_planning_routes_to_meal_plan_without_food_profile_conflict() -> None:
@@ -273,6 +573,13 @@ def test_takeout_dinner_planning_routes_to_meal_plan_without_food_profile_confli
     assert "把这个外卖安排为今天晚餐并记录已吃" not in food_profile.routing.include_examples
     assert any(rule.get("with") == "meal_plan" and rule.get("route_to") == "meal_plan" for rule in food_profile.routing.conflict_rules)
 
+    assert "安排外卖晚餐" in meal_plan.route_hints
+    assert "外卖安排" in meal_plan.route_hints
     assert "把棒约翰意面安排为今天晚餐" in meal_plan.routing.include_examples
     assert "把这个外卖安排为今天晚餐并记录已吃" in meal_plan.routing.include_examples
     assert any(rule.get("with") == "food_profile" and rule.get("route_to") == "food_profile" for rule in meal_plan.routing.conflict_rules)
+
+    profile = profile_with_skill_route_hints(MAIN_WORKSPACE_PROFILE, registry)
+    for hint in ("安排外卖晚餐", "外卖安排"):
+        assert profile.initial_skill_keys_for(quick_task=hint, subject=None) == ["meal_plan"]
+        assert profile.initial_skill_keys_for(quick_task=None, subject={"extra": {"routeHint": hint}}) == ["meal_plan"]

@@ -526,7 +526,8 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
 
         with (
             patch("app.services.media.get_settings", return_value=quota_settings),
-            patch("app.ai.images.jobs.FamilyModelConfigurationResolver", FakeFamilyImageResolver),
+            patch("app.services.ai_image_enqueue.FamilyModelConfigurationResolver", FakeFamilyImageResolver),
+            patch("app.services.ai_operations.image_jobs.enqueue_image_generation") as mock_enqueue,
             self.SessionLocal() as db,
         ):
             skipped_job = enqueue_ai_entity_image_generation(
@@ -539,6 +540,32 @@ class AiImageJobApiTimestampTestCase(unittest.TestCase):
                 target_entity_id="food-1",
             )
         self.assertIsNone(skipped_job)
+        mock_enqueue.assert_not_called()
+
+        # Control: when quota is available and image capability is configured, the same entrypoint enqueues.
+        ample_quota_settings = SimpleNamespace(
+            media_family_quota_bytes=10_000_000,
+            media_storage_backend="local",
+            media_local_root="/tmp/culina-quota-unused",
+        )
+        with (
+            patch("app.services.media.get_settings", return_value=ample_quota_settings),
+            patch("app.services.ai_image_enqueue.FamilyModelConfigurationResolver", FakeFamilyImageResolver),
+            self.SessionLocal() as db,
+        ):
+            enqueued_job = enqueue_ai_entity_image_generation(
+                db,
+                family_id="family-test",
+                user_id="user-test",
+                request=build_food_image_request({"name": "番茄炒蛋"}),
+                media_ids=[],
+                target_entity_type="food",
+                target_entity_id="food-1",
+            )
+            self.assertIsNotNone(enqueued_job)
+            assert enqueued_job is not None
+            self.assertEqual(enqueued_job.status, "queued")
+            db.rollback()
 
         # A job enqueued before quota filled must fail before calling the paid provider,
         # remain retryable (confirmed_not_executed), and reject retry while still over quota.

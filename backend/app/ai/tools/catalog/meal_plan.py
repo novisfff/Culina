@@ -125,11 +125,10 @@ def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> di
     statement = (
         select(FoodPlanItem)
         .options(selectinload(FoodPlanItem.food).selectinload(Food.recipe))
-        .where(
-            FoodPlanItem.family_id == context.family_id,
-            FoodPlanItem.plan_date >= today,
-        )
+        .where(FoodPlanItem.family_id == context.family_id)
     )
+    if not plan_date and not ids:
+        statement = statement.where(FoodPlanItem.plan_date >= today)
     if ids:
         statement = statement.where(FoodPlanItem.id.in_(ids))
     if meal_type:

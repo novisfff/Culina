@@ -43,6 +43,8 @@ route_hints:
 - meal_plan
 - meal_planning
 - today_recommendation
+- 安排外卖晚餐
+- 外卖安排
 approval_policy: draft_then_policy
 tool_budget:
   max_tool_calls: 28

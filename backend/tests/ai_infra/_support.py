@@ -2113,6 +2113,7 @@ class AIEvalContext:
             "recipe.read_by_id": {"id": subject.get("recipeId") or self.aliases["tomato_egg_recipe"]},
             "food.read_by_id": {"id": subject.get("foodId") or self.aliases["dumpling"]},
             "meal_log.read_by_id": {"id": subject.get("mealLogId") or self.aliases["meal_log"]},
+            "meal_plan.read_existing": {"planDate": today, "mealType": "dinner", "limit": 10},
             "ingredient.read_by_id": {"id": subject.get("ingredientId") or self.aliases["tomato"]},
             "recipe.preview_cook": {"recipeId": subject.get("recipeId") or self.aliases["tomato_egg_recipe"], "servings": 2},
             "human.request_input": {"question": "请选择具体食物", "inputMode": "choice", "options": [{"id": self.aliases["dumpling"], "label": "速冻饺子"}], "required": True},
