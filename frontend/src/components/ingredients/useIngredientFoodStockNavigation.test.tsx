@@ -14,4 +14,72 @@ describe('useIngredientFoodStockNavigation', () => {
     act(() => result.current.handleOpenFoodStockFromInventory('missing-food'));
     expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' }));
   });
+
+  it('uses the clicked multi-batch overview row for restock prefill and totals available stock for FEFO deduction', () => {
+    const setFoodStockAdjustDialog = vi.fn();
+    const setFoodStockDeductDialog = vi.fn();
+    const batch1 = {
+      id: 'food:inv-1',
+      source_type: 'food',
+      source_id: 'food-milk',
+      row_version: 3,
+      inventory_item_id: 'inv-1',
+      title: '鲜奶',
+      category: '乳制品',
+      image: null,
+      quantity: 1,
+      unit: '盒',
+      quantity_label: '1盒',
+      quantity_tracking_mode: 'track_quantity',
+      status: 'fresh',
+      tone: 'warning',
+      expiry_date: '2026-12-04',
+      days_until_expiry: 2,
+      storage_location: '冷藏',
+      purchase_source: '盒马',
+      updated_at: '2026-12-02T00:00:00Z',
+      primary_action: 'record_meal',
+    } as const;
+    const batch2 = {
+      ...batch1,
+      id: 'food:inv-2',
+      inventory_item_id: 'inv-2',
+      quantity: 6,
+      quantity_label: '6盒',
+      tone: 'stable',
+      expiry_date: '2026-12-20',
+      days_until_expiry: 18,
+    } as const;
+
+    const { result } = renderHook(() => useIngredientFoodStockNavigation({
+      unifiedInventoryItems: [batch1 as never, batch2 as never],
+      foods: [],
+      readyFoodOptions: [],
+      lookupFood: vi.fn(),
+      setFoodStockAdjustDialog,
+      setFoodStockDeductDialog,
+      setQuickRecord: vi.fn(),
+      mealBusinessDate: '2026-12-02',
+      showNotice: vi.fn(),
+      openShoppingOverlay: vi.fn(),
+    }));
+
+    act(() => result.current.handleOpenFoodStockFromInventory('food-milk', batch2 as never));
+    expect(setFoodStockAdjustDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        item: batch2,
+        expiryDate: '2026-12-20',
+      }),
+    );
+
+    act(() => result.current.handleRecordFoodStockMeal('food-milk', batch2 as never));
+    expect(setFoodStockDeductDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        item: expect.objectContaining({
+          id: 'food:inv-2',
+          quantity: 7,
+        }),
+      }),
+    );
+  });
 });

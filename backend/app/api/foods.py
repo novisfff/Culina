@@ -632,17 +632,21 @@ def restock_food_stock(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    food = _require_food_for_stock(db, family_id=membership.family_id, food_id=food_id)
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    food = _require_food_for_stock(db, family_id=family_id, food_id=food_id)
     _require_expected_food_version(food, payload.expected_row_version)
     try:
         create_food_inventory_batch(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             food=food,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
-            purchase_date=today_for_family(membership.family_id),
+            purchase_date=today_for_family(family_id),
             expiry_date=payload.expiry_date,
             purchase_source=payload.purchase_source,
             storage_location=payload.storage_location,
@@ -652,8 +656,8 @@ def restock_food_stock(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=membership.family_id, food=food)
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
     return serialize_food(food, media_map, stock_summary=stock_summary)
 
 
@@ -665,25 +669,29 @@ def consume_food_stock(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    food = _require_food_for_stock(db, family_id=membership.family_id, food_id=food_id)
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    food = _require_food_for_stock(db, family_id=family_id, food_id=food_id)
     _require_expected_food_version(food, payload.expected_row_version)
     try:
         consume_food_inventory(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             food=food,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
-            today=today_for_family(membership.family_id),
+            today=today_for_family(family_id),
             note=payload.note,
             already_locked=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=membership.family_id, food=food)
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
     return serialize_food(food, media_map, stock_summary=stock_summary)
 
 
@@ -695,23 +703,27 @@ def dispose_food_stock(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    food = _require_food_for_stock(db, family_id=membership.family_id, food_id=food_id)
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    food = _require_food_for_stock(db, family_id=family_id, food_id=food_id)
     _require_expected_food_version(food, payload.expected_row_version)
     try:
         dispose_food_inventory_quantity(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             food=food,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
             reason=payload.reason,
-            today=today_for_family(membership.family_id),
+            today=today_for_family(family_id),
             already_locked=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=membership.family_id, food=food)
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
     return serialize_food(food, media_map, stock_summary=stock_summary)

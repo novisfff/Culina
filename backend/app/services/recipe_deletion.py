@@ -60,22 +60,37 @@ def food_has_history(db: Session, *, food_id: str) -> bool:
 
 def food_has_active_inventory(db: Session, *, food_id: str, family_id: str | None = None) -> bool:
     """Return True when a food still has active (remaining > 0) InventoryItem batches."""
-    stmt = select(InventoryItem.id).where(
-        InventoryItem.target_type == InventoryTargetType.FOOD.value,
-        InventoryItem.food_id == food_id,
-        InventoryItem.quantity - InventoryItem.consumed_quantity - InventoryItem.disposed_quantity > 0,
-    )
-    if family_id is not None:
-        stmt = stmt.where(InventoryItem.family_id == family_id)
-    return db.scalar(stmt.limit(1).with_for_update()) is not None
+    from decimal import Decimal
+    from app.services.food_inventory import is_stale_m2_backfill_batch, lock_food_inventory_batches
+    from app.services.inventory_usage import remaining_quantity
+
+    resolved_family_id = family_id
+    if resolved_family_id is None:
+        resolved_family_id = db.scalar(select(Food.family_id).where(Food.id == food_id))
+    if resolved_family_id is not None:
+        batches = lock_food_inventory_batches(
+            db,
+            family_id=resolved_family_id,
+            food_ids=[food_id],
+        )
+        if batches:
+            food = db.get(Food, food_id)
+            if food is not None and is_stale_m2_backfill_batch(food, batches):
+                return food.stock_quantity is not None and Decimal(str(food.stock_quantity)) > 0
+            return any(remaining_quantity(item) > 0 for item in batches)
+    return False
 
 
 def assert_food_deletable(db: Session, *, food_id: str, family_id: str | None = None) -> None:
-    """Raise FoodHasHistoryError when deleting would cascade-destroy history or active stock."""
-    if food_has_history(db, food_id=food_id):
-        raise FoodHasHistoryError()
+    """Raise FoodHasHistoryError when deleting would cascade-destroy history or active stock.
+
+    Checks InventoryItem BEFORE MealLogFood/FoodPlanItem to obey global lock order
+    (Food -> InventoryItem -> MealLog -> FoodPlanItem).
+    """
     if food_has_active_inventory(db, food_id=food_id, family_id=family_id):
         raise FoodHasHistoryError("该食物仍有在库库存批次，暂时不能删除")
+    if food_has_history(db, food_id=food_id):
+        raise FoodHasHistoryError()
 
 
 def lock_recipe_deletion_target(

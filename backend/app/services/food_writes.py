@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, FoodType, InventoryTargetType
 from app.core.utils import create_id
-from app.models.domain import Food, Ingredient, InventoryItem
+from app.models.domain import Food, Ingredient, InventoryItem, ShoppingListItem
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.activity import log_activity
 from app.services.clock import today_for_family
@@ -20,7 +20,10 @@ from app.services.food_inventory import (
     food_batch_status_for_storage,
     food_canonical_storage,
     food_canonical_unit,
+    food_item_remaining_in_default,
     is_food_stock_managed,
+    lock_food_inventory_batches,
+    reconcile_stale_m2_backfill_batch,
     summarize_food_from_batches,
     sync_food_legacy_stock_cache,
 )
@@ -32,6 +35,7 @@ from app.services.food_stock_quantity import (
 from app.services.ingredient_units import (
     UnitConversionError,
     convert_quantity_to_default_unit,
+    get_supported_units,
     normalize_unit_label,
     quantize_quantity,
     validate_unit_conversions,
@@ -39,6 +43,7 @@ from app.services.ingredient_units import (
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     lock_inventory_targets,
+    probe_committed_mysql_ids,
 )
 from app.services.inventory_usage import remaining_quantity
 from app.services.inventory_versions import require_expected_version
@@ -100,10 +105,20 @@ def validate_synced_food_update_payload(
         raise FoodWriteValidationError(SYNCED_SELF_MADE_MESSAGE)
 
 
-def resolve_food_stock_quantity(value: float | Decimal | None) -> Decimal | None:
+def resolve_food_stock_quantity(
+    value: float | Decimal | None,
+    *,
+    allow_exact_two_decimal: Decimal | None = None,
+) -> Decimal | None:
     if value is None:
         return None
     quantity = Decimal(str(value))
+    if (
+        allow_exact_two_decimal is not None
+        and quantity == quantize_quantity(quantity)
+        and quantize_quantity(quantity) == quantize_quantity(allow_exact_two_decimal)
+    ):
+        return quantize_quantity(quantity)
     try:
         validate_food_stock_quantity_precision(quantity, field_label="剩余数量")
     except ValueError as exc:
@@ -231,6 +246,7 @@ def _apply_food_payload(
     *,
     is_create: bool,
     preserve_ready_storage_when_blank: bool = False,
+    allow_exact_two_decimal_stock: Decimal | None = None,
 ) -> None:
     fields_set = payload.model_fields_set
     next_type = _food_type_value(payload.type)
@@ -254,7 +270,10 @@ def _apply_food_payload(
     food.rating = payload.rating
     food.repurchase = payload.repurchase
     food.expiry_date = payload.expiry_date
-    food.stock_quantity = resolve_food_stock_quantity(payload.stock_quantity)
+    food.stock_quantity = resolve_food_stock_quantity(
+        payload.stock_quantity,
+        allow_exact_two_decimal=allow_exact_two_decimal_stock,
+    )
 
     prev_default_unit = (food.default_unit or "").strip()
     existing_conversion_units = {
@@ -263,14 +282,29 @@ def _apply_food_payload(
         if isinstance(entry, dict) and entry.get("unit")
     }
     has_explicit_default_unit = "default_unit" in fields_set and payload.default_unit is not None
+    explicit_default_unit = normalize_unit_label(payload.default_unit) if has_explicit_default_unit else ""
+    submitted_stock_unit_label = normalize_unit_label(payload.stock_unit)
     if (
+        not is_create
+        and explicit_default_unit
+        and payload.stock_quantity is not None
+        and payload.stock_quantity > 0
+        and submitted_stock_unit_label
+        and submitted_stock_unit_label != explicit_default_unit
+    ):
+        # Caller explicitly set default_unit AND a different stock_unit for a positive stock quantity:
+        # preserve explicit default_unit so _sync_food_batches_on_update validates/converts stock_unit
+        # consistently with create_food (instead of letting legacy sync overwrite default_unit).
+        food.default_unit = explicit_default_unit
+        food.stock_unit = payload.stock_unit
+    elif (
         not is_create
         and not has_explicit_default_unit
         and "unit_conversions" not in fields_set
         and prev_default_unit
         and payload.stock_quantity is not None
         and payload.stock_quantity > 0
-        and normalize_unit_label(payload.stock_unit) in existing_conversion_units
+        and submitted_stock_unit_label in existing_conversion_units
     ):
         # Secondary conversion unit submitted on legacy stock_unit (e.g. 1 箱 for default_unit=盒):
         # keep default_unit unchanged and pass raw stock_unit through for batch conversion.
@@ -406,19 +440,80 @@ def _resolve_activity_summary(
 
 
 def _lock_food_batches(db: Session, *, family_id: str, food_id: str) -> list[InventoryItem]:
-    return list(
-        db.scalars(
-            select(InventoryItem)
-            .where(
-                InventoryItem.family_id == family_id,
-                InventoryItem.target_type == InventoryTargetType.FOOD.value,
-                InventoryItem.food_id == food_id,
-            )
-            .order_by(InventoryItem.id.asc())
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
+    return lock_food_inventory_batches(
+        db,
+        family_id=family_id,
+        food_ids=[food_id],
     )
+
+
+def _assert_food_open_shopping_units_safe(
+    db: Session,
+    *,
+    family_id: str,
+    food: Food,
+) -> None:
+    canonical_unit = food_canonical_unit(food)
+    if not canonical_unit:
+        return
+    supported_units = set(get_supported_units(canonical_unit, food.unit_conversions or []))
+    candidate_stmt = select(ShoppingListItem.id).where(
+        ShoppingListItem.family_id == family_id,
+        ShoppingListItem.food_id == food.id,
+        ShoppingListItem.done.is_(False),
+    )
+    probed_ok, probed_ids = probe_committed_mysql_ids(db, candidate_stmt)
+    if probed_ok:
+        candidate_ids = sorted(
+            {
+                *(str(value) for value in db.scalars(candidate_stmt) if value),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return
+        open_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .with_hint(ShoppingListItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.id.in_(candidate_ids),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    else:
+        open_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.food_id == food.id,
+                    ShoppingListItem.done.is_(False),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    orphaned = sorted(
+        {
+            normalize_unit_label(item.unit)
+            for item in open_items
+            if item.food_id == food.id
+            and not item.done
+            and normalize_unit_label(item.unit)
+            and normalize_unit_label(item.unit) not in supported_units
+        }
+    )
+    if orphaned:
+        joined = "、".join(orphaned)
+        raise FoodWriteValidationError(
+            f"当前待买清单仍包含单位「{joined}」，请先处理待买清单后再修改单位"
+        )
 
 
 def _create_food_batch_row(
@@ -505,6 +600,9 @@ def _sync_food_batches_on_update(
     before_summary: FoodStockSummary,
     user_id: str,
     today: date,
+    submitted_stock_unit: str = "",
+    has_submitted_stock_unit: bool = False,
+    default_unit_explicitly_changed: bool = False,
 ) -> None:
     """Keep InventoryItem(target_type='food') synchronized with legacy Food PATCH edits."""
     active_batches = [batch for batch in existing_batches if remaining_quantity(batch) > 0]
@@ -514,24 +612,34 @@ def _sync_food_batches_on_update(
         return
 
     canonical_unit = food_canonical_unit(food) or "份"
-    raw_stock_unit = normalize_unit_label(food.stock_unit)
+    if has_submitted_stock_unit and submitted_stock_unit:
+        qty_unit = submitted_stock_unit
+    elif (
+        default_unit_explicitly_changed
+        and before_summary.unit
+        and before_summary.unit != canonical_unit
+        and food.unit_conversions
+    ):
+        qty_unit = before_summary.unit
+    else:
+        qty_unit = canonical_unit
+
     raw_target_qty = food.stock_quantity
     if (
         raw_target_qty is not None
         and raw_target_qty > Decimal("0")
-        and raw_stock_unit
-        and raw_stock_unit != canonical_unit
-        and food.unit_conversions
+        and qty_unit
+        and qty_unit != canonical_unit
     ):
         try:
             raw_target_qty = convert_quantity_to_default_unit(
                 raw_target_qty,
                 canonical_unit,
-                food.unit_conversions,
-                raw_stock_unit,
+                food.unit_conversions or [],
+                qty_unit,
             )
-        except UnitConversionError:
-            pass
+        except UnitConversionError as exc:
+            raise FoodWriteValidationError(str(exc)) from exc
     target_qty = quantize_quantity(raw_target_qty) if raw_target_qty is not None else None
     before_qty = (
         quantize_quantity(before_summary.total_quantity)
@@ -555,7 +663,7 @@ def _sync_food_batches_on_update(
     # Legacy un-migrated food (0 rows in inventory_items): materialize into a real batch when stock > 0.
     if not existing_batches and before_summary.active_batch_count > 0:
         if target_qty is not None and target_qty > Decimal("0.00"):
-            _create_food_batch_row(
+            created = _create_food_batch_row(
                 db,
                 food=food,
                 user_id=user_id,
@@ -566,12 +674,17 @@ def _sync_food_batches_on_update(
                 storage_location=(food.storage_location or "").strip() or (food.default_storage or "").strip(),
                 preserve_confirmation=not (qty_changed or expiry_changed or storage_changed or unit_changed),
             )
-            sync_food_legacy_stock_cache(db, food=food, today=today)
+            sync_food_legacy_stock_cache(
+                db,
+                food=food,
+                today=today,
+                locked_batches=[created],
+            )
         return
 
     if not active_batches:
         if target_qty is not None and target_qty > Decimal("0.00"):
-            _create_food_batch_row(
+            created = _create_food_batch_row(
                 db,
                 food=food,
                 user_id=user_id,
@@ -581,7 +694,12 @@ def _sync_food_batches_on_update(
                 expiry_date=food.expiry_date,
                 storage_location=(food.storage_location or "").strip() or (food.default_storage or "").strip(),
             )
-            sync_food_legacy_stock_cache(db, food=food, today=today)
+            sync_food_legacy_stock_cache(
+                db,
+                food=food,
+                today=today,
+                locked_batches=[*existing_batches, created],
+            )
         return
 
     if len(active_batches) == 1:
@@ -594,6 +712,7 @@ def _sync_food_batches_on_update(
                 db,
                 food=food,
                 today=today,
+                locked_batches=existing_batches,
                 clear_storage_when_empty=not bool((food.storage_location or "").strip()),
                 clear_expiry_when_empty=food.expiry_date is None,
                 explicit_empty_expiry=food.expiry_date,
@@ -601,28 +720,32 @@ def _sync_food_batches_on_update(
             )
             return
 
-        target_in_batch_unit: Decimal | None = None
+        batch_unit_renamed = False
+        current_in_canonical = quantize_quantity(before_qty or Decimal("0.00"))
         if unit_changed:
             try:
-                target_in_batch_unit = convert_food_default_to_item_unit(target_qty, batch, food)
+                current_in_canonical = quantize_quantity(food_item_remaining_in_default(batch, food))
             except UnitConversionError as exc:
                 if batch.consumed_quantity == 0 and batch.disposed_quantity == 0:
                     batch.unit = canonical_unit
                     batch.entered_unit = canonical_unit
                     batch.entered_quantity = target_qty
-                    target_in_batch_unit = target_qty
+                    batch_unit_renamed = True
+                    current_in_canonical = target_qty
                 else:
                     raise FoodWriteValidationError(
                         f"当前在库批次单位 {batch.unit} 无法换算为新的默认单位 {canonical_unit}"
                     ) from exc
 
-        if qty_changed or expiry_changed or storage_changed or unit_changed:
-            if qty_changed or unit_changed:
-                if target_in_batch_unit is None:
-                    try:
-                        target_in_batch_unit = convert_food_default_to_item_unit(target_qty, batch, food)
-                    except UnitConversionError as exc:
-                        raise FoodWriteValidationError(str(exc)) from exc
+        effective_qty_changed = target_qty != current_in_canonical
+        if effective_qty_changed or expiry_changed or storage_changed or batch_unit_renamed:
+            if batch_unit_renamed:
+                batch.quantity = target_qty
+            elif effective_qty_changed:
+                try:
+                    target_in_batch_unit = convert_food_default_to_item_unit(target_qty, batch, food)
+                except UnitConversionError as exc:
+                    raise FoodWriteValidationError(str(exc)) from exc
                 batch.quantity = batch.consumed_quantity + batch.disposed_quantity + target_in_batch_unit
             if expiry_changed:
                 batch.expiry_date = food.expiry_date
@@ -635,21 +758,37 @@ def _sync_food_batches_on_update(
                 batch.status = food_batch_status_for_storage(cleaned_storage)
             batch.updated_by = user_id
             db.flush([batch])
-        sync_food_legacy_stock_cache(db, food=food, today=today)
+        sync_food_legacy_stock_cache(
+            db,
+            food=food,
+            today=today,
+            locked_batches=existing_batches,
+        )
         return
 
-    # Multi-batch food (2+ active batches): verify unit compatibility and protect individual batches
-    # when the legacy PATCH only edits non-stock fields (notes, name, tags, defaults).
+    # Multi-batch food (2+ active batches): verify unit compatibility and re-aggregate in the
+    # updated canonical unit before diffing target_qty against current_total.
     _validate_active_food_batches_convertible(
         food=food,
         active_batches=active_batches,
         canonical_unit=canonical_unit,
     )
-    if not qty_changed:
-        sync_food_legacy_stock_cache(db, food=food, today=today)
+    current_summary = (
+        summarize_food_from_batches(food, existing_batches, today=today)
+        if unit_changed
+        else before_summary
+    )
+    current_total = quantize_quantity(current_summary.total_quantity or Decimal("0.00"))
+    effective_qty_changed = target_qty is None or target_qty != current_total
+    if not effective_qty_changed:
+        sync_food_legacy_stock_cache(
+            db,
+            food=food,
+            today=today,
+            locked_batches=existing_batches,
+        )
         return
 
-    current_total = quantize_quantity(before_summary.total_quantity or Decimal("0.00"))
     if target_qty is None or target_qty <= Decimal("0.00"):
         for batch in active_batches:
             batch.disposed_quantity += remaining_quantity(batch)
@@ -659,6 +798,7 @@ def _sync_food_batches_on_update(
             db,
             food=food,
             today=today,
+            locked_batches=existing_batches,
             clear_storage_when_empty=not bool((food.storage_location or "").strip()),
             clear_expiry_when_empty=food.expiry_date is None,
             explicit_empty_expiry=food.expiry_date,
@@ -668,7 +808,7 @@ def _sync_food_batches_on_update(
 
     if target_qty > current_total:
         delta = target_qty - current_total
-        _create_food_batch_row(
+        created = _create_food_batch_row(
             db,
             food=food,
             user_id=user_id,
@@ -678,7 +818,12 @@ def _sync_food_batches_on_update(
             expiry_date=food.expiry_date if expiry_changed else None,
             storage_location=(food.storage_location or "").strip() or food_canonical_storage(food),
         )
-        sync_food_legacy_stock_cache(db, food=food, today=today)
+        sync_food_legacy_stock_cache(
+            db,
+            food=food,
+            today=today,
+            locked_batches=[*existing_batches, created],
+        )
         return
 
     delta = current_total - target_qty
@@ -701,7 +846,12 @@ def _sync_food_batches_on_update(
         affected_items.append(deduction.item)
     if affected_items:
         db.flush(affected_items)
-    sync_food_legacy_stock_cache(db, food=food, today=today)
+    sync_food_legacy_stock_cache(
+        db,
+        food=food,
+        today=today,
+        locked_batches=existing_batches,
+    )
 
 
 def create_food(
@@ -855,13 +1005,39 @@ def update_food(
         validate_non_synced_food_payload(payload.type, payload.recipe_id)
         today = today_for_family(family_id)
         existing_batches = _lock_food_batches(db, family_id=family_id, food_id=food.id)
+        reconcile_stale_m2_backfill_batch(
+            db,
+            food=food,
+            existing_batches=existing_batches,
+            user_id=user_id,
+        )
         before_summary = summarize_food_from_batches(food, existing_batches, today=today)
+        prev_canonical_unit = food_canonical_unit(food)
+        prev_unit_conversions = list(food.unit_conversions or [])
+        has_submitted_stock_unit = "stock_unit" in payload.model_fields_set
+        submitted_stock_unit = normalize_unit_label(payload.stock_unit) if has_submitted_stock_unit else ""
+        submitted_default_unit = (
+            normalize_unit_label(payload.default_unit)
+            if "default_unit" in payload.model_fields_set and payload.default_unit is not None
+            else ""
+        )
+        default_unit_explicitly_changed = bool(submitted_default_unit) and submitted_default_unit != prev_canonical_unit
         _apply_food_payload(
             food,
             payload,
             is_create=False,
             preserve_ready_storage_when_blank=preserve_ready_storage_when_blank,
+            allow_exact_two_decimal_stock=before_summary.total_quantity,
         )
+        if (
+            food_canonical_unit(food) != prev_canonical_unit
+            or list(food.unit_conversions or []) != prev_unit_conversions
+        ):
+            _assert_food_open_shopping_units_safe(
+                db,
+                family_id=family_id,
+                food=food,
+            )
         _sync_food_batches_on_update(
             db,
             food=food,
@@ -869,6 +1045,9 @@ def update_food(
             before_summary=before_summary,
             user_id=user_id,
             today=today,
+            submitted_stock_unit=submitted_stock_unit,
+            has_submitted_stock_unit=has_submitted_stock_unit,
+            default_unit_explicitly_changed=default_unit_explicitly_changed,
         )
         food.updated_by = user_id
         replace_media_assets(

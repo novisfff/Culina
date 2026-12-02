@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,6 +26,7 @@ from app.services.ingredient_units import (
     normalize_unit_label,
     quantize_quantity,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.inventory_usage import (
     InventoryDeduction,
     expiry_sort_key,
@@ -63,6 +65,128 @@ def _as_aware_dt(value: datetime | None) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value
+
+
+def _optional_aware_dt(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return _as_aware_dt(value)
+
+
+def deterministic_m2_food_batch_id(food_id: str) -> str:
+    """Match PR-M2-01 migration j3e4f5a6b7c8 deterministic backfill InventoryItem ID."""
+    candidate = f"inv-food-{food_id}"
+    if len(candidate) <= 64:
+        return candidate
+    digest = hashlib.sha256(food_id.encode("utf-8")).hexdigest()[:32]
+    return f"inv-food-{digest}"
+
+
+def is_stale_m2_backfill_batch(food: Food, rows: list[InventoryItem]) -> bool:
+    """Return True when ``rows`` is solely an untouched PR-M2-01 backfill row superseded by post-M2-01 legacy writes.
+
+    During the upgrade window between PR-M2-01 (which backfilled ``inv-food-<id>`` at
+    ``row_version=1``) and PR-M2-02A (which switches reads/writes to ``inventory_items``),
+    legacy app instances only updated ``foods.stock_*``. Once reconciled or mutated by
+    PR-M2-02A, ``row_version >= 2`` (or additional batches exist) and this permanently
+    returns False. Removed in PR-M2-03 once legacy columns are dropped.
+    """
+    if not is_food_stock_managed(food) or len(rows) != 1:
+        return False
+    row = rows[0]
+    if row.id != deterministic_m2_food_batch_id(food.id):
+        return False
+    if (
+        int(row.row_version) != 1
+        or row.consumed_quantity != 0
+        or row.disposed_quantity != 0
+    ):
+        return False
+    legacy_qty = (
+        quantize_quantity(Decimal(str(food.stock_quantity)))
+        if food.stock_quantity is not None
+        else Decimal("0.00")
+    )
+    row_qty = quantize_quantity(row.quantity)
+    legacy_unit = food_canonical_unit(food) or "份"
+    row_unit = normalize_unit_label(row.unit) or "份"
+    legacy_storage = (food.storage_location or "").strip() or (food.default_storage or "").strip()
+    row_storage = (row.storage_location or "").strip()
+    return (
+        legacy_qty != row_qty
+        or legacy_unit != row_unit
+        or food.expiry_date != row.expiry_date
+        or legacy_storage != row_storage
+        or _optional_aware_dt(food.inventory_last_confirmed_at)
+        != _optional_aware_dt(row.last_confirmed_at)
+        or food.inventory_last_confirmed_by != row.last_confirmed_by
+        or food.inventory_confirmation_source != row.last_confirmation_source
+    )
+
+
+def filter_out_stale_m2_food_backfill_items(items: list[InventoryItem]) -> list[InventoryItem]:
+    """Exclude untouched stale PR-M2-01 backfill rows from raw InventoryItem reads.
+
+    Foods whose only batch is a stale M2-01 backfill row are instead surfaced through the
+    legacy summary/overview fallback with their exact post-M2-01 ``foods.stock_*`` values
+    until the next write reconciles the batch in-place.
+    """
+    food_rows_by_id: dict[str, list[InventoryItem]] = {}
+    for item in items:
+        if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
+            food_rows_by_id.setdefault(item.food_id, []).append(item)
+    stale_item_ids: set[str] = set()
+    for rows in food_rows_by_id.values():
+        if len(rows) == 1 and rows[0].food is not None and is_stale_m2_backfill_batch(rows[0].food, rows):
+            stale_item_ids.add(rows[0].id)
+    if not stale_item_ids:
+        return items
+    return [item for item in items if item.id not in stale_item_ids]
+
+
+def reconcile_stale_m2_backfill_batch(
+    db: Session,
+    *,
+    food: Food,
+    existing_batches: list[InventoryItem],
+    user_id: str,
+) -> bool:
+    """Align an untouched stale PR-M2-01 backfill row with post-M2-01 legacy ``foods.stock_*``.
+
+    Callers MUST already hold a FOR UPDATE lock on ``food`` and locked ``existing_batches``.
+    Flushes ONLY the reconciled InventoryItem row (bumping its ``row_version`` to 2 so it is
+    never treated as stale again) without bumping ``food.row_version``.
+    """
+    if not is_stale_m2_backfill_batch(food, existing_batches):
+        return False
+    row = existing_batches[0]
+    legacy_qty = (
+        quantize_quantity(Decimal(str(food.stock_quantity)))
+        if food.stock_quantity is not None
+        else Decimal("0.00")
+    )
+    legacy_unit = food_canonical_unit(food) or normalize_unit_label(row.unit) or "份"
+    legacy_storage = (food.storage_location or "").strip() or (food.default_storage or "").strip()
+    if legacy_qty <= Decimal("0.00"):
+        row.consumed_quantity = row.quantity
+        row.disposed_quantity = Decimal("0.00")
+    else:
+        row.quantity = legacy_qty
+        row.consumed_quantity = Decimal("0.00")
+        row.disposed_quantity = Decimal("0.00")
+        row.unit = legacy_unit
+        row.entered_quantity = legacy_qty
+        row.entered_unit = legacy_unit
+    row.expiry_date = food.expiry_date
+    row.storage_location = legacy_storage
+    row.status = food_batch_status_for_storage(legacy_storage)
+    row.last_confirmed_at = food.inventory_last_confirmed_at
+    row.last_confirmed_by = food.inventory_last_confirmed_by
+    row.last_confirmation_source = food.inventory_confirmation_source
+    row.updated_by = food.updated_by or user_id
+    row.row_version = int(row.row_version) + 1
+    db.flush([row])
+    return True
 
 
 def food_item_remaining_in_default(item: InventoryItem, food: Food) -> Decimal:
@@ -147,7 +271,7 @@ def summarize_food_from_batches(
             active_batches=(),
         )
 
-    if rows:
+    if rows and not is_stale_m2_backfill_batch(food, rows):
         active = [item for item in rows if remaining_quantity(item) > 0]
         active.sort(key=_fefo_sort_key)
         usable = [item for item in active if item.expiry_date is None or item.expiry_date >= today]
@@ -327,6 +451,72 @@ def load_food_stock_summary(
     )[food.id]
 
 
+def lock_food_inventory_batches(
+    db: Session,
+    *,
+    family_id: str,
+    food_ids: Iterable[str],
+) -> list[InventoryItem]:
+    """Lock all InventoryItem(target_type='food') rows for already-locked Food PKs.
+
+    Uses probe_committed_mysql_ids + FORCE INDEX (PRIMARY) PK locking so empty food
+    batch ranges never acquire overlapping gap locks on ix_inventory_items_family_food
+    under MySQL 8.4 REPEATABLE READ, while always returning a current locking read.
+    """
+    unique_food_ids = sorted({str(food_id) for food_id in food_ids if food_id})
+    if not unique_food_ids:
+        return []
+    food_id_set = set(unique_food_ids)
+    candidate_stmt = select(InventoryItem.id).where(
+        InventoryItem.family_id == family_id,
+        InventoryItem.target_type == InventoryTargetType.FOOD.value,
+        InventoryItem.food_id.in_(unique_food_ids),
+    )
+    probed_ok, probed_ids = probe_committed_mysql_ids(db, candidate_stmt)
+    if probed_ok:
+        candidate_ids = sorted(
+            {
+                *(str(value) for value in db.scalars(candidate_stmt) if value),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return []
+        locked = list(
+            db.scalars(
+                select(InventoryItem)
+                .with_hint(InventoryItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.id.in_(candidate_ids),
+                )
+                .order_by(InventoryItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        return [
+            item
+            for item in locked
+            if item.target_type == InventoryTargetType.FOOD.value
+            and item.food_id in food_id_set
+        ]
+
+    return list(
+        db.scalars(
+            select(InventoryItem)
+            .where(
+                InventoryItem.family_id == family_id,
+                InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                InventoryItem.food_id.in_(unique_food_ids),
+            )
+            .order_by(InventoryItem.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
 def ensure_legacy_food_stock_materialized(
     db: Session,
     *,
@@ -342,17 +532,18 @@ def ensure_legacy_food_stock_materialized(
     """
     if not is_food_stock_managed(food):
         return None
-    existing_any = db.scalar(
-        select(InventoryItem.id)
-        .where(
-            InventoryItem.family_id == food.family_id,
-            InventoryItem.target_type == InventoryTargetType.FOOD.value,
-            InventoryItem.food_id == food.id,
-        )
-        .limit(1)
-        .with_for_update()
+    existing = lock_food_inventory_batches(
+        db,
+        family_id=food.family_id,
+        food_ids=[food.id],
     )
-    if existing_any is not None:
+    if existing:
+        reconcile_stale_m2_backfill_batch(
+            db,
+            food=food,
+            existing_batches=existing,
+            user_id=user_id,
+        )
         return None
     if food.stock_quantity is None:
         return None
@@ -406,6 +597,7 @@ def sync_food_legacy_stock_cache(
     *,
     food: Food,
     today: date | None = None,
+    locked_batches: list[InventoryItem] | None = None,
     clear_storage_when_empty: bool = False,
     clear_expiry_when_empty: bool = True,
     explicit_empty_expiry: date | None = None,
@@ -413,21 +605,24 @@ def sync_food_legacy_stock_cache(
 ) -> FoodStockSummary:
     """Mirror live InventoryItem(target_type='food') state onto legacy Food stock columns.
 
-    Does NOT call db.flush() so callers keep exact single-increment row_version semantics.
-    Removed in PR-M2-03 once legacy food stock columns are dropped.
+    Uses caller-provided already-locked batches or performs a current PK locking read via
+    ``lock_food_inventory_batches`` so MySQL REPEATABLE READ never overwrites legacy columns
+    from a stale snapshot. Does NOT call db.flush() so callers keep exact single-increment
+    row_version semantics. Removed in PR-M2-03 once legacy food stock columns are dropped.
     """
     resolved_today = today or today_for_family(food.family_id)
-    batch_rows = list(
-        db.scalars(
-            select(InventoryItem)
-            .where(
-                InventoryItem.family_id == food.family_id,
-                InventoryItem.target_type == InventoryTargetType.FOOD.value,
-                InventoryItem.food_id == food.id,
-            )
-            .order_by(InventoryItem.id.asc())
+    if locked_batches is not None:
+        batch_rows = [
+            item
+            for item in locked_batches
+            if item.target_type == InventoryTargetType.FOOD.value and item.food_id == food.id
+        ]
+    else:
+        batch_rows = lock_food_inventory_batches(
+            db,
+            family_id=food.family_id,
+            food_ids=[food.id],
         )
-    )
     summary = summarize_food_from_batches(food, batch_rows, today=resolved_today)
     if not summary.has_batches:
         food.stock_quantity = Decimal("0.00")
@@ -519,10 +714,20 @@ def build_food_consumption_plan(
     for item, rem_default in candidates:
         if remaining_to_deduct <= 0:
             break
-        deduct_default = min(rem_default, remaining_to_deduct)
-        if deduct_default <= 0:
+        exact_item_remaining = remaining_quantity(item)
+        if exact_item_remaining <= 0:
             continue
-        deduct_item_unit = convert_food_default_to_item_unit(deduct_default, item, food)
+        if remaining_to_deduct >= rem_default:
+            deduct_default = rem_default
+            deduct_item_unit = exact_item_remaining
+        else:
+            deduct_default = remaining_to_deduct
+            deduct_item_unit = min(
+                convert_food_default_to_item_unit(deduct_default, item, food),
+                exact_item_remaining,
+            )
+        if deduct_default <= 0 or deduct_item_unit <= 0:
+            continue
         deductions.append(
             InventoryDeduction(
                 item=item,

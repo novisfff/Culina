@@ -13,6 +13,7 @@ from app.services.food_inventory import (
     food_canonical_storage,
     food_canonical_unit,
     is_food_stock_managed,
+    is_stale_m2_backfill_batch,
 )
 from app.services.food_stock_quantity import format_food_stock_quantity
 from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
@@ -283,6 +284,8 @@ def _food_rows(
         image = _serialize_first_media(media_map, "food", food.id)
         purchase_source = food.purchase_source or food.source_name or None
         batches = batches_by_food_id.get(food.id, [])
+        if is_stale_m2_backfill_batch(food, batches):
+            batches = []
         active_batches = [item for item in batches if remaining_quantity(item) > 0]
         if active_batches:
             for item in active_batches:

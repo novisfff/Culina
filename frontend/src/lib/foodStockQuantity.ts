@@ -1,4 +1,5 @@
 const FOOD_STOCK_QUANTITY_PATTERN = /^\d+(?:\.\d)?$/;
+const FOOD_STOCK_TWO_DECIMAL_PATTERN = /^\d+(?:\.\d{1,2})?$/;
 
 export function normalizeFoodStockQuantity(value: number) {
   return Math.floor((value + Number.EPSILON) * 10) / 10;
@@ -6,6 +7,10 @@ export function normalizeFoodStockQuantity(value: number) {
 
 export function formatFoodStockNumber(value: number) {
   return String(Number(normalizeFoodStockQuantity(value).toFixed(1)));
+}
+
+export function formatFoodStockEditableNumber(value: number) {
+  return String(Number(value.toFixed(2)));
 }
 
 export function formatFoodStockAmount(value: number | null | undefined, unit: string, fallback = '未记录') {
@@ -34,7 +39,8 @@ export function parseFoodStockQuantity(
 
 export function parseOptionalFoodStockQuantity(
   value: string,
-  fieldLabel = '数量'
+  fieldLabel = '数量',
+  exactAllowedValue?: number | null
 ): { quantity: number | null; error: string | null } {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -43,6 +49,14 @@ export function parseOptionalFoodStockQuantity(
   const quantity = Number(trimmed);
   if (!Number.isFinite(quantity) || quantity < 0) {
     return { quantity: null, error: `${fieldLabel}不能为负数。` };
+  }
+  if (
+    exactAllowedValue != null
+    && Number.isFinite(exactAllowedValue)
+    && FOOD_STOCK_TWO_DECIMAL_PATTERN.test(trimmed)
+    && Math.abs(quantity - Number(exactAllowedValue.toFixed(2))) < 1e-9
+  ) {
+    return { quantity: Number(exactAllowedValue.toFixed(2)), error: null };
   }
   if (!FOOD_STOCK_QUANTITY_PATTERN.test(trimmed)) {
     return { quantity: null, error: `${fieldLabel}最多保留 1 位小数。` };

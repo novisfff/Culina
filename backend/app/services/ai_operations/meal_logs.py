@@ -661,6 +661,7 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
         for item in effective_payload.get("foods") or []
     ):
         scopes.append("food")
+        scopes.append("inventory")
     if effective_payload.get("planItemId"):
         scopes.append("meal_plan")
     scopes.append("ai_conversation")

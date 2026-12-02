@@ -198,6 +198,28 @@ def can_delete_record_created_food(db: Session, food: Food) -> bool:
     if not _matches_minimal_creation_defaults(food):
         return False
 
+    from app.services.food_inventory import lock_food_inventory_batches
+
+    # Lock in strict global order: Food (caller) -> InventoryItem -> ShoppingListItem -> MealLog -> FoodPlanItem.
+    has_inventory = bool(
+        lock_food_inventory_batches(
+            db,
+            family_id=food.family_id,
+            food_ids=[food.id],
+        )
+    )
+    if has_inventory:
+        return False
+
+    has_shopping = (
+        db.scalar(
+            select(ShoppingListItem.id).where(ShoppingListItem.food_id == food.id).limit(1).with_for_update()
+        )
+        is not None
+    )
+    if has_shopping:
+        return False
+
     has_meal = (
         db.scalar(
             select(MealLogFood.id).where(MealLogFood.food_id == food.id).limit(1).with_for_update()
@@ -212,31 +234,6 @@ def can_delete_record_created_food(db: Session, food: Food) -> bool:
         ) is not None
     )
     if has_plan:
-        return False
-
-    has_shopping = (
-        db.scalar(
-            select(ShoppingListItem.id).where(ShoppingListItem.food_id == food.id).limit(1).with_for_update()
-        )
-        is not None
-    )
-    if has_shopping:
-        return False
-
-    has_inventory = (
-        db.scalar(
-            select(InventoryItem.id)
-            .where(
-                InventoryItem.family_id == food.family_id,
-                InventoryItem.target_type == InventoryTargetType.FOOD.value,
-                InventoryItem.food_id == food.id,
-            )
-            .limit(1)
-            .with_for_update()
-        )
-        is not None
-    )
-    if has_inventory:
         return False
 
     has_media = (

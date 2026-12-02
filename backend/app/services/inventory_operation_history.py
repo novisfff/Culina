@@ -1067,6 +1067,7 @@ def revert_inventory_operation(
     food_ids_to_reindex: set[str] = set()
     food_ids_to_sync_cache: set[str] = set()
     guarded_food_ids: set[str] = set()
+    pending_deleted_inventory_items: list[InventoryItem] = []
     for line in reversed(lines):
         entity_type = line.entity_type
         entity_id = line.entity_id
@@ -1089,6 +1090,7 @@ def revert_inventory_operation(
             if line.change_type == InventoryOperationChangeType.CREATE:
                 if item is not None:
                     db.delete(item)
+                    pending_deleted_inventory_items.append(item)
                     locked.inventory_items.pop(entity_id, None)
                 if item_food_id:
                     food_ids_to_sync_cache.add(item_food_id)
@@ -1127,6 +1129,9 @@ def revert_inventory_operation(
                 continue
             if line.change_type == InventoryOperationChangeType.CREATE:
                 if food is not None:
+                    if pending_deleted_inventory_items:
+                        db.flush(pending_deleted_inventory_items)
+                        pending_deleted_inventory_items.clear()
                     # Refuse cascade-delete when meal/plan/inventory history exists.
                     from app.services.recipe_deletion import FoodHasHistoryError, assert_food_deletable
 
@@ -1139,6 +1144,9 @@ def revert_inventory_operation(
                         ) from exc
                     db.delete(food)
                     locked.foods.pop(entity_id, None)
+                    food_ids_to_sync_cache.discard(food.id)
+                    food_ids_to_reindex.discard(food.id)
+                    guarded_food_ids.discard(food.id)
                 continue
             assert food is not None
             if line.before_snapshot is None:

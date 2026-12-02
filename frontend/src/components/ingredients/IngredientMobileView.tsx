@@ -127,8 +127,8 @@ type IngredientMobileViewProps = {
   openInventoryFromShopping: (item: ShoppingListItem) => void;
   openShoppingIntake?: (args?: { selectedItemId?: string }) => void;
   openReconciliation?: (args?: { scope?: 'suggested' | 'refrigerated' | 'frozen' | 'room_temperature' | 'all' }) => void;
-  openFoodStockMeal: (foodId: string) => void;
-  openFoodStockEditor: (foodId: string) => void;
+  openFoodStockMeal: (foodId: string, item?: InventoryOverviewItem) => void;
+  openFoodStockEditor: (foodId: string, item?: InventoryOverviewItem) => void;
   openFoodShopping: (foodId: string) => void;
   buildPriorityStatus: (summary: IngredientSummaryViewModel) => InventoryCardStatusViewModel;
   buildCatalogStatus: (summary: IngredientSummaryViewModel) => CatalogCardStatus;
@@ -547,7 +547,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       const imageUrl = resolveMediaUrl(item.image, 'card');
                       return (
                         <article key={item.id} className={`mobile-ingredient-library-card mobile-ingredient-food-card tone-${item.tone}${isPending ? ' is-pending' : ''}`}>
-                          <button className="mobile-ingredient-library-cover" type="button" onClick={() => props.openFoodStockEditor(item.source_id)}>
+                          <button className="mobile-ingredient-library-cover" type="button" onClick={() => props.openFoodStockEditor(item.source_id, item)}>
                             <MediaWithPlaceholder
                               src={imageUrl}
                               srcSet={buildMediaSrcSet(item.image)}
@@ -570,7 +570,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                                 <button
                                   className="mobile-ingredient-primary"
                                   type="button"
-                                  onClick={() => props.openFoodStockMeal(item.source_id)}
+                                  onClick={() => props.openFoodStockMeal(item.source_id, item)}
                                 >
                                   扣减
                                 </button>
@@ -582,7 +582,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                                     : 'mobile-ingredient-food-action-secondary'
                                 }
                                 type="button"
-                                onClick={() => props.openFoodStockEditor(item.source_id)}
+                                onClick={() => props.openFoodStockEditor(item.source_id, item)}
                               >
                                   补库存
                               </button>

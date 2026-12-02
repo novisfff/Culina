@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import AiMode, FoodType, InventoryTargetType
 from app.models.domain import Family, Food, Ingredient, IngredientInventoryState, InventoryItem, MealLog, MealLogFood, Recipe
-from app.services.food_inventory import is_food_stock_managed
+from app.services.food_inventory import (
+    filter_out_stale_m2_food_backfill_items,
+    is_food_stock_managed,
+)
 from app.services.inventory_usage import tracks_quantity
 
 
@@ -69,20 +72,22 @@ def load_agent_context(
             )
         )
         # Historical not_track_quantity placeholders and non-stock-managed foods are excluded.
-        inventory_items = [
-            item
-            for item in raw_items
-            if (
-                item.target_type == InventoryTargetType.FOOD.value
-                and item.food is not None
-                and is_food_stock_managed(item.food)
-            )
-            or (
-                item.target_type == InventoryTargetType.INGREDIENT.value
-                and item.ingredient_id is not None
-                and (item.ingredient is None or tracks_quantity(item.ingredient))
-            )
-        ]
+        inventory_items = filter_out_stale_m2_food_backfill_items(
+            [
+                item
+                for item in raw_items
+                if (
+                    item.target_type == InventoryTargetType.FOOD.value
+                    and item.food is not None
+                    and is_food_stock_managed(item.food)
+                )
+                or (
+                    item.target_type == InventoryTargetType.INGREDIENT.value
+                    and item.ingredient_id is not None
+                    and (item.ingredient is None or tracks_quantity(item.ingredient))
+                )
+            ]
+        )
         presence_states = list(
             db.scalars(
                 select(IngredientInventoryState)

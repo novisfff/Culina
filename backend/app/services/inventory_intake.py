@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from sqlalchemy import select
@@ -27,6 +27,7 @@ from app.models.domain import (
     Food,
     Ingredient,
     IngredientInventoryState,
+    InventoryItem,
     InventoryOperation,
     ShoppingListItem,
 )
@@ -43,7 +44,8 @@ from app.services.food_inventory import (
     food_batch_status_for_storage,
     food_canonical_unit,
     is_food_stock_managed,
-    load_food_stock_summary,
+    lock_food_inventory_batches,
+    summarize_food_from_batches,
 )
 from app.services.food_stock_quantity import validate_food_stock_quantity_precision
 from app.services.ingredient_inventory_state import upsert_inventory_state
@@ -165,6 +167,26 @@ def _resolve_exact_ingredient_planned_unit(
     return shopping_unit or ingredient.default_unit
 
 
+def _is_unmatched_free_text_placeholder_for_food(
+    *,
+    food: Food,
+    shopping: ShoppingListItem | None,
+    is_free_text_shopping: bool,
+) -> bool:
+    if not is_free_text_shopping or shopping is None:
+        return False
+    shopping_unit = normalize_unit_label(shopping.unit)
+    if not _is_free_text_placeholder_unit(shopping_unit):
+        return False
+    canonical_unit = food_canonical_unit(food)
+    supported_units = (
+        set(get_supported_units(canonical_unit, food.unit_conversions or []))
+        if canonical_unit
+        else set()
+    )
+    return not supported_units or shopping_unit not in supported_units
+
+
 def _resolve_food_planned_unit(
     *,
     food: Food,
@@ -175,18 +197,84 @@ def _resolve_food_planned_unit(
     if shopping is None:
         return canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
     shopping_unit = normalize_unit_label(shopping.unit)
-    supported_units = (
-        set(get_supported_units(canonical_unit, food.unit_conversions or []))
-        if canonical_unit
-        else set()
-    )
-    if (
-        is_free_text_shopping
-        and _is_free_text_placeholder_unit(shopping_unit)
-        and (not supported_units or shopping_unit not in supported_units)
+    if _is_unmatched_free_text_placeholder_for_food(
+        food=food,
+        shopping=shopping,
+        is_free_text_shopping=is_free_text_shopping,
     ):
         return canonical_unit or shopping_unit or FREE_TEXT_PLACEHOLDER_UNIT
     return shopping_unit or canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
+
+
+def _resolve_food_shopping_remainder(
+    *,
+    food: Food,
+    planned_quantity: Decimal,
+    planned_unit: str,
+    actual_quantity: Decimal,
+    actual_unit: str,
+    is_free_text_placeholder: bool,
+) -> tuple[Decimal | None, str]:
+    """Compute remaining shopping quantity & unit without cumulative cross-unit rounding drift.
+
+    Returns ``(remaining_quantity, resulting_unit)``. ``remaining_quantity is None`` means the
+    shopping item is fully satisfied. When ``planned_unit`` cannot represent the exact remaining
+    amount at 1-decimal precision (e.g. ``1 组 = 3 盒``, buying ``1 盒`` leaves ``2 盒``), switches
+    the shopping remainder to ``canonical_unit`` so repeated partial intakes and 1-decimal shopping
+    merges both stay exact.
+    """
+    normalized_planned = normalize_unit_label(planned_unit)
+    normalized_actual = normalize_unit_label(actual_unit)
+    canonical_unit = food_canonical_unit(food)
+
+    if is_free_text_placeholder or normalized_actual == normalized_planned or not canonical_unit:
+        if actual_quantity >= planned_quantity:
+            return None, normalized_planned or normalized_actual
+        remaining = (planned_quantity - actual_quantity).quantize(
+            Decimal("0.1"),
+            rounding=ROUND_HALF_UP,
+        )
+        if remaining <= Decimal("0.0"):
+            return None, normalized_planned or normalized_actual
+        return min(remaining, planned_quantity), normalized_planned or normalized_actual
+
+    planned_in_default = convert_quantity_to_default_unit(
+        planned_quantity,
+        canonical_unit,
+        food.unit_conversions or [],
+        normalized_planned,
+    )
+    actual_in_default = convert_quantity_to_default_unit(
+        actual_quantity,
+        canonical_unit,
+        food.unit_conversions or [],
+        normalized_actual,
+    )
+    remaining_in_default = planned_in_default - actual_in_default
+    if remaining_in_default <= Decimal("0.00"):
+        return None, normalized_planned
+
+    candidate_in_planned = convert_quantity_from_default_unit(
+        remaining_in_default,
+        canonical_unit,
+        food.unit_conversions or [],
+        normalized_planned,
+    )
+    rounded_planned = candidate_in_planned.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if rounded_planned > Decimal("0.0"):
+        reconverted = convert_quantity_to_default_unit(
+            rounded_planned,
+            canonical_unit,
+            food.unit_conversions or [],
+            normalized_planned,
+        )
+        if reconverted == remaining_in_default:
+            return min(rounded_planned, planned_quantity), normalized_planned
+
+    rounded_default = remaining_in_default.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if rounded_default <= Decimal("0.0"):
+        return None, canonical_unit
+    return rounded_default, canonical_unit
 
 
 def convert_food_actual_to_planned_unit(
@@ -608,6 +696,16 @@ def apply_inventory_intake(
             ],
         ) from exc
 
+    food_batches_by_food_id: dict[str, list[InventoryItem]] = {food_id: [] for food_id in food_ids}
+    if food_ids:
+        for batch in lock_food_inventory_batches(
+            db,
+            family_id=family_id,
+            food_ids=food_ids,
+        ):
+            if batch.food_id is not None:
+                food_batches_by_food_id.setdefault(batch.food_id, []).append(batch)
+
     prepared: list[_PreparedIntakeItem] = []
     seen_food_targets: dict[str, str] = {}
     seen_presence_targets: dict[str, str] = {}
@@ -927,19 +1025,18 @@ def apply_inventory_intake(
                     shopping_item_id=item.shopping_item_id,
                     field="actual_quantity",
                 )
-            food_summary = load_food_stock_summary(
-                db,
-                family_id=family_id,
-                food=food,
+            food_summary = summarize_food_from_batches(
+                food,
+                food_batches_by_food_id.get(food.id, []),
                 today=request.intake_date,
             )
             has_active_stock = food_summary.active_batch_count > 0
             canonical_unit = food_canonical_unit(food)
             actual_unit = normalize_unit_label(item.unit) or canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
-            is_free_text_placeholder = (
-                prepared_item.is_free_text_shopping
-                and shopping is not None
-                and _is_free_text_placeholder_unit(shopping.unit)
+            is_free_text_placeholder = _is_unmatched_free_text_placeholder_for_food(
+                food=food,
+                shopping=shopping,
+                is_free_text_shopping=prepared_item.is_free_text_shopping,
             )
             planned_unit = (
                 actual_unit
@@ -1163,10 +1260,10 @@ def apply_inventory_intake(
             assert item.actual_quantity is not None
             assert item.unit is not None
             planned_quantity = Decimal("0")
-            is_free_text_placeholder = (
-                prepared_item.is_free_text_shopping
-                and shopping is not None
-                and _is_free_text_placeholder_unit(shopping.unit)
+            is_free_text_placeholder = _is_unmatched_free_text_placeholder_for_food(
+                food=food,
+                shopping=shopping,
+                is_free_text_shopping=prepared_item.is_free_text_shopping,
             )
             planned_unit = _resolve_food_planned_unit(
                 food=food,
@@ -1197,25 +1294,30 @@ def apply_inventory_intake(
             food_id = food.id
             if item.source_kind == "shopping_item":
                 assert shopping is not None
-                if is_free_text_placeholder:
-                    actual_in_planned = item.actual_quantity
-                else:
-                    actual_in_planned = convert_food_actual_to_planned_unit(
+                if not is_free_text_placeholder:
+                    # Validate convertibility (raises structured InventoryIntakeValidationError on mismatch).
+                    convert_food_actual_to_planned_unit(
                         food=food,
                         actual_quantity=item.actual_quantity,
                         actual_unit=item.unit,
                         planned_unit=planned_unit,
                         has_active_stock=prepared_item.food_has_active_stock,
                     )
-                if actual_in_planned < planned_quantity:
-                    remaining_value = planned_quantity - actual_in_planned
+                remaining_value, resulting_unit = _resolve_food_shopping_remainder(
+                    food=food,
+                    planned_quantity=planned_quantity,
+                    planned_unit=planned_unit,
+                    actual_quantity=item.actual_quantity,
+                    actual_unit=item.unit,
+                    is_free_text_placeholder=is_free_text_placeholder,
+                )
+                if remaining_value is not None:
                     shopping.quantity = remaining_value
                     shopping.done = False
                     result_label = "partial"
                 else:
                     shopping.done = True
                     result_label = "stocked"
-                    remaining_value = None
                 if prepared_item.is_free_text_shopping:
                     _bind_free_text_to_food(shopping, food)
                     if is_free_text_placeholder:
@@ -1224,8 +1326,10 @@ def apply_inventory_intake(
                             or food_canonical_unit(food)
                             or shopping.unit
                         )
-                    else:
-                        shopping.unit = planned_unit
+                    elif resulting_unit:
+                        shopping.unit = resulting_unit
+                elif remaining_value is not None and resulting_unit:
+                    shopping.unit = resulting_unit
                 shopping.updated_by = user_id
             else:
                 result_label = "direct_stocked"

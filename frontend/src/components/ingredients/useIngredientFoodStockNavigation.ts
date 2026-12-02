@@ -21,8 +21,24 @@ type Args = {
 export function useIngredientFoodStockNavigation(args: Args) {
   const findItem = (sourceId: string) => args.unifiedInventoryItems.find((item) => item.source_id === sourceId);
 
-  function handleOpenFoodStockFromInventory(foodId: string) {
-    const item = findItem(foodId);
+  const resolveTotalFoodStock = (foodId: string, clickedItem: InventoryOverviewItem, food: Food | null) => {
+    if (food?.stock_quantity != null && Number.isFinite(food.stock_quantity) && food.stock_quantity > 0) {
+      return food.stock_quantity;
+    }
+    const matchingRows = args.unifiedInventoryItems.filter(
+      (entry) => entry.source_id === foodId && entry.quantity != null && Number.isFinite(entry.quantity) && entry.quantity > 0,
+    );
+    if (matchingRows.length > 0) {
+      const units = new Set(matchingRows.map((entry) => entry.unit || ''));
+      if (units.size === 1) {
+        return Number(matchingRows.reduce((sum, entry) => sum + (entry.quantity ?? 0), 0).toFixed(2));
+      }
+    }
+    return clickedItem.quantity;
+  };
+
+  function handleOpenFoodStockFromInventory(foodId: string, overviewItem?: InventoryOverviewItem) {
+    const item = overviewItem ?? findItem(foodId);
     if (!item) {
       args.showNotice({ tone: 'warning', title: '暂时无法补充库存', message: '这项成品库存还没有加载完成，请稍后再试。' });
       return;
@@ -30,13 +46,15 @@ export function useIngredientFoodStockNavigation(args: Args) {
     args.setFoodStockAdjustDialog({ item, quantity: '1', unit: item.unit || '份', expiryDate: item.expiry_date ?? '', purchaseSource: item.purchase_source ?? '', error: null });
   }
 
-  function handleRecordFoodStockMeal(foodId: string) {
-    const item = findItem(foodId);
-    if (!item) {
+  function handleRecordFoodStockMeal(foodId: string, overviewItem?: InventoryOverviewItem) {
+    const clickedItem = overviewItem ?? findItem(foodId);
+    if (!clickedItem) {
       args.showNotice({ tone: 'warning', title: '暂时无法打开扣减流程', message: '这项成品库存还没有加载完成，请稍后再试。' });
       return;
     }
     const food = args.foods.find((entry) => entry.id === foodId) ?? args.readyFoodOptions.find((entry) => entry.id === foodId) ?? null;
+    const totalAvailable = resolveTotalFoodStock(foodId, clickedItem, food);
+    const item = totalAvailable != null ? { ...clickedItem, quantity: totalAvailable } : clickedItem;
     if (!food) {
       args.setFoodStockDeductDialog({ item, stockQuantity: item.quantity && item.quantity > 0 ? '1' : '', error: null });
       return;
