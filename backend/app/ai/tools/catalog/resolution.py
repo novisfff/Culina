@@ -89,9 +89,15 @@ def _normalized_name(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
-def _status(candidates: list[dict[str, Any]]) -> Literal["exact", "candidate", "ambiguous", "missing"]:
+def _status(
+    candidates: list[dict[str, Any]],
+    *,
+    force_ambiguous: bool = False,
+) -> Literal["exact", "candidate", "ambiguous", "missing"]:
     if not candidates:
         return "missing"
+    if force_ambiguous:
+        return "ambiguous"
     if len(candidates) == 1 and candidates[0]["matchType"] == "exact":
         return "exact"
     if len(candidates) == 1:
@@ -151,55 +157,66 @@ def _resolve_items(
     exact_entities: list[Ingredient] | list[Food],
     load_semantic_entities: Callable[[list[str]], list[Ingredient] | list[Food]],
     serialize_candidate: Callable[..., dict[str, Any]],
+    search_limit: int | None = None,
 ) -> dict[str, Any]:
     limit = int(payload.get("limitPerItem") or 3)
+    effective_search_limit = max(limit, int(search_limit or limit))
     exact_by_name: dict[str, list[Ingredient | Food]] = {}
     for entity in exact_entities:
         exact_by_name.setdefault(_normalized_name(entity.name), []).append(entity)
 
+    semantic_cache: dict[str, tuple[list[dict[str, Any]], bool]] = {}
     results: list[dict[str, Any]] = []
     for raw in payload["items"]:
         client_key = str(raw["clientKey"]).strip()
         name = str(raw["name"]).strip()
         normalized = _normalized_name(name)
-        exact = exact_by_name.get(normalized, [])[:limit]
+        exact_all = exact_by_name.get(normalized, [])
+        force_ambiguous = len(exact_all) > 1
+        exact = exact_all[:limit]
         candidates = [
             serialize_candidate(entity, match_type="exact", reasons=["名称完全匹配"])
             for entity in exact
         ]
         if not candidates:
-            search_result = hybrid_search(
-                context.db,
-                family_id=context.family_id,
-                user_id=context.user_id,
-                query=name,
-                scopes=[entity_type],
-                limit=limit,
-                offset=0,
-            )
-            search_items = [item for item in search_result.items if item.entity_type == entity_type]
-            entities_by_id = {
-                entity.id: entity
-                for entity in load_semantic_entities([item.entity_id for item in search_items])
-            }
-            candidates = [
-                serialize_candidate(
-                    entities_by_id[item.entity_id],
-                    match_type=(
-                        "exact"
-                        if _normalized_name(entities_by_id[item.entity_id].name) == normalized
-                        else "semantic"
-                    ),
-                    reasons=list(item.match_reason or []) or ["语义候选"],
+            cached = semantic_cache.get(normalized)
+            if cached is None:
+                search_result = hybrid_search(
+                    context.db,
+                    family_id=context.family_id,
+                    user_id=context.user_id,
+                    query=name,
+                    scopes=[entity_type],
+                    limit=effective_search_limit,
+                    offset=0,
                 )
-                for item in search_items
-                if item.entity_id in entities_by_id
-            ][:limit]
+                search_items = [item for item in search_result.items if item.entity_type == entity_type]
+                entities_by_id = {
+                    entity.id: entity
+                    for entity in load_semantic_entities([item.entity_id for item in search_items])
+                }
+                all_matched = [
+                    serialize_candidate(
+                        entities_by_id[item.entity_id],
+                        match_type=(
+                            "exact"
+                            if _normalized_name(entities_by_id[item.entity_id].name) == normalized
+                            else "semantic"
+                        ),
+                        reasons=list(item.match_reason or []) or ["语义候选"],
+                    )
+                    for item in search_items
+                    if item.entity_id in entities_by_id
+                ]
+                semantic_ambiguous = len(all_matched) > 1
+                cached = (all_matched[:limit], semantic_ambiguous)
+                semantic_cache[normalized] = cached
+            candidates, force_ambiguous = cached
         results.append(
             {
                 "clientKey": client_key,
                 "name": name,
-                "status": _status(candidates),
+                "status": _status(candidates, force_ambiguous=force_ambiguous),
                 "candidates": candidates,
             }
         )
@@ -241,9 +258,9 @@ def ingredient_resolve_candidates(context: ToolContext, payload: dict[str, Any])
 
 
 PURCHASABLE_FOOD_TYPES = {
-    FoodType.READY_MADE,
-    FoodType.INSTANT,
-    FoodType.PACKAGED,
+    FoodType.READY_MADE.value,
+    FoodType.INSTANT.value,
+    FoodType.PACKAGED.value,
 }
 
 
@@ -272,12 +289,16 @@ def purchasable_resolve_candidates(context: ToolContext, payload: dict[str, Any]
         exact_by_name.setdefault(_normalized_name(entity.name), []).append(entity)
 
     limit = int(payload.get("limitPerItem") or 3)
+    search_limit = max(limit * 4, 20)
+    semantic_cache: dict[str, tuple[list[dict[str, Any]], bool]] = {}
     results: list[dict[str, Any]] = []
     for raw in payload["items"]:
         client_key = str(raw["clientKey"]).strip()
         name = str(raw["name"]).strip()
         normalized = _normalized_name(name)
-        exact = exact_by_name.get(normalized, [])[:limit]
+        exact_all = exact_by_name.get(normalized, [])
+        force_ambiguous = len(exact_all) > 1
+        exact = exact_all[:limit]
         candidates = [
             (
                 _ingredient_candidate(entity, match_type="exact", reasons=["名称完全匹配"])
@@ -287,60 +308,64 @@ def purchasable_resolve_candidates(context: ToolContext, payload: dict[str, Any]
             for entity in exact
         ]
         if not candidates:
-            search_result = hybrid_search(
-                context.db,
-                family_id=context.family_id,
-                user_id=context.user_id,
-                query=name,
-                scopes=["ingredient", "food"],
-                limit=limit,
-                offset=0,
-            )
-            ingredient_ids = [
-                item.entity_id for item in search_result.items if item.entity_type == "ingredient"
-            ]
-            food_ids = [item.entity_id for item in search_result.items if item.entity_type == "food"]
-            ingredients_by_id = {
-                entity.id: entity
-                for entity in context.db.scalars(
-                    select(Ingredient).where(
-                        Ingredient.family_id == context.family_id,
-                        Ingredient.id.in_(ingredient_ids),
+            cached = semantic_cache.get(normalized)
+            if cached is None:
+                search_result = hybrid_search(
+                    context.db,
+                    family_id=context.family_id,
+                    user_id=context.user_id,
+                    query=name,
+                    scopes=["ingredient", "food"],
+                    limit=search_limit,
+                    offset=0,
+                )
+                ingredient_ids = [
+                    item.entity_id for item in search_result.items if item.entity_type == "ingredient"
+                ]
+                food_ids = [item.entity_id for item in search_result.items if item.entity_type == "food"]
+                ingredients_by_id = {
+                    entity.id: entity
+                    for entity in context.db.scalars(
+                        select(Ingredient).where(
+                            Ingredient.family_id == context.family_id,
+                            Ingredient.id.in_(ingredient_ids),
+                        )
                     )
-                )
-            } if ingredient_ids else {}
-            foods_by_id = {
-                entity.id: entity
-                for entity in context.db.scalars(
-                    select(Food).where(
-                        Food.family_id == context.family_id,
-                        Food.type.in_(PURCHASABLE_FOOD_TYPES),
-                        Food.id.in_(food_ids),
+                } if ingredient_ids else {}
+                foods_by_id = {
+                    entity.id: entity
+                    for entity in context.db.scalars(
+                        select(Food).where(
+                            Food.family_id == context.family_id,
+                            Food.type.in_(PURCHASABLE_FOOD_TYPES),
+                            Food.id.in_(food_ids),
+                        )
                     )
-                )
-            } if food_ids else {}
-            for item in search_result.items:
-                entity = (
-                    ingredients_by_id.get(item.entity_id)
-                    if item.entity_type == "ingredient"
-                    else foods_by_id.get(item.entity_id)
-                )
-                if entity is None:
-                    continue
-                match_type = "exact" if _normalized_name(entity.name) == normalized else "semantic"
-                reasons = list(item.match_reason or []) or ["语义候选"]
-                candidates.append(
-                    _ingredient_candidate(entity, match_type=match_type, reasons=reasons)
-                    if isinstance(entity, Ingredient)
-                    else _food_candidate(entity, match_type=match_type, reasons=reasons)
-                )
-                if len(candidates) >= limit:
-                    break
+                } if food_ids else {}
+                all_matched: list[dict[str, Any]] = []
+                for item in search_result.items:
+                    entity = (
+                        ingredients_by_id.get(item.entity_id)
+                        if item.entity_type == "ingredient"
+                        else foods_by_id.get(item.entity_id)
+                    )
+                    if entity is None:
+                        continue
+                    match_type = "exact" if _normalized_name(entity.name) == normalized else "semantic"
+                    reasons = list(item.match_reason or []) or ["语义候选"]
+                    all_matched.append(
+                        _ingredient_candidate(entity, match_type=match_type, reasons=reasons)
+                        if isinstance(entity, Ingredient)
+                        else _food_candidate(entity, match_type=match_type, reasons=reasons)
+                    )
+                cached = (all_matched[:limit], len(all_matched) > 1)
+                semantic_cache[normalized] = cached
+            candidates, force_ambiguous = cached
         results.append(
             {
                 "clientKey": client_key,
                 "name": name,
-                "status": _status(candidates),
+                "status": _status(candidates, force_ambiguous=force_ambiguous),
                 "candidates": candidates,
             }
         )
@@ -448,8 +473,10 @@ def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[st
     names = [str(item).strip() for item in payload["names"] if str(item).strip()]
     normalized_names = list({_normalized_name(name) for name in names})
     raw_food_types = payload.get("foodTypes")
+    # Food.type is a String(32) column (not SqlEnum); bind plain string values
+    # so PyMySQL does not escape StrEnum instances as 'FoodType.PACKAGED'.
     allowed_types = (
-        {FoodType(str(item)) for item in raw_food_types if str(item) in FOOD_TYPE_VALUES}
+        {FoodType(str(item)).value for item in raw_food_types if str(item) in FOOD_TYPE_VALUES}
         if isinstance(raw_food_types, list) and raw_food_types
         else None
     )
@@ -473,12 +500,13 @@ def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[st
             stmt = stmt.where(Food.type.in_(allowed_types))
         return list(context.db.scalars(stmt))
 
+    limit = int(payload.get("limitPerItem") or 3)
     wrapped = {
         "items": [
             {"clientKey": f"food-{idx}", "name": name}
             for idx, name in enumerate(names, start=1)
         ],
-        "limitPerItem": int(payload.get("limitPerItem") or 3),
+        "limitPerItem": limit,
     }
     resolved = _resolve_items(
         context,
@@ -487,6 +515,7 @@ def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[st
         exact_entities=exact_entities,
         load_semantic_entities=load,
         serialize_candidate=_food_candidate,
+        search_limit=max(limit * 4, 20) if allowed_types is not None else limit,
     )
     return _summarize_batch_resolve(resolved["results"])
 

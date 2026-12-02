@@ -23,10 +23,17 @@ from app.ai.workflows.orchestrator.continuation import normalize_continuation
 from app.ai.workflows.orchestrator.product_continuations import ContinuationBuildError, build_recipe_shortage_continuation
 from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
-from app.models.domain import Food, FoodPlanItem, Recipe
+from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.clock import today_for_family
-from app.services.inventory_usage import build_cook_inventory_plan, serialize_cook_preview_item
+from app.services.ingredient_units import UnitConversionError
+from app.services.inventory_usage import (
+    build_cook_inventory_plan,
+    load_available_inventory_by_ingredient,
+    load_presence_states_for_ingredients,
+    serialize_cook_preview_item,
+    tracks_quantity,
+)
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_recipe
 
@@ -382,7 +389,7 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
     recipes = list(
         context.db.scalars(
             select(Recipe)
-            .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.foods))
+            .options(selectinload(Recipe.ingredient_items))
             .where(Recipe.family_id == context.family_id, Recipe.id.in_(recipe_ids))
         )
     )
@@ -409,6 +416,55 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
             )
 
     today = today_for_family(context.family_id)
+    # Preload ingredients, available inventory batches, and presence states ONCE
+    # across the entire batch to avoid N+1 SQL queries inside the recipe loop.
+    all_ingredient_ids = sorted(
+        {
+            item.ingredient_id
+            for recipe in recipes
+            for item in recipe.ingredient_items
+            if item.ingredient_id
+        }
+    )
+    ingredients_by_id: dict[str, Ingredient] = (
+        {
+            ingredient.id: ingredient
+            for ingredient in context.db.scalars(
+                select(Ingredient).where(
+                    Ingredient.family_id == context.family_id,
+                    Ingredient.id.in_(all_ingredient_ids),
+                )
+            )
+        }
+        if all_ingredient_ids
+        else {}
+    )
+    inventory_by_ingredient = (
+        load_available_inventory_by_ingredient(
+            context.db,
+            family_id=context.family_id,
+            ingredient_ids=all_ingredient_ids,
+            today=today,
+            ingredients_by_id=ingredients_by_id,
+        )
+        if all_ingredient_ids
+        else {}
+    )
+    presence_ids = [
+        ingredient_id
+        for ingredient_id, ingredient in ingredients_by_id.items()
+        if not tracks_quantity(ingredient)
+    ]
+    presence_states_by_ingredient = (
+        load_presence_states_for_ingredients(
+            context.db,
+            family_id=context.family_id,
+            ingredient_ids=presence_ids,
+        )
+        if presence_ids
+        else {}
+    )
+
     results: list[dict[str, Any]] = []
     total_shortage_count = 0
 
@@ -427,13 +483,37 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
         else:
             servings = float(recipe.servings)
 
-        preview, shortages = build_cook_inventory_plan(
-            context.db,
-            family_id=context.family_id,
-            recipe=recipe,
-            servings=servings,
-            today=today,
-        )
+        try:
+            preview, shortages = build_cook_inventory_plan(
+                context.db,
+                family_id=context.family_id,
+                recipe=recipe,
+                servings=servings,
+                today=today,
+                inventory_by_ingredient=inventory_by_ingredient,
+                presence_states_by_ingredient=presence_states_by_ingredient,
+                ingredients_by_id=ingredients_by_id,
+            )
+        except UnitConversionError as exc:
+            results.append(
+                {
+                    "recipeId": recipe.id,
+                    "title": recipe.title,
+                    "servings": servings,
+                    "defaultServings": recipe.servings,
+                    "rowVersion": row_version_int(recipe.row_version),
+                    "canCookNow": False,
+                    "matchedIngredientCount": 0,
+                    "totalIngredientCount": len(recipe.ingredient_items),
+                    "shortageCount": 0,
+                    "expiringMatchCount": 0,
+                    "expiringPriorityScore": 0,
+                    "shortages": [],
+                    "previewItems": [],
+                    "conversionError": str(exc),
+                }
+            )
+            continue
         expiring_match_count = 0
         expiring_priority_score = 0
         matched_ingredient_count = 0
@@ -517,6 +597,7 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
 
     results.sort(
         key=lambda item: (
+            1 if item.get("conversionError") else 0,
             0 if item["canCookNow"] else 1,
             -int(item["expiringPriorityScore"]),
             int(item["shortageCount"]),

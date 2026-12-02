@@ -530,7 +530,8 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
             history = second_payload["conversation"]
             self.assertTrue(any(item["role"] == "user" and item["content"] == "给我两个早餐思路" for item in history), history)
             self.assertTrue(any(item["role"] == "assistant" and "收到" in item["content"] for item in history), history)
-            self.assertTrue(any(item["role"] == "user" and item["content"] == "那第二种呢" for item in history), history)
+            # Current turn is sent once as the trailing native user message (never duplicated in prior history)
+            self.assertFalse(any(item["role"] == "user" and item["content"] == "那第二种呢" for item in history), history)
 
         def test_ai_workspace_subject_references_reach_toolcalling_skill_payload(self) -> None:
             provider = CapturingToolSubjectProvider()

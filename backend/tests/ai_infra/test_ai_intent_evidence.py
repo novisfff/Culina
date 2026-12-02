@@ -1597,6 +1597,60 @@ def test_purchasable_resolution_candidate_becomes_allowlisted_trusted_identity()
     }
 
 
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "ingredient.batch_resolve",
+        "food.batch_resolve",
+        "ingredient.resolve_candidates",
+        "purchasable.resolve_candidates",
+    ],
+)
+def test_resolution_tools_only_trust_unambiguous_single_exact_match(tool_name: str) -> None:
+    sources = trusted_sources_from_tool_output(
+        tool_name=tool_name,
+        tool_call_id="call-res-filter",
+        family_id="family-ai",
+        output={
+            "results": [
+                {
+                    "name": "鸡蛋",
+                    "status": "exact",
+                    "candidates": [
+                        {"id": "ing-egg", "name": "鸡蛋", "matchType": "exact", "rowVersion": 4}
+                    ],
+                },
+                {
+                    "name": "土鸡蛋",
+                    "status": "candidate",
+                    "candidates": [
+                        {"id": "ing-semantic", "name": "散养鸡蛋", "matchType": "semantic", "rowVersion": 2}
+                    ],
+                },
+                {
+                    "name": "酸奶",
+                    "status": "ambiguous",
+                    "candidates": [
+                        {"id": "food-yogurt-1", "name": "酸奶", "matchType": "exact", "rowVersion": 1},
+                        {"id": "food-yogurt-2", "name": "酸奶", "matchType": "exact", "rowVersion": 1},
+                    ],
+                },
+                {
+                    "name": "伪造精确但多候选",
+                    "status": "exact",
+                    "candidates": [
+                        {"id": "food-bad-1", "name": "伪造", "matchType": "exact", "rowVersion": 1},
+                        {"id": "food-bad-2", "name": "伪造", "matchType": "exact", "rowVersion": 1},
+                    ],
+                },
+            ]
+        },
+    )
+
+    assert set(sources["call-res-filter"].entity_versions.keys()) == {"ing-egg"}
+    assert sources["call-res-filter"].entity_versions["ing-egg"] == 4
+
+
 def test_food_serializer_row_version_is_used_for_tool_provenance() -> None:
     sources = trusted_sources_from_tool_output(
         tool_name="food.read_by_id",

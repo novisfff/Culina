@@ -24,8 +24,7 @@ from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.services.clock import DEFAULT_FAMILY_TIMEZONE, now_for_family
 
 _RUNTIME_CONTEXT_TAG_RE = re.compile(
-    r"<runtime_context>\s*(\{.*?\})\s*</runtime_context>",
-    re.DOTALL,
+    r"\n*<runtime_context>\s*(\{[^\n]*\})\s*</runtime_context>\s*\Z",
 )
 
 
@@ -53,6 +52,12 @@ def _time_context(family_id: str) -> dict[str, str]:
 
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _canonical_runtime_context_json(value: Any) -> str:
+    # Escape angle brackets via standard JSON Unicode escapes so no field value
+    # can ever close or spoof `<runtime_context>...</runtime_context>`.
+    return _canonical_json(value).replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def _stable_prefix_messages(subject: dict[str, Any]) -> list[str]:
@@ -241,8 +246,9 @@ class ContextAssembler:
         )
 
     def system_prompt(self, context: SkillContext, active_skill_keys: list[str]) -> str:
-        bundles = self.injection_manager.bundles_for(active_skill_keys)
-        allowed_draft_types = sorted(self.injection_manager.allowed_draft_types(active_skill_keys))
+        canonical_skill_keys = sorted(dict.fromkeys(active_skill_keys))
+        bundles = self.injection_manager.bundles_for(canonical_skill_keys)
+        allowed_draft_types = sorted(self.injection_manager.allowed_draft_types(canonical_skill_keys))
         profile_state = self.profile_state(context)
         capability_policy = self.capability_policy(profile_state)
         include_draft_contract = capability_policy.exposes_draft_contract(
@@ -343,15 +349,43 @@ class ContextAssembler:
             context.conversation,
             include_draft_artifacts=include_draft_artifacts,
         )
-        # Drop the trailing duplicate of current_message if timeline already appended it as the latest user message.
+        # Strip trailing pre-created empty assistant placeholder(s) that
+        # UserMessagePreparer inserts before running the turn.
+        while compacted_history and compacted_history[-1].get("role") == "assistant":
+            tail = compacted_history[-1]
+            tail_rendered = _format_history_entry_content(tail, include_artifacts=include_artifacts)
+            if not tail_rendered:
+                compacted_history = compacted_history[:-1]
+            else:
+                break
+
+        # Drop the trailing duplicate of the current user turn (text match or
+        # image-only upload placeholder with identical attachment mediaIds) so we
+        # never duplicate the current turn or prematurely emit offloaded image_ref.
         current_text_clean = str(context.current_message or "").strip()
-        if (
-            compacted_history
-            and compacted_history[-1].get("role") == "user"
-            and str(compacted_history[-1].get("content") or "").strip() == current_text_clean
-            and not (include_artifacts and compacted_history[-1].get("artifacts"))
-        ):
-            compacted_history = compacted_history[:-1]
+        if compacted_history and compacted_history[-1].get("role") == "user":
+            last_user = compacted_history[-1]
+            has_artifacts = bool(include_artifacts and last_user.get("artifacts"))
+            last_content = str(last_user.get("content") or "").strip()
+            current_media_ids = {
+                str(item.get("mediaId") or item.get("media_id") or "").strip()
+                for item in (context.current_message_attachments or [])
+                if isinstance(item, dict) and str(item.get("mediaId") or item.get("media_id") or "").strip()
+            }
+            last_media_ids = {
+                str(item.get("mediaId") or item.get("media_id") or "").strip()
+                for item in (last_user.get("attachments") or [])
+                if isinstance(item, dict) and str(item.get("mediaId") or item.get("media_id") or "").strip()
+            }
+            same_text = bool(current_text_clean) and last_content == current_text_clean
+            same_image_only_turn = (
+                not current_text_clean
+                and bool(current_media_ids)
+                and last_media_ids == current_media_ids
+                and (not last_content or last_content == f"上传了 {len(current_media_ids)} 张图片")
+            )
+            if not has_artifacts and (same_text or same_image_only_turn):
+                compacted_history = compacted_history[:-1]
 
         messages: list[dict[str, Any]] = []
         for entry in compacted_history:
@@ -360,7 +394,7 @@ class ContextAssembler:
             if rendered:
                 messages.append({"role": role, "content": rendered})
 
-        runtime_block = "<runtime_context>\n" + _canonical_json(runtime_ctx) + "\n</runtime_context>"
+        runtime_block = "<runtime_context>\n" + _canonical_runtime_context_json(runtime_ctx) + "\n</runtime_context>"
         if current_text_clean:
             current_user_content = f"{current_text_clean}\n\n{runtime_block}"
         else:

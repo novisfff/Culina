@@ -563,3 +563,302 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(filtered_out["exactCount"], 1)
                 self.assertEqual(filtered_out["missingNames"], ["番茄肉酱意面"])
                 self.assertEqual(filtered_out["results"][1]["candidates"][0]["id"], milk_food.id)
+
+    def test_batch_resolve_duplicate_exact_limit_one_stays_ambiguous_binds_str_and_widens_search(self) -> None:
+        from sqlalchemy import event
+
+        with self.SessionLocal() as db:
+            yogurt_a = Food(
+                id="food-dup-yogurt-a",
+                family_id=self.family.id,
+                name="原味酸奶",
+                type=FoodType.PACKAGED,
+                category="乳品",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            yogurt_b = Food(
+                id="food-dup-yogurt-b",
+                family_id=self.family.id,
+                name="原味酸奶",
+                type=FoodType.READY_MADE,
+                category="乳品",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            packaged_drink = Food(
+                id="food-sem-drink",
+                family_id=self.family.id,
+                name="燕麦奶盒装",
+                type=FoodType.PACKAGED,
+                category="饮品",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([yogurt_a, yogurt_b, packaged_drink])
+            db.commit()
+
+            observed_params: list[object] = []
+
+            def _record_params(_conn, _cursor, _statement, parameters, _context, _executemany):
+                if isinstance(parameters, dict):
+                    observed_params.extend(parameters.values())
+                elif isinstance(parameters, (list, tuple)):
+                    observed_params.extend(parameters)
+
+            search_calls: list[dict[str, object]] = []
+
+            def fake_search(_db, *, query, scopes, limit, **_kwargs):
+                search_calls.append({"query": query, "scopes": scopes, "limit": limit})
+                return SimpleNamespace(
+                    items=[
+                        SimpleNamespace(
+                            entity_type="food",
+                            entity_id=packaged_drink.id,
+                            match_reason=["语义匹配"],
+                        )
+                    ]
+                )
+
+            engine = db.get_bind()
+            event.listen(engine, "before_cursor_execute", _record_params)
+            try:
+                executor = self._executor(db)
+                with patch("app.ai.tools.catalog.resolution.hybrid_search", side_effect=fake_search):
+                    # Duplicate exact matches MUST report 'ambiguous' even when limitPerItem=1
+                    dup_out = executor.call(
+                        "food.batch_resolve",
+                        {"names": ["原味酸奶"], "limitPerItem": 1},
+                    )
+                    self.assertEqual(dup_out["exactCount"], 0)
+                    self.assertEqual(dup_out["ambiguousNames"], ["原味酸奶"])
+                    self.assertEqual(dup_out["results"][0]["status"], "ambiguous")
+                    self.assertEqual(len(dup_out["results"][0]["candidates"]), 1)
+
+                    # foodTypes filter binds plain str values (PyMySQL safe), widens search_limit, and dedupes repeated queries
+                    filtered_out = executor.call(
+                        "food.batch_resolve",
+                        {"names": ["燕麦饮品", "燕麦饮品"], "foodTypes": ["packaged"], "limitPerItem": 1},
+                    )
+                    self.assertEqual(filtered_out["results"][0]["status"], "candidate")
+                    self.assertEqual(filtered_out["results"][0]["candidates"][0]["id"], packaged_drink.id)
+                    self.assertEqual(len(search_calls), 1)
+                    self.assertGreaterEqual(int(search_calls[0]["limit"]), 20)
+            finally:
+                event.remove(engine, "before_cursor_execute", _record_params)
+
+            # None of the SQL bound params may be a FoodType enum instance (must be exact `str`)
+            self.assertFalse(any(isinstance(param, FoodType) for param in observed_params))
+            self.assertIn("packaged", observed_params)
+
+    def test_recipe_batch_preview_cook_avoids_n_plus_1_and_handles_unit_conversion_error(self) -> None:
+        from sqlalchemy import event
+
+        today = today_for_family(self.family.id)
+        with self.SessionLocal() as db:
+            egg = self._add_egg_ingredient(db)
+            db.add(
+                InventoryItem(
+                    id="inv-batch-n1-egg",
+                    family_id=self.family.id,
+                    ingredient_id=egg.id,
+                    quantity=Decimal("20"),
+                    unit="个",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=today,
+                    expiry_date=today + timedelta(days=10),
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
+            recipe_ids: list[str] = []
+            for idx in range(6):
+                rec = Recipe(
+                    id=f"rec-batch-n1-{idx}",
+                    family_id=self.family.id,
+                    title=f"鸡蛋菜谱{idx}",
+                    servings=2,
+                    prep_minutes=10,
+                    difficulty=Difficulty.EASY,
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                db.add(rec)
+                db.flush()
+                db.add(
+                    RecipeIngredient(
+                        id=f"ri-batch-n1-{idx}",
+                        recipe_id=rec.id,
+                        ingredient_id=egg.id,
+                        ingredient_name="鸡蛋",
+                        quantity=Decimal("2"),
+                        unit="个",
+                        sort_order=1,
+                    )
+                )
+                recipe_ids.append(rec.id)
+
+            bad_unit_rec = Recipe(
+                id="rec-batch-bad-unit",
+                family_id=self.family.id,
+                title="单位不兼容菜谱",
+                servings=2,
+                prep_minutes=10,
+                difficulty=Difficulty.EASY,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(bad_unit_rec)
+            db.flush()
+            db.add(
+                RecipeIngredient(
+                    id="ri-batch-bad-unit",
+                    recipe_id=bad_unit_rec.id,
+                    ingredient_id=egg.id,
+                    ingredient_name="鸡蛋",
+                    quantity=Decimal("100"),
+                    unit="毫升",
+                    sort_order=1,
+                )
+            )
+            recipe_ids.append(bad_unit_rec.id)
+            db.commit()
+
+            query_count = 0
+
+            def _count_queries(*_args):
+                nonlocal query_count
+                query_count += 1
+
+            engine = db.get_bind()
+            event.listen(engine, "before_cursor_execute", _count_queries)
+            try:
+                out = self._executor(db).call("recipe.batch_preview_cook", {"recipeIds": recipe_ids})
+            finally:
+                event.remove(engine, "before_cursor_execute", _count_queries)
+
+            self.assertEqual(out["count"], 7)
+            # Preloading eliminates N+1 queries (well under 10 SQL statements for 7 recipes)
+            self.assertLessEqual(query_count, 8)
+            bad_item = next(item for item in out["items"] if item["recipeId"] == bad_unit_rec.id)
+            self.assertFalse(bad_item["canCookNow"])
+            self.assertIn("conversionError", bad_item)
+            self.assertEqual(out["rankedRecipeIds"][-1], bad_unit_rec.id)
+
+    def test_kitchen_planning_snapshot_filters_cross_family_food_relations_and_sorts_by_title(self) -> None:
+        today = today_for_family(self.family.id)
+        with self.SessionLocal() as db:
+            other_family = Family(id="family-other-rel", name="隔壁")
+            other_user = User(id="user-other-rel", username="other_rel", display_name="隔壁")
+            db.add_all([other_family, other_user])
+            db.flush()
+
+            foreign_food = Food(
+                id="food-foreign-rel",
+                family_id=other_family.id,
+                name="隔壁绝密菜品",
+                type=FoodType.SELF_MADE,
+                category="家常菜",
+                created_by=other_user.id,
+                updated_by=other_user.id,
+            )
+            ing_a = Ingredient(
+                id="ing-sort-z",
+                family_id=self.family.id,
+                name="A白菜",
+                category="蔬菜",
+                default_unit="棵",
+                unit_conversions=[],
+                default_storage="冷藏",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                notes="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            ing_b = Ingredient(
+                id="ing-sort-a",
+                family_id=self.family.id,
+                name="B芹菜",
+                category="蔬菜",
+                default_unit="把",
+                unit_conversions=[],
+                default_storage="冷藏",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                notes="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([foreign_food, ing_a, ing_b])
+            db.flush()
+
+            # Deliberately give ing_b a lexicographically smaller ID so sorting by title (not id) decides order
+            db.add_all(
+                [
+                    InventoryItem(
+                        id="inv-sort-z",
+                        family_id=self.family.id,
+                        ingredient_id=ing_a.id,
+                        quantity=Decimal("1"),
+                        unit="棵",
+                        status=InventoryStatus.EXPIRING,
+                        purchase_date=today,
+                        expiry_date=today + timedelta(days=2),
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    ),
+                    InventoryItem(
+                        id="inv-sort-a",
+                        family_id=self.family.id,
+                        ingredient_id=ing_b.id,
+                        quantity=Decimal("1"),
+                        unit="把",
+                        status=InventoryStatus.EXPIRING,
+                        purchase_date=today,
+                        expiry_date=today + timedelta(days=2),
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    ),
+                ]
+            )
+            meal_log = MealLog(
+                id="log-cross-rel",
+                family_id=self.family.id,
+                date=today,
+                meal_type=MealType.LUNCH,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(meal_log)
+            db.flush()
+            db.add(
+                MealLogFood(
+                    id="mlf-cross-rel",
+                    meal_log_id=meal_log.id,
+                    food_id=foreign_food.id,
+                    servings=Decimal("1"),
+                )
+            )
+            db.add(
+                FoodPlanItem(
+                    id="plan-cross-rel",
+                    family_id=self.family.id,
+                    plan_date=today + timedelta(days=1),
+                    meal_type=MealType.LUNCH,
+                    food_id=foreign_food.id,
+                    note="自带便当",
+                    status="planned",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
+            db.commit()
+
+            out = self._executor(db).call("kitchen.read_planning_snapshot", {})
+            self.assertNotIn("隔壁绝密菜品", str(out))
+            self.assertEqual(out["recentMeals"][0]["foods"], [])
+            self.assertEqual(out["upcomingPlans"][0]["title"], "自带便当")
+            self.assertIsNone(out["upcomingPlans"][0]["foodId"])
+            expiring_names = [item["name"] for item in out["inventory"]["expiringItems"]]
+            self.assertIn("A白菜", expiring_names)
+            self.assertIn("B芹菜", expiring_names)
+            self.assertLess(expiring_names.index("A白菜"), expiring_names.index("B芹菜"))

@@ -47,6 +47,28 @@ MAX_ROUNDS_FINALIZATION_PROMPT = (
     "说明已经完成的部分、尚未继续处理的部分，并提示用户可以发送“继续”来开启下一轮。"
 )
 
+# Pure skill-routing and context pre-read tools do not consume/extract visual
+# content. Keep current-turn images across rounds that emit no text and only
+# invoke these tools so multimodal tasks (e.g. skill.inject -> vision extraction)
+# still see the uploaded photo once the domain skill is loaded.
+_IMAGE_PRESERVING_PREREAD_TOOLS = frozenset(
+    {
+        "skill.inject",
+        "kitchen.read_planning_snapshot",
+        "family.read_context",
+        "shopping.read_pending",
+        "shopping.read_by_id",
+        "inventory.read_summary",
+        "inventory.read_available_items",
+        "inventory.read_expiring_items",
+        "inventory.read_low_stock_items",
+        "meal_plan.read_existing",
+        "meal_plan.read_by_id",
+        "meal_log.read_recent",
+        "meal_log.read_by_id",
+    }
+)
+
 
 def max_rounds_finalization_round(
     *,
@@ -123,6 +145,7 @@ def run_single_turn_tool_loop(
     selected_model = single_turn_provider.model_name
     fallback_used = False
     fallback_reason_code: str | None = None
+    images_offloaded = False
     is_responses = single_turn_provider.capabilities.protocol == "openai_responses"
     trace_mode = "responses_stream" if is_responses else "stream"
 
@@ -344,11 +367,18 @@ def run_single_turn_tool_loop(
 
         messages.append(_canonical_assistant_turn_message(turn_result, resolved_assistant_calls))
         messages.extend(tool_result_messages)
-        if round_index == 0:
-            # Offload raw vision image payloads after Round 1 so subsequent tool
-            # rounds never resend multi-kilotoken base64 blocks while keeping
-            # Round 2+ strictly append-only.
-            messages = offload_historical_image_blocks(messages)
+        if not images_offloaded:
+            pure_preread_round = (
+                not turn_result.text.strip()
+                and bool(turn_result.tool_calls)
+                and all(call.name in _IMAGE_PRESERVING_PREREAD_TOOLS for call in turn_result.tool_calls)
+            )
+            if not pure_preread_round:
+                # Offload raw vision image payloads once the model produces text
+                # or executes a non-routing/extraction tool so subsequent steps
+                # stay strictly append-only without resending base64 pixels.
+                messages = offload_historical_image_blocks(messages)
+                images_offloaded = True
 
     logger.warning(
         "AI provider tool-call exceeded max rounds protocol=%s model=%s max_rounds=%s requested_calls=%s",

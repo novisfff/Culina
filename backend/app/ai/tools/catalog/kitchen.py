@@ -127,6 +127,12 @@ def _enum_text(value: Any) -> str:
     return value.value if hasattr(value, "value") else str(value)
 
 
+def _same_family_food(food: Food | None, family_id: str) -> Food | None:
+    if food is None or food.family_id != family_id:
+        return None
+    return food
+
+
 def _date_text(value: Any) -> str:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
@@ -155,7 +161,7 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
         if row.get("days_until_expiry") is not None and 0 <= row["days_until_expiry"] <= expiring_days
     ]
     expiring_rows.sort(
-        key=lambda row: (int(row["days_until_expiry"]), str(row.get("name") or ""), str(row["id"]))
+        key=lambda row: (int(row["days_until_expiry"]), str(row.get("title") or row.get("name") or ""), str(row["id"]))
     )
     expired_count = sum(
         1
@@ -181,7 +187,7 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
         key=lambda row: (
             row.get("days_until_expiry") is None,
             int(row["days_until_expiry"]) if row.get("days_until_expiry") is not None else 999999,
-            str(row.get("name") or ""),
+            str(row.get("title") or row.get("name") or ""),
             str(row["id"]),
         )
     )
@@ -268,10 +274,12 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
                 "foods": [
                     {
                         "foodId": entry.food_id,
-                        "foodName": entry.food.name if entry.food is not None else "",
+                        "foodName": scoped_food.name if scoped_food is not None else "",
                         "rating": float(entry.rating) if entry.rating is not None else None,
                     }
                     for entry in log.food_entries
+                    for scoped_food in (_same_family_food(entry.food, context.family_id),)
+                    if entry.food is None or scoped_food is not None
                 ],
                 "notes": (log.notes or "")[:120] or None,
             }
@@ -282,13 +290,14 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
                 "id": item.id,
                 "date": _date_text(item.plan_date),
                 "mealType": _enum_text(item.meal_type),
-                "title": item.food.name if item.food is not None else (item.note or ""),
-                "foodId": item.food_id,
-                "recipeId": item.food.recipe_id if item.food is not None else None,
+                "title": scoped_food.name if scoped_food is not None else (item.note or ""),
+                "foodId": item.food_id if (item.food is None or scoped_food is not None) else None,
+                "recipeId": scoped_food.recipe_id if scoped_food is not None else None,
                 "status": _enum_text(item.status),
                 "rowVersion": row_version_int(item.row_version),
             }
             for item in upcoming_plans
+            for scoped_food in (_same_family_food(item.food, context.family_id),)
         ],
         "pendingShopping": {
             "pendingCount": pending_shopping_count,
