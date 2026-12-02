@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { VersionedInventoryItemRef } from '../../api/types/inventory';
 import {
   ActionButton,
@@ -157,6 +157,15 @@ function selectionAudienceForMode(
   return hasExpired ? 'expired' : 'upcoming';
 }
 
+function buildBatchSignatureMap(group: ExpiryInventoryActionGroup): Map<string, string> {
+  return new Map(
+    group.batches.map((batch) => [
+      batch.inventoryItemId,
+      `${batch.rowVersion}:${batch.expiryDate}:${batch.remainingQuantity}`,
+    ]),
+  );
+}
+
 export function InventoryActionDialog(props: InventoryActionDialogProps) {
   const busy = Boolean(props.busy);
   const group = props.group;
@@ -168,6 +177,21 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
   const [customSnoozeDate, setCustomSnoozeDate] = useState('');
   const [correctedExpiryDate, setCorrectedExpiryDate] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const selectedIdsRef = useRef<string[]>(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const sessionRef = useRef<{
+    open: boolean;
+    groupId: string | null;
+    referenceDate: string;
+    conflictState: 'none' | 'review_again';
+    batchSignatures: Map<string, string>;
+  }>({
+    open: false,
+    groupId: null,
+    referenceDate: '',
+    conflictState: 'none',
+    batchSignatures: new Map(),
+  });
 
   const tomorrowKey = useMemo(
     () => addCalendarDaysToDateKey(props.referenceDate, 1),
@@ -184,16 +208,94 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
 
   useEffect(() => {
     if (!props.open) {
+      sessionRef.current = {
+        open: false,
+        groupId: null,
+        referenceDate: '',
+        conflictState: 'none',
+        batchSignatures: new Map(),
+      };
       return;
     }
-    setMode({ kind: 'review', focus: 'default' });
-    // After a 409 conflict refresh, clear selection so the user explicitly re-confirms
-    // which surviving batches to act on instead of silently widening disposal scope.
-    setSelectedIds(conflictState === 'review_again' ? [] : defaultSelectedIds(group));
-    setSnoozePreset('tomorrow');
-    setCustomSnoozeDate('');
-    setCorrectedExpiryDate('');
-    setLocalError(null);
+
+    const nextBatchSignatures = buildBatchSignatureMap(group);
+    const prev = sessionRef.current;
+
+    // After an explicit 409 conflict refresh, clear selection so the user explicitly
+    // re-confirms which surviving batches to act on instead of silently widening scope.
+    if (conflictState === 'review_again') {
+      sessionRef.current = {
+        open: true,
+        groupId: group.id,
+        referenceDate: props.referenceDate,
+        conflictState,
+        batchSignatures: nextBatchSignatures,
+      };
+      setMode({ kind: 'review', focus: 'default' });
+      setSelectedIds([]);
+      setSnoozePreset('tomorrow');
+      setCustomSnoozeDate('');
+      setCorrectedExpiryDate('');
+      setLocalError(null);
+      return;
+    }
+
+    const isFreshSession =
+      !prev.open ||
+      prev.groupId !== group.id ||
+      prev.referenceDate !== props.referenceDate ||
+      prev.conflictState === 'review_again';
+
+    if (isFreshSession) {
+      sessionRef.current = {
+        open: true,
+        groupId: group.id,
+        referenceDate: props.referenceDate,
+        conflictState,
+        batchSignatures: nextBatchSignatures,
+      };
+      setMode({ kind: 'review', focus: 'default' });
+      setSelectedIds(defaultSelectedIds(group));
+      setSnoozePreset('tomorrow');
+      setCustomSnoozeDate('');
+      setCorrectedExpiryDate('');
+      setLocalError(null);
+      return;
+    }
+
+    // Ordinary background refresh for the SAME open target:
+    // preserve user's checked/unchecked choices; if any currently selected batch disappeared
+    // or changed version/expiry/quantity, drop the changed batch and revoke confirmation.
+    const currentSelected = selectedIdsRef.current;
+    const retained: string[] = [];
+    let selectedMutated = false;
+    for (const id of currentSelected) {
+      const nextSig = nextBatchSignatures.get(id);
+      const prevSig = prev.batchSignatures.get(id);
+      if (nextSig !== undefined && nextSig === prevSig) {
+        retained.push(id);
+      } else {
+        selectedMutated = true;
+      }
+    }
+
+    sessionRef.current = {
+      open: true,
+      groupId: group.id,
+      referenceDate: props.referenceDate,
+      conflictState,
+      batchSignatures: nextBatchSignatures,
+    };
+
+    if (selectedMutated) {
+      setSelectedIds(retained);
+      setMode((currentMode) =>
+        currentMode.kind === 'dispose_confirm'
+          ? { kind: 'review', focus: 'default' }
+          : currentMode,
+      );
+      setLocalError('所选批次刚刚有更新，请重新确认勾选后再提交。');
+    }
   }, [props.open, group, props.referenceDate, conflictState]);
 
   if (!props.open) {

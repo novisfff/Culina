@@ -27,8 +27,9 @@ export function useAppWorkspaceQueries(args: { navigationState: AppNavigationSta
   const isBootLoading = isShellBootLoading || (scope.needsIngredients && ingredients.ingredientsQuery.isLoading) || (scope.needsInventory && (ingredients.inventoryQuery.isLoading || ingredients.inventoryStatesQuery.isLoading)) || (scope.needsShopping && ingredients.shoppingQuery.isLoading) || (scope.needsRecipes && eat.recipesQuery.isLoading) || (scope.needsRecipeInsights && (eat.recipeDiscoveryQuery.isLoading || eat.recipeStatsQuery.isLoading)) || (!isHomePrimary && scope.needsFoodPlan && foodPlan.foodPlanQuery.isLoading && !foodPlan.foodPlanQuery.data) || (scope.needsFoodScenes && foodPlan.foodScenesQuery.isLoading) || (scope.needsFoods && eat.foodsQuery.isLoading) || (!isHomePrimary && scope.needsFoodRecommendations && foodPlan.foodRecommendationsQuery.isLoading) || (scope.needsMealLogs && eat.mealLogsQuery.isLoading) || (scope.needsAiConversations && ai.aiConversationsQuery.isLoading);
   return {
     homeInventoryReadState: deriveHomeInventoryReadState(
-      [ingredients.ingredientsQuery, ingredients.inventoryQuery, ingredients.inventoryStatesQuery, eat.foodsQuery],
+      [ingredients.ingredientsQuery, ingredients.inventoryQuery, ingredients.inventoryStatesQuery],
       ingredients.shoppingQuery,
+      eat.foodsQuery,
     ),
     retryHomeInventory: () => Promise.all(
       [

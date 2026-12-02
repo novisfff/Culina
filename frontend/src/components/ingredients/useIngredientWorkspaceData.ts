@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import type { Food, Ingredient, IngredientInventoryState, InventoryItem, Recipe, ShoppingListItem } from '../../api/types';
-import { getActionGroupTargetType } from '../../features/inventory/inventoryActionModel';
+import {
+  buildInventoryActionGroups,
+  getActionGroupTargetName,
+  getActionGroupTargetType,
+  type InventoryActionGroup,
+} from '../../features/inventory/inventoryActionModel';
 import {
   buildIngredientPriorityActionGroups,
   buildInventoryCardStatus,
@@ -76,7 +81,51 @@ type UseIngredientWorkspaceDataArgs = {
   ) => IngredientSummaryViewModel[];
   isPendingShopping: (item: ShoppingListItem) => boolean;
   referenceDate?: string;
+  foodsReadError?: boolean;
 };
+
+export type ActionNeededCatalogItem =
+  | { kind: 'ingredient'; key: string; summary: IngredientSummaryViewModel }
+  | {
+      kind: 'food';
+      key: string;
+      row: {
+        group: InventoryActionGroup;
+        shoppingBinding: {
+          targetType?: 'ingredient' | 'food';
+          ingredientId: string;
+          foodId?: string | null;
+          ingredientName: string;
+          reason: string;
+        } | null;
+        summary: IngredientSummaryViewModel | null;
+        food: Food | null;
+      };
+    };
+
+function matchesFoodPriorityCatalogFilters(
+  row: { group: InventoryActionGroup; food: Food | null },
+  search: string,
+  categoryFilter: string,
+): boolean {
+  const category = (row.food?.category || '').trim() || '未分类';
+  if (categoryFilter !== 'all' && category !== categoryFilter) {
+    return false;
+  }
+  const normalized = search.trim().toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  const targetName = getActionGroupTargetName(row.group).toLowerCase();
+  const detail = row.group.detail.toLowerCase();
+  const notes = (row.food?.notes || '').toLowerCase();
+  return (
+    targetName.includes(normalized) ||
+    category.toLowerCase().includes(normalized) ||
+    detail.includes(normalized) ||
+    notes.includes(normalized)
+  );
+}
 
 export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs) {
   return useMemo(() => {
@@ -89,6 +138,15 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       shoppingItems: args.shoppingItems,
       inventoryStates,
       referenceDate,
+    });
+    const expiryActionGroups = buildInventoryActionGroups({
+      ingredients: args.ingredients,
+      foods: args.foods,
+      inventoryItems: args.inventoryItems,
+      shoppingItems: args.shoppingItems,
+      inventoryStates,
+      referenceDate,
+      preserveExpiringAlongsideLowStock: true,
     });
     const priorityActionCount = inventoryActionGroups.length;
     const actionableIngredientIds = new Set(
@@ -116,8 +174,8 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
     const {
       catalogCategories,
       filteredSummaries,
-      countLabel: catalogCountLabel,
-      statusCounts: catalogStatusCounts,
+      countLabel: rawCatalogCountLabel,
+      statusCounts: rawCatalogStatusCounts,
     } = catalogProjection;
     const inventoryProjection = buildIngredientInventoryViewModel({
       summaries,
@@ -157,7 +215,9 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
     } = shoppingProjection;
     const stockedIngredientCount = summaries.filter((item) => item.quantitySummaries.length > 0).length;
     const workspaceMetrics = [
-      { label: '提醒', value: `${priorityActionCount} 种`, detail: '过期、临期或待补货需要优先处理' },
+      args.foodsReadError
+        ? { label: '提醒', value: '—', detail: '成品提醒读取失败，请重试' }
+        : { label: '提醒', value: `${priorityActionCount} 种`, detail: '过期、临期或待补货需要优先处理' },
       { label: '待买', value: `${pendingShopping.length} 项`, detail: '采购清单中还没买到的内容' },
       { label: '在库食材', value: `${stockedIngredientCount} 种`, detail: '已有库存的食材' },
     ];
@@ -175,9 +235,56 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
           ? foodById.get(row.group.foodId) ?? null
           : null,
     }));
-    const foodPriorityRows = mobilePriorityRows.filter(
-      (row) => getActionGroupTargetType(row.group) === 'food',
+    const filteredActionNeededIngredientSummaries = args.filterIngredientSummariesByCatalogStatus(
+      catalogProjection.catalogBaseSummaries,
+      'actionNeeded',
     );
+    const filteredActionNeededSummaryById = new Map(
+      filteredActionNeededIngredientSummaries.map((summary) => [summary.ingredient.id, summary]),
+    );
+    const filteredFoodPriorityRows = mobilePriorityRows.filter(
+      (row) =>
+        getActionGroupTargetType(row.group) === 'food' &&
+        matchesFoodPriorityCatalogFilters(row, args.catalogSearch, args.catalogCategoryFilter),
+    );
+    const actionNeededCatalogItems: ActionNeededCatalogItem[] = [];
+    const includedIngredientIds = new Set<string>();
+    for (const row of mobilePriorityRows) {
+      if (getActionGroupTargetType(row.group) === 'food') {
+        if (matchesFoodPriorityCatalogFilters(row, args.catalogSearch, args.catalogCategoryFilter)) {
+          actionNeededCatalogItems.push({ kind: 'food', key: row.group.id, row });
+        }
+        continue;
+      }
+      const matchedSummary = filteredActionNeededSummaryById.get(row.group.ingredientId);
+      if (matchedSummary && !includedIngredientIds.has(matchedSummary.ingredient.id)) {
+        includedIngredientIds.add(matchedSummary.ingredient.id);
+        actionNeededCatalogItems.push({
+          kind: 'ingredient',
+          key: `ingredient:${matchedSummary.ingredient.id}`,
+          summary: matchedSummary,
+        });
+      }
+    }
+    for (const summary of filteredActionNeededIngredientSummaries) {
+      if (!includedIngredientIds.has(summary.ingredient.id)) {
+        includedIngredientIds.add(summary.ingredient.id);
+        actionNeededCatalogItems.push({
+          kind: 'ingredient',
+          key: `ingredient:${summary.ingredient.id}`,
+          summary,
+        });
+      }
+    }
+    const foodPriorityRows = filteredFoodPriorityRows;
+    const catalogStatusCounts = {
+      ...rawCatalogStatusCounts,
+      actionNeeded: actionNeededCatalogItems.length,
+    };
+    const catalogCountLabel =
+      args.catalogStatusFilter === 'actionNeeded'
+        ? `当前筛选 ${actionNeededCatalogItems.length} 项`
+        : rawCatalogCountLabel;
     const mobilePrioritySummaries = mobilePriorityRows
       .map((row) => row.summary)
       .filter((summary): summary is IngredientSummaryViewModel => Boolean(summary));
@@ -218,6 +325,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
     return {
       summaries,
       inventoryActionGroups,
+      expiryActionGroups,
       priorityActionCount,
       actionableIngredientIds,
       catalogCategories,
@@ -242,6 +350,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       workspaceMetrics,
       mobilePriorityRows,
       foodPriorityRows,
+      actionNeededCatalogItems,
       mobilePrioritySummaries,
       mobileStorageCards,
       mobileCatalogSummaries,
@@ -256,6 +365,8 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
     args.catalogSearchMatchedIngredientIds,
     args.catalogStatusFilter,
     args.filterIngredientSummariesByCatalogStatus,
+    args.foods,
+    args.foodsReadError,
     args.ingredientOptions,
     args.ingredients,
     args.inventoryItems,

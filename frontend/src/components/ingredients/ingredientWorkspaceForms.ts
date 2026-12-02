@@ -185,7 +185,7 @@ export function buildShoppingForm(ingredient?: Ingredient, reason = '', food?: F
     title: food?.name ?? ingredient?.name ?? '',
     quantity: '1',
     unit: food
-      ? food.stock_unit || '份'
+      ? food.default_unit || food.stock_unit || '份'
       : ingredient
         ? resolvePreferredIngredientUnit(ingredient, ingredient?.default_unit) || '个'
         : '份',
@@ -221,7 +221,7 @@ export function buildShoppingFormFromItem(
     quantity: formatNumericString(item.quantity),
     unit:
       targetType === 'food'
-        ? item.unit || food?.stock_unit || '份'
+        ? item.unit || food?.default_unit || food?.stock_unit || '份'
         : targetType === 'ingredient'
           ? resolvePreferredIngredientUnit(ingredient ?? undefined, item.unit) || item.unit || ingredient?.default_unit || '个'
           : item.unit || '份',

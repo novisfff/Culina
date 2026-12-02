@@ -31,6 +31,7 @@ import type {
   ShoppingOverviewViewModel,
   StorageGroupViewModel,
 } from './workspaceModel';
+import type { ActionNeededCatalogItem } from './useIngredientWorkspaceData';
 import type {
   CatalogStatusFilter,
   InventoryQuickFilter,
@@ -117,6 +118,10 @@ export type IngredientHubPageProps = {
   setMobileStorageFocus: (value: InventoryStorageFocus | ((current: InventoryStorageFocus) => InventoryStorageFocus)) => void;
   mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null; food?: Food | null }>;
   foodPriorityRows?: Array<PrioritySurfaceRow & { food?: Food | null }>;
+  actionNeededCatalogItems?: ActionNeededCatalogItem[];
+  visibleActionNeededItems?: ActionNeededCatalogItem[];
+  foodsReadError?: boolean;
+  onRetryFoodsRead?: () => void;
   mobilePrioritySummaries?: IngredientSummaryViewModel[];
   mobileFoodStockItems: InventoryOverviewItem[];
   mobileStorageCards: InventoryStorageOverviewViewModel[];
@@ -284,6 +289,10 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         }
         onOpenDetailView={props.openDetailView}
         foodPriorityRows={props.foodPriorityRows}
+        actionNeededCatalogItems={props.actionNeededCatalogItems}
+        visibleActionNeededItems={props.visibleActionNeededItems}
+        foodsReadError={props.foodsReadError}
+        onRetryFoodsRead={props.onRetryFoodsRead}
         onOpenFoodPriorityExpiry={props.openDestroyExpiredOverlay}
         onOpenFoodPriorityShopping={props.openFoodShopping}
         catalogMeasureRef={props.catalogMeasureRef}
@@ -390,6 +399,8 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
               mobileStorageFocus={props.mobileStorageFocus}
               setMobileStorageFocus={props.setMobileStorageFocus}
               mobilePriorityRows={props.mobilePriorityRows}
+              foodsReadError={props.foodsReadError}
+              onRetryFoodsRead={props.onRetryFoodsRead}
               mobilePrioritySummaries={props.mobilePrioritySummaries}
               mobileFoodStockItems={props.mobileFoodStockItems}
               mobileStorageCards={props.mobileStorageCards}

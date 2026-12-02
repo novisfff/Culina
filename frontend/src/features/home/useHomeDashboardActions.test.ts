@@ -1041,5 +1041,39 @@ describe('useHomeDashboardActions state-target routing', () => {
         message: '巴氏鲜牛奶的过期批次已由家人处理，当前库存偏低仍需补货。',
       }),
     );
+
+    // Partial disposal leaving another expired batch on the same food reports remaining batches and allows continuing.
+    const partialComplete = vi.fn();
+    const remainingMilkGroup: ExpiryInventoryActionGroup = {
+      ...milkFoodGroup,
+      batches: [
+        {
+          ...milkFoodGroup.batches[0]!,
+          inventoryItemId: 'inventory-expired-2',
+          rowVersion: 1,
+        },
+      ],
+      expiredBatchCount: 1,
+      totalBatchCount: 1,
+    };
+    const { actions: partialActions } = createActions({
+      selectedActionGroup: milkFoodGroup,
+      disposeExpiredInventory: vi.fn(async () => undefined),
+      refreshInventoryActions: vi.fn(async () => [remainingMilkGroup]),
+      completeActionGroup: partialComplete,
+    });
+    await partialActions.disposeSelectedInventoryBatches([
+      { inventory_item_id: 'inventory-expired-1', expected_row_version: 2 },
+    ]);
+    expect(partialComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetKey: 'food:food-milk',
+        allowContinueSameTarget: true,
+        summary: expect.objectContaining({
+          title: '已处理部分巴氏鲜牛奶',
+          message: '已处理所选批次，巴氏鲜牛奶仍有 1 批已过期。',
+        }),
+      }),
+    );
   });
 });

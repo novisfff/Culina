@@ -77,7 +77,26 @@ function buildSuccessSummary(
   refreshedGroups: InventoryActionGroup[],
   outcome: InventoryActionOutcome,
   presenceOnly = false,
-): HomeActionCompletionSummary {
+): { summary: HomeActionCompletionSummary; hasRemainingSameTargetExpiry: boolean } {
+  const remainingExpiry = refreshedGroups.find(
+    (group) =>
+      group.kind === 'expiry' &&
+      getActionGroupTargetType(group) === targetType &&
+      getActionGroupTargetId(group) === targetId,
+  );
+  if (remainingExpiry && remainingExpiry.kind === 'expiry' && remainingExpiry.batches.length > 0) {
+    const remainingDetail =
+      outcome === 'dispose' && remainingExpiry.expiredBatchCount > 0
+        ? `已处理所选批次，${targetName}仍有 ${remainingExpiry.expiredBatchCount} 批已过期。`
+        : `已处理所选批次，${targetName}仍有 ${remainingExpiry.totalBatchCount} 批需要处理。`;
+    return {
+      hasRemainingSameTargetExpiry: true,
+      summary: {
+        title: `已处理部分${targetName}`,
+        message: remainingDetail,
+      },
+    };
+  }
   const lowStock = refreshedGroups.find(
     (group) =>
       group.kind === 'low_stock' &&
@@ -85,16 +104,19 @@ function buildSuccessSummary(
       getActionGroupTargetId(group) === targetId,
   );
   return {
-    title: `已处理${targetName}`,
-    message: successMessageFor(outcome, presenceOnly),
-    ...(lowStock
-      ? {
-          secondaryActionLabel: `${targetName}库存已不足，加入采购清单`,
-          ...(targetType === 'food'
-            ? { secondaryActionFoodId: targetId }
-            : { secondaryActionIngredientId: targetId }),
-        }
-      : {}),
+    hasRemainingSameTargetExpiry: false,
+    summary: {
+      title: `已处理${targetName}`,
+      message: successMessageFor(outcome, presenceOnly),
+      ...(lowStock
+        ? {
+            secondaryActionLabel: `${targetName}库存已不足，加入采购清单`,
+            ...(targetType === 'food'
+              ? { secondaryActionFoodId: targetId }
+              : { secondaryActionIngredientId: targetId }),
+          }
+        : {}),
+    },
   };
 }
 
@@ -127,6 +149,7 @@ export function useHomeDashboardActions(input: {
   completeActionGroup: (args: {
     ingredientId: string;
     targetKey?: string;
+    allowContinueSameTarget?: boolean;
     summary: HomeActionCompletionSummary;
     refreshedGroups?: InventoryActionGroup[];
   }) => void;
@@ -277,17 +300,19 @@ export function useHomeDashboardActions(input: {
     try {
       const refreshed = await input.refreshInventoryActions();
       input.setActionDialogConflict('none');
+      const { summary, hasRemainingSameTargetExpiry } = buildSuccessSummary(
+        args.targetType,
+        args.targetName,
+        args.targetId,
+        refreshed,
+        args.outcome,
+        Boolean(args.presenceOnly),
+      );
       input.completeActionGroup({
         ingredientId: args.targetType === 'ingredient' ? args.targetId : '',
         ...(args.targetType === 'food' ? { targetKey: args.targetKey } : {}),
-        summary: buildSuccessSummary(
-          args.targetType,
-          args.targetName,
-          args.targetId,
-          refreshed,
-          args.outcome,
-          Boolean(args.presenceOnly),
-        ),
+        ...(hasRemainingSameTargetExpiry ? { allowContinueSameTarget: true } : {}),
+        summary,
         refreshedGroups: refreshed,
       });
     } catch (reason) {

@@ -396,6 +396,7 @@ def hybrid_search(
     scopes: list[str],
     limit: int,
     offset: int,
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
     embedding_client: EmbeddingClient | None = None,
     vector_store: VectorStore | None = None,
     rerank_client: RerankClient | None = None,
@@ -466,6 +467,7 @@ def hybrid_search(
         query=recall_query,
         scopes=scopes,
         limit=keyword_limit,
+        allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
     )
     exact_duration_ms = (perf_counter() - exact_started_at) * 1000
     semantic_future: Future[list[VectorSearchHit]] | None = None
@@ -518,6 +520,7 @@ def hybrid_search(
         query=recall_query,
         scopes=scopes,
         limit=keyword_limit,
+        allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
     )
     keyword_duration_ms = (perf_counter() - keyword_started_at) * 1000
 
@@ -584,6 +587,12 @@ def hybrid_search(
         if search_request_id is not None
         else None
     )
+    if allowed_entity_ids_by_scope is not None:
+        semantic_hits = [
+            hit
+            for hit in semantic_hits
+            if hit.entity_id in (allowed_entity_ids_by_scope.get(hit.entity_type) or ())
+        ]
     merge_started_at = perf_counter()
     local_results, documents_by_key, diagnostics = _merge_and_rank_hits(
         db,

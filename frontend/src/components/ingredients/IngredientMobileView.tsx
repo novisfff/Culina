@@ -108,6 +108,8 @@ type IngredientMobileViewProps = {
   mobileStorageFocus: InventoryStorageFocus;
   setMobileStorageFocus: (value: InventoryStorageFocus | ((current: InventoryStorageFocus) => InventoryStorageFocus)) => void;
   mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null; food?: Food | null }>;
+  foodsReadError?: boolean;
+  onRetryFoodsRead?: () => void;
   /** @deprecated prefer mobilePriorityRows; kept for transitional callers */
   mobilePrioritySummaries?: IngredientSummaryViewModel[];
   mobileFoodStockItems: InventoryOverviewItem[];
@@ -347,8 +349,23 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
         aria-label="今天需要处理"
       >
         <div className="mobile-ingredient-section-head">
-          <h2>今天需要处理 <span>{priorityItemCount} 项</span></h2>
+          {props.foodsReadError ? (
+            <h2>今天需要处理 <span>暂未确认</span></h2>
+          ) : (
+            <h2>今天需要处理 <span>{priorityItemCount} 项</span></h2>
+          )}
+          {props.foodsReadError && props.onRetryFoodsRead ? (
+            <button type="button" onClick={props.onRetryFoodsRead}>
+              重试加载
+            </button>
+          ) : null}
         </div>
+        {props.foodsReadError ? (
+          <div className="mobile-ingredient-empty" role="alert">
+            <strong>成品提醒读取失败</strong>
+            <span>当前可能缺少成品临期或补货提醒，请重试加载。</span>
+          </div>
+        ) : null}
         {hasPriorityItems ? (
           <div className="mobile-ingredient-priority-scroller">
             {priorityRows.map((row) => {
@@ -374,6 +391,13 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                   <button
                     className="mobile-ingredient-priority-cover"
                     type="button"
+                    aria-label={
+                      isFood
+                        ? group.kind === 'low_stock'
+                          ? `为${targetName}加入采购清单`
+                          : `处理${targetName}的到期提醒`
+                        : `查看${targetName}详情`
+                    }
                     onClick={() => {
                       if (isFood) {
                         if (group.kind === 'low_stock' && group.foodId) {

@@ -1296,6 +1296,93 @@ describe('buildInventoryActionGroups food targets', () => {
     });
     expect(exactGroups).toHaveLength(1);
     expect(exactGroups[0]?.detail).toBe('当前 1 盒，已达提醒值 1 盒');
+
+    // 5. Legacy stock_quantity fallback converts stock_unit -> default_unit via unit_conversions
+    //    so 1 箱 (12 盒) is NOT misreported as 1 盒 < threshold 2 盒.
+    const boxFallbackFood = makeFood({
+      id: 'food-legacy-box-conversion',
+      name: '有机牛奶',
+      default_unit: '盒',
+      stock_unit: '箱',
+      stock_quantity: 1,
+      default_low_stock_threshold: 2,
+      unit_conversions: [{ unit: '箱', ratio_to_default: 12 }],
+      expiry_date: '2026-07-30',
+    });
+    expect(
+      buildInventoryActionGroups({
+        inventoryItems: [],
+        ingredients: [],
+        foods: [boxFallbackFood],
+        shoppingItems: [],
+        referenceDate: REFERENCE_DATE,
+      }),
+    ).toEqual([]);
+
+    // 6. Explicit free_text shopping item must NOT hide bound foods with the same name.
+    const yogurtA = makeFood({
+      id: 'food-yogurt-a',
+      name: '无糖酸奶',
+      default_unit: '盒',
+      default_low_stock_threshold: 2,
+    });
+    const yogurtB = makeFood({
+      id: 'food-yogurt-b',
+      name: '无糖酸奶',
+      default_unit: '盒',
+      default_low_stock_threshold: 2,
+    });
+    const freeTextGroups = buildInventoryActionGroups({
+      inventoryItems: [],
+      ingredients: [],
+      foods: [yogurtA, yogurtB],
+      shoppingItems: [
+        makeShoppingItem({
+          id: 'shop-free-yogurt',
+          title: '无糖酸奶',
+          target_type: 'free_text',
+          food_id: null,
+          ingredient_id: null,
+        }),
+      ],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(freeTextGroups.map((g) => g.id)).toEqual([
+      'low_stock:food:food-yogurt-a',
+      'low_stock:food:food-yogurt-b',
+    ]);
+
+    // 7. preserveExpiringAlongsideLowStock keeps 4-7d expires_later alongside low_stock for full catalog filters.
+    const eggIng = makeIngredient({
+      id: 'ing-egg-dual-alert',
+      name: '鸡蛋',
+      default_unit: '个',
+      default_low_stock_threshold: 2,
+    });
+    const eggBatch = makeInventoryItem({
+      id: 'inv-egg-5d',
+      ingredient_id: eggIng.id,
+      ingredient_name: eggIng.name,
+      quantity: 1,
+      remaining_quantity: 1,
+      unit: '个',
+      expiry_date: '2026-07-16',
+    });
+    const homePrimaryGroups = buildInventoryActionGroups({
+      inventoryItems: [eggBatch],
+      ingredients: [eggIng],
+      shoppingItems: [],
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(homePrimaryGroups.map((g) => g.kind)).toEqual(['low_stock']);
+    const catalogDualGroups = buildInventoryActionGroups({
+      inventoryItems: [eggBatch],
+      ingredients: [eggIng],
+      shoppingItems: [],
+      referenceDate: REFERENCE_DATE,
+      preserveExpiringAlongsideLowStock: true,
+    });
+    expect(catalogDualGroups.map((g) => g.kind).sort()).toEqual(['expiry', 'low_stock']);
   });
 });
 

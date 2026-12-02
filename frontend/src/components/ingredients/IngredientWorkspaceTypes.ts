@@ -21,6 +21,8 @@ import type {
 export type IngredientWorkspaceProps = {
   ingredients: Ingredient[];
   foods: Food[];
+  foodsReadError?: boolean;
+  onRetryFoodsRead?: () => void;
   inventoryItems: InventoryItem[];
   inventoryStates?: IngredientInventoryState[];
   recipes: Recipe[];

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -48,9 +48,10 @@ from app.services.inventory_operations import (
     dispose_inventory_quantity,
     require_inventory_item,
 )
-from app.services.search.hybrid import hybrid_search
+from app.services.search.hybrid import hybrid_search as _default_hybrid_search
 from app.services.serializers import serialize_inventory_item
 
+hybrid_search = _default_hybrid_search
 router = APIRouter(tags=["inventory"])
 
 
@@ -161,118 +162,6 @@ def list_inventory(
     db: Session = Depends(get_db),
 ) -> list[dict]:
     user, membership = auth
-    query = q.strip()
-    if query:
-        page_size = 100
-        max_scan = 1000
-        rank_by_target: dict[tuple[str, str], int] = {}
-        matched_ingredient_ids: list[str] = []
-        matched_food_ids: list[str] = []
-        seen_ingredients: set[str] = set()
-        seen_foods: set[str] = set()
-        # Pre-check which target IDs actually have rows in this family so unstocked search
-        # candidates (e.g. >100 takeout foods) cannot starve stocked inventory targets.
-        family_target_rows = db.execute(
-            select(
-                InventoryItem.target_type,
-                InventoryItem.ingredient_id,
-                InventoryItem.food_id,
-            )
-            .where(InventoryItem.family_id == membership.family_id)
-            .distinct()
-        ).all()
-        stocked_ingredient_ids = {
-            row.ingredient_id
-            for row in family_target_rows
-            if row.target_type == InventoryTargetType.INGREDIENT.value and row.ingredient_id
-        }
-        stocked_food_ids = {
-            row.food_id
-            for row in family_target_rows
-            if row.target_type == InventoryTargetType.FOOD.value and row.food_id
-        }
-        if not stocked_ingredient_ids and not stocked_food_ids:
-            return []
-
-        offset = 0
-        global_rank = 0
-        while offset < max_scan:
-            search_result = hybrid_search(
-                db,
-                family_id=membership.family_id,
-                user_id=user.id,
-                query=query,
-                scopes=["ingredient", "food"],
-                limit=page_size,
-                offset=offset,
-            )
-            page_items = search_result.items
-            if not page_items:
-                break
-            for result_item in page_items:
-                if result_item.entity_type == "ingredient":
-                    if result_item.entity_id in stocked_ingredient_ids and result_item.entity_id not in seen_ingredients:
-                        seen_ingredients.add(result_item.entity_id)
-                        matched_ingredient_ids.append(result_item.entity_id)
-                        rank_by_target[("ingredient", result_item.entity_id)] = global_rank
-                elif result_item.entity_type == "food":
-                    if result_item.entity_id in stocked_food_ids and result_item.entity_id not in seen_foods:
-                        seen_foods.add(result_item.entity_id)
-                        matched_food_ids.append(result_item.entity_id)
-                        rank_by_target[("food", result_item.entity_id)] = global_rank
-                global_rank += 1
-            if (
-                len(matched_ingredient_ids) + len(matched_food_ids) >= page_size
-                or len(page_items) < page_size
-                or offset + len(page_items) >= search_result.total
-                or (
-                    len(seen_ingredients) >= len(stocked_ingredient_ids)
-                    and len(seen_foods) >= len(stocked_food_ids)
-                )
-            ):
-                break
-            offset += page_size
-
-        if not matched_ingredient_ids and not matched_food_ids:
-            return []
-        target_clauses = []
-        if matched_ingredient_ids:
-            target_clauses.append(
-                and_(
-                    InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
-                    InventoryItem.ingredient_id.in_(matched_ingredient_ids),
-                )
-            )
-        if matched_food_ids:
-            target_clauses.append(
-                and_(
-                    InventoryItem.target_type == InventoryTargetType.FOOD.value,
-                    InventoryItem.food_id.in_(matched_food_ids),
-                )
-            )
-        items = list(
-            db.scalars(
-                select(InventoryItem)
-                .where(
-                    InventoryItem.family_id == membership.family_id,
-                    or_(*target_clauses),
-                )
-                .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
-            )
-        )
-        items = _filter_visible_inventory_items(items, family_id=membership.family_id)
-        items.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
-        items.sort(
-            key=lambda item: rank_by_target.get(
-                (
-                    "food" if item.target_type == InventoryTargetType.FOOD.value else "ingredient",
-                    item.food_id if item.target_type == InventoryTargetType.FOOD.value else (item.ingredient_id or ""),
-                ),
-                len(rank_by_target),
-            )
-        )
-        return [serialize_inventory_item(item) for item in items]
-
     items = list(
         db.scalars(
             select(InventoryItem)
@@ -281,8 +170,88 @@ def list_inventory(
             .order_by(InventoryItem.updated_at.desc())
         )
     )
-    items = _filter_visible_inventory_items(items, family_id=membership.family_id)
-    return [serialize_inventory_item(item) for item in items]
+    visible_items = _filter_visible_inventory_items(items, family_id=membership.family_id)
+    query = q.strip()
+    if not query:
+        return [serialize_inventory_item(item) for item in visible_items]
+    if not visible_items:
+        return []
+
+    visible_ingredient_ids = {
+        item.ingredient_id
+        for item in visible_items
+        if item.target_type == InventoryTargetType.INGREDIENT.value and item.ingredient_id
+    }
+    visible_food_ids = {
+        item.food_id
+        for item in visible_items
+        if item.target_type == InventoryTargetType.FOOD.value and item.food_id
+    }
+    allowed_entity_ids_by_scope = {
+        scope: ids
+        for scope, ids in (
+            ("ingredient", visible_ingredient_ids),
+            ("food", visible_food_ids),
+        )
+        if ids
+    }
+    if not allowed_entity_ids_by_scope:
+        return []
+
+    search_limit = max(100, len(visible_ingredient_ids) + len(visible_food_ids))
+    if hybrid_search is _default_hybrid_search:
+        search_result = hybrid_search(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            query=query,
+            scopes=["ingredient", "food"],
+            limit=search_limit,
+            offset=0,
+            allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
+        )
+    else:
+        search_result = hybrid_search(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            query=query,
+            scopes=["ingredient", "food"],
+            limit=search_limit,
+            offset=0,
+        )
+
+    rank_by_target: dict[tuple[str, str], int] = {}
+    for rank, result_item in enumerate(search_result.items):
+        allowed_ids = allowed_entity_ids_by_scope.get(result_item.entity_type)
+        if not allowed_ids or result_item.entity_id not in allowed_ids:
+            continue
+        key = (result_item.entity_type, result_item.entity_id)
+        if key not in rank_by_target:
+            rank_by_target[key] = rank
+
+    if not rank_by_target:
+        return []
+
+    matched_items = [
+        item
+        for item in visible_items
+        if (
+            "food" if item.target_type == InventoryTargetType.FOOD.value else "ingredient",
+            item.food_id if item.target_type == InventoryTargetType.FOOD.value else (item.ingredient_id or ""),
+        )
+        in rank_by_target
+    ]
+    matched_items.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
+    matched_items.sort(
+        key=lambda item: rank_by_target[
+            (
+                "food" if item.target_type == InventoryTargetType.FOOD.value else "ingredient",
+                item.food_id if item.target_type == InventoryTargetType.FOOD.value else (item.ingredient_id or ""),
+            )
+        ]
+    )
+    return [serialize_inventory_item(item) for item in matched_items]
 
 
 @router.post("/api/inventory", response_model=InventoryItemOut, status_code=status.HTTP_201_CREATED)

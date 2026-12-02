@@ -296,6 +296,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     selectedIngredient,
     allAlerts,
     inventoryActionGroups,
+    expiryActionGroups,
     priorityActionCount,
     pendingShopping,
     completedShoppingCards,
@@ -309,6 +310,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     workspaceMetrics,
     mobilePriorityRows,
     foodPriorityRows,
+    actionNeededCatalogItems,
     mobilePrioritySummaries,
     mobileStorageCards,
     mobileCatalogSummaries,
@@ -324,6 +326,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     inventoryStates: props.inventoryStates ?? [],
     recipes: props.recipes,
     foods: readyFoodOptions,
+    foodsReadError: props.foodsReadError,
     shoppingItems: props.shoppingItems,
     ingredientOptions,
     selectedIngredientId,
@@ -352,8 +355,12 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
   ].join('|');
   const mobileHasCatalogFiltersForUi =
     Boolean(catalogSearch.trim()) || mobileHasCatalogFilters;
+  const catalogDisplayCount =
+    catalogStatusFilter === 'actionNeeded'
+      ? actionNeededCatalogItems.length
+      : filteredSummaries.length;
   const catalogCardPager = usePagedList({
-    itemCount: filteredSummaries.length,
+    itemCount: catalogDisplayCount,
     resetKey: [
       activePanel,
       appliedCatalogSearch,
@@ -362,7 +369,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     ].join('|'),
   });
   const visibleFilteredSummaries = filteredSummaries.slice(0, catalogCardPager.visibleCount);
-  const maxCatalogItems = Math.max(STORAGE_SHELF_MAX_DISPLAY_COLUMNS, filteredSummaries.length);
+  const visibleActionNeededItems = actionNeededCatalogItems.slice(0, catalogCardPager.visibleCount);
+  const maxCatalogItems = Math.max(STORAGE_SHELF_MAX_DISPLAY_COLUMNS, catalogDisplayCount);
 
   const editorState = useIngredientEditorState({
     editingIngredientId,
@@ -425,7 +433,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     ingredientOptions,
     foodOptions: readyFoodOptions,
     summaries,
-    inventoryActionGroups,
+    inventoryActionGroups: expiryActionGroups,
     referenceDate: inventoryActionReferenceDate,
     onRequireCreate: () => {
       setActivePanel('catalog');
@@ -680,6 +688,10 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         setMobileStorageFocus,
         mobilePriorityRows,
         foodPriorityRows,
+        actionNeededCatalogItems,
+        visibleActionNeededItems,
+        foodsReadError: props.foodsReadError,
+        onRetryFoodsRead: props.onRetryFoodsRead,
         mobilePrioritySummaries,
         mobileFoodStockItems,
         mobileStorageCards,

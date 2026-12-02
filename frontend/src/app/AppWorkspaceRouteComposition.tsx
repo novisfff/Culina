@@ -345,6 +345,10 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             <AppIngredientWorkspaceRoute
               ingredients={ingredients}
               foods={foods}
+              foodsReadError={Boolean(foodsQuery?.isError && foodsQuery?.data === undefined)}
+              onRetryFoodsRead={() => {
+                void foodsQuery?.refetch();
+              }}
               inventoryItems={inventoryItems}
               inventoryStates={inventoryStates}
               shoppingItems={shoppingItems}

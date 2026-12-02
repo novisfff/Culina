@@ -21,7 +21,9 @@ import {
   getActionGroupTargetName,
   getActionGroupTargetType,
   type ExpiryInventoryActionGroup,
+  type LowStockInventoryActionGroup,
 } from '../../features/inventory/inventoryActionModel';
+import type { IngredientInventoryActionRefreshResult } from './useIngredientInventoryRefresh';
 import type { IngredientSummaryViewModel } from './workspaceModel';
 import {
   buildConsumeUnitOptions,
@@ -84,7 +86,9 @@ type UseIngredientActionStateArgs = {
     inventoryItemId: string,
     payload: CorrectInventoryExpiryDateRequest,
   ) => Promise<unknown>;
-  refreshInventoryActionGroup: (ingredientId: string) => Promise<ExpiryInventoryActionGroup | null>;
+  refreshInventoryActionGroup: (
+    ingredientId: string,
+  ) => Promise<ExpiryInventoryActionGroup | IngredientInventoryActionRefreshResult | null>;
   createShoppingItem: (payload: {
     title: string;
     quantity?: number | null;
@@ -289,19 +293,42 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     }
   }
 
+  function normalizeRefreshOutcome(
+    result: ExpiryInventoryActionGroup | IngredientInventoryActionRefreshResult | null,
+  ): {
+    expiryGroup: ExpiryInventoryActionGroup | null;
+    lowStockGroup: LowStockInventoryActionGroup | null;
+  } {
+    if (!result) {
+      return { expiryGroup: null, lowStockGroup: null };
+    }
+    if ('expiryGroup' in result) {
+      return {
+        expiryGroup: result.expiryGroup,
+        lowStockGroup: result.lowStockGroup,
+      };
+    }
+    return { expiryGroup: result, lowStockGroup: null };
+  }
+
   async function handleInventoryActionConflict(argsLocal: {
     refreshKey: string;
     targetName: string;
   }) {
-    let surviving: ExpiryInventoryActionGroup | null;
+    let outcome: {
+      expiryGroup: ExpiryInventoryActionGroup | null;
+      lowStockGroup: LowStockInventoryActionGroup | null;
+    };
     try {
-      surviving = await args.refreshInventoryActionGroup(argsLocal.refreshKey);
+      outcome = normalizeRefreshOutcome(
+        await args.refreshInventoryActionGroup(argsLocal.refreshKey),
+      );
     } catch (reason) {
       args.setInventoryActionConflict('review_again');
       args.setInventoryActionError('家人可能刚改动了库存，但页面暂时无法更新，请稍后重试。');
       return;
     }
-    if (surviving) {
+    if (outcome.expiryGroup) {
       args.setInventoryActionConflict('review_again');
       args.setInventoryActionError('家人刚刚改动了库存，请重新选择后再提交。');
       return;
@@ -312,7 +339,9 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     args.showNotice({
       tone: 'success',
       title: '库存已由家人处理',
-      message: `${argsLocal.targetName} 已不在今天的提醒列表中。`,
+      message: outcome.lowStockGroup
+        ? `${argsLocal.targetName}的过期批次已由家人处理，当前库存偏低仍需补货。`
+        : `${argsLocal.targetName} 已不在今天的提醒列表中。`,
     });
   }
 
@@ -347,7 +376,10 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     }
 
     try {
-      const remaining = await args.refreshInventoryActionGroup(mutationArgs.refreshKey);
+      const outcome = normalizeRefreshOutcome(
+        await args.refreshInventoryActionGroup(mutationArgs.refreshKey),
+      );
+      const remaining = outcome.expiryGroup;
       args.setInventoryActionConflict('none');
       if (!mutationArgs.isFood && mutationArgs.ingredientId) {
         args.setSelectedIngredientId(mutationArgs.ingredientId);

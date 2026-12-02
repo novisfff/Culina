@@ -7,6 +7,7 @@ import type {
 } from '../../api/types/inventory';
 import { calendarDaysBetweenDateKeys } from '../../lib/date';
 import {
+  convertQuantityToDefaultUnit,
   getIngredientAvailableQuantityInDefault,
   getInventoryRemainingQuantity,
 } from '../../lib/ingredientUnits';
@@ -257,13 +258,17 @@ function hasPendingFoodShopping(
     if (item.done) {
       return false;
     }
-    if (item.target_type && item.target_type !== 'food' && item.target_type !== 'free_text') {
-      return false;
-    }
     if (item.food_id) {
       return item.food_id === food.id;
     }
     if (item.ingredient_id) {
+      return false;
+    }
+    // Explicit free_text shopping entries are unbound and must not hide bound foods by name.
+    if (item.target_type === 'free_text') {
+      return false;
+    }
+    if (item.target_type && item.target_type !== 'food') {
       return false;
     }
     return normalizeName(item.title) === normalizeName(food.name);
@@ -287,21 +292,53 @@ function sumPositiveNonExpiredFoodAvailableQuantity(
   food: Food,
   inventoryItems: InventoryItem[],
   referenceDate: string
-) {
+): { unit: string; quantity: number; comparable: boolean } {
   const foodBatches = inventoryItems.filter((item) => isFoodInventoryItem(item) && item.food_id === food.id);
   const canonicalUnit = (food.default_unit || food.stock_unit || foodBatches[0]?.unit || '').trim();
   // During the M2-02C -> M2-03 upgrade window, stale untouched M2 backfill rows are hidden
   // by GET /api/inventory while GET /api/foods still exposes authoritative legacy stock_quantity.
-  // When no batches are present at all, fall back to non-expired legacy stock_quantity.
+  // When no batches are present at all, fall back to non-expired legacy stock_quantity,
+  // converting legacy stock_unit into canonical default_unit before comparing against threshold.
   if (foodBatches.length === 0) {
     const legacyQty =
       typeof food.stock_quantity === 'number' && Number.isFinite(food.stock_quantity) && food.stock_quantity > 0
         ? food.stock_quantity
         : 0;
     const isLegacyExpired = Boolean(food.expiry_date && food.expiry_date.slice(0, 10) < referenceDate);
+    if (isLegacyExpired || legacyQty === 0) {
+      return {
+        unit: canonicalUnit,
+        quantity: 0,
+        comparable: true,
+      };
+    }
+    const legacyUnit = (food.stock_unit || canonicalUnit).trim();
+    if (legacyUnit && canonicalUnit && legacyUnit !== canonicalUnit) {
+      const converted = convertQuantityToDefaultUnit(
+        {
+          default_unit: canonicalUnit,
+          unit_conversions: food.unit_conversions ?? [],
+        },
+        legacyQty,
+        legacyUnit,
+      );
+      if (converted === null) {
+        return {
+          unit: legacyUnit,
+          quantity: Number(legacyQty.toFixed(2)),
+          comparable: false,
+        };
+      }
+      return {
+        unit: canonicalUnit,
+        quantity: converted,
+        comparable: true,
+      };
+    }
     return {
       unit: canonicalUnit,
-      quantity: isLegacyExpired ? 0 : Number(legacyQty.toFixed(2)),
+      quantity: Number(legacyQty.toFixed(2)),
+      comparable: true,
     };
   }
   return {
@@ -314,6 +351,7 @@ function sumPositiveNonExpiredFoodAvailableQuantity(
       foodBatches,
       { excludeExpiredAt: referenceDate },
     ),
+    comparable: true,
   };
 }
 
@@ -546,6 +584,8 @@ export function buildInventoryActionGroups(args: {
   foods?: Food[];
   shoppingItems: ShoppingListItem[];
   referenceDate: string;
+  /** Keep 4-7d expires_later alongside low_stock (used for full catalog alert filters). */
+  preserveExpiringAlongsideLowStock?: boolean;
 }): InventoryActionGroup[] {
   const {
     inventoryItems,
@@ -554,6 +594,7 @@ export function buildInventoryActionGroups(args: {
     foods,
     shoppingItems,
     referenceDate,
+    preserveExpiringAlongsideLowStock = false,
   } = args;
   const ingredientById = new Map(ingredients.map((ingredient) => [ingredient.id, ingredient]));
   const foodById = new Map((foods ?? []).map((food) => [food.id, food]));
@@ -711,7 +752,7 @@ export function buildInventoryActionGroups(args: {
       continue;
     }
     const lowStockGroup = buildLowStockGroup(ingredient, availableQuantity, ingredient.default_low_stock_threshold);
-    if (existingIdx !== undefined) {
+    if (existingIdx !== undefined && !preserveExpiringAlongsideLowStock) {
       // low_stock outranks expires_later (4-7d); replace so each target keeps one highest-severity group.
       groups[existingIdx] = lowStockGroup;
     } else {
@@ -738,16 +779,20 @@ export function buildInventoryActionGroups(args: {
     if (hasPendingFoodShopping(food, shoppingItems)) {
       continue;
     }
-    const { quantity: availableQuantity, unit } = sumPositiveNonExpiredFoodAvailableQuantity(
+    const {
+      quantity: availableQuantity,
+      unit,
+      comparable,
+    } = sumPositiveNonExpiredFoodAvailableQuantity(
       food,
       inventoryItems,
       referenceDate,
     );
-    if (availableQuantity > food.default_low_stock_threshold) {
+    if (!comparable || availableQuantity > food.default_low_stock_threshold) {
       continue;
     }
     const lowStockGroup = buildFoodLowStockGroup(food, availableQuantity, unit, food.default_low_stock_threshold);
-    if (existingIdx !== undefined) {
+    if (existingIdx !== undefined && !preserveExpiringAlongsideLowStock) {
       // low_stock outranks expires_later (4-7d); replace so Home never drops both alerts.
       groups[existingIdx] = lowStockGroup;
     } else {

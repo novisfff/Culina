@@ -623,13 +623,14 @@ def test_list_inventory_drops_cross_family_parent_pointer_and_paginates_search_p
                 updated_by=m2_02c_ctx["user_id"],
             )
         )
-        # 105 unstocked takeout foods matching "可可" + 1 stocked ingredient whose category matches "可可".
+        # 105 unmanaged takeout foods with depleted historical batches + 1000 unstocked
+        # takeout foods matching "可可" + 1 stocked ingredient whose category matches "可可".
         takeout_foods: list[Food] = []
-        for idx in range(105):
+        for idx in range(1105):
             takeout = Food(
-                id=f"food-takeout-cocoa-{idx:03d}",
+                id=f"food-takeout-cocoa-{idx:04d}",
                 family_id=family_id,
-                name=f"可可奶茶{idx:03d}",
+                name=f"可可奶茶{idx:04d}",
                 type=FoodType.TAKEOUT,
                 category="饮品",
                 default_unit="杯",
@@ -657,8 +658,30 @@ def test_list_inventory_drops_cross_family_parent_pointer_and_paginates_search_p
         )
         db.add(cocoa_ing)
         db.flush()
-        for takeout in takeout_foods:
+        for idx, takeout in enumerate(takeout_foods):
             upsert_food_search_document(db, takeout)
+            if idx < 105:
+                db.add(
+                    InventoryItem(
+                        id=f"inv-takeout-depleted-{idx:03d}",
+                        family_id=family_id,
+                        target_type=InventoryTargetType.FOOD.value,
+                        ingredient_id=None,
+                        food_id=takeout.id,
+                        quantity=Decimal("1.00"),
+                        consumed_quantity=Decimal("1.00"),
+                        disposed_quantity=Decimal("0.00"),
+                        unit="杯",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=today - timedelta(days=5),
+                        expiry_date=None,
+                        storage_location="常温",
+                        notes="",
+                        low_stock_threshold=Decimal("0.00"),
+                        created_by=m2_02c_ctx["user_id"],
+                        updated_by=m2_02c_ctx["user_id"],
+                    )
+                )
         upsert_ingredient_search_document(db, cocoa_ing)
         db.add(
             InventoryItem(

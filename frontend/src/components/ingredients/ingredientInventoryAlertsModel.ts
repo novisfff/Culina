@@ -23,6 +23,7 @@ export function buildIngredientAlerts(
     shoppingItems,
     inventoryStates,
     referenceDate: today,
+    preserveExpiringAlongsideLowStock: true,
   });
   return inventoryActionGroupsToAlerts(groups, ingredients);
 }

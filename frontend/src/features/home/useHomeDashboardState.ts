@@ -103,6 +103,7 @@ export function useHomeDashboardState(input: {
   const [completionSummary, setCompletionSummary] = useState<HomeActionCompletionSummary | null>(null);
   const [completedIngredientId, setCompletedIngredientId] = useState<string | null>(null);
   const [completedTargetKey, setCompletedTargetKey] = useState<string | null>(null);
+  const [allowContinueSameTarget, setAllowContinueSameTarget] = useState(false);
   const [nextGroupId, setNextGroupId] = useState<string | null>(null);
   const [groupsKeyAtCompletion, setGroupsKeyAtCompletion] = useState<string | null>(null);
   const [initialGroupsKeyAtCompletion, setInitialGroupsKeyAtCompletion] = useState<string | null>(null);
@@ -131,6 +132,22 @@ export function useHomeDashboardState(input: {
     setMobileRecommendationCursor(0);
   }, [input.recommendationIdSignature]);
 
+  function selectNextAfterCompletion(
+    groups: InventoryActionGroup[],
+    targetKey: string,
+    includeSameTarget: boolean,
+  ): InventoryActionGroup | null {
+    if (includeSameTarget) {
+      const remainingSameTarget = groups.find(
+        (group) => group.kind === 'expiry' && getActionGroupTargetKey(group) === targetKey,
+      );
+      if (remainingSameTarget) {
+        return remainingSameTarget;
+      }
+    }
+    return groups.find((group) => getActionGroupTargetKey(group) !== targetKey) ?? null;
+  }
+
   useEffect(() => {
     if (!completedTargetKey || groupsKeyAtCompletion === null) {
       return;
@@ -144,7 +161,7 @@ export function useHomeDashboardState(input: {
       setAwaitingRefreshAfterCompletion(false);
       setGroupsKeyAtCompletion(groupsKey);
       setInitialGroupsKeyAtCompletion(groupsKey);
-      const next = eligibleGroups.find((group) => getActionGroupTargetKey(group) !== completedTargetKey) ?? null;
+      const next = selectNextAfterCompletion(eligibleGroups, completedTargetKey, allowContinueSameTarget);
       setNextGroupId(next?.id ?? null);
       return;
     }
@@ -156,9 +173,10 @@ export function useHomeDashboardState(input: {
     }
     setGroupsKeyAtCompletion(groupsKey);
     setInitialGroupsKeyAtCompletion(groupsKey);
-    const next = eligibleGroups.find((group) => getActionGroupTargetKey(group) !== completedTargetKey) ?? null;
+    const next = selectNextAfterCompletion(eligibleGroups, completedTargetKey, allowContinueSameTarget);
     setNextGroupId(next?.id ?? null);
   }, [
+    allowContinueSameTarget,
     awaitingRefreshAfterCompletion,
     completedTargetKey,
     eligibleGroups,
@@ -184,25 +202,31 @@ export function useHomeDashboardState(input: {
   function completeActionGroup(args: {
     ingredientId: string;
     targetKey?: string;
+    allowContinueSameTarget?: boolean;
     summary: HomeActionCompletionSummary;
     /** When provided, compute next immediately from the post-mutation projection. */
     refreshedGroups?: InventoryActionGroup[];
   }) {
     const resolvedTargetKey = args.targetKey ?? `ingredient:${args.ingredientId}`;
+    const shouldContinueSameTarget = Boolean(args.allowContinueSameTarget);
     setSelectedActionGroupId(null);
     setActionDialogBusy(false);
     setActionDialogError(null);
     setActionDialogConflict('none');
     setCompletedIngredientId(args.ingredientId || null);
     setCompletedTargetKey(resolvedTargetKey);
+    setAllowContinueSameTarget(shouldContinueSameTarget);
     setCompletionSummary(args.summary);
     if (args.refreshedGroups) {
       const refreshedKey = groupsKeyOf(args.refreshedGroups);
       setAwaitingRefreshAfterCompletion(false);
       setGroupsKeyAtCompletion(refreshedKey);
       setInitialGroupsKeyAtCompletion(groupsKey);
-      const next =
-        args.refreshedGroups.find((group) => getActionGroupTargetKey(group) !== resolvedTargetKey) ?? null;
+      const next = selectNextAfterCompletion(
+        args.refreshedGroups,
+        resolvedTargetKey,
+        shouldContinueSameTarget,
+      );
       setNextGroupId(next?.id ?? null);
       return;
     }
@@ -226,6 +250,7 @@ export function useHomeDashboardState(input: {
     setCompletionSummary(null);
     setCompletedIngredientId(null);
     setCompletedTargetKey(null);
+    setAllowContinueSameTarget(false);
     setAwaitingRefreshAfterCompletion(false);
     setGroupsKeyAtCompletion(null);
     setInitialGroupsKeyAtCompletion(null);
@@ -246,6 +271,7 @@ export function useHomeDashboardState(input: {
     setCompletionSummary(null);
     setCompletedIngredientId(null);
     setCompletedTargetKey(null);
+    setAllowContinueSameTarget(false);
     setAwaitingRefreshAfterCompletion(false);
     setGroupsKeyAtCompletion(null);
     setInitialGroupsKeyAtCompletion(null);
