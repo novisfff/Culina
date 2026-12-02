@@ -1,8 +1,18 @@
-import type { Dispatch, FormEventHandler, SetStateAction } from 'react';
+import { useMemo, type Dispatch, type FormEventHandler, type SetStateAction } from 'react';
 import type { FoodType, MealType, Recipe } from '../../api/types/food';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
 import { INVENTORY_STORAGE_PRESETS } from '../ingredients/ingredientWorkspaceForms';
-import { ActionButton, Badge, ImageComposer, StarRatingInput, WorkspaceSubpageHeader, WorkspaceSubpageShell } from '../ui-kit';
+import {
+  ActionButton,
+  Badge,
+  DatePickerField,
+  ImageComposer,
+  OptionChipGroup,
+  QuantityUnitField,
+  StarRatingInput,
+  WorkspaceSubpageHeader,
+  WorkspaceSubpageShell,
+} from '../ui-kit';
 import {
   FOOD_CREATE_TYPE_DETAILS,
   FOOD_CREATE_TYPE_OPTIONS,
@@ -78,9 +88,29 @@ function storageLocationForType(foodType: FoodType, currentValue: string) {
   return isReadyLikeType(foodType) ? currentValue || '常温' : '';
 }
 
+const DEFAULT_FOOD_STOCK_UNITS = ['份', '盒', '袋', '包', '瓶', '罐', '个', '支', '克', '毫升'] as const;
+
+const REPURCHASE_OPTIONS: ReadonlyArray<{ value: FoodFormState['repurchase']; label: string }> = [
+  { value: 'unknown', label: '还没有选择' },
+  { value: 'yes', label: '想再吃' },
+  { value: 'no', label: '近期不想再吃' },
+];
+
+const STORAGE_LOCATION_OPTIONS = INVENTORY_STORAGE_PRESETS.map((storage) => ({
+  value: storage,
+  label: storage,
+}));
+
 export function FoodEditorForm(props: Props) {
   const showTypeGrid = props.view === 'create' || !props.isSelfMade;
   const showActions = props.showActions ?? !props.embedded;
+  const stockUnitOptions = useMemo(() => {
+    const currentUnit = props.form.stockUnit.trim();
+    const values = currentUnit && !(DEFAULT_FOOD_STOCK_UNITS as readonly string[]).includes(currentUnit)
+      ? [currentUnit, ...DEFAULT_FOOD_STOCK_UNITS]
+      : [...DEFAULT_FOOD_STOCK_UNITS];
+    return values.map((unit) => ({ value: unit, label: unit }));
+  }, [props.form.stockUnit]);
   const typeOptions = props.view === 'create'
     ? FOOD_CREATE_TYPE_OPTIONS
     : FOOD_CREATE_TYPE_OPTIONS.filter((item) => item.value !== 'selfMade');
@@ -199,57 +229,48 @@ export function FoodEditorForm(props: Props) {
                         </label>
                         <div className="food-repurchase-choice-field">
                           <span>还想再吃吗</span>
-                          <div className="food-repurchase-choice-group" role="radiogroup" aria-label="还想再吃吗">
-                            {[
-                              { value: 'unknown', label: '还没有选择' },
-                              { value: 'yes', label: '想再吃' },
-                              { value: 'no', label: '近期不想再吃' },
-                            ].map((item) => (
-                              <button
-                                key={item.value}
-                                className={props.form.repurchase === item.value ? 'active' : ''}
-                                type="button"
-                                role="radio"
-                                aria-checked={props.form.repurchase === item.value}
-                                onClick={() => props.onFormChange((current) => ({ ...current, repurchase: item.value as FoodFormState['repurchase'] }))}
-                              >
-                                {item.label}
-                              </button>
-                            ))}
-                          </div>
+                          <OptionChipGroup
+                            ariaLabel="还想再吃吗"
+                            className="food-repurchase-choice-group"
+                            value={props.form.repurchase}
+                            options={REPURCHASE_OPTIONS}
+                            onChange={(repurchase) => props.onFormChange((current) => ({ ...current, repurchase }))}
+                          />
                         </div>
                       </>
                     )}
                     {isReadyLikeType(props.form.type) && (
                       <>
-                        <label>
+                        <div className="food-editor-date-field">
                           <span>到期日</span>
-                          <input className="text-input" type="date" value={props.form.expiryDate} onChange={(event) => props.onFormChange({ ...props.form, expiryDate: event.target.value })} />
-                        </label>
-                        <label>
-                          <span>剩余数量</span>
-                          <input className="text-input" type="number" min="0" step="0.1" value={props.form.stockQuantity} onChange={(event) => props.onFormChange({ ...props.form, stockQuantity: event.target.value })} />
-                        </label>
-                        <label>
-                          <span>数量单位</span>
-                          <input className="text-input" value={props.form.stockUnit} onChange={(event) => props.onFormChange({ ...props.form, stockUnit: event.target.value })} />
-                        </label>
+                          <DatePickerField
+                            ariaLabel="到期日"
+                            allowClear
+                            placeholder="选择到期日"
+                            value={props.form.expiryDate}
+                            onChange={(expiryDate) => props.onFormChange((current) => ({ ...current, expiryDate }))}
+                          />
+                        </div>
+                        <div className="food-editor-stock-field">
+                          <span>剩余库存</span>
+                          <QuantityUnitField
+                            quantity={props.form.stockQuantity}
+                            unit={props.form.stockUnit || '份'}
+                            unitOptions={stockUnitOptions}
+                            quantityStep="0.1"
+                            onQuantityChange={(stockQuantity) => props.onFormChange((current) => ({ ...current, stockQuantity }))}
+                            onUnitChange={(stockUnit) => props.onFormChange((current) => ({ ...current, stockUnit }))}
+                          />
+                        </div>
                         <div className="food-repurchase-choice-field food-storage-choice-field">
                           <span>存放位置</span>
-                          <div className="food-repurchase-choice-group" role="radiogroup" aria-label="存放位置">
-                            {INVENTORY_STORAGE_PRESETS.map((storage) => (
-                              <button
-                                key={storage}
-                                className={(props.form.storageLocation || '常温') === storage ? 'active' : ''}
-                                type="button"
-                                role="radio"
-                                aria-checked={(props.form.storageLocation || '常温') === storage}
-                                onClick={() => props.onFormChange((current) => ({ ...current, storageLocation: storage }))}
-                              >
-                                {storage}
-                              </button>
-                            ))}
-                          </div>
+                          <OptionChipGroup
+                            ariaLabel="存放位置"
+                            className="food-repurchase-choice-group"
+                            value={props.form.storageLocation || '常温'}
+                            options={STORAGE_LOCATION_OPTIONS}
+                            onChange={(storageLocation) => props.onFormChange((current) => ({ ...current, storageLocation }))}
+                          />
                         </div>
                       </>
                     )}
@@ -394,5 +415,5 @@ export function FoodEditorForm(props: Props) {
 
   return props.embedded
     ? <div className="food-editor-embedded">{editorContent}</div>
-    : <main className="food-workspace">{editorContent}</main>;
+    : <div className="food-workspace">{editorContent}</div>;
 }

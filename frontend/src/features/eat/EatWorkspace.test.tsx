@@ -495,4 +495,48 @@ describe('EatWorkspace', () => {
     );
     expect(screen.getByText('这餐记录已经不存在')).toBeInTheDocument();
   });
+
+  it('offers a working retry button on load-error tasks', async () => {
+    const user = userEvent.setup();
+    const onRetryTask = vi.fn();
+    render(
+      <EatWorkspace
+        {...makeEatProps({
+          resolvedTask: { kind: 'load-error', label: '加载详情失败', retryable: true },
+          onRetryTask,
+        })}
+      />,
+    );
+
+    expect(screen.getByText(/内容暂时加载失败/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetryTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('omits aria-modal on wide desktop sticky task panels', () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 1024px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    try {
+      render(
+        <EatWorkspace
+          {...makeEatProps({
+            resolvedTask: { kind: 'recipe-food-missing', recipe: makeRecipe() },
+          })}
+        />,
+      );
+      const dialog = screen.getByRole('dialog');
+      expect(dialog.getAttribute('aria-modal')).toBeNull();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
 });

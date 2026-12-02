@@ -4843,6 +4843,11 @@
     margin: 0;
   }
 
+  .workspace-overlay-root :is(.workspace-modal, .workspace-drawer) > .workspace-overlay-footer .ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-row > :is(.ui-form-actions-primary, button:nth-of-type(2):nth-last-of-type(1)),
+  .workspace-overlay-root .workspace-modal.food-editor-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary {
+    grid-column: 1 / -1;
+  }
+
   .workspace-overlay-root .workspace-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-spacer,
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-spacer {
     display: none;

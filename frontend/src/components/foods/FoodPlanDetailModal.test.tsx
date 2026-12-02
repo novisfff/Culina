@@ -88,6 +88,7 @@ function renderModal(options: {
   isCompleting?: boolean;
   isEditing?: boolean;
   isUpdatingPlan?: boolean;
+  onDelete?: ReturnType<typeof vi.fn>;
 } = {}) {
   const item = options.item ?? buildPlanItem();
   const onClose = vi.fn();
@@ -95,6 +96,7 @@ function renderModal(options: {
   const onRecordEaten = vi.fn();
   const onOpenMealRecord = vi.fn();
   const onReloadLatest = vi.fn();
+  const onDelete = options.onDelete ?? vi.fn();
   const view = attachRoot();
   act(() => {
     root?.render(
@@ -115,13 +117,13 @@ function renderModal(options: {
         onComplete={onComplete}
         onRecordEaten={onRecordEaten}
         onOpenMealRecord={onOpenMealRecord}
-        onDelete={vi.fn()}
+        onDelete={onDelete}
         resolveAssetUrl={() => ''}
         overlayRootClassName="food-workspace-overlay-root"
       />,
     );
   });
-  return { onClose, onComplete, onRecordEaten, onOpenMealRecord, onReloadLatest, view };
+  return { onClose, onComplete, onRecordEaten, onOpenMealRecord, onReloadLatest, onDelete, view };
 }
 
 describe('FoodPlanDetailModal', () => {
@@ -251,5 +253,35 @@ describe('FoodPlanDetailModal', () => {
 
     act(() => findButton(view, '载入最新计划')?.click());
     expect(onReloadLatest).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires danger ConfirmDialog confirmation before deleting a plan item', () => {
+    const onDelete = vi.fn();
+    const { view } = renderModal({ onDelete });
+
+    act(() => findButton(view, '删除')?.click());
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(view.textContent).toContain('删除这条餐食安排');
+    expect(view.textContent).toContain('番茄炒蛋');
+
+    act(() => findButton(view, '取消')?.click());
+    expect(onDelete).not.toHaveBeenCalled();
+
+    act(() => findButton(view, '删除')?.click());
+    act(() => findButton(view, '确认删除')?.click());
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds local edit date options around the item plan_date without UTC day shift', () => {
+    const { view } = renderModal({
+      item: { ...buildPlanItem(), plan_date: '2026-07-15' },
+      form: { planDate: '2026-07-15', mealType: 'lunch', note: '', baseRowVersion: 1 },
+      isEditing: true,
+    });
+
+    const dateButtons = Array.from(view.querySelectorAll<HTMLButtonElement>('.recipe-plan-date-strip button'));
+    expect(dateButtons[0]?.textContent).toContain('周三7/15');
+    expect(dateButtons[1]?.textContent).toContain('今天');
+    expect(dateButtons[2]?.textContent).toContain('明天');
   });
 });

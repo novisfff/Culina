@@ -102,6 +102,10 @@ export function isFoodMissingDecisionInfo(food: Food, recipes: Recipe[] = []) {
 
 export function getFoodStatus(food: Food, usage: ReturnType<typeof getMealUsage>, expiry: string | null, recipes: Recipe[] = []) {
   if (isFoodExpiring(food)) {
+    const days = getDaysUntil(food.expiry_date);
+    if (days != null && days < 0) {
+      return { label: expiry ?? '已过期', detail: '已过期，建议尽快处理', tone: 'danger' };
+    }
     return { label: expiry ?? '临期', detail: '建议优先处理', tone: 'warning' };
   }
   if (isFoodMissingDecisionInfo(food, recipes)) {

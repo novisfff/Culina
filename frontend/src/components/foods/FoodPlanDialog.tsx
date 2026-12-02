@@ -27,6 +27,7 @@ type FoodPlanDialogProps = {
   };
   todayDate: string;
   isUpdatingPlan?: boolean;
+  errorMessage?: string | null;
   overlayRootClassName?: string;
   modalClassName?: string;
   onClose: () => void;
@@ -106,6 +107,11 @@ export function FoodPlanDialog(props: FoodPlanDialogProps) {
           onSubmit={props.onSubmit}
         >
           <OperationLoadingOverlay active={isUpdatingPlan} title="正在加入餐食计划" />
+          {props.errorMessage ? (
+            <p className="food-plan-detail-action-error" role="alert">
+              {props.errorMessage}
+            </p>
+          ) : null}
           {props.selectedPlanFood ? (
             <FoodPlanSelectedHero
               food={props.selectedPlanFood}

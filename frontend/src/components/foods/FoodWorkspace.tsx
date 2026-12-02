@@ -1,156 +1,81 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { UpdateShoppingItemPayload } from '../../api/ingredientsApi';
-import type { FoodWorkspaceProps } from './FoodWorkspaceTypes';
-import type {
-  Food,
-  FoodPlanItem,
-  FoodPayload,
-  FoodScene,
-  FoodType,
-  Ingredient,
-  InventoryItem,
-  MealType,
-  Member,
-  Recipe,
-  RecipePayload,
-  ShoppingListItem,
-  UpdateFoodPayload,
-} from '../../api/types/food';
-import type {
-  CompleteFoodPlanItemPayload,
-  MealLog,
-  MealLogCandidate,
-  RecordMealPayload,
-  RecordMealResponse,
-  RecordMealTarget,
-  UpdateMealLogPayload,
-} from '../../api/types/meal';
-import type { AppNavigationTarget } from '../../app/appNavigationModel';
-import type { FoodPlanNavigationRequest } from '../../app/useAppGlobalSearchNavigation';
-import { buildMediaSizes, resolveAssetUrl } from '../../lib/assets';
-import { getPendingImageJobId } from '../../lib/aiImages';
-import {
-  FormActions,
-  WorkspaceModal,
-  WorkspaceOverlayFrame,
-} from '../ui-kit';
-import { FoodPlanDetailModal } from './FoodPlanDetailModal';
-import { FoodPlanDetailWithCandidates } from './FoodPlanDetailWithCandidates';
-import { FoodPlanDialog } from './FoodPlanDialog';
-import { FoodWorkspaceQuickMealDialog } from './FoodWorkspaceQuickMealDialog';
-import { FoodWorkspaceNotice } from './FoodWorkspaceNotice';
-import { FoodWorkspaceShoppingOverlays } from './FoodWorkspaceShoppingOverlays';
-import { FoodWorkspacePlanOverlays } from './FoodWorkspacePlanOverlays';
-import { FoodWorkspaceQuickRecordOverlay } from './FoodWorkspaceQuickRecordOverlay';
-import { FoodWorkspaceDialogController } from './FoodWorkspaceDialogController';
-import { type FoodPlanSurfaceProps } from './FoodPlanSurface';
-import { buildFoodWorkspacePlanSurfaceProps } from './FoodWorkspacePlanSurfaceModel';
-import { FoodPlanWeekMobilePage } from './FoodPlanWeekMobilePage';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import type { Food, FoodPlanItem } from '../../api/types/food';
+import type { MealLog } from '../../api/types/meal';
 import {
   createMealBusinessDate,
   createMealRecordDateOptions,
 } from '../../features/meals/MealComposerModel';
-import { MealEnrichmentModal } from '../../features/meals/MealEnrichmentModal';
-import { MealQuickRecordView } from '../../features/meals/MealQuickRecordView';
-import type { MealRecordResult } from '../../features/meals/useMealRecordResultState';
-import { FOOD_TYPE_LABELS, getFoodCover, getFoodCoverAsset, getImagePreview, splitTags, todayKey } from '../../lib/ui';
 import {
   IDLE_IMAGE_GENERATION_STATE,
   useImageComposer,
 } from '../../hooks/useImageComposer';
 import { useNotice } from '../../hooks/useNotice';
+import { useTabletViewport } from '../../hooks/useViewportTier';
+import { getFoodCover, getFoodCoverAsset, todayKey } from '../../lib/ui';
+import { getRecipeDraftGenerationButtonLabel, resolveIngredientImageUrl } from '../recipes/RecipeWorkspaceModel';
+import { SHOPPING_UNIT_OPTIONS } from '../recipes/RecipeWorkspaceOptions';
 import { useRecipeEditorState } from '../recipes/useRecipeEditorState';
+import { useRecipeShoppingState } from '../recipes/useRecipeShoppingState';
+import { ConfirmDialog } from '../ui-kit';
+import { type FoodLibraryCardActions } from './FoodLibraryCard';
+import { getMobileFoodSceneFilterState } from './FoodMobileSceneModel';
+import { type FoodPlanSurfaceProps } from './FoodPlanSurface';
+import { FoodPlanWeekMobilePage } from './FoodPlanWeekMobilePage';
 import {
-  buildRecipeImagePayload,
-  getRecipeDraftGenerationButtonLabel,
-} from '../recipes/RecipeWorkspaceModel';
-import { getFoodEditorProfile } from './FoodWorkspaceHelpers';
+  buildFoodShoppingDialogState,
+  type FoodShoppingDialogState,
+} from './FoodShoppingModel';
+import { FoodWorkspaceDiscoverDesktop, FoodWorkspaceDiscoverMobile } from './FoodWorkspaceDiscoverDesktop';
+import { FoodWorkspaceDiscoverView } from './FoodWorkspaceDiscoverView';
+import { FoodWorkspaceEditorSurface } from './FoodWorkspaceEditorSurface';
+import { buildFoodWorkspaceEditorViewModel } from './FoodWorkspaceEditorViewModel';
 import {
-  FOOD_CREATE_TYPE_OPTIONS,
-  FOOD_GOVERNANCE_ISSUE_OPTIONS,
-  FOOD_QUICK_VIEW_OPTIONS,
-  MOBILE_DEFAULT_FOOD_SCENES,
-  FOOD_LENS_COPY,
-  type FoodWorkspaceLens,
-} from './FoodWorkspaceOptions';
+  buildFoodCookingSummaryFromRecipeCards,
+  getDefaultMealType,
+  getFoodSceneTags,
+  isReadyLikeFood,
+  normalizeFoodType,
+  type FoodCookingSummary,
+} from './FoodWorkspaceHelpers';
 import {
+  getFoodCardPrimaryActionLabel,
+  getFoodImagePayload,
   getFoodPlanDateParts,
   getSuggestedMealTypeForHour,
   isReadyLikeType,
-  isOutsideType,
   resolveFoodAssetUrl,
-  getFoodCardPrimaryActionLabel,
-  isFoodShoppingEligible,
-  formatFoodStock,
-  getFoodFormCompletionItems,
-  getFoodImagePayload,
-  buildFoodPayloadFromForm,
-  type FoodFormState,
 } from './FoodWorkspaceModel';
-import { useFoodPlanState } from './useFoodPlanState';
-import { useFoodSceneState } from './useFoodSceneState';
-import { getMobileFoodSceneFilterState } from './FoodMobileSceneModel';
-import {
-  buildFoodEditorSceneTagOptions,
-  buildFoodMobileWorkspaceViewModel,
-  buildFoodMobileFilterTabs,
-  buildFoodGovernanceSummary,
-  buildRecipeEditorSceneTagOptions,
-} from './FoodWorkspaceViewModel';
-import { useFoodWorkspaceState } from './useFoodWorkspaceState';
-import { useFoodWorkspaceSearch } from './useFoodWorkspaceSearch';
-import { useFoodWorkspaceDialogState, type MobileCookingFilter } from './useFoodWorkspaceDialogState';
-import { useFoodQuickMealActions } from './useFoodQuickMealActions';
-import { FoodDetailDrawer } from './FoodDetailDrawer';
-import { FoodEditorForm } from './FoodEditorForm';
-import { buildFoodWorkspaceEditorViewModel } from './FoodWorkspaceEditorViewModel';
-import { FoodWorkspaceDiscoverView } from './FoodWorkspaceDiscoverView';
-import { FoodWorkspaceDiscoverDesktop, FoodWorkspaceDiscoverMobile } from './FoodWorkspaceDiscoverDesktop';
-import { FoodWorkspaceMealOverlays } from './FoodWorkspaceMealOverlays';
+import { FoodWorkspaceNotice } from './FoodWorkspaceNotice';
 import { FoodWorkspaceOperationalOverlays } from './FoodWorkspaceOperationalOverlays';
-import { FoodWorkspaceEditorSurface } from './FoodWorkspaceEditorSurface';
-import { FoodShoppingDialog } from './FoodShoppingDialog';
-import { type FoodLibraryCardActions } from './FoodLibraryCard';
 import {
-  buildFoodShoppingDialogState,
-  buildFoodShoppingWrite,
-  type FoodShoppingDialogState,
-} from './FoodShoppingModel';
-import { RecipeShoppingDialog } from '../recipes/RecipeShoppingDialog';
-import { useRecipeShoppingState } from '../recipes/useRecipeShoppingState';
-import { SHOPPING_UNIT_OPTIONS } from '../recipes/RecipeWorkspaceOptions';
-import { resolveIngredientImageUrl } from '../recipes/RecipeWorkspaceModel';
+  FOOD_GOVERNANCE_ISSUE_OPTIONS,
+  FOOD_LENS_COPY,
+  MOBILE_DEFAULT_FOOD_SCENES,
+} from './FoodWorkspaceOptions';
+import { buildFoodWorkspacePlanSurfaceProps } from './FoodWorkspacePlanSurfaceModel';
+import { FoodWorkspaceShoppingOverlays } from './FoodWorkspaceShoppingOverlays';
+import type { FoodWorkspaceProps } from './FoodWorkspaceTypes';
 import {
-  normalizeFoodType,
-  isReadyLikeFood,
-  isOutsideFood,
-  getFoodSceneTags,
-  describeExpiry,
-  getFoodStatus,
-  getFoodInventoryConfirmation,
-  getDefaultMealType,
-  getPrimaryFoodActionLabel,
-  getSecondaryFoodActionLabel,
-  getRepurchaseLabel,
-  getFoodFactRows,
-  getFoodMealHistory,
-  getFoodAudienceText,
-  getFoodGovernanceIssues,
-  getFoodGovernanceIssueLabels,
-  buildFoodRelationViewModelFromRecipeCards,
-  buildFoodCookingSummaryFromRecipeCards,
-  type FoodCookingSummary,
-} from './FoodWorkspaceHelpers';
-import { useFoodWorkspaceData } from './useFoodWorkspaceData';
+  buildFoodGovernanceSummary,
+  buildFoodMobileFilterTabs,
+  buildFoodMobileWorkspaceViewModel,
+} from './FoodWorkspaceViewModel';
+import { submitFoodCookConfirmAction } from './useFoodCookActions';
+import { useFoodEditorNavigation } from './useFoodEditorNavigation';
+import { submitFoodFormAction } from './useFoodFormActions';
 import { useFoodGovernanceData } from './useFoodGovernanceData';
+import { useFoodNavigationRequests } from './useFoodNavigationRequests';
+import { useFoodPlanState } from './useFoodPlanState';
+import { useFoodQuickMealActions } from './useFoodQuickMealActions';
 import { useFoodQuickRecordCandidates } from './useFoodQuickRecordCandidates';
 import { useFoodQuickRecordSubmit } from './useFoodQuickRecordSubmit';
-import { createFoodShoppingSubmit } from './useFoodShoppingActions';
 import { submitFoodRecipeEditorAction } from './useFoodRecipeEditorActions';
-import { submitFoodFormAction } from './useFoodFormActions';
-import { submitFoodCookConfirmAction } from './useFoodCookActions';
-import { useFoodNavigationRequests } from './useFoodNavigationRequests';
-import { useFoodEditorNavigation } from './useFoodEditorNavigation';
+import { useFoodSceneState } from './useFoodSceneState';
+import { createFoodShoppingSubmit } from './useFoodShoppingActions';
+import { useFoodWorkspaceData } from './useFoodWorkspaceData';
+import { useFoodWorkspaceDialogState } from './useFoodWorkspaceDialogState';
+import { useFoodWorkspaceSearch } from './useFoodWorkspaceSearch';
+import { useFoodWorkspaceState } from './useFoodWorkspaceState';
 
 const FOOD_EDITOR_FORM_ID = 'food-editor-form';
 
@@ -164,7 +89,10 @@ export { buildTodayFoodRecommendations } from './FoodRecommendationsModel';
 export { resolveFoodNavigationRequestAction } from './FoodNavigationModel';
 export type { FoodWorkspaceNavigationRequest } from './FoodNavigationModel';
 
+// Ordinary Food recording uses recordMeal + MealQuickRecordView via FoodWorkspaceOperationalOverlays.
 export function FoodWorkspace(props: FoodWorkspaceProps) {
+  const isPhoneViewport = Boolean(props.isPhoneViewport);
+  const isTabletViewport = useTabletViewport(isPhoneViewport ? false : props.isTabletViewport);
   const {
     view,
     setView,
@@ -173,6 +101,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     closeDetail,
     form,
     setForm,
+    isEditorDirty,
     search,
     setSearch,
     lensFilter,
@@ -219,6 +148,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   });
   const foodPlanWeekRef = useRef<HTMLDivElement | null>(null);
   const [mobileWeekPlanDate, setMobileWeekPlanDate] = useState<string | null>(null);
+  const [confirmDiscardEditor, setConfirmDiscardEditor] = useState(false);
   const [planMealEnrichment, setPlanMealEnrichment] = useState<{
     meal: MealLog;
     planItem: FoodPlanItem;
@@ -228,7 +158,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   const [isFoodShoppingSubmitting, setIsFoodShoppingSubmitting] = useState(false);
 
   const handleNavigateToWeek = useCallback((planDate: string) => {
-    if (props.isPhoneViewport) {
+    if (isPhoneViewport) {
       setMobileWeekPlanDate(planDate);
       return;
     }
@@ -236,7 +166,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       foodPlanWeekRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
       foodPlanWeekRef.current?.focus({ preventScroll: true });
     });
-  }, [props.isPhoneViewport]);
+  }, [isPhoneViewport]);
 
   const {
     closeSceneForm,
@@ -308,12 +238,13 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     matchedFoodIds,
     searchAwareFoods: remoteSearchFoods,
     isFetching: isFoodSearchFetching,
+    errorMessage: foodSearchError,
+    retry: retryFoodSearch,
     composition: foodSearchComposition,
   } = useFoodWorkspaceSearch(search);
   const searchAwareFoods = remoteSearchFoods ?? props.foods;
 
   const {
-    foodUsageCards,
     recipeCards,
     repeatFoods,
     repeatFoodCount,
@@ -336,7 +267,8 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     sceneFilter,
     governanceIssueFilter,
   });
-  const getFoodCookingSummary = (food: Food): FoodCookingSummary | null => buildFoodCookingSummaryFromRecipeCards(food, recipeCards);
+  const getFoodCookingSummary = (food: Food): FoodCookingSummary | null =>
+    buildFoodCookingSummaryFromRecipeCards(food, recipeCards);
   const { expiringFoods, needsInfoFoods, governanceIssueSummaries, governanceQueue } = useFoodGovernanceData({
     foods: props.foods,
     recipes: props.recipes,
@@ -369,7 +301,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   } = useFoodWorkspaceDialogState();
   const quickMealDateOptions = useMemo(
     () => createMealRecordDateOptions(mealBusinessDate),
-    [mealBusinessDate]
+    [mealBusinessDate],
   );
   const {
     openQuickMealDialog,
@@ -382,6 +314,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     setQuickMealDialog,
     setQuickRecord,
   });
+
   function selectMobileFoodScene(sceneName: string) {
     const nextFilters = getMobileFoodSceneFilterState(sceneName);
     setSearch(nextFilters.search);
@@ -406,10 +339,6 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     governanceIssueFilter,
     getCookingSummary: getFoodCookingSummary,
   });
-  const mobileSceneExploreCards = mobileWorkspaceViewModel.mobileSceneCards.map((card) => ({
-    ...card,
-    onClick: () => selectMobileFoodScene(card.title),
-  }));
   const mobileScenePages = mobileWorkspaceViewModel.mobileScenePages.map((page) =>
     page.map((card) => ({ ...card, onClick: () => selectMobileFoodScene(card.title) })),
   );
@@ -457,7 +386,6 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     isUpdatingRecipe: Boolean(props.isUpdatingRecipe),
   });
   const {
-    currentRecipe: editorCurrentRecipe,
     isSelfMade,
     editorProfile,
     editorCompletionItems,
@@ -479,7 +407,6 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     recipeEditorImagePayload,
     recipeEditorSubmitDisabled,
   } = editorViewModel;
-  const currentRecipeForEditor = editorCurrentRecipe;
   const recipeEditorImageComposer = useImageComposer({
     value: recipeEditor.form.images,
     payload: recipeEditorImagePayload,
@@ -540,12 +467,15 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   }
 
   function closeFoodEditorIfAllowed() {
-    if (!props.isSavingFood) {
-      setView('list');
+    if (props.isSavingFood) return;
+    if (isEditorDirty) {
+      setConfirmDiscardEditor(true);
+      return;
     }
+    setView('list');
   }
 
-  function handleSubmitFood(event: Parameters<typeof submitFood>[0]) {
+  function handleSubmitFood(event: FormEvent<HTMLFormElement>) {
     void submitFoodFormAction({
       event,
       canSubmit,
@@ -629,6 +559,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     updateShoppingItem: props.updateShoppingItem,
     showNotice,
   });
+
   function submitCookConfirmDialog(event: FormEvent<HTMLFormElement>) {
     void submitFoodCookConfirmAction({
       event,
@@ -666,15 +597,17 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     onAddShopping: openFoodShopping,
     onAddPlan: (food) => openPlanDialog(food),
   });
-  foodLibraryCardActionsRef.current = {
-    onOpenDetail: openDetail,
-    onToggleFavorite: (food) => {
-      void props.updateFoodFavorite(food.id, !food.favorite, food.row_version);
-    },
-    onPrimaryAction: handleFoodCardPrimaryAction,
-    onAddShopping: openFoodShopping,
-    onAddPlan: (food) => openPlanDialog(food),
-  };
+  useLayoutEffect(() => {
+    foodLibraryCardActionsRef.current = {
+      onOpenDetail: openDetail,
+      onToggleFavorite: (food) => {
+        void props.updateFoodFavorite(food.id, !food.favorite, food.row_version);
+      },
+      onPrimaryAction: handleFoodCardPrimaryAction,
+      onAddShopping: openFoodShopping,
+      onAddPlan: (food) => openPlanDialog(food),
+    };
+  });
 
   function openNextGovernanceFood() {
     const nextFood = governanceQueue[0];
@@ -689,165 +622,176 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     onQuickMeal: openQuickMealDialog,
   });
 
+  const getPlanItemCoverAsset = useCallback((item: FoodPlanItem) => {
+    const food = props.foods.find((candidate) => candidate.id === item.food_id);
+    return food ? getFoodCoverAsset(food, props.recipes) : null;
+  }, [props.foods, props.recipes]);
+
+  const mobileWeekPage = mobileWeekPlanDate ? (
+    <FoodPlanWeekMobilePage
+      weekRange={props.foodPlanWeekRange}
+      days={foodPlanDays}
+      selectedDate={mobileWeekPlanDate}
+      todayDate={todayDate}
+      isUpdatingPlan={props.isUpdatingPlan}
+      canCreatePlan={props.foods.length > 0}
+      getPlanItemCoverAsset={getPlanItemCoverAsset}
+      onSelectDate={setMobileWeekPlanDate}
+      onPreviousWeek={props.onFoodPlanPreviousWeek}
+      onCurrentWeek={props.onFoodPlanCurrentWeek}
+      onNextWeek={props.onFoodPlanNextWeek}
+      onCreatePlan={(defaults) => openPlanDialog(undefined, defaults)}
+      onOpenItem={(item) => {
+        setMobileWeekPlanDate(null);
+        openPlanDetail(item);
+      }}
+      onBack={() => setMobileWeekPlanDate(null)}
+    />
+  ) : null;
+
   const planSurfaceProps: FoodPlanSurfaceProps = buildFoodWorkspacePlanSurfaceProps({
-      weekRange: props.foodPlanWeekRange,
-      days: foodPlanDays,
-      getPlanItemCoverAsset: (item) => {
-        const food = props.foods.find((candidate) => candidate.id === item.food_id);
-        return food ? getFoodCoverAsset(food, props.recipes) : null;
-      },
-      weekSectionRef: foodPlanWeekRef,
-      isUpdatingPlan: props.isUpdatingPlan,
-      isStartingPlanItem: Boolean(props.isCompletingPlan || props.isQuickAdding),
-      canCreatePlan: props.foods.length > 0,
-      mobileWeekPage:
-        mobileWeekPlanDate ? (
-          <FoodPlanWeekMobilePage
-            weekRange={props.foodPlanWeekRange}
-            days={foodPlanDays}
-            selectedDate={mobileWeekPlanDate}
-            onSelectDate={setMobileWeekPlanDate}
-            onOpenItem={(item) => {
-              setMobileWeekPlanDate(null);
-              openPlanDetail(item);
-            }}
-            onBack={() => setMobileWeekPlanDate(null)}
-          />
-        ) : null,
-      onPreviousWeek: props.onFoodPlanPreviousWeek,
-      onCurrentWeek: props.onFoodPlanCurrentWeek,
-      onNextWeek: props.onFoodPlanNextWeek,
-      onCreatePlan: (defaults) => openPlanDialog(undefined, defaults),
-      onOpenPlanItem: openPlanDetail,
-      onStartPlanItem: (item: FoodPlanItem) => {
-        void completePlanItem(item);
-      },
-    });
+    weekRange: props.foodPlanWeekRange,
+    days: foodPlanDays,
+    getPlanItemCoverAsset,
+    weekSectionRef: foodPlanWeekRef,
+    isUpdatingPlan: props.isUpdatingPlan,
+    isStartingPlanItem: Boolean(props.isCompletingPlan || props.isQuickAdding),
+    canCreatePlan: props.foods.length > 0,
+    mobileWeekPage,
+    onPreviousWeek: props.onFoodPlanPreviousWeek,
+    onCurrentWeek: props.onFoodPlanCurrentWeek,
+    onNextWeek: props.onFoodPlanNextWeek,
+    onCreatePlan: (defaults) => openPlanDialog(undefined, defaults),
+    onOpenPlanItem: openPlanDetail,
+    onStartPlanItem: (item: FoodPlanItem) => {
+      void completePlanItem(item);
+    },
+  });
 
-    const discoverDesktopContent = (
-      <FoodWorkspaceDiscoverDesktop
-        search={search}
-        searchLoading={isFoodSearchFetching}
-        typeFilter={typeFilter}
-        mealFilter={mealFilter}
-        lensFilter={lensFilter}
-        governanceIssueFilter={governanceIssueFilter}
-        hasFoodFilters={hasFoodFilters}
-        filteredFoods={filteredFoods}
-        totalFoods={props.foods.length}
-        governanceQueueLength={governanceQueue.length}
-        needsInfoCount={needsInfoFoods.length}
-        nextGovernanceSummary={nextGovernanceSummary}
-        governanceIssueSummaries={governanceIssueSummaries}
-        feedback={feedback}
-        currentLensCopy={currentLensCopy}
-        foodCardViewModels={foodCardViewModels}
-        foodCardResetKey={foodCardResetKey}
-        foodLibraryCardActionsRef={foodLibraryCardActionsRef}
-        repeatFoods={repeatFoods}
-        repeatFoodCount={repeatFoodCount}
-        managementIssueCount={managementIssueCount}
-        foodScenes={props.foodScenes}
-        sceneCards={sceneCards}
-        sceneFilter={sceneFilter}
-        nextGovernanceFood={nextGovernanceFood}
-        planSurfaceProps={planSurfaceProps}
-        onCreateFood={handleOpenCreate}
-        onOpenLogs={props.onOpenLogs}
-        onSearchChange={setSearch}
-        onSearchClear={() => setSearch('')}
-        onSearchCompositionStart={foodSearchComposition.onCompositionStart}
-        onSearchCompositionEnd={foodSearchComposition.onCompositionEnd}
-        onTypeFilterChange={setTypeFilter}
-        onMealFilterChange={setMealFilter}
-        onClearFilters={clearFoodFilters}
-        onOpenNextGovernanceFood={openNextGovernanceFood}
-        onGovernanceIssueChange={openGovernanceIssue}
-        onSetLensFavorite={() => setLensFilter('favorite')}
-        onSetLensExpiring={() => (expiringFoods.length > 0 ? setLensFilter('expiring') : openGovernanceIssue('all'))}
-        onOpenGovernanceIssue={() => openGovernanceIssue('all')}
-        onOpenSceneManager={() => setIsSceneManagerOpen(true)}
-        onToggleScene={(sceneName) => setSceneFilter(sceneFilter === sceneName ? 'all' : sceneName)}
-        isUpdatingFavorite={Boolean(props.isUpdatingFavorite)}
-        isQuickAdding={Boolean(props.isQuickAdding)}
-      />
-    );
+  const discoverDesktopContent = !isPhoneViewport ? (
+    <FoodWorkspaceDiscoverDesktop
+      isTabletViewport={isTabletViewport}
+      search={search}
+      searchLoading={isFoodSearchFetching}
+      searchError={foodSearchError}
+      onRetrySearch={retryFoodSearch}
+      typeFilter={typeFilter}
+      mealFilter={mealFilter}
+      lensFilter={lensFilter}
+      governanceIssueFilter={governanceIssueFilter}
+      hasFoodFilters={hasFoodFilters}
+      filteredFoods={filteredFoods}
+      totalFoods={props.foods.length}
+      governanceQueueLength={governanceQueue.length}
+      needsInfoCount={needsInfoFoods.length}
+      nextGovernanceSummary={nextGovernanceSummary}
+      governanceIssueSummaries={governanceIssueSummaries}
+      feedback={feedback}
+      currentLensCopy={currentLensCopy}
+      foodCardViewModels={foodCardViewModels}
+      foodCardResetKey={foodCardResetKey}
+      foodLibraryCardActionsRef={foodLibraryCardActionsRef}
+      repeatFoods={repeatFoods}
+      repeatFoodCount={repeatFoodCount}
+      managementIssueCount={managementIssueCount}
+      foodScenes={props.foodScenes}
+      sceneCards={sceneCards}
+      sceneFilter={sceneFilter}
+      nextGovernanceFood={nextGovernanceFood}
+      planSurfaceProps={planSurfaceProps}
+      onCreateFood={handleOpenCreate}
+      onOpenLogs={props.onOpenLogs}
+      onSearchChange={setSearch}
+      onSearchClear={() => setSearch('')}
+      onSearchCompositionStart={foodSearchComposition.onCompositionStart}
+      onSearchCompositionEnd={foodSearchComposition.onCompositionEnd}
+      onTypeFilterChange={setTypeFilter}
+      onMealFilterChange={setMealFilter}
+      onClearFilters={clearFoodFilters}
+      onOpenNextGovernanceFood={openNextGovernanceFood}
+      onGovernanceIssueChange={openGovernanceIssue}
+      onSetLensFavorite={() => setLensFilter('favorite')}
+      onSetLensExpiring={() => (expiringFoods.length > 0 ? setLensFilter('expiring') : openGovernanceIssue('all'))}
+      onOpenGovernanceIssue={() => openGovernanceIssue('all')}
+      onOpenSceneManager={() => setIsSceneManagerOpen(true)}
+      onToggleScene={(sceneName) => setSceneFilter(sceneFilter === sceneName ? 'all' : sceneName)}
+      isUpdatingFavorite={Boolean(props.isUpdatingFavorite)}
+      isQuickAdding={Boolean(props.isQuickAdding)}
+    />
+  ) : null;
 
-    const discoverMobileContent = (
-      <FoodWorkspaceDiscoverMobile
-        recipes={props.recipes}
-        mealLogs={props.mealLogs}
-        managementIssueCount={managementIssueCount}
-        mobileScenePages={mobileScenePages}
-        mobileLibraryFoods={mobileLibraryFoods}
-        mobileLibraryResetKey={mobileLibraryResetKey}
-        hasFoodFilters={hasFoodFilters}
-        search={search}
-        isSearchFetching={isFoodSearchFetching}
-        emptyTitle={currentLensCopy.emptyTitle}
-        isQuickAdding={props.isQuickAdding}
-        isUpdatingFavorite={props.isUpdatingFavorite}
-        notificationCenter={props.notificationCenter}
-        weekPage={
-          mobileWeekPlanDate ? (
-            <FoodPlanWeekMobilePage
-              weekRange={props.foodPlanWeekRange}
-              days={foodPlanDays}
-              selectedDate={mobileWeekPlanDate}
-              onSelectDate={setMobileWeekPlanDate}
-              onOpenItem={(item) => {
-                setMobileWeekPlanDate(null);
-                openPlanDetail(item);
-              }}
-              onBack={() => setMobileWeekPlanDate(null)}
-            />
-          ) : null
-        }
-        resolveFoodAssetUrl={resolveFoodAssetUrl}
-        getFoodCardPrimaryActionLabel={getFoodCardPrimaryActionLabel}
-        getDefaultMealType={getDefaultMealType}
-        getFoodSceneTags={getFoodSceneTags}
-        getFoodCookingSummary={getFoodCookingSummary}
-        onSearchChange={setSearch}
-        onSearchCompositionStart={foodSearchComposition.onCompositionStart}
-        onSearchCompositionEnd={foodSearchComposition.onCompositionEnd}
-        onOpenGovernanceIssue={() => openGovernanceIssue('all')}
-        onOpenSceneManager={() => setIsSceneManagerOpen(true)}
-        onOpenDetail={openDetail}
-        onOpenPlanDialog={openPlanDialog}
-        onHandleFoodCardPrimaryAction={handleFoodCardPrimaryAction}
-        onToggleFavorite={(food) => void props.updateFoodFavorite(food.id, !food.favorite, food.row_version)}
-        onOpenShopping={openFoodShopping}
-        onOpenCreate={() => handleOpenCreate('takeout')}
-        onOpenLogs={props.onOpenLogs}
-        onClearFoodFilters={() => {
-          clearFoodFilters();
-          setMobileCookingFilter('all');
-        }}
-        filterTabs={mobileFilterTabs}
-      />
-    );
+  const discoverMobileContent = isPhoneViewport ? (
+    <FoodWorkspaceDiscoverMobile
+      recipes={props.recipes}
+      mealLogs={props.mealLogs}
+      managementIssueCount={managementIssueCount}
+      mobileScenePages={mobileScenePages}
+      mobileLibraryFoods={mobileLibraryFoods}
+      mobileLibraryResetKey={mobileLibraryResetKey}
+      hasFoodFilters={hasFoodFilters}
+      search={search}
+      isSearchFetching={isFoodSearchFetching}
+      searchError={foodSearchError}
+      onRetrySearch={retryFoodSearch}
+      emptyTitle={currentLensCopy.emptyTitle}
+      isQuickAdding={props.isQuickAdding}
+      isUpdatingFavorite={props.isUpdatingFavorite}
+      notificationCenter={props.notificationCenter}
+      weekPage={mobileWeekPage}
+      foodPlanWeekRange={props.foodPlanWeekRange}
+      foodPlanDays={foodPlanDays}
+      todayDate={todayDate}
+      canCreatePlan={props.foods.length > 0}
+      onOpenWeekPlan={(date) => setMobileWeekPlanDate(date)}
+      onCreatePlan={(defaults) => openPlanDialog(undefined, defaults)}
+      resolveFoodAssetUrl={resolveFoodAssetUrl}
+      getFoodCardPrimaryActionLabel={getFoodCardPrimaryActionLabel}
+      getDefaultMealType={getDefaultMealType}
+      getFoodSceneTags={getFoodSceneTags}
+      getFoodCookingSummary={getFoodCookingSummary}
+      onSearchChange={setSearch}
+      onSearchCompositionStart={foodSearchComposition.onCompositionStart}
+      onSearchCompositionEnd={foodSearchComposition.onCompositionEnd}
+      onOpenGovernanceIssue={() => openGovernanceIssue('all')}
+      onOpenSceneManager={() => setIsSceneManagerOpen(true)}
+      onOpenDetail={openDetail}
+      onOpenPlanDialog={(food) => openPlanDialog(food)}
+      onHandleFoodCardPrimaryAction={handleFoodCardPrimaryAction}
+      onToggleFavorite={(food) => void props.updateFoodFavorite(food.id, !food.favorite, food.row_version)}
+      onOpenShopping={openFoodShopping}
+      onOpenCreate={() => handleOpenCreate('takeout')}
+      onOpenLogs={props.onOpenLogs}
+      onClearFoodFilters={() => {
+        clearFoodFilters();
+        setMobileCookingFilter('all');
+      }}
+      filterTabs={mobileFilterTabs}
+    />
+  ) : null;
 
-    const discoverSurfaceProps = {
-      desktopContent: discoverDesktopContent,
-      mobileContent: discoverMobileContent,
-      loading: false,
-      errorMessage: null as string | null,
-      isEmpty: false,
-      onCreateFood: () => handleOpenCreate('takeout'),
-    };
+  const surfaceContent = (
+    <FoodWorkspaceDiscoverView
+      desktopContent={discoverDesktopContent}
+      mobileContent={discoverMobileContent}
+      isPhoneViewport={isPhoneViewport}
+      loading={Boolean(props.foodsLoading && props.foods.length === 0)}
+      errorMessage={props.foodsError ?? null}
+      onRetry={props.onRetryFoods}
+      isEmpty={Boolean(props.foodsError && props.foods.length === 0)}
+      onCreateFood={() => handleOpenCreate('takeout')}
+    />
+  );
 
-    const surfaceContent = <FoodWorkspaceDiscoverView {...discoverSurfaceProps} />;
+  const shoppingDialogFood = foodShoppingDialog
+    ? props.foods.find((item) => item.id === foodShoppingDialog.draft.foodId) ?? null
+    : null;
 
-    const editorView = { availableSceneTagOptions, canSubmit, completionItems: editorCompletionItems, completionPercent: editorCompletionPercent, currentRecipe, editorProfile, editorRecipeCover, editorRecipeMeta, showActions: false, onAddSceneTag: addSceneTag, onBack: closeFoodEditorIfAllowed, onCreateAndAddSceneTag: () => void createAndAddSceneTag(), onEditRecipe: handleOpenRecipeEditor, onRemoveSceneTag: removeSceneTag, onSubmit: (event: FormEvent<HTMLFormElement>) => void handleSubmitFood(event), onToggleMealType: toggleMealType, onUploadImage: (files: FileList) => void imageComposer.upload(files), setNewSceneTagName };
-    const recipeView = { isEditing: Boolean(recipeEditor.selectedRecipeId || form.recipeId), entityLabel: '菜谱', submitLabel: '保存菜谱', previewLabel: '回到食物', summaryCreateHint: '保存后回到食物库', backLabel: '回到食物', isRecipeAiApplied: false, selectedRecipeId: recipeEditor.selectedRecipeId, isRecipeDraftBusy: false, recipeDraftButtonLabel: getRecipeDraftGenerationButtonLabel(recipeEditor.recipeDraftGenerationStage), showAiDraftAction: false, showDeleteAction: false, compactHeader: true, onDelete: () => undefined, onOpenDraftDialog: () => undefined };
-
-    return (
-    <main className="food-workspace">
+  return (
+    <div className="food-workspace">
       <FoodWorkspaceNotice notice={notice} onClose={clearNotice} />
       {surfaceContent}
       <FoodWorkspaceShoppingOverlays
-        food={props.foods.find((item) => item.id === foodShoppingDialog?.draft.foodId) ?? props.foods[0]}
+        food={shoppingDialogFood}
         foodShopping={foodShoppingDialog ? {
           open: true,
           draft: foodShoppingDialog.draft,
@@ -889,10 +833,271 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       />
 
       {/* FoodWorkspaceEditorSurface owns <FoodWorkspaceEditorOverlay and recipe editor composition. */}
-      <FoodWorkspaceEditorSurface context={{ props, view, isFoodRecipeEditorOpen, isSelfMade, editorCompletedCount, closeFoodEditorIfAllowed, handleSubmitFood, editorView, recipeView, availableSceneTagOptions, canSubmit, editorCompletionItems, editorCompletionPercent, currentRecipe, editorProfile, editorRecipeCover, editorRecipeMeta, FOOD_EDITOR_FORM_ID, form, imageComposer, isSceneTagPickerOpen, newSceneTagName, editorSceneTags, foodEditorSubmitLabel, addSceneTag, createAndAddSceneTag, setForm, handleOpenRecipeEditor, removeSceneTag, setIsSceneTagPickerOpen, toggleMealType, resolveFoodAssetUrl, recipeEditor, closeFoodRecipeEditor, recipeEditorSceneSelectOptions, recipeEditorSceneTags, recipeEditorCoverUrl, recipeEditorCoverAsset, recipeEditorIngredientCount, recipeEditorStepCount, recipeEditorCompletionItems, recipeEditorCompletionPercent, recipeEditorImageComposer, getRecipeDraftGenerationButtonLabel, recipeEditorSubmitDisabled, closeFoodRecipeEditorIfAllowed, submitFoodRecipeEditor }} />
+      <FoodWorkspaceEditorSurface
+        editor={{
+          open: view !== 'list' && !isFoodRecipeEditorOpen,
+          title: view === 'create' ? '新增食物' : '编辑食物',
+          description: isSelfMade
+            ? '家常菜的菜谱、用料和日常记录都可以在这里补充。'
+            : '补充来源、价格、评分和到期信息，方便下次继续安排。',
+          isSavingFood: Boolean(props.isSavingFood),
+          isPhoneViewport,
+          completedCount: editorCompletedCount,
+          onClose: closeFoodEditorIfAllowed,
+          onSubmit: handleSubmitFood,
+          editor: {
+            availableSceneTagOptions,
+            canSubmit,
+            completionItems: editorCompletionItems,
+            completionPercent: editorCompletionPercent,
+            currentRecipe,
+            editorProfile,
+            editorRecipeCover,
+            editorRecipeMeta,
+            showActions: false,
+            formId: FOOD_EDITOR_FORM_ID,
+            form,
+            imageState: imageComposer.state,
+            isSavingFood: props.isSavingFood,
+            isSceneTagPickerOpen,
+            isSelfMade,
+            isUpdatingScene: props.isUpdatingScene,
+            newSceneTagName,
+            sceneTags: editorSceneTags,
+            submitLabel: foodEditorSubmitLabel,
+            view: view === 'edit' ? 'edit' : 'create',
+            onAddSceneTag: addSceneTag,
+            onBack: closeFoodEditorIfAllowed,
+            onCreateAndAddSceneTag: () => void createAndAddSceneTag(),
+            onEditRecipe: handleOpenRecipeEditor,
+            onFormChange: setForm,
+            onGenerateImage: (mode) => void imageComposer.generate(mode),
+            onRemoveSceneTag: removeSceneTag,
+            onResetImage: imageComposer.reset,
+            onSceneTagPickerToggle: () => setIsSceneTagPickerOpen((current) => !current),
+            onSubmit: handleSubmitFood,
+            onToggleMealType: toggleMealType,
+            onUploadImage: (files) => void imageComposer.upload(files),
+            resolveAssetUrl: resolveFoodAssetUrl,
+            setNewSceneTagName,
+          },
+        }}
+        recipeEditor={isFoodRecipeEditorOpen ? {
+          dialog: {
+            currentRecipeTitle: currentRecipe?.title,
+            isEditing: Boolean(recipeEditor.selectedRecipeId || form.recipeId),
+            isSaving: Boolean(props.isCreatingRecipe || props.isUpdatingRecipe),
+            onClose: closeFoodRecipeEditor,
+          },
+          view: {
+            isEditing: Boolean(recipeEditor.selectedRecipeId || form.recipeId),
+            entityLabel: '菜谱',
+            submitLabel: '保存菜谱',
+            previewLabel: '回到食物',
+            summaryCreateHint: '保存后回到食物库',
+            backLabel: '回到食物',
+            isRecipeAiApplied: false,
+            selectedRecipeId: recipeEditor.selectedRecipeId,
+            isRecipeDraftBusy: false,
+            recipeDraftButtonLabel: getRecipeDraftGenerationButtonLabel(recipeEditor.recipeDraftGenerationStage),
+            showAiDraftAction: false,
+            showDeleteAction: false,
+            compactHeader: true,
+            onDelete: () => undefined,
+            onOpenDraftDialog: () => undefined,
+            form: recipeEditor.form,
+            setForm: recipeEditor.setForm,
+            ingredientRows: recipeEditor.ingredientRows,
+            ingredients: props.ingredients,
+            sceneTagDraft: recipeEditor.sceneTagDraft,
+            setSceneTagDraft: recipeEditor.setSceneTagDraft,
+            sceneSelectOptions: recipeEditorSceneSelectOptions,
+            editorSceneTags: recipeEditorSceneTags,
+            visibleStepTips: recipeEditor.visibleStepTips,
+            editorCoverUrl: recipeEditorCoverUrl,
+            editorCoverAsset: recipeEditorCoverAsset,
+            editorIngredientCount: recipeEditorIngredientCount,
+            editorStepCount: recipeEditorStepCount,
+            editorCompletionItems: recipeEditorCompletionItems,
+            editorCompletionPercent: recipeEditorCompletionPercent,
+            recipeDraftError: recipeEditor.recipeDraftError,
+            recipeImageState: recipeEditorImageComposer.state,
+            submitDisabled: recipeEditorSubmitDisabled,
+            isCreatingRecipe: props.isCreatingRecipe,
+            isUpdatingRecipe: props.isUpdatingRecipe,
+            onSubmit: submitFoodRecipeEditor,
+            onBack: closeFoodRecipeEditorIfAllowed,
+            updateIngredientRow: recipeEditor.updateIngredientRow,
+            selectIngredientRow: recipeEditor.selectIngredientRow,
+            updateIngredientNote: recipeEditor.updateIngredientNote,
+            updateIngredientRequirement: recipeEditor.updateIngredientRequirement,
+            addIngredientRow: recipeEditor.addIngredientRow,
+            removeIngredientRow: recipeEditor.removeIngredientRow,
+            updateStepDraft: recipeEditor.updateStepDraft,
+            getStepKeyPointValues: recipeEditor.getStepKeyPointValues,
+            getStepKeyPointRowCount: recipeEditor.getStepKeyPointRowCount,
+            addStepTip: recipeEditor.addStepTip,
+            addStepKeyPoint: recipeEditor.addStepKeyPoint,
+            updateStepKeyPoint: recipeEditor.updateStepKeyPoint,
+            removeStepKeyPoint: recipeEditor.removeStepKeyPoint,
+            commitSceneTagDraft: recipeEditor.commitSceneTagDraft,
+            handleRecipeImageUpload: (files) => recipeEditorImageComposer.upload(files),
+            handleRecipeImageGenerate: (mode) => recipeEditorImageComposer.generate(mode),
+            resetRecipeImageInput: recipeEditorImageComposer.reset,
+          },
+        } : null}
+      />
+
+      <ConfirmDialog
+        open={confirmDiscardEditor}
+        title="放弃未保存的修改？"
+        description="关闭后当前编辑的食物信息不会保存。"
+        confirmLabel="放弃修改"
+        cancelLabel="继续编辑"
+        tone="danger"
+        rootClassName="food-workspace-overlay-root"
+        onCancel={() => setConfirmDiscardEditor(false)}
+        onClose={() => setConfirmDiscardEditor(false)}
+        onConfirm={() => {
+          setConfirmDiscardEditor(false);
+          setView('list');
+        }}
+      />
 
       {/* FoodWorkspaceOperationalOverlays owns <FoodWorkspaceMealOverlays, <FoodWorkspacePlanOverlays and <FoodWorkspaceDialogController. */}
-      <FoodWorkspaceOperationalOverlays c={{ props, quickRecord, quickMealDateOptions, setQuickRecord, submitCompactRecord, quickMealDialog, updateQuickMealDialog, submitCookConfirmDialog, detailFood, recipeCards, todayDate, closeDetail, handleOpenEdit, handleOpenRecipeEditorDirectly, openPlanDialog, openQuickMealDialog, getDefaultMealType, isPlanDialogOpen, selectedPlanFood, planFoodSearch, planForm, setPlanForm, setPlanFoodSearch, closePlanDialog, submitPlanItem, clearPlanFoodSelection, activePlanDetailItem, activePlanDetailFood, planDetailForm, isPlanDetailEditing, closePlanDetail, setPlanDetailForm, setIsPlanDetailEditing, reloadPlanDetailForm, resetPlanDetailForm, submitPlanDetail, completePlanItem, deletePlanDetail, planMealEnrichment, setPlanMealEnrichment, isSceneManagerOpen, sceneFormMode, sceneCards, sceneDraft, sceneImageState, setIsSceneManagerOpen, openCreateScene, openEditScene, deleteScene, closeSceneForm, submitScene, generateFoodSceneImage, setSceneDraft, resolveFoodAssetUrl, getFoodCover, getFoodCoverAsset, getFoodPlanDateParts, normalizeFoodType }} />
-    </main>
+      <FoodWorkspaceOperationalOverlays
+        mealOverlays={{
+          resultBar: {
+            result: props.recordResult ?? null,
+            isReverting: props.isRevertingRecord,
+            revertError: props.recordRevertError,
+            rateError: props.recordRateError,
+            onRevert: props.onRevertRecord,
+            onView: props.onViewRecord,
+            onRate: props.onRateRecord,
+            onDismiss: props.onDismissRecord,
+          },
+          quickRecord: {
+            record: quickRecord,
+            recipes: props.recipes,
+            dateOptions: quickMealDateOptions,
+            isRecording: props.isQuickAdding,
+            setRecord: setQuickRecord,
+            onSubmit: () => void submitCompactRecord(),
+          },
+          quickMeal: quickMealDialog ? {
+            dialog: quickMealDialog,
+            dateOptions: quickMealDateOptions,
+            todayDate,
+            isQuickAdding: props.isQuickAdding,
+            isUpdatingPlan: props.isUpdatingPlan,
+            recipes: props.recipes,
+            onChange: updateQuickMealDialog,
+            onClose: () => setQuickMealDialog(null),
+            onSubmit: submitCookConfirmDialog,
+          } : null,
+        }}
+        detail={{
+          food: detailFood,
+          recipes: props.recipes,
+          mealLogs: props.mealLogs,
+          recipeCards,
+          todayDate,
+          isQuickAdding: props.isQuickAdding,
+          onClose: closeDetail,
+          onEdit: handleOpenEdit,
+          onEditRecipe: handleOpenRecipeEditorDirectly,
+          onOpenPlanDialog: (food) => openPlanDialog(food),
+          onStartCook: () => {
+            if (detailFood) openQuickMealDialog(detailFood, getDefaultMealType(detailFood), 'cook');
+          },
+          onQuickAdd: (food, mealType) => openQuickMealDialog(food, mealType, 'eat'),
+          resolveAssetUrl: resolveFoodAssetUrl,
+        }}
+        planOverlays={{
+          planDialog: {
+            isOpen: isPlanDialogOpen,
+            selectedPlanFood,
+            foods: props.foods,
+            recipes: props.recipes,
+            planFoodSearch,
+            planForm,
+            todayDate,
+            isUpdatingPlan: props.isUpdatingPlan,
+            onClose: closePlanDialog,
+            onSubmit: submitPlanItem,
+            onClearPlanFoodSelection: clearPlanFoodSelection,
+            onPlanFoodSearchChange: setPlanFoodSearch,
+            onSelectPlanFood: (food) => {
+              setPlanForm((current) => ({ ...current, foodId: food.id, mealType: getDefaultMealType(food) }));
+              setPlanFoodSearch(food.name);
+            },
+            onPlanDateChange: (value) => setPlanForm((current) => ({ ...current, planDate: value })),
+            onMealTypeChange: (value) => setPlanForm((current) => ({ ...current, mealType: value })),
+            onPlanNoteChange: (value) => setPlanForm((current) => ({ ...current, note: value })),
+            resolveFoodAssetUrl,
+            getFoodCover,
+            getFoodCoverAsset,
+            getDefaultMealType,
+            getPlanDateParts: getFoodPlanDateParts,
+            normalizeFoodType,
+          },
+          planDetail: activePlanDetailItem ? {
+            item: activePlanDetailItem,
+            food: activePlanDetailFood,
+            recipes: props.recipes,
+            form: planDetailForm,
+            isEditing: isPlanDetailEditing,
+            isUpdatingPlan: props.isUpdatingPlan,
+            isCompleting: Boolean(props.isCompletingPlan || props.isQuickAdding),
+            onClose: closePlanDetail,
+            onChangeForm: setPlanDetailForm,
+            onEditingChange: setIsPlanDetailEditing,
+            onResetEdit: resetPlanDetailForm,
+            onReloadLatest: reloadPlanDetailForm,
+            onSubmit: submitPlanDetail,
+            completePlanItem: (target) => void completePlanItem(activePlanDetailItem, target),
+            onOpenMealRecord: () => {
+              const mealLogId = activePlanDetailItem?.meal_log_id;
+              closePlanDetail();
+              if (mealLogId && props.navigate) {
+                props.navigate({ workspace: 'eat', view: 'history', mealLogId });
+              } else {
+                props.onOpenLogs();
+              }
+            },
+            deletePlanItem: () => void deletePlanDetail(activePlanDetailItem),
+            resolveAssetUrl: resolveFoodAssetUrl,
+          } : null,
+        }}
+        enrichment={{
+          open: Boolean(planMealEnrichment),
+          meal: planMealEnrichment?.meal ?? null,
+          members: props.members,
+          isUpdating: Boolean(props.isUpdatingMeal),
+          updateMealLog: props.updateMealLog,
+          onClose: () => setPlanMealEnrichment(null),
+          overlayRootClassName: 'food-workspace-overlay-root',
+          formId: 'food-plan-meal-enrichment-form',
+        }}
+        scenes={{
+          isSceneManagerOpen,
+          sceneFormMode,
+          sceneCards,
+          sceneDraft,
+          sceneImageState,
+          isUpdatingScene: props.isUpdatingScene,
+          onCloseManager: () => setIsSceneManagerOpen(false),
+          onOpenCreateScene: () => openCreateScene(),
+          onOpenEditScene: openEditScene,
+          onDeleteScene: (id: string) => void deleteScene(id),
+          onCloseSceneForm: closeSceneForm,
+          onSubmitScene: submitScene,
+          onGenerateSceneImage: () => void generateFoodSceneImage(),
+          onSceneDraftChange: setSceneDraft,
+          resolveFoodAssetUrl,
+        }}
+      />
+    </div>
   );
 }

@@ -14,6 +14,7 @@ export function FoodHubView(props: FoodHubViewProps) {
     <>
       <PageHeader
         variant="compact"
+        headingLevel={1}
         title="吃什么"
         description="选一份，安排这一餐。"
         actions={props.heroActions}

@@ -1,10 +1,18 @@
-import { useEffect, useId, useRef, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { AppNavigationService } from '../../app/useAppNavigationState';
 import { ActionButton, StateBlock } from '../../components/ui-kit';
 import { resolveEatTask, type ResolvedEatTask } from './EatWorkspaceViewModel';
 import { buildEatTaskBodies } from './EatTaskBodies';
 type EatTaskBodyArgs = Parameters<typeof buildEatTaskBodies>[0];
 type EatTaskResolutionArgs = Parameters<typeof resolveEatTask>[0];
+
+const DESKTOP_SIDE_PANEL_QUERY = '(min-width: 1024px)';
+
+function getIsDesktopSidePanel() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(DESKTOP_SIDE_PANEL_QUERY).matches
+    : false;
+}
 
 export type EatWorkspaceProps = {
   navigation: AppNavigationService;
@@ -13,6 +21,7 @@ export type EatWorkspaceProps = {
   liveMessage?: string;
   completionPending?: boolean;
   cookResumePromptOpen?: boolean;
+  onRetryTask?: () => void;
   discoverContent?: ReactNode;
   historyContent?: ReactNode;
   /** Optional focused task body for food/plan/meal/cook/ready-recipe kinds. */
@@ -65,8 +74,20 @@ type TaskShellProps = {
 function EatTaskShell(props: TaskShellProps) {
   const pending = Boolean(props.completionPending);
   const titleId = useId();
+  const panelRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(props.onClose);
   const pendingRef = useRef(pending);
+  const [isDesktopSidePanel, setIsDesktopSidePanel] = useState(getIsDesktopSidePanel);
+  const isModalOverlay = !isDesktopSidePanel;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia(DESKTOP_SIDE_PANEL_QUERY);
+    const handleChange = () => setIsDesktopSidePanel(mediaQuery.matches);
+    handleChange();
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
 
   useEffect(() => {
     onCloseRef.current = props.onClose;
@@ -78,6 +99,24 @@ function EatTaskShell(props: TaskShellProps) {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab' && isModalOverlay && panelRef.current) {
+        const focusable = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((element) => element.tabIndex >= 0);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
       if (event.key !== 'Escape') return;
       if (pendingRef.current) {
         event.preventDefault();
@@ -92,7 +131,7 @@ function EatTaskShell(props: TaskShellProps) {
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [isModalOverlay]);
 
   return (
     <div
@@ -107,11 +146,12 @@ function EatTaskShell(props: TaskShellProps) {
         }}
       />
       <section
+        ref={panelRef}
         className="eat-task-panel workspace-modal workspace-overlay-panel workspace-modal-sheet"
         data-workspace-overlay-panel="true"
         data-workspace-overlay-busy={pending ? 'true' : 'false'}
         role="dialog"
-        aria-modal="true"
+        aria-modal={isModalOverlay ? 'true' : undefined}
         aria-labelledby={titleId}
       >
         <header className="eat-task-header">
@@ -208,22 +248,36 @@ function renderResolvedTask(
         onClose={onClose}
         completionPending={pending}
         footerActions={
-          <ActionButton
-            tone="primary"
-            type="button"
-            disabled={Boolean(pending)}
-            onClick={() => {
-              if (!pending) onClose();
-            }}
-          >
-            {backLabel}
-          </ActionButton>
+          <>
+            {props.onRetryTask ? (
+              <ActionButton
+                tone="primary"
+                type="button"
+                disabled={Boolean(pending)}
+                onClick={() => {
+                  if (!pending) props.onRetryTask?.();
+                }}
+              >
+                重试
+              </ActionButton>
+            ) : null}
+            <ActionButton
+              tone={props.onRetryTask ? 'secondary' : 'primary'}
+              type="button"
+              disabled={Boolean(pending)}
+              onClick={() => {
+                if (!pending) onClose();
+              }}
+            >
+              {backLabel}
+            </ActionButton>
+          </>
         }
       >
         <StateBlock
           status="error"
           title={resolved.label}
-          description="内容暂时加载失败，请返回后重试。这不一定表示内容已被删除。"
+          description="内容暂时加载失败，可以重试或返回。这不一定表示内容已被删除。"
         />
       </EatTaskShell>
     );

@@ -1,36 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type {
+  Food,
   Ingredient,
   InventoryItem,
   MealType,
-  Member,
   Recipe,
-  RecipePayload,
-  ShoppingListItem,
   UpdateFoodPayload,
-  } from '../../../api/types/food';
-import type {
-  CookRecipeRequest,
-  CookRecipePreviewRequest,
-  CookRecipePreviewResponse,
-  CookRecipeResponse,
-} from '../../../api/types/recipe';
-import type {
-  Food,
-  FoodPlanItem,
 } from '../../../api/types/food';
-import type {
-  CompleteFoodPlanItemPayload,
-  MealLog,
-  RecordMealPayload,
-  RecordMealResponse,
-  RecordMealTarget,
-  UpdateMealLogPayload,
-} from '../../../api/types/meal';
-import type { CookLaunchContext } from '../../../app/appNavigationModel';
+import type { IngredientInventoryState } from '../../../api/types/inventory';
+import type { MealLog } from '../../../api/types/meal';
 import { FoodDetailDrawer } from '../../../components/foods/FoodDetailDrawer';
 import { FoodEditorForm } from '../../../components/foods/FoodEditorForm';
-import { FoodPlanDetailModal, type FoodPlanDetailFormState } from '../../../components/foods/FoodPlanDetailModal';
 import { FoodPlanDialog } from '../../../components/foods/FoodPlanDialog';
 import {
   buildFoodRelationViewModel,
@@ -55,78 +35,26 @@ import {
   foodToForm,
   getFoodFormCompletionItems,
   getFoodImagePayload,
+  getFoodPlanDateParts,
   type FoodFormState,
 } from '../../../components/foods/FoodWorkspaceModel';
 import { MEAL_OPTIONS } from '../../../components/foods/FoodWorkspaceOptions';
-import { RecipeCookFinishDialog } from '../../../components/recipes/RecipeCookFinishDialog';
-import { RecipeDetailView } from '../../../components/recipes/RecipeDetailView';
-import { RecipeEditorView } from '../../../components/recipes/RecipeEditorView';
-import { RecipeShoppingDialog } from '../../../components/recipes/RecipeShoppingDialog';
-import { RecipeTaskSurface } from '../../../components/recipes/RecipeTaskSurface';
-import {
-  buildRecipeImagePayload,
-  buildRecipePayload,
-  getRecipeDraftGenerationButtonLabel,
-  resolveIngredientImageUrl,
-} from '../../../components/recipes/RecipeWorkspaceModel';
-import { SHOPPING_UNIT_OPTIONS } from '../../../components/recipes/RecipeWorkspaceOptions';
-import { useRecipeCookState } from '../../../components/recipes/useRecipeCookState';
-import { useRecipeEditorState } from '../../../components/recipes/useRecipeEditorState';
-import { useRecipeShoppingState } from '../../../components/recipes/useRecipeShoppingState';
-import { buildRecipeCards, type RecipeWorkspaceView } from '../../../components/recipes/workspaceModel';
 import {
   ActionButton,
   ConfirmDialog,
   FormActions,
-  StateBlock,
   WorkspaceModal,
   WorkspaceOverlayFrame,
 } from '../../../components/ui-kit';
 import { useImageComposer } from '../../../hooks/useImageComposer';
 import { getMediaIds, getPendingImageJobId } from '../../../lib/aiImages';
 import { resolveAssetUrl } from '../../../lib/assets';
-import { getFoodCover, getFoodCoverAsset, getImagePreview, splitTags, todayKey, formatDateTime, MEAL_TYPE_LABELS } from '../../../lib/ui';
-import { MealCandidateSelector } from '../../meals/MealCandidateSelector';
-import { MealComposer } from '../../meals/MealComposer';
-import {
-  buildRecordMealPayload,
-  canSubmitWithCandidateResolution,
-  createMealBusinessDate,
-  createMealRecordDateOptions,
-  reconcilePlannedMealFoods,
-  type MealCandidateResolution,
-  deriveCandidatePresentation,
-  type MealComposerFood,
-} from '../../meals/MealComposerModel';
-import { MealEnrichmentModal } from '../../meals/MealEnrichmentModal';
-import { MealQuickRecordView } from '../../meals/MealQuickRecordView';
-import { useMealCandidateData } from '../../meals/useMealCandidateData';
-import { useMealComposerActions } from '../../meals/useMealComposerActions';
-import { useMealComposerData } from '../../meals/useMealComposerData';
-import { useMealComposerState } from '../../meals/useMealComposerState';
-import {
-  extractMealRecordErrorCode,
-  messageFromMealRecordReason,
-} from '../../meals/mealRecordErrors';
-import { buildMealTitle, getMealTone } from '../../meals/MealLogWorkspaceModel';
-import { MealLogIcon } from '../../meals/MealLogIcons';
-import { MealHistorySurface } from '../../meals/MealHistorySurface';
-import type { ResolvedEatTask } from '../EatWorkspaceViewModel';
+import { getFoodCover, getFoodCoverAsset, splitTags, todayKey } from '../../../lib/ui';
 
 const EAT_FOOD_EDITOR_FORM_ID = 'eat-food-editor-form';
 
 function resolveUrl(url: string) {
   return resolveAssetUrl(url) ?? url;
-}
-
-function getFoodPlanDateParts(dateKey: string) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const date = new Date(year, (month || 1) - 1, day || 1);
-  return {
-    day: String(day || 1),
-    month: String(month || 1),
-    weekday: new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(date),
-  };
 }
 
 function resolveErrorMessage(reason: unknown, fallback: string) {
@@ -141,7 +69,7 @@ export function EatFoodTaskBody(props: {
   recipes: Recipe[];
   ingredients: Ingredient[];
   inventoryItems: InventoryItem[];
-  inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
+  inventoryStates?: IngredientInventoryState[];
   mealLogs: MealLog[];
   foods: Food[];
   isQuickAdding?: boolean;
@@ -162,7 +90,11 @@ export function EatFoodTaskBody(props: {
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [form, setForm] = useState<FoodFormState>(() => foodToForm(props.food));
+  const [editBaseRowVersion, setEditBaseRowVersion] = useState(props.food.row_version);
+  const [editInitialSnapshot, setEditInitialSnapshot] = useState(() => JSON.stringify(foodToForm(props.food)));
+  const [confirmDiscardEdit, setConfirmDiscardEdit] = useState(false);
   const [isPlanDialogOpen, setIsPlanDialogOpen] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
   const [planForm, setPlanForm] = useState({
     foodId: props.food.id,
     planDate: todayKey(),
@@ -173,14 +105,64 @@ export function EatFoodTaskBody(props: {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSceneTagPickerOpen, setIsSceneTagPickerOpen] = useState(false);
   const [newSceneTagName, setNewSceneTagName] = useState('');
+  const prevFoodIdRef = useRef(props.food.id);
 
   useEffect(() => {
-    setForm(foodToForm(props.food));
-    setIsEditing(false);
+    const foodSwitched = prevFoodIdRef.current !== props.food.id;
+    prevFoodIdRef.current = props.food.id;
+    if (foodSwitched) {
+      const nextForm = foodToForm(props.food);
+      setForm(nextForm);
+      setEditBaseRowVersion(props.food.row_version);
+      setEditInitialSnapshot(JSON.stringify(nextForm));
+      setIsEditing(false);
+      setConfirmDiscardEdit(false);
+      setSaveError(null);
+      setPlanError(null);
+      setIsSceneTagPickerOpen(false);
+      setNewSceneTagName('');
+      return;
+    }
+    if (!isEditing) {
+      const nextForm = foodToForm(props.food);
+      setForm(nextForm);
+      setEditBaseRowVersion(props.food.row_version);
+      setEditInitialSnapshot(JSON.stringify(nextForm));
+      setSaveError(null);
+    }
+  }, [isEditing, props.food]);
+
+  const hasStaleEditDraft = Boolean(isEditing && editBaseRowVersion !== props.food.row_version);
+  const isEditDirty = Boolean(isEditing && JSON.stringify(form) !== editInitialSnapshot);
+
+  function openEditor() {
+    const nextForm = foodToForm(props.food);
+    setForm(nextForm);
+    setEditBaseRowVersion(props.food.row_version);
+    setEditInitialSnapshot(JSON.stringify(nextForm));
     setSaveError(null);
+    setConfirmDiscardEdit(false);
     setIsSceneTagPickerOpen(false);
     setNewSceneTagName('');
-  }, [props.food.id, props.food.updated_at]);
+    setIsEditing(true);
+  }
+
+  function reloadLatestForEdit() {
+    const nextForm = foodToForm(props.food);
+    setForm(nextForm);
+    setEditBaseRowVersion(props.food.row_version);
+    setEditInitialSnapshot(JSON.stringify(nextForm));
+    setSaveError(null);
+  }
+
+  function requestCloseEditor() {
+    if (props.isSavingFood) return;
+    if (isEditDirty) {
+      setConfirmDiscardEdit(true);
+      return;
+    }
+    setIsEditing(false);
+  }
 
   const imageComposer = useImageComposer({
     value: form.images,
@@ -234,6 +216,7 @@ export function EatFoodTaskBody(props: {
 
   async function handleSubmitFood(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (hasStaleEditDraft) return;
     setSaveError(null);
     try {
       const payload = buildFoodPayloadFromForm(
@@ -246,8 +229,9 @@ export function EatFoodTaskBody(props: {
       );
       await props.updateFood(props.food.id, {
         ...payload,
-        expected_row_version: props.food.row_version,
+        expected_row_version: editBaseRowVersion,
       });
+      setConfirmDiscardEdit(false);
       setIsEditing(false);
     } catch (reason) {
       setSaveError(resolveErrorMessage(reason, '保存食物失败'));
@@ -257,13 +241,18 @@ export function EatFoodTaskBody(props: {
   async function handleSubmitPlan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!planForm.foodId) return;
-    await props.createFoodPlanItem({
-      food_id: planForm.foodId,
-      plan_date: planForm.planDate,
-      meal_type: planForm.mealType,
-      note: planForm.note.trim(),
-    });
-    setIsPlanDialogOpen(false);
+    setPlanError(null);
+    try {
+      await props.createFoodPlanItem({
+        food_id: planForm.foodId,
+        plan_date: planForm.planDate,
+        meal_type: planForm.mealType,
+        note: planForm.note.trim(),
+      });
+      setIsPlanDialogOpen(false);
+    } catch (reason) {
+      setPlanError(resolveErrorMessage(reason, '加入餐食计划失败，请稍后重试。'));
+    }
   }
 
   return (
@@ -292,9 +281,10 @@ export function EatFoodTaskBody(props: {
         getSceneTags={getFoodSceneTags}
         getSecondaryFoodActionLabel={getSecondaryFoodActionLabel}
         onClose={props.onClose}
-        onEdit={() => setIsEditing(true)}
+        onEdit={openEditor}
         onEditRecipe={props.onEditRecipe}
         onOpenPlanDialog={() => {
+          setPlanError(null);
           setPlanForm({
             foodId: props.food.id,
             planDate: todayKey(),
@@ -313,11 +303,9 @@ export function EatFoodTaskBody(props: {
       {isEditing ? (
         <WorkspaceOverlayFrame
           rootClassName="eat-task-body-overlay-root"
-          onClose={() => {
-            if (!props.isSavingFood) setIsEditing(false);
-          }}
+          onClose={requestCloseEditor}
           busy={Boolean(props.isSavingFood)}
-          closeOnBackdrop={!props.isSavingFood}
+          closeOnBackdrop={!props.isSavingFood && !confirmDiscardEdit}
         >
           <WorkspaceModal
             title="编辑食物"
@@ -340,22 +328,35 @@ export function EatFoodTaskBody(props: {
                 submittingLabel="保存中…"
                 primaryType="submit"
                 primaryForm={EAT_FOOD_EDITOR_FORM_ID}
-                primaryDisabled={props.isSavingFood || !Boolean(form.name.trim() || isSelfMade)}
+                primaryDisabled={props.isSavingFood || hasStaleEditDraft || !Boolean(form.name.trim() || isSelfMade)}
                 isSubmitting={Boolean(props.isSavingFood)}
                 secondaryLabel="取消"
-                onSecondary={() => {
-                  if (!props.isSavingFood) setIsEditing(false);
-                }}
+                onSecondary={requestCloseEditor}
               />
             )}
-            onClose={() => {
-              if (!props.isSavingFood) setIsEditing(false);
-            }}
+            onClose={requestCloseEditor}
           >
+            {hasStaleEditDraft ? (
+              <div className="food-plan-detail-stale-notice" role="status">
+                <div>
+                  <strong>这份食物已被家人更新</strong>
+                  <p>为了避免覆盖最新内容，请先载入最新信息，再核对并保存修改。</p>
+                </div>
+                <ActionButton
+                  tone="secondary"
+                  size="compact"
+                  type="button"
+                  disabled={Boolean(props.isSavingFood)}
+                  onClick={reloadLatestForEdit}
+                >
+                  载入最新信息
+                </ActionButton>
+              </div>
+            ) : null}
             <FoodEditorForm
               embedded
               availableSceneTagOptions={availableSceneTagOptions}
-              canSubmit={!props.isSavingFood && Boolean(form.name.trim() || isSelfMade)}
+              canSubmit={!props.isSavingFood && !hasStaleEditDraft && Boolean(form.name.trim() || isSelfMade)}
               completionItems={completionItems}
               completionPercent={completionPercent}
               currentRecipe={recipe}
@@ -383,9 +384,7 @@ export function EatFoodTaskBody(props: {
                   sceneTags: [...new Set([...splitTags(current.sceneTags), tag])].join('、'),
                 }))
               }
-              onBack={() => {
-                if (!props.isSavingFood) setIsEditing(false);
-              }}
+              onBack={requestCloseEditor}
               onCreateAndAddSceneTag={() => {
                 const name = newSceneTagName.trim();
                 if (!name) return;
@@ -429,10 +428,26 @@ export function EatFoodTaskBody(props: {
               resolveAssetUrl={resolveUrl}
               setNewSceneTagName={setNewSceneTagName}
             />
-            {saveError ? <p className="subtle" role="alert">{saveError}</p> : null}
+            {saveError ? <p className="food-plan-detail-action-error" role="alert">{saveError}</p> : null}
           </WorkspaceModal>
         </WorkspaceOverlayFrame>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmDiscardEdit}
+        title="放弃未保存的修改？"
+        description="关闭后当前编辑的食物信息不会保存。"
+        confirmLabel="放弃修改"
+        cancelLabel="继续编辑"
+        tone="danger"
+        rootClassName="eat-task-body-overlay-root"
+        onCancel={() => setConfirmDiscardEdit(false)}
+        onClose={() => setConfirmDiscardEdit(false)}
+        onConfirm={() => {
+          setConfirmDiscardEdit(false);
+          setIsEditing(false);
+        }}
+      />
 
       <FoodPlanDialog
         isOpen={isPlanDialogOpen}
@@ -443,7 +458,12 @@ export function EatFoodTaskBody(props: {
         planForm={planForm}
         todayDate={todayKey()}
         isUpdatingPlan={props.isUpdatingPlan}
-        onClose={() => setIsPlanDialogOpen(false)}
+        errorMessage={planError}
+        overlayRootClassName="eat-task-body-overlay-root"
+        onClose={() => {
+          setPlanError(null);
+          setIsPlanDialogOpen(false);
+        }}
         onSubmit={(event) => {
           void handleSubmitPlan(event);
         }}
