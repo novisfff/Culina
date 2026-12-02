@@ -1,6 +1,8 @@
-import type { Ingredient, IngredientInventoryState, InventoryItem, ShoppingListItem } from '../../api/types';
+import type { Food, Ingredient, IngredientInventoryState, InventoryItem, ShoppingListItem } from '../../api/types';
 import {
   buildInventoryActionGroups,
+  getActionGroupTargetName,
+  getActionGroupTargetType,
   type InventoryActionGroup,
 } from '../../features/inventory/inventoryActionModel';
 import type {
@@ -21,6 +23,7 @@ export function buildIngredientAlerts(
     shoppingItems,
     inventoryStates,
     referenceDate: today,
+    preserveExpiringAlongsideLowStock: true,
   });
   return inventoryActionGroupsToAlerts(groups, ingredients);
 }
@@ -61,6 +64,7 @@ export function inventoryActionGroupsToAlerts(
 export function buildIngredientPriorityActionGroups(args: {
   inventoryItems: InventoryItem[];
   ingredients: Ingredient[];
+  foods?: Food[];
   shoppingItems?: ShoppingListItem[];
   inventoryStates?: IngredientInventoryState[];
   referenceDate: string;
@@ -68,6 +72,7 @@ export function buildIngredientPriorityActionGroups(args: {
   return buildInventoryActionGroups({
     inventoryItems: args.inventoryItems,
     ingredients: args.ingredients,
+    ...(args.foods !== undefined ? { foods: args.foods } : {}),
     shoppingItems: args.shoppingItems ?? [],
     inventoryStates: args.inventoryStates ?? [],
     referenceDate: args.referenceDate,
@@ -75,7 +80,9 @@ export function buildIngredientPriorityActionGroups(args: {
 }
 
 export type PrioritySurfaceShoppingBinding = {
+  targetType?: 'ingredient' | 'food';
   ingredientId: string;
+  foodId?: string | null;
   ingredientName: string;
   reason: string;
 };
@@ -89,7 +96,14 @@ export function buildPrioritySurfaceRows(groups: InventoryActionGroup[]): Priori
   return groups.map((group) => ({
     group,
     shoppingBinding: group.kind === 'low_stock'
-      ? { ingredientId: group.ingredientId, ingredientName: group.ingredientName, reason: '库存不足' }
+      ? {
+          ...(getActionGroupTargetType(group) === 'food'
+            ? { targetType: 'food' as const, foodId: group.foodId ?? null }
+            : {}),
+          ingredientId: group.ingredientId,
+          ingredientName: getActionGroupTargetName(group),
+          reason: '库存不足',
+        }
       : null,
   }));
 }

@@ -70,7 +70,7 @@ export interface PresenceIngredientIntent {
   notes: string;
 }
 
-export interface FoodIntent {
+export interface FoodSlotIntent {
   kind: 'food';
   foodId: string;
   expectedRowVersion: number;
@@ -81,7 +81,55 @@ export interface FoodIntent {
   storageLocation: string | null;
 }
 
+export interface FoodBatchIntent {
+  kind: 'food';
+  foodId: string;
+  expectedRowVersion: number;
+  action: 'confirm_all' | 'set_absent' | 'adjust_batches';
+  observedBatches: VersionedObservedBatchRequest[];
+  updates: ExactBatchUpdateIntent[];
+  creates: ExactBatchCreateIntent[];
+}
+
+export type FoodIntent = FoodSlotIntent | FoodBatchIntent;
+
+export type BatchBackedReconciliationGroup =
+  | Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>
+  | Extract<InventoryReconciliationGroup, { kind: 'food' }>;
+
+export type BatchBackedReconciliationIntent = ExactIngredientIntent | FoodBatchIntent;
+
 export type ReconciliationIntent = ExactIngredientIntent | PresenceIngredientIntent | FoodIntent;
+
+export function isFoodBatchIntent(intent: FoodIntent): intent is FoodBatchIntent {
+  return (
+    intent.action === 'confirm_all' ||
+    intent.action === 'set_absent' ||
+    intent.action === 'adjust_batches'
+  );
+}
+
+export function hasActiveFoodBatches(
+  group: Extract<InventoryReconciliationGroup, { kind: 'food' }>,
+): boolean {
+  return (group.batches ?? []).some((batch) => batch.remaining_quantity > 0);
+}
+
+export function batchGroupBatches(group: BatchBackedReconciliationGroup) {
+  return group.kind === 'food' ? (group.batches ?? []) : group.batches;
+}
+
+export function batchGroupName(group: BatchBackedReconciliationGroup): string {
+  return group.kind === 'food' ? group.food_name : group.ingredient_name;
+}
+
+export function batchGroupDefaultUnit(group: BatchBackedReconciliationGroup): string {
+  const batches = batchGroupBatches(group);
+  if (group.kind === 'food') {
+    return group.default_unit || group.stock_unit || batches[0]?.unit || '份';
+  }
+  return group.default_unit || batches[0]?.unit || '个';
+}
 
 export interface InventoryReconciliationDraft {
   schemaVersion: 1;
@@ -92,6 +140,7 @@ export interface InventoryReconciliationDraft {
   createdAt: string;
   savedAt: string;
   intents: ReconciliationIntent[];
+  pendingReconfirmationTargetKeys?: string[];
 }
 
 export interface DraftReplayConflict {
@@ -164,11 +213,22 @@ export const SCOPE_STORAGE_LOCATION: Record<
   room_temperature: '常温',
 };
 
-function formatQuantityString(value: number) {
-  if (!Number.isFinite(value)) {
-    return '0';
+function toFiniteQuantity(value: number | string | null | undefined): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
   }
-  return String(Number(value.toFixed(4))).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function formatQuantityString(value: number | string) {
+  const numeric = toFiniteQuantity(value);
+  return String(Number(numeric.toFixed(4))).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 }
 
 function createClientRequestId() {
@@ -250,8 +310,8 @@ export function countExpiredPhysicalBatches(
 ): number {
   let count = 0;
   for (const group of groups) {
-    if (group.kind !== 'exact_ingredient') continue;
-    for (const batch of group.batches) {
+    if (group.kind !== 'exact_ingredient' && group.kind !== 'food') continue;
+    for (const batch of batchGroupBatches(group)) {
       if (batch.remaining_quantity > 0 && isPhysicalBatchExpired(batch, referenceDate)) {
         count += 1;
       }
@@ -260,15 +320,16 @@ export function countExpiredPhysicalBatches(
   return count;
 }
 
-export function sumExactRemainingQuantity(group: Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>): {
+export function sumExactRemainingQuantity(group: BatchBackedReconciliationGroup): {
   total: number;
   unit: string;
   label: string;
   batchCount: number;
 } {
+  const batches = batchGroupBatches(group);
   const unitTotals = new Map<string, number>();
   const unitOrder: string[] = [];
-  for (const batch of group.batches) {
+  for (const batch of batches) {
     if (batch.remaining_quantity <= 0) continue;
     if (!unitTotals.has(batch.unit)) {
       unitOrder.push(batch.unit);
@@ -277,7 +338,7 @@ export function sumExactRemainingQuantity(group: Extract<InventoryReconciliation
     unitTotals.set(batch.unit, (unitTotals.get(batch.unit) ?? 0) + batch.remaining_quantity);
   }
   const total = [...unitTotals.values()].reduce((sum, value) => sum + value, 0);
-  const unit = unitOrder[0] ?? group.batches[0]?.unit ?? '';
+  const unit = unitOrder[0] ?? batches[0]?.unit ?? '';
   const label =
     unitOrder.length <= 1
       ? `${formatQuantityString(total)} ${unit}`.trim()
@@ -288,7 +349,7 @@ export function sumExactRemainingQuantity(group: Extract<InventoryReconciliation
     total,
     unit,
     label: label || '0',
-    batchCount: group.batches.filter((batch) => batch.remaining_quantity > 0).length,
+    batchCount: batches.filter((batch) => batch.remaining_quantity > 0).length,
   };
 }
 
@@ -333,6 +394,27 @@ export function buildGroupHeadline(group: InventoryReconciliationGroup, referenc
     };
   }
   if (group.kind === 'food') {
+    if (hasActiveFoodBatches(group)) {
+      const batches = batchGroupBatches(group);
+      const remaining = sumExactRemainingQuantity(group);
+      const locations = [...new Set(batches.map((batch) => batch.storage_location).filter(Boolean))];
+      const locationLabel = locations.length === 1 ? locations[0] : locations.length > 1 ? '多位置' : '';
+      const expired = batches.some(
+        (batch) => batch.remaining_quantity > 0 && isPhysicalBatchExpired(batch, referenceDate),
+      );
+      const parts = [
+        `当前共 ${remaining.label}`,
+        locationLabel,
+        remaining.batchCount > 1 ? `${remaining.batchCount} 批库存` : null,
+        expired ? '含过期库存' : null,
+      ].filter(Boolean);
+      return {
+        title: group.food_name,
+        detail: parts.join(' · '),
+        confirmationLabel,
+        hasExpiredPhysicalBatch: expired,
+      };
+    }
     const qty = formatQuantityString(group.stock_quantity);
     const unit = group.stock_unit || '份';
     const location = group.storage_location?.trim() || '';
@@ -351,9 +433,9 @@ export function buildGroupHeadline(group: InventoryReconciliationGroup, referenc
 }
 
 export function buildObservedBatches(
-  group: Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>,
+  group: BatchBackedReconciliationGroup,
 ): VersionedObservedBatchRequest[] {
-  return group.batches
+  return batchGroupBatches(group)
     .filter((batch) => batch.remaining_quantity > 0)
     .map((batch) => ({
       inventory_item_id: batch.inventory_item_id,
@@ -398,11 +480,18 @@ export function upsertIntent(
     existingIndex >= 0
       ? draft.intents.map((entry, index) => (index === existingIndex ? intent : entry))
       : [...draft.intents, intent];
-  return {
+  const nextPending = (draft.pendingReconfirmationTargetKeys ?? []).filter((entry) => entry !== key);
+  const nextDraft: InventoryReconciliationDraft = {
     ...draft,
     savedAt,
     intents,
   };
+  if (nextPending.length > 0) {
+    nextDraft.pendingReconfirmationTargetKeys = nextPending;
+  } else {
+    delete nextDraft.pendingReconfirmationTargetKeys;
+  }
+  return nextDraft;
 }
 
 export function removeIntent(
@@ -410,11 +499,87 @@ export function removeIntent(
   targetKey: string,
   savedAt: string,
 ): InventoryReconciliationDraft {
-  return {
+  const nextPending = (draft.pendingReconfirmationTargetKeys ?? []).filter((entry) => entry !== targetKey);
+  const nextDraft: InventoryReconciliationDraft = {
     ...draft,
     savedAt,
     intents: draft.intents.filter((intent) => intentTargetKey(intent) !== targetKey),
   };
+  if (nextPending.length > 0) {
+    nextDraft.pendingReconfirmationTargetKeys = nextPending;
+  } else {
+    delete nextDraft.pendingReconfirmationTargetKeys;
+  }
+  return nextDraft;
+}
+
+export function buildBatchConfirmAllIntent(
+  group: BatchBackedReconciliationGroup,
+): BatchBackedReconciliationIntent {
+  if (group.kind === 'food') {
+    return {
+      kind: 'food',
+      foodId: group.food_id,
+      expectedRowVersion: group.row_version,
+      action: 'confirm_all',
+      observedBatches: buildObservedBatches(group),
+      updates: [],
+      creates: [],
+    };
+  }
+  return buildExactConfirmAllIntent(group);
+}
+
+export function buildBatchSetAbsentIntent(
+  group: BatchBackedReconciliationGroup,
+): BatchBackedReconciliationIntent {
+  if (group.kind === 'food') {
+    const observedBatches = buildObservedBatches(group);
+    return {
+      kind: 'food',
+      foodId: group.food_id,
+      expectedRowVersion: group.row_version,
+      action: 'set_absent',
+      observedBatches,
+      updates: batchGroupBatches(group)
+        .filter((batch) => batch.remaining_quantity > 0)
+        .map((batch) => ({
+          inventoryItemId: batch.inventory_item_id,
+          expectedRowVersion: batch.row_version,
+          actualRemainingQuantity: '0',
+          inventoryStatus: batch.status,
+          purchaseDate: batch.purchase_date,
+          expiryDate: batch.expiry_date,
+          storageLocation: batch.storage_location,
+          notes: batch.notes,
+        })),
+      creates: [],
+    };
+  }
+  return buildExactSetAbsentIntent(group);
+}
+
+export function buildBatchAdjustIntent(args: {
+  group: BatchBackedReconciliationGroup;
+  updates: ExactBatchUpdateIntent[];
+  creates?: ExactBatchCreateIntent[];
+}): BatchBackedReconciliationIntent {
+  if (args.group.kind === 'food') {
+    return {
+      kind: 'food',
+      foodId: args.group.food_id,
+      expectedRowVersion: args.group.row_version,
+      action: 'adjust_batches',
+      observedBatches: buildObservedBatches(args.group),
+      updates: args.updates,
+      creates: args.creates ?? [],
+    };
+  }
+  return buildExactAdjustBatchesIntent({
+    group: args.group,
+    updates: args.updates,
+    creates: args.creates,
+  });
 }
 
 export function buildExactConfirmAllIntent(
@@ -476,7 +641,7 @@ export function buildExactAdjustBatchesIntent(args: {
 export type ExactTotalAdjustmentSuggestion =
   | {
       ok: true;
-      intent: ExactIngredientIntent;
+      intent: BatchBackedReconciliationIntent;
       actualQuantityInDefaultUnit: number;
       recordedQuantityInDefaultUnit: number;
       availableQuantityInDefaultUnit: number;
@@ -491,7 +656,7 @@ export type ExactTotalAdjustmentSuggestion =
     };
 
 export function buildExactTotalAdjustmentSuggestion(args: {
-  group: Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>;
+  group: BatchBackedReconciliationGroup;
   actualQuantity: string;
   actualUnit: string;
   referenceDate: string;
@@ -505,8 +670,14 @@ export function buildExactTotalAdjustmentSuggestion(args: {
     };
   }
 
+  const batches = batchGroupBatches(args.group);
   const ingredientUnits = {
-    default_unit: args.group.default_unit || args.group.batches[0]?.unit || args.actualUnit,
+    default_unit:
+      (args.group.kind === 'food'
+        ? args.group.default_unit || args.group.stock_unit
+        : args.group.default_unit) ||
+      batches[0]?.unit ||
+      args.actualUnit,
     unit_conversions: args.group.unit_conversions ?? [],
   };
   const actualInDefault = convertQuantityToDefaultUnit(
@@ -521,8 +692,15 @@ export function buildExactTotalAdjustmentSuggestion(args: {
       message: `当前库存无法可靠换算为“${args.actualUnit}”，请手动调整库存。`,
     };
   }
+  if (actualQuantity > 0 && actualInDefault <= 0) {
+    return {
+      ok: false,
+      reason: 'invalid_quantity',
+      message: '当前输入换算后小于最小计量精度（0.01），请调整数量或直接按主单位输入。',
+    };
+  }
 
-  const physicalBatches = args.group.batches.filter((batch) => batch.remaining_quantity > 0);
+  const physicalBatches = batches.filter((batch) => batch.remaining_quantity > 0);
   const normalizedBatches = physicalBatches.map((batch) => ({
     batch,
     quantityInDefault: convertQuantityToDefaultUnit(
@@ -607,8 +785,8 @@ export function buildExactTotalAdjustmentSuggestion(args: {
     ok: true,
     intent:
       actualInDefault === recordedInDefault
-        ? buildExactConfirmAllIntent(args.group)
-        : buildExactAdjustBatchesIntent({ group: args.group, updates }),
+        ? buildBatchConfirmAllIntent(args.group)
+        : buildBatchAdjustIntent({ group: args.group, updates }),
     actualQuantityInDefaultUnit: actualInDefault,
     recordedQuantityInDefaultUnit: recordedInDefault,
     availableQuantityInDefaultUnit: availableInDefault,
@@ -619,11 +797,11 @@ export function buildExactTotalAdjustmentSuggestion(args: {
 }
 
 export function buildBatchUpdateFromGroup(
-  group: Extract<InventoryReconciliationGroup, { kind: 'exact_ingredient' }>,
+  group: BatchBackedReconciliationGroup,
   inventoryItemId: string,
   patch: Partial<Omit<ExactBatchUpdateIntent, 'inventoryItemId' | 'expectedRowVersion'>> = {},
 ): ExactBatchUpdateIntent | null {
-  const batch = group.batches.find((entry) => entry.inventory_item_id === inventoryItemId);
+  const batch = batchGroupBatches(group).find((entry) => entry.inventory_item_id === inventoryItemId);
   if (!batch) return null;
   return {
     inventoryItemId: batch.inventory_item_id,
@@ -689,7 +867,7 @@ export function buildPresenceIntent(args: {
 
 export function buildFoodConfirmIntent(
   group: Extract<InventoryReconciliationGroup, { kind: 'food' }>,
-): FoodIntent {
+): FoodSlotIntent {
   return {
     kind: 'food',
     foodId: group.food_id,
@@ -708,7 +886,7 @@ export function buildFoodSetStockIntent(args: {
   stockUnit?: string | null;
   expiryDate?: string | null;
   storageLocation?: string | null;
-}): FoodIntent {
+}): FoodSlotIntent {
   return {
     kind: 'food',
     foodId: args.group.food_id,
@@ -724,7 +902,7 @@ export function buildFoodSetStockIntent(args: {
 
 export function buildFoodSetAbsentIntent(
   group: Extract<InventoryReconciliationGroup, { kind: 'food' }>,
-): FoodIntent {
+): FoodSlotIntent {
   return buildFoodSetStockIntent({
     group,
     stockQuantity: '0',
@@ -924,6 +1102,132 @@ export function validateReconciliationDraft(
         });
         continue;
       }
+      if (isFoodBatchIntent(intent)) {
+        if (
+          (intent.action === 'confirm_all' || intent.action === 'set_absent') &&
+          intent.observedBatches.length === 0
+        ) {
+          errors.push({
+            targetKey,
+            field: 'updates',
+            code: 'scope_changed',
+            message: `「${group.food_name}」暂无可确认的在库批次，请刷新后重试。`,
+          });
+          continue;
+        }
+        if (intent.action === 'adjust_batches') {
+          if (intent.updates.length === 0 && intent.creates.length === 0) {
+            errors.push({
+              targetKey,
+              field: 'updates',
+              code: 'invalid_quantity',
+              message: `请为「${group.food_name}」填写调整内容。`,
+            });
+          }
+          for (const update of intent.updates) {
+            const qty = parseNonNegativeQuantity(update.actualRemainingQuantity);
+            if (qty === null) {
+              errors.push({
+                targetKey,
+                field: `batch:${update.inventoryItemId}:actualRemainingQuantity`,
+                code: 'invalid_quantity',
+                message: `请填写「${group.food_name}」库存的有效剩余量。`,
+              });
+            } else if (!/^\d+(?:\.\d{1,2})?$/.test(update.actualRemainingQuantity.trim())) {
+              errors.push({
+                targetKey,
+                field: `batch:${update.inventoryItemId}:actualRemainingQuantity`,
+                code: 'invalid_quantity',
+                message: `「${group.food_name}」库存数量最多保留 2 位小数。`,
+              });
+            }
+            if (!update.storageLocation.trim()) {
+              errors.push({
+                targetKey,
+                field: `batch:${update.inventoryItemId}:storageLocation`,
+                code: 'invalid_date_range',
+                message: `请填写「${group.food_name}」库存的存放位置。`,
+              });
+            }
+            if (!update.purchaseDate.trim()) {
+              errors.push({
+                targetKey,
+                field: `batch:${update.inventoryItemId}:purchaseDate`,
+                code: 'invalid_date_range',
+                message: `请填写「${group.food_name}」库存的购买日期。`,
+              });
+            }
+            if (hasInvalidDateRange(update.purchaseDate, update.expiryDate)) {
+              errors.push({
+                targetKey,
+                field: `batch:${update.inventoryItemId}:expiryDate`,
+                code: 'invalid_date_range',
+                message: `「${group.food_name}」库存的到期日不能早于购买日期。`,
+              });
+            }
+          }
+          for (const create of intent.creates) {
+            const qty = parseNonNegativeQuantity(create.actualRemainingQuantity);
+            if (qty === null || qty <= 0) {
+              errors.push({
+                targetKey,
+                field: `create:${create.clientLineId}:actualRemainingQuantity`,
+                code: 'invalid_quantity',
+                message: `请填写「${group.food_name}」补充库存的有效数量。`,
+              });
+            } else if (!/^\d+(?:\.\d{1,2})?$/.test(create.actualRemainingQuantity.trim())) {
+              errors.push({
+                targetKey,
+                field: `create:${create.clientLineId}:actualRemainingQuantity`,
+                code: 'invalid_quantity',
+                message: `「${group.food_name}」补充库存数量最多保留 2 位小数。`,
+              });
+            }
+            if (!create.unit.trim()) {
+              errors.push({
+                targetKey,
+                field: `create:${create.clientLineId}:unit`,
+                code: 'incompatible_unit',
+                message: `请填写「${group.food_name}」补充库存的单位。`,
+              });
+            }
+            if (!create.storageLocation.trim()) {
+              errors.push({
+                targetKey,
+                field: `create:${create.clientLineId}:storageLocation`,
+                code: 'invalid_date_range',
+                message: `请填写「${group.food_name}」补充库存的存放位置。`,
+              });
+            }
+            if (!create.purchaseDate.trim()) {
+              errors.push({
+                targetKey,
+                field: `create:${create.clientLineId}:purchaseDate`,
+                code: 'invalid_date_range',
+                message: `请填写「${group.food_name}」补充库存的购买日期。`,
+              });
+            }
+            if (hasInvalidDateRange(create.purchaseDate, create.expiryDate)) {
+              errors.push({
+                targetKey,
+                field: `create:${create.clientLineId}:expiryDate`,
+                code: 'invalid_date_range',
+                message: `「${group.food_name}」补充库存的到期日不能早于购买日期。`,
+              });
+            }
+          }
+          const lineIds = intent.creates.map((create) => create.clientLineId);
+          if (new Set(lineIds).size !== lineIds.length) {
+            errors.push({
+              targetKey,
+              field: 'creates',
+              code: 'duplicate_request_item',
+              message: `「${group.food_name}」补充库存的标识重复。`,
+            });
+          }
+        }
+        continue;
+      }
       if (intent.action === 'set_stock') {
         if (intent.stockQuantity === null || parseNonNegativeQuantity(intent.stockQuantity) === null) {
           errors.push({
@@ -1009,6 +1313,17 @@ export function summarizeReconciliationDraft(draft: InventoryReconciliationDraft
       continue;
     }
     if (intent.kind === 'food') {
+      if (isFoodBatchIntent(intent)) {
+        if (intent.action === 'confirm_all') {
+          confirmCount += 1;
+        } else if (intent.action === 'set_absent') {
+          absentCount += 1;
+        } else if (intent.action === 'adjust_batches') {
+          adjustedCount += 1;
+          createdBatchCount += intent.creates.length;
+        }
+        continue;
+      }
       if (intent.action === 'confirm') {
         confirmCount += 1;
       } else if (intent.stockQuantity !== null && parseNonNegativeQuantity(intent.stockQuantity) === 0) {
@@ -1051,44 +1366,49 @@ export function buildReconciliationPayload(
 
   const groups: InventoryReconciliationGroupRequest[] = draft.intents.map((intent) => {
     if (intent.kind === 'exact_ingredient') {
+      const isAdjust = intent.action === 'adjust_batches';
       return {
         kind: 'exact_ingredient',
         ingredient_id: intent.ingredientId,
         expected_ingredient_row_version: intent.expectedIngredientRowVersion,
         action: intent.action,
         observed_batches: intent.observedBatches,
-        updates: intent.updates.map((update) => {
-          const qty = parseNonNegativeQuantity(update.actualRemainingQuantity);
-          if (qty === null) {
-            throw new Error(`invalid quantity for batch ${update.inventoryItemId}`);
-          }
-          return {
-            inventory_item_id: update.inventoryItemId,
-            expected_row_version: update.expectedRowVersion,
-            actual_remaining_quantity: qty,
-            inventory_status: update.inventoryStatus,
-            purchase_date: update.purchaseDate,
-            expiry_date: update.expiryDate,
-            storage_location: update.storageLocation,
-            notes: update.notes,
-          };
-        }),
-        creates: intent.creates.map((create) => {
-          const qty = parseNonNegativeQuantity(create.actualRemainingQuantity);
-          if (qty === null || qty <= 0) {
-            throw new Error(`invalid quantity for create ${create.clientLineId}`);
-          }
-          return {
-            client_line_id: create.clientLineId,
-            actual_remaining_quantity: qty,
-            unit: create.unit,
-            inventory_status: create.inventoryStatus,
-            purchase_date: create.purchaseDate,
-            expiry_date: create.expiryDate,
-            storage_location: create.storageLocation,
-            notes: create.notes,
-          };
-        }),
+        updates: isAdjust
+          ? intent.updates.map((update) => {
+              const qty = parseNonNegativeQuantity(update.actualRemainingQuantity);
+              if (qty === null) {
+                throw new Error(`invalid quantity for batch ${update.inventoryItemId}`);
+              }
+              return {
+                inventory_item_id: update.inventoryItemId,
+                expected_row_version: update.expectedRowVersion,
+                actual_remaining_quantity: qty,
+                inventory_status: update.inventoryStatus,
+                purchase_date: update.purchaseDate,
+                expiry_date: update.expiryDate,
+                storage_location: update.storageLocation,
+                notes: update.notes,
+              };
+            })
+          : [],
+        creates: isAdjust
+          ? intent.creates.map((create) => {
+              const qty = parseNonNegativeQuantity(create.actualRemainingQuantity);
+              if (qty === null || qty <= 0) {
+                throw new Error(`invalid quantity for create ${create.clientLineId}`);
+              }
+              return {
+                client_line_id: create.clientLineId,
+                actual_remaining_quantity: qty,
+                unit: create.unit,
+                inventory_status: create.inventoryStatus,
+                purchase_date: create.purchaseDate,
+                expiry_date: create.expiryDate,
+                storage_location: create.storageLocation,
+                notes: create.notes,
+              };
+            })
+          : [],
       };
     }
     if (intent.kind === 'presence_ingredient') {
@@ -1107,6 +1427,52 @@ export function buildReconciliationPayload(
       };
     }
     if (intent.kind === 'food') {
+      if (isFoodBatchIntent(intent)) {
+        const isAdjust = intent.action === 'adjust_batches';
+        return {
+          kind: 'food',
+          food_id: intent.foodId,
+          expected_row_version: intent.expectedRowVersion,
+          action: intent.action,
+          observed_batches: intent.observedBatches,
+          updates: isAdjust
+            ? intent.updates.map((update) => {
+                const qty = parseNonNegativeQuantity(update.actualRemainingQuantity);
+                if (qty === null) {
+                  throw new Error(`invalid quantity for batch ${update.inventoryItemId}`);
+                }
+                return {
+                  inventory_item_id: update.inventoryItemId,
+                  expected_row_version: update.expectedRowVersion,
+                  actual_remaining_quantity: qty,
+                  inventory_status: update.inventoryStatus,
+                  purchase_date: update.purchaseDate,
+                  expiry_date: update.expiryDate,
+                  storage_location: update.storageLocation,
+                  notes: update.notes,
+                };
+              })
+            : [],
+          creates: isAdjust
+            ? intent.creates.map((create) => {
+                const qty = parseNonNegativeQuantity(create.actualRemainingQuantity);
+                if (qty === null || qty <= 0) {
+                  throw new Error(`invalid quantity for create ${create.clientLineId}`);
+                }
+                return {
+                  client_line_id: create.clientLineId,
+                  actual_remaining_quantity: qty,
+                  unit: create.unit,
+                  inventory_status: create.inventoryStatus,
+                  purchase_date: create.purchaseDate,
+                  expiry_date: create.expiryDate,
+                  storage_location: create.storageLocation,
+                  notes: create.notes,
+                };
+              })
+            : [],
+        };
+      }
       const stockQuantity =
         intent.action === 'set_stock' && intent.stockQuantity !== null
           ? parseNonNegativeQuantity(intent.stockQuantity)
@@ -1237,10 +1603,90 @@ function rebindPresenceIntent(
   };
 }
 
+function foodBatchVersionsMatch(
+  intent: FoodBatchIntent,
+  group: Extract<InventoryReconciliationGroup, { kind: 'food' }>,
+): { ok: true } | { ok: false; code: DraftReplayConflict['code']; message: string } {
+  if (intent.expectedRowVersion !== group.row_version) {
+    return {
+      ok: false,
+      code: 'stale_version',
+      message: '成品库存已更新，请重新确认。',
+    };
+  }
+  const observedIds = new Set(intent.observedBatches.map((batch) => batch.inventory_item_id));
+  const currentBatches = batchGroupBatches(group).filter((batch) => batch.remaining_quantity > 0);
+  const currentIds = new Set(currentBatches.map((batch) => batch.inventory_item_id));
+  if (observedIds.size !== currentIds.size || [...observedIds].some((id) => !currentIds.has(id))) {
+    return {
+      ok: false,
+      code: 'scope_changed',
+      message: '成品库存批次发生变化，请重新确认。',
+    };
+  }
+  for (const observed of intent.observedBatches) {
+    const batch = currentBatches.find((entry) => entry.inventory_item_id === observed.inventory_item_id);
+    if (!batch) {
+      return {
+        ok: false,
+        code: 'scope_changed',
+        message: '成品库存批次发生变化，请重新确认。',
+      };
+    }
+    if (batch.row_version !== observed.expected_row_version) {
+      return {
+        ok: false,
+        code: 'stale_version',
+        message: '成品库存批次已更新，请重新确认。',
+      };
+    }
+  }
+  for (const update of intent.updates) {
+    const batch = currentBatches.find((entry) => entry.inventory_item_id === update.inventoryItemId);
+    if (!batch) {
+      return {
+        ok: false,
+        code: 'missing_target',
+        message: '原库存批次已不存在，请重新确认。',
+      };
+    }
+    if (batch.row_version !== update.expectedRowVersion) {
+      return {
+        ok: false,
+        code: 'stale_version',
+        message: '成品库存批次已更新，请重新确认。',
+      };
+    }
+  }
+  return { ok: true };
+}
+
 function rebindFoodIntent(
   intent: FoodIntent,
   group: Extract<InventoryReconciliationGroup, { kind: 'food' }>,
 ): FoodIntent {
+  if (isFoodBatchIntent(intent)) {
+    const observedBatches = buildObservedBatches(group);
+    const currentById = new Map(
+      batchGroupBatches(group).map((batch) => [batch.inventory_item_id, batch]),
+    );
+    return {
+      ...intent,
+      expectedRowVersion: group.row_version,
+      observedBatches,
+      updates: intent.updates
+        .map((update) => {
+          const batch = currentById.get(update.inventoryItemId);
+          if (!batch || batch.remaining_quantity <= 0) return null;
+          return {
+            ...update,
+            expectedRowVersion: batch.row_version,
+          };
+        })
+        .filter((entry): entry is ExactBatchUpdateIntent => entry !== null),
+      creates: intent.creates,
+    };
+  }
   return {
     ...intent,
     expectedRowVersion: group.row_version,
@@ -1303,6 +1749,8 @@ export function replayReconciliationDraft(args: {
 
   const conflicts: DraftReplayConflict[] = [];
   const restoredIntents: ReconciliationIntent[] = [];
+  const existingPending = new Set(draft.pendingReconfirmationTargetKeys ?? []);
+  const nextPending = new Set<string>();
 
   for (const intent of draft.intents) {
     const targetKey = intentTargetKey(intent);
@@ -1345,9 +1793,18 @@ export function replayReconciliationDraft(args: {
       const match = exactVersionsMatch(intent, group);
       if (!match.ok) {
         conflicts.push({ targetKey, code: match.code, message: match.message });
+        nextPending.add(targetKey);
         // Keep a rebound intent so the user can reconfirm without losing form values where possible.
         restoredIntents.push(rebindExactIntent(intent, group));
         continue;
+      }
+      if (existingPending.has(targetKey)) {
+        conflicts.push({
+          targetKey,
+          code: 'stale_version',
+          message: '库存批次已更新，请重新确认。',
+        });
+        nextPending.add(targetKey);
       }
       restoredIntents.push(intent);
       continue;
@@ -1372,8 +1829,17 @@ export function replayReconciliationDraft(args: {
           code: 'stale_version',
           message: '库存状态已更新，请重新确认。',
         });
+        nextPending.add(targetKey);
         restoredIntents.push(rebindPresenceIntent(intent, group));
         continue;
+      }
+      if (existingPending.has(targetKey)) {
+        conflicts.push({
+          targetKey,
+          code: 'stale_version',
+          message: '库存状态已更新，请重新确认。',
+        });
+        nextPending.add(targetKey);
       }
       restoredIntents.push(intent);
       continue;
@@ -1388,14 +1854,50 @@ export function replayReconciliationDraft(args: {
         });
         continue;
       }
+      if (isFoodBatchIntent(intent) !== hasActiveFoodBatches(group)) {
+        conflicts.push({
+          targetKey,
+          code: 'scope_changed',
+          message: '成品库存记录形态已变化，请重新确认。',
+        });
+        continue;
+      }
+      if (isFoodBatchIntent(intent)) {
+        const match = foodBatchVersionsMatch(intent, group);
+        if (!match.ok) {
+          conflicts.push({ targetKey, code: match.code, message: match.message });
+          nextPending.add(targetKey);
+          restoredIntents.push(rebindFoodIntent(intent, group));
+          continue;
+        }
+        if (existingPending.has(targetKey)) {
+          conflicts.push({
+            targetKey,
+            code: 'stale_version',
+            message: '成品库存批次已更新，请重新确认。',
+          });
+          nextPending.add(targetKey);
+        }
+        restoredIntents.push(intent);
+        continue;
+      }
       if (intent.expectedRowVersion !== group.row_version) {
         conflicts.push({
           targetKey,
           code: 'stale_version',
           message: '成品库存已更新，请重新确认。',
         });
+        nextPending.add(targetKey);
         restoredIntents.push(rebindFoodIntent(intent, group));
         continue;
+      }
+      if (existingPending.has(targetKey)) {
+        conflicts.push({
+          targetKey,
+          code: 'stale_version',
+          message: '成品库存已更新，请重新确认。',
+        });
+        nextPending.add(targetKey);
       }
       restoredIntents.push(intent);
       continue;
@@ -1410,6 +1912,11 @@ export function replayReconciliationDraft(args: {
     savedAt: now,
     intents: restoredIntents,
   };
+  if (nextPending.size > 0) {
+    restoredDraft.pendingReconfirmationTargetKeys = [...nextPending];
+  } else {
+    delete restoredDraft.pendingReconfirmationTargetKeys;
+  }
 
   return {
     restoredDraft,

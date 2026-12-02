@@ -21,7 +21,7 @@ export function buildShoppingForm(ingredient?: Ingredient, reason = '', food?: F
     title: food?.name ?? ingredient?.name ?? '',
     quantity: '1',
     unit: food
-      ? food.stock_unit || '份'
+      ? food.default_unit || food.stock_unit || '份'
       : ingredient
         ? resolvePreferredIngredientUnit(ingredient, ingredient.default_unit) || '个'
         : '份',

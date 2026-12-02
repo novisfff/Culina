@@ -913,4 +913,80 @@ describe('AI query result cards', () => {
       { workspace: 'eat', view: 'recipe', recipeId: 'recipe-1' },
     ]);
   });
+
+  it('renders restock, consume, and dispose quick actions for food inventory cards', async () => {
+    const actions: Array<{ id: string; action: string }> = [];
+    const view = await renderCard(
+      {
+        id: 'card-food-quick',
+        type: 'inventory_summary',
+        title: '库存总览',
+        data: {
+          items: [
+            {
+              id: 'inv-food-1',
+              sourceType: 'food',
+              foodId: 'food-1',
+              ingredientId: null,
+              inventoryItemId: 'inv-food-1',
+              name: '低温鲜奶',
+              image: null,
+              quantity: '2盒',
+              unit: '盒',
+              quantityTrackingMode: 'track_quantity',
+              status: 'fresh',
+              displayStatus: 'expiring',
+              daysUntilExpiry: 2,
+              suggestedAction: 'consume',
+            },
+            {
+              id: 'inv-food-2',
+              sourceType: 'food',
+              foodId: 'food-2',
+              ingredientId: null,
+              inventoryItemId: 'inv-food-2',
+              name: '过期酸奶',
+              image: null,
+              quantity: '1杯',
+              unit: '杯',
+              quantityTrackingMode: 'track_quantity',
+              status: 'fresh',
+              displayStatus: 'expired',
+              daysUntilExpiry: -1,
+              suggestedAction: 'dispose',
+            },
+            {
+              id: 'food:food-3',
+              sourceType: 'food',
+              foodId: 'food-3',
+              ingredientId: null,
+              inventoryItemId: null,
+              name: '即食鸡胸',
+              image: null,
+              quantity: '0',
+              unit: '袋',
+              quantityTrackingMode: 'track_quantity',
+              status: 'out_of_stock',
+              displayStatus: 'low_stock',
+              daysUntilExpiry: null,
+              suggestedAction: 'restock',
+            },
+          ],
+        },
+      },
+      undefined,
+      (item, action) => actions.push({ id: item.id, action }),
+    );
+    const buttons = Array.from(view.querySelectorAll('.ai-query-inventory-actions button'));
+    expect(buttons).toHaveLength(3);
+    for (const button of buttons) {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+      await act(async () => (button as HTMLButtonElement).click());
+    }
+    expect(actions).toEqual([
+      { id: 'inv-food-1', action: 'consume' },
+      { id: 'inv-food-2', action: 'dispose' },
+      { id: 'food:food-3', action: 'restock' },
+    ]);
+  });
 });

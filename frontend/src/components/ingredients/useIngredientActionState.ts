@@ -16,7 +16,14 @@ import type {
 } from '../../api/types';
 import { isApiError } from '../../api/request';
 import type { NoticeTone } from '../../hooks/useNotice';
-import type { ExpiryInventoryActionGroup } from '../../features/inventory/inventoryActionModel';
+import {
+  getActionGroupTargetId,
+  getActionGroupTargetName,
+  getActionGroupTargetType,
+  type ExpiryInventoryActionGroup,
+  type LowStockInventoryActionGroup,
+} from '../../features/inventory/inventoryActionModel';
+import type { IngredientInventoryActionRefreshResult } from './useIngredientInventoryRefresh';
 import type { IngredientSummaryViewModel } from './workspaceModel';
 import {
   buildConsumeUnitOptions,
@@ -79,7 +86,9 @@ type UseIngredientActionStateArgs = {
     inventoryItemId: string,
     payload: CorrectInventoryExpiryDateRequest,
   ) => Promise<unknown>;
-  refreshInventoryActionGroup: (ingredientId: string) => Promise<ExpiryInventoryActionGroup | null>;
+  refreshInventoryActionGroup: (
+    ingredientId: string,
+  ) => Promise<ExpiryInventoryActionGroup | IngredientInventoryActionRefreshResult | null>;
   createShoppingItem: (payload: {
     title: string;
     quantity?: number | null;
@@ -284,19 +293,42 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     }
   }
 
+  function normalizeRefreshOutcome(
+    result: ExpiryInventoryActionGroup | IngredientInventoryActionRefreshResult | null,
+  ): {
+    expiryGroup: ExpiryInventoryActionGroup | null;
+    lowStockGroup: LowStockInventoryActionGroup | null;
+  } {
+    if (!result) {
+      return { expiryGroup: null, lowStockGroup: null };
+    }
+    if ('expiryGroup' in result) {
+      return {
+        expiryGroup: result.expiryGroup,
+        lowStockGroup: result.lowStockGroup,
+      };
+    }
+    return { expiryGroup: result, lowStockGroup: null };
+  }
+
   async function handleInventoryActionConflict(argsLocal: {
-    ingredientId: string;
-    ingredientName: string;
+    refreshKey: string;
+    targetName: string;
   }) {
-    let surviving: ExpiryInventoryActionGroup | null;
+    let outcome: {
+      expiryGroup: ExpiryInventoryActionGroup | null;
+      lowStockGroup: LowStockInventoryActionGroup | null;
+    };
     try {
-      surviving = await args.refreshInventoryActionGroup(argsLocal.ingredientId);
+      outcome = normalizeRefreshOutcome(
+        await args.refreshInventoryActionGroup(argsLocal.refreshKey),
+      );
     } catch (reason) {
       args.setInventoryActionConflict('review_again');
       args.setInventoryActionError('家人可能刚改动了库存，但页面暂时无法更新，请稍后重试。');
       return;
     }
-    if (surviving) {
+    if (outcome.expiryGroup) {
       args.setInventoryActionConflict('review_again');
       args.setInventoryActionError('家人刚刚改动了库存，请重新选择后再提交。');
       return;
@@ -307,13 +339,17 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     args.showNotice({
       tone: 'success',
       title: '库存已由家人处理',
-      message: `${argsLocal.ingredientName} 已不在今天的提醒列表中。`,
+      message: outcome.lowStockGroup
+        ? `${argsLocal.targetName}的过期批次已由家人处理，当前库存偏低仍需补货。`
+        : `${argsLocal.targetName} 已不在今天的提醒列表中。`,
     });
   }
 
   async function runInventoryMutation(mutationArgs: {
+    refreshKey: string;
     ingredientId: string;
-    ingredientName: string;
+    isFood: boolean;
+    targetName: string;
     mutate: () => Promise<unknown>;
     failureTitle: string;
   }) {
@@ -326,8 +362,8 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     } catch (reason) {
       if (isApiError(reason) && reason.status === 409) {
         await handleInventoryActionConflict({
-          ingredientId: mutationArgs.ingredientId,
-          ingredientName: mutationArgs.ingredientName,
+          refreshKey: mutationArgs.refreshKey,
+          targetName: mutationArgs.targetName,
         });
         return;
       }
@@ -340,15 +376,20 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     }
 
     try {
-      const remaining = await args.refreshInventoryActionGroup(mutationArgs.ingredientId);
+      const outcome = normalizeRefreshOutcome(
+        await args.refreshInventoryActionGroup(mutationArgs.refreshKey),
+      );
+      const remaining = outcome.expiryGroup;
       args.setInventoryActionConflict('none');
-      args.setSelectedIngredientId(mutationArgs.ingredientId);
+      if (!mutationArgs.isFood && mutationArgs.ingredientId) {
+        args.setSelectedIngredientId(mutationArgs.ingredientId);
+      }
       if (remaining && remaining.batches.length > 0) {
         // Partial success: keep dialog open so the user can continue remaining batches.
         args.setInventoryActionError(null);
         args.showNotice({
           tone: 'success',
-          title: `已处理 ${mutationArgs.ingredientName}`,
+          title: `已处理 ${mutationArgs.targetName}`,
           message: '还剩部分库存，请继续选择要处理的内容。',
         });
         return;
@@ -357,7 +398,9 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     } catch (reason) {
       args.setInventoryActionConflict('none');
       args.setInventoryActionError(null);
-      args.setSelectedIngredientId(mutationArgs.ingredientId);
+      if (!mutationArgs.isFood && mutationArgs.ingredientId) {
+        args.setSelectedIngredientId(mutationArgs.ingredientId);
+      }
       args.closeOverlay();
       args.showNotice({
         tone: 'warning',
@@ -384,15 +427,25 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       return;
     }
 
+    const isFood = getActionGroupTargetType(group) === 'food';
+    const targetId = getActionGroupTargetId(group);
+    const targetName = getActionGroupTargetName(group);
     await runInventoryMutation({
+      refreshKey: isFood ? group.id : group.ingredientId,
       ingredientId: group.ingredientId,
-      ingredientName: group.ingredientName,
+      isFood,
+      targetName,
       failureTitle: '处理过期库存失败',
       mutate: () =>
-        args.disposeExpiredInventory({
-          ingredient_id: group.ingredientId,
-          items,
-        }),
+        isFood
+          ? args.disposeExpiredInventory({
+              food_id: targetId,
+              items,
+            })
+          : args.disposeExpiredInventory({
+              ingredient_id: group.ingredientId,
+              items,
+            }),
     });
   }
 
@@ -417,17 +470,29 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       return;
     }
 
+    const isFood = getActionGroupTargetType(group) === 'food';
+    const targetId = getActionGroupTargetId(group);
+    const targetName = getActionGroupTargetName(group);
     await runInventoryMutation({
+      refreshKey: isFood ? group.id : group.ingredientId,
       ingredientId: group.ingredientId,
-      ingredientName: group.ingredientName,
+      isFood,
+      targetName,
       failureTitle: snoozeArgs.action === 'retain_expired' ? '暂时保留失败' : '稍后提醒失败',
       mutate: () =>
-        args.snoozeInventoryExpiryAlerts({
-          action: snoozeArgs.action,
-          ingredient_id: group.ingredientId,
-          items: snoozeArgs.items,
-          snoozed_until: snoozeArgs.snoozedUntil,
-        }),
+        isFood
+          ? args.snoozeInventoryExpiryAlerts({
+              action: snoozeArgs.action,
+              food_id: targetId,
+              items: snoozeArgs.items,
+              snoozed_until: snoozeArgs.snoozedUntil,
+            })
+          : args.snoozeInventoryExpiryAlerts({
+              action: snoozeArgs.action,
+              ingredient_id: group.ingredientId,
+              items: snoozeArgs.items,
+              snoozed_until: snoozeArgs.snoozedUntil,
+            }),
     });
   }
 
@@ -446,9 +511,13 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       return;
     }
 
+    const isFood = getActionGroupTargetType(group) === 'food';
+    const targetName = getActionGroupTargetName(group);
     await runInventoryMutation({
+      refreshKey: isFood ? group.id : group.ingredientId,
       ingredientId: group.ingredientId,
-      ingredientName: group.ingredientName,
+      isFood,
+      targetName,
       failureTitle: '更正到期日失败',
       mutate: () =>
         args.correctInventoryExpiryDate(correctArgs.inventoryItemId, {

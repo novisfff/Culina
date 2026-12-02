@@ -1,5 +1,5 @@
-import type { Ingredient, IngredientInventoryState, InventoryItem } from '../../api/types/inventory';
-import type { ShoppingListItem } from '../../api/types/inventory';
+import type { Food } from '../../api/types/food';
+import type { Ingredient, IngredientInventoryState, InventoryItem, ShoppingListItem } from '../../api/types/inventory';
 import { buildInventoryActionGroups, selectHomeEligibleInventoryActionGroups, type InventoryActionGroup } from '../inventory/inventoryActionModel';
 
 type Args = {
@@ -8,6 +8,7 @@ type Args = {
   fetchInventory: () => Promise<InventoryItem[]>;
   fetchStates: () => Promise<IngredientInventoryState[]>;
   fetchIngredients: () => Promise<Ingredient[]>;
+  fetchFoods?: () => Promise<Food[]>;
   fetchShopping: () => Promise<ShoppingListItem[]>;
   referenceDate: string;
 };
@@ -16,10 +17,11 @@ type Args = {
 export async function refreshHomeInventoryActions(args: Args): Promise<InventoryActionGroup[]> {
   await args.invalidateChanged();
   await args.invalidateShopping();
-  const [inventoryItems, inventoryStates, ingredients, shoppingItems] = await Promise.all([
+  const [inventoryItems, inventoryStates, ingredients, foods, shoppingItems] = await Promise.all([
     args.fetchInventory(),
     args.fetchStates(),
     args.fetchIngredients(),
+    args.fetchFoods ? args.fetchFoods() : Promise.resolve(undefined),
     args.fetchShopping(),
   ]);
   return selectHomeEligibleInventoryActionGroups(
@@ -27,6 +29,7 @@ export async function refreshHomeInventoryActions(args: Args): Promise<Inventory
       inventoryItems,
       inventoryStates,
       ingredients,
+      ...(foods !== undefined ? { foods } : {}),
       shoppingItems,
       referenceDate: args.referenceDate,
     }),

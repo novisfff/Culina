@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date as date_type, datetime
+from decimal import Decimal
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -316,8 +317,12 @@ class CompleteFoodPlanItemRequest(BaseModel):
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = Field(default=None, ge=1)
     participant_user_ids: list[str] | None = None
+    deduct_food_stock: bool = False
+    deduct_quantity: Decimal | None = Field(default=None, gt=0)
+    deduct_unit: str | None = Field(default=None, max_length=32)
+    deduct_linked_ingredient: bool = False
 
-    @field_validator("target_meal_log_id", mode="before")
+    @field_validator("target_meal_log_id", "deduct_unit", mode="before")
     @classmethod
     def normalize_target_meal_log_id(cls, value: object) -> str | None:
         if value is None:
@@ -346,5 +351,8 @@ class CompleteFoodPlanItemRequest(BaseModel):
             raise ValueError("expected_meal_log_row_version 不能脱离 target_meal_log_id 使用")
         if self.target_meal_log_id and self.participant_user_ids is not None:
             raise ValueError("加入已有餐时不能通过此接口修改参与人，请留空并单独更新餐食详情")
+        if not self.deduct_food_stock and not self.deduct_linked_ingredient:
+            if self.deduct_quantity is not None or self.deduct_unit is not None:
+                raise ValueError("未启用扣减库存时不能指定 deduct_quantity 或 deduct_unit")
         return self
 

@@ -63,6 +63,53 @@ export function resolvePreferredIngredientUnit(
   return normalizeIngredientUnit(ingredient.default_unit) || requested;
 }
 
+function parseDecimalParts(value: number): { digits: bigint; scale: number } | null {
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+  const normalized = value.toString().toLowerCase();
+  const [mantissa = '0', expPart] = normalized.split('e');
+  const exp = expPart ? Number.parseInt(expPart, 10) : 0;
+  const negative = mantissa.startsWith('-');
+  const unsigned = negative ? mantissa.slice(1) : mantissa;
+  const [intPart = '0', fracPart = ''] = unsigned.split('.');
+  const rawDigits = `${intPart}${fracPart}`.replace(/^0+/, '') || '0';
+  let digits = BigInt(rawDigits);
+  if (negative && digits !== 0n) {
+    digits = -digits;
+  }
+  let scale = fracPart.length - exp;
+  if (scale < 0) {
+    digits *= 10n ** BigInt(-scale);
+    scale = 0;
+  }
+  return { digits, scale };
+}
+
+/** Round `left * right` using exact base-10 ROUND_HALF_UP (matches Python Decimal quantize). */
+export function multiplyAndRoundHalfUp(left: number, right: number, decimals = 2): number {
+  const a = parseDecimalParts(left);
+  const b = parseDecimalParts(right);
+  if (!a || !b) {
+    return NaN;
+  }
+  const product = a.digits * b.digits;
+  const totalScale = a.scale + b.scale;
+  const scaleDiff = totalScale - decimals;
+  const factor = 10 ** decimals;
+  if (scaleDiff <= 0) {
+    const scaled = product * 10n ** BigInt(-scaleDiff);
+    return Number(scaled) / factor;
+  }
+  const divisor = 10n ** BigInt(scaleDiff);
+  const sign = product < 0n ? -1n : 1n;
+  const absProduct = product < 0n ? -product : product;
+  const quotient = absProduct / divisor;
+  const remainder = absProduct % divisor;
+  const rounded = remainder * 2n >= divisor ? quotient + 1n : quotient;
+  return Number(sign * rounded) / factor;
+}
+
 export function convertQuantityToDefaultUnit(
   ingredient: Pick<Ingredient, 'default_unit' | 'unit_conversions'> | null | undefined,
   quantity: number,
@@ -72,7 +119,7 @@ export function convertQuantityToDefaultUnit(
   if (ratio === null || !Number.isFinite(quantity)) {
     return null;
   }
-  return Number((quantity * ratio).toFixed(2));
+  return multiplyAndRoundHalfUp(quantity, ratio, 2);
 }
 
 export function convertQuantityFromDefaultUnit(

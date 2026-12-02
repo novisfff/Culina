@@ -638,7 +638,9 @@ def test_snooze_two_expired_batches_writes_common_review_and_snooze(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload == {
+        "target_type": "ingredient",
         "ingredient_id": inventory_api_context.ingredient_id,
+        "food_id": None,
         "snoozed_item_ids": ["inventory-expired-a", "inventory-expired-b"],
         "snoozed_count": 2,
         "reviewed_expired_count": 2,
@@ -1032,7 +1034,9 @@ def test_versioned_dispose_expired_succeeds_for_selected_expired_rows(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload == {
+        "target_type": "ingredient",
         "ingredient_id": inventory_api_context.ingredient_id,
+        "food_id": None,
         "disposed_item_ids": ["inventory-dispose-a", "inventory-dispose-b"],
         "disposed_count": 2,
     }

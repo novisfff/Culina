@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.services.ai_contracts.draft_contracts import RECIPE_COOK_V2, require_recipe_cook_schema_version
+from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import FoodType, IngredientExpiryMode, IngredientQuantityTrackingMode, InventoryAvailabilityLevel, InventoryStatus, MealType
 from app.core.utils import create_id
 from app.models.domain import AITaskDraft, Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, MealLogFood, Recipe, ShoppingListItem
@@ -34,6 +35,8 @@ from app.services.ingredient_units import (
     convert_quantity_from_default_unit,
     convert_quantity_to_default_unit,
     normalize_unit_label,
+    quantize_quantity,
+    resolve_ratio_to_default,
 )
 from app.services.ingredient_inventory_state import (
     PresenceStateRequiredError,
@@ -611,7 +614,7 @@ def normalize_meal_log_draft(
         food = foods_by_id[food_id]
         food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
         stock_summary = food_stock_summaries[food.id]
-        current_quantity = normalize_food_stock_quantity(stock_summary.total_quantity or Decimal("0"))
+        current_quantity = quantize_quantity(stock_summary.total_quantity or Decimal("0"))
         effective_stock_unit = stock_summary.unit or (food.stock_unit or "")
         if "servings" in item:
             raw_servings = item.get("servings")
@@ -653,34 +656,87 @@ def normalize_meal_log_draft(
         if item.get("deductStock") is True:
             if food_type not in READY_LIKE_FOOD_TYPES:
                 raise ValueError("只有成品、速食或包装食品支持随餐食记录扣减库存")
-            stock_unit = str(item.get("stockUnit") or "").strip()
+            stock_unit = normalize_unit_label(str(item.get("stockUnit") or ""))
             if not effective_stock_unit:
                 raise ValueError(f"{food.name}尚未设置库存单位")
-            if stock_unit != effective_stock_unit:
-                raise ValueError(
-                    f"{food.name}当前库存单位是 {effective_stock_unit}，不能按 {stock_unit or '空单位'} 扣减"
-                )
             try:
                 stock_quantity = Decimal(str(item.get("stockQuantity") or ""))
             except Exception as exc:
                 raise ValueError(f"{food.name}扣减数量格式不正确") from exc
             if stock_quantity <= 0:
                 raise ValueError(f"{food.name}扣减数量必须大于 0")
-            validate_food_stock_quantity_precision(stock_quantity, field_label=f"{food.name}扣减数量")
-            stock_quantity = normalize_food_stock_quantity(stock_quantity)
-            if phase == "proposal" and stock_quantity > current_quantity:
-                raise ValueError(
-                    f"{food.name}当前库存不足，最多可扣减 {_decimal_text(current_quantity)}{effective_stock_unit}"
-                )
-            normalized_food.update(
-                {
-                    "deductStock": True,
-                    "stockQuantity": _decimal_text(stock_quantity),
-                    "stockUnit": effective_stock_unit,
-                    "stockCurrentQuantity": _decimal_text(current_quantity),
-                    "stockAfterQuantity": _decimal_text(current_quantity - stock_quantity),
-                }
+            if stock_unit == effective_stock_unit:
+                ratio_to_default = Decimal("1")
+                deduct_in_default = stock_quantity
+                available_in_requested = current_quantity
+            else:
+                try:
+                    ratio_to_default = resolve_ratio_to_default(
+                        effective_stock_unit,
+                        food.unit_conversions or [],
+                        stock_unit,
+                    )
+                    deduct_in_default = convert_quantity_to_default_unit(
+                        stock_quantity,
+                        effective_stock_unit,
+                        food.unit_conversions or [],
+                        stock_unit,
+                    )
+                    available_in_requested = convert_quantity_from_default_unit(
+                        current_quantity,
+                        effective_stock_unit,
+                        food.unit_conversions or [],
+                        stock_unit,
+                    )
+                except UnitConversionError as exc:
+                    if not food.unit_conversions:
+                        raise ValueError(
+                            f"{food.name}当前库存单位是 {effective_stock_unit}，不能按 {stock_unit or '空单位'} 扣减"
+                        ) from exc
+                    raise ValueError(str(exc)) from exc
+            if phase == "approval":
+                expected_default_unit = normalize_unit_label(str(item.get("stockDefaultUnit") or ""))
+                raw_expected_ratio = item.get("stockConversionRatio")
+                if expected_default_unit and expected_default_unit != effective_stock_unit:
+                    raise AIConflictError(
+                        f"{food.name}的库存主单位已变更（{expected_default_unit} → {effective_stock_unit}），请重新生成并确认扣减数量"
+                    )
+                if raw_expected_ratio is not None and str(raw_expected_ratio).strip():
+                    try:
+                        expected_ratio = Decimal(str(raw_expected_ratio))
+                    except Exception as exc:
+                        raise ValueError(f"{food.name}换算基线格式不正确") from exc
+                    if expected_ratio != ratio_to_default:
+                        raise AIConflictError(
+                            f"{food.name}的单位换算比例已变更，当前 1{stock_unit}={_decimal_text(ratio_to_default)}{effective_stock_unit}，请重新生成并确认"
+                        )
+            is_exact_full_clear = (
+                current_quantity > 0
+                and stock_quantity == quantize_quantity(stock_quantity)
+                and quantize_quantity(stock_quantity) == quantize_quantity(available_in_requested)
             )
+            if not is_exact_full_clear:
+                validate_food_stock_quantity_precision(stock_quantity, field_label=f"{food.name}扣减数量")
+            stock_quantity = quantize_quantity(stock_quantity)
+            deduct_in_default = quantize_quantity(deduct_in_default)
+            if deduct_in_default <= 0:
+                raise ValueError(f"{food.name}扣减数量换算后小于最小计量精度（0.01），请调整数量或单位")
+            if phase == "proposal" and deduct_in_default > current_quantity:
+                raise ValueError(
+                    f"{food.name}当前库存不足，最多可扣减 {_decimal_text(available_in_requested)}{stock_unit}"
+                )
+            after_in_requested = max(quantize_quantity(available_in_requested - stock_quantity), Decimal("0"))
+            stock_update: dict[str, Any] = {
+                "deductStock": True,
+                "stockQuantity": _decimal_text(stock_quantity),
+                "stockUnit": stock_unit,
+                "stockCurrentQuantity": _decimal_text(quantize_quantity(available_in_requested)),
+                "stockAfterQuantity": _decimal_text(after_in_requested),
+            }
+            if stock_unit != effective_stock_unit:
+                stock_update["stockDefaultUnit"] = effective_stock_unit
+                stock_update["stockConversionRatio"] = _decimal_text(ratio_to_default)
+            normalized_food.update(stock_update)
         normalized_foods.append(normalized_food)
 
     _reject_legacy_timestamp_occ(payload, phase=phase)
@@ -1528,6 +1584,23 @@ def normalize_ingredient_profile_draft(
     }
 
 
+def _resolve_inventory_operation_target(operation: dict[str, Any]) -> tuple[str, str]:
+    raw_target = str(operation.get("targetType") or operation.get("target_type") or "").strip().lower()
+    ingredient_id = str(operation.get("ingredientId") or operation.get("ingredient_id") or "").strip()
+    food_id = str(operation.get("foodId") or operation.get("food_id") or "").strip()
+    if raw_target and raw_target not in {"ingredient", "food"}:
+        raise ValueError("库存操作目标类型不正确")
+    if ingredient_id and food_id:
+        raise ValueError("单个库存操作不能同时引用食材和食物")
+    if raw_target == "food" or (not raw_target and food_id):
+        if not food_id:
+            raise ValueError("食物库存操作必须引用食物库中的食物")
+        return "food", food_id
+    if not ingredient_id:
+        raise ValueError("每个库存操作都必须引用食材库中的食材或食物库中的成品食物")
+    return "ingredient", ingredient_id
+
+
 def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("库存操作草稿格式不正确")
@@ -1540,14 +1613,32 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
         if isinstance(operation, dict) and str(operation.get("action") or "") == "restock":
             raise ValueError("入库请使用 inventory_intake 草稿")
 
-    ingredient_ids = _string_ids(
-        operation.get("ingredientId") or operation.get("ingredient_id")
-        for operation in operations
-        if isinstance(operation, dict)
+    from app.core.enums import InventoryTargetType
+    from sqlalchemy.orm.attributes import set_committed_value
+    from app.services.food_inventory import (
+        filter_out_stale_m2_food_backfill_items,
+        food_canonical_unit,
+        food_item_remaining_in_default,
+        is_food_stock_managed,
+        load_food_stock_summaries,
     )
-    if len(ingredient_ids) != len(operations):
-        raise ValueError("每个库存操作都必须引用食材库中的食材")
+    from app.repos.media import get_food_media_map
+
+    ingredient_ids: list[str] = []
+    food_ids: list[str] = []
+    resolved_targets: list[tuple[str, str]] = []
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise ValueError("库存操作项格式不正确")
+        target_type, target_id = _resolve_inventory_operation_target(operation)
+        resolved_targets.append((target_type, target_id))
+        if target_type == "food":
+            food_ids.append(target_id)
+        else:
+            ingredient_ids.append(target_id)
+
     ingredients = _load_by_id(db, Ingredient, family_id=family_id, ids=ingredient_ids, label="食材")
+    foods = _load_by_id(db, Food, family_id=family_id, ids=food_ids, label="食物")
     presence_ingredient_ids = [
         ingredient_id
         for ingredient_id in dict.fromkeys(ingredient_ids)
@@ -1568,48 +1659,317 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
         if isinstance(operation, dict)
     )
     inventory_items = _load_by_id(db, InventoryItem, family_id=family_id, ids=inventory_ids, label="库存批次")
-    media_map = build_media_map(get_media_assets_for_entities(
-        db,
-        family_id=family_id,
-        entity_type="ingredient",
-        entity_ids=ingredient_ids,
-    ))
+    ingredient_media_map = (
+        build_media_map(
+            get_media_assets_for_entities(
+                db,
+                family_id=family_id,
+                entity_type="ingredient",
+                entity_ids=ingredient_ids,
+            )
+        )
+        if ingredient_ids
+        else {}
+    )
+    food_media_map = (
+        get_food_media_map(
+            db,
+            family_id=family_id,
+            food_ids=list(foods.keys()),
+            foods=foods.values(),
+        )
+        if foods
+        else {}
+    )
     today = today_for_family(family_id)
+    food_stock_summaries = (
+        load_food_stock_summaries(db, family_id=family_id, foods=foods.values(), today=today)
+        if foods
+        else {}
+    )
     normalized: list[dict[str, Any]] = []
     reserved_by_inventory_item: dict[str, Decimal] = {}
+    reserved_by_food_legacy: dict[str, Decimal] = {}
 
-    for operation in operations:
-        if not isinstance(operation, dict):
-            raise ValueError("库存操作项格式不正确")
+    for operation, (target_type, target_id) in zip(operations, resolved_targets, strict=True):
         action = str(operation.get("action") or "")
         if action not in {"consume", "dispose"}:
             raise ValueError("库存操作类型不正确")
-        ingredient_id = str(operation.get("ingredientId") or operation.get("ingredient_id") or "")
-        ingredient = ingredients[ingredient_id]
+        inventory_item_id = operation.get("inventoryItemId") or operation.get("inventory_item_id")
+        inventory_item = inventory_items.get(str(inventory_item_id)) if inventory_item_id else None
+        raw_quantity = operation.get("quantity")
+        quantity = Decimal(str(raw_quantity)) if raw_quantity is not None else None
+        if quantity is not None and quantity <= 0:
+            raise ValueError("库存操作数量必须大于 0")
+
+        if target_type == "food":
+            food = foods[target_id]
+            if not is_food_stock_managed(food):
+                raise ValueError(f"{food.name} 不是成品、速食或包装食品，不支持食物库存操作")
+            if inventory_item is not None and (
+                inventory_item.target_type != InventoryTargetType.FOOD.value
+                or inventory_item.food_id != food.id
+            ):
+                raise ValueError("库存批次不属于所选食物")
+            canonical_unit = food_canonical_unit(food) or (
+                normalize_unit_label(inventory_item.unit) if inventory_item is not None else ""
+            ) or "份"
+            unit = normalize_unit_label(str(operation.get("unit") or canonical_unit))
+            if not unit:
+                raise ValueError("库存操作单位不能为空")
+            food_photos = food_media_map.get(("food", food.id), [])
+            record: dict[str, Any] = {
+                "action": action,
+                "targetType": "food",
+                "ingredientId": None,
+                "ingredientName": None,
+                "foodId": food.id,
+                "foodName": food.name,
+                "quantityTrackingMode": "track_quantity",
+                "expectedIngredientRowVersion": None,
+                "expectedFoodRowVersion": int(food.row_version),
+                "stateId": None,
+                "expectedStateRowVersion": None,
+                "inventoryItemId": inventory_item.id if inventory_item is not None else None,
+                "expectedInventoryItemRowVersion": int(inventory_item.row_version) if inventory_item is not None else None,
+                "quantity": float(quantity) if quantity is not None else None,
+                "unit": unit,
+                "reason": str(operation.get("reason") or "").strip(),
+                "image": _serialize_draft_media(food_photos[0]) if food_photos else None,
+                "remainingQuantity": None,
+                "batchOptions": [],
+            }
+            if action == "consume":
+                if quantity is None:
+                    raise ValueError("消耗数量不能为空")
+                if inventory_item is not None:
+                    candidate_items = [inventory_item]
+                else:
+                    candidate_items = list(
+                        db.scalars(
+                            select(InventoryItem)
+                            .where(
+                                InventoryItem.family_id == family_id,
+                                InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                                InventoryItem.food_id == food.id,
+                            )
+                            .order_by(InventoryItem.id.asc())
+                        )
+                    )
+                    for candidate in candidate_items:
+                        set_committed_value(candidate, "food", food)
+                    candidate_items = filter_out_stale_m2_food_backfill_items(
+                        db,
+                        family_id=family_id,
+                        items=candidate_items,
+                    )
+                try:
+                    requested = (
+                        quantize_quantity(quantity)
+                        if unit == canonical_unit
+                        else convert_quantity_to_default_unit(
+                            quantity,
+                            canonical_unit,
+                            food.unit_conversions or [],
+                            unit,
+                        )
+                    )
+                    if quantity > 0 and requested <= 0:
+                        raise ValueError(f"{food.name} 消耗数量换算后小于最小计量精度（0.01），请调整数量或单位")
+                    available_items = [
+                        item
+                        for item in candidate_items
+                        if item is not None and (item.expiry_date is None or item.expiry_date >= today)
+                    ]
+                    available_items.sort(
+                        key=lambda item: (*expiry_sort_key(item.expiry_date), item.purchase_date, item.created_at)
+                    )
+                    available_by_item = {
+                        item.id: max(
+                            food_item_remaining_in_default(item, food)
+                            - reserved_by_inventory_item.get(item.id, Decimal("0")),
+                            Decimal("0"),
+                        )
+                        for item in available_items
+                    }
+                    use_legacy_summary = inventory_item is None and not candidate_items
+                    if use_legacy_summary:
+                        summary = food_stock_summaries[food.id]
+                        available = max(
+                            quantize_quantity(summary.usable_quantity)
+                            - reserved_by_food_legacy.get(food.id, Decimal("0")),
+                            Decimal("0"),
+                        )
+                    else:
+                        available = sum(available_by_item.values(), Decimal("0"))
+                    record["batchOptions"] = [
+                        {
+                            "id": item.id,
+                            "label": " · ".join(
+                                value
+                                for value in [
+                                    f"到期 {item.expiry_date.isoformat()}" if item.expiry_date else "未记录到期日",
+                                    item.storage_location,
+                                ]
+                                if value
+                            ),
+                            "remainingQuantity": float(
+                                available_by_item[item.id]
+                                if unit == canonical_unit
+                                else convert_quantity_from_default_unit(
+                                    available_by_item[item.id],
+                                    canonical_unit,
+                                    food.unit_conversions or [],
+                                    unit,
+                                )
+                            ),
+                            "unit": unit,
+                            "expiryDate": item.expiry_date.isoformat() if item.expiry_date else None,
+                            "rowVersion": int(item.row_version),
+                        }
+                        for item in available_items
+                        if available_by_item[item.id] > 0
+                    ]
+                except UnitConversionError as exc:
+                    raise ValueError(str(exc)) from exc
+                if available < requested:
+                    available_in_unit = (
+                        available
+                        if unit == canonical_unit
+                        else convert_quantity_from_default_unit(
+                            available,
+                            canonical_unit,
+                            food.unit_conversions or [],
+                            unit,
+                        )
+                    )
+                    raise ValueError(f"{food.name} 当前最多只能消费 {float(available_in_unit):g}{unit}")
+                if use_legacy_summary:
+                    reserved_by_food_legacy[food.id] = (
+                        reserved_by_food_legacy.get(food.id, Decimal("0")) + requested
+                    )
+                else:
+                    remaining_to_reserve = requested
+                    for item in available_items:
+                        if remaining_to_reserve <= 0:
+                            break
+                        reservation = min(available_by_item[item.id], remaining_to_reserve)
+                        reserved_by_inventory_item[item.id] = (
+                            reserved_by_inventory_item.get(item.id, Decimal("0")) + reservation
+                        )
+                        remaining_to_reserve -= reservation
+            else:
+                if inventory_item is None:
+                    raise ValueError("销毁操作必须指定库存批次")
+                try:
+                    available = max(
+                        food_item_remaining_in_default(inventory_item, food)
+                        - reserved_by_inventory_item.get(inventory_item.id, Decimal("0")),
+                        Decimal("0"),
+                    )
+                except UnitConversionError as exc:
+                    raise ValueError(str(exc)) from exc
+                if available <= 0:
+                    raise ValueError(f"{food.name} 的所选库存批次已无剩余数量")
+                try:
+                    available_in_unit = (
+                        available
+                        if unit == canonical_unit
+                        else convert_quantity_from_default_unit(
+                            available,
+                            canonical_unit,
+                            food.unit_conversions or [],
+                            unit,
+                        )
+                    )
+                    explicit_dispose_all = operation.get("disposeAll") is True
+                    is_dispose_all = (
+                        quantity is None
+                        or (
+                            explicit_dispose_all
+                            and quantize_quantity(quantity) == quantize_quantity(available_in_unit)
+                        )
+                    )
+                    if is_dispose_all:
+                        quantity = available_in_unit
+                        record["quantity"] = float(available_in_unit) if available_in_unit > 0 else None
+                        record["disposeAll"] = True
+                        requested = available
+                    else:
+                        requested = (
+                            quantize_quantity(quantity)
+                            if unit == canonical_unit
+                            else convert_quantity_to_default_unit(
+                                quantity,
+                                canonical_unit,
+                                food.unit_conversions or [],
+                                unit,
+                            )
+                        )
+                        if quantity > 0 and requested <= 0:
+                            raise ValueError(
+                                f"{food.name} 销毁数量换算后小于最小计量精度（0.01），请调整数量或单位"
+                            )
+                except UnitConversionError as exc:
+                    raise ValueError(str(exc)) from exc
+                if not is_dispose_all and requested > available:
+                    raise ValueError(f"{food.name} 当前最多只能销毁 {float(available_in_unit):g}{unit}")
+                reserved_by_inventory_item[inventory_item.id] = (
+                    reserved_by_inventory_item.get(inventory_item.id, Decimal("0")) + requested
+                )
+                if not record["reason"]:
+                    raise ValueError("销毁库存必须填写原因")
+                record["remainingQuantity"] = float(available_in_unit)
+                record["batchOptions"] = [
+                    {
+                        "id": inventory_item.id,
+                        "label": " · ".join(
+                            value
+                            for value in [
+                                f"到期 {inventory_item.expiry_date.isoformat()}"
+                                if inventory_item.expiry_date
+                                else "未记录到期日",
+                                inventory_item.storage_location,
+                            ]
+                            if value
+                        ),
+                        "remainingQuantity": record["remainingQuantity"],
+                        "unit": unit,
+                        "expiryDate": inventory_item.expiry_date.isoformat()
+                        if inventory_item.expiry_date
+                        else None,
+                        "rowVersion": int(inventory_item.row_version),
+                    }
+                ]
+            normalized.append(record)
+            continue
+
+        ingredient = ingredients[target_id]
         tracking_mode = (
             ingredient.quantity_tracking_mode.value
             if hasattr(ingredient.quantity_tracking_mode, "value")
             else str(ingredient.quantity_tracking_mode)
         )
         inventory_state = inventory_states_by_ingredient_id.get(ingredient.id)
-        inventory_item_id = operation.get("inventoryItemId") or operation.get("inventory_item_id")
-        inventory_item = inventory_items.get(str(inventory_item_id)) if inventory_item_id else None
-        if inventory_item is not None and inventory_item.ingredient_id != ingredient.id:
+        if inventory_item is not None and (
+            inventory_item.target_type != InventoryTargetType.INGREDIENT.value
+            or inventory_item.ingredient_id != ingredient.id
+        ):
             raise ValueError("库存批次不属于所选食材")
         unit = normalize_unit_label(str(operation.get("unit") or ingredient.default_unit))
         if not unit:
             raise ValueError("库存操作单位不能为空")
-        raw_quantity = operation.get("quantity")
-        quantity = Decimal(str(raw_quantity)) if raw_quantity is not None else None
-        if quantity is not None and quantity <= 0:
-            raise ValueError("库存操作数量必须大于 0")
 
-        record: dict[str, Any] = {
+        record = {
             "action": action,
+            "targetType": "ingredient",
             "ingredientId": ingredient.id,
             "ingredientName": ingredient.name,
+            "foodId": None,
+            "foodName": None,
             "quantityTrackingMode": tracking_mode,
             "expectedIngredientRowVersion": int(ingredient.row_version),
+            "expectedFoodRowVersion": None,
             "stateId": inventory_state.id if inventory_state is not None else None,
             "expectedStateRowVersion": int(inventory_state.row_version) if inventory_state is not None else None,
             "inventoryItemId": inventory_item.id if inventory_item is not None else None,
@@ -1617,8 +1977,8 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
             "quantity": float(quantity) if quantity is not None else None,
             "unit": unit,
             "reason": str(operation.get("reason") or "").strip(),
-            "image": _serialize_draft_media(media_map[("ingredient", ingredient.id)][0])
-            if media_map.get(("ingredient", ingredient.id))
+            "image": _serialize_draft_media(ingredient_media_map[("ingredient", ingredient.id)][0])
+            if ingredient_media_map.get(("ingredient", ingredient.id))
             else None,
             "remainingQuantity": None,
             "batchOptions": [],

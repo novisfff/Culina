@@ -192,16 +192,31 @@ def serialize_ingredient(ingredient: Ingredient, media_map: dict[tuple[str, str]
 
 
 def serialize_inventory_item(item: InventoryItem) -> dict:
+    raw_target_type = item.target_type.value if hasattr(item.target_type, "value") else item.target_type
+    target_type = "food" if raw_target_type == "food" or (item.food_id and not item.ingredient_id) else "ingredient"
+    matched_ingredient = (
+        item.ingredient
+        if item.ingredient is not None and item.ingredient.family_id == item.family_id
+        else None
+    )
+    matched_food = (
+        item.food
+        if item.food is not None and item.food.family_id == item.family_id
+        else None
+    )
     return {
         "id": item.id,
         "family_id": item.family_id,
-        "ingredient_id": item.ingredient_id,
-        "ingredient_name": item.ingredient.name if item.ingredient else "",
+        "target_type": target_type,
+        "ingredient_id": item.ingredient_id if target_type == "ingredient" else None,
+        "ingredient_name": matched_ingredient.name if matched_ingredient else "",
+        "food_id": item.food_id if target_type == "food" and matched_food is not None else None,
+        "food_name": matched_food.name if matched_food is not None else None,
         "quantity_tracking_mode": (
-            item.ingredient.quantity_tracking_mode.value
-            if item.ingredient and hasattr(item.ingredient.quantity_tracking_mode, "value")
-            else item.ingredient.quantity_tracking_mode
-            if item.ingredient
+            matched_ingredient.quantity_tracking_mode.value
+            if matched_ingredient and hasattr(matched_ingredient.quantity_tracking_mode, "value")
+            else matched_ingredient.quantity_tracking_mode
+            if matched_ingredient
             else "track_quantity"
         ),
         "quantity": _to_float(item.quantity),

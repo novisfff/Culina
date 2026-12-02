@@ -788,11 +788,22 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
 ) -> None:
     factory, client, ids = m2_01_env
 
-    # 1. GET /api/inventory returns only ingredient batches without ValidationError.
+    # 1. GET /api/inventory returns both ingredient and stock-managed food batches cleanly
+    # with explicit target_type and nullable ingredient_id without ValidationError.
     resp = client.get("/api/inventory")
     assert resp.status_code == 200
     body = resp.json()
-    assert [row["id"] for row in body] == [ids["ing_batch_id"]]
+    by_id = {row["id"]: row for row in body}
+    assert set(by_id.keys()) == {
+        ids["ing_batch_id"],
+        ids["food_batch_id"],
+        "inv-m2-01-food-expired",
+    }
+    assert by_id[ids["ing_batch_id"]]["target_type"] == "ingredient"
+    assert by_id[ids["ing_batch_id"]]["ingredient_id"] == ids["ingredient_id"]
+    assert by_id[ids["food_batch_id"]]["target_type"] == "food"
+    assert by_id[ids["food_batch_id"]]["ingredient_id"] is None
+    assert by_id[ids["food_batch_id"]]["food_id"] is not None
 
     # 2. Inventory overview, AI kitchen context, and AI inventory read tools surface unified
     # ingredient + food batches cleanly without misclassifying food batches as ingredients.
@@ -860,17 +871,18 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
                     assert rec["foodId"] is not None
                     assert rec["ingredientId"] is None
 
-        # 3. Ingredient-only batch mutations cleanly reject food batch IDs instead of crashing on None ingredient_id.
-        with pytest.raises(ValueError, match="库存批次不存在或不属于当前家庭"):
-            correct_inventory_expiry_date(
-                db,
-                family_id=ids["family_id"],
-                user_id=ids["user_id"],
-                actor_display_name="主厨",
-                inventory_item_id=ids["food_batch_id"],
-                expiry_date=date(2026, 12, 10),
-                expected_row_version=1,
-            )
+        # 3. Generalized expiry correction supports food batches cleanly, while
+        # ingredient-only batch mutations still reject food batch IDs instead of crashing on None ingredient_id.
+        corrected_food_batch = correct_inventory_expiry_date(
+            db,
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            actor_display_name="主厨",
+            inventory_item_id=ids["food_batch_id"],
+            expiry_date=date(2026, 12, 10),
+            expected_row_version=1,
+        )
+        assert corrected_food_batch.expiry_date == date(2026, 12, 10)
         food_batch_obj = db.get(InventoryItem, ids["food_batch_id"])
         assert food_batch_obj is not None
         with pytest.raises(ValueError, match="库存批次不存在或不属于当前家庭"):

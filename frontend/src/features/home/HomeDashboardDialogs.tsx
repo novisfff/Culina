@@ -113,6 +113,7 @@ type Props = {
   openNextActionGroup: () => void;
   dismissCompletionSummary: () => void;
   onCompletionSecondaryAction: (ingredientId: string) => void;
+  onCompletionFoodSecondaryAction?: (foodId: string) => void;
   resolveAssetUrl: (url?: string) => string | undefined;
 };
 
@@ -459,17 +460,25 @@ export function HomeDashboardDialogs(props: Props) {
                   ?? (props.nextGroupId ? '关闭' : undefined)
                 }
                 onSecondary={
-                  props.completionSummary.secondaryActionIngredientId
+                  props.completionSummary.secondaryActionFoodId
                     ? () => {
-                        const ingredientId = props.completionSummary?.secondaryActionIngredientId;
+                        const foodId = props.completionSummary?.secondaryActionFoodId;
                         props.dismissCompletionSummary();
-                        if (ingredientId) {
-                          props.onCompletionSecondaryAction(ingredientId);
+                        if (foodId) {
+                          props.onCompletionFoodSecondaryAction?.(foodId);
                         }
                       }
-                    : props.nextGroupId
-                      ? props.dismissCompletionSummary
-                      : undefined
+                    : props.completionSummary.secondaryActionIngredientId
+                      ? () => {
+                          const ingredientId = props.completionSummary?.secondaryActionIngredientId;
+                          props.dismissCompletionSummary();
+                          if (ingredientId) {
+                            props.onCompletionSecondaryAction(ingredientId);
+                          }
+                        }
+                      : props.nextGroupId
+                        ? props.dismissCompletionSummary
+                        : undefined
                 }
               />
             }
@@ -479,7 +488,7 @@ export function HomeDashboardDialogs(props: Props) {
               {props.nextGroupLabel ? (
                 <p>下一项：{props.nextGroupLabel}</p>
               ) : (
-                <p className="subtle">今天没有其他需要处理的食材。</p>
+                <p className="subtle">今天没有其他需要处理的库存。</p>
               )}
             </div>
           </WorkspaceModal>

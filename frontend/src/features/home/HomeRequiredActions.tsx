@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { DashboardIcon } from '../../app/shellIcons';
 import { StateBlock } from '../../components/ui-kit';
-import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
+import { getActionGroupTargetName, type InventoryActionGroup } from '../inventory/inventoryActionModel';
 import type { HomeRequiredAction } from './homeDashboardModel';
 
 export function getHomeActionPrimaryLabel(group: InventoryActionGroup) {
@@ -50,7 +50,7 @@ function HomeInventoryActionRow(props: {
         type="button"
         data-testid="home-action-primary"
         onClick={props.onOpen}
-        aria-label={`${primaryLabel}${props.group.ingredientName}`}
+        aria-label={`${primaryLabel}${getActionGroupTargetName(props.group)}`}
       >
         {primaryLabel}
       </button>

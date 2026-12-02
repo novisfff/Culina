@@ -13,13 +13,20 @@ import type {
   ReconciliationBatch,
 } from '../../api/types';
 import {
+  buildBatchAdjustIntent,
+  buildBatchCreateIntent,
+  buildBatchUpdateFromGroup,
   buildExactConfirmAllIntent,
   buildFoodConfirmIntent,
   createEmptyDraft,
   type InventoryReconciliationDraft,
 } from './inventoryReconciliationModel';
-import { useInventoryReconciliationActions } from './useInventoryReconciliationActions';
 import {
+  mapReconciliationFieldErrors,
+  useInventoryReconciliationActions,
+} from './useInventoryReconciliationActions';
+import {
+  batchGroupKeysNeedingExpansion,
   clearPersistedReconciliationDraft,
   useInventoryReconciliationState,
   writePersistedReconciliationDraft,
@@ -862,5 +869,78 @@ describe('useInventoryReconciliationActions', () => {
       await first;
     });
     expect(latest!.state.step).toBe('result');
+  });
+
+  it('maps 422 batch update/create errors and auto-expansion keys for batch-backed food groups', () => {
+    const milk = makeFoodGroup({
+      food_id: 'food-milk',
+      food_name: '低温鲜奶',
+      batches: [
+        makeBatch({ inventory_item_id: 'milk-b1', remaining_quantity: 2, unit: '盒' }),
+        makeBatch({ inventory_item_id: 'milk-b2', remaining_quantity: 3, unit: '盒' }),
+      ],
+    });
+    const draft: InventoryReconciliationDraft = {
+      ...createEmptyDraft({ familyId: FAMILY_ID, userId: USER_ID, scope: 'all', now: NOW }),
+      intents: [
+        buildBatchAdjustIntent({
+          group: milk,
+          updates: [
+            buildBatchUpdateFromGroup(milk, 'milk-b1')!,
+            buildBatchUpdateFromGroup(milk, 'milk-b2', { actualRemainingQuantity: '1.234' })!,
+          ],
+          creates: [
+            buildBatchCreateIntent({
+              clientLineId: 'create-milk-1',
+              actualRemainingQuantity: '1',
+              unit: '未知单位',
+              inventoryStatus: 'fresh',
+              purchaseDate: '2026-07-11',
+              expiryDate: null,
+              storageLocation: '冷藏',
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const mapped = mapReconciliationFieldErrors(
+      {
+        code: 'invalid_request',
+        message: '校验失败',
+        field_errors: [
+          {
+            field: 'groups.0.updates.1.actual_remaining_quantity',
+            code: 'invalid_quantity',
+            message: '库存数量最多保留 2 位小数',
+            entity_id: 'food-milk',
+          },
+          {
+            field: 'groups.0.creates.0.unit',
+            code: 'incompatible_unit',
+            message: '单位不支持',
+            entity_id: 'food-milk',
+          },
+        ],
+      },
+      draft,
+    );
+    expect(mapped).toEqual([
+      {
+        targetKey: 'food:food-milk',
+        field: 'batch:milk-b2:actualRemainingQuantity',
+        code: 'invalid_quantity',
+        message: '库存数量最多保留 2 位小数',
+      },
+      {
+        targetKey: 'food:food-milk',
+        field: 'create:create-milk-1:unit',
+        code: 'incompatible_unit',
+        message: '单位不支持',
+      },
+    ]);
+    expect(batchGroupKeysNeedingExpansion('food:food-milk:batch:milk-b2:actualRemainingQuantity', mapped)).toEqual([
+      'food:food-milk',
+    ]);
   });
 });

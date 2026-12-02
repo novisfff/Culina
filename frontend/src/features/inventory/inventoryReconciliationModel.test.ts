@@ -11,7 +11,10 @@ import {
   AVAILABILITY_LEVEL_LABELS,
   CONFIRMATION_STATUS_LABELS,
   SCOPE_LABELS,
+  buildBatchAdjustIntent,
+  buildBatchConfirmAllIntent,
   buildBatchCreateIntent,
+  buildBatchSetAbsentIntent,
   buildBatchUpdateFromGroup,
   buildExactAdjustBatchesIntent,
   buildExactConfirmAllIntent,
@@ -442,7 +445,7 @@ describe('inventoryReconciliationModel intents and payload', () => {
     });
     expect(payload.groups[0].kind).toBe('presence_ingredient');
     expect(payload.groups[1].kind).toBe('food');
-    if (payload.groups[1].kind === 'food') {
+    if (payload.groups[1].kind === 'food' && payload.groups[1].action === 'set_stock') {
       expect(payload.groups[1].stock_quantity).toBe(3);
     }
   });
@@ -782,5 +785,209 @@ describe('inventoryReconciliationModel draft replay', () => {
     draft = removeIntent(draft, reconciliationGroupTargetKey(eggs), NOW);
     expect(draft.intents).toHaveLength(0);
     expect(canSubmitReconciliation(draft, [eggs])).toBe(false);
+  });
+
+  it('supports multi-batch food reconciliation headlines, expired counts, payload serialization, and replay conflicts', () => {
+    const milk = makeFoodGroup({
+      food_id: 'food-milk-multi',
+      food_name: '低温鲜奶',
+      row_version: 3,
+      stock_quantity: 5,
+      stock_unit: '盒',
+      default_unit: '盒',
+      batches: [
+        makeBatch({
+          inventory_item_id: 'food-batch-expired',
+          row_version: 2,
+          remaining_quantity: 2,
+          unit: '盒',
+          expiry_date: '2026-07-09',
+          storage_location: '冷藏',
+        }),
+        makeBatch({
+          inventory_item_id: 'food-batch-fresh',
+          row_version: 4,
+          remaining_quantity: 3,
+          unit: '盒',
+          expiry_date: '2026-07-20',
+          storage_location: '冷藏',
+        }),
+      ],
+    });
+
+    expect(countExpiredPhysicalBatches([milk], REFERENCE_DATE)).toBe(1);
+    const headline = buildGroupHeadline(milk, REFERENCE_DATE);
+    expect(headline.hasExpiredPhysicalBatch).toBe(true);
+    expect(headline.detail).toContain('2 批库存');
+    expect(headline.detail).toContain('含过期库存');
+
+    const suggestion = buildExactTotalAdjustmentSuggestion({
+      group: milk,
+      actualQuantity: '3',
+      actualUnit: '盒',
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(suggestion.ok).toBe(true);
+    if (!suggestion.ok) return;
+    expect(suggestion.intent.kind).toBe('food');
+    expect(suggestion.intent.action).toBe('adjust_batches');
+    expect(suggestion.processedBatchIds).toEqual(['food-batch-expired']);
+
+    const adjustPayload = buildReconciliationPayload(baseDraft([suggestion.intent]));
+    const firstGroup = adjustPayload.groups[0];
+    expect(firstGroup.kind).toBe('food');
+    if (firstGroup.kind === 'food' && firstGroup.action === 'adjust_batches') {
+      expect(firstGroup.observed_batches).toEqual([
+        { inventory_item_id: 'food-batch-expired', expected_row_version: 2 },
+        { inventory_item_id: 'food-batch-fresh', expected_row_version: 4 },
+      ]);
+      expect(firstGroup.updates).toHaveLength(2);
+    } else {
+      throw new Error('expected food adjust_batches payload');
+    }
+
+    const absentIntent = buildBatchSetAbsentIntent(milk);
+    const absentPayload = buildReconciliationPayload(baseDraft([absentIntent]));
+    const absentGroup = absentPayload.groups[0];
+    if (absentGroup.kind === 'food' && absentGroup.action === 'set_absent') {
+      expect(absentGroup.updates).toEqual([]);
+      expect(absentGroup.creates).toEqual([]);
+    } else {
+      throw new Error('expected food set_absent payload');
+    }
+
+    const confirmIntent = buildBatchConfirmAllIntent(milk);
+    const replay = replayReconciliationDraft({
+      draft: baseDraft([confirmIntent]),
+      latest: makeResponse([
+        {
+          ...milk,
+          batches: [
+            milk.batches![0],
+            { ...milk.batches![1], row_version: 5 },
+          ],
+        },
+      ]),
+      familyId: FAMILY_ID,
+      userId: USER_ID,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+    });
+    expect(replay.conflicts).toHaveLength(1);
+    expect(replay.conflicts[0].code).toBe('stale_version');
+    expect(buildBatchAdjustIntent({ group: milk, updates: [] }).action).toBe('adjust_batches');
+
+    // Shape transition: slot intent -> batch-backed food drops incompatible intent with scope_changed.
+    const slotIntent = buildFoodConfirmIntent(makeFoodGroup({ food_id: milk.food_id, food_name: '低温鲜奶' }));
+    const shapeReplay = replayReconciliationDraft({
+      draft: baseDraft([slotIntent]),
+      latest: makeResponse([milk]),
+      familyId: FAMILY_ID,
+      userId: USER_ID,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+    });
+    expect(shapeReplay.conflicts).toHaveLength(1);
+    expect(shapeReplay.conflicts[0].code).toBe('scope_changed');
+    expect(shapeReplay.restoredDraft?.intents).toEqual([]);
+
+    // String remaining_quantity in batch update preserves original value instead of zeroing.
+    const stringyMilk = makeFoodGroup({
+      food_id: milk.food_id,
+      food_name: '低温鲜奶',
+      batches: [
+        makeBatch({
+          inventory_item_id: 'b-str-1',
+          remaining_quantity: '2.00' as unknown as number,
+          unit: '盒',
+        }),
+        makeBatch({
+          inventory_item_id: 'b-str-2',
+          remaining_quantity: '3.00' as unknown as number,
+          unit: '盒',
+        }),
+      ],
+    });
+    const untouchedBatch = buildBatchUpdateFromGroup(stringyMilk, 'b-str-2');
+    expect(untouchedBatch?.actualRemainingQuantity).toBe('3');
+
+    // Validation enforces <=2 decimals on FoodBatchIntent updates.
+    const badPrecision = buildBatchAdjustIntent({
+      group: milk,
+      updates: [
+        buildBatchUpdateFromGroup(milk, 'food-batch-fresh', { actualRemainingQuantity: '1.234' })!,
+      ],
+    });
+    expect(validateReconciliationDraft(baseDraft([badPrecision]), [milk])).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          targetKey: `food:${milk.food_id}`,
+          field: 'batch:food-batch-fresh:actualRemainingQuantity',
+          code: 'invalid_quantity',
+        }),
+      ]),
+    );
+
+    // Positive sub-precision input (1 g -> 0 kg) must NOT zero out batches; explicit 0 still clears.
+    const kgFood = makeFoodGroup({
+      food_id: 'food-kg',
+      food_name: '全麦粉',
+      stock_quantity: 5,
+      stock_unit: 'kg',
+      default_unit: 'kg',
+      unit_conversions: [{ unit: 'g', ratio_to_default: 0.001 }],
+      batches: [
+        makeBatch({ inventory_item_id: 'kg-b1', remaining_quantity: 2, unit: 'kg' }),
+        makeBatch({ inventory_item_id: 'kg-b2', remaining_quantity: 3, unit: 'kg' }),
+      ],
+    });
+    const tinyInput = buildExactTotalAdjustmentSuggestion({
+      group: kgFood,
+      actualQuantity: '1',
+      actualUnit: 'g',
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(tinyInput.ok).toBe(false);
+    const explicitZero = buildExactTotalAdjustmentSuggestion({
+      group: kgFood,
+      actualQuantity: '0',
+      actualUnit: 'g',
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(explicitZero.ok).toBe(true);
+
+    // Reopening a conflicted draft without reconfirming keeps stale_version conflict persisted.
+    const updatedMilkLatest = makeResponse([
+      {
+        ...milk,
+        batches: [milk.batches![0], { ...milk.batches![1], row_version: 5 }],
+      },
+    ]);
+    const firstReplay = replayReconciliationDraft({
+      draft: baseDraft([confirmIntent]),
+      latest: updatedMilkLatest,
+      familyId: FAMILY_ID,
+      userId: USER_ID,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+    });
+    expect(firstReplay.conflicts).toHaveLength(1);
+    expect(firstReplay.restoredDraft?.pendingReconfirmationTargetKeys).toEqual([`food:${milk.food_id}`]);
+    const secondReplay = replayReconciliationDraft({
+      draft: firstReplay.restoredDraft!,
+      latest: updatedMilkLatest,
+      familyId: FAMILY_ID,
+      userId: USER_ID,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+    });
+    expect(secondReplay.conflicts).toHaveLength(1);
+    expect(secondReplay.conflicts[0].code).toBe('stale_version');
+    const reconfirmed = upsertIntent(
+      secondReplay.restoredDraft!,
+      buildBatchConfirmAllIntent(updatedMilkLatest.groups[0] as FoodReconciliationGroup),
+      NOW,
+    );
+    expect(reconfirmed.pendingReconfirmationTargetKeys).toBeUndefined();
   });
 });

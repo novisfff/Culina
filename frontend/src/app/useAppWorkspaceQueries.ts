@@ -29,9 +29,16 @@ export function useAppWorkspaceQueries(args: { navigationState: AppNavigationSta
     homeInventoryReadState: deriveHomeInventoryReadState(
       [ingredients.ingredientsQuery, ingredients.inventoryQuery, ingredients.inventoryStatesQuery],
       ingredients.shoppingQuery,
+      eat.foodsQuery,
     ),
     retryHomeInventory: () => Promise.all(
-      [ingredients.ingredientsQuery, ingredients.inventoryQuery, ingredients.inventoryStatesQuery, ingredients.shoppingQuery]
+      [
+        ingredients.ingredientsQuery,
+        ingredients.inventoryQuery,
+        ingredients.inventoryStatesQuery,
+        eat.foodsQuery,
+        ingredients.shoppingQuery,
+      ]
         .filter((query) => query.isError || query.data === undefined)
         .map((query) => query.refetch()),
     ),
