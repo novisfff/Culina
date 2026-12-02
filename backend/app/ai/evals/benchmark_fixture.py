@@ -57,7 +57,7 @@ CLOCK_PATCH_TARGETS: tuple[str, ...] = (
     "app.ai.tools.catalog.meal_ideas.today_for_family",
     "app.ai.tools.catalog.meal_plan.today_for_family",
     "app.ai.tools.catalog.recipe.today_for_family",
-    "app.ai.tools.draft_validation.today_for_family",
+    "app.services.ai_contracts.draft_validation.today_for_family",
     "app.services.ai_operations.experience.today_for_family",
     "app.services.ai_operations.inventory.today_for_family",
     "app.services.ai_operations.recipe_cook.today_for_family",

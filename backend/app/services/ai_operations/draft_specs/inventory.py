@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from app.ai.tools.draft_validation import normalize_inventory_operation_draft
+from app.services.ai_contracts.draft_validation import normalize_inventory_operation_draft
 from app.services.ai_auto_execution.policy_types import DraftExecutionReceipt
 from app.services.ai_operations.inventory import (
     execute_inventory_operation_draft_with_ledger,

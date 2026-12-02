@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from app.ai.draft_contracts import (
+from app.services.ai_contracts.draft_contracts import (
     RECIPE_COOK_V1,
     RECIPE_COOK_V2,
     ClientContractUpgradeRequired,

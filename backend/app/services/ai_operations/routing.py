@@ -8,7 +8,7 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIConflictError, AIExecutionCancelled
+from app.services.ai_contracts.errors import AIConflictError, AIExecutionCancelled
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIMessage, AIOperation, AITaskDraft
 from app.services.ai_auto_execution.intent_evidence import intent_evidence_validation_record

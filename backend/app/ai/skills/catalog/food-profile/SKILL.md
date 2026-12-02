@@ -1,6 +1,6 @@
 ---
 name: food-profile
-description: 查询、创建、更新或收藏当前家庭的食物资料，适用于食物库里的菜品、成品/速食、外卖/外食记录对象和外卖安排晚餐前置建档，也处理成品/速食/包装食品库存字段；不直接创建菜谱、餐食计划或已吃餐食记录。
+description: 查询、创建、更新或收藏当前家庭的食物资料，适用于食物库里的菜品、成品/速食与外卖/外食记录对象，也处理成品/速食/包装食品库存字段；新建食物资料后可按需衔接餐食计划，不直接创建菜谱、餐食计划或已吃餐食记录。
 ---
 
 # 食物资料 Skill
@@ -9,13 +9,13 @@ description: 查询、创建、更新或收藏当前家庭的食物资料，适�
 
 - 查询、创建、补全、更新或收藏当前家庭的 Food 资料。
 - 管理成品、速食、包装食品的剩余数量、单位、到期日期、存放位置和购买渠道；这些是 Food 字段，不是食材库存批次。
-- 用户要把不存在的外卖、外食或成品安排为今天晚餐时，先建立真实 Food，再通过 typed `continuation` 交给餐食计划。
+- 用户明确要求新建食物资料后再衔接安排餐食（如先建外卖/成品资料再安排为今天晚餐），或在 `meal_plan`/`meal_log` 触发 `missing_food` 时，先建立真实 Food，再通过 typed `continuation` 交给后续餐食流程。
 
 ## 不适用范围
 
 - 原料、调料及食材单位资料交给 `ingredient_profile`；食材库存批次操作交给 `inventory_analysis`。
 - 不直接创建菜谱、餐食计划或用餐记录，也不伪造 `recipe_id`、计划项或家庭外资源 ID。
-- 已存在 Food 的未来安排直接交给 `meal_plan`；已经发生的用餐记录交给 `meal_log`。
+- 单纯安排餐食或把外卖安排为某餐计划统一交由 `meal_plan`（目标 Food 缺失时由 `meal_plan` 经 `missing_food` 转入本 Skill 建档）；已经发生的用餐记录交给 `meal_log`。
 
 ## 工作模式
 
@@ -45,8 +45,8 @@ description: 查询、创建、更新或收藏当前家庭的食物资料，适�
 
 - 接收 `inventory_intake_missing_target.v1` 时，只创建缺失 ready-like Food 的 `food_profile` 草稿；完整保留 continuation state 中的入库证据与已确认决策，不得写库存、完成购物项或改写其他行。
 - Food 审批成功后只恢复 `inventory_analysis`；由库存 Skill 替换 `currentMissingSourceLineId` 对应目标并继续统一入库，不在本 Skill 自动生成 `inventory_intake`。
-- `plan_after_create`：Food 不存在且用户要求“安排为今天晚餐/放到今晚菜单”时，创建 `food_profile` 草稿并携带 typed `continuation`：`nextSkillKey=meal_plan`、`resumeSkillKey=meal_plan`、`requiredDraftType=meal_plan`、`stateSchema=food_to_meal_plan.v1`。
-- continuation state 只保留 `targetDate`、`mealType` 和简短 `instruction`，不复制 Food 或餐食计划完整 payload。
+- `plan_after_create`：仅当用户明确要求先新建或整理 Food 资料、再继续“安排为今天晚餐/放到今晚菜单”时，创建 `food_profile` 草稿并携带 typed `continuation`：`nextSkillKey=meal_plan`、`resumeSkillKey=meal_plan`、`requiredDraftType=meal_plan`、`stateSchema=food_to_meal_plan.v1`；若承接的是 `meal_plan` / `meal_log` 发来的 `missing_food`（`meal_missing_food.v1`），则保留该 `missing_food` continuation，不得改写为 `plan_after_create`。
+- continuation state 字段按 schema 严格区分：`food_to_meal_plan.v1` 只保留 `targetDate`、`mealType` 和简短 `instruction`；`meal_missing_food.v1` 必须保留 `targetName`、`targetDate`、`mealType` 和简短 `instruction`，两者均不复制 Food 或餐食计划完整 payload。
 - 用户要求“安排并记录”时，instruction 必须保留完整目标：Food 确认后先生成餐食计划草稿；计划确认后再由后续流程生成 `meal_log`，尽量关联真实计划项。
 - 只有 Food 审批成功后才恢复目标 Skill；本 Skill 不自动生成或提交下一个草稿。
 

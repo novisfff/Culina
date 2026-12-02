@@ -7,6 +7,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.core.enums import ImageGenerationMode, MealType, MediaEntityType
+from app.services.ai_contracts.image_requests import (
+    ENTITY_SIZES_BY_MODE,
+    STANDARD_IMAGE_SIZE,
+    ImageGenerationRequest,
+    format_openai_size as _format_openai_size,
+    normalize_image_generation_request,
+)
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.multipart import provider_multipart_form
 from app.services.family_model_settings.transport import ProviderResponse, ProviderTransport
@@ -21,7 +28,6 @@ PROMPT_VERSION = "7"
 DASHSCOPE_SYNC_ENDPOINT = "/services/aigc/multimodal-generation/generation"
 OPENAI_IMAGE_GENERATIONS_ENDPOINT = "/images/generations"
 OPENAI_IMAGE_EDITS_ENDPOINT = "/images/edits"
-STANDARD_IMAGE_SIZE = "1536*1152"
 
 BASE_STYLE_PROMPT = """
 你是一名为 Culina 家庭饮食应用拍摄统一主图的美食静物摄影师。
@@ -64,29 +70,6 @@ MEAL_TYPE_LABELS = {
     MealType.SNACK: "加餐/夜宵",
 }
 
-ENTITY_SIZES_BY_MODE = {
-    ImageGenerationMode.TEXT: {
-        MediaEntityType.USER: STANDARD_IMAGE_SIZE,
-        MediaEntityType.FAMILY: STANDARD_IMAGE_SIZE,
-        MediaEntityType.INGREDIENT: STANDARD_IMAGE_SIZE,
-        MediaEntityType.FOOD: STANDARD_IMAGE_SIZE,
-        MediaEntityType.RECIPE: STANDARD_IMAGE_SIZE,
-        MediaEntityType.RECIPE_SCENE: STANDARD_IMAGE_SIZE,
-        MediaEntityType.FOOD_SCENE: STANDARD_IMAGE_SIZE,
-        MediaEntityType.MEAL_LOG: STANDARD_IMAGE_SIZE,
-    },
-    ImageGenerationMode.REFERENCE: {
-        MediaEntityType.USER: STANDARD_IMAGE_SIZE,
-        MediaEntityType.FAMILY: STANDARD_IMAGE_SIZE,
-        MediaEntityType.INGREDIENT: STANDARD_IMAGE_SIZE,
-        MediaEntityType.FOOD: STANDARD_IMAGE_SIZE,
-        MediaEntityType.RECIPE: STANDARD_IMAGE_SIZE,
-        MediaEntityType.RECIPE_SCENE: STANDARD_IMAGE_SIZE,
-        MediaEntityType.FOOD_SCENE: STANDARD_IMAGE_SIZE,
-        MediaEntityType.MEAL_LOG: STANDARD_IMAGE_SIZE,
-    },
-}
-
 CONTENT_TYPE_TO_EXTENSION = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -101,26 +84,6 @@ SUPPORTED_REFERENCE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "imag
 
 def _join(values: list[str]) -> str:
     return "、".join(item for item in values if item)
-
-
-@dataclass(slots=True)
-class ImageGenerationRequest:
-    entity_type: MediaEntityType
-    mode: ImageGenerationMode
-    title: str = ""
-    category: str = ""
-    notes: str = ""
-    tags: list[str] = field(default_factory=list)
-    scene: str = ""
-    meal_type: MealType | None = None
-    food_names: list[str] = field(default_factory=list)
-    ingredient_names: list[str] = field(default_factory=list)
-    reference_image_bytes: bytes | None = None
-    reference_filename: str | None = None
-    size: str = ""
-    quality: str = "standard"
-    output_format: str = "png"
-    background: str = "opaque"
 
 
 @dataclass(slots=True)
@@ -358,12 +321,6 @@ def _render_placeholder_svg(request: ImageGenerationRequest) -> str:
     """.strip()
 
 
-def normalize_image_generation_request(request: ImageGenerationRequest) -> ImageGenerationRequest:
-    """Use the actual provider dimensions for both billing and generation."""
-
-    return replace(request, size=ENTITY_SIZES_BY_MODE[request.mode][request.entity_type])
-
-
 # Keep the private spelling for existing internal call sites while making the
 # billing boundary explicit to the image-job worker.
 _normalize_request = normalize_image_generation_request
@@ -458,30 +415,6 @@ def _extract_image_url(payload: dict) -> str:
                 return image_url.strip()
 
     raise RuntimeError(_extract_provider_error(payload) or "图像生成结果中未找到图片地址")
-
-
-def _format_openai_size(size: str) -> str:
-    if not size:
-        return "auto"
-    normalized = size.strip().lower().replace("*", "x")
-    if normalized in {"auto", "1024x1024", "1536x1024", "1024x1536"}:
-        return normalized
-    width_text, separator, height_text = normalized.partition("x")
-    if not separator:
-        return "auto"
-    try:
-        width = int(width_text)
-        height = int(height_text)
-    except ValueError:
-        return "auto"
-    if width <= 0 or height <= 0:
-        return "auto"
-    ratio = width / height
-    if ratio > 1.15:
-        return "1536x1024"
-    if ratio < 0.87:
-        return "1024x1536"
-    return "1024x1024"
 
 
 def _normalize_openai_output_format(output_format: str) -> str:

@@ -50,11 +50,22 @@ backend/app/ai/
   evals/           # 确定性 Skill 评测用例、评分和阈值模型
   workspace_service.py  # AIApplicationService 应用门面
 
+backend/app/services/ai_contracts/
+  errors / draft_contracts / draft_validation / run_status / occ
+  attachments / human_input / resume_claims / timeline / locks
+  image_requests / access / inventory_projections
+
 backend/app/services/ai_operations/
   approvals / drafts / executor / recovery / messages / artifacts
   inventory / recipe_cook / recipes / meal_plans / shopping / meal_logs
   foods / ingredients / composite
 ```
+
+分层红线（由 `backend/tests/ai_infra/test_layer_boundaries.py` AST 守卫永久约束）：
+
+- `app.services.ai_contracts` 仅承载纯契约、错误类型、版本校验、状态枚举、草稿归一化与共享访问/投影辅助，禁止导入 `app.ai`、`app.services.ai_operations`、`app.services.ai_auto_execution` 或 `app.services.ai_revert`。
+- `app.services.ai_operations`、`app.services.ai_auto_execution`、`app.services.ai_revert`、`app.services.ai_timeline`、`app.services.ai_client_projection`、`app.services.ai_image_enqueue` 禁止任何指向 `app.ai` 的顶层或延迟导入。
+- `app.ai.harness` 禁止直接导入业务领域 ORM 模型，所有业务读取通过 Tool，所有业务写入通过 `app.services.ai_operations`。
 
 `observability/` 负责记录可审计的运行事实、错误码和脱敏后的诊断信息；追踪写入不得改变业务提交结果或泄露家庭数据。`evals/` 负责确定性 Skill 评测的数据加载、评分和阈值判断；评测 case、报告和阈值是发布门禁的一部分，不属于 Provider 的线上业务逻辑。
 

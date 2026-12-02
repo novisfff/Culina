@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from threading import RLock
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
@@ -16,18 +15,20 @@ from langgraph.checkpoint.base import (
     get_checkpoint_id,
     get_checkpoint_metadata,
 )
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.utils import utcnow
 from app.models.domain import AIGraphCheckpoint, AIGraphWrite
+from app.services.ai_contracts.locks import SHARED_SQLITE_WRITE_LOCK
+from app.services.ai_operations.checkpoint_cleanup import delete_graph_checkpoints_for_thread
 
 
 def _binary_blob(value: bytes | bytearray | memoryview) -> bytes:
     return bytes(value)
 
 
-_SQLITE_CHECKPOINT_LOCK = RLock()
+_SQLITE_CHECKPOINT_LOCK = SHARED_SQLITE_WRITE_LOCK
 
 
 class SQLAlchemyCheckpointSaver(BaseCheckpointSaver[int]):
@@ -204,16 +205,7 @@ class SQLAlchemyCheckpointSaver(BaseCheckpointSaver[int]):
                     db.execute(update(AIGraphWrite).where(AIGraphWrite.id == row_id).values(**values))
 
     def delete_thread(self, thread_id: str) -> None:
-        lock = _SQLITE_CHECKPOINT_LOCK if self._is_sqlite else None
-        if lock is not None:
-            lock.acquire()
-        try:
-            with self.db.no_autoflush:
-                self.db.execute(delete(AIGraphWrite).where(AIGraphWrite.thread_id == thread_id))
-                self.db.execute(delete(AIGraphCheckpoint).where(AIGraphCheckpoint.thread_id == thread_id))
-        finally:
-            if lock is not None:
-                lock.release()
+        delete_graph_checkpoints_for_thread(self.db, thread_id)
 
     def _config_parts(self, config: RunnableConfig) -> tuple[str, str, str | None]:
         configurable = config.get("configurable") or {}

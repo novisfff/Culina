@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.ai.runtime.provider import ProviderImageInput
 from app.core.utils import create_id
 from app.models.domain import MediaAsset
+from app.services.ai_contracts.attachments import validate_submitted_attachment_subset
 from app.services.media import MEDIA_GC_DELETING_ENTITY_TYPE, active_media_asset_condition
 from app.services.serializers import serialize_media_reference
 
@@ -74,17 +75,6 @@ def validate_current_attachment_ids(
             else "unknown_media"
         )
     return normalized
-
-
-def validate_submitted_attachment_subset(
-    *,
-    original_media_ids: Sequence[str],
-    submitted_media_ids: Sequence[str],
-) -> None:
-    allowed_ids = {str(media_id).strip() for media_id in original_media_ids if str(media_id).strip()}
-    submitted_ids = {str(media_id).strip() for media_id in submitted_media_ids if str(media_id).strip()}
-    if not submitted_ids.issubset(allowed_ids):
-        raise ValueError("invalid_current_attachment")
 
 
 def normalize_chat_attachments(attachments: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

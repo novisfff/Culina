@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import IngredientQuantityTrackingMode
 from app.models.domain import ShoppingListItem
 from app.schemas.shopping import CreateShoppingListItemRequest, UpdateShoppingListItemRequest

@@ -91,9 +91,9 @@ def rehydrate_media_access_ephemeral(bind: Any, *, family_id: str, payload: Any)
     if getattr(getattr(bind, "dialect", None), "name", None) == "sqlite" and isinstance(
         getattr(bind, "pool", None), StaticPool
     ):
-        from app.ai.workflows.checkpoint import _SQLITE_CHECKPOINT_LOCK
+        from app.services.ai_contracts.locks import SHARED_SQLITE_WRITE_LOCK
 
-        sqlite_lock = _SQLITE_CHECKPOINT_LOCK
+        sqlite_lock = SHARED_SQLITE_WRITE_LOCK
     with sqlite_lock or nullcontext():
         with Session(bind=bind) as db:
             assets = list(

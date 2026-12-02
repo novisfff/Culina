@@ -182,10 +182,14 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
             self.assertIn("安排为今天晚餐", meal_record)
             self.assertIn("未来安排交给 `meal_plan`", meal_record)
 
-            food_profile_record = build_workspace_skill_registry().get("food_profile").manifest.to_catalog_record()
-            self.assertIn("外卖安排", food_profile_record["description"])
-            self.assertIn("安排外卖晚餐", food_profile_record["routeHints"])
-            self.assertIn("把棒约翰意面安排为今天晚餐", food_profile_record["examples"])
+            registry = build_workspace_skill_registry()
+            food_profile_record = registry.get("food_profile").manifest.to_catalog_record()
+            meal_plan_record = registry.get("meal_plan").manifest.to_catalog_record()
+            self.assertNotIn("安排外卖晚餐", food_profile_record["routeHints"])
+            self.assertNotIn("外卖安排", food_profile_record["routeHints"])
+            self.assertNotIn("把棒约翰意面安排为今天晚餐", food_profile_record["examples"])
+            self.assertIn("把棒约翰意面安排为今天晚餐", meal_plan_record["examples"])
+            self.assertIn("把这个外卖安排为今天晚餐并记录已吃", meal_plan_record["examples"])
 
         def test_skill_loader_rejects_skill_without_runtime_contract(self) -> None:
             with tempfile.TemporaryDirectory() as tmp_dir:

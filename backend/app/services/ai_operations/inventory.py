@@ -9,17 +9,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.errors import AIConflictError
 from app.core.enums import InventoryTargetType
 from app.core.utils import utcnow
-from app.ai.tools.catalog.common import entity_media_map
 from app.models.domain import (
     AIMessage,
     IngredientInventoryState,
     InventoryItem,
     InventoryOperation,
 )
-from app.ai.tools.catalog.inventory import inventory_record, inventory_state_record
+from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_contracts.inventory_projections import (
+    entity_media_map,
+    inventory_record,
+    inventory_state_record,
+)
 from app.services.clock import today_for_family
 from app.services.food_inventory import food_canonical_unit, is_food_stock_managed
 from app.services.ingredient_inventory_state import PresenceStateRequiredError
