@@ -1651,6 +1651,45 @@ def test_resolution_tools_only_trust_unambiguous_single_exact_match(tool_name: s
     assert sources["call-res-filter"].entity_versions["ing-egg"] == 4
 
 
+def test_resolution_rejects_missing_match_type_and_filtered_food_types() -> None:
+    # Missing matchType must fail closed
+    missing_mt = trusted_sources_from_tool_output(
+        tool_name="food.batch_resolve",
+        tool_call_id="call-no-mt",
+        family_id="family-ai",
+        output={
+            "results": [
+                {
+                    "name": "酸奶",
+                    "status": "exact",
+                    "candidates": [{"id": "food-yogurt", "name": "酸奶", "rowVersion": 1}],
+                }
+            ]
+        },
+    )
+    assert missing_mt == {}
+
+    # Model-narrowed foodTypes filter cannot auto-trust ambiguous same-name foods
+    filtered = trusted_sources_from_tool_output(
+        tool_name="food.batch_resolve",
+        tool_call_id="call-filtered-types",
+        family_id="family-ai",
+        output={
+            "filteredByFoodTypes": True,
+            "results": [
+                {
+                    "name": "酸奶",
+                    "status": "exact",
+                    "candidates": [
+                        {"id": "food-yogurt-pkg", "name": "酸奶", "matchType": "exact", "rowVersion": 1}
+                    ],
+                }
+            ],
+        },
+    )
+    assert filtered == {}
+
+
 def test_food_serializer_row_version_is_used_for_tool_provenance() -> None:
     sources = trusted_sources_from_tool_output(
         tool_name="food.read_by_id",

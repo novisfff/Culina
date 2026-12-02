@@ -274,6 +274,16 @@ def test_stepwise_image_offloading_in_tool_loop_for_chat_and_responses() -> None
         side_effect="control",
         handler=lambda _c, _p: {"ok": True},
     )
+    recipe_read_tool = ToolDefinition(
+        name="recipe.read_by_id",
+        display_name="读取菜谱",
+        description="读取菜谱",
+        input_schema={"type": "object", "properties": {"id": {"type": "string"}}, "additionalProperties": False},
+        output_schema={"type": "object"},
+        permission="member",
+        side_effect="read",
+        handler=lambda _c, _p: {"item": {"id": "rec-1"}},
+    )
     resolve_tool = ToolDefinition(
         name="ingredient.batch_resolve",
         display_name="批量解析食材",
@@ -286,10 +296,36 @@ def test_stepwise_image_offloading_in_tool_loop_for_chat_and_responses() -> None
     )
 
     # 1. Chat protocol:
-    #    Round 1 calls skill.inject with empty text -> Round 2 MUST KEEP raw image
-    #    Round 2 calls ingredient.batch_resolve (extraction) -> Round 3 MUST OFFLOAD to image_ref
+    #    Round 1 emits transition text + skill.inject -> Round 2 MUST KEEP raw image
+    #    Round 2 calls recipe.read_by_id (existing-entity pre-read) -> Round 3 MUST KEEP raw image
+    #    Round 3 calls ingredient.batch_resolve (extraction) -> Round 4 MUST OFFLOAD to image_ref
     chat_transport = _ScriptedTransport(
         [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse(
+                    [
+                        {"choices": [{"delta": {"content": "好的，我先加载入库技能帮你识别。"}}]},
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call_1",
+                                                "type": "function",
+                                                "function": {"name": "skill_inject", "arguments": '{"skills":["inventory_analysis"]}'},
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        },
+                    ]
+                ),
+            ),
             ProviderResponse(
                 status_code=200,
                 headers={"content-type": "text/event-stream"},
@@ -302,9 +338,9 @@ def test_stepwise_image_offloading_in_tool_loop_for_chat_and_responses() -> None
                                         "tool_calls": [
                                             {
                                                 "index": 0,
-                                                "id": "call_1",
+                                                "id": "call_read",
                                                 "type": "function",
-                                                "function": {"name": "skill_inject", "arguments": '{"skills":["inventory_analysis"]}'},
+                                                "function": {"name": "recipe_read_by_id", "arguments": '{"id":"rec-1"}'},
                                             }
                                         ]
                                     }
@@ -353,23 +389,26 @@ def test_stepwise_image_offloading_in_tool_loop_for_chat_and_responses() -> None
     res = chat_provider.generate_with_tools(
         system="SYS",
         user=user_input,
-        tools=lambda: [skill_tool, resolve_tool],
+        tools=lambda: [skill_tool, recipe_read_tool, resolve_tool],
         tool_handler=lambda _n, _a, _e=None, _id=None: {"ok": True},
     )
     assert res.status == "completed"
-    assert len(chat_transport.calls) == 3
+    assert len(chat_transport.calls) == 4
     r1_wire = json.dumps(chat_transport.calls[0]["json"], ensure_ascii=False)
     r2_wire = json.dumps(chat_transport.calls[1]["json"], ensure_ascii=False)
     r3_wire = json.dumps(chat_transport.calls[2]["json"], ensure_ascii=False)
+    r4_wire = json.dumps(chat_transport.calls[3]["json"], ensure_ascii=False)
     assert b64_marker in r1_wire
     assert "_media_id" not in r1_wire
     assert "_filename" not in r1_wire
-    # Round 2 STILL sees the image after pure skill.inject!
+    # Round 2 STILL sees image even when Round 1 emitted transition text + skill.inject!
     assert b64_marker in r2_wire
-    # Round 3 offloads image after extraction/resolve round!
-    assert b64_marker not in r3_wire
-    assert "media-fridge-42" in r3_wire
-    assert "image_ref" in r3_wire
+    # Round 3 STILL sees image after recipe.read_by_id pre-read!
+    assert b64_marker in r3_wire
+    # Round 4 offloads image after extraction/resolve round!
+    assert b64_marker not in r4_wire
+    assert "media-fridge-42" in r4_wire
+    assert "image_ref" in r4_wire
 
     # 2. Responses protocol: same skill.inject preserve -> resolve offload behavior
     resp_transport = _ScriptedTransport(
@@ -574,6 +613,9 @@ def test_prompt_cache_key_stable_across_turns_and_tool_prefix_strategy_compariso
     assert comparison["baseOnly"]["schemaChars"] < comparison["allStatic"]["schemaChars"]
     assert comparison["coldStartSavingsPct"] > 80.0
     assert comparison["singleSkillAvgSavingsPct"] > 40.0
+    # Verify perSkill tool counts match runtime provider-visible tools (including script tools)
+    meal_plan_defs, _ = manager.tool_definitions(["meal_plan"], ctx_a, MAIN_WORKSPACE_PROFILE.capability_policy)
+    assert comparison["perSkill"]["meal_plan"]["toolCount"] == len(meal_plan_defs)
 
 
 def test_context_assembler_deduplicates_current_turn_with_trailing_empty_assistant_and_image_only_upload() -> None:

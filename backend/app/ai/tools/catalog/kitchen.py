@@ -18,7 +18,7 @@ from app.ai.tools.catalog.inventory import (
 )
 from app.ai.tools.registry import ToolRegistry
 from app.core.enums import AIConversationVisibility
-from app.models.domain import AIConversation, Food, FoodPlanItem, MealLog, MealLogFood, ShoppingListItem
+from app.models.domain import AIConversation, Food, FoodPlanItem, Ingredient, MealLog, MealLogFood, ShoppingListItem
 from app.services.clock import today_for_family
 from app.services.inventory_overview import build_inventory_overview
 
@@ -107,7 +107,22 @@ def _resolve_audience_scope(context: ToolContext) -> str:
     return "family"
 
 
-def _compact_inventory_item(record: dict[str, Any]) -> dict[str, Any]:
+def _compact_inventory_item(
+    record: dict[str, Any],
+    *,
+    expiring_days: int | None = None,
+) -> dict[str, Any]:
+    display_status = record.get("displayStatus")
+    days_until_expiry = record.get("daysUntilExpiry")
+    if display_status == "expiring":
+        # `overview_inventory_record` maps `tone == "warning"` to "expiring",
+        # which also covers non-expiring low-stock presence items. Reclassify
+        # accurately so items without an upcoming expiry date are never labeled
+        # "expiring".
+        if days_until_expiry is None:
+            display_status = "low_stock"
+        elif expiring_days is not None and int(days_until_expiry) > expiring_days:
+            display_status = "low_stock"
     return {
         "id": record.get("id"),
         "sourceType": record.get("sourceType"),
@@ -116,9 +131,9 @@ def _compact_inventory_item(record: dict[str, Any]) -> dict[str, Any]:
         "name": record.get("name"),
         "quantity": record.get("quantity"),
         "unit": record.get("unit"),
-        "displayStatus": record.get("displayStatus"),
+        "displayStatus": display_status,
         "expiryDate": record.get("expiryDate"),
-        "daysUntilExpiry": record.get("daysUntilExpiry"),
+        "daysUntilExpiry": days_until_expiry,
         "rowVersion": record.get("rowVersion"),
     }
 
@@ -242,6 +257,36 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
             .limit(item_limit)
         )
     )
+    shopping_ingredient_ids = sorted(
+        {item.ingredient_id for item in pending_shopping_items if item.ingredient_id}
+    )
+    valid_shopping_ingredient_ids = (
+        set(
+            context.db.scalars(
+                select(Ingredient.id).where(
+                    Ingredient.family_id == context.family_id,
+                    Ingredient.id.in_(shopping_ingredient_ids),
+                )
+            )
+        )
+        if shopping_ingredient_ids
+        else set()
+    )
+    shopping_food_ids = sorted(
+        {item.food_id for item in pending_shopping_items if item.food_id}
+    )
+    valid_shopping_food_ids = (
+        set(
+            context.db.scalars(
+                select(Food.id).where(
+                    Food.family_id == context.family_id,
+                    Food.id.in_(shopping_food_ids),
+                )
+            )
+        )
+        if shopping_food_ids
+        else set()
+    )
 
     return {
         "audienceScope": audience_scope,
@@ -254,15 +299,15 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
             "lowStockCount": len(low_stock_records),
             "foodStockCount": sum(1 for row in non_expired_rows if row.get("source_type") == "food"),
             "expiringItems": [
-                _compact_inventory_item(overview_inventory_record(row))
+                _compact_inventory_item(overview_inventory_record(row), expiring_days=expiring_days)
                 for row in expiring_rows[:item_limit]
             ],
             "lowStockItems": [
-                _compact_inventory_item(record)
+                _compact_inventory_item(record, expiring_days=expiring_days)
                 for record in low_stock_records[:item_limit]
             ],
             "availableHighlights": [
-                _compact_inventory_item(overview_inventory_record(row))
+                _compact_inventory_item(overview_inventory_record(row), expiring_days=expiring_days)
                 for row in non_expired_rows[:item_limit]
             ],
         },
@@ -307,12 +352,22 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
                     "title": item.title,
                     "quantity": float(item.quantity),
                     "unit": item.unit,
-                    "targetType": "food" if item.food_id else ("ingredient" if item.ingredient_id else "free_text"),
-                    "ingredientId": item.ingredient_id,
-                    "foodId": item.food_id,
+                    "targetType": (
+                        "food"
+                        if scoped_food_id
+                        else ("ingredient" if scoped_ingredient_id else "free_text")
+                    ),
+                    "ingredientId": scoped_ingredient_id,
+                    "foodId": scoped_food_id,
                     "rowVersion": row_version_int(item.row_version),
                 }
                 for item in pending_shopping_items
+                for scoped_ingredient_id in (
+                    item.ingredient_id if item.ingredient_id in valid_shopping_ingredient_ids else None,
+                )
+                for scoped_food_id in (
+                    item.food_id if item.food_id in valid_shopping_food_ids else None,
+                )
             ],
         },
     }

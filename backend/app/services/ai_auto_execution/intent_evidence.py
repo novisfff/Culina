@@ -359,6 +359,10 @@ def trusted_sources_from_tool_output(
     if not tool_call_id:
         return {}
     if tool_name in _RESOLUTION_TOOL_NAMES:
+        # Fail closed: narrowed `foodTypes` filters are model-chosen and cannot
+        # disambiguate ambiguous same-name foods on behalf of the user.
+        if output.get("filteredByFoodTypes") is True:
+            return {}
         versions: dict[str, int | str | None] = {}
         values: dict[str, dict[str, Any]] = {}
         for result in output.get("results") or []:
@@ -377,7 +381,7 @@ def trusted_sources_from_tool_output(
             if len(candidates) != 1:
                 continue
             candidate = candidates[0]
-            if candidate.get("matchType") not in {None, "exact"}:
+            if candidate.get("matchType") != "exact":
                 continue
             entity_id = str(candidate.get("id") or "").strip()
             if entity_id:

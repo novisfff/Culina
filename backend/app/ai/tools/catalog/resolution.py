@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool, row_version_int
@@ -149,6 +149,40 @@ def _food_candidate(
     }
 
 
+def _load_exact_entities_by_normalized_names(
+    context: ToolContext,
+    model: type[Ingredient] | type[Food],
+    normalized_names: set[str],
+    *,
+    food_types: set[str] | None = None,
+) -> list[Ingredient] | list[Food]:
+    """Match family entities using Python `_normalized_name` (whitespace-collapsed, casefolded).
+
+    Using a narrow `(id, name)` lookup ensures SQLite and MySQL agree 100% on
+    internal whitespace collapsing (e.g. 'Oat  Milk' == 'Oat Milk') so duplicate
+    names can never bypass exact-uniqueness ambiguity detection.
+    """
+    if not normalized_names:
+        return []
+    id_name_stmt = select(model.id, model.name).where(model.family_id == context.family_id)
+    if model is Food and food_types is not None:
+        id_name_stmt = id_name_stmt.where(Food.type.in_(food_types))
+    matched_ids = [
+        entity_id
+        for entity_id, entity_name in context.db.execute(id_name_stmt).all()
+        if _normalized_name(str(entity_name or "")) in normalized_names
+    ]
+    if not matched_ids:
+        return []
+    load_stmt = select(model).where(
+        model.family_id == context.family_id,
+        model.id.in_(matched_ids),
+    )
+    if model is Food and food_types is not None:
+        load_stmt = load_stmt.where(Food.type.in_(food_types))
+    return list(context.db.scalars(load_stmt))
+
+
 def _resolve_items(
     context: ToolContext,
     payload: dict[str, Any],
@@ -158,9 +192,13 @@ def _resolve_items(
     load_semantic_entities: Callable[[list[str]], list[Ingredient] | list[Food]],
     serialize_candidate: Callable[..., dict[str, Any]],
     search_limit: int | None = None,
+    paginated_filter: bool = False,
 ) -> dict[str, Any]:
     limit = int(payload.get("limitPerItem") or 3)
-    effective_search_limit = max(limit, int(search_limit or limit))
+    # Always fetch at least `limit + 1` rows from hybrid_search so `limitPerItem=1`
+    # still detects ambiguity when multiple matches exist.
+    page_size = max(limit + 1, int(search_limit or 0))
+    max_pages = 5 if paginated_filter else 1
     exact_by_name: dict[str, list[Ingredient | Food]] = {}
     for entity in exact_entities:
         exact_by_name.setdefault(_normalized_name(entity.name), []).append(entity)
@@ -181,33 +219,52 @@ def _resolve_items(
         if not candidates:
             cached = semantic_cache.get(normalized)
             if cached is None:
-                search_result = hybrid_search(
-                    context.db,
-                    family_id=context.family_id,
-                    user_id=context.user_id,
-                    query=name,
-                    scopes=[entity_type],
-                    limit=effective_search_limit,
-                    offset=0,
-                )
-                search_items = [item for item in search_result.items if item.entity_type == entity_type]
-                entities_by_id = {
-                    entity.id: entity
-                    for entity in load_semantic_entities([item.entity_id for item in search_items])
-                }
-                all_matched = [
-                    serialize_candidate(
-                        entities_by_id[item.entity_id],
-                        match_type=(
-                            "exact"
-                            if _normalized_name(entities_by_id[item.entity_id].name) == normalized
-                            else "semantic"
-                        ),
-                        reasons=list(item.match_reason or []) or ["语义候选"],
+                all_matched: list[dict[str, Any]] = []
+                seen_raw_ids: set[str] = set()
+                seen_matched_ids: set[str] = set()
+                for page_idx in range(max_pages):
+                    search_result = hybrid_search(
+                        context.db,
+                        family_id=context.family_id,
+                        user_id=context.user_id,
+                        query=name,
+                        scopes=[entity_type],
+                        limit=page_size,
+                        offset=page_idx * page_size,
                     )
-                    for item in search_items
-                    if item.entity_id in entities_by_id
-                ]
+                    raw_items = list(search_result.items or [])
+                    if not raw_items:
+                        break
+                    search_items = [
+                        item
+                        for item in raw_items
+                        if item.entity_type == entity_type and item.entity_id not in seen_raw_ids
+                    ]
+                    if not search_items:
+                        break
+                    seen_raw_ids.update(item.entity_id for item in search_items)
+                    entities_by_id = {
+                        entity.id: entity
+                        for entity in load_semantic_entities([item.entity_id for item in search_items])
+                    }
+                    for item in search_items:
+                        entity = entities_by_id.get(item.entity_id)
+                        if entity is None or entity.id in seen_matched_ids:
+                            continue
+                        seen_matched_ids.add(entity.id)
+                        all_matched.append(
+                            serialize_candidate(
+                                entity,
+                                match_type=(
+                                    "exact"
+                                    if _normalized_name(entity.name) == normalized
+                                    else "semantic"
+                                ),
+                                reasons=list(item.match_reason or []) or ["语义候选"],
+                            )
+                        )
+                    if len(all_matched) >= limit + 1 or len(raw_items) < page_size:
+                        break
                 semantic_ambiguous = len(all_matched) > 1
                 cached = (all_matched[:limit], semantic_ambiguous)
                 semantic_cache[normalized] = cached
@@ -225,15 +282,8 @@ def _resolve_items(
 
 def ingredient_resolve_candidates(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     names = [str(item["name"]).strip() for item in payload["items"]]
-    normalized_names = list({_normalized_name(name) for name in names})
-    exact_entities = list(
-        context.db.scalars(
-            select(Ingredient).where(
-                Ingredient.family_id == context.family_id,
-                func.lower(func.trim(Ingredient.name)).in_(normalized_names),
-            )
-        )
-    )
+    normalized_names = {_normalized_name(name) for name in names}
+    exact_entities = _load_exact_entities_by_normalized_names(context, Ingredient, normalized_names)
 
     def load(ids: list[str]) -> list[Ingredient]:
         if not ids:
@@ -266,30 +316,21 @@ PURCHASABLE_FOOD_TYPES = {
 
 def purchasable_resolve_candidates(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     names = [str(item["name"]).strip() for item in payload["items"]]
-    normalized_names = list({_normalized_name(name) for name in names})
-    exact_ingredients = list(
-        context.db.scalars(
-            select(Ingredient).where(
-                Ingredient.family_id == context.family_id,
-                func.lower(func.trim(Ingredient.name)).in_(normalized_names),
-            )
-        )
-    )
-    exact_foods = list(
-        context.db.scalars(
-            select(Food).where(
-                Food.family_id == context.family_id,
-                Food.type.in_(PURCHASABLE_FOOD_TYPES),
-                func.lower(func.trim(Food.name)).in_(normalized_names),
-            )
-        )
+    normalized_names = {_normalized_name(name) for name in names}
+    exact_ingredients = _load_exact_entities_by_normalized_names(context, Ingredient, normalized_names)
+    exact_foods = _load_exact_entities_by_normalized_names(
+        context,
+        Food,
+        normalized_names,
+        food_types=PURCHASABLE_FOOD_TYPES,
     )
     exact_by_name: dict[str, list[Ingredient | Food]] = {}
     for entity in [*exact_ingredients, *exact_foods]:
         exact_by_name.setdefault(_normalized_name(entity.name), []).append(entity)
 
     limit = int(payload.get("limitPerItem") or 3)
-    search_limit = max(limit * 4, 20)
+    page_size = max(limit * 4, 20)
+    max_pages = 5
     semantic_cache: dict[str, tuple[list[dict[str, Any]], bool]] = {}
     results: list[dict[str, Any]] = []
     for raw in payload["items"]:
@@ -310,54 +351,74 @@ def purchasable_resolve_candidates(context: ToolContext, payload: dict[str, Any]
         if not candidates:
             cached = semantic_cache.get(normalized)
             if cached is None:
-                search_result = hybrid_search(
-                    context.db,
-                    family_id=context.family_id,
-                    user_id=context.user_id,
-                    query=name,
-                    scopes=["ingredient", "food"],
-                    limit=search_limit,
-                    offset=0,
-                )
-                ingredient_ids = [
-                    item.entity_id for item in search_result.items if item.entity_type == "ingredient"
-                ]
-                food_ids = [item.entity_id for item in search_result.items if item.entity_type == "food"]
-                ingredients_by_id = {
-                    entity.id: entity
-                    for entity in context.db.scalars(
-                        select(Ingredient).where(
-                            Ingredient.family_id == context.family_id,
-                            Ingredient.id.in_(ingredient_ids),
-                        )
-                    )
-                } if ingredient_ids else {}
-                foods_by_id = {
-                    entity.id: entity
-                    for entity in context.db.scalars(
-                        select(Food).where(
-                            Food.family_id == context.family_id,
-                            Food.type.in_(PURCHASABLE_FOOD_TYPES),
-                            Food.id.in_(food_ids),
-                        )
-                    )
-                } if food_ids else {}
                 all_matched: list[dict[str, Any]] = []
-                for item in search_result.items:
-                    entity = (
-                        ingredients_by_id.get(item.entity_id)
-                        if item.entity_type == "ingredient"
-                        else foods_by_id.get(item.entity_id)
+                seen_raw_keys: set[tuple[str, str]] = set()
+                seen_matched_keys: set[tuple[str, str]] = set()
+                for page_idx in range(max_pages):
+                    search_result = hybrid_search(
+                        context.db,
+                        family_id=context.family_id,
+                        user_id=context.user_id,
+                        query=name,
+                        scopes=["ingredient", "food"],
+                        limit=page_size,
+                        offset=page_idx * page_size,
                     )
-                    if entity is None:
-                        continue
-                    match_type = "exact" if _normalized_name(entity.name) == normalized else "semantic"
-                    reasons = list(item.match_reason or []) or ["语义候选"]
-                    all_matched.append(
-                        _ingredient_candidate(entity, match_type=match_type, reasons=reasons)
-                        if isinstance(entity, Ingredient)
-                        else _food_candidate(entity, match_type=match_type, reasons=reasons)
-                    )
+                    raw_items = list(search_result.items or [])
+                    if not raw_items:
+                        break
+                    fresh_items = [
+                        item
+                        for item in raw_items
+                        if (item.entity_type, item.entity_id) not in seen_raw_keys
+                    ]
+                    if not fresh_items:
+                        break
+                    seen_raw_keys.update((item.entity_type, item.entity_id) for item in fresh_items)
+                    ingredient_ids = [
+                        item.entity_id for item in fresh_items if item.entity_type == "ingredient"
+                    ]
+                    food_ids = [item.entity_id for item in fresh_items if item.entity_type == "food"]
+                    ingredients_by_id = {
+                        entity.id: entity
+                        for entity in context.db.scalars(
+                            select(Ingredient).where(
+                                Ingredient.family_id == context.family_id,
+                                Ingredient.id.in_(ingredient_ids),
+                            )
+                        )
+                    } if ingredient_ids else {}
+                    foods_by_id = {
+                        entity.id: entity
+                        for entity in context.db.scalars(
+                            select(Food).where(
+                                Food.family_id == context.family_id,
+                                Food.type.in_(PURCHASABLE_FOOD_TYPES),
+                                Food.id.in_(food_ids),
+                            )
+                        )
+                    } if food_ids else {}
+                    for item in fresh_items:
+                        key = (item.entity_type, item.entity_id)
+                        if key in seen_matched_keys:
+                            continue
+                        entity = (
+                            ingredients_by_id.get(item.entity_id)
+                            if item.entity_type == "ingredient"
+                            else foods_by_id.get(item.entity_id)
+                        )
+                        if entity is None:
+                            continue
+                        seen_matched_keys.add(key)
+                        match_type = "exact" if _normalized_name(entity.name) == normalized else "semantic"
+                        reasons = list(item.match_reason or []) or ["语义候选"]
+                        all_matched.append(
+                            _ingredient_candidate(entity, match_type=match_type, reasons=reasons)
+                            if isinstance(entity, Ingredient)
+                            else _food_candidate(entity, match_type=match_type, reasons=reasons)
+                        )
+                    if len(all_matched) >= limit + 1 or len(raw_items) < page_size:
+                        break
                 cached = (all_matched[:limit], len(all_matched) > 1)
                 semantic_cache[normalized] = cached
             candidates, force_ambiguous = cached
@@ -435,11 +496,16 @@ BATCH_RESOLVE_OUTPUT = {
         "exactCount": {"type": "integer", "minimum": 0},
         "missingNames": {"type": "array", "items": {"type": "string"}},
         "ambiguousNames": {"type": "array", "items": {"type": "string"}},
+        "filteredByFoodTypes": {"type": "boolean"},
     },
 }
 
 
-def _summarize_batch_resolve(raw_results: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarize_batch_resolve(
+    raw_results: list[dict[str, Any]],
+    *,
+    filtered_by_food_types: bool = False,
+) -> dict[str, Any]:
     projected = [
         {
             "name": row["name"],
@@ -448,12 +514,15 @@ def _summarize_batch_resolve(raw_results: list[dict[str, Any]]) -> dict[str, Any
         }
         for row in raw_results
     ]
-    return {
+    summary: dict[str, Any] = {
         "results": projected,
         "exactCount": sum(1 for row in projected if row["status"] == "exact"),
         "missingNames": [row["name"] for row in projected if row["status"] == "missing"],
         "ambiguousNames": [row["name"] for row in projected if row["status"] == "ambiguous"],
     }
+    if filtered_by_food_types:
+        summary["filteredByFoodTypes"] = True
+    return summary
 
 
 def ingredient_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
@@ -471,7 +540,7 @@ def ingredient_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> d
 
 def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     names = [str(item).strip() for item in payload["names"] if str(item).strip()]
-    normalized_names = list({_normalized_name(name) for name in names})
+    normalized_names = {_normalized_name(name) for name in names}
     raw_food_types = payload.get("foodTypes")
     # Food.type is a String(32) column (not SqlEnum); bind plain string values
     # so PyMySQL does not escape StrEnum instances as 'FoodType.PACKAGED'.
@@ -481,13 +550,12 @@ def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[st
         else None
     )
 
-    exact_stmt = select(Food).where(
-        Food.family_id == context.family_id,
-        func.lower(func.trim(Food.name)).in_(normalized_names),
+    exact_entities = _load_exact_entities_by_normalized_names(
+        context,
+        Food,
+        normalized_names,
+        food_types=allowed_types,
     )
-    if allowed_types is not None:
-        exact_stmt = exact_stmt.where(Food.type.in_(allowed_types))
-    exact_entities = list(context.db.scalars(exact_stmt))
 
     def load(ids: list[str]) -> list[Food]:
         if not ids:
@@ -516,8 +584,12 @@ def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[st
         load_semantic_entities=load,
         serialize_candidate=_food_candidate,
         search_limit=max(limit * 4, 20) if allowed_types is not None else limit,
+        paginated_filter=allowed_types is not None,
     )
-    return _summarize_batch_resolve(resolved["results"])
+    return _summarize_batch_resolve(
+        resolved["results"],
+        filtered_by_food_types=allowed_types is not None,
+    )
 
 
 def register_resolution_tools(registry: ToolRegistry) -> None:

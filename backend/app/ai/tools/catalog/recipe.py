@@ -523,8 +523,10 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
             shortage.as_dict() if hasattr(shortage, "as_dict") else dict(shortage)
             for shortage in shortages
         ]
-        shortage_ingredient_ids = {s.get("ingredient_id") for s in shortage_dicts if s.get("ingredient_id")}
-        shortage_ingredient_names = {str(s.get("ingredient_name") or "") for s in shortage_dicts}
+        # `build_cook_inventory_plan` with `allow_partial_deduction=False` appends
+        # to `preview` strictly for satisfied ingredient rows, so counting per
+        # preview row remains accurate even when a recipe references the same
+        # ingredient across multiple rows.
         for plan_item in preview:
             uses_expiring = False
             soonest_expiry_days: int | None = None
@@ -539,18 +541,17 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
                         expiring_priority_score += max(1, 6 - days_left)
             if uses_expiring:
                 expiring_match_count += 1
-            ingredient_id = plan_item.ingredient.id if plan_item.ingredient is not None else None
+            ingredient_id = (
+                plan_item.ingredient.id
+                if plan_item.ingredient is not None and plan_item.ingredient.id in ingredients_by_id
+                else None
+            )
             ingredient_name = (
                 plan_item.ingredient.name
                 if plan_item.ingredient is not None
                 else str(getattr(plan_item.ingredient_item, "ingredient_name", "") or "")
             )
-            is_short = (
-                (ingredient_id is not None and ingredient_id in shortage_ingredient_ids)
-                or ingredient_name in shortage_ingredient_names
-            )
-            if not is_short:
-                matched_ingredient_count += 1
+            matched_ingredient_count += 1
             compact_preview.append(
                 {
                     "ingredientId": ingredient_id,
@@ -565,7 +566,11 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
 
         encoded_shortages = [
             {
-                "ingredientId": shortage.get("ingredient_id"),
+                "ingredientId": (
+                    shortage.get("ingredient_id")
+                    if shortage.get("ingredient_id") in ingredients_by_id
+                    else None
+                ),
                 "ingredientName": str(shortage.get("ingredient_name") or ""),
                 "requiredQuantity": float(shortage.get("required_quantity") or 0),
                 "availableQuantity": float(shortage.get("available_quantity") or 0),

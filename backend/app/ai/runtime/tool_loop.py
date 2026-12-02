@@ -66,6 +66,14 @@ _IMAGE_PRESERVING_PREREAD_TOOLS = frozenset(
         "meal_plan.read_by_id",
         "meal_log.read_recent",
         "meal_log.read_by_id",
+        "recipe.read_by_id",
+        "recipe.search",
+        "recipe.preview_cook",
+        "recipe.batch_preview_cook",
+        "food.read_by_id",
+        "food.search",
+        "ingredient.read_by_id",
+        "ingredient.search",
     }
 )
 
@@ -369,14 +377,13 @@ def run_single_turn_tool_loop(
         messages.extend(tool_result_messages)
         if not images_offloaded:
             pure_preread_round = (
-                not turn_result.text.strip()
-                and bool(turn_result.tool_calls)
+                bool(turn_result.tool_calls)
                 and all(call.name in _IMAGE_PRESERVING_PREREAD_TOOLS for call in turn_result.tool_calls)
             )
             if not pure_preread_round:
-                # Offload raw vision image payloads once the model produces text
-                # or executes a non-routing/extraction tool so subsequent steps
-                # stay strictly append-only without resending base64 pixels.
+                # Offload raw vision image payloads once the model invokes a
+                # non-routing/extraction/resolution/draft tool so subsequent
+                # steps stay strictly append-only without resending base64 pixels.
                 messages = offload_historical_image_blocks(messages)
                 images_offloaded = True
 

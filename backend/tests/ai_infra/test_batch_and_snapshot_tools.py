@@ -862,3 +862,244 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
             self.assertIn("A白菜", expiring_names)
             self.assertIn("B芹菜", expiring_names)
             self.assertLess(expiring_names.index("A白菜"), expiring_names.index("B芹菜"))
+
+    def test_round2_guards_cross_family_low_stock_presence_display_status_recipe_repeat_row_and_pagination(self) -> None:
+        from app.core.enums import IngredientQuantityTrackingMode, InventoryAvailabilityLevel
+        from app.models.domain import IngredientInventoryState
+
+        today = today_for_family(self.family.id)
+        with self.SessionLocal() as db:
+            other_family = Family(id="family-other-r2", name="隔壁R2")
+            other_user = User(id="user-other-r2", username="other_r2", display_name="隔壁R2")
+            db.add_all([other_family, other_user])
+            db.flush()
+
+            foreign_ing = Ingredient(
+                id="ing-foreign-r2",
+                family_id=other_family.id,
+                name="隔壁绝密海鲜",
+                category="海鲜",
+                default_unit="克",
+                unit_conversions=[],
+                default_storage="冷冻",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                notes="",
+                created_by=other_user.id,
+                updated_by=other_user.id,
+            )
+            presence_ing = Ingredient(
+                id="ing-presence-r2",
+                family_id=self.family.id,
+                name="生抽",
+                category="调味品",
+                default_unit="瓶",
+                unit_conversions=[],
+                default_storage="常温",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+                notes="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            egg = self._add_egg_ingredient(db)
+            db.add_all([foreign_ing, presence_ing])
+            db.flush()
+
+            # 1. Cross-family ingredient attached to same-family low-stock batch & shopping item MUST NOT leak
+            db.add_all(
+                [
+                    InventoryItem(
+                        id="inv-cross-low-r2",
+                        family_id=self.family.id,
+                        ingredient_id=foreign_ing.id,
+                        quantity=Decimal("1"),
+                        unit="克",
+                        low_stock_threshold=Decimal("5"),
+                        status=InventoryStatus.FRESH,
+                        purchase_date=today,
+                        expiry_date=today + timedelta(days=20),
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    ),
+                    ShoppingListItem(
+                        id="shop-cross-r2",
+                        family_id=self.family.id,
+                        ingredient_id=foreign_ing.id,
+                        title="待买条目",
+                        quantity=Decimal("1"),
+                        unit="份",
+                        done=False,
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    ),
+                    IngredientInventoryState(
+                        id="state-presence-r2",
+                        family_id=self.family.id,
+                        ingredient_id=presence_ing.id,
+                        availability_level=InventoryAvailabilityLevel.LOW,
+                        updated_by=self.user.id,
+                    ),
+                    InventoryItem(
+                        id="inv-one-egg-r2",
+                        family_id=self.family.id,
+                        ingredient_id=egg.id,
+                        quantity=Decimal("1"),
+                        unit="个",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=today,
+                        expiry_date=today + timedelta(days=10),
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    ),
+                ]
+            )
+
+            # 2. Recipe with 2 rows for the same ingredient (1 satisfied, 1 short) + 1 cross-family ingredient row
+            rec_dup_row = Recipe(
+                id="rec-dup-egg-r2",
+                family_id=self.family.id,
+                title="双份蛋饼",
+                servings=2,
+                prep_minutes=10,
+                difficulty=Difficulty.EASY,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(rec_dup_row)
+            db.flush()
+            db.add_all(
+                [
+                    RecipeIngredient(
+                        id="ri-dup-1-r2",
+                        recipe_id=rec_dup_row.id,
+                        ingredient_id=egg.id,
+                        ingredient_name="鸡蛋",
+                        quantity=Decimal("1"),
+                        unit="个",
+                        sort_order=1,
+                    ),
+                    RecipeIngredient(
+                        id="ri-dup-2-r2",
+                        recipe_id=rec_dup_row.id,
+                        ingredient_id=egg.id,
+                        ingredient_name="鸡蛋",
+                        quantity=Decimal("1"),
+                        unit="个",
+                        sort_order=2,
+                    ),
+                    RecipeIngredient(
+                        id="ri-dup-foreign-r2",
+                        recipe_id=rec_dup_row.id,
+                        ingredient_id=foreign_ing.id,
+                        ingredient_name="占位",
+                        quantity=Decimal("10"),
+                        unit="克",
+                        sort_order=3,
+                    ),
+                ]
+            )
+
+            # 3. Internal multi-space duplicate names + rank-21 paginated foodTypes match
+            oat_1 = Food(
+                id="food-oat-1",
+                family_id=self.family.id,
+                name="Oat  Milk",
+                type=FoodType.PACKAGED,
+                category="饮品",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            oat_2 = Food(
+                id="food-oat-2",
+                family_id=self.family.id,
+                name="Oat   Milk",
+                type=FoodType.READY_MADE,
+                category="饮品",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            rank21_food = Food(
+                id="food-rank-21",
+                family_id=self.family.id,
+                name="第21名盒装豆奶",
+                type=FoodType.PACKAGED,
+                category="饮品",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            takeout_fillers = [
+                Food(
+                    id=f"food-filler-{idx}",
+                    family_id=self.family.id,
+                    name=f"外卖豆奶{idx}",
+                    type=FoodType.TAKEOUT,
+                    category="饮品",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                for idx in range(20)
+            ]
+            db.add_all([oat_1, oat_2, rank21_food, *takeout_fillers])
+            db.commit()
+
+            executor = self._executor(db)
+
+            # Snapshot checks: no foreign low-stock leak, no foreign shopping ingredientId, non-expiring low-stock != "expiring"
+            snap = executor.call("kitchen.read_planning_snapshot", {})
+            self.assertNotIn("隔壁绝密海鲜", str(snap))
+            self.assertNotIn(foreign_ing.id, str(snap))
+            presence_item = next(
+                (item for item in snap["inventory"]["availableHighlights"] if item["name"] == "生抽"),
+                None,
+            )
+            self.assertIsNotNone(presence_item)
+            self.assertIsNone(presence_item["expiryDate"])
+            self.assertNotEqual(presence_item["displayStatus"], "expiring")
+
+            # Batch recipe preview: 1st egg row satisfied, 2nd short -> matchedIngredientCount == 1; foreign shortage ID masked
+            cook_out = executor.call("recipe.batch_preview_cook", {"recipeIds": [rec_dup_row.id]})
+            cook_item = cook_out["items"][0]
+            self.assertEqual(cook_item["matchedIngredientCount"], 1)
+            self.assertEqual(cook_item["shortageCount"], 2)
+            self.assertNotIn(foreign_ing.id, str(cook_out))
+
+            # Internal whitespace duplicate exact match with limitPerItem=1 -> ambiguous!
+            oat_out = executor.call(
+                "food.batch_resolve",
+                {"names": ["Oat Milk"], "limitPerItem": 1},
+            )
+            self.assertEqual(oat_out["results"][0]["status"], "ambiguous")
+            self.assertEqual(oat_out["exactCount"], 0)
+            self.assertEqual(oat_out["ambiguousNames"], ["Oat Milk"])
+
+            # limitPerItem=1 semantic search fetches at least 2 candidates to detect ambiguity
+            # AND foodTypes pagination finds candidate ranked #21 across page 2
+            def paged_search(_db, *, query, scopes, limit, offset=0, **_kwargs):
+                if query == "双语义":
+                    all_items = [
+                        SimpleNamespace(entity_type="food", entity_id=oat_1.id, match_reason=["语义"]),
+                        SimpleNamespace(entity_type="food", entity_id=oat_2.id, match_reason=["语义"]),
+                    ]
+                    return SimpleNamespace(items=all_items[offset : offset + limit])
+                if query == "豆奶":
+                    all_items = [
+                        SimpleNamespace(entity_type="food", entity_id=f"food-filler-{i}", match_reason=["语义"])
+                        for i in range(20)
+                    ] + [
+                        SimpleNamespace(entity_type="food", entity_id=rank21_food.id, match_reason=["语义"])
+                    ]
+                    return SimpleNamespace(items=all_items[offset : offset + limit])
+                return SimpleNamespace(items=[])
+
+            with patch("app.ai.tools.catalog.resolution.hybrid_search", side_effect=paged_search):
+                sem_amb = executor.call("food.batch_resolve", {"names": ["双语义"], "limitPerItem": 1})
+                self.assertEqual(sem_amb["results"][0]["status"], "ambiguous")
+                self.assertEqual(sem_amb["ambiguousNames"], ["双语义"])
+
+                paginated = executor.call(
+                    "food.batch_resolve",
+                    {"names": ["豆奶"], "foodTypes": ["packaged"], "limitPerItem": 1},
+                )
+                self.assertTrue(paginated.get("filteredByFoodTypes"))
+                self.assertEqual(paginated["results"][0]["status"], "candidate")
+                self.assertEqual(paginated["results"][0]["candidates"][0]["id"], rank21_food.id)
