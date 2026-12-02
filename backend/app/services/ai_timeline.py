@@ -11,6 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIConversationEvent, AIMessage
+from app.services.ai_contracts.timeline import (
+    ConversationSnapshot,
+    TimelineEvent,
+    TimelineIntegrityError,
+    reduce_message_snapshot,
+)
 
 
 @dataclass(slots=True)
@@ -514,8 +520,6 @@ class AITimelineService:
     # Read API
     # ------------------------------------------------------------------
     def snapshot(self, *, family_id: str, conversation_id: str) -> ConversationSnapshot:
-        from app.ai.workflows.runner_support.timeline_types import ConversationSnapshot
-
         conversation = self._load_conversation(family_id=family_id, conversation_id=conversation_id)
         messages = list(
             self.db.scalars(
@@ -622,9 +626,6 @@ class AITimelineService:
         event_id: str | None,
         allow_after_terminal: bool,
     ) -> TimelineMutation:
-        from app.ai.workflows.runner_support.timeline_reducer import TimelineIntegrityError, reduce_message_snapshot
-        from app.ai.workflows.runner_support.timeline_types import TimelineEvent
-
         conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
         existing = self._existing_event(
             event_id=event_id,
@@ -712,9 +713,6 @@ class AITimelineService:
         upsert: bool = False,
         allow_after_terminal: bool = False,
     ) -> TimelineMutation:
-        from app.ai.workflows.runner_support.timeline_reducer import TimelineIntegrityError, reduce_message_snapshot
-        from app.ai.workflows.runner_support.timeline_types import TimelineEvent
-
         conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
         existing = self._existing_event(event_id=event_id, family_id=family_id, conversation_id=conversation_id)
         if existing is not None:
@@ -916,8 +914,6 @@ class AITimelineService:
 
     @staticmethod
     def _event_value(event: AIConversationEvent) -> TimelineEvent:
-        from app.ai.workflows.runner_support.timeline_types import TimelineEvent
-
         return TimelineEvent(
             event_id=event.id,
             conversation_id=event.conversation_id,
@@ -967,6 +963,4 @@ def _aggregate_text_from_parts(parts: list[dict[str, Any]] | None) -> str:
 
 
 def _timeline_error(message: str) -> ValueError:
-    from app.ai.workflows.runner_support.timeline_reducer import TimelineIntegrityError
-
     return TimelineIntegrityError(message)

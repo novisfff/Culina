@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.models.domain import Food
 from app.repos.media import get_food_media_map
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest

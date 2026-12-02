@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIConflictError, AutoExecutionBlockRequired
+from app.services.ai_contracts.errors import AIConflictError, AutoExecutionBlockRequired
 from app.core.enums import ActivityAction
 from app.core.utils import utcnow
 from app.models.domain import (

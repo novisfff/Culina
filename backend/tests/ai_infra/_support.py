@@ -1703,7 +1703,7 @@ class AIEvalContext:
         "app.ai.tools.catalog.meal_ideas.today_for_family",
         "app.ai.tools.catalog.meal_plan.today_for_family",
         "app.ai.tools.catalog.recipe.today_for_family",
-        "app.ai.tools.draft_validation.today_for_family",
+        "app.services.ai_contracts.draft_validation.today_for_family",
         "app.services.ai_operations.experience.today_for_family",
         "app.services.ai_operations.inventory.today_for_family",
         "app.services.ai_operations.recipe_cook.today_for_family",
@@ -2001,6 +2001,7 @@ class AIEvalContext:
                 InventoryItem(id="inventory-salmon-eval", family_id=self.owner.family.id, ingredient_id=salmon.id, quantity=Decimal("1"), consumed_quantity=Decimal("0"), unit="块", status=InventoryStatus.FRESH, purchase_date=self.EVAL_TODAY, storage_location="冷藏"),
                 RecipeIngredient(id="recipe-eval-tomato", recipe_id=recipe.id, ingredient_id="ingredient-tomato", ingredient_name="番茄", quantity=Decimal("2"), unit="个", note="", sort_order=0),
                 RecipeIngredient(id="recipe-eval-egg", recipe_id=recipe.id, ingredient_id=egg.id, ingredient_name="鸡蛋", quantity=Decimal("2"), unit="个", note="", sort_order=1),
+                FoodPlanItem(id="plan-eval-yesterday-dinner", family_id=self.owner.family.id, food_id="food-tomato", plan_date=self.EVAL_TODAY - timedelta(days=1), meal_type=MealType.DINNER, status="planned"),
             ])
             db.commit()
             self.aliases = {
@@ -2109,10 +2110,15 @@ class AIEvalContext:
             "inventory.read_expiring_items": {"days": 7},
             "ingredient.search": {"query": "番茄", "limit": 10},
             "ingredient.resolve_candidates": {"items": [{"clientKey": "tomato", "name": "番茄"}], "limitPerItem": 5},
-            "food.search": {"query": "速冻饺子", "limit": 10},
+            "food.search": {"query": "番茄" if case.id == "meal.log_linked_to_plan" else "速冻饺子", "limit": 10},
             "recipe.read_by_id": {"id": subject.get("recipeId") or self.aliases["tomato_egg_recipe"]},
             "food.read_by_id": {"id": subject.get("foodId") or self.aliases["dumpling"]},
             "meal_log.read_by_id": {"id": subject.get("mealLogId") or self.aliases["meal_log"]},
+            "meal_plan.read_existing": {
+                "planDate": (self.EVAL_TODAY - timedelta(days=1)).isoformat() if case.id == "meal.log_linked_to_plan" else today,
+                "mealType": "dinner",
+                "limit": 10,
+            },
             "ingredient.read_by_id": {"id": subject.get("ingredientId") or self.aliases["tomato"]},
             "recipe.preview_cook": {"recipeId": subject.get("recipeId") or self.aliases["tomato_egg_recipe"], "servings": 2},
             "human.request_input": {"question": "请选择具体食物", "inputMode": "choice", "options": [{"id": self.aliases["dumpling"], "label": "速冻饺子"}], "required": True},
@@ -2709,17 +2715,23 @@ class AIEvalContext:
                 }
                 if deduct_stock:
                     food_entry.update({"stockQuantity": "1", "stockUnit": "袋"})
-                payload = {
-                    "draft": {
-                        "draftType": "meal_log",
-                        "schemaVersion": "meal_log.v1",
-                        "date": today,
-                        "mealType": "dinner",
-                        "participantUserIds": [self.owner.user.id],
-                        "foods": [food_entry],
-                        "notes": "评估",
-                    }
+                meal_draft: dict[str, Any] = {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log.v1",
+                    "date": (self.EVAL_TODAY - timedelta(days=1)).isoformat() if case.id == "meal.log_linked_to_plan" else today,
+                    "mealType": "dinner",
+                    "participantUserIds": [self.owner.user.id],
+                    "foods": [food_entry],
+                    "notes": "评估",
                 }
+                if case.id == "meal.log_linked_to_plan":
+                    with self.owner.SessionLocal() as db:
+                        plan_item = db.get(FoodPlanItem, "plan-eval-yesterday-dinner")
+                    if plan_item is None:
+                        raise AssertionError(f"{case.id}: yesterday plan fixture is missing")
+                    meal_draft["planItemId"] = plan_item.id
+                    meal_draft["expectedPlanItemRowVersion"] = int(plan_item.row_version)
+                payload = {"draft": meal_draft}
         elif name == "food_profile.create_draft":
             if case.id in {"food.favorite_explicit", "food.favorite_inferred"}:
                 food_id = str(subject.get("foodId") or self.aliases["tomato_egg_food"])

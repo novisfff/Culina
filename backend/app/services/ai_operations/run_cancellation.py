@@ -9,11 +9,10 @@ from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.ai.workflows.conversation_access import require_ai_run_access
-from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
-from app.ai.workflows.runner_support.human_input_resume import cancelled_human_input_request_parts
-from app.ai.workflows.runner_support.human_input_resume_claim import clear_stream_resume_claim
-from app.ai.workflows.runner_support.run_status import (
+from app.services.ai_contracts.access import require_ai_run_access
+from app.services.ai_contracts.human_input import cancelled_human_input_request_parts
+from app.services.ai_contracts.resume_claims import clear_stream_resume_claim
+from app.services.ai_contracts.run_status import (
     ACTIVE_RUN_STATUSES,
     CANCELLED,
     CANCELLING,
@@ -21,6 +20,7 @@ from app.ai.workflows.runner_support.run_status import (
     WAITING_APPROVAL,
     WAITING_INPUT,
 )
+from app.services.ai_operations.checkpoint_cleanup import delete_graph_checkpoints_for_thread
 from app.core.utils import create_id, utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -629,7 +629,7 @@ def _finalize_waiting_run_cancellation(
             conversation_context["taskState"] = task_state
             conversation_context.pop("activeRunId", None)
             conversation.context = conversation_context
-        SQLAlchemyCheckpointSaver(db).delete_thread(run.conversation_id)
+        delete_graph_checkpoints_for_thread(db, run.conversation_id)
     db.flush()
     return _run_events(db, family_id=run.family_id, run_id=run.id)
 

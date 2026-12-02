@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.models.domain import Recipe
 from app.schemas.recipes import CreateRecipeRequest
 from app.services.ai_operations.common import (
