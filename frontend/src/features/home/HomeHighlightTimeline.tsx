@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { DashboardIcon } from '../../app/shellIcons';
 import { StateBlock } from '../../components/ui-kit';
 import { formatDateTime } from '../../lib/ui';
@@ -23,12 +24,13 @@ export function HomeHighlightTimeline(props: {
   onRetry: () => void;
   onViewAll: () => void;
 }) {
+  const headingId = useId();
   const items = props.viewModel.items.slice(0, props.limit);
   return (
-    <section className="home-question-panel home-highlight-panel" aria-labelledby="home-highlight-title">
+    <section className="home-question-panel home-highlight-panel" aria-labelledby={headingId}>
       <header className="home-question-head">
         <div>
-          <h2 id="home-highlight-title">家里发生了什么</h2>
+          <h2 id={headingId}>家里发生了什么</h2>
         </div>
         <button className="tertiary-button button-compact home-question-head-action" type="button" onClick={props.onViewAll}>
           查看完整记录

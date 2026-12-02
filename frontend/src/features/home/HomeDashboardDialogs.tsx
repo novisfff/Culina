@@ -14,7 +14,6 @@ import type {
   UpdateMealLogPayload,
   VersionedInventoryItemRef,
 } from '../../api/types';
-import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { FoodPlanDetailModal, type FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
 import { FoodPlanDialog } from '../../components/foods/FoodPlanDialog';
 import {
@@ -29,17 +28,14 @@ import {
   type HomeActionCompletionSummary,
   type HomePlanAddFormState,
 } from './useHomeDashboardState';
-import { Avatar, Badge, FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
-import {
-  formatDate,
-  formatDateTime,
-  getFoodCover,
-  MEAL_TYPE_LABELS,
-} from '../../lib/ui';
+import { ActionButton, FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
+import { getFoodCover } from '../../lib/ui';
 import type { DashboardPlanDay } from './homeDashboardModel';
 import { MealCandidateSelector } from '../meals/MealCandidateSelector';
 import {
+  canSubmitWithCandidateResolution,
   deriveCandidatePresentation,
+  type MealCandidateResolution,
   type MealComposerFood,
 } from '../meals/MealComposerModel';
 import { useMealCandidateData } from '../meals/useMealCandidateData';
@@ -94,9 +90,6 @@ type Props = {
   submitHomePlanAdd: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   closeHomePlanAddDialog: () => void;
   isCreatingFoodPlanItem: boolean;
-  homeMealDetail: MealLog | null;
-  homeMealDetailParticipants: Member[];
-  closeHomeMealDetail: () => void;
   selectedActionGroup: InventoryActionGroup | null;
   businessDateKey: string;
   actionDialogBusy: boolean;
@@ -158,6 +151,18 @@ export function HomeDashboardDialogs(props: Props) {
   });
   const planCandidates = planCandidateQuery.candidates;
   const planCandidatesFetched = planCandidateQuery.query.isFetched;
+  const planCandidateErrorMessage =
+    planCandidateQuery.error instanceof Error && planCandidateQuery.error.message.trim()
+      ? planCandidateQuery.error.message
+      : '暂时无法加载可选餐食记录，请重试后再记录。';
+  const planCandidateResolution: MealCandidateResolution = !needsPlanCompleteCandidates
+    ? { status: 'ready' }
+    : planCandidateQuery.isFetching || (!planCandidatesFetched && !planCandidateQuery.query.isError)
+      ? { status: 'loading' }
+      : planCandidateQuery.query.isError
+        ? { status: 'error', message: planCandidateErrorMessage }
+        : { status: 'ready' };
+  const canCompleteWithCandidates = canSubmitWithCandidateResolution(planCandidateResolution);
   const planCandidateIdsKey = planCandidates
     .map((candidate) => `${candidate.meal_log_id}:${candidate.row_version}`)
     .join(',');
@@ -177,7 +182,7 @@ export function HomeDashboardDialogs(props: Props) {
       return;
     }
     // Wait for authoritative candidate fetch (empty list is a valid result).
-    if (!planCandidatesFetched) {
+    if (!planCandidatesFetched || planCandidateQuery.query.isError) {
       return;
     }
     const presentation = deriveCandidatePresentation(planCandidates, homePlanDetailItem.meal_type);
@@ -193,11 +198,15 @@ export function HomeDashboardDialogs(props: Props) {
     homePlanDetailItem?.meal_type,
     planCandidateIdsKey,
     planCandidatesFetched,
+    planCandidateQuery.query.isError,
   ]);
 
   function handleHomePlanDetailComplete(item: FoodPlanItem) {
     if (item.recipe_id) {
       void props.startHomePlanDetailCook(item);
+      return;
+    }
+    if (!canCompleteWithCandidates) {
       return;
     }
     const target =
@@ -211,6 +220,9 @@ export function HomeDashboardDialogs(props: Props) {
   }
 
   function handleHomePlanDetailRecordEaten(item: FoodPlanItem) {
+    if (!canCompleteWithCandidates) {
+      return;
+    }
     const target =
       planCompleteTarget.kind === 'existing'
         ? {
@@ -235,20 +247,38 @@ export function HomeDashboardDialogs(props: Props) {
 
   const planCompleteExtras =
     homePlanDetailItem && needsPlanCompleteCandidates ? (
-      <MealCandidateSelector
-        mode={planCompleteCandidateMode}
-        mealType={homePlanDetailItem.meal_type}
-        candidates={planCandidates}
-        selectedCandidateId={planCompleteSelectedCandidateId}
-        target={planCompleteTarget}
-        draftFoods={planCompleteDraftFoods}
-        disabled={props.isCompletingHomePlanDetail}
-        className="food-plan-detail-candidates"
-        onTargetChange={(target, selectedCandidateId) => {
-          setPlanCompleteTarget(target);
-          setPlanCompleteSelectedCandidateId(selectedCandidateId ?? null);
-        }}
-      />
+      planCandidateResolution.status === 'loading' ? (
+        <div className="home-plan-candidate-status" role="status" aria-live="polite">
+          正在核对当天餐次已有记录…
+        </div>
+      ) : planCandidateResolution.status === 'error' ? (
+        <div className="home-plan-candidate-status is-error" role="alert">
+          <span>{planCandidateResolution.message}</span>
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            type="button"
+            onClick={() => void planCandidateQuery.refetch()}
+          >
+            重试加载候选记录
+          </ActionButton>
+        </div>
+      ) : (
+        <MealCandidateSelector
+          mode={planCompleteCandidateMode}
+          mealType={homePlanDetailItem.meal_type}
+          candidates={planCandidates}
+          selectedCandidateId={planCompleteSelectedCandidateId}
+          target={planCompleteTarget}
+          draftFoods={planCompleteDraftFoods}
+          disabled={props.isCompletingHomePlanDetail}
+          className="food-plan-detail-candidates"
+          onTargetChange={(target, selectedCandidateId) => {
+            setPlanCompleteTarget(target);
+            setPlanCompleteSelectedCandidateId(selectedCandidateId ?? null);
+          }}
+        />
+      )
     ) : null;
 
   useEffect(() => {
@@ -276,6 +306,8 @@ export function HomeDashboardDialogs(props: Props) {
           isEditing={props.isHomePlanDetailEditing}
           isUpdatingPlan={props.isUpdatingHomePlanDetail}
           isCompleting={props.isCompletingHomePlanDetail}
+          completeDisabled={!homePlanDetailItem.recipe_id && !canCompleteWithCandidates}
+          recordEatenDisabled={!canCompleteWithCandidates}
           completeExtras={planCompleteExtras}
           onClose={props.closeHomePlanDetail}
           onChangeForm={props.setHomePlanDetailForm}
@@ -327,11 +359,16 @@ export function HomeDashboardDialogs(props: Props) {
         getDefaultMealType={(food) => food.suitable_meal_types[0] ?? 'dinner'}
         getPlanDateParts={(dateKey) => {
           const day = props.dashboardPlanDays.find((item) => item.date === dateKey);
-          const [, month = '1', date = '1'] = dateKey.split('-');
+          const [year = '2026', month = '1', date = '1'] = dateKey.split('-');
+          const weekday = day
+            ? `周${day.weekday}`
+            : new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(
+                new Date(Number(year), Number(month) - 1, Number(date)),
+              );
           return {
             month: Number(month),
             day: Number(date),
-            weekday: day ? `周${day.weekday}` : dateKey,
+            weekday,
           };
         }}
         normalizeFoodType={(food) => food.type}
@@ -379,93 +416,6 @@ export function HomeDashboardDialogs(props: Props) {
         overlayRootClassName="home-dashboard-overlay-root"
         formId="home-meal-enrichment-overlay-form"
       />
-
-      {props.homeMealDetail && (
-        <WorkspaceOverlayFrame rootClassName="home-dashboard-overlay-root" onClose={props.closeHomeMealDetail}>
-          <WorkspaceModal
-            title="餐食详情"
-            description="这项今天的安排已经完成，下面是本餐记录。"
-            className="dashboard-todo-modal meal-detail-modal"
-            onClose={props.closeHomeMealDetail}
-            footerActions={
-              <FormActions
-                className="dashboard-todo-actions"
-                primaryLabel="知道了"
-                onPrimary={props.closeHomeMealDetail}
-              />
-            }
-          >
-            <div className="dashboard-todo-dialog meal-detail-dialog">
-              <section className="meal-detail-head">
-                <div>
-                  <Badge className="dashboard-done-badge">已完成</Badge>
-                  <h3>{MEAL_TYPE_LABELS[props.homeMealDetail.meal_type]}</h3>
-                  <p>{formatDate(props.homeMealDetail.date)} · {formatDateTime(props.homeMealDetail.created_at)}</p>
-                </div>
-                {props.homeMealDetail.mood && <strong>{props.homeMealDetail.mood}</strong>}
-              </section>
-
-              <section className="meal-detail-section">
-                <span>本餐食物</span>
-                <div className="meal-detail-food-list">
-                  {props.homeMealDetail.food_entries.length > 0 ? (
-                    props.homeMealDetail.food_entries.map((entry) => (
-                      <article key={entry.id} className="meal-detail-food-item">
-                        <div>
-                          <strong>{entry.food_name}</strong>
-                          {entry.note && <p>{entry.note}</p>}
-                        </div>
-                        <Badge>{entry.servings} 份</Badge>
-                      </article>
-                    ))
-                  ) : (
-                    <p className="subtle">这餐没有关联具体食物。</p>
-                  )}
-                </div>
-              </section>
-
-              <section className="meal-detail-section">
-                <span>参与成员</span>
-                <div className="meal-detail-member-row">
-                  {props.homeMealDetailParticipants.length > 0 ? (
-                    props.homeMealDetailParticipants.map((member) => (
-                      <span key={member.id} className="meal-detail-member">
-                        <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} />
-                        {member.display_name}
-                      </span>
-                    ))
-                  ) : (
-                    <p className="subtle">还没有记录参与成员。</p>
-                  )}
-                </div>
-              </section>
-
-              {props.homeMealDetail.notes && (
-                <section className="meal-detail-section">
-                  <span>备注</span>
-                  <p className="meal-detail-note">{props.homeMealDetail.notes}</p>
-                </section>
-              )}
-
-              {props.homeMealDetail.photos.length > 0 && (
-                <section className="meal-detail-section">
-                  <span>照片</span>
-                  <div className="meal-detail-photo-grid">
-                    {props.homeMealDetail.photos.map((photo) => (
-                      <MediaWithPlaceholder
-                        key={photo.id}
-                        src={props.resolveAssetUrl(photo.url)}
-                        alt={photo.alt || photo.name}
-                      />
-                    ))}
-                  </div>
-                </section>
-              )}
-
-            </div>
-          </WorkspaceModal>
-        </WorkspaceOverlayFrame>
-      )}
 
       {selectedExpiryGroup && (
         <InventoryActionDialog

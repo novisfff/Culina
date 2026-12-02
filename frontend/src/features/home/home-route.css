@@ -1,5 +1,7 @@
 /* Home dashboard styles are owned by the Home route entry. */
 @import '../../styles/01-home-dashboard.css' layer(domain);
-/* The home dashboard can open the compact meal recorder and food detail drawer directly. */
+/* The home dashboard can open meal recording, enrichment, food detail/quick-cook, and inventory action dialogs directly. */
 @import '../../styles/13-meal-composer.css' layer(domain);
 @import '../../styles/06-food-detail-overlay.css' layer(domain);
+@import '../../styles/10-inventory-actions.css' layer(domain);
+@import '../../styles/08-meal-log.css' layer(domain);
