@@ -59,6 +59,7 @@ from app.services.ingredient_units import (
 from app.services.inventory_operation_history import (
     canonical_request_hash,
     compute_can_revert,
+    operation_has_retired_legacy_food_stock_line,
     record_food_collection_guard,
     record_ingredient_collection_guard,
     record_operation_line,
@@ -227,7 +228,10 @@ def _resolve_food_shopping_remainder(
     normalized_actual = normalize_unit_label(actual_unit)
     canonical_unit = food_canonical_unit(food)
 
-    if is_free_text_placeholder or normalized_actual == normalized_planned or not canonical_unit:
+    # When food has a canonical unit, a free-text placeholder unit ("份") adopts canonical_unit
+    # (matching exact_ingredient and frontend buildFoodDraft), so cross-unit actual intake
+    # (e.g. planned 2 份 -> 2 盒, actual 1 箱 = 12 盒) converts via food.unit_conversions.
+    if (is_free_text_placeholder and not canonical_unit) or normalized_actual == normalized_planned or not canonical_unit:
         if actual_quantity >= planned_quantity:
             return None, normalized_planned or normalized_actual
         remaining = (planned_quantity - actual_quantity).quantize(
@@ -491,6 +495,9 @@ def _result_from_operation(
             user_id=user_id,
             user_role=user_role,
             now=utcnow(),
+            has_retired_legacy_food_stock=operation_has_retired_legacy_food_stock_line(
+                getattr(operation, "lines", ()) or ()
+            ),
         ),
         summary=summary,
         items=item_results,
@@ -1040,7 +1047,7 @@ def apply_inventory_intake(
             )
             planned_unit = (
                 actual_unit
-                if item.source_kind != "shopping_item" or is_free_text_placeholder
+                if item.source_kind != "shopping_item" or (is_free_text_placeholder and not canonical_unit)
                 else _resolve_food_planned_unit(
                     food=food,
                     shopping=shopping,
@@ -1294,7 +1301,8 @@ def apply_inventory_intake(
             food_id = food.id
             if item.source_kind == "shopping_item":
                 assert shopping is not None
-                if not is_free_text_placeholder:
+                canonical_food_unit = food_canonical_unit(food)
+                if not is_free_text_placeholder or canonical_food_unit:
                     # Validate convertibility (raises structured InventoryIntakeValidationError on mismatch).
                     convert_food_actual_to_planned_unit(
                         food=food,
@@ -1320,10 +1328,10 @@ def apply_inventory_intake(
                     result_label = "stocked"
                 if prepared_item.is_free_text_shopping:
                     _bind_free_text_to_food(shopping, food)
-                    if is_free_text_placeholder:
+                    if is_free_text_placeholder and not canonical_food_unit:
                         shopping.unit = (
                             normalize_unit_label(item.unit)
-                            or food_canonical_unit(food)
+                            or canonical_food_unit
                             or shopping.unit
                         )
                     elif resulting_unit:
@@ -1507,6 +1515,9 @@ def apply_inventory_intake(
             user_id=user_id,
             user_role=user_role,
             now=utcnow(),
+            has_retired_legacy_food_stock=operation_has_retired_legacy_food_stock_line(
+                getattr(operation, "lines", ()) or ()
+            ),
         ),
         summary=summary,
         items=item_results,

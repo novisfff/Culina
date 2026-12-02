@@ -612,6 +612,7 @@ describe('food workspace helpers', () => {
     expect(parseOptionalFoodThreshold('0.5')).toEqual({ value: 0.5, error: null });
     expect(parseOptionalFoodThreshold('0')).toMatchObject({ value: null, error: expect.any(String) });
     expect(parseOptionalFoodThreshold('0.001')).toMatchObject({ value: null, error: expect.any(String) });
+    expect(parseOptionalFoodThreshold('1e21')).toMatchObject({ value: null, error: expect.stringContaining('99999999.99') });
     expect(
       validateFoodDefaultUnitAgainstConversions('', [{ unit: '箱', ratio_to_default: 6 }]),
     ).toContain('默认单位不能为空');

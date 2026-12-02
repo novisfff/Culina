@@ -1,5 +1,9 @@
 """Drop legacy inline stock columns from foods after unified InventoryItem cutover (PR-M2-03).
 
+Contract migration note (Expand -> Switch -> Contract):
+Run this migration only after all application instances have completed the M2-02 Switch cutover
+(so no legacy writer mutates `foods.stock_*` concurrently with MySQL DDL implicit commits).
+
 Revision ID: k4f5a6b7c8d9
 Revises: j3e4f5a6b7c8
 """
@@ -64,14 +68,42 @@ def _find_confirmed_by_fk_names(bind: sa.Connection) -> list[str]:
     return names
 
 
-def _has_confirmed_by_fk(bind: sa.Connection) -> bool:
+def _has_unnamed_confirmed_by_fk(bind: sa.Connection) -> bool:
     if not _table_exists(bind, "foods"):
         return False
     for fk in sa.inspect(bind).get_foreign_keys("foods"):
         constrained = set(fk.get("constrained_columns") or [])
-        if "inventory_last_confirmed_by" in constrained:
+        if "inventory_last_confirmed_by" in constrained and not fk.get("name"):
             return True
     return False
+
+
+def _sqlite_dbapi_in_transaction(bind: sa.Connection) -> bool:
+    try:
+        dbapi_conn = bind.connection.dbapi_connection
+    except Exception:  # noqa: BLE001
+        return bool(bind.in_transaction())
+    return bool(getattr(dbapi_conn, "in_transaction", False))
+
+
+def _sqlite_end_tx(bind: sa.Connection, *, caller_opened_tx: bool, commit: bool) -> None:
+    """Commit or roll back SQLite's active DBAPI transaction cleanly so PRAGMA foreign_keys takes effect."""
+    if not caller_opened_tx:
+        if bind.in_transaction():
+            if commit:
+                bind.commit()
+            else:
+                bind.rollback()
+        return
+    try:
+        dbapi_conn = bind.connection.dbapi_connection
+    except Exception:  # noqa: BLE001
+        dbapi_conn = None
+    if dbapi_conn is not None and getattr(dbapi_conn, "in_transaction", False):
+        if commit:
+            dbapi_conn.commit()
+        else:
+            dbapi_conn.rollback()
 
 
 def _sqlite_requires_foods_rebuild(bind: sa.Connection, columns_to_drop: list[str]) -> bool:
@@ -265,24 +297,25 @@ def _assert_no_cross_family_food_batches(bind: sa.Connection) -> None:
         )
 
 
-def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_columns: set[str]) -> None:
+def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_columns: set[str]) -> set[tuple[str, str]]:
     """Final pre-drop catch-up sync for any legacy inline food stock writes made after M2-01 backfill.
 
     Preserves:
-    1. Ready-like foods with positive stock_quantity (or confirmed-zero stock with confirmation metadata)
-       that have zero inventory_items rows.
+    1. Ready-like foods with non-negative stock_quantity (including explicit 0) that have zero inventory_items rows.
     2. Ready-like foods whose ONLY inventory_items row is the untouched M2-01 deterministic backfill row
        (no consumption/disposal, row_version == 1, no inventory_operation_lines) whose inline legacy stock
-       changed during the rolling upgrade window.
+       changed (or was explicitly cleared to NULL) during the rolling upgrade window.
     Multi-batch or ledger-touched foods treat inventory_items as authoritative and are left untouched.
+    Fails closed before any DML/DDL if legacy stock_unit cannot convert to food.default_unit.
     """
     required_legacy = {"stock_quantity", "stock_unit", "expiry_date", "storage_location"}
     if not required_legacy.issubset(existing_columns) or not _table_exists(bind, "inventory_items"):
-        return
+        return set()
 
     def _opt(col: str) -> str:
         return col if col in existing_columns else f"NULL AS {col}"
 
+    lock_clause = " FOR UPDATE" if bind.dialect.name != "sqlite" else ""
     food_rows = bind.execute(
         sa.text(
             f"""
@@ -307,16 +340,16 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
                 {_opt('updated_by')}
             FROM foods
             WHERE type IN ('readyMade', 'instant', 'packaged')
-            ORDER BY family_id ASC, id ASC
+            ORDER BY family_id ASC, id ASC{lock_clause}
             """
         )
     ).mappings().all()
     if not food_rows:
-        return
+        return set()
 
     existing_batches = bind.execute(
         sa.text(
-            """
+            f"""
             SELECT
                 id,
                 family_id,
@@ -334,7 +367,7 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
             FROM inventory_items
             WHERE target_type = 'food'
               AND food_id IS NOT NULL
-            ORDER BY family_id ASC, food_id ASC, id ASC
+            ORDER BY family_id ASC, food_id ASC, id ASC{lock_clause}
             """
         )
     ).mappings().all()
@@ -357,10 +390,8 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
             ).all()
         }
 
-    now = datetime.now(timezone.utc)
-    inv_table = _inventory_items_table()
-    expected_reconciled: dict[tuple[str, str], tuple[Decimal, datetime | None]] = {}
-
+    # Pre-validate unit convertibility BEFORE any DML or DDL so incompatible legacy stock fails closed cleanly.
+    unit_errors: list[str] = []
     for food in food_rows:
         family_id = str(food["family_id"])
         food_id = str(food["id"])
@@ -369,6 +400,105 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
         raw_qty = food["stock_quantity"]
         if raw_qty is None:
             continue
+        legacy_qty = _quantize(raw_qty)
+        if legacy_qty <= Decimal("0.00"):
+            continue
+        default_unit = str(food["default_unit"] or "").strip()
+        legacy_unit = str(food["stock_unit"] or "").strip()
+        ratio_map = _parse_unit_conversion_map(food["unit_conversions"])
+        det_id = _deterministic_food_batch_id(food_id)
+        will_reconcile_untouched = (
+            len(batches) == 1
+            and str(batches[0]["id"]) == det_id
+            and _quantize(batches[0]["consumed_quantity"] or 0) == Decimal("0.00")
+            and _quantize(batches[0]["disposed_quantity"] or 0) == Decimal("0.00")
+            and int(batches[0]["row_version"] or 1) == 1
+            and str(batches[0]["id"]) not in referenced_item_ids
+        )
+        if not batches or will_reconcile_untouched:
+            if default_unit and legacy_unit and legacy_unit != default_unit:
+                converted = _convert_unit_strict(
+                    legacy_qty,
+                    from_unit=legacy_unit,
+                    to_unit=default_unit,
+                    default_unit=default_unit,
+                    ratio_map=ratio_map,
+                )
+                if converted is None:
+                    unit_errors.append(
+                        f"food={food_id} legacy stock_unit '{legacy_unit}' cannot convert to default_unit '{default_unit}'"
+                    )
+        # Also reject pre-existing positive food batches whose unit cannot convert to food.default_unit.
+        for batch in batches:
+            rem = _quantize(
+                Decimal(str(batch["quantity"] or 0))
+                - Decimal(str(batch["consumed_quantity"] or 0))
+                - Decimal(str(batch["disposed_quantity"] or 0))
+            )
+            batch_unit = str(batch["unit"] or "").strip()
+            if rem > 0 and default_unit and batch_unit and batch_unit != default_unit:
+                if (
+                    _convert_unit_strict(
+                        rem,
+                        from_unit=batch_unit,
+                        to_unit=default_unit,
+                        default_unit=default_unit,
+                        ratio_map=ratio_map,
+                    )
+                    is None
+                ):
+                    unit_errors.append(
+                        f"food={food_id} batch={batch['id']} unit '{batch_unit}' cannot convert to default_unit '{default_unit}'"
+                    )
+    if unit_errors:
+        raise RuntimeError(
+            "Aborting upgrade k4f5a6b7c8d9 before DDL due to unconvertible food stock units: "
+            + "; ".join(unit_errors[:10])
+        )
+
+    now = datetime.now(timezone.utc)
+    inv_table = _inventory_items_table()
+    foods_default_unit_table = sa.table(
+        "foods",
+        sa.column("id", sa.String(64)),
+        sa.column("family_id", sa.String(64)),
+        sa.column("default_unit", sa.String(32)),
+    )
+    expected_reconciled: dict[tuple[str, str], tuple[Decimal, datetime | None, Any, Any]] = {}
+    expected_deleted: set[tuple[str, str]] = set()
+    touched_keys: set[tuple[str, str]] = set()
+
+    for food in food_rows:
+        family_id = str(food["family_id"])
+        food_id = str(food["id"])
+        key = (family_id, food_id)
+        batches = batches_by_key.get(key, [])
+        raw_qty = food["stock_quantity"]
+        det_id = _deterministic_food_batch_id(food_id)
+
+        if raw_qty is None:
+            # If the ONLY batch is an untouched M2-01 deterministic backfill row and legacy stock_quantity
+            # was subsequently cleared to NULL, delete the stale backfill batch so cleared stock isn't resurrected.
+            if len(batches) == 1:
+                only = batches[0]
+                only_id = str(only["id"])
+                if (
+                    only_id == det_id
+                    and _quantize(only["consumed_quantity"] or 0) == Decimal("0.00")
+                    and _quantize(only["disposed_quantity"] or 0) == Decimal("0.00")
+                    and int(only["row_version"] or 1) == 1
+                    and only_id not in referenced_item_ids
+                ):
+                    bind.execute(
+                        inv_table.delete().where(
+                            inv_table.c.id == only_id,
+                            inv_table.c.family_id == family_id,
+                        )
+                    )
+                    expected_deleted.add(key)
+                    touched_keys.add(key)
+            continue
+
         legacy_qty = _quantize(raw_qty)
         if legacy_qty < Decimal("0.00"):
             continue
@@ -393,11 +523,8 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
             if food["default_low_stock_threshold"] is not None
             else Decimal("0.00")
         )
-        det_id = _deterministic_food_batch_id(food_id)
 
         if not batches:
-            if legacy_qty == Decimal("0.00") and confirm_at is None:
-                continue
             target_qty = legacy_qty
             if legacy_qty > 0 and legacy_unit and canonical_unit and legacy_unit != canonical_unit:
                 converted = _convert_unit_strict(
@@ -407,10 +534,17 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
                     default_unit=default_unit or canonical_unit,
                     ratio_map=ratio_map,
                 )
-                if converted is not None:
-                    target_qty = converted
-                else:
-                    canonical_unit = legacy_unit[:32]
+                assert converted is not None
+                target_qty = converted
+            if not default_unit and legacy_unit and "default_unit" in existing_columns:
+                bind.execute(
+                    foods_default_unit_table.update()
+                    .where(
+                        foods_default_unit_table.c.id == food_id,
+                        foods_default_unit_table.c.family_id == family_id,
+                    )
+                    .values(default_unit=legacy_unit[:32])
+                )
             bind.execute(
                 inv_table.insert().values(
                     id=det_id,
@@ -443,7 +577,8 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
                     updated_by=food["updated_by"],
                 )
             )
-            expected_reconciled[key] = (target_qty, confirm_at)
+            expected_reconciled[key] = (target_qty, confirm_at, confirm_by, confirm_source)
+            touched_keys.add(key)
             continue
 
         # Single untouched M2-01 deterministic backfill row: reconcile late legacy inline writes.
@@ -458,29 +593,41 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
                 and only_id not in referenced_item_ids
             ):
                 batch_unit = str(only["unit"] or "").strip() or canonical_unit
+                target_unit = default_unit or batch_unit
                 target_qty = legacy_qty
-                target_unit = batch_unit
-                if legacy_qty > 0 and legacy_unit and batch_unit and legacy_unit != batch_unit:
+                if legacy_qty > 0 and legacy_unit and target_unit and legacy_unit != target_unit:
                     converted = _convert_unit_strict(
                         legacy_qty,
                         from_unit=legacy_unit,
-                        to_unit=batch_unit,
-                        default_unit=default_unit or batch_unit,
+                        to_unit=target_unit,
+                        default_unit=default_unit or target_unit,
                         ratio_map=ratio_map,
                     )
                     if converted is not None:
                         target_qty = converted
-                    else:
+                    elif not default_unit:
                         target_unit = legacy_unit[:32]
+
+                if not default_unit and target_unit and "default_unit" in existing_columns:
+                    bind.execute(
+                        foods_default_unit_table.update()
+                        .where(
+                            foods_default_unit_table.c.id == food_id,
+                            foods_default_unit_table.c.family_id == family_id,
+                        )
+                        .values(default_unit=target_unit[:32])
+                    )
 
                 batch_qty = _quantize(only["quantity"] or 0)
                 batch_expiry = _coerce_date(only["expiry_date"])
                 batch_storage = str(only["storage_location"] or "").strip()
                 batch_confirm_at = _coerce_datetime_utc(only["last_confirmed_at"])
+                batch_confirm_by = only["last_confirmed_by"]
+                batch_confirm_source = only["last_confirmation_source"]
                 resolved_confirm_at = confirm_at if confirm_at is not None else batch_confirm_at
-                resolved_confirm_by = confirm_by if confirm_at is not None else only["last_confirmed_by"]
+                resolved_confirm_by = confirm_by if confirm_at is not None else batch_confirm_by
                 resolved_confirm_source = (
-                    confirm_source if confirm_at is not None else only["last_confirmation_source"]
+                    confirm_source if confirm_at is not None else batch_confirm_source
                 )
 
                 needs_update = (
@@ -489,6 +636,8 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
                     or (legacy_qty > 0 and batch_expiry != legacy_expiry)
                     or (legacy_qty > 0 and legacy_storage and batch_storage != legacy_storage)
                     or resolved_confirm_at != batch_confirm_at
+                    or resolved_confirm_by != batch_confirm_by
+                    or resolved_confirm_source != batch_confirm_source
                 )
                 if needs_update:
                     update_values: dict[str, Any] = {
@@ -513,14 +662,21 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
                         )
                         .values(**update_values)
                     )
-                    expected_reconciled[key] = (target_qty, resolved_confirm_at)
+                    expected_reconciled[key] = (
+                        target_qty,
+                        resolved_confirm_at,
+                        resolved_confirm_by,
+                        resolved_confirm_source,
+                    )
+                    touched_keys.add(key)
 
-    # Conservation verification for every food created/reconciled above before any destructive DDL.
-    if expected_reconciled:
+    # Conservation verification for every food created/reconciled/deleted above before any destructive DDL.
+    if expected_reconciled or expected_deleted:
         verify_rows = bind.execute(
             sa.text(
                 """
-                SELECT family_id, food_id, quantity, consumed_quantity, disposed_quantity, last_confirmed_at
+                SELECT family_id, food_id, quantity, consumed_quantity, disposed_quantity,
+                       last_confirmed_at, last_confirmed_by, last_confirmation_source
                 FROM inventory_items
                 WHERE target_type = 'food'
                   AND food_id IS NOT NULL
@@ -528,9 +684,11 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
             )
         ).mappings().all()
         actual_qty: dict[tuple[str, str], Decimal] = {}
-        actual_confirm: dict[tuple[str, str], datetime | None] = {}
+        actual_confirm: dict[tuple[str, str], tuple[datetime | None, Any, Any]] = {}
+        actual_keys: set[tuple[str, str]] = set()
         for row in verify_rows:
             k = (str(row["family_id"]), str(row["food_id"]))
+            actual_keys.add(k)
             if k not in expected_reconciled:
                 continue
             rem = _quantize(
@@ -540,19 +698,34 @@ def _reconcile_legacy_food_stock_before_drop(bind: sa.Connection, existing_colum
             )
             actual_qty[k] = _quantize(actual_qty.get(k, Decimal("0.00")) + rem)
             dt = _coerce_datetime_utc(row["last_confirmed_at"])
-            if dt is not None and (actual_confirm.get(k) is None or dt > actual_confirm[k]):
-                actual_confirm[k] = dt
+            prev = actual_confirm.get(k)
+            if dt is not None and (prev is None or prev[0] is None or dt >= prev[0]):
+                actual_confirm[k] = (dt, row["last_confirmed_by"], row["last_confirmation_source"])
 
-        for k, (exp_qty, exp_confirm) in expected_reconciled.items():
+        for k in expected_deleted:
+            if k in actual_keys:
+                raise RuntimeError(
+                    f"Pre-drop deletion verification failed for cleared food={k[1]} family={k[0]}"
+                )
+
+        for k, (exp_qty, exp_confirm_at, exp_confirm_by, exp_confirm_source) in expected_reconciled.items():
             got_qty = actual_qty.get(k)
             if got_qty != exp_qty:
                 raise RuntimeError(
                     f"Pre-drop conservation mismatch for food={k[1]} family={k[0]}: expected {exp_qty}, got {got_qty}"
                 )
-            if exp_confirm is not None and actual_confirm.get(k) is None:
-                raise RuntimeError(
-                    f"Pre-drop confirmation mismatch for food={k[1]} family={k[0]}: lost last_confirmed_at"
-                )
+            if exp_confirm_at is not None:
+                got_confirm = actual_confirm.get(k)
+                if got_confirm is None or got_confirm[0] is None:
+                    raise RuntimeError(
+                        f"Pre-drop confirmation mismatch for food={k[1]} family={k[0]}: lost last_confirmed_at"
+                    )
+                if got_confirm[1] != exp_confirm_by or got_confirm[2] != exp_confirm_source:
+                    raise RuntimeError(
+                        f"Pre-drop confirmation metadata mismatch for food={k[1]} family={k[0]}"
+                    )
+
+    return touched_keys
 
 
 def _plan_downgrade_backfill(bind: sa.Connection) -> list[tuple[str, str, dict[str, Any]]]:
@@ -639,6 +812,12 @@ def _plan_downgrade_backfill(bind: sa.Connection) -> list[tuple[str, str, dict[s
         active: list[tuple[Any, Decimal]] = []
         food_unit_error = False
         for batch, rem, batch_unit in raw_active:
+            if canonical_unit and not batch_unit:
+                errors.append(
+                    f"food={food_id} batch={batch['id']} has blank unit and cannot convert to '{canonical_unit}'"
+                )
+                food_unit_error = True
+                continue
             if canonical_unit and batch_unit and batch_unit != canonical_unit:
                 converted = _convert_unit_strict(
                     rem,
@@ -796,9 +975,191 @@ def _snapshot_sqlite_food_references(bind: sa.Connection) -> dict[str, set[tuple
     return snapshot
 
 
+def _refresh_food_search_after_upgrade(
+    bind: sa.Connection,
+    touched_keys: set[tuple[str, str]],
+) -> None:
+    """Refresh stale j3 food search documents & enqueue index jobs for foods with live batch locations."""
+    has_jobs = _table_exists(bind, "search_index_jobs")
+    has_docs = _table_exists(bind, "search_documents")
+    if not has_jobs and not has_docs:
+        return
+    if not _table_exists(bind, "inventory_items"):
+        return
+
+    food_rows = bind.execute(
+        sa.text("SELECT id, family_id, name, default_storage FROM foods")
+    ).mappings().all()
+    if not food_rows:
+        return
+    food_by_key = {
+        (str(row["family_id"]), str(row["id"])): (
+            str(row["name"] or ""),
+            str(row["default_storage"] or "").strip(),
+        )
+        for row in food_rows
+    }
+
+    batch_rows = bind.execute(
+        sa.text(
+            """
+            SELECT id, family_id, food_id, quantity, consumed_quantity, disposed_quantity,
+                   storage_location, purchase_date, created_at
+            FROM inventory_items
+            WHERE target_type = 'food'
+              AND food_id IS NOT NULL
+            ORDER BY family_id ASC, food_id ASC, id ASC
+            """
+        )
+    ).mappings().all()
+    active_by_key: dict[tuple[str, str], list[Any]] = {}
+    for row in batch_rows:
+        rem = _quantize(
+            Decimal(str(row["quantity"] or 0))
+            - Decimal(str(row["consumed_quantity"] or 0))
+            - Decimal(str(row["disposed_quantity"] or 0))
+        )
+        if rem > 0:
+            active_by_key.setdefault((str(row["family_id"]), str(row["food_id"])), []).append(row)
+
+    keys_to_refresh: set[tuple[str, str]] = set(touched_keys)
+    locations_by_key: dict[tuple[str, str], list[str]] = {}
+    for key, batches in active_by_key.items():
+        if key not in food_by_key:
+            continue
+        _name, default_storage = food_by_key[key]
+        newest = max(
+            batches,
+            key=lambda b: (
+                _as_aware_dt(b["created_at"]),
+                _coerce_date(b["purchase_date"]) or date.min,
+                1 if default_storage and str(b["storage_location"] or "").strip() == default_storage else 0,
+                str(b["id"]),
+            ),
+        )
+        ordered_locs: list[str] = []
+        primary_loc = str(newest["storage_location"] or "").strip()
+        if primary_loc:
+            ordered_locs.append(primary_loc)
+        for b in batches:
+            loc = str(b["storage_location"] or "").strip()
+            if loc and loc not in ordered_locs:
+                ordered_locs.append(loc)
+        locations_by_key[key] = ordered_locs
+        if ordered_locs and (len(ordered_locs) > 1 or ordered_locs[0] != default_storage):
+            keys_to_refresh.add(key)
+
+    if not keys_to_refresh:
+        return
+
+    now = datetime.now(timezone.utc)
+    if has_docs:
+        doc_rows = bind.execute(
+            sa.text(
+                """
+                SELECT id, family_id, entity_id, keyword_text, semantic_text, metadata_json
+                FROM search_documents
+                WHERE entity_type = 'food'
+                """
+            )
+        ).mappings().all()
+        docs_table = sa.table(
+            "search_documents",
+            sa.column("id", sa.String(64)),
+            sa.column("keyword_text", sa.Text()),
+            sa.column("semantic_text", sa.Text()),
+            sa.column("metadata_json", sa.JSON()),
+        )
+        for doc in doc_rows:
+            key = (str(doc["family_id"]), str(doc["entity_id"]))
+            if key not in keys_to_refresh or key not in food_by_key:
+                continue
+            _name, default_storage = food_by_key[key]
+            locs = locations_by_key.get(key, [])
+            actual_storage = locs[0] if locs else ""
+            raw_meta = doc["metadata_json"]
+            if isinstance(raw_meta, str):
+                try:
+                    meta = json.loads(raw_meta)
+                except ValueError:
+                    meta = {}
+            elif isinstance(raw_meta, dict):
+                meta = dict(raw_meta)
+            else:
+                meta = {}
+            meta["storage_location"] = actual_storage
+            meta["default_storage"] = default_storage
+            meta["active_storage_locations"] = locs
+            kw = str(doc["keyword_text"] or "")
+            sem = str(doc["semantic_text"] or "")
+            missing_locs = [loc for loc in locs if loc not in kw]
+            if missing_locs:
+                kw = f"{kw} {' '.join(missing_locs)}".strip()
+            missing_sem = [loc for loc in locs if loc not in sem]
+            if missing_sem:
+                sem = f"{sem}\n存放位置：{'、'.join(locs)}".strip()
+            bind.execute(
+                docs_table.update()
+                .where(docs_table.c.id == str(doc["id"]))
+                .values(keyword_text=kw, semantic_text=sem, metadata_json=meta)
+            )
+
+    if has_jobs:
+        existing_queued = {
+            (str(row[0]), str(row[1]))
+            for row in bind.execute(
+                sa.text(
+                    """
+                    SELECT family_id, entity_id
+                    FROM search_index_jobs
+                    WHERE entity_type = 'food'
+                      AND status = 'queued'
+                    """
+                )
+            ).all()
+        }
+        jobs_table = sa.table(
+            "search_index_jobs",
+            sa.column("id", sa.String(64)),
+            sa.column("family_id", sa.String(64)),
+            sa.column("user_id", sa.String(64)),
+            sa.column("status", sa.String(32)),
+            sa.column("entity_type", sa.String(32)),
+            sa.column("entity_id", sa.String(64)),
+            sa.column("target_name", sa.String(255)),
+            sa.column("vector_status", sa.String(32)),
+            sa.column("attempt_count", sa.Integer()),
+            sa.column("created_at", sa.DateTime(timezone=True)),
+            sa.column("updated_at", sa.DateTime(timezone=True)),
+        )
+        for family_id, food_id in sorted(keys_to_refresh):
+            if (family_id, food_id) in existing_queued or (family_id, food_id) not in food_by_key:
+                continue
+            food_name, _default_storage = food_by_key[(family_id, food_id)]
+            digest = hashlib.sha256(f"{family_id}:{food_id}".encode("utf-8")).hexdigest()[:32]
+            bind.execute(
+                jobs_table.insert().values(
+                    id=f"sij-k4-{digest}",
+                    family_id=family_id,
+                    user_id="migration:k4f5a6b7c8d9",
+                    status="queued",
+                    entity_type="food",
+                    entity_id=food_id,
+                    target_name=food_name[:255],
+                    vector_status="pending",
+                    attempt_count=0,
+                    created_at=_bind_datetime(bind, now),
+                    updated_at=_bind_datetime(bind, now),
+                )
+            )
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     caller_opened_tx = bind.in_transaction()
+    caller_had_active_sqlite_tx = (
+        _sqlite_dbapi_in_transaction(bind) if bind.dialect.name == "sqlite" else False
+    )
     if not _table_exists(bind, "foods"):
         return
 
@@ -807,30 +1168,45 @@ def upgrade() -> None:
     if not columns_to_drop:
         return
 
+    needs_sqlite_rebuild = (
+        bind.dialect.name == "sqlite" and _sqlite_requires_foods_rebuild(bind, columns_to_drop)
+    )
+    fk_was_on = (
+        int(bind.exec_driver_sql("PRAGMA foreign_keys").scalar() or 0)
+        if bind.dialect.name == "sqlite"
+        else 0
+    )
+    # Fail closed BEFORE any DML or DDL if SQLite requires a table rebuild inside an already-active
+    # DBAPI transaction while PRAGMA foreign_keys = ON (we cannot disable FKs without committing caller DML).
+    if needs_sqlite_rebuild and fk_was_on == 1 and caller_had_active_sqlite_tx:
+        raise RuntimeError(
+            "Aborting SQLite upgrade k4f5a6b7c8d9 before DDL: foods requires table rebuild, "
+            "and PRAGMA foreign_keys is ON inside an active caller DBAPI transaction. "
+            "Run upgrade outside an explicit DML transaction or with PRAGMA foreign_keys = OFF."
+        )
+
     # 1. Pre-DDL family integrity & final legacy stock reconciliation.
     _assert_no_cross_family_food_batches(bind)
-    _reconcile_legacy_food_stock_before_drop(bind, existing_columns)
+    touched_keys = _reconcile_legacy_food_stock_before_drop(bind, existing_columns)
 
     fk_names = _find_confirmed_by_fk_names(bind)
+    has_unnamed_fk = _has_unnamed_confirmed_by_fk(bind)
     if bind.dialect.name == "sqlite":
-        needs_rebuild = _sqlite_requires_foods_rebuild(bind, columns_to_drop)
-        if not needs_rebuild:
+        if not needs_sqlite_rebuild:
             for col in columns_to_drop:
                 op.execute(f"ALTER TABLE foods DROP COLUMN {col}")
+            _refresh_food_search_after_upgrade(bind, touched_keys)
             return
 
         # Table-level FK on SQLite requires recreating `foods`. We MUST NEVER execute DROP TABLE foods
         # while PRAGMA foreign_keys = ON, because inbound ON DELETE CASCADE / SET NULL on child tables
         # (inventory_items, shopping_list_items, food_plan_items, meal_log_foods) would silently destroy data.
-        fk_was_on = int(bind.exec_driver_sql("PRAGMA foreign_keys").scalar() or 0)
         pre_snapshot = _snapshot_sqlite_food_references(bind)
 
         if fk_was_on == 1:
-            # SQLite silently ignores PRAGMA foreign_keys = OFF inside a transaction.
-            # If we only have SQLAlchemy's autobegin transaction from our own pre-drop sync above
-            # (e.g. Alembic env.py non-transactional SQLite run), commit it cleanly so PRAGMA takes effect.
-            if not caller_opened_tx and bind.in_transaction():
-                bind.commit()
+            # SQLite silently ignores PRAGMA foreign_keys = OFF inside a DBAPI transaction.
+            # Commit our own pre-drop reconciliation above so PRAGMA takes effect cleanly.
+            _sqlite_end_tx(bind, caller_opened_tx=caller_opened_tx, commit=True)
             bind.exec_driver_sql("PRAGMA foreign_keys = OFF")
             fk_now = int(bind.exec_driver_sql("PRAGMA foreign_keys").scalar() or 0)
             if fk_now != 0:
@@ -843,6 +1219,7 @@ def upgrade() -> None:
         naming_convention = {
             "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
         }
+        rebuilt = False
         try:
             with op.batch_alter_table(
                 "foods",
@@ -855,17 +1232,22 @@ def upgrade() -> None:
                     dropped_fks.add(fk_name)
                 if (
                     "inventory_last_confirmed_by" in columns_to_drop
-                    and _has_confirmed_by_fk(bind)
+                    and has_unnamed_fk
                     and LEGACY_CONFIRMED_BY_FK not in dropped_fks
                 ):
                     batch_op.drop_constraint(LEGACY_CONFIRMED_BY_FK, type_="foreignkey")
                 for col in columns_to_drop:
                     batch_op.drop_column(col)
+            rebuilt = True
         finally:
             if fk_was_on == 1:
-                if not caller_opened_tx and bind.in_transaction():
-                    bind.commit()
+                _sqlite_end_tx(bind, caller_opened_tx=caller_opened_tx, commit=rebuilt)
                 bind.exec_driver_sql("PRAGMA foreign_keys = ON")
+                fk_restored = int(bind.exec_driver_sql("PRAGMA foreign_keys").scalar() or 0)
+                if fk_restored != 1 and rebuilt:
+                    raise RuntimeError(
+                        "SQLite upgrade k4f5a6b7c8d9 failed to restore PRAGMA foreign_keys = ON after foods rebuild"
+                    )
 
         fk_violations = bind.exec_driver_sql("PRAGMA foreign_key_check").all()
         if fk_violations:
@@ -877,11 +1259,13 @@ def upgrade() -> None:
             raise RuntimeError(
                 "SQLite foods rebuild altered child-table food references; aborting"
             )
+        _refresh_food_search_after_upgrade(bind, touched_keys)
     else:
         for fk_name in fk_names:
             op.drop_constraint(fk_name, "foods", type_="foreignkey")
         for col in columns_to_drop:
             op.drop_column("foods", col)
+        _refresh_food_search_after_upgrade(bind, touched_keys)
 
 
 def downgrade() -> None:

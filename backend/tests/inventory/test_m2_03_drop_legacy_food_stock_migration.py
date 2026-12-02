@@ -183,21 +183,24 @@ def test_m2_03_migration_upgrade_and_downgrade_roundtrip_sqlite() -> None:
     module = _load_migration_module()
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
 
+    future_early = (date.today() + timedelta(days=15)).isoformat()
+    future_late = (date.today() + timedelta(days=30)).isoformat()
+
     with engine.begin() as conn:
         _create_j3e4_sqlite_tables(conn)
         conn.execute(sa.text("INSERT INTO users (id, username) VALUES ('u-1', 'owner')"))
         conn.execute(sa.text("INSERT INTO families (id, name) VALUES ('f-1', '测试家')"))
         conn.execute(
             sa.text(
-                """
+                f"""
                 INSERT INTO foods (
                     id, family_id, name, type, category, default_unit, default_storage, unit_conversions,
                     expiry_date, stock_quantity, stock_unit, storage_location,
                     inventory_last_confirmed_at, inventory_last_confirmed_by, inventory_confirmation_source
                 ) VALUES (
                     'food-milk', 'f-1', '有机牛奶', 'packaged', '乳品', '盒', '冷藏',
-                    '[{"unit": "箱", "ratio_to_default": 6}]',
-                    '2026-12-10', 8.00, '盒', '冷藏',
+                    '[{{"unit": "箱", "ratio_to_default": 6}}]',
+                    '{future_early}', 8.00, '盒', '冷藏',
                     '2026-12-01 08:00:00', 'u-1', 'manual_reconciliation'
                 )
                 """
@@ -216,10 +219,10 @@ def test_m2_03_migration_upgrade_and_downgrade_roundtrip_sqlite() -> None:
                 """
             )
         )
-        # 2 batches: 2 盒 (exp 2026-12-10, 冷藏) + 1 箱 (=6 盒, exp 2026-12-20, 常温) -> total 8 盒
+        # 2 batches: 2 盒 (exp future_early, 冷藏) + 1 箱 (=6 盒, exp future_late, 常温) -> total 8 盒
         conn.execute(
             sa.text(
-                """
+                f"""
                 INSERT INTO inventory_items (
                     id, family_id, target_type, food_id, quantity, consumed_quantity, disposed_quantity,
                     unit, expiry_date, storage_location, last_confirmed_at, last_confirmed_by,
@@ -227,12 +230,12 @@ def test_m2_03_migration_upgrade_and_downgrade_roundtrip_sqlite() -> None:
                 ) VALUES
                 (
                     'inv-milk-1', 'f-1', 'food', 'food-milk', 2.00, 0.00, 0.00,
-                    '盒', '2026-12-10', '冷藏', '2026-12-01 08:00:00', 'u-1',
+                    '盒', '{future_early}', '冷藏', '2026-12-01 08:00:00', 'u-1',
                     'manual_reconciliation', '2026-12-01', '2026-12-01 08:00:00'
                 ),
                 (
                     'inv-milk-2', 'f-1', 'food', 'food-milk', 1.00, 0.00, 0.00,
-                    '箱', '2026-12-20', '常温', '2026-12-02 09:30:00', 'u-1',
+                    '箱', '{future_late}', '常温', '2026-12-02 09:30:00', 'u-1',
                     'shopping_intake', '2026-12-02', '2026-12-02 09:30:00'
                 )
                 """
@@ -274,7 +277,7 @@ def test_m2_03_migration_upgrade_and_downgrade_roundtrip_sqlite() -> None:
         ).mappings().one()
         assert Decimal(str(milk_row["stock_quantity"])) == Decimal("8.00")
         assert milk_row["stock_unit"] == "盒"
-        assert str(milk_row["expiry_date"]) == "2026-12-10"
+        assert str(milk_row["expiry_date"]) == future_early
         assert milk_row["storage_location"] == "常温"
         assert milk_row["inventory_last_confirmed_at"] is not None
         assert milk_row["inventory_last_confirmed_by"] == "u-1"
@@ -766,28 +769,71 @@ def test_m2_03_sqlite_fk_enforcement_preserves_children_and_fails_closed_in_call
 def test_m2_03_migration_catchup_sync_and_downgrade_guards() -> None:
     module = _load_migration_module()
     engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    future_late = (date.today() + timedelta(days=25)).isoformat()
+    future_extra = (date.today() + timedelta(days=30)).isoformat()
 
     with engine.begin() as conn:
         _create_j3e4_sqlite_tables(conn)
-        conn.execute(sa.text("INSERT INTO users (id, username) VALUES ('u-1', 'owner')"))
+        conn.execute(sa.text("INSERT INTO users (id, username) VALUES ('u-1', 'owner'), ('u-2', 'member')"))
         conn.execute(sa.text("INSERT INTO families (id, name) VALUES ('f-1', '测试家'), ('f-2', '邻居家')"))
         # Food with late inline positive stock & zero batches -> catch-up creates batch before column drop
         conn.execute(
             sa.text(
-                """
+                f"""
                 INSERT INTO foods (
                     id, family_id, name, type, category, default_unit, default_storage, unit_conversions,
                     expiry_date, stock_quantity, stock_unit, storage_location,
                     inventory_last_confirmed_at, inventory_last_confirmed_by, inventory_confirmation_source
                 ) VALUES (
                     'food-late', 'f-1', '晚写入酸奶', 'packaged', '乳品', '盒', '冷藏', '[]',
-                    '2026-12-28', 4.00, '盒', '冷藏',
+                    '{future_late}', 4.00, '盒', '冷藏',
                     '2026-12-02 10:00:00', 'u-1', 'manual_reconciliation'
                 )
                 """
             )
         )
-        # Food with confirmed zero stock & zero batches -> catch-up creates confirmed zero batch
+        # Food with explicit zero stock (without confirmation timestamp) -> preserved as 0, never lost to NULL
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO foods (
+                    id, family_id, name, type, category, default_unit, default_storage, unit_conversions,
+                    expiry_date, stock_quantity, stock_unit, storage_location
+                ) VALUES (
+                    'food-explicit-zero', 'f-1', '明确零库存', 'packaged', '乳品', '盒', '冷藏', '[]',
+                    NULL, 0.00, '盒', '冷藏'
+                )
+                """
+            )
+        )
+        # Food whose untouched M2-01 deterministic batch (5) was cleared to NULL -> stale backfill row deleted
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO foods (
+                    id, family_id, name, type, category, default_unit, default_storage, unit_conversions,
+                    expiry_date, stock_quantity, stock_unit, storage_location
+                ) VALUES (
+                    'food-cleared-null', 'f-1', '已清空库存', 'packaged', '乳品', '盒', '冷藏', '[]',
+                    NULL, NULL, '盒', '冷藏'
+                )
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO inventory_items (
+                    id, family_id, target_type, food_id, quantity, consumed_quantity, disposed_quantity,
+                    unit, expiry_date, storage_location, purchase_date, created_at
+                ) VALUES (
+                    'inv-food-food-cleared-null', 'f-1', 'food', 'food-cleared-null', 5.00, 0.00, 0.00,
+                    '盒', NULL, '冷藏', '2026-12-01', '2026-12-01 08:00:00'
+                )
+                """
+            )
+        )
+        # Food whose confirmation timestamp stayed equal while confirmed_by changed u-1 -> u-2
         conn.execute(
             sa.text(
                 """
@@ -796,9 +842,24 @@ def test_m2_03_migration_catchup_sync_and_downgrade_guards() -> None:
                     expiry_date, stock_quantity, stock_unit, storage_location,
                     inventory_last_confirmed_at, inventory_last_confirmed_by, inventory_confirmation_source
                 ) VALUES (
-                    'food-zero', 'f-1', '已核对空库存', 'packaged', '乳品', '盒', '冷藏', '[]',
-                    NULL, 0.00, '盒', '冷藏',
-                    '2026-12-02 11:00:00', 'u-1', 'manual_reconciliation'
+                    'food-confirm-by', 'f-1', '确认人变更', 'packaged', '乳品', '盒', '冷藏', '[]',
+                    NULL, 2.00, '盒', '冷藏',
+                    '2026-12-02 10:00:00', 'u-2', 'manual_reconciliation'
+                )
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO inventory_items (
+                    id, family_id, target_type, food_id, quantity, consumed_quantity, disposed_quantity,
+                    unit, expiry_date, storage_location, last_confirmed_at, last_confirmed_by,
+                    last_confirmation_source, purchase_date, created_at
+                ) VALUES (
+                    'inv-food-food-confirm-by', 'f-1', 'food', 'food-confirm-by', 2.00, 0.00, 0.00,
+                    '盒', NULL, '冷藏', '2026-12-02 10:00:00', 'u-1',
+                    'manual_reconciliation', '2026-12-01', '2026-12-01 08:00:00'
                 )
                 """
             )
@@ -813,30 +874,46 @@ def test_m2_03_migration_catchup_sync_and_downgrade_guards() -> None:
         ).mappings().one()
         assert Decimal(str(late_batch["quantity"])) == Decimal("4.00")
         assert late_batch["unit"] == "盒"
-        assert str(late_batch["expiry_date"]) == "2026-12-28"
+        assert str(late_batch["expiry_date"]) == future_late
 
         zero_batch = conn.execute(
-            sa.text("SELECT quantity, last_confirmed_at FROM inventory_items WHERE food_id = 'food-zero'")
+            sa.text("SELECT quantity FROM inventory_items WHERE food_id = 'food-explicit-zero'")
         ).mappings().one()
         assert Decimal(str(zero_batch["quantity"])) == Decimal("0.00")
-        assert zero_batch["last_confirmed_at"] is not None
+
+        # Stale deterministic backfill row deleted when legacy stock_quantity was cleared to NULL
+        assert conn.execute(
+            sa.text("SELECT COUNT(*) FROM inventory_items WHERE food_id = 'food-cleared-null'")
+        ).scalar_one() == 0
+
+        # Confirm actor u-1 -> u-2 synced even with identical timestamp
+        assert conn.execute(
+            sa.text("SELECT last_confirmed_by FROM inventory_items WHERE food_id = 'food-confirm-by'")
+        ).scalar_one() == "u-2"
 
         # Insert an unconvertible unit batch -> downgrade fails closed BEFORE DDL
         conn.execute(
             sa.text(
-                """
+                f"""
                 INSERT INTO inventory_items (
                     id, family_id, target_type, food_id, quantity, consumed_quantity, disposed_quantity,
                     unit, expiry_date, storage_location, purchase_date, created_at
                 ) VALUES (
                     'inv-bad-unit', 'f-1', 'food', 'food-late', 2.00, 0.00, 0.00,
-                    '瓶', '2026-12-30', '冷藏', '2026-12-02', '2026-12-02 12:00:00'
+                    '瓶', '{future_extra}', '冷藏', '2026-12-02', '2026-12-02 12:00:00'
                 )
                 """
             )
         )
         with Operations.context(ctx):
             with pytest.raises(RuntimeError, match="cannot convert"):
+                module.downgrade()
+        assert LEGACY_COLUMNS.isdisjoint({col["name"] for col in sa.inspect(conn).get_columns("foods")})
+
+        # Blank-unit positive batch mixed with canonical unit '盒' -> downgrade fails closed BEFORE DDL
+        conn.execute(sa.text("UPDATE inventory_items SET unit = '' WHERE id = 'inv-bad-unit'"))
+        with Operations.context(ctx):
+            with pytest.raises(RuntimeError, match="blank unit"):
                 module.downgrade()
         assert LEGACY_COLUMNS.isdisjoint({col["name"] for col in sa.inspect(conn).get_columns("foods")})
 
@@ -863,8 +940,11 @@ def test_m2_03_migration_catchup_sync_and_downgrade_guards() -> None:
             sa.text("SELECT stock_quantity, expiry_date FROM foods WHERE id = 'food-late'")
         ).mappings().one()
         assert Decimal(str(downgraded["stock_quantity"])) == Decimal("5.00")
-        # Earliest non-expired usable batch (2026-12-28) beats expired 2020-01-01
-        assert str(downgraded["expiry_date"]) == "2026-12-28"
+        # Earliest non-expired usable batch beats expired 2020-01-01
+        assert str(downgraded["expiry_date"]) == future_late
+        # Explicit 0 round-trips back to 0.00 (not NULL), cleared NULL stays NULL
+        assert Decimal(str(conn.execute(sa.text("SELECT stock_quantity FROM foods WHERE id = 'food-explicit-zero'")).scalar_one())) == Decimal("0.00")
+        assert conn.execute(sa.text("SELECT stock_quantity FROM foods WHERE id = 'food-cleared-null'")).scalar_one() is None
 
 
 def test_zero_batch_food_reconciliation_rejected_and_search_indexes_live_batch_location(
@@ -1020,3 +1100,335 @@ def test_ai_food_profile_approval_migrates_legacy_unit_storage_and_populates_bef
         assert validated["before"]["linked_ingredient_name"] == "鲜奶原料"
         assert validated["before"]["default_low_stock_threshold"] == 2.0
         assert validated["before"]["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 6}]
+
+
+def test_m2_03_r2_sqlite_custom_fk_with_catchup_and_reused_conn_fk_check() -> None:
+    module = _load_migration_module()
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+
+    @sa.event.listens_for(engine, "connect")
+    def _set_sqlite_fk(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys = ON")
+        cursor.close()
+
+    with engine.connect() as conn:
+        conn.execute(sa.text("CREATE TABLE users (id VARCHAR(64) PRIMARY KEY, username VARCHAR(64) NOT NULL)"))
+        conn.execute(sa.text("CREATE TABLE families (id VARCHAR(64) PRIMARY KEY, name VARCHAR(120) NOT NULL)"))
+        # Custom-named table-level FK on inventory_last_confirmed_by (not LEGACY_CONFIRMED_BY_FK)
+        conn.execute(
+            sa.text(
+                """
+                CREATE TABLE foods (
+                    id VARCHAR(64) PRIMARY KEY,
+                    family_id VARCHAR(64) NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                    name VARCHAR(120) NOT NULL,
+                    type VARCHAR(32) NOT NULL,
+                    category VARCHAR(120) NOT NULL DEFAULT '',
+                    default_unit VARCHAR(32) NOT NULL DEFAULT '',
+                    default_storage VARCHAR(120) NOT NULL DEFAULT '',
+                    unit_conversions JSON NOT NULL DEFAULT '[]',
+                    expiry_date DATE NULL,
+                    stock_quantity NUMERIC(10, 2) NULL,
+                    stock_unit VARCHAR(32) NOT NULL DEFAULT '',
+                    storage_location VARCHAR(120) NOT NULL DEFAULT '',
+                    inventory_last_confirmed_at DATETIME NULL,
+                    inventory_last_confirmed_by VARCHAR(64) NULL,
+                    inventory_confirmation_source VARCHAR(32) NULL,
+                    CONSTRAINT fk_custom_confirmed_user FOREIGN KEY (inventory_last_confirmed_by) REFERENCES users(id) ON DELETE SET NULL
+                )
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                CREATE TABLE inventory_items (
+                    id VARCHAR(64) PRIMARY KEY,
+                    family_id VARCHAR(64) NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                    target_type VARCHAR(32) NOT NULL DEFAULT 'ingredient',
+                    ingredient_id VARCHAR(64) NULL,
+                    food_id VARCHAR(64) NULL REFERENCES foods(id) ON DELETE CASCADE,
+                    quantity NUMERIC(10, 2) NOT NULL DEFAULT 0,
+                    consumed_quantity NUMERIC(10, 2) NOT NULL DEFAULT 0,
+                    disposed_quantity NUMERIC(10, 2) NOT NULL DEFAULT 0,
+                    unit VARCHAR(32) NOT NULL DEFAULT '',
+                    entered_quantity NUMERIC(10, 2) NULL,
+                    entered_unit VARCHAR(32) NULL,
+                    status VARCHAR(32) NOT NULL DEFAULT 'fresh',
+                    expiry_date DATE NULL,
+                    storage_location VARCHAR(120) NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    low_stock_threshold NUMERIC(10, 2) NULL,
+                    row_version INTEGER NOT NULL DEFAULT 1,
+                    expiry_alert_snoozed_until DATE NULL,
+                    expiry_reviewed_at DATETIME NULL,
+                    expiry_reviewed_by VARCHAR(64) NULL,
+                    last_confirmed_at DATETIME NULL,
+                    last_confirmed_by VARCHAR(64) NULL REFERENCES users(id) ON DELETE SET NULL,
+                    last_confirmation_source VARCHAR(32) NULL,
+                    purchase_date DATE NOT NULL,
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL DEFAULT '2026-12-01 00:00:00',
+                    created_by VARCHAR(64) NULL,
+                    updated_by VARCHAR(64) NULL
+                )
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                CREATE TABLE shopping_list_items (
+                    id VARCHAR(64) PRIMARY KEY,
+                    family_id VARCHAR(64) NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                    food_id VARCHAR(64) NULL REFERENCES foods(id) ON DELETE RESTRICT
+                )
+                """
+            )
+        )
+        conn.execute(sa.text("INSERT INTO users (id, username) VALUES ('u-1', 'owner')"))
+        conn.execute(sa.text("INSERT INTO families (id, name) VALUES ('f-1', '测试家')"))
+        # Zero batches + legacy stock -> triggers catch-up INSERT during upgrade!
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO foods (
+                    id, family_id, name, type, category, default_unit, default_storage, unit_conversions,
+                    expiry_date, stock_quantity, stock_unit, storage_location
+                ) VALUES (
+                    'food-custom-fk', 'f-1', '鲜奶', 'packaged', '乳品', '', '冷藏', '[]',
+                    NULL, 3.00, '盒', '冷藏'
+                )
+                """
+            )
+        )
+        conn.commit()
+
+        # Simulate Alembic env.py logical transaction (no prior DML) with PRAGMA foreign_keys = ON
+        with conn.begin():
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                module.upgrade()
+
+        # Rebuild succeeded, backfilled default_unit + batch, AND PRAGMA foreign_keys is restored to 1
+        assert conn.execute(sa.text("PRAGMA foreign_keys")).scalar_one() == 1
+        assert LEGACY_COLUMNS.isdisjoint({col["name"] for col in sa.inspect(conn).get_columns("foods")})
+        assert conn.execute(sa.text("SELECT default_unit FROM foods WHERE id = 'food-custom-fk'")).scalar_one() == "盒"
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM inventory_items WHERE food_id = 'food-custom-fk'")).scalar_one() == 1
+        # Reused connection STILL enforces foreign keys (rejects orphan shopping_list_items row)
+        with pytest.raises(sa.exc.IntegrityError):
+            conn.execute(sa.text("INSERT INTO shopping_list_items (id, family_id, food_id) VALUES ('bad-shop', 'f-1', 'missing-food')"))
+
+
+def test_m2_03_r2_consume_blank_default_unit_patch_guards_ai_blank_storage_and_freetext_intake(
+    m2_03_api_env: tuple[sessionmaker[Session], TestClient, dict[str, str]],
+) -> None:
+    from app.models.domain import ShoppingListItem
+    from app.schemas.inventory_intake import InventoryIntakeItemRequest, InventoryIntakeRequest
+    from app.services.ai_operations.foods import execute_food_profile_draft
+    from app.services.inventory_intake import apply_inventory_intake
+
+    SessionLocal, client, ids = m2_03_api_env
+
+    # 1. POST /api/foods rejects legacy-only stock_unit/storage_location without default_*
+    legacy_create = client.post(
+        "/api/foods",
+        json={"name": "旧接口酸奶", "type": "packaged", "category": "乳品", "stock_unit": "盒", "storage_location": "冷藏"},
+    )
+    assert legacy_create.status_code == 400
+
+    # 2. Food with blank default_unit + active batch "5 盒" rejects consume "1 箱"
+    with SessionLocal() as db:
+        blank_food = Food(
+            id="food-blank-unit",
+            family_id=ids["family_id"],
+            name="无默认单位牛奶",
+            type=FoodType.PACKAGED.value,
+            category="乳品",
+            default_unit="",
+            default_storage="冷藏",
+            created_by=ids["user_id"],
+            updated_by=ids["user_id"],
+        )
+        db.add(blank_food)
+        db.flush()
+        db.add(
+            InventoryItem(
+                id="inv-blank-unit-1",
+                family_id=ids["family_id"],
+                target_type=InventoryTargetType.FOOD,
+                food_id=blank_food.id,
+                quantity=Decimal("5.00"),
+                consumed_quantity=Decimal("0.00"),
+                disposed_quantity=Decimal("0.00"),
+                unit="盒",
+                storage_location="冷藏",
+                status=InventoryStatus.FRESH,
+                purchase_date=date(2026, 12, 1),
+                created_by=ids["user_id"],
+                updated_by=ids["user_id"],
+            )
+        )
+        db.commit()
+        rv = blank_food.row_version
+
+    bad_consume = client.post(
+        f"/api/foods/{blank_food.id}/stock/consume",
+        json={"expected_row_version": rv, "quantity": 1, "unit": "箱"},
+    )
+    assert bad_consume.status_code == 400
+
+    # 3. PATCH rejects explicit stock_quantity=null clear & stock_unit mismatch
+    null_clear_patch = client.patch(
+        f"/api/foods/{blank_food.id}",
+        json={
+            "name": "无默认单位牛奶",
+            "type": "packaged",
+            "category": "乳品",
+            "stock_quantity": None,
+            "expected_row_version": rv,
+        },
+    )
+    assert null_clear_patch.status_code == 400
+
+    unit_mismatch_patch = client.patch(
+        f"/api/foods/{blank_food.id}",
+        json={
+            "name": "无默认单位牛奶",
+            "type": "packaged",
+            "category": "乳品",
+            "stock_unit": "箱",
+            "expected_row_version": rv,
+        },
+    )
+    assert unit_mismatch_patch.status_code == 400
+
+    # 4. AI update draft clearing default_storage="" persists "" (not silently preserving "冷藏")
+    with SessionLocal() as db:
+        updated = execute_food_profile_draft(
+            db,
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            payload={
+                "draftType": "food_profile",
+                "schemaVersion": "food_profile_operation.v1",
+                "action": "update",
+                "targetId": blank_food.id,
+                "expectedRowVersion": rv,
+                "payload": {
+                    "name": "无默认单位牛奶",
+                    "type": "packaged",
+                    "category": "乳品",
+                    "default_unit": "盒",
+                    "default_storage": "",
+                },
+            },
+        )
+        db.commit()
+        assert updated.default_storage == ""
+
+    # 5. Free-text shopping "2 份" linked to food (default_unit="盒", 1 箱 = 12 盒), actual "1 箱" -> stocked (done=True)
+    with SessionLocal() as db:
+        box_food = Food(
+            id="food-box-12",
+            family_id=ids["family_id"],
+            name="盒装酸奶",
+            type=FoodType.PACKAGED.value,
+            category="乳品",
+            default_unit="盒",
+            default_storage="冷藏",
+            unit_conversions=[{"unit": "箱", "ratio_to_default": 12}],
+            created_by=ids["user_id"],
+            updated_by=ids["user_id"],
+        )
+        shop = ShoppingListItem(
+            id="shop-ft-box",
+            family_id=ids["family_id"],
+            title="盒装酸奶",
+            quantity=Decimal("2.0"),
+            unit="份",
+            done=False,
+            created_by=ids["user_id"],
+            updated_by=ids["user_id"],
+        )
+        db.add_all([box_food, shop])
+        db.commit()
+
+        intake = apply_inventory_intake(
+            db,
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            user_role=UserRole.OWNER,
+            business_date=date(2026, 12, 3),
+            request=InventoryIntakeRequest(
+                client_request_id="req-ft-food-case",
+                intake_date=date(2026, 12, 3),
+                items=[
+                    InventoryIntakeItemRequest(
+                        line_id="line-1",
+                        action="stock_and_fulfill",
+                        source_kind="shopping_item",
+                        shopping_item_id=shop.id,
+                        expected_shopping_item_row_version=shop.row_version,
+                        target_kind="food",
+                        target_id=box_food.id,
+                        expected_food_row_version=box_food.row_version,
+                        actual_quantity=Decimal("1"),
+                        unit="箱",
+                        storage_location="冷藏",
+                    )
+                ],
+            ),
+        )
+        db.commit()
+        assert intake.items[0].result == "stocked"
+        db.refresh(shop)
+        assert shop.done is True
+        assert shop.unit == "盒"
+
+        # 6. Search document orders primary_storage_location first ("冷冻" newer than earlier-expiring "冷藏")
+        db.add(
+            InventoryItem(
+                id="inv-search-older-cold",
+                family_id=ids["family_id"],
+                target_type=InventoryTargetType.FOOD,
+                food_id=box_food.id,
+                quantity=Decimal("1.00"),
+                consumed_quantity=Decimal("0.00"),
+                disposed_quantity=Decimal("0.00"),
+                unit="盒",
+                expiry_date=date.today() + timedelta(days=2),
+                storage_location="冷藏",
+                status=InventoryStatus.FRESH,
+                purchase_date=date(2026, 12, 1),
+                created_at=datetime(2026, 12, 1, 8, 0, tzinfo=UTC),
+                created_by=ids["user_id"],
+                updated_by=ids["user_id"],
+            )
+        )
+        db.add(
+            InventoryItem(
+                id="inv-search-newer-frozen",
+                family_id=ids["family_id"],
+                target_type=InventoryTargetType.FOOD,
+                food_id=box_food.id,
+                quantity=Decimal("1.00"),
+                consumed_quantity=Decimal("0.00"),
+                disposed_quantity=Decimal("0.00"),
+                unit="盒",
+                expiry_date=date.today() + timedelta(days=30),
+                storage_location="冷冻",
+                status=InventoryStatus.FROZEN,
+                purchase_date=date(2026, 12, 3),
+                created_at=datetime(2026, 12, 3, 20, 0, tzinfo=UTC),
+                created_by=ids["user_id"],
+                updated_by=ids["user_id"],
+            )
+        )
+        db.commit()
+        summary = load_food_stock_summary(db, family_id=ids["family_id"], food=box_food)
+        doc = build_food_search_document(box_food, stock_summary=summary)
+        assert doc.metadata_json["storage_location"] == "冷冻"
+        assert doc.metadata_json["active_storage_locations"][0] == "冷冻"
+        assert "冷藏" in doc.metadata_json["active_storage_locations"]

@@ -2502,6 +2502,94 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
+  it('uses before.default_unit when update draft omits default_unit, blocks conflicts against before.unit_conversions, resolves linked_ingredient via loader, and preserves legacy stock warning while editing', async () => {
+    // 1. Update draft omits default_unit while updating unit_conversions -> succeeds via before.default_unit
+    const pendingUpdate = foodProfileApproval();
+    pendingUpdate.initial_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile_operation.v1',
+        action: 'update',
+        targetId: 'food-yogurt',
+        expectedRowVersion: 2,
+        before: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          default_unit: '盒',
+          default_storage: '冷藏',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+        },
+        payload: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 12 }],
+          linked_ingredient_id: 'ing-loaded',
+          stock_quantity: 2,
+        },
+      },
+    };
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const loader = vi.fn().mockResolvedValue([{ id: 'ing-loaded', label: '有机鲜奶' }]);
+    const rendered = await renderWithQuery(
+      <ApprovalPanel approval={pendingUpdate} resourceOptionLoader={loader} onDecision={decideSpy} />,
+    );
+    await flushAsync();
+    // Newly linked ingredient resolves via resourceOptionLoader instead of raw ID
+    expect(rendered.container.textContent).toContain('有机鲜奶');
+    expect(rendered.container.textContent).toContain('旧版库存字段不会写入');
+
+    // Editing notes preserves the legacy-stock warning banner
+    const noteField = Array.from(rendered.container.querySelectorAll<HTMLTextAreaElement>('.ai-food-profile-draft-editor textarea.text-input')).at(-1);
+    changeInput(noteField as HTMLTextAreaElement, '只改备注');
+    expect(rendered.container.textContent).toContain('旧版库存字段不会写入');
+
+    // Clicking approve succeeds (no false "默认单位不能为空" error)
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    rendered.unmount();
+
+    // 2. Reverse conflict: payload changes default_unit to match before.unit_conversions -> blocked before submit
+    const conflictDraft = foodProfileApproval();
+    conflictDraft.initial_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile_operation.v1',
+        action: 'update',
+        targetId: 'food-yogurt',
+        expectedRowVersion: 2,
+        before: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          default_unit: '盒',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+        },
+        payload: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          default_unit: '箱',
+        },
+      },
+    };
+    const conflictSpy = vi.fn().mockResolvedValue(undefined);
+    const conflictRendered = await renderWithQuery(
+      <ApprovalPanel approval={conflictDraft} onDecision={conflictSpy} />,
+    );
+    await act(async () => {
+      conflictRendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(conflictRendered.container.querySelector('[role="alert"]')?.textContent).toContain('不能与现有换算单位重复');
+    expect(conflictSpy).not.toHaveBeenCalled();
+    conflictRendered.unmount();
+  });
+
   it('renders ingredient profile updates with structured before/after fields', async () => {
     const pending = approval({
       approval_type: 'ingredient.update',

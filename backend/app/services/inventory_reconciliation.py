@@ -81,6 +81,7 @@ from app.services.inventory_confirmation import (
 from app.services.inventory_operation_history import (
     canonical_request_hash,
     compute_can_revert,
+    operation_has_retired_legacy_food_stock_line,
     record_food_collection_guard,
     record_ingredient_collection_guard,
     record_operation_line,
@@ -584,6 +585,9 @@ def _result_from_operation(
             user_id=user_id,
             user_role=user_role,
             now=utcnow(),
+            has_retired_legacy_food_stock=operation_has_retired_legacy_food_stock_line(
+                getattr(operation, "lines", ()) or ()
+            ),
         ),
         summary=summary,
     )
@@ -1994,6 +1998,9 @@ def apply_inventory_reconciliation(
             user_id=user_id,
             user_role=user_role,
             now=utcnow(),
+            has_retired_legacy_food_stock=operation_has_retired_legacy_food_stock_line(
+                getattr(operation, "lines", ()) or ()
+            ),
         ),
         summary=summary,
     )

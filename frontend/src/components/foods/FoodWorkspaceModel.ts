@@ -139,9 +139,10 @@ function roundDecimalHalfUp2(raw: string): number | null {
   const match = raw.match(/^\+?(\d+)(?:\.(\d+))?$/);
   if (!match) {
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 99999999.99) return null;
     // Normalize scientific notation or leading-dot decimals via fixed precision string.
     const fixed = parsed.toFixed(6);
+    if (!/^\d+(?:\.\d+)?$/.test(fixed)) return null;
     return roundDecimalHalfUp2(fixed);
   }
   const intPart = match[1];
@@ -165,6 +166,9 @@ export function parseOptionalFoodThreshold(value: string): { value: number | nul
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return { value: null, error: '默认低库存提醒值必须大于 0。' };
+  }
+  if (parsed > 99999999.99) {
+    return { value: null, error: '默认低库存提醒值需在 0.01 到 99999999.99 之间。' };
   }
   const normalizedInput = trimmed.startsWith('.') ? `0${trimmed}` : trimmed;
   const quantized = roundDecimalHalfUp2(normalizedInput);

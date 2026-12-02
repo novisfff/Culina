@@ -9,6 +9,8 @@ import {
   ApprovalComboboxField,
   ApprovalMultiSelectField,
   ApprovalSelectField,
+  type AiResourceOption,
+  type AiResourceOptionLoader,
 } from '../../AiApprovalFields';
 import { asText, draftNumberInputValue } from '../../aiDraftValueUtils';
 import { formatFoodStockAmount } from '../../../../lib/foodStockQuantity';
@@ -199,11 +201,17 @@ function thresholdLabel(value: unknown, unit: string) {
 function resolveIngredientName(
   ingredientId: string,
   ingredients: readonly Ingredient[] | undefined,
+  ingredientOptions: readonly AiResourceOption[] | undefined,
+  loadedIngredientOptions: readonly AiResourceOption[] | undefined,
   before: Record<string, unknown>,
 ) {
   if (!ingredientId) return '未关联';
   const matched = ingredients?.find((entry) => entry.id === ingredientId);
   if (matched?.name) return matched.name;
+  const matchedOption = ingredientOptions?.find((entry) => entry.id === ingredientId);
+  if (matchedOption?.label) return matchedOption.label;
+  const matchedLoaded = loadedIngredientOptions?.find((entry) => entry.id === ingredientId);
+  if (matchedLoaded?.label) return matchedLoaded.label;
   const beforeId = asText(before.linked_ingredient_id).trim();
   const beforeName = asText(before.linked_ingredient_name).trim();
   if (beforeId === ingredientId && beforeName) return beforeName;
@@ -222,6 +230,8 @@ function summaryItems(
     action: string;
     includeLegacyStock?: boolean;
     ingredients?: readonly Ingredient[];
+    ingredientOptions?: readonly AiResourceOption[];
+    loadedIngredientOptions?: readonly AiResourceOption[];
   },
 ) {
   const isUpdate = options.action === 'update' && Object.keys(before).length > 0;
@@ -238,9 +248,21 @@ function summaryItems(
   const currentConversions = formatUnitConversions(record.unitConversions, record.defaultUnit);
   const showConversions = record.unitConversions.length > 0 || (beforeConversions != null && beforeConversions !== currentConversions);
 
-  const currentLinked = resolveIngredientName(record.linkedIngredientId, options.ingredients, before);
+  const currentLinked = resolveIngredientName(
+    record.linkedIngredientId,
+    options.ingredients,
+    options.ingredientOptions,
+    options.loadedIngredientOptions,
+    before,
+  );
   const beforeLinked = isUpdate && hasAnyKey(before, ['linked_ingredient_id'])
-    ? resolveIngredientName(asText(before.linked_ingredient_id).trim(), options.ingredients, before)
+    ? resolveIngredientName(
+        asText(before.linked_ingredient_id).trim(),
+        options.ingredients,
+        options.ingredientOptions,
+        options.loadedIngredientOptions,
+        before,
+      )
     : null;
   const showLinked = Boolean(record.linkedIngredientId) || (beforeLinked != null && beforeLinked !== currentLinked);
   const showThreshold = Boolean(currentThreshold) || (beforeThreshold != null && beforeThreshold !== (currentThreshold ?? '未设置'));
@@ -325,6 +347,8 @@ export function AiFoodProfileDraftView(props: {
   status: AiApprovalRequest['status'];
   categoryOptions: Array<{ value: string; label: string; description?: string }>;
   ingredients?: readonly Ingredient[];
+  ingredientOptions?: readonly AiResourceOption[];
+  onLoadResourceOptions?: AiResourceOptionLoader;
   onDraftChange: (next: Record<string, unknown>) => void;
 }) {
   const action = asText(props.draft.action);
@@ -335,6 +359,15 @@ export function AiFoodProfileDraftView(props: {
 
   const externalThresholdText = record.defaultLowStockThreshold == null ? '' : String(record.defaultLowStockThreshold);
   const [thresholdInput, setThresholdInput] = useState(externalThresholdText);
+  const [loadedIngredientOptions, setLoadedIngredientOptions] = useState<AiResourceOption[]>([]);
+  const currentlyHasLegacyStock = record.legacyStockQuantity != null || Boolean(record.legacyExpiryDate);
+  const [hadLegacyStockFields, setHadLegacyStockFields] = useState(currentlyHasLegacyStock);
+
+  useEffect(() => {
+    if (currentlyHasLegacyStock) {
+      setHadLegacyStockFields(true);
+    }
+  }, [currentlyHasLegacyStock]);
 
   useEffect(() => {
     setThresholdInput((current) => {
@@ -347,13 +380,37 @@ export function AiFoodProfileDraftView(props: {
     });
   }, [externalThresholdText]);
 
+  const linkedIdsToResolve = [record.linkedIngredientId, asText(before.linked_ingredient_id).trim()].filter(Boolean);
+  const hasUnresolvedLinkedIngredient = linkedIdsToResolve.some((id) => {
+    if (props.ingredients?.some((entry) => entry.id === id)) return false;
+    if (props.ingredientOptions?.some((entry) => entry.id === id)) return false;
+    if (loadedIngredientOptions.some((entry) => entry.id === id)) return false;
+    const beforeId = asText(before.linked_ingredient_id).trim();
+    const beforeName = asText(before.linked_ingredient_name).trim();
+    if (beforeId === id && beforeName) return false;
+    return true;
+  });
+
+  useEffect(() => {
+    if (!hasUnresolvedLinkedIngredient || !props.onLoadResourceOptions) return;
+    let active = true;
+    void props.onLoadResourceOptions('ingredient', { query: '', offset: 0, limit: 200 }).then((options) => {
+      if (active && Array.isArray(options) && options.length > 0) {
+        setLoadedIngredientOptions(options);
+      }
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [hasUnresolvedLinkedIngredient, props.onLoadResourceOptions]);
+
   const thresholdValidation = parseOptionalFoodThreshold(thresholdInput);
   const unitConversionError = isReadyLikeFoodProfileType(record.type)
     ? validateFoodDefaultUnitAgainstConversions(record.defaultUnit, record.unitConversions)
     : null;
   const hasPendingLegacyStockFields =
     props.status === 'pending'
-    && (record.legacyStockQuantity != null || Boolean(record.legacyExpiryDate));
+    && (currentlyHasLegacyStock || hadLegacyStockFields);
 
   const updatePayload = (patch: Record<string, unknown>) => {
     if (action) {
@@ -379,6 +436,8 @@ export function AiFoodProfileDraftView(props: {
     action: currentAction,
     includeLegacyStock: props.status !== 'pending',
     ingredients: props.ingredients,
+    ingredientOptions: props.ingredientOptions,
+    loadedIngredientOptions,
   });
 
   const renderSummaryDetails = () => (

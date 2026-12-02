@@ -106,7 +106,7 @@ def execute_food_profile_draft(
             food_id=target_id,
             payload=food_in,
             before_update_check=_check_row_version,
-            preserve_ready_storage_when_blank=True,
+            preserve_ready_storage_when_blank=False,
             activity_summary=lambda food: f"AI 更新食物资料 {food.name}",
         )
     except FoodNotFoundError as exc:

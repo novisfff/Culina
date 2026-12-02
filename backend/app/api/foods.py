@@ -521,6 +521,18 @@ def _reject_legacy_food_stock_create_intent(payload: CreateFoodRequest) -> None:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="食物资料接口不再写入库存数量或到期日，请先保存食物资料后再前往库存入库",
         )
+    legacy_unit = str(extra.get("stock_unit") or "").strip()
+    if legacy_unit and "default_unit" not in payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请使用 default_unit 设置食物默认单位，不再通过旧字段 stock_unit 写入",
+        )
+    legacy_storage = str(extra.get("storage_location") or "").strip()
+    if legacy_storage and "default_storage" not in payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请使用 default_storage 设置食物默认存放位置，不再通过旧字段 storage_location 写入",
+        )
 
 
 def _reject_legacy_food_stock_update_intent(
@@ -531,9 +543,11 @@ def _reject_legacy_food_stock_update_intent(
     payload: UpdateFoodRequest,
 ) -> None:
     extra = payload.model_extra or {}
-    has_qty = "stock_quantity" in extra and extra.get("stock_quantity") is not None
-    has_expiry = "expiry_date" in extra and extra.get("expiry_date") not in (None, "")
-    if not has_qty and not has_expiry:
+    has_qty_key = "stock_quantity" in extra
+    has_expiry_key = "expiry_date" in extra
+    has_unit_key = "stock_unit" in extra and "default_unit" not in payload.model_fields_set
+    has_storage_key = "storage_location" in extra and "default_storage" not in payload.model_fields_set
+    if not (has_qty_key or has_expiry_key or has_unit_key or has_storage_key):
         return
     current_summary = load_food_stock_summary(
         db,
@@ -541,31 +555,58 @@ def _reject_legacy_food_stock_update_intent(
         food=food,
         current_read=True,
     )
-    if has_qty:
-        try:
-            submitted_qty = Decimal(str(extra["stock_quantity"])).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_UP,
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作") from exc
+    if has_qty_key:
+        raw_qty = extra["stock_quantity"]
         current_qty = (
             current_summary.total_quantity.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if current_summary.has_batches and current_summary.total_quantity is not None
             else None
         )
-        if current_qty is None or submitted_qty != current_qty:
-            raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
-    if has_expiry:
+        if raw_qty is None:
+            if current_qty is not None:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+        else:
+            try:
+                submitted_qty = Decimal(str(raw_qty)).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作") from exc
+            if current_qty is None or submitted_qty != current_qty:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+    if has_expiry_key:
         raw_exp = extra["expiry_date"]
-        submitted_exp = raw_exp.isoformat() if hasattr(raw_exp, "isoformat") else str(raw_exp).strip()[:10]
         current_exp = (
             current_summary.earliest_expiry_date.isoformat()
             if current_summary.has_batches and current_summary.earliest_expiry_date is not None
             else None
         )
-        if submitted_exp != current_exp:
-            raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+        if raw_exp in (None, ""):
+            if current_exp is not None:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+        else:
+            submitted_exp = raw_exp.isoformat() if hasattr(raw_exp, "isoformat") else str(raw_exp).strip()[:10]
+            if submitted_exp != current_exp:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+    if has_unit_key:
+        submitted_unit = str(extra.get("stock_unit") or "").strip()
+        current_unit = (
+            current_summary.unit or (food.default_unit or "")
+            if current_summary.has_batches
+            else (food.default_unit or "")
+        ).strip()
+        if submitted_unit != current_unit:
+            raise FoodWriteValidationError("食物资料接口不再通过旧字段 stock_unit 修改单位，请使用 default_unit 或前往库存页操作")
+    if has_storage_key:
+        submitted_storage = str(extra.get("storage_location") or "").strip()
+        current_storage = (
+            current_summary.primary_storage_location or (food.default_storage or "")
+            if current_summary.has_batches
+            else (food.default_storage or "")
+        ).strip()
+        if submitted_storage != current_storage:
+            raise FoodWriteValidationError("食物资料接口不再通过旧字段 storage_location 修改位置，请使用 default_storage 或前往库存页操作")
 
 
 @router.post("/api/foods", response_model=FoodOut, status_code=status.HTTP_201_CREATED)

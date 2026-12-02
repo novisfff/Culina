@@ -64,9 +64,18 @@ def _as_aware_dt(value: datetime | None) -> datetime:
     return value
 
 
-def food_item_remaining_in_default(item: InventoryItem, food: Food) -> Decimal:
+def food_item_remaining_in_default(
+    item: InventoryItem,
+    food: Food,
+    *,
+    canonical_unit_override: str | None = None,
+) -> Decimal:
     rem = remaining_quantity(item)
-    default_unit = food_canonical_unit(food) or normalize_unit_label(item.unit)
+    default_unit = (
+        normalize_unit_label(canonical_unit_override)
+        if canonical_unit_override is not None
+        else food_canonical_unit(food)
+    ) or normalize_unit_label(item.unit)
     item_unit = normalize_unit_label(item.unit)
     if not default_unit or not item_unit or item_unit == default_unit:
         return rem
@@ -78,8 +87,18 @@ def food_item_remaining_in_default(item: InventoryItem, food: Food) -> Decimal:
     )
 
 
-def convert_food_default_to_item_unit(quantity: Decimal, item: InventoryItem, food: Food) -> Decimal:
-    default_unit = food_canonical_unit(food) or normalize_unit_label(item.unit)
+def convert_food_default_to_item_unit(
+    quantity: Decimal,
+    item: InventoryItem,
+    food: Food,
+    *,
+    canonical_unit_override: str | None = None,
+) -> Decimal:
+    default_unit = (
+        normalize_unit_label(canonical_unit_override)
+        if canonical_unit_override is not None
+        else food_canonical_unit(food)
+    ) or normalize_unit_label(item.unit)
     item_unit = normalize_unit_label(item.unit)
     if not default_unit or not item_unit or item_unit == default_unit:
         return quantity
@@ -110,6 +129,7 @@ class FoodStockSummary:
     last_confirmed_by: str | None
     last_confirmation_source: InventoryConfirmationSource | None
     active_batches: tuple[InventoryItem, ...] = ()
+    has_unconvertible_units: bool = False
 
 
 def _fefo_sort_key(item: InventoryItem) -> tuple[int, date, date, datetime, str]:
@@ -156,19 +176,32 @@ def summarize_food_from_batches(
         or normalize_unit_label(rows[0].unit)
     )
 
-    total_qty = Decimal("0")
+    total_qty: Decimal | None = Decimal("0")
+    converted_active_count = 0
+    has_unconvertible_units = False
     for item in active:
         try:
-            total_qty += food_item_remaining_in_default(item, food)
+            total_qty = (total_qty or Decimal("0")) + food_item_remaining_in_default(
+                item,
+                food,
+                canonical_unit_override=canonical_unit or None,
+            )
+            converted_active_count += 1
         except UnitConversionError:
-            total_qty += remaining_quantity(item)
+            has_unconvertible_units = True
+    if active and converted_active_count == 0 and has_unconvertible_units:
+        total_qty = None
 
     usable_qty = Decimal("0")
     for item in usable:
         try:
-            usable_qty += food_item_remaining_in_default(item, food)
+            usable_qty += food_item_remaining_in_default(
+                item,
+                food,
+                canonical_unit_override=canonical_unit or None,
+            )
         except UnitConversionError:
-            usable_qty += remaining_quantity(item)
+            has_unconvertible_units = True
 
     usable_expiries = [item.expiry_date for item in usable if item.expiry_date is not None]
     active_expiries = [item.expiry_date for item in active if item.expiry_date is not None]
@@ -235,6 +268,7 @@ def summarize_food_from_batches(
         last_confirmed_by=last_confirmed_by,
         last_confirmation_source=last_confirmation_source,
         active_batches=tuple(active),
+        has_unconvertible_units=has_unconvertible_units,
     )
 
 
@@ -396,8 +430,30 @@ def build_food_consumption_plan(
     """
     canonical_unit = food_canonical_unit(food)
     normalized_unit = normalize_unit_label(unit)
+    active_items = [
+        item
+        for item in items
+        if item.target_type == InventoryTargetType.FOOD.value
+        and item.food_id == food.id
+        and remaining_quantity(item) > 0
+    ]
     if not canonical_unit:
-        canonical_unit = normalized_unit or (normalize_unit_label(items[0].unit) if items else "份")
+        distinct_active_units = sorted(
+            {normalize_unit_label(item.unit) for item in active_items if normalize_unit_label(item.unit)}
+        )
+        if len(distinct_active_units) > 1:
+            raise UnitConversionError(
+                f"该食物缺少默认单位且存在多个不可换算的批次单位（{'、'.join(distinct_active_units)}），请先设置默认单位和换算关系"
+            )
+        canonical_unit = (
+            distinct_active_units[0]
+            if distinct_active_units
+            else (
+                normalize_unit_label(items[0].unit)
+                if items and normalize_unit_label(items[0].unit)
+                else (normalized_unit or "份")
+            )
+        )
     if normalized_unit == canonical_unit:
         requested_in_default = quantize_quantity(requested_quantity)
     else:
@@ -418,7 +474,11 @@ def build_food_consumption_plan(
         if is_expired and not include_expired_fallback:
             continue
         try:
-            rem_default = food_item_remaining_in_default(item, food)
+            rem_default = food_item_remaining_in_default(
+                item,
+                food,
+                canonical_unit_override=canonical_unit,
+            )
         except UnitConversionError:
             continue
         if rem_default > 0:

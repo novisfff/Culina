@@ -107,15 +107,18 @@ def build_food_search_document(
     default_storage = (food.default_storage or "").strip()
     active_storage_locations: list[str] = []
     if stock_summary is not None and getattr(stock_summary, "active_batch_count", 0) > 0:
+        primary_loc = (getattr(stock_summary, "primary_storage_location", "") or "").strip()
+        if primary_loc:
+            active_storage_locations.append(primary_loc)
         for batch in getattr(stock_summary, "active_batches", ()) or ():
             loc = (getattr(batch, "storage_location", "") or "").strip()
             if loc and loc not in active_storage_locations:
                 active_storage_locations.append(loc)
-        primary_loc = (getattr(stock_summary, "primary_storage_location", "") or "").strip()
-        if primary_loc and primary_loc not in active_storage_locations:
-            active_storage_locations.insert(0, primary_loc)
-    actual_storage = active_storage_locations[0] if active_storage_locations else default_storage
-    storage_display = "、".join(active_storage_locations) if active_storage_locations else default_storage
+    if stock_summary is not None and getattr(stock_summary, "active_batch_count", 0) == 0:
+        actual_storage = ""
+    else:
+        actual_storage = active_storage_locations[0] if active_storage_locations else default_storage
+    storage_display = "、".join(active_storage_locations) if active_storage_locations else actual_storage
 
     metadata = {
         "name": food.name,

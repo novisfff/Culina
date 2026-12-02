@@ -480,10 +480,18 @@ function foodProfileRecord(value: Record<string, unknown>, fallback: Record<stri
   const type = asText(value.type) || asText(fallback.type) || 'readyMade';
   const defaultUnit = hasOwn(value, 'default_unit') || hasOwn(value, 'defaultUnit')
     ? asText(value.default_unit ?? value.defaultUnit).trim()
-    : (asText(fallback.default_unit) || asText(fallback.defaultUnit) || asText(value.stock_unit) || asText(value.stockUnit) || asText(fallback.stock_unit) || asText(fallback.stockUnit)).trim();
+    : hasOwn(value, 'stock_unit') || hasOwn(value, 'stockUnit')
+      ? asText(value.stock_unit ?? value.stockUnit).trim()
+      : hasOwn(fallback, 'default_unit') || hasOwn(fallback, 'defaultUnit')
+        ? asText(fallback.default_unit ?? fallback.defaultUnit).trim()
+        : (asText(fallback.stock_unit) || asText(fallback.stockUnit)).trim();
   const defaultStorage = hasOwn(value, 'default_storage') || hasOwn(value, 'defaultStorage')
     ? asText(value.default_storage ?? value.defaultStorage).trim()
-    : (asText(fallback.default_storage) || asText(fallback.defaultStorage) || asText(value.storage_location) || asText(value.storageLocation) || asText(fallback.storage_location) || asText(fallback.storageLocation)).trim();
+    : hasOwn(value, 'storage_location') || hasOwn(value, 'storageLocation')
+      ? asText(value.storage_location ?? value.storageLocation).trim()
+      : hasOwn(fallback, 'default_storage') || hasOwn(fallback, 'defaultStorage')
+        ? asText(fallback.default_storage ?? fallback.defaultStorage).trim()
+        : (asText(fallback.storage_location) || asText(fallback.storageLocation)).trim();
   const defaultLowStockThreshold = hasOwn(value, 'default_low_stock_threshold') || hasOwn(value, 'defaultLowStockThreshold')
     ? (value.default_low_stock_threshold ?? value.defaultLowStockThreshold ?? null)
     : (fallback.default_low_stock_threshold ?? fallback.defaultLowStockThreshold ?? null);
@@ -517,8 +525,11 @@ function foodProfileRecord(value: Record<string, unknown>, fallback: Record<stri
   };
 }
 
-function validateFoodProfilePayloadForSubmit(payload: Record<string, unknown>) {
-  const record = foodProfileRecord(payload);
+function validateFoodProfilePayloadForSubmit(
+  payload: Record<string, unknown>,
+  before: Record<string, unknown> = {},
+) {
+  const record = foodProfileRecord(payload, before);
   if (!record.name.trim()) return '食物名称不能为空';
   if (!FOOD_TYPE_OPTIONS.some((option) => option.value === record.type)) {
     return '请选择食物类型';
@@ -575,7 +586,8 @@ function validateFoodProfileDraftForSubmit(draft: Record<string, unknown>) {
     return typeof payload.favorite === 'boolean' ? '' : '请选择是否收藏';
   }
   const payload = action ? (typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {}) : draft;
-  return validateFoodProfilePayloadForSubmit(payload);
+  const before = typeof draft.before === 'object' && draft.before !== null && !Array.isArray(draft.before) ? (draft.before as Record<string, unknown>) : {};
+  return validateFoodProfilePayloadForSubmit(payload, before);
 }
 
 function mealLogFoodsFromDraft(value: unknown) {

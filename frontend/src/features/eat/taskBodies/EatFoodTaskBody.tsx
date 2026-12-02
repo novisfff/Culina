@@ -57,6 +57,7 @@ import {
   getFoodImagePayload,
   isReadyLikeType,
   parseOptionalFoodThreshold,
+  validateFoodDefaultUnitAgainstConversions,
   type FoodFormState,
 } from '../../../components/foods/FoodWorkspaceModel';
 import { MEAL_OPTIONS } from '../../../components/foods/FoodWorkspaceOptions';
@@ -238,6 +239,11 @@ export function EatFoodTaskBody(props: {
     event.preventDefault();
     setSaveError(null);
     if (isReadyLikeType(form.type)) {
+      const unitError = validateFoodDefaultUnitAgainstConversions(form.defaultUnit, form.unitConversions);
+      if (unitError) {
+        setSaveError(unitError);
+        return;
+      }
       const threshold = parseOptionalFoodThreshold(form.defaultLowStockThreshold);
       if (threshold.error) {
         setSaveError(threshold.error);

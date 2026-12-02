@@ -696,6 +696,8 @@ function ExceptionSummary(props: { item: ShoppingIntakeDraftItem }) {
       actualQuantity: props.item.actualQuantity,
       plannedQuantity: props.item.plannedQuantity,
       unit: props.item.unit,
+      plannedUnit: props.item.plannedUnit,
+      unitConversionBase: props.item.unitConversionBase,
     });
     const copy = formatPurchaseQuantitySummary(summary);
     return (

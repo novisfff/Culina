@@ -136,6 +136,8 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
           status={props.approval.status}
           categoryOptions={props.foodCategoryOptions}
           ingredients={props.ingredients}
+          ingredientOptions={props.ingredientOptions}
+          onLoadResourceOptions={props.onLoadResourceOptions}
           onDraftChange={props.onStructuredDraftChange}
         />
       );
