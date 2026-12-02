@@ -392,6 +392,8 @@ def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]
     food_media = media_map.get(("food", food.id))
     if not food_media and food.recipe_id:
         food_media = media_map.get(("recipe", food.recipe_id))
+    default_unit = (food.default_unit or "").strip() or (food.stock_unit or "").strip()
+    default_storage = (food.default_storage or "").strip() or (food.storage_location or "").strip()
     return {
         "id": food.id,
         "family_id": food.family_id,
@@ -414,6 +416,11 @@ def serialize_food(food: Food, media_map: dict[tuple[str, str], list[MediaAsset]
         "stock_quantity": float(normalize_food_stock_quantity(food.stock_quantity)) if food.stock_quantity is not None else None,
         "stock_unit": food.stock_unit,
         "storage_location": food.storage_location,
+        "default_unit": default_unit,
+        "default_storage": default_storage,
+        "linked_ingredient_id": food.linked_ingredient_id,
+        "default_low_stock_threshold": _to_optional_float(food.default_low_stock_threshold),
+        "unit_conversions": serialize_unit_conversions(default_unit, food.unit_conversions),
         "favorite": food.favorite,
         "recipe_id": food.recipe_id,
         "created_at": _utc_datetime(food.created_at),

@@ -55,6 +55,11 @@ class InventoryStatus(str, Enum):
     EXPIRING = "expiring"
 
 
+class InventoryTargetType(str, Enum):
+    INGREDIENT = "ingredient"
+    FOOD = "food"
+
+
 class InventoryAvailabilityLevel(str, Enum):
     PRESENT_UNKNOWN = "present_unknown"
     LOW = "low"
