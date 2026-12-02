@@ -1070,6 +1070,30 @@ def _quantity_batch_request_hash(operations: list[dict[str, Any]]) -> str:
     return canonical_request_hash({"operations": normalized})
 
 
+def compute_quantity_operations_request_hash(operations: list[dict[str, Any]]) -> str:
+    if len(operations) == 1:
+        only = operations[0]
+        action = cast(Literal["consume", "dispose"], str(only.get("operation_type") or ""))
+        only_target_type = _operation_target_type(only)
+        quantity = only.get("quantity")
+        parsed_quantity = (
+            quantity if isinstance(quantity, Decimal) or quantity is None else Decimal(str(quantity))
+        )
+        return hash_inventory_quantity_request(
+            operation_type=action,
+            target_type=only_target_type,
+            ingredient_id=str(only["ingredient_id"]) if only_target_type == "ingredient" else None,
+            food_id=str(only["food_id"]) if only_target_type == "food" else None,
+            inventory_item_id=(
+                str(only["inventory_item_id"]) if only.get("inventory_item_id") else None
+            ),
+            quantity=parsed_quantity,
+            unit=str(only.get("unit") or "") or None,
+            reason=str(only.get("reason") or ""),
+        )
+    return _quantity_batch_request_hash(operations)
+
+
 def apply_inventory_quantity_operations(
     db: Session,
     *,
@@ -1091,7 +1115,6 @@ def apply_inventory_quantity_operations(
     operation_type = InventoryOperationType(action)
     if len(operations) == 1:
         only = operations[0]
-        only_target_type = _operation_target_type(only)
         quantity = only.get("quantity")
         parsed_summary_quantity = (
             quantity if isinstance(quantity, Decimal) or quantity is None else Decimal(str(quantity))
@@ -1101,25 +1124,13 @@ def apply_inventory_quantity_operations(
             parsed_summary_quantity,
             str(only.get("unit") or "") or None,
         )
-        request_hash = hash_inventory_quantity_request(
-            operation_type=action,
-            target_type=only_target_type,
-            ingredient_id=str(only["ingredient_id"]) if only_target_type == "ingredient" else None,
-            food_id=str(only["food_id"]) if only_target_type == "food" else None,
-            inventory_item_id=(
-                str(only["inventory_item_id"]) if only.get("inventory_item_id") else None
-            ),
-            quantity=parsed_summary_quantity,
-            unit=str(only.get("unit") or "") or None,
-            reason=str(only.get("reason") or ""),
-        )
     else:
         summary = InventoryOperationDisplaySummary(
             title="消耗库存" if action == "consume" else "销毁库存",
             description=f"处理 {len(operations)} 项",
             adjusted_count=len(operations),
         )
-        request_hash = _quantity_batch_request_hash(operations)
+    request_hash = compute_quantity_operations_request_hash(operations)
     ledger, created = claim_inventory_operation(
         db,
         family_id=family_id,

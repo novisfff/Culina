@@ -25,14 +25,15 @@ from app.services.food_plan_locking import (
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.ingredient_inventory_state import PresenceStateRequiredError
+from app.services.ingredient_units import normalize_unit_label, quantize_quantity
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     LockedInventoryTargets,
     lock_inventory_targets,
 )
 from app.services.inventory_operations import (
-    _quantity_batch_request_hash,
     apply_inventory_quantity_operations,
+    compute_quantity_operations_request_hash,
 )
 from app.services.inventory_usage import tracks_quantity
 from app.services.inventory_versions import InventoryConflictError
@@ -124,6 +125,21 @@ def _serialize_current_meal_log(
         )
     )
     return serialize_meal_log(meal_log, media_map)
+
+
+def _canonical_plan_completion_deduction_intent(command: CompleteFoodPlanItemCommand) -> dict:
+    qty = (
+        quantize_quantity(Decimal(str(command.deduct_quantity)))
+        if command.deduct_quantity is not None
+        else quantize_quantity(Decimal("1"))
+    )
+    unit = normalize_unit_label(command.deduct_unit or "") or None
+    return {
+        "deduct_food_stock": bool(command.deduct_food_stock),
+        "deduct_linked_ingredient": bool(command.deduct_linked_ingredient),
+        "deduct_quantity": format(qty, "f"),
+        "deduct_unit": unit,
+    }
 
 
 def _build_plan_completion_deduction_ops(
@@ -364,36 +380,50 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
                     "该菜单项已经记录完成，且库存扣减参数与原记录不一致",
                     meal_log_id=stored_meal_log_id,
                 )
-            replay_food = db.scalar(
-                select(Food).where(Food.family_id == command.family_id, Food.id == stored_food_id)
+            stored_intent = (
+                existing_inv_op.summary_json.get("food_plan_completion_intent")
+                if isinstance(existing_inv_op.summary_json, dict)
+                else None
             )
-            if replay_food is None:
-                raise FoodPlanConflict(
-                    "food_plan_item_already_completed",
-                    "该菜单项已经记录完成",
-                    meal_log_id=stored_meal_log_id,
-                )
-            replay_linked_ingredient: Ingredient | None = None
-            if command.deduct_linked_ingredient and replay_food.linked_ingredient_id:
-                replay_linked_ingredient = db.scalar(
-                    select(Ingredient).where(
-                        Ingredient.family_id == command.family_id,
-                        Ingredient.id == replay_food.linked_ingredient_id,
+            requested_intent = _canonical_plan_completion_deduction_intent(command)
+            if isinstance(stored_intent, dict):
+                if stored_intent != requested_intent:
+                    raise FoodPlanConflict(
+                        "food_plan_item_already_completed",
+                        "该菜单项已经记录完成，且库存扣减参数与原记录不一致",
+                        meal_log_id=stored_meal_log_id,
                     )
+            else:
+                replay_food = db.scalar(
+                    select(Food).where(Food.family_id == command.family_id, Food.id == stored_food_id)
                 )
-            replay_ops = _build_plan_completion_deduction_ops(
-                command=command,
-                plan_item_id=stored_plan_item_id,
-                food=replay_food,
-                linked_ingredient=replay_linked_ingredient,
-                family_today=today_for_family(command.family_id),
-            )
-            if existing_inv_op.request_hash != _quantity_batch_request_hash(replay_ops):
-                raise FoodPlanConflict(
-                    "food_plan_item_already_completed",
-                    "该菜单项已经记录完成，且库存扣减参数与原记录不一致",
-                    meal_log_id=stored_meal_log_id,
+                if replay_food is None:
+                    raise FoodPlanConflict(
+                        "food_plan_item_already_completed",
+                        "该菜单项已经记录完成",
+                        meal_log_id=stored_meal_log_id,
+                    )
+                replay_linked_ingredient: Ingredient | None = None
+                if command.deduct_linked_ingredient and replay_food.linked_ingredient_id:
+                    replay_linked_ingredient = db.scalar(
+                        select(Ingredient).where(
+                            Ingredient.family_id == command.family_id,
+                            Ingredient.id == replay_food.linked_ingredient_id,
+                        )
+                    )
+                replay_ops = _build_plan_completion_deduction_ops(
+                    command=command,
+                    plan_item_id=stored_plan_item_id,
+                    food=replay_food,
+                    linked_ingredient=replay_linked_ingredient,
+                    family_today=today_for_family(command.family_id),
                 )
+                if existing_inv_op.request_hash != compute_quantity_operations_request_hash(replay_ops):
+                    raise FoodPlanConflict(
+                        "food_plan_item_already_completed",
+                        "该菜单项已经记录完成，且库存扣减参数与原记录不一致",
+                        meal_log_id=stored_meal_log_id,
+                    )
         elif existing_inv_op is not None:
             raise FoodPlanConflict(
                 "food_plan_item_already_completed",
@@ -517,7 +547,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
     now = utcnow()
     if deduction_ops:
         assert locked_inventory_targets is not None
-        apply_inventory_quantity_operations(
+        ledger = apply_inventory_quantity_operations(
             db,
             family_id=command.family_id,
             actor_user_id=command.actor_user_id,
@@ -526,6 +556,11 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
             now=now,
             lock_and_validate=lambda: locked_inventory_targets,
         )
+        ledger.summary_json = {
+            **(ledger.summary_json if isinstance(ledger.summary_json, dict) else {}),
+            "food_plan_completion_intent": _canonical_plan_completion_deduction_intent(command),
+        }
+        db.flush([ledger])
 
     plan_item.food = food
     food_name = food.name if food is not None else "食物"

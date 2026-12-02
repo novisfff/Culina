@@ -1196,3 +1196,392 @@ def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_
         assert card_items[0]["id"] == "food:food-milk"
         assert card_items[0]["quantity"] == "2"
         assert card_items[0]["lastOperation"]["quantity"] == 3.0
+
+
+def test_round2_audit_regressions_single_deduct_replay_conversion_drift_dispose_all_and_low_stock_card(
+    m2_02b_ctx: dict,
+) -> None:
+    from app.services.ai_contracts.errors import AIConflictError
+    from app.services.ai_operations.inventory import refresh_inventory_intake_result_card
+
+    client = m2_02b_ctx["client"]
+    today = m2_02b_ctx["today"]
+    SessionLocal = m2_02b_ctx["SessionLocal"]
+
+    with SessionLocal() as db:
+        plan_food_only = FoodPlanItem(
+            id="plan-r2-food-only",
+            family_id="family-02b",
+            food_id="food-milk",
+            plan_date=today,
+            meal_type=MealType.BREAKFAST,
+            status="planned",
+            note="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        plan_ing_only = FoodPlanItem(
+            id="plan-r2-ing-only",
+            family_id="family-02b",
+            food_id="food-milk",
+            plan_date=today,
+            meal_type=MealType.LUNCH,
+            status="planned",
+            note="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        plan_both = FoodPlanItem(
+            id="plan-r2-both",
+            family_id="family-02b",
+            food_id="food-milk",
+            plan_date=today,
+            meal_type=MealType.DINNER,
+            status="planned",
+            note="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        db.add_all([plan_food_only, plan_ing_only, plan_both])
+        db.commit()
+
+    # 1. Single-deduction (food-only, ing-only) and double-deduction identical retries all return 200.
+    r_food_1 = client.post(
+        "/api/food-plan/plan-r2-food-only/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_food_stock": True,
+            "deduct_quantity": "1",
+            "deduct_unit": "盒",
+        },
+    )
+    assert r_food_1.status_code == 200
+    r_food_2 = client.post(
+        "/api/food-plan/plan-r2-food-only/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_food_stock": True,
+            "deduct_quantity": "1",
+            "deduct_unit": "盒",
+        },
+    )
+    assert r_food_2.status_code == 200
+    assert r_food_2.json()["id"] == r_food_1.json()["id"]
+
+    r_ing_1 = client.post(
+        "/api/food-plan/plan-r2-ing-only/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_linked_ingredient": True,
+            "deduct_quantity": "1",
+            "deduct_unit": "盒",
+        },
+    )
+    assert r_ing_1.status_code == 200
+    r_ing_2 = client.post(
+        "/api/food-plan/plan-r2-ing-only/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_linked_ingredient": True,
+            "deduct_quantity": "1",
+            "deduct_unit": "盒",
+        },
+    )
+    assert r_ing_2.status_code == 200
+    assert r_ing_2.json()["id"] == r_ing_1.json()["id"]
+
+    r_both_1 = client.post(
+        "/api/food-plan/plan-r2-both/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_food_stock": True,
+            "deduct_linked_ingredient": True,
+            "deduct_quantity": "1",
+            "deduct_unit": "盒",
+        },
+    )
+    assert r_both_1.status_code == 200
+    # Unlinking linked_ingredient_id AFTER completion must still allow identical replay (200).
+    with SessionLocal() as db:
+        milk = db.get(Food, "food-milk")
+        assert milk is not None
+        milk.linked_ingredient_id = None
+        db.commit()
+    r_both_2 = client.post(
+        "/api/food-plan/plan-r2-both/complete",
+        json={
+            "expected_food_plan_item_row_version": 1,
+            "deduct_food_stock": True,
+            "deduct_linked_ingredient": True,
+            "deduct_quantity": "1",
+            "deduct_unit": "盒",
+        },
+    )
+    assert r_both_2.status_code == 200
+    assert r_both_2.json()["id"] == r_both_1.json()["id"]
+
+    # 2. AI meal log conversion-rate drift (1 箱 = 2 盒 -> 1 箱 = 4 盒) raises AIConflictError at approval & execution.
+    with SessionLocal() as db:
+        proposal = normalize_meal_log_draft(
+            db,
+            family_id="family-02b",
+            user_id="user-02b",
+            payload={
+                "date": today.isoformat(),
+                "mealType": "breakfast",
+                "participantUserIds": ["user-02b"],
+                "foods": [
+                    {
+                        "foodId": "food-milk",
+                        "servings": 1,
+                        "deductStock": True,
+                        "stockQuantity": 1,
+                        "stockUnit": "箱",
+                    }
+                ],
+                "notes": "",
+                "mood": "",
+                "mediaIds": [],
+            },
+            phase="proposal",
+        )
+        assert proposal["foods"][0]["stockConversionRatio"] == "2"
+        milk = db.get(Food, "food-milk")
+        assert milk is not None
+        milk.unit_conversions = [{"unit": "箱", "ratio_to_default": 4}]
+        db.commit()
+
+        with pytest.raises(AIConflictError, match="单位换算比例已变更"):
+            normalize_meal_log_draft(
+                db,
+                family_id="family-02b",
+                user_id="user-02b",
+                payload=proposal,
+                phase="approval",
+            )
+        with pytest.raises(AIConflictError, match="单位换算比例已变更"):
+            execute_meal_log_draft(
+                db,
+                family_id="family-02b",
+                user_id="user-02b",
+                payload=proposal,
+            )
+
+    # 3. AI dispose entire batch in non-divisible secondary unit (1 箱 = 7 盒, 2 盒 remaining) clears exact batch.
+    with SessionLocal() as db:
+        biscuit = Food(
+            id="food-r2-dispose",
+            family_id="family-02b",
+            name="苏打饼干",
+            type=FoodType.PACKAGED,
+            category="零食",
+            flavor_tags=[],
+            scene_tags=["加餐"],
+            suitable_meal_types=["snack"],
+            scene="加餐",
+            notes="",
+            routine_note="",
+            default_unit="盒",
+            unit_conversions=[{"unit": "箱", "ratio_to_default": 7}],
+            stock_quantity=Decimal("2"),
+            stock_unit="盒",
+            storage_location="常温",
+            favorite=False,
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        batch_b = InventoryItem(
+            id="inv-r2-dispose-1",
+            family_id="family-02b",
+            target_type=InventoryTargetType.FOOD.value,
+            food_id="food-r2-dispose",
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=today - timedelta(days=2),
+            expiry_date=today + timedelta(days=10),
+            storage_location="常温",
+            notes="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        db.add_all([biscuit, batch_b])
+        db.commit()
+
+        dispose_all_draft = normalize_inventory_operation_draft(
+            db,
+            family_id="family-02b",
+            payload={
+                "draftType": "inventory_operation",
+                "schemaVersion": "inventory_operation.v1",
+                "operations": [
+                    {
+                        "action": "dispose",
+                        "targetType": "food",
+                        "foodId": "food-r2-dispose",
+                        "inventoryItemId": "inv-r2-dispose-1",
+                        "unit": "箱",
+                        "reason": "整批受潮",
+                    }
+                ],
+            },
+        )
+        assert dispose_all_draft["operations"][0]["disposeAll"] is True
+        _execute_inventory_operation(
+            DraftExecuteContext(
+                db=db,
+                family_id="family-02b",
+                user_id="user-02b",
+                draft_type="inventory_operation",
+                payload=dispose_all_draft,
+                operation_idempotency_key="ai-r2-dispose-all",
+                concurrency_strategy="entity_version",
+                committed_at=utcnow(),
+                revertible_until=utcnow() + timedelta(hours=1),
+            )
+        )
+        db.commit()
+        assert remaining_quantity(db.get(InventoryItem, "inv-r2-dispose-1")) == Decimal("0.00")
+
+    # 4. Low-stock card refresh ignores expired batch stock AND intake restock clears suggestedAction.
+    with SessionLocal() as db:
+        low_food = Food(
+            id="food-r2-low",
+            family_id="family-02b",
+            name="酸奶杯",
+            type=FoodType.READY_MADE,
+            category="乳品",
+            flavor_tags=[],
+            scene_tags=["早餐"],
+            suitable_meal_types=["breakfast"],
+            scene="早餐",
+            notes="",
+            routine_note="",
+            default_unit="盒",
+            default_low_stock_threshold=Decimal("5"),
+            stock_quantity=Decimal("14"),
+            stock_unit="盒",
+            storage_location="冷藏",
+            favorite=False,
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        usable_batch = InventoryItem(
+            id="inv-r2-low-fresh",
+            family_id="family-02b",
+            target_type=InventoryTargetType.FOOD.value,
+            food_id="food-r2-low",
+            quantity=Decimal("4"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=today - timedelta(days=1),
+            expiry_date=today + timedelta(days=15),
+            storage_location="冷藏",
+            notes="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        expired_batch = InventoryItem(
+            id="inv-r2-low-expired",
+            family_id="family-02b",
+            target_type=InventoryTargetType.FOOD.value,
+            food_id="food-r2-low",
+            quantity=Decimal("10"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=today - timedelta(days=10),
+            expiry_date=today - timedelta(days=1),
+            storage_location="冷藏",
+            notes="",
+            created_by="user-02b",
+            updated_by="user-02b",
+        )
+        conv = AIConversation(
+            id="conv-r2-low",
+            family_id="family-02b",
+            owner_user_id="user-02b",
+            mode=AiMode.INVENTORY_QA,
+            prompt="低库存",
+            response="",
+            created_by="user-02b",
+            title="低库存",
+        )
+        msg = AIMessage(
+            id="msg-r2-low",
+            conversation_id=conv.id,
+            family_id="family-02b",
+            role="assistant",
+            content="低库存提醒",
+            parts=[
+                {
+                    "id": "part-r2-low",
+                    "type": "card",
+                    "card": {
+                        "id": "card-r2-low",
+                        "type": "inventory_summary",
+                        "title": "低库存提醒",
+                        "data": {
+                            "queryFocus": "low_stock",
+                            "items": [
+                                {
+                                    "id": "food:food-r2-low",
+                                    "sourceType": "food",
+                                    "foodId": "food-r2-low",
+                                    "ingredientId": None,
+                                    "inventoryItemId": None,
+                                    "name": "酸奶杯",
+                                    "quantity": "5",
+                                    "unit": "盒",
+                                    "displayStatus": "low_stock",
+                                    "suggestedAction": "restock",
+                                }
+                            ],
+                        },
+                    },
+                }
+            ],
+            created_by="user-02b",
+        )
+        db.add_all([low_food, usable_batch, expired_batch, conv, msg])
+        db.commit()
+
+        refresh_inventory_result_card(
+            db,
+            family_id="family-02b",
+            message_id=msg.id,
+            result={"operations": [{"operation": "consume", "food_id": "food-r2-low", "quantity": 1, "unit": "盒"}]},
+            user_id="user-02b",
+        )
+        db.commit()
+        refreshed = db.get(AIMessage, msg.id)
+        assert refreshed is not None
+        row = refreshed.parts[0]["card"]["data"]["items"][0]
+        assert row["quantity"] == "4"
+        assert row["displayStatus"] == "low_stock"
+        assert row["suggestedAction"] == "restock"
+
+        # Now restock 2 fresh boxes -> usable becomes 6 > threshold 5 -> suggestedAction cleared!
+        usable_batch = db.get(InventoryItem, "inv-r2-low-fresh")
+        assert usable_batch is not None
+        usable_batch.quantity = Decimal("6")
+        db.commit()
+        refresh_inventory_intake_result_card(
+            db,
+            family_id="family-02b",
+            message_id=msg.id,
+            result={"items": [{"food_id": "food-r2-low", "entered_quantity": 2, "entered_unit": "盒"}]},
+            user_id="user-02b",
+        )
+        db.commit()
+        refreshed_after_intake = db.get(AIMessage, msg.id)
+        assert refreshed_after_intake is not None
+        row2 = refreshed_after_intake.parts[0]["card"]["data"]["items"][0]
+        assert row2["quantity"] == "6"
+        assert row2["displayStatus"] == "available"
+        assert "suggestedAction" not in row2

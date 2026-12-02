@@ -140,6 +140,7 @@ export interface InventoryReconciliationDraft {
   createdAt: string;
   savedAt: string;
   intents: ReconciliationIntent[];
+  pendingReconfirmationTargetKeys?: string[];
 }
 
 export interface DraftReplayConflict {
@@ -479,11 +480,18 @@ export function upsertIntent(
     existingIndex >= 0
       ? draft.intents.map((entry, index) => (index === existingIndex ? intent : entry))
       : [...draft.intents, intent];
-  return {
+  const nextPending = (draft.pendingReconfirmationTargetKeys ?? []).filter((entry) => entry !== key);
+  const nextDraft: InventoryReconciliationDraft = {
     ...draft,
     savedAt,
     intents,
   };
+  if (nextPending.length > 0) {
+    nextDraft.pendingReconfirmationTargetKeys = nextPending;
+  } else {
+    delete nextDraft.pendingReconfirmationTargetKeys;
+  }
+  return nextDraft;
 }
 
 export function removeIntent(
@@ -491,11 +499,18 @@ export function removeIntent(
   targetKey: string,
   savedAt: string,
 ): InventoryReconciliationDraft {
-  return {
+  const nextPending = (draft.pendingReconfirmationTargetKeys ?? []).filter((entry) => entry !== targetKey);
+  const nextDraft: InventoryReconciliationDraft = {
     ...draft,
     savedAt,
     intents: draft.intents.filter((intent) => intentTargetKey(intent) !== targetKey),
   };
+  if (nextPending.length > 0) {
+    nextDraft.pendingReconfirmationTargetKeys = nextPending;
+  } else {
+    delete nextDraft.pendingReconfirmationTargetKeys;
+  }
+  return nextDraft;
 }
 
 export function buildBatchConfirmAllIntent(
@@ -675,6 +690,13 @@ export function buildExactTotalAdjustmentSuggestion(args: {
       ok: false,
       reason: 'incompatible_unit',
       message: `当前库存无法可靠换算为“${args.actualUnit}”，请手动调整库存。`,
+    };
+  }
+  if (actualQuantity > 0 && actualInDefault <= 0) {
+    return {
+      ok: false,
+      reason: 'invalid_quantity',
+      message: '当前输入换算后小于最小计量精度（0.01），请调整数量或直接按主单位输入。',
     };
   }
 
@@ -1727,6 +1749,8 @@ export function replayReconciliationDraft(args: {
 
   const conflicts: DraftReplayConflict[] = [];
   const restoredIntents: ReconciliationIntent[] = [];
+  const existingPending = new Set(draft.pendingReconfirmationTargetKeys ?? []);
+  const nextPending = new Set<string>();
 
   for (const intent of draft.intents) {
     const targetKey = intentTargetKey(intent);
@@ -1769,9 +1793,18 @@ export function replayReconciliationDraft(args: {
       const match = exactVersionsMatch(intent, group);
       if (!match.ok) {
         conflicts.push({ targetKey, code: match.code, message: match.message });
+        nextPending.add(targetKey);
         // Keep a rebound intent so the user can reconfirm without losing form values where possible.
         restoredIntents.push(rebindExactIntent(intent, group));
         continue;
+      }
+      if (existingPending.has(targetKey)) {
+        conflicts.push({
+          targetKey,
+          code: 'stale_version',
+          message: '库存批次已更新，请重新确认。',
+        });
+        nextPending.add(targetKey);
       }
       restoredIntents.push(intent);
       continue;
@@ -1796,8 +1829,17 @@ export function replayReconciliationDraft(args: {
           code: 'stale_version',
           message: '库存状态已更新，请重新确认。',
         });
+        nextPending.add(targetKey);
         restoredIntents.push(rebindPresenceIntent(intent, group));
         continue;
+      }
+      if (existingPending.has(targetKey)) {
+        conflicts.push({
+          targetKey,
+          code: 'stale_version',
+          message: '库存状态已更新，请重新确认。',
+        });
+        nextPending.add(targetKey);
       }
       restoredIntents.push(intent);
       continue;
@@ -1824,8 +1866,17 @@ export function replayReconciliationDraft(args: {
         const match = foodBatchVersionsMatch(intent, group);
         if (!match.ok) {
           conflicts.push({ targetKey, code: match.code, message: match.message });
+          nextPending.add(targetKey);
           restoredIntents.push(rebindFoodIntent(intent, group));
           continue;
+        }
+        if (existingPending.has(targetKey)) {
+          conflicts.push({
+            targetKey,
+            code: 'stale_version',
+            message: '成品库存批次已更新，请重新确认。',
+          });
+          nextPending.add(targetKey);
         }
         restoredIntents.push(intent);
         continue;
@@ -1836,8 +1887,17 @@ export function replayReconciliationDraft(args: {
           code: 'stale_version',
           message: '成品库存已更新，请重新确认。',
         });
+        nextPending.add(targetKey);
         restoredIntents.push(rebindFoodIntent(intent, group));
         continue;
+      }
+      if (existingPending.has(targetKey)) {
+        conflicts.push({
+          targetKey,
+          code: 'stale_version',
+          message: '成品库存已更新，请重新确认。',
+        });
+        nextPending.add(targetKey);
       }
       restoredIntents.push(intent);
       continue;
@@ -1852,6 +1912,11 @@ export function replayReconciliationDraft(args: {
     savedAt: now,
     intents: restoredIntents,
   };
+  if (nextPending.size > 0) {
+    restoredDraft.pendingReconfirmationTargetKeys = [...nextPending];
+  } else {
+    delete restoredDraft.pendingReconfirmationTargetKeys;
+  }
 
   return {
     restoredDraft,

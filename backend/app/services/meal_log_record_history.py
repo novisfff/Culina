@@ -50,6 +50,7 @@ from app.services.meal_log_foods import can_delete_record_created_food
 from app.services.meal_log_versions import (
     bump_meal_log_collection,
     load_meal_log_for_serialization,
+    lock_meal_log_entries_by_pk,
 )
 from app.services.media import replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
@@ -156,6 +157,77 @@ def _discover_effect_entry_food_ids(
         )
     )
     return _unique_sorted_ids(food_ids)
+
+
+def _read_committed_food_names(
+    db: Session,
+    *,
+    family_id: str,
+    food_ids: list[str],
+) -> dict[str, str]:
+    if not food_ids:
+        return {}
+    names: dict[str, str] = {
+        str(food.id): str(food.name)
+        for food in db.scalars(
+            select(Food).where(Food.family_id == family_id, Food.id.in_(food_ids))
+        )
+    }
+    missing = [fid for fid in food_ids if fid not in names]
+    if not missing:
+        return names
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    if getattr(getattr(engine, "dialect", None), "name", None) == "mysql":
+        try:
+            with engine.connect() as probe_conn:
+                try:
+                    rows = probe_conn.execute(
+                        select(Food.id, Food.name).where(
+                            Food.family_id == family_id,
+                            Food.id.in_(missing),
+                        )
+                    ).all()
+                    for row_id, row_name in rows:
+                        names[str(row_id)] = str(row_name)
+                finally:
+                    probe_conn.rollback()
+        except Exception:
+            pass
+    return names
+
+
+def _serialize_locked_meal_log_payload(
+    db: Session,
+    *,
+    family_id: str,
+    meal_log: MealLog,
+    remaining_entries: list[MealLogFood],
+    locked_foods: dict[str, Food],
+) -> dict[str, Any]:
+    missing_food_ids = sorted(
+        {entry.food_id for entry in remaining_entries if entry.food_id and entry.food_id not in locked_foods}
+    )
+    fallback_names = _read_committed_food_names(db, family_id=family_id, food_ids=missing_food_ids)
+    for entry in remaining_entries:
+        if entry.food_id not in locked_foods:
+            set_committed_value(entry, "food", None)
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=family_id,
+            entity_type="meal_log",
+            entity_ids=[meal_log.id],
+        )
+    )
+    # Build directly from freshly locked remaining_entries without expiring meal_log or
+    # running a non-locking selectinload that would fall back to an older REPEATABLE READ view.
+    serialized = serialize_meal_log(meal_log, media_map)
+    if fallback_names:
+        for entry_payload in serialized.get("food_entries") or []:
+            if not entry_payload.get("food_name"):
+                entry_payload["food_name"] = fallback_names.get(str(entry_payload.get("food_id") or ""), "")
+    return serialized
 
 
 def _serialize_meal_log_payload(
@@ -683,15 +755,7 @@ def revert_record_operation(
         .execution_options(populate_existing=True)
     )
     if meal_log is not None:
-        locked_entries = list(
-            db.scalars(
-                select(MealLogFood)
-                .where(MealLogFood.meal_log_id == meal_log.id)
-                .order_by(MealLogFood.id.asc())
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        )
+        locked_entries = lock_meal_log_entries_by_pk(db, meal_log_id=meal_log.id)
         for entry in locked_entries:
             if entry.food_id in locked_foods:
                 set_committed_value(entry, "food", locked_foods[entry.food_id])
@@ -777,10 +841,12 @@ def revert_record_operation(
         if remaining_entries:
             bump_meal_log_collection(meal_log, user_id=actor_user_id)
             db.flush()
-            remaining_meal_log_payload = _serialize_meal_log_payload(
+            remaining_meal_log_payload = _serialize_locked_meal_log_payload(
                 db,
                 family_id=family_id,
-                meal_log_id=meal_log.id,
+                meal_log=meal_log,
+                remaining_entries=remaining_entries,
+                locked_foods=locked_foods,
             )
         else:
             _unbind_meal_log_media(db, family_id=family_id, meal_log_id=meal_log.id)

@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.services.ai_contracts.draft_contracts import RECIPE_COOK_V2, require_recipe_cook_schema_version
+from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import FoodType, IngredientExpiryMode, IngredientQuantityTrackingMode, InventoryAvailabilityLevel, InventoryStatus, MealType
 from app.core.utils import create_id
 from app.models.domain import AITaskDraft, Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, MealLogFood, Recipe, ShoppingListItem
@@ -35,6 +36,7 @@ from app.services.ingredient_units import (
     convert_quantity_to_default_unit,
     normalize_unit_label,
     quantize_quantity,
+    resolve_ratio_to_default,
 )
 from app.services.ingredient_inventory_state import (
     PresenceStateRequiredError,
@@ -664,10 +666,16 @@ def normalize_meal_log_draft(
             if stock_quantity <= 0:
                 raise ValueError(f"{food.name}扣减数量必须大于 0")
             if stock_unit == effective_stock_unit:
+                ratio_to_default = Decimal("1")
                 deduct_in_default = stock_quantity
                 available_in_requested = current_quantity
             else:
                 try:
+                    ratio_to_default = resolve_ratio_to_default(
+                        effective_stock_unit,
+                        food.unit_conversions or [],
+                        stock_unit,
+                    )
                     deduct_in_default = convert_quantity_to_default_unit(
                         stock_quantity,
                         effective_stock_unit,
@@ -686,6 +694,22 @@ def normalize_meal_log_draft(
                             f"{food.name}当前库存单位是 {effective_stock_unit}，不能按 {stock_unit or '空单位'} 扣减"
                         ) from exc
                     raise ValueError(str(exc)) from exc
+            if phase == "approval":
+                expected_default_unit = normalize_unit_label(str(item.get("stockDefaultUnit") or ""))
+                raw_expected_ratio = item.get("stockConversionRatio")
+                if expected_default_unit and expected_default_unit != effective_stock_unit:
+                    raise AIConflictError(
+                        f"{food.name}的库存主单位已变更（{expected_default_unit} → {effective_stock_unit}），请重新生成并确认扣减数量"
+                    )
+                if raw_expected_ratio is not None and str(raw_expected_ratio).strip():
+                    try:
+                        expected_ratio = Decimal(str(raw_expected_ratio))
+                    except Exception as exc:
+                        raise ValueError(f"{food.name}换算基线格式不正确") from exc
+                    if expected_ratio != ratio_to_default:
+                        raise AIConflictError(
+                            f"{food.name}的单位换算比例已变更，当前 1{stock_unit}={_decimal_text(ratio_to_default)}{effective_stock_unit}，请重新生成并确认"
+                        )
             is_exact_full_clear = (
                 current_quantity > 0
                 and stock_quantity == quantize_quantity(stock_quantity)
@@ -702,15 +726,17 @@ def normalize_meal_log_draft(
                     f"{food.name}当前库存不足，最多可扣减 {_decimal_text(available_in_requested)}{stock_unit}"
                 )
             after_in_requested = max(quantize_quantity(available_in_requested - stock_quantity), Decimal("0"))
-            normalized_food.update(
-                {
-                    "deductStock": True,
-                    "stockQuantity": _decimal_text(stock_quantity),
-                    "stockUnit": stock_unit,
-                    "stockCurrentQuantity": _decimal_text(quantize_quantity(available_in_requested)),
-                    "stockAfterQuantity": _decimal_text(after_in_requested),
-                }
-            )
+            stock_update: dict[str, Any] = {
+                "deductStock": True,
+                "stockQuantity": _decimal_text(stock_quantity),
+                "stockUnit": stock_unit,
+                "stockCurrentQuantity": _decimal_text(quantize_quantity(available_in_requested)),
+                "stockAfterQuantity": _decimal_text(after_in_requested),
+            }
+            if stock_unit != effective_stock_unit:
+                stock_update["stockDefaultUnit"] = effective_stock_unit
+                stock_update["stockConversionRatio"] = _decimal_text(ratio_to_default)
+            normalized_food.update(stock_update)
         normalized_foods.append(normalized_food)
 
     _reject_legacy_timestamp_occ(payload, phase=phase)
@@ -1856,22 +1882,37 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                             unit,
                         )
                     )
-                    if quantity is None:
-                        quantity = available_in_unit
-                        record["quantity"] = float(quantity)
-                    requested = (
-                        quantity
-                        if unit == canonical_unit
-                        else convert_quantity_to_default_unit(
-                            quantity,
-                            canonical_unit,
-                            food.unit_conversions or [],
-                            unit,
+                    explicit_dispose_all = operation.get("disposeAll") is True
+                    is_dispose_all = (
+                        quantity is None
+                        or (
+                            explicit_dispose_all
+                            and quantize_quantity(quantity) == quantize_quantity(available_in_unit)
                         )
                     )
+                    if is_dispose_all:
+                        quantity = available_in_unit
+                        record["quantity"] = float(available_in_unit) if available_in_unit > 0 else None
+                        record["disposeAll"] = True
+                        requested = available
+                    else:
+                        requested = (
+                            quantize_quantity(quantity)
+                            if unit == canonical_unit
+                            else convert_quantity_to_default_unit(
+                                quantity,
+                                canonical_unit,
+                                food.unit_conversions or [],
+                                unit,
+                            )
+                        )
+                        if quantity > 0 and requested <= 0:
+                            raise ValueError(
+                                f"{food.name} 销毁数量换算后小于最小计量精度（0.01），请调整数量或单位"
+                            )
                 except UnitConversionError as exc:
                     raise ValueError(str(exc)) from exc
-                if requested > available:
+                if not is_dispose_all and requested > available:
                     raise ValueError(f"{food.name} 当前最多只能销毁 {float(available_in_unit):g}{unit}")
                 reserved_by_inventory_item[inventory_item.id] = (
                     reserved_by_inventory_item.get(inventory_item.id, Decimal("0")) + requested

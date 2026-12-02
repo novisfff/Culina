@@ -927,5 +927,67 @@ describe('inventoryReconciliationModel draft replay', () => {
         }),
       ]),
     );
+
+    // Positive sub-precision input (1 g -> 0 kg) must NOT zero out batches; explicit 0 still clears.
+    const kgFood = makeFoodGroup({
+      food_id: 'food-kg',
+      food_name: '全麦粉',
+      stock_quantity: 5,
+      stock_unit: 'kg',
+      default_unit: 'kg',
+      unit_conversions: [{ unit: 'g', ratio_to_default: 0.001 }],
+      batches: [
+        makeBatch({ inventory_item_id: 'kg-b1', remaining_quantity: 2, unit: 'kg' }),
+        makeBatch({ inventory_item_id: 'kg-b2', remaining_quantity: 3, unit: 'kg' }),
+      ],
+    });
+    const tinyInput = buildExactTotalAdjustmentSuggestion({
+      group: kgFood,
+      actualQuantity: '1',
+      actualUnit: 'g',
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(tinyInput.ok).toBe(false);
+    const explicitZero = buildExactTotalAdjustmentSuggestion({
+      group: kgFood,
+      actualQuantity: '0',
+      actualUnit: 'g',
+      referenceDate: REFERENCE_DATE,
+    });
+    expect(explicitZero.ok).toBe(true);
+
+    // Reopening a conflicted draft without reconfirming keeps stale_version conflict persisted.
+    const updatedMilkLatest = makeResponse([
+      {
+        ...milk,
+        batches: [milk.batches![0], { ...milk.batches![1], row_version: 5 }],
+      },
+    ]);
+    const firstReplay = replayReconciliationDraft({
+      draft: baseDraft([confirmIntent]),
+      latest: updatedMilkLatest,
+      familyId: FAMILY_ID,
+      userId: USER_ID,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+    });
+    expect(firstReplay.conflicts).toHaveLength(1);
+    expect(firstReplay.restoredDraft?.pendingReconfirmationTargetKeys).toEqual([`food:${milk.food_id}`]);
+    const secondReplay = replayReconciliationDraft({
+      draft: firstReplay.restoredDraft!,
+      latest: updatedMilkLatest,
+      familyId: FAMILY_ID,
+      userId: USER_ID,
+      referenceDate: REFERENCE_DATE,
+      now: NOW,
+    });
+    expect(secondReplay.conflicts).toHaveLength(1);
+    expect(secondReplay.conflicts[0].code).toBe('stale_version');
+    const reconfirmed = upsertIntent(
+      secondReplay.restoredDraft!,
+      buildBatchConfirmAllIntent(updatedMilkLatest.groups[0] as FoodReconciliationGroup),
+      NOW,
+    );
+    expect(reconfirmed.pendingReconfirmationTargetKeys).toBeUndefined();
   });
 });

@@ -340,12 +340,17 @@ def execute_inventory_operation_draft(
                     )
                     entity_ids.extend(result["affected_item_ids"])
                 elif action == "dispose":
+                    dispose_qty = (
+                        None
+                        if operation.get("disposeAll") is True
+                        else (Decimal(str(operation["quantity"])) if operation.get("quantity") is not None else None)
+                    )
                     result = dispose_food_inventory_quantity(
                         db,
                         family_id=family_id,
                         user_id=user_id,
                         food=food,
-                        quantity=Decimal(str(operation["quantity"])) if operation.get("quantity") is not None else None,
+                        quantity=dispose_qty,
                         unit=str(operation.get("unit") or food_canonical_unit(food) or "份"),
                         reason=str(operation["reason"]),
                         today=today,
@@ -438,13 +443,18 @@ def execute_inventory_operation_draft_with_ledger(
     for item in operations:
         target_type = _operation_target_type(item)
         if target_type == "food":
+            is_dispose_all = str(item["action"]) == "dispose" and item.get("disposeAll") is True
             quantity_operations.append(
                 {
                     "operation_type": str(item["action"]),
                     "target_type": "food",
                     "food_id": str(item.get("foodId") or item.get("food_id")),
                     "inventory_item_id": item.get("inventoryItemId"),
-                    "quantity": Decimal(str(item["quantity"])) if item.get("quantity") is not None else None,
+                    "quantity": (
+                        None
+                        if is_dispose_all
+                        else (Decimal(str(item["quantity"])) if item.get("quantity") is not None else None)
+                    ),
                     "unit": str(item.get("unit") or ""),
                     "reason": str(item.get("reason") or ""),
                     "today": today,
@@ -565,7 +575,8 @@ def refresh_inventory_result_card(
             ]
         )
     )
-    food_summary_updates: dict[str, dict[str, Any]] = {}
+    affected_foods_by_id: dict[str, Food] = {}
+    affected_food_summaries: dict[str, Any] = {}
     if affected_food_ids:
         affected_foods = list(
             db.scalars(
@@ -575,39 +586,58 @@ def refresh_inventory_result_card(
                 )
             )
         )
-        summaries = load_food_stock_summaries(
+        affected_foods_by_id = {food.id: food for food in affected_foods}
+        affected_food_summaries = load_food_stock_summaries(
             db,
             family_id=family_id,
             foods=affected_foods,
             today=today,
         )
-        for food in affected_foods:
-            summary = summaries.get(food.id)
-            if summary is None:
-                continue
-            total_qty = summary.total_quantity or Decimal("0")
-            earliest_expiry = summary.earliest_expiry_date
-            days_until_expiry = (earliest_expiry - today).days if earliest_expiry else None
-            threshold = food.default_low_stock_threshold
-            is_low_stock = threshold is not None and threshold > 0 and total_qty <= threshold
-            display_status = (
-                "expired"
-                if days_until_expiry is not None and days_until_expiry < 0 and summary.all_active_expired
-                else "expiring"
-                if days_until_expiry is not None and days_until_expiry <= 7 and total_qty > 0
-                else "low_stock"
-                if is_low_stock
-                else "available"
-            )
-            food_summary_updates[food.id] = {
-                "quantity": decimal_text(total_qty),
+
+    def _food_summary_update(food_id: str, *, query_focus: str) -> dict[str, Any] | None:
+        food = affected_foods_by_id.get(food_id)
+        summary = affected_food_summaries.get(food_id)
+        if food is None or summary is None:
+            return None
+        threshold = food.default_low_stock_threshold
+        if query_focus == "low_stock":
+            usable_qty = summary.usable_quantity or Decimal("0")
+            earliest_usable = summary.earliest_usable_expiry_date
+            days_until_expiry = (earliest_usable - today).days if earliest_usable else None
+            is_low_stock = threshold is not None and threshold > 0 and usable_qty <= threshold
+            return {
+                "quantity": decimal_text(usable_qty),
                 "unit": summary.unit or food_canonical_unit(food) or "份",
-                "displayStatus": display_status,
-                "expiryDate": earliest_expiry.isoformat() if earliest_expiry else None,
+                "displayStatus": "low_stock" if is_low_stock else "available",
+                "expiryDate": earliest_usable.isoformat() if earliest_usable else None,
                 "daysUntilExpiry": days_until_expiry,
                 "storageLocation": summary.primary_storage_location,
                 "rowVersion": int(food.row_version),
+                "suggestedAction": "restock" if is_low_stock else None,
             }
+        total_qty = summary.total_quantity or Decimal("0")
+        usable_qty = summary.usable_quantity or Decimal("0")
+        earliest_expiry = summary.earliest_expiry_date
+        days_until_expiry = (earliest_expiry - today).days if earliest_expiry else None
+        is_low_stock = threshold is not None and threshold > 0 and usable_qty <= threshold
+        display_status = (
+            "expired"
+            if days_until_expiry is not None and days_until_expiry < 0 and summary.all_active_expired
+            else "expiring"
+            if days_until_expiry is not None and days_until_expiry <= 7 and usable_qty > 0
+            else "low_stock"
+            if is_low_stock
+            else "available"
+        )
+        return {
+            "quantity": decimal_text(total_qty),
+            "unit": summary.unit or food_canonical_unit(food) or "份",
+            "displayStatus": display_status,
+            "expiryDate": earliest_expiry.isoformat() if earliest_expiry else None,
+            "daysUntilExpiry": days_until_expiry,
+            "storageLocation": summary.primary_storage_location,
+            "rowVersion": int(food.row_version),
+        }
     state_rows = list(
         db.scalars(
             select(IngredientInventoryState)
@@ -698,6 +728,7 @@ def refresh_inventory_result_card(
         if not isinstance(card, dict) or card.get("type") != "inventory_summary":
             continue
         card_data = dict(card.get("data") or {})
+        query_focus = str(card_data.get("queryFocus") or "")
         current_items = [item for item in card_data.get("items") or [] if isinstance(item, dict)]
         represented_batch_ids: set[str] = set()
         represented_food_summary_ids: set[str] = set()
@@ -711,17 +742,23 @@ def refresh_inventory_result_card(
                 and item.get("sourceType") == "food"
                 and (item_id == f"food:{item_food_id}" or not inv_item_id)
             )
-            if is_food_summary_row and item_food_id in food_summary_updates:
+            food_update = (
+                _food_summary_update(item_food_id, query_focus=query_focus)
+                if is_food_summary_row
+                else None
+            )
+            if is_food_summary_row and food_update is not None:
                 represented_food_summary_ids.add(item_food_id)
                 if inv_item_id:
                     represented_batch_ids.add(inv_item_id)
-                refreshed_items.append(
-                    {
-                        **item,
-                        **food_summary_updates[item_food_id],
-                        "lastOperation": operation_by_food.get(item_food_id),
-                    }
-                )
+                merged_food_item = {
+                    **item,
+                    **food_update,
+                    "lastOperation": operation_by_food.get(item_food_id),
+                }
+                if merged_food_item.get("suggestedAction") is None:
+                    merged_food_item.pop("suggestedAction", None)
+                refreshed_items.append(merged_food_item)
                 continue
             matched_record_key = (
                 item_id
@@ -787,4 +824,45 @@ def refresh_inventory_result_card(
         updater=merge_operations,
         created_by=user_id,
         allow_after_terminal=True,
+    )
+
+
+def refresh_inventory_intake_result_card(
+    db: Session,
+    *,
+    family_id: str,
+    message_id: str | None,
+    result: dict[str, Any] | None,
+    user_id: str,
+) -> None:
+    if not message_id or not isinstance(result, dict):
+        return
+    items = [entry for entry in (result.get("items") or []) if isinstance(entry, dict)]
+    if not items:
+        return
+    operations: list[dict[str, Any]] = []
+    for entry in items:
+        food_id = entry.get("food_id")
+        inv_id = entry.get("inventory_item_id")
+        state_id = entry.get("state_id")
+        if not (food_id or inv_id or state_id):
+            continue
+        operations.append(
+            {
+                "operation": "restock",
+                "food_id": food_id,
+                "inventory_item_id": inv_id,
+                "state_id": state_id,
+                "quantity": entry.get("entered_quantity") or entry.get("actual_quantity"),
+                "unit": entry.get("entered_unit") or entry.get("unit"),
+            }
+        )
+    if not operations:
+        return
+    refresh_inventory_result_card(
+        db,
+        family_id=family_id,
+        message_id=message_id,
+        result={"operations": operations},
+        user_id=user_id,
     )

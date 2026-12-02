@@ -24,7 +24,8 @@ from app.services.ai_operations.common import (
     parse_expected_row_version,
 )
 from app.services.clock import today_for_family
-from app.services.food_inventory import lock_food_inventory_batches
+from app.services.food_inventory import food_canonical_unit, lock_food_inventory_batches
+from app.services.ingredient_units import UnitConversionError, normalize_unit_label, resolve_ratio_to_default
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
 from app.services.food_plan_writes import mark_plan_items_cooked
 from app.services.inventory_operation_locking import LockedInventoryTargets
@@ -576,6 +577,33 @@ def execute_meal_log_draft(
     for food, item in food_entries:
         if item.get("deductStock") is not True:
             continue
+        live_default_unit = food_canonical_unit(food)
+        requested_unit = normalize_unit_label(str(item.get("stockUnit") or ""))
+        expected_default_unit = normalize_unit_label(str(item.get("stockDefaultUnit") or ""))
+        raw_expected_ratio = item.get("stockConversionRatio")
+        if expected_default_unit and expected_default_unit != live_default_unit:
+            raise AIConflictError(
+                f"{food.name}的库存主单位已变更（{expected_default_unit} → {live_default_unit}），请重新生成并确认扣减数量"
+            )
+        if raw_expected_ratio is not None and str(raw_expected_ratio).strip():
+            try:
+                live_ratio = (
+                    Decimal("1")
+                    if requested_unit == live_default_unit
+                    else resolve_ratio_to_default(
+                        live_default_unit,
+                        food.unit_conversions or [],
+                        requested_unit,
+                    )
+                )
+            except UnitConversionError as exc:
+                raise AIConflictError(
+                    f"{food.name}的单位换算关系已变更，请重新生成并确认扣减数量"
+                ) from exc
+            if live_ratio != Decimal(str(raw_expected_ratio)):
+                raise AIConflictError(
+                    f"{food.name}的单位换算比例已变更，请重新生成并确认扣减数量"
+                )
         deduction_ops.append(
             {
                 "operation_type": "consume",

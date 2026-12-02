@@ -387,6 +387,7 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
     expect(containsKey(keys, queryKeys.recipeDiscovery)).toBe(true);
+    expect(containsKey(keys, queryKeys.searchRoot)).toBe(true);
   });
 
   it('plan completion invalidates candidates and insights plus plan domain keys', async () => {

@@ -210,6 +210,7 @@ export async function invalidateAfterMealRecorded(
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
       queryKeys.recipeDiscovery,
+      queryKeys.searchRoot,
     );
   }
   await invalidateMany(queryClient, keys);
@@ -250,6 +251,7 @@ export async function invalidateAfterMealRecordReverted(
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
       queryKeys.recipeDiscovery,
+      queryKeys.searchRoot,
     );
   }
   await invalidateMany(queryClient, keys);
@@ -276,6 +278,7 @@ export async function invalidateAfterFoodPlanCompleted(
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
       queryKeys.recipeDiscovery,
+      queryKeys.searchRoot,
     );
   }
   await invalidateMany(queryClient, keys);

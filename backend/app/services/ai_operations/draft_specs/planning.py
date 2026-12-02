@@ -87,6 +87,29 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
             != _version_identity(sub_inner.get("expected_food_plan_item_row_version"))
         ):
             raise ValueError("确认阶段不能修改关联菜单计划的版本基线")
+        orig_foods = orig_inner.get("foods") if isinstance(orig_inner.get("foods"), list) else []
+        sub_foods = sub_inner.get("foods") if isinstance(sub_inner.get("foods"), list) else []
+        orig_stock_baselines = {
+            (str(entry.get("foodId") or entry.get("food_id") or ""), str(entry.get("stockUnit") or "").strip()): (
+                str(entry.get("stockDefaultUnit") or "").strip(),
+                str(entry.get("stockConversionRatio") or "").strip(),
+            )
+            for entry in orig_foods
+            if isinstance(entry, dict) and entry.get("deductStock") is True
+        }
+        for entry in sub_foods:
+            if not isinstance(entry, dict) or entry.get("deductStock") is not True:
+                continue
+            key = (str(entry.get("foodId") or entry.get("food_id") or ""), str(entry.get("stockUnit") or "").strip())
+            baseline = orig_stock_baselines.get(key)
+            if baseline is None:
+                continue
+            sub_default_unit = str(entry.get("stockDefaultUnit") or "").strip()
+            sub_ratio = str(entry.get("stockConversionRatio") or "").strip()
+            if (sub_default_unit and baseline[0] and sub_default_unit != baseline[0]) or (
+                sub_ratio and baseline[1] and sub_ratio != baseline[1]
+            ):
+                raise ValueError("确认阶段不能修改库存换算基线")
     validate_submitted_attachment_subset(
         original_media_ids=_meal_log_media_ids(original),
         submitted_media_ids=_meal_log_media_ids(submitted),
