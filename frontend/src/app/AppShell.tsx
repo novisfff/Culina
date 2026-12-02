@@ -242,7 +242,6 @@ export function AppNotificationCenter(props: {
       className={variant === 'mobileIcon' ? 'app-notification-popover mobile-notification-popover' : 'app-notification-popover'}
       role="dialog"
       aria-label="通知"
-      aria-live="polite"
       tabIndex={-1}
     >
       <div className="app-notification-popover-head">
@@ -250,7 +249,7 @@ export function AppNotificationCenter(props: {
           <span>动态</span>
           <strong>通知</strong>
         </span>
-        <span className={`app-notification-summary tone-${summaryTone}`}>
+        <span className={`app-notification-summary tone-${summaryTone}`} role="status" aria-live="polite">
           {notificationSummary(attentionCount, activeCount, totalCount)}
         </span>
       </div>
@@ -431,8 +430,6 @@ export function AppShell({
     <div className={isAiActive ? 'app-shell app-shell-ai' : 'app-shell'}>
       <OrientationLockScreen />
       {notice}
-      <div className="page-glow page-glow-left" />
-      <div className="page-glow page-glow-right" />
       <div className={sidebarCollapsed ? 'app-frame sidebar-collapsed' : 'app-frame sidebar-expanded'}>
         <aside className="sidebar-shell card">
           <div className="sidebar-top">
