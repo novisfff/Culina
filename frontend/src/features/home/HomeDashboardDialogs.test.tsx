@@ -250,7 +250,7 @@ describe('HomeDashboardDialogs food plan OCC refresh sync', () => {
   });
 
   it('gates plan completion until meal candidates resolve and supports retry on failure', async () => {
-    const deferred: { reject?: (reason: Error) => void } = {};
+    const deferred: { reject?: (reason: Error) => void; resolveRetry?: (value: never[]) => void } = {};
     const getCandidatesSpy = vi
       .spyOn(api, 'getMealCandidates')
       .mockImplementationOnce(
@@ -259,7 +259,12 @@ describe('HomeDashboardDialogs food plan OCC refresh sync', () => {
             deferred.reject = reject;
           }),
       )
-      .mockResolvedValueOnce([]);
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            deferred.resolveRetry = resolve;
+          }),
+      );
     const completeFoodPlanItem = vi.fn(async () => ({
       id: 'meal-done-1',
       family_id: 'family-1',
@@ -297,6 +302,12 @@ describe('HomeDashboardDialogs food plan OCC refresh sync', () => {
     expect(screen.getByRole('button', { name: '记录这餐' })).toBeDisabled();
 
     await userEvent.click(screen.getByRole('button', { name: '重试加载候选记录' }));
+    // While refetch is in flight, transition back into loading state instead of leaving retry clickable.
+    expect(await screen.findByText('正在核对当天餐次已有记录…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试加载候选记录' })).toBeNull();
+    expect(screen.getByRole('button', { name: '记录这餐' })).toBeDisabled();
+
+    deferred.resolveRetry?.([]);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '记录这餐' })).toBeEnabled();
     });

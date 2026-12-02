@@ -751,4 +751,26 @@ describe('HomeMobileDashboard three-question mobile', () => {
       /\.mobile-dashboard-page \.mobile-dashboard-logo \{[^}]*width: 46px;[^}]*height: 46px;[^}]*flex-basis: 46px;/s,
     );
   });
+
+  it('shows refresh retry action on mobile when cached recommendations are empty and refresh fails', () => {
+    const onRetryRecommendations = vi.fn();
+    const view = renderMobile({
+      mobileRecommendations: [],
+      recommendationCount: 0,
+      recommendationsState: {
+        phase: 'empty',
+        hasRefreshError: true,
+        isRefreshing: false,
+      },
+      onRetryRecommendations,
+    });
+
+    expect(view.textContent).toContain('还没有今日推荐');
+    const retryButton = Array.from(view.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
+      button.textContent?.includes('今日推荐暂时无法更新，请重试'),
+    );
+    expect(retryButton).not.toBeUndefined();
+    act(() => retryButton?.click());
+    expect(onRetryRecommendations).toHaveBeenCalledTimes(1);
+  });
 });

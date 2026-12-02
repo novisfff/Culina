@@ -288,6 +288,18 @@ export function buildAppHomeViewModel(args: UseAppHomeViewModelArgs) {
     today,
     ...dashboardViewModel,
     dashboardStats: dashboardViewModel.dashboardStats.map((stat) => {
+      if (stat.label === '本周已安排餐食') {
+        if (homeWeekPlanState.phase === 'loading' || homeWeekPlanState.isPlaceholderData) {
+          return { ...stat, value: '—', unit: '', detail: '正在同步本周安排' };
+        }
+        if (homeWeekPlanState.phase === 'error') {
+          return { ...stat, value: '—', unit: '', detail: '数据暂未确认' };
+        }
+        if (homeWeekPlanState.hasRefreshError) {
+          return { ...stat, detail: '上次读取的数据' };
+        }
+        return stat;
+      }
       const state = args.inventoryReadState;
       if (!state) return stat;
       const available = stat.label === '待采购' ? state.hasShoppingData

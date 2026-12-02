@@ -1819,6 +1819,10 @@
 }
 
 @media (pointer: coarse) {
+  .dashboard-food-actions {
+    grid-template-columns: minmax(0, 1fr) var(--tap-min);
+  }
+
   .home-action-cta,
   .dashboard-food-primary-cta,
   .dashboard-food-soft-cta,
@@ -1829,6 +1833,18 @@
   .home-compact-full-week-button,
   .home-question-head-action {
     min-height: var(--tap-min);
+    height: auto;
+  }
+
+  .dashboard-icon-button {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+
+  .home-compact-meal-more,
+  .home-compact-meal-add {
+    min-width: var(--tap-min);
   }
 }
 

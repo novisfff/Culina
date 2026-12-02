@@ -427,7 +427,7 @@
 
   .mobile-home-question-head > button {
     flex: 0 0 auto;
-    min-height: var(--control-height-compact);
+    min-height: var(--tap-min);
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);

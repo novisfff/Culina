@@ -338,12 +338,36 @@ describe('useAppWorkspaceQueries', () => {
   });
 
   it('finishes isShellBootLoading once family and members resolve even while workspace queries are pending', async () => {
-    vi.spyOn(api, 'getFoodRecommendations').mockImplementation(
+    vi.spyOn(api, 'getFoods').mockImplementation(
       () => new Promise(() => undefined) as Promise<never>,
     );
     const harness = renderWorkspaceQueries(navigationForPrimary('home'));
     await flushQueries();
     expect(harness.current().isShellBootLoading).toBe(false);
     expect(harness.current().isBootLoading).toBe(true);
+  });
+
+  it('keeps home recommendations and food plan loading out of isBootLoading on home', async () => {
+    vi.spyOn(api, 'getFoodRecommendations').mockImplementation(
+      () => new Promise(() => undefined) as Promise<never>,
+    );
+    vi.spyOn(api, 'getFoodPlan').mockImplementation(
+      () => new Promise(() => undefined) as Promise<never>,
+    );
+    const home = renderWorkspaceQueries(navigationForPrimary('home'));
+    await flushQueries();
+    expect(home.current().foodRecommendationsQuery.isLoading).toBe(true);
+    expect(home.current().foodPlanQuery.isLoading).toBe(true);
+    expect(home.current().isBootLoading).toBe(false);
+    home.unmount();
+
+    const eatPlan = renderWorkspaceQueries({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: { baseView: 'plan', discoverSection: 'all', task: null },
+    });
+    await flushQueries();
+    expect(eatPlan.current().foodPlanQuery.isLoading).toBe(true);
+    expect(eatPlan.current().isBootLoading).toBe(true);
   });
 });

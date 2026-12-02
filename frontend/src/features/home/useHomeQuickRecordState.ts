@@ -162,39 +162,37 @@ export function useHomeQuickRecordState(args: {
   }
 
   function changeQuickRecordDate(date: string) {
-    setQuickRecord((current) =>
-      current
-        ? {
-            ...current,
-            date,
-            target: { kind: 'new' },
-            selectedCandidateId: null,
-            candidateMode: 'none',
-            candidates: [],
-            candidateResolution: { status: 'loading' },
-            targetTouchedByUser: false,
-            error: null,
-          }
-        : current,
-    );
+    setQuickRecord((current) => {
+      if (!current || current.date === date) return current;
+      return {
+        ...current,
+        date,
+        target: { kind: 'new' },
+        selectedCandidateId: null,
+        candidateMode: 'none',
+        candidates: [],
+        candidateResolution: { status: 'loading' },
+        targetTouchedByUser: false,
+        error: null,
+      };
+    });
   }
 
   function changeQuickRecordMealType(mealType: MealType) {
-    setQuickRecord((current) =>
-      current
-        ? {
-            ...current,
-            mealType,
-            target: { kind: 'new' },
-            selectedCandidateId: null,
-            candidateMode: 'none',
-            candidates: [],
-            candidateResolution: { status: 'loading' },
-            targetTouchedByUser: false,
-            error: null,
-          }
-        : current,
-    );
+    setQuickRecord((current) => {
+      if (!current || current.mealType === mealType) return current;
+      return {
+        ...current,
+        mealType,
+        target: { kind: 'new' },
+        selectedCandidateId: null,
+        candidateMode: 'none',
+        candidates: [],
+        candidateResolution: { status: 'loading' },
+        targetTouchedByUser: false,
+        error: null,
+      };
+    });
   }
 
   function changeQuickRecordTarget(target: RecordMealTarget, selectedCandidateId?: string | null) {

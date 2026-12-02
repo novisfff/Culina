@@ -209,5 +209,30 @@ describe('useAppHomeViewModel', () => {
       isRefreshing: true,
       isPlaceholderData: true,
     });
+    expect(model.dashboardStats.find((stat) => stat.label === '本周已安排餐食')).toMatchObject({
+      value: '—',
+      unit: '',
+      detail: '正在同步本周安排',
+    });
+  });
+
+  it('avoids masking food plan load failure or stale refresh as 0 planned meals in the top stat strip', () => {
+    const failed = buildAppHomeViewModel(buildHomeArgs({
+      businessDateKey: '2026-07-12',
+      foodPlanQuery: { hasData: false, isLoading: false, isError: true, isFetching: false, isPlaceholderData: false },
+    }));
+    expect(failed.dashboardStats.find((stat) => stat.label === '本周已安排餐食')).toMatchObject({
+      value: '—',
+      unit: '',
+      detail: '数据暂未确认',
+    });
+
+    const stale = buildAppHomeViewModel(buildHomeArgs({
+      businessDateKey: '2026-07-12',
+      foodPlanQuery: { hasData: true, isLoading: false, isError: true, isFetching: false, isPlaceholderData: false },
+    }));
+    expect(stale.dashboardStats.find((stat) => stat.label === '本周已安排餐食')).toMatchObject({
+      detail: '上次读取的数据',
+    });
   });
 });

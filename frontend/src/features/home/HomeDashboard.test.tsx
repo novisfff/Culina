@@ -854,7 +854,7 @@ describe('HomeDashboard three-question desktop', () => {
       recommendationsState: { phase: 'ready', hasRefreshError: true, isRefreshing: false },
       compactPlanDays: Array.from({ length: 7 }, (_, index) => makePlanDay(index)),
       selectedDashboardPlanDay: makePlanDay(0),
-      weekPlanState: { phase: 'ready', hasRefreshError: true, isRefreshing: true, isPlaceholderData: true },
+      weekPlanState: { phase: 'ready', hasRefreshError: true, isRefreshing: true, isPlaceholderData: false },
       onRetryRecommendations,
       onRetryFoodPlan,
     })} />));
@@ -1393,5 +1393,63 @@ describe('HomeDashboard meal recording ownership', () => {
     expect(activeDate).not.toBeNull();
     // Date strip shows month/day for the business date key.
     expect(activeDate?.textContent).toMatch(/7\/12|07\/12|12/);
+  });
+
+  it('keeps quick-record submit enabled when clicking the already-selected date or meal type', async () => {
+    const loadMealCandidates = vi.fn(async () => []);
+    const view = renderDashboard({
+      desktopRecommendations: [makeRecommendation(0)],
+      recommendationCount: 1,
+      businessDateKey: '2026-07-12',
+      loadMealCandidates,
+    });
+    const desktop = desktopSurface(view);
+    const recordAction = Array.from(desktop.querySelectorAll<HTMLButtonElement>('.dashboard-food-card button')).find(
+      (button) => button.textContent?.trim() === '记录吃了',
+    );
+    await act(async () => {
+      recordAction?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(loadMealCandidates).toHaveBeenCalledTimes(1);
+
+    const submitButton = () =>
+      Array.from(view.querySelectorAll<HTMLButtonElement>('.workspace-overlay-root button')).find((button) =>
+        button.textContent?.includes('记下这餐'),
+      );
+    expect(submitButton()?.disabled).toBe(false);
+
+    const activeDate = view.querySelector<HTMLButtonElement>('.meal-quick-record-date-option.is-active');
+    const activeMeal = view.querySelector<HTMLButtonElement>('.meal-quick-record-segment.is-active');
+    expect(activeDate).not.toBeNull();
+    expect(activeMeal).not.toBeNull();
+
+    await act(async () => {
+      activeDate?.click();
+      activeMeal?.click();
+    });
+    expect(loadMealCandidates).toHaveBeenCalledTimes(1);
+    expect(submitButton()?.disabled).toBe(false);
+  });
+
+  it('shows calendar skeleton instead of false empty-day actions while switching weeks with placeholder data', () => {
+    const emptyWeekDays = [0, 1, 2, 3, 4, 5, 6].map((offset) => makePlanDay(offset));
+    const view = renderDashboard({
+      compactPlanDays: emptyWeekDays,
+      selectedDashboardPlanDay: emptyWeekDays[0],
+      weekPlanState: {
+        phase: 'ready',
+        hasRefreshError: false,
+        isRefreshing: true,
+        isPlaceholderData: true,
+      },
+    });
+    const calendar = view.querySelector('[data-testid="home-week-plan"]');
+    expect(calendar?.getAttribute('data-state')).toBe('loading');
+    expect(calendar?.textContent).toContain('正在同步本周餐食计划…');
+    expect(calendar?.querySelector('.home-compact-skeleton')).not.toBeNull();
+    expect(calendar?.textContent).not.toContain('当日还没有安排餐食');
   });
 });

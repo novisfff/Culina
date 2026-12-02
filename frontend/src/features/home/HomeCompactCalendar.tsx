@@ -49,6 +49,8 @@ export function HomeCompactCalendar(props: {
   const isInitialLoading = weekPlanState.phase === 'loading';
   const isInitialError = weekPlanState.phase === 'error';
   const isSwitchingWeek = !isInitialLoading && (weekPlanState.isPlaceholderData || weekPlanState.isRefreshing);
+  const showCalendarSkeleton = isInitialLoading || (weekPlanState.isPlaceholderData && weekPlanState.isRefreshing);
+  const showCalendarError = !showCalendarSkeleton && (isInitialError || (weekPlanState.isPlaceholderData && weekPlanState.hasRefreshError));
   const selectedDay = props.days.find((day) => day.date === props.selectedDate);
   const selectedDayProgress = getDashboardPlanProgress(
     selectedDay?.mealItems.flatMap((meal) => meal.items) ?? [],
@@ -73,9 +75,9 @@ export function HomeCompactCalendar(props: {
       ? `${selectedDay?.plannedMealCount ?? 0} 个餐次 · ${selectedDayProgress.totalCount} 项餐食安排 · 已记录 ${selectedDayProgress.recordedCount} 项`
       : '当天还没有安排餐食';
 
-  const calendarDataState = isInitialLoading
+  const calendarDataState = showCalendarSkeleton
     ? 'loading'
-    : isInitialError
+    : showCalendarError
       ? 'error'
       : isSelectedDayEmpty
         ? 'empty'
@@ -136,7 +138,7 @@ export function HomeCompactCalendar(props: {
         </div>
       ) : null}
 
-      {isInitialLoading ? (
+      {showCalendarSkeleton ? (
         <div className="home-compact-skeleton" aria-label="餐食计划加载中">
           <div className="home-compact-skeleton-days">
             {[0, 1, 2, 3, 4, 5, 6].map((index) => (
@@ -145,7 +147,7 @@ export function HomeCompactCalendar(props: {
           </div>
           <span className="home-compact-skeleton-detail" aria-hidden="true" />
         </div>
-      ) : isInitialError ? (
+      ) : showCalendarError ? (
         <StateBlock
           status="error"
           title="餐食计划暂时加载失败"

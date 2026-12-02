@@ -74,15 +74,29 @@ function HomeRecommendationCards(props: {
     );
   }
 
+  const refreshErrorButton =
+    props.state.hasRefreshError && props.onRetryRecommendations ? (
+      <button
+        className="home-highlight-refresh-warning"
+        type="button"
+        onClick={props.onRetryRecommendations}
+      >
+        今日推荐暂时无法更新，请重试
+      </button>
+    ) : null;
+
   if (props.items.length === 0) {
     return (
-      <StateBlock
-        status="empty"
-        title="还没有今日推荐"
-        description="补充食材或菜谱后，这里会出现今日建议。"
-        actionLabel="去看看吃什么"
-        onAction={props.onOpenEatDiscover}
-      />
+      <div className="mobile-dashboard-recommendation-list">
+        <StateBlock
+          status="empty"
+          title="还没有今日推荐"
+          description="补充食材或菜谱后，这里会出现今日建议。"
+          actionLabel="去看看吃什么"
+          onAction={props.onOpenEatDiscover}
+        />
+        {refreshErrorButton}
+      </div>
     );
   }
 
@@ -141,15 +155,7 @@ function HomeRecommendationCards(props: {
           </article>
         );
       })}
-      {props.state.hasRefreshError && props.onRetryRecommendations ? (
-        <button
-          className="home-highlight-refresh-warning"
-          type="button"
-          onClick={props.onRetryRecommendations}
-        >
-          今日推荐暂时无法更新，请重试
-        </button>
-      ) : null}
+      {refreshErrorButton}
     </div>
   );
 }

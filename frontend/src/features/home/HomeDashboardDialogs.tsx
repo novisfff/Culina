@@ -157,10 +157,10 @@ export function HomeDashboardDialogs(props: Props) {
       : '暂时无法加载可选餐食记录，请重试后再记录。';
   const planCandidateResolution: MealCandidateResolution = !needsPlanCompleteCandidates
     ? { status: 'ready' }
-    : planCandidateQuery.query.isError
-      ? { status: 'error', message: planCandidateErrorMessage }
-      : planCandidateQuery.isFetching || !planCandidatesFetched
-        ? { status: 'loading' }
+    : planCandidateQuery.isFetching || (!planCandidatesFetched && !planCandidateQuery.query.isError)
+      ? { status: 'loading' }
+      : planCandidateQuery.query.isError
+        ? { status: 'error', message: planCandidateErrorMessage }
         : { status: 'ready' };
   const canCompleteWithCandidates = canSubmitWithCandidateResolution(planCandidateResolution);
   const planCandidateIdsKey = planCandidates
