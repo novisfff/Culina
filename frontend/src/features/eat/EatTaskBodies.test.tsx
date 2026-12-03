@@ -779,12 +779,12 @@ describe('EatMealCreateTaskBody', () => {
     // Full composer, not the empty-state dead end.
     expect(screen.queryByText('暂无可记录的家常菜')).toBeNull();
     expect(screen.getByRole('heading', { name: '记一餐' })).toBeVisible();
-    const searchbox = screen.getByRole('searchbox', { name: '搜索食物' });
-    expect(searchbox).toBeVisible();
+    const combobox = screen.getByRole('combobox', { name: '搜索食物' });
+    expect(combobox).toBeVisible();
 
     // Set query in one shot (avoids flake from character-by-character typing under suite load).
     const user = userEvent.setup();
-    fireEvent.change(searchbox, { target: { value: '酸汤牛肉' } });
+    fireEvent.change(combobox, { target: { value: '酸汤牛肉' } });
     await user.click(await screen.findByRole('option', { name: '按“酸汤牛肉”记下' }));
     await user.click(screen.getByRole('button', { name: '家里做' }));
     expect(screen.getByText('酸汤牛肉')).toBeVisible();
@@ -804,6 +804,38 @@ describe('EatMealCreateTaskBody', () => {
     );
     expect(onRecordSuccess).toHaveBeenCalledWith(response);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('calls onClose when cancelling history free meal-create and shows neutral loading status', async () => {
+    let resolveCandidates = (_value: never[]) => {};
+    vi.spyOn(api, 'getMealCandidates').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCandidates = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    renderWithQuery(
+      <EatMealCreateTaskBody
+        food={null}
+        planItem={null}
+        date="2026-07-15"
+        mealType="dinner"
+        recipes={[]}
+        recordMeal={vi.fn()}
+        completeFoodPlanItem={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByRole('status')).toHaveTextContent('正在查找可加入的餐食…');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    resolveCandidates([]);
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('prefills matching planned foods and submits their completion references', async () => {

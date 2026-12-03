@@ -61,6 +61,7 @@ class _FoodAggregate:
     food_name: str
     food_type: str
     meals: list[_MealLevelFact]
+    food_archived: bool = False
 
     @property
     def meal_count(self) -> int:
@@ -115,12 +116,12 @@ def _is_purchase_type(food_type: str) -> bool:
 
 def _aggregate_occurrences(occurrences: Iterable[MealFoodOccurrence]) -> list[_FoodAggregate]:
     meal_groups: dict[tuple[str, str], list[MealFoodOccurrence]] = {}
-    food_meta: dict[str, tuple[str, str]] = {}
+    food_meta: dict[str, tuple[str, str, bool]] = {}
 
     for row in occurrences:
         key = (row.meal_log_id, row.food_id)
         meal_groups.setdefault(key, []).append(row)
-        food_meta[row.food_id] = (row.food_name, _normalize_food_type(row.food_type))
+        food_meta[row.food_id] = (row.food_name, _normalize_food_type(row.food_type), bool(row.food_archived))
 
     meals_by_food: dict[str, list[_MealLevelFact]] = {}
     for (meal_log_id, food_id), rows in meal_groups.items():
@@ -141,13 +142,14 @@ def _aggregate_occurrences(occurrences: Iterable[MealFoodOccurrence]) -> list[_F
 
     aggregates: list[_FoodAggregate] = []
     for food_id, meals in meals_by_food.items():
-        food_name, food_type = food_meta[food_id]
+        food_name, food_type, food_archived = food_meta[food_id]
         aggregates.append(
             _FoodAggregate(
                 food_id=food_id,
                 food_name=food_name,
                 food_type=food_type,
                 meals=meals,
+                food_archived=food_archived,
             )
         )
     return aggregates
@@ -194,6 +196,8 @@ def _frequent_candidates(aggregates: list[_FoodAggregate], today: date) -> list[
 def _missed_candidates(aggregates: list[_FoodAggregate], today: date) -> list[_FoodAggregate]:
     eligible: list[_FoodAggregate] = []
     for item in aggregates:
+        if item.food_archived:
+            continue
         if item.meal_count < MISSED_MIN_MEALS:
             continue
         days = item.days_since_last(today)
@@ -210,6 +214,8 @@ def _missed_candidates(aggregates: list[_FoodAggregate], today: date) -> list[_F
 
 
 def _satisfies_repurchase(item: _FoodAggregate, today: date) -> bool:
+    if item.food_archived:
+        return False
     if not _is_purchase_type(item.food_type):
         return False
     if item.rating_count < REPURCHASE_MIN_RATINGS:

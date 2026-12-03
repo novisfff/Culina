@@ -85,4 +85,25 @@ describe('MealInlineRating', () => {
     render(<MealInlineRating meal={mealLog()} busy onRate={vi.fn(async () => mealLog())} />);
     expect(screen.getByRole('button', { name: '保存评分' })).toBeDisabled();
   });
+
+  it('supports keyboard arrow rating via StarRatingInput and uses secondary save button', async () => {
+    const user = userEvent.setup();
+    const onRate = vi.fn(async (_payload: UpdateMealLogPayload) => mealLog({ row_version: 5 }));
+    render(<MealInlineRating meal={mealLog()} busy={false} onRate={onRate} />);
+
+    const saveButton = screen.getByRole('button', { name: '保存评分' });
+    expect(saveButton.className).toContain('ghost-button');
+    expect(saveButton.className).not.toContain('primary-button');
+
+    const firstSlider = screen.getAllByRole('slider', { name: '评分' })[0]!;
+    firstSlider.focus();
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    await user.click(saveButton);
+
+    expect(onRate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        food_entry_ratings: [{ id: 'entry-1', rating: 1 }],
+      }),
+    );
+  });
 });

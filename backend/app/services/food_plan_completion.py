@@ -11,7 +11,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.core.enums import ActivityAction, ActivityHighlightKind, InventoryTargetType, MealType
 from app.core.utils import utcnow
 from app.models.domain import Food, FoodPlanItem, Ingredient, InventoryItem, InventoryOperation, MealLog, MealLogFood
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_meal_log_food_media_map, get_media_assets_for_entities
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
 from app.services.food_inventory import (
@@ -124,7 +124,8 @@ def _serialize_current_meal_log(
             entity_ids=[meal_log.id],
         )
     )
-    return serialize_meal_log(meal_log, media_map)
+    food_media_map = get_meal_log_food_media_map(db, family_id=family_id, meal_logs=[meal_log])
+    return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
 
 
 def _canonical_plan_completion_deduction_intent(command: CompleteFoodPlanItemCommand) -> dict:
@@ -471,6 +472,11 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         )
 
     food = foods_by_id[plan_item.food_id]
+    if food.archived_at is not None:
+        raise FoodPlanConflict(
+            "food_archived",
+            f"食物“{food.name}”已归档，请先恢复后再完成菜单计划",
+        )
     if food.recipe_id is not None:
         raise FoodPlanConflict(
             "food_plan_recipe_requires_cook",
@@ -573,7 +579,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         completed_at=now,
         log_plan_activity=True,
         activity_summary=f"完成菜单计划 {food_name}",
-        highlight_summary=f"完成 {food_name} 的菜单计划",
+        highlight_summary=None,
     )
     log_activity(
         db,

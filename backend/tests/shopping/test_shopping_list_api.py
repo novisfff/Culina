@@ -875,7 +875,7 @@ def test_delete_shopping_item_removes_current_family_item_and_logs_activity(
             select(ActivityLog).where(
                 ActivityLog.family_id == shopping_api_context.family_id,
                 ActivityLog.actor_id == shopping_api_context.user_id,
-                ActivityLog.action == ActivityAction.UPDATE,
+                ActivityLog.action == ActivityAction.DELETE,
                 ActivityLog.entity_type == "ShoppingListItem",
                 ActivityLog.entity_id == shopping_api_context.item_id,
             )

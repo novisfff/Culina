@@ -28,10 +28,12 @@ export type FoodWorkspaceDataArgs = {
   lensFilter: FoodWorkspaceLens;
   sceneFilter: string;
   governanceIssueFilter: FoodGovernanceIssue | 'all';
+  showArchived?: boolean;
 };
 
 export function buildFoodWorkspaceData(args: FoodWorkspaceDataArgs) {
   const foodUsageCards = args.foods.map((food) => ({ food, usage: getMealUsage(food, args.mealLogs) }));
+  const activeFoodUsageCards = foodUsageCards.filter(({ food }) => !food.archived_at);
   const recipeCards = buildRecipeCards(
     args.recipes,
     args.ingredients,
@@ -40,7 +42,7 @@ export function buildFoodWorkspaceData(args: FoodWorkspaceDataArgs) {
     args.foods,
     args.inventoryStates ?? [],
   );
-  const repeatFoods = foodUsageCards
+  const repeatFoods = activeFoodUsageCards
     .filter(({ food, usage }) => food.favorite || usage.count >= 2)
     .sort((left, right) => Number(right.food.favorite) - Number(left.food.favorite) || right.usage.count - left.usage.count)
     .slice(0, 3);
@@ -62,10 +64,18 @@ export function buildFoodWorkspaceData(args: FoodWorkspaceDataArgs) {
     foodUsageCards,
     recipeCards,
     repeatFoods,
-    repeatFoodCount: foodUsageCards.filter(({ food, usage }) => food.favorite || usage.count >= 2).length,
+    repeatFoodCount: activeFoodUsageCards.filter(({ food, usage }) => food.favorite || usage.count >= 2).length,
     filteredFoods,
     foodCardViewModels: filteredFoods.map((food) => buildFoodLibraryCardViewModel(food, args.recipes, args.mealLogs)),
-    foodCardResetKey: [args.appliedFoodSearch, args.typeFilter, args.mealFilter, args.lensFilter, args.sceneFilter, args.governanceIssueFilter].join('|'),
+    foodCardResetKey: [
+      args.appliedFoodSearch,
+      args.typeFilter,
+      args.mealFilter,
+      args.lensFilter,
+      args.sceneFilter,
+      args.governanceIssueFilter,
+      ...(args.showArchived ? ['archived'] : []),
+    ].join('|'),
   };
 }
 
@@ -84,6 +94,7 @@ export function useFoodWorkspaceData(args: FoodWorkspaceDataArgs) {
     args.recipes,
     args.sceneFilter,
     args.searchAwareFoods,
+    args.showArchived,
     args.typeFilter,
   ]);
 }

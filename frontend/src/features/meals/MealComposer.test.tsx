@@ -302,7 +302,7 @@ describe('MealComposer', () => {
       });
     });
 
-    const input = screen.getByRole('searchbox', { name: '搜索食物' });
+    const input = screen.getByRole('combobox', { name: '搜索食物' });
     input.focus();
     expect(input).toHaveFocus();
     expect(screen.getByRole('option', { name: /番茄炒蛋/ })).toBeVisible();
@@ -323,7 +323,7 @@ describe('MealComposer', () => {
       });
 
       const strip = screen.getByRole('listbox', { name: '选择日期' });
-      const options = within(strip).getAllByRole('button');
+      const options = within(strip).getAllByRole('option');
       expect(options.map((option) => option.querySelector('span')?.textContent)).toEqual([
         '昨天',
         '今天',
@@ -349,7 +349,7 @@ describe('MealComposer', () => {
     await user.click(screen.getByRole('option', { name: '按“酸汤牛肉”记下' }));
     expect(screen.getByRole('button', { name: '家里做' })).toBeVisible();
 
-    const input = screen.getByRole('searchbox', { name: '搜索食物' });
+    const input = screen.getByRole('combobox', { name: '搜索食物' });
     input.focus();
     expect(input).toHaveFocus();
     await user.keyboard('{Enter}');
@@ -374,16 +374,38 @@ describe('MealComposer', () => {
       });
     });
 
-    const input = screen.getByRole('searchbox', { name: '搜索食物' });
+    const input = screen.getByRole('combobox', { name: '搜索食物' });
     input.focus();
     const foodMenu = screen.getByRole('listbox', { name: '食物搜索结果' });
     expect(foodMenu).toBeVisible();
     expect(foodMenu).toHaveClass('ui-combobox-menu');
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    expect(input).toHaveAttribute('aria-controls', foodMenu.id);
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('listbox', { name: '食物搜索结果' })).not.toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-expanded', 'false');
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: '记一餐' })).toBeVisible();
+  });
+
+  it('shows food search error with retry action and renders neutral statusMessage', async () => {
+    const user = userEvent.setup();
+    const onRetryFoodSearch = vi.fn();
+    renderComposer({
+      searchQuery: '番茄',
+      searchResults: [],
+      foodSearchError: '暂时无法搜索食物，请重试',
+      onRetryFoodSearch,
+      statusMessage: '正在查找可加入的餐食…',
+    });
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('暂时无法搜索食物，请重试');
+    expect(screen.getByRole('status')).toHaveTextContent('正在查找可加入的餐食…');
+
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetryFoodSearch).toHaveBeenCalledTimes(1);
   });
 
   it('blocks close while busy and disables duplicate submit', async () => {

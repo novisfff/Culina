@@ -32,11 +32,12 @@ export type IngredientWorkspaceProps = {
   onRecordSuccess?: (response: import('../../api/types').RecordMealResponse) => void;
   recordResult?: import('../../features/meals/useMealRecordResultState').MealRecordResult | null;
   isRevertingRecord?: boolean;
+  isRatingRecord?: boolean;
   recordRevertError?: string | null;
   recordRateError?: string | null;
   onRevertRecord?: () => void | Promise<void>;
   onViewRecord?: () => void;
-  onRateRecord?: (rating: number | null | undefined) => void | Promise<void>;
+  onRateRecord?: (rating: number | null | undefined) => void | boolean | Promise<void | boolean>;
   onDismissRecord?: () => void;
   isRecordingMeal?: boolean;
   openShoppingIntake?: (args?: { selectedItemId?: string }) => void;
@@ -86,6 +87,9 @@ export type IngredientWorkspaceProps = {
     ingredientId: string,
     payload: import('../../api/types').IngredientTrackingModeTransitionRequest,
   ) => Promise<Ingredient>;
+  archiveIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
+  restoreIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
+  isArchivingIngredient?: boolean;
   createInventory: (payload: {
     ingredient_id: string;
     quantity?: number | null;

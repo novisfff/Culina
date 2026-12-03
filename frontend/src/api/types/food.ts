@@ -72,6 +72,7 @@ export interface Food {
   unit_conversions?: IngredientUnitConversion[];
   favorite: boolean;
   recipe_id?: string | null;
+  archived_at?: string | null;
   row_version: number;
   inventory_last_confirmed_at?: string | null;
   inventory_last_confirmed_by?: string | null;

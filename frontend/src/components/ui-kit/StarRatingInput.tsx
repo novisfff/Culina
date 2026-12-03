@@ -25,6 +25,7 @@ export function StarRatingInput(props: StarRatingInputProps) {
   const rating = clampRatingValue(parseRatingValue(props.value) ?? 0);
   const emptyLabel = props.emptyLabel ?? '未评分';
   const display = rating > 0 ? `${rating.toFixed(1).replace(/\.0$/, '')} 分` : emptyLabel;
+  const ariaValueText = rating > 0 ? display : emptyLabel || '暂未打分';
   const ratingFillStyle = {
     '--rating-width': `${(rating / 5) * 100}%`,
   } as CSSProperties;
@@ -54,7 +55,7 @@ export function StarRatingInput(props: StarRatingInputProps) {
         aria-valuemin={0}
         aria-valuemax={5}
         aria-valuenow={rating}
-        aria-valuetext={display}
+        aria-valuetext={ariaValueText}
         aria-disabled={props.disabled ? true : undefined}
         tabIndex={props.disabled ? -1 : 0}
         style={ratingFillStyle}
@@ -62,7 +63,7 @@ export function StarRatingInput(props: StarRatingInputProps) {
           if (props.disabled) return;
           event.preventDefault();
           event.stopPropagation();
-          event.currentTarget.setPointerCapture(event.pointerId);
+          event.currentTarget.setPointerCapture?.(event.pointerId);
           updateRatingFromPointer(event);
         }}
         onPointerMove={(event) => {
@@ -96,7 +97,7 @@ export function StarRatingInput(props: StarRatingInputProps) {
           {stars}
         </div>
       </div>
-      <strong>{display}</strong>
+      {display ? <strong>{display}</strong> : null}
       <button
         className={rating > 0 ? 'ui-star-rating-clear' : 'ui-star-rating-clear is-hidden'}
         type="button"

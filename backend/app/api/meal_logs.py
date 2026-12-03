@@ -12,8 +12,8 @@ from app.core.enums import ActivityAction, ActivityHighlightKind
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.ai.images.jobs import attach_image_generation_job_to_entity
-from app.models.domain import AIImageGenerationJob, MealLog, MealLogFood
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.models.domain import AIImageGenerationJob, Food, MealLog, MealLogFood
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.schemas.meal_logs import (
     CreateMealLogRequest,
     MealLogOut,
@@ -124,12 +124,38 @@ def _commit_versioned_meal_log_session(
         ) from exc
 
 
-def _raise_meal_log_reference_error(exc: MealLogReferenceError) -> None:
-    status_code = (
-        status.HTTP_404_NOT_FOUND
-        if exc.code in {"meal_log_food_not_found", "meal_log_participant_not_found"}
-        else status.HTTP_422_UNPROCESSABLE_ENTITY
+def _load_meal_food_media_map(
+    db: Session,
+    *,
+    family_id: str,
+    logs: list[MealLog],
+) -> dict[tuple[str, str], list]:
+    foods_by_id: dict[str, Food] = {}
+    food_ids: list[str] = []
+    for log in logs:
+        for entry in log.food_entries:
+            if entry.food_id:
+                food_ids.append(entry.food_id)
+                if entry.food is not None:
+                    foods_by_id[entry.food_id] = entry.food
+    unique_ids = list(dict.fromkeys(food_ids))
+    if not unique_ids:
+        return {}
+    return get_food_media_map(
+        db,
+        family_id=family_id,
+        food_ids=unique_ids,
+        foods=list(foods_by_id.values()) or None,
     )
+
+
+def _raise_meal_log_reference_error(exc: MealLogReferenceError) -> None:
+    if exc.code == "food_archived":
+        status_code = status.HTTP_409_CONFLICT
+    elif exc.code in {"meal_log_food_not_found", "meal_log_participant_not_found"}:
+        status_code = status.HTTP_404_NOT_FOUND
+    else:
+        status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     raise HTTPException(status_code=status_code, detail=meal_log_reference_error_detail(exc)) from exc
 
 
@@ -147,7 +173,8 @@ def list_meal_logs(auth: tuple = Depends(get_current_auth), db: Session = Depend
         )
     )
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="meal_log", entity_ids=[item.id for item in logs]))
-    return [serialize_meal_log(item, media_map) for item in logs]
+    food_media_map = _load_meal_food_media_map(db, family_id=membership.family_id, logs=logs)
+    return [serialize_meal_log(item, media_map, food_media_map=food_media_map) for item in logs]
 
 
 @router.post("/api/meal-logs", response_model=MealLogOut, status_code=status.HTTP_201_CREATED)
@@ -233,7 +260,8 @@ def create_meal_log(
     commit_session(db)
     db.refresh(meal_log)
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="meal_log", entity_ids=[meal_log.id]))
-    return serialize_meal_log(meal_log, media_map)
+    food_media_map = _load_meal_food_media_map(db, family_id=membership.family_id, logs=[meal_log])
+    return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
 
 
 @router.patch("/api/meal-logs/{meal_log_id}/composition", response_model=MealLogOut)
@@ -267,9 +295,15 @@ def patch_meal_log_composition(
                 entity_ids=[meal_log.id],
             )
         )
-        return serialize_meal_log(meal_log, media_map)
+        food_media_map = _load_meal_food_media_map(db, family_id=membership.family_id, logs=[meal_log])
+        return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
     except MealCompositionValidationError as exc:
         db.rollback()
+        if exc.code == "food_archived":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         if exc.code == MEAL_LOG_FOOD_NOT_FOUND_CODE:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -364,6 +398,7 @@ def update_meal_log(
                     food_ids=[entry.food_id for entry in meal_log.food_entries],
                     participant_user_ids=payload.participant_user_ids,
                     prelocked_foods=locked.foods_by_id,
+                    allow_archived=True,
                 )
             except MealLogReferenceError as exc:
                 _raise_meal_log_reference_error(exc)
@@ -377,6 +412,7 @@ def update_meal_log(
                     food_ids=[entry.food_id for entry in meal_log.food_entries],
                     participant_user_ids=[user.id],
                     prelocked_foods=locked.foods_by_id,
+                    allow_archived=True,
                 )
             except MealLogReferenceError as exc:
                 _raise_meal_log_reference_error(exc)
@@ -451,4 +487,5 @@ def update_meal_log(
     )
     db.refresh(meal_log)
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="meal_log", entity_ids=[meal_log.id]))
-    return serialize_meal_log(meal_log, media_map)
+    food_media_map = _load_meal_food_media_map(db, family_id=membership.family_id, logs=[meal_log])
+    return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)

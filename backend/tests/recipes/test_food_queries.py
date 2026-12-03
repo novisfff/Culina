@@ -198,11 +198,18 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                     self.assertIn(food_id, self._recommendation_ids())
 
         def test_same_meal_duplicate_history_counts_once_for_recommendation(self) -> None:
+            from sqlalchemy.exc import IntegrityError
+
             food_id = self._create_minimal_food_with_one_meal(meal_id="meal-minimal-dup")
             with self.SessionLocal() as db:
                 meal_log = db.get(MealLog, "meal-minimal-dup")
                 self.assertIsNotNone(meal_log)
                 assert meal_log is not None
+                food = db.get(Food, food_id)
+                self.assertIsNotNone(food)
+                assert food is not None
+                self.assertFalse(is_food_recommendation_eligible(food, 1, target_date=date(2026, 7, 15)))
+                # PR-M2-05A enforces (meal_log_id, food_id) uniqueness at the DB level.
                 db.add(
                     MealLogFood(
                         id="meal-food-minimal-dup-2",
@@ -212,11 +219,9 @@ class RecipeFoodQueriesTestCase(RecipeApiTestCase):
                         note="同餐重复",
                     )
                 )
-                food = db.get(Food, food_id)
-                self.assertIsNotNone(food)
-                assert food is not None
-                self.assertFalse(is_food_recommendation_eligible(food, 1, target_date=date(2026, 7, 15)))
-                db.commit()
+                with self.assertRaises(IntegrityError):
+                    db.commit()
+                db.rollback()
             self.assertNotIn(food_id, self._recommendation_ids())
 
         def test_food_and_ingredient_lists_support_search_and_pagination(self) -> None:

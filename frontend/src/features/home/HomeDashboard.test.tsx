@@ -634,7 +634,7 @@ describe('HomeDashboard three-question desktop', () => {
     await act(async () => {
       recordButton.click();
     });
-    expect(view.textContent).toContain('快速记录');
+    expect(document.body.textContent).toContain('快速记录');
     expect(onHomePlanAddDialogOpen).not.toHaveBeenCalled();
 
     const addPlanButton = desktopSurface(view).querySelector<HTMLButtonElement>(
@@ -1202,12 +1202,14 @@ describe('HomeDashboard meal recording ownership', () => {
       recordButton?.click();
     });
 
-    expect(view.textContent).toContain('快速记录');
-    expect(view.textContent).toContain('记录这顿');
-    expect(view.textContent).toContain(food.name);
-    expect(view.querySelector('input[type="search"]')).toBeNull();
-    expect(view.querySelector('[role="combobox"]')).toBeNull();
-    expect(view.textContent).not.toMatch(/搜索食物|搜索菜名/);
+    const modal = document.body.querySelector('.meal-quick-record-modal');
+    expect(modal).not.toBeNull();
+    expect(modal?.textContent).toContain('快速记录');
+    expect(modal?.textContent).toContain('记录这顿');
+    expect(modal?.textContent).toContain(food.name);
+    expect(modal?.querySelector('input[type="search"]')).toBeNull();
+    expect(modal?.querySelector('[role="combobox"]')).toBeNull();
+    expect(modal?.textContent).not.toMatch(/搜索食物|搜索菜名/);
     await act(async () => {
       await Promise.resolve();
     });
@@ -1294,7 +1296,7 @@ describe('HomeDashboard meal recording ownership', () => {
       await Promise.resolve();
     });
 
-    const form = view.querySelector('#meal-quick-record-form') as HTMLFormElement | null;
+    const form = document.body.querySelector('#meal-quick-record-form') as HTMLFormElement | null;
     expect(form).not.toBeNull();
     await act(async () => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -1387,7 +1389,7 @@ describe('HomeDashboard meal recording ownership', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const activeDate = view.querySelector(
+    const activeDate = document.body.querySelector(
       '.meal-quick-record-date-option.is-active',
     ) as HTMLButtonElement | null;
     expect(activeDate).not.toBeNull();
@@ -1416,13 +1418,13 @@ describe('HomeDashboard meal recording ownership', () => {
     expect(loadMealCandidates).toHaveBeenCalledTimes(1);
 
     const submitButton = () =>
-      Array.from(view.querySelectorAll<HTMLButtonElement>('.workspace-overlay-root button')).find((button) =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('.workspace-overlay-root button')).find((button) =>
         button.textContent?.includes('记下这餐'),
       );
     expect(submitButton()?.disabled).toBe(false);
 
-    const activeDate = view.querySelector<HTMLButtonElement>('.meal-quick-record-date-option.is-active');
-    const activeMeal = view.querySelector<HTMLButtonElement>('.meal-quick-record-segment.is-active');
+    const activeDate = document.body.querySelector<HTMLButtonElement>('.meal-quick-record-date-option.is-active');
+    const activeMeal = document.body.querySelector<HTMLButtonElement>('.meal-quick-record-segment.is-active');
     expect(activeDate).not.toBeNull();
     expect(activeMeal).not.toBeNull();
 

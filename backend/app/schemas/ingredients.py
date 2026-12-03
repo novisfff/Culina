@@ -48,6 +48,7 @@ class IngredientOut(BaseModel):
     default_low_stock_threshold: float | None = None
     notes: str
     image: MediaAssetOut | None = None
+    archived_at: datetime | None = None
     row_version: int = 1
     created_at: datetime
     updated_at: datetime
@@ -106,6 +107,15 @@ def _reject_bool_row_version(value: object) -> object:
 
 
 class UpdateIngredientRequest(IngredientPayloadRequest):
+    expected_row_version: int = Field(ge=1)
+
+    @field_validator("expected_row_version", mode="before")
+    @classmethod
+    def validate_expected_row_version_not_bool(cls, value: object) -> object:
+        return _reject_bool_row_version(value)
+
+
+class IngredientArchiveRequest(BaseModel):
     expected_row_version: int = Field(ge=1)
 
     @field_validator("expected_row_version", mode="before")

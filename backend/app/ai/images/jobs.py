@@ -405,7 +405,7 @@ def _target_exists(db: Session, *, family_id: str, entity_type: str, entity_id: 
 
 
 def _is_matching_locked_target(
-    locked_target: MealLog | Recipe | None,
+    locked_target: MealLog | Recipe | Food | Ingredient | None,
     *,
     family_id: str,
     entity_type: str,
@@ -424,6 +424,18 @@ def _is_matching_locked_target(
             and locked_target.family_id == family_id
             and locked_target.id == entity_id
         )
+        or (
+            entity_type == "food"
+            and isinstance(locked_target, Food)
+            and locked_target.family_id == family_id
+            and locked_target.id == entity_id
+        )
+        or (
+            entity_type == "ingredient"
+            and isinstance(locked_target, Ingredient)
+            and locked_target.family_id == family_id
+            and locked_target.id == entity_id
+        )
     )
 
 
@@ -436,7 +448,7 @@ def attach_image_generation_job_to_entity(
     entity_id: str,
     replace_anchor_media_id: str | None = None,
     bump_parent: bool = True,
-    locked_target: MealLog | Recipe | None = None,
+    locked_target: MealLog | Recipe | Food | Ingredient | None = None,
 ) -> AIImageGenerationJob | None:
     if not job_id:
         return None
@@ -647,7 +659,7 @@ def _bind_generated_asset_to_target(
     job: AIImageGenerationJob,
     *,
     bump_parent: bool = True,
-    locked_target: MealLog | Recipe | None = None,
+    locked_target: MealLog | Recipe | Food | Ingredient | None = None,
 ) -> ImageJobBindStatus:
     if not job.target_entity_type or not job.target_entity_id or not job.generated_media_id:
         job.bind_status = "unbound"
@@ -748,7 +760,7 @@ def _bind_generated_asset_to_target(
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
-        if locked_recipe is None:
+        if locked_recipe is None or locked_recipe.archived_at is not None:
             job.bind_status = "skipped"
             return "skipped"
         # Lock linked Food BEFORE any MediaAsset row locks to maintain the global
@@ -758,8 +770,52 @@ def _bind_generated_asset_to_target(
             family_id=job.family_id,
             recipe_id=locked_recipe.id,
         )
+        if linked_food is not None and linked_food.archived_at is not None:
+            job.bind_status = "skipped"
+            return "skipped"
         # Current locking read under Recipe lock prevents stale MySQL REPEATABLE READ
         # snapshots from missing concurrent non-AI uploads or anchor changes.
+        current_assets = _list_target_assets(
+            db,
+            family_id=job.family_id,
+            entity_type=job.target_entity_type,
+            entity_id=job.target_entity_id,
+            for_update=True,
+        )
+        if _is_already_bound_idempotently(
+            job=job,
+            current_assets=current_assets,
+            append_to_existing=append_to_existing,
+        ):
+            return "bound"
+        if _should_skip_late_bind(
+            current_assets=current_assets,
+            append_to_existing=append_to_existing,
+            replace_anchor_media_id=job.replace_anchor_media_id,
+        ):
+            job.bind_status = "skipped"
+            return "skipped"
+    elif job.target_entity_type in {"food", "ingredient"}:
+        target_model = Food if job.target_entity_type == "food" else Ingredient
+        if (
+            isinstance(locked_target, target_model)
+            and locked_target.family_id == job.family_id
+            and locked_target.id == job.target_entity_id
+        ):
+            locked_entity = locked_target
+        else:
+            locked_entity = db.scalar(
+                select(target_model)
+                .where(
+                    target_model.family_id == job.family_id,
+                    target_model.id == job.target_entity_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        if locked_entity is None or locked_entity.archived_at is not None:
+            job.bind_status = "skipped"
+            return "skipped"
         current_assets = _list_target_assets(
             db,
             family_id=job.family_id,

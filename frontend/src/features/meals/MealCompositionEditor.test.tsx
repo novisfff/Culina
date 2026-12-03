@@ -147,10 +147,11 @@ describe('MealCompositionEditor', () => {
     });
   });
 
-  it('keeps desktop rows simple and uses one compact row per food on mobile', () => {
+  it('keeps desktop rows simple and uses a two-row card layout on mobile', () => {
     const styles = readFileSync(resolve(__dirname, '../../styles/08-meal-log.css'), 'utf8');
     expect(styles).toMatch(/\.meal-composition-editor-row \{[\s\S]*?grid-template-columns:\s*minmax\(220px, 1fr\) minmax\(180px, 0\.9fr\) 44px/);
-    expect(styles).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.meal-composition-editor-row \{[\s\S]*?grid-template-columns:\s*36px minmax\(78px, 1fr\) minmax\(94px, 1fr\) 44px/);
+    expect(styles).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.meal-composition-editor-row \{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) var\(--tap-min\)/);
+    expect(styles).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.meal-composition-editor-note \.text-input \{[\s\S]*?min-height:\s*var\(--control-height-touch\)/);
   });
 
   it('on 409 merges conflicts, updates expected version, and requires explicit resubmit', async () => {
@@ -274,5 +275,36 @@ describe('MealCompositionEditor', () => {
     await waitFor(() => expect(onRefetch).toHaveBeenCalled());
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(current));
     expect(screen.queryByText(/冲突/)).not.toBeInTheDocument();
+  });
+
+  it('does not implicitly submit the form when pressing Enter in the add-food search box', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(async () => mealLog());
+    const onSaved = vi.fn();
+
+    render(
+      <MealCompositionEditor
+        formId="composition-test-form"
+        meal={mealLog()}
+        availableFoods={[
+          food('food-1', '番茄炒蛋'),
+          food('food-2', '青菜'),
+          food('food-rice', '米饭'),
+        ]}
+        onSubmit={onSubmit}
+        onSaved={onSaved}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: '搜索并添加食物' });
+    await user.type(search, '米{Enter}');
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole('listbox', { name: '搜索并添加食物结果' })).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox', { name: '搜索并添加食物结果' })).not.toBeInTheDocument();
   });
 });

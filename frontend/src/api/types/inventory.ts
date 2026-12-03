@@ -20,6 +20,7 @@ export interface Ingredient {
   default_low_stock_threshold?: number | null;
   notes: string;
   image?: MediaAsset | null;
+  archived_at?: string | null;
   row_version?: number;
   created_at: string;
   updated_at: string;

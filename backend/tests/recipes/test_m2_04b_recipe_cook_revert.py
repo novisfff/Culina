@@ -1231,7 +1231,7 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
     3) Single-connection pool (pool_size=1, max_overflow=0) reverts plan-linked cook cleanly.
     """
     url = _mysql_test_url()
-    setup_engine = _reset_and_upgrade_mysql(url, "m6b7c8d9e0f1")
+    setup_engine = _reset_and_upgrade_mysql(url, "head")
     setup_engine.dispose()
 
     pool_engine = create_engine(url, pool_size=4, max_overflow=2, future=True)

@@ -288,7 +288,12 @@ def _today_recommendation_context(context: ToolContext) -> dict[str, int]:
             .limit(30)
         )
     )
-    recipe_count = context.db.scalar(select(func.count(Recipe.id)).where(Recipe.family_id == context.family_id))
+    recipe_count = context.db.scalar(
+        select(func.count(Recipe.id)).where(
+            Recipe.family_id == context.family_id,
+            Recipe.archived_at.is_(None),
+        )
+    )
     return {
         "inventoryCount": int(tracked_available_count or 0) + presence_available_count,
         "expiringCount": int(tracked_expiring_count or 0) + presence_expiring_count,
@@ -337,14 +342,22 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
     ]
     foods = list(
         context.db.scalars(
-            select(Food).where(Food.family_id == context.family_id, Food.id.in_(food_ids))
+            select(Food).where(
+                Food.family_id == context.family_id,
+                Food.archived_at.is_(None),
+                Food.id.in_(food_ids),
+            )
         )
     ) if food_ids else []
     recipes = list(
         context.db.scalars(
             select(Recipe)
             .options(selectinload(Recipe.foods))
-            .where(Recipe.family_id == context.family_id, Recipe.id.in_(recipe_ids))
+            .where(
+                Recipe.family_id == context.family_id,
+                Recipe.archived_at.is_(None),
+                Recipe.id.in_(recipe_ids),
+            )
         )
     ) if recipe_ids else []
     foods_by_id = {item.id: item for item in foods}

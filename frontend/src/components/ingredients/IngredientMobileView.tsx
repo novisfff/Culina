@@ -4,7 +4,7 @@ import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/ty
 import { getActionGroupTargetName, getActionGroupTargetType } from '../../features/inventory/inventoryActionModel';
 import { chunkMobilePagedItems, useMobilePagedScroller } from '../../hooks/useMobilePagedScroller';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { OptionChipGroup, SearchField, WorkspaceDrawer, WorkspaceOverlayFrame, type OptionChip } from '../ui-kit';
+import { ActionButton, OptionChipGroup, SearchField, WorkspaceDrawer, WorkspaceOverlayFrame, type OptionChip } from '../ui-kit';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { focusMobileInput } from '../../lib/mobileFocus';
 import type {
@@ -142,6 +142,8 @@ type IngredientMobileViewProps = {
   renderIcon: (name: string) => ReactNode;
   isUpdatingShopping?: boolean;
   isCreatingInventory?: boolean;
+  showArchived?: boolean;
+  onToggleShowArchived?: () => void;
 };
 
 export function IngredientMobileView(props: IngredientMobileViewProps) {
@@ -598,6 +600,17 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
             className="mobile-ingredient-chip-group mobile-ingredient-inventory-quick-filter"
             onChange={handleMobileQuickFilterChange}
           />
+          {props.onToggleShowArchived ? (
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              type="button"
+              aria-pressed={Boolean(props.showArchived)}
+              onClick={props.onToggleShowArchived}
+            >
+              {props.showArchived ? '隐藏已归档' : '查看已归档'}
+            </ActionButton>
+          ) : null}
         </div>
         {mobileInventoryItems.length > 0 ? (
           <>
@@ -667,13 +680,14 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                     }
 
                     const summary = inventoryItem.summary;
+                    const isArchived = Boolean(summary.ingredient.archived_at);
                     const imageUrl = resolveMediaUrl(summary.ingredient.image, 'card');
                     const status = props.buildCatalogStatus(summary);
                     const inventorySummaryLine = props.buildInventorySummaryLine(summary);
                     const compactInventorySummaryLine = inventorySummaryLine;
                     const compactConfirmationLabel = compactMobileTag(summary.confirmationLabel === '尚未确认' ? '未确认库存' : summary.confirmationLabel);
-                    const canConsume = tracksIngredientQuantity(summary.ingredient) && summary.availableInventoryItems.length > 0;
-                    const canDestroyExpired = props.countDisposableExpiredItems(summary) > 0;
+                    const canConsume = !isArchived && tracksIngredientQuantity(summary.ingredient) && summary.availableInventoryItems.length > 0;
+                    const canDestroyExpired = !isArchived && props.countDisposableExpiredItems(summary) > 0;
                     return (
                       <article key={summary.ingredient.id} className={`mobile-ingredient-library-card tone-${status.tone}`}>
                         <button className="mobile-ingredient-library-cover" type="button" onClick={() => props.openDetailView(summary.ingredient.id)}>
@@ -683,27 +697,37 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             sizes={buildMediaSizes('card')}
                             alt={summary.ingredient.name}
                           />
-                          {summary.alerts.length > 0 && <span>{summary.alerts.length} 提醒</span>}
+                          {isArchived ? <span>已归档</span> : summary.alerts.length > 0 ? <span>{summary.alerts.length} 提醒</span> : null}
                         </button>
                         <div className="mobile-ingredient-library-body">
                           <h3>{summary.ingredient.name}</h3>
                           <p>{summary.ingredient.category || '未分类'} · {summary.primaryStorage}</p>
                           <div className="mobile-ingredient-meta-row">
-                            <span>{status.label}</span>
+                            <span>{isArchived ? '已归档' : status.label}</span>
                             <span title={inventorySummaryLine}>{compactInventorySummaryLine}</span>
-                            <span
-                              className={`inventory-maintenance-chip is-confirmation is-${summary.confirmationTone}`}
-                              title={
-                                summary.lastConfirmedAt
-                                  ? `上次确认 ${summary.lastConfirmedAt.slice(0, 10)}`
-                                  : '未确认'
-                              }
-                            >
-                              {compactConfirmationLabel}
-                            </span>
+                            {!isArchived ? (
+                              <span
+                                className={`inventory-maintenance-chip is-confirmation is-${summary.confirmationTone}`}
+                                title={
+                                  summary.lastConfirmedAt
+                                    ? `上次确认 ${summary.lastConfirmedAt.slice(0, 10)}`
+                                    : '未确认'
+                                }
+                              >
+                                {compactConfirmationLabel}
+                              </span>
+                            ) : null}
                           </div>
                           <div className="mobile-ingredient-library-actions">
-                            {canDestroyExpired ? (
+                            {isArchived ? (
+                              <button
+                                className="mobile-ingredient-primary"
+                                type="button"
+                                onClick={() => props.openDetailView(summary.ingredient.id)}
+                              >
+                                查看详情 / 恢复
+                              </button>
+                            ) : canDestroyExpired ? (
                               <>
                                 <button
                                   className="mobile-ingredient-primary"

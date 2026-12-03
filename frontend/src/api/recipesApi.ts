@@ -21,6 +21,7 @@ export const recipesApi = {
       difficulty?: Recipe['difficulty'];
       sort?: 'updated' | 'time' | 'difficulty' | 'availability' | string;
       availability?: 'ready' | 'partial' | 'missing' | string;
+      include_archived?: boolean;
       limit?: number;
       offset?: number;
     } = {}
@@ -31,6 +32,7 @@ export const recipesApi = {
     if (params.difficulty) search.set('difficulty', params.difficulty);
     if (params.sort) search.set('sort', params.sort);
     if (params.availability) search.set('availability', params.availability);
+    if (params.include_archived) search.set('include_archived', 'true');
     if (params.limit !== undefined) search.set('limit', String(params.limit));
     if (params.offset !== undefined) search.set('offset', String(params.offset));
     const suffix = search.size > 0 ? `?${search.toString()}` : '';
@@ -61,6 +63,16 @@ export const recipesApi = {
         method: 'DELETE',
       },
     ),
+  archiveRecipe: (recipeId: string, expectedRowVersion: number) =>
+    request<Recipe>(`/api/recipes/${recipeId}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_row_version: expectedRowVersion }),
+    }),
+  restoreRecipe: (recipeId: string, expectedRowVersion: number) =>
+    request<Recipe>(`/api/recipes/${recipeId}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_row_version: expectedRowVersion }),
+    }),
   cookRecipe: (recipeId: string, payload: CookRecipeRequest) =>
     request<CookRecipeResponse>(`/api/recipes/${recipeId}/cook`, {
       method: 'POST',

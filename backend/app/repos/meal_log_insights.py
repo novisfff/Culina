@@ -19,6 +19,7 @@ class MealFoodOccurrence:
     food_name: str
     food_type: str
     entry_rating: Decimal | None
+    food_archived: bool = False
 
 
 def list_meal_food_occurrences(
@@ -40,6 +41,7 @@ def list_meal_food_occurrences(
             Food.name,
             Food.type,
             MealLogFood.rating,
+            Food.archived_at,
         )
         .join(MealLogFood, MealLogFood.meal_log_id == MealLog.id)
         .join(Food, Food.id == MealLogFood.food_id)
@@ -57,7 +59,16 @@ def list_meal_food_occurrences(
     ).all()
 
     occurrences: list[MealFoodOccurrence] = []
-    for meal_log_id, meal_date, meal_created_at, food_id, food_name, food_type, entry_rating in rows:
+    for (
+        meal_log_id,
+        meal_date,
+        meal_created_at,
+        food_id,
+        food_name,
+        food_type,
+        entry_rating,
+        food_archived_at,
+    ) in rows:
         food_type_value = food_type.value if hasattr(food_type, "value") else str(food_type)
         occurrences.append(
             MealFoodOccurrence(
@@ -68,6 +79,7 @@ def list_meal_food_occurrences(
                 food_name=food_name,
                 food_type=food_type_value,
                 entry_rating=entry_rating,
+                food_archived=food_archived_at is not None,
             )
         )
     return occurrences

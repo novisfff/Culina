@@ -1,6 +1,6 @@
 # Culina 前端页面全面优化落地计划（多 PR 分步实施版）
 
-> **状态**：进行中（`PR-FE-01` #173、`PR-FE-02` #177、`PR-FE-03` #187 已合入；`PR-FE-04` 已完成开发、自动化验证与多视口视觉自检，待用户手测验收）
+> **状态**：进行中（`PR-FE-01` #173、`PR-FE-02` #177、`PR-FE-03` #187、`PR-FE-04` #189 已合入；`PR-FE-05` 已完成开发、自动化验证与多视口视觉自检，待用户手测验收）
 > **基线提交**：`503123b9`（`main`） · **开发工作区**：`.worktrees/frontend-page-optimization`（分支 `feature/frontend-page-optimization` 或按每 PR 从最新 `main` 切分短分支）
 > **规范依据**：[frontend-code-standards.md](../frontend-code-standards.md)、`frontend-ui-style`（含 `visual-system.md` / `component-patterns.md` / `responsive-and-overlays.md` / `ai-draft-patterns.md`）、`frontend-ui-engineering`、`frontend-code-audit`
 
@@ -74,8 +74,8 @@ flowchart TD
 | **PR-FE-01** | `fe/pr-01-shell-login-search` | 全局底座、应用壳、登录与全局搜索 | 移除阻塞 Google Fonts、非阻塞首屏壳、`QueryClient` 默认缓存策略、移动顶栏 44px、全局搜索错误态/键盘/焦点陷阱、登录页体验、收口 `00-ui-kit.css` 按钮 `!important` | 无（最先做） | `[x] 已合入 (#173)` |
 | **PR-FE-02** | `fe/pr-02-home-dashboard` | 首页体验重构、单树渲染与样式瘦身 | 单树挂载 + ARIA ID 修复、非菜谱卡重复按钮修复、推荐/周历失败与陈旧态、手机去大 Hero + 紧急项前置 + 2×2 统计、平板 2 列/2×2、清理 137 死选择器与 183 重复块 | `PR-FE-01` | `[x] 已合入 (#177)` |
 | **PR-FE-03** | `fe/pr-03-eat-food-plan` | 吃什么发现页、食物详情与周计划 | 修 2 处日期错乱 Bug、修详情过期绿标/刷新丢草稿/桌面遮罩错位、补齐手机周计划入口与纵向食物流、单树挂载、修备齐度漏依赖与搜索卡死、清 `{ c: any }` 与食物死 CSS | `PR-FE-01` | `[x] 已合入 (#187)` |
-| **PR-FE-04** | `fe/pr-04-recipe-cook-mode` | 菜谱编辑、沉浸烹饪模式与小灶助手 | 修编辑保存报错隐藏与 `<1024px` 落底、补做菜顶栏安全区/`+30秒`/关键要点/44px 热区、合重复退出、精简完成向导并修合并文案、清 ~1,000 行死语音代码与 92 `!important` | `PR-FE-03` | `[~] 待手测验收` |
-| **PR-FE-05** | `fe/pr-05-meal-logs-composer` | 餐食记录、快速记一餐与照片灯箱 | 修“记一餐”关闭假死与默认餐次、修复盘保存报错/上传锁/缩略图/假按钮、修 `meal-responsive.css` 层级覆盖（全紫/无分割线）、升级多图灯箱与安全区、清 550+ 死样式与 8 处黑阴影 | `PR-FE-01` | `[ ] 待开始` |
+| **PR-FE-04** | `fe/pr-04-recipe-cook-mode` | 菜谱编辑、沉浸烹饪模式与小灶助手 | 修编辑保存报错隐藏与 `<1024px` 落底、补做菜顶栏安全区/`+30秒`/关键要点/44px 热区、合重复退出、精简完成向导并修合并文案、清 ~1,000 行死语音代码与 92 `!important` | `PR-FE-03` | `[x] 已合入 (#189)` |
+| **PR-FE-05** | `fe/pr-05-meal-logs-composer` | 餐食记录、快速记一餐与照片灯箱 | 修“记一餐”关闭假死与默认餐次、修复盘保存报错/上传锁/缩略图/假按钮、修 `meal-responsive.css` 层级覆盖（全紫/无分割线）、升级多图灯箱与安全区、清 550+ 死样式与 8 处黑阴影 | `PR-FE-01` | `[~] 待手测验收` |
 | **PR-FE-06** | `fe/pr-06-ingredients-inventory` | 食材、库存、盘点与购物清单 | 修手机采购抽屉 `z-index: 76` 遮挡与详情指标消失、修桌面 Toast `z-index: 80`、修库存「食物」筛选泄漏与搜索卡死、补全双端采购 CRUD 与删除确认、修后台刷新丢草稿、清 175 `!important` 与死 CSS | `PR-FE-01` | `[ ] 待开始` |
 | **PR-FE-07** | `fe/pr-07-ai-workspace` | AI 助手工作区状态真实性与样式瘦身 | 修复全部非批准态草稿误导文案、迁 2 个裸样式特化编辑器入 `draft-ui/`、单树挂载与端侧对齐、修移动顶栏安全区/32px 撤销/吸底失效、止 N+1 请求风暴、修 Markdown 代码块与表格、清 152 `!important`/46 死类/15 死文件 | `PR-FE-01` | `[ ] 待开始` |
 | **PR-FE-08** | `fe/pr-08-family-usage-governance` | 家庭/模型用量/AI 服务优化与全站治理收官 | 修 `<input type="month">` 锁死、补 Owner 请求明细归属列、修搜索更换死卡片与配置检查明细、修 36px 返回键与手机 2 列挤压、`02-family-settings.css` 迁出首屏清 122 `!important`、清 71 死类、全站棘轮/基线收官 | 其余 PR 完成后收官 | `[ ] 待开始` |

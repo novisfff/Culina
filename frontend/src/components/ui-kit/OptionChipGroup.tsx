@@ -1,7 +1,10 @@
+import type { ReactNode } from 'react';
+
 export type OptionChip<T extends string> = {
   value: T;
   label: string;
   description?: string;
+  icon?: ReactNode;
   disabled?: boolean;
 };
 
@@ -38,6 +41,7 @@ export function OptionChipGroup<T extends string>({
           className={option.value === value ? 'ui-option-chip is-selected' : 'ui-option-chip'}
           onClick={() => onChange(option.value)}
         >
+          {option.icon ? <span className="ui-option-chip-icon" aria-hidden="true">{option.icon}</span> : null}
           <span>{option.label}</span>
           {option.description ? <small>{option.description}</small> : null}
         </button>

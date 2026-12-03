@@ -11,6 +11,7 @@ import { useAppEatTaskBodyArgs } from './useAppEatTaskBodyArgs';
 import { useAppEatTaskResolutionArgs } from './useAppEatTaskResolutionArgs';
 import { HomeInventoryFeedback } from '../features/home/HomeInventoryFeedback';
 import type { HomeInventoryReadState } from '../features/home/homeInventoryReadState';
+import { mealTypeFromBusinessInstant } from '../features/meals/MealComposerModel';
 
 export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, homeInventoryReadState, onRetryHomeInventory }: {
   context: any;
@@ -20,6 +21,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
 }) {
   const {
     navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members,
+    eatTaskRecipes, eatTaskFoods, eatTaskRecipesQuery, eatTaskFoodsQuery,
     foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching,
     mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation,
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
@@ -30,7 +32,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation,
     openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
     ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation,
-    updateIngredientMutation, transitionIngredientTrackingModeMutation, createInventoryMutation,
+    updateIngredientMutation, transitionIngredientTrackingModeMutation, archiveIngredientMutation, restoreIngredientMutation,
+    archiveFoodMutation, restoreFoodMutation, archiveRecipeMutation, restoreRecipeMutation, createInventoryMutation,
     upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation,
     snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation,
     mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations,
@@ -95,11 +98,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
             recordResult={mealRecordResultState.result}
             isRevertingRecord={mealRecordResultState.isReverting}
+            isRatingRecord={mealRecordResultState.isRating}
             recordRevertError={mealRecordResultState.revertError}
             recordRateError={mealRecordResultState.rateError}
             onRevertRecord={() => void mealRecordResultState.revert()}
             onViewRecord={() => mealRecordResultState.viewMeal()}
-            onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+            onRateRecord={(rating) => mealRecordResultState.rate(rating)}
             onDismissRecord={() => mealRecordResultState.dismiss()}
             onNavigate={navigation.navigate}
             onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
@@ -134,12 +138,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               navigation={navigation}
               taskResolutionArgs={useAppEatTaskResolutionArgs({
                 task: navigation.state.eat.task,
-                recipes,
-                foods,
+                recipes: eatTaskRecipes ?? recipes,
+                foods: eatTaskFoods ?? foods,
                 planDetail: foodPlanDetail,
                 mealLogs,
-                recipesQuery,
-                foodsQuery,
+                recipesQuery: eatTaskRecipesQuery ?? recipesQuery,
+                foodsQuery: eatTaskFoodsQuery ?? foodsQuery,
                 planDetailQuery: foodPlanDetailQuery,
                 mealLogsQuery,
                 mealLogsFetching: mealLogsQuery.isFetching,
@@ -155,13 +159,15 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               onRetryTask={() => {
                 if (foodsQuery.isError) void foodsQuery.refetch();
                 if (recipesQuery.isError) void recipesQuery.refetch();
+                if (eatTaskFoodsQuery?.isError) void eatTaskFoodsQuery.refetch();
+                if (eatTaskRecipesQuery?.isError) void eatTaskRecipesQuery.refetch();
                 if (foodPlanDetailQuery.isError) void foodPlanDetailQuery.refetch();
                 if (mealLogsQuery.isError) void mealLogsQuery.refetch();
               }}
               taskBodyArgs={useAppEatTaskBodyArgs({
                 data: {
-                recipes,
-                foods,
+                recipes: eatTaskRecipes ?? recipes,
+                foods: eatTaskFoods ?? foods,
                 ingredients,
                 inventoryItems,
                 inventoryStates,
@@ -184,7 +190,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 isRevertingCookLog: revertRecipeCookLogMutation?.isPending ?? false,
                 isCreatingShopping: createShoppingMutation.isPending,
                 isSavingFood: updateFoodMutation.isPending,
+                isArchivingFood: Boolean(archiveFoodMutation?.isPending || restoreFoodMutation?.isPending),
                 isUpdatingRecipe: updateRecipeMutation.isPending,
+                isArchivingRecipe: Boolean(archiveRecipeMutation?.isPending || restoreRecipeMutation?.isPending),
+                isRecipesFallbackLoading: Boolean(eatTaskRecipesQuery?.isLoading),
+                isRecipesFallbackError: Boolean(eatTaskRecipesQuery?.isError),
                 isUpdatingMeal: updateMealMutation.isPending,
                 },
                 actions: {
@@ -201,8 +211,20 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion }),
                 createFoodPlanItem: (payload) => createFoodPlanItemMutation.mutateAsync(payload),
                 updateFood: (foodId, payload) => updateFoodMutation.mutateAsync({ foodId, payload }),
+                archiveFood: archiveFoodMutation
+                  ? (foodId, expectedRowVersion) => archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion })
+                  : undefined,
+                restoreFood: restoreFoodMutation
+                  ? (foodId, expectedRowVersion) => restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion })
+                  : undefined,
                 updateRecipe: (recipeId, payload) =>
                   updateRecipeMutation.mutateAsync({ recipeId, payload }),
+                archiveRecipe: archiveRecipeMutation
+                  ? (recipeId, expectedRowVersion) => archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
+                  : undefined,
+                restoreRecipe: restoreRecipeMutation
+                  ? (recipeId, expectedRowVersion) => restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
+                  : undefined,
                 updateMealLog: (mealLogId, payload) =>
                   updateMealMutation.mutateAsync({ mealLogId, payload }),
                 createShoppingItem: (payload) => createShoppingMutation.mutateAsync(payload),
@@ -264,18 +286,25 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   updateFoodFavorite={(foodId, favorite, expectedRowVersion) =>
                     toggleFavoriteMutation.mutateAsync({ foodId, favorite, expectedRowVersion })
                   }
+                  archiveFood={archiveFoodMutation ? (foodId, expectedRowVersion) => archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion }) : undefined}
+                  restoreFood={restoreFoodMutation ? (foodId, expectedRowVersion) => restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion }) : undefined}
+                  isArchivingFood={Boolean(archiveFoodMutation?.isPending || restoreFoodMutation?.isPending)}
                   createRecipe={(payload) => createRecipeMutation.mutateAsync(payload)}
                   updateRecipe={(recipeId, payload) => updateRecipeMutation.mutateAsync({ recipeId, payload })}
+                  archiveRecipe={archiveRecipeMutation ? (recipeId, expectedRowVersion) => archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }) : undefined}
+                  restoreRecipe={restoreRecipeMutation ? (recipeId, expectedRowVersion) => restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }) : undefined}
+                  isArchivingRecipe={Boolean(archiveRecipeMutation?.isPending || restoreRecipeMutation?.isPending)}
                   recordMeal={(payload) => recordMealMutation.mutateAsync(payload)}
                   loadMealCandidates={loadMealCandidates}
                   onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
                   recordResult={mealRecordResultState.result}
                   isRevertingRecord={mealRecordResultState.isReverting}
+                  isRatingRecord={mealRecordResultState.isRating}
                   recordRevertError={mealRecordResultState.revertError}
                   recordRateError={mealRecordResultState.rateError}
                   onRevertRecord={() => void mealRecordResultState.revert()}
                   onViewRecord={() => mealRecordResultState.viewMeal()}
-                  onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+                  onRateRecord={(rating) => mealRecordResultState.rate(rating)}
                   onDismissRecord={() => mealRecordResultState.dismiss()}
                   completeFoodPlanItem={(itemId, payload) =>
                     completeFoodPlanItemMutation.mutateAsync({ itemId, payload })
@@ -312,10 +341,16 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               }
               historyContent={
                 <AppMealLogWorkspaceRoute
+                  isPhoneViewport={isPhoneViewport}
                   foodPlanItems={foodPlanItems}
                   members={members}
                   recentMeals={recentMeals}
                   foods={foods}
+                  isLoadingMeals={Boolean(mealLogsQuery?.isLoading)}
+                  mealLogsError={Boolean(mealLogsQuery?.isError && mealLogsQuery?.data === undefined)}
+                  onRetryMealLogs={() => {
+                    void mealLogsQuery?.refetch();
+                  }}
                   mealInsights={mealInsights}
                   mealInsightsStatus={
                     mealInsightsQuery.isError
@@ -341,20 +376,26 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                       view: 'meal-create',
                       source: { kind: 'direct' },
                       date: businessDateKey(new Date(), 'Asia/Shanghai'),
-                      mealType: 'dinner',
+                      mealType: mealTypeFromBusinessInstant(),
                     })
                   }
                   recordResult={mealRecordResultState.result}
                   isRevertingRecord={mealRecordResultState.isReverting}
+                  isRatingRecord={mealRecordResultState.isRating}
                   recordRevertError={mealRecordResultState.revertError}
                   recordRateError={mealRecordResultState.rateError}
                   onRevertRecord={() => void mealRecordResultState.revert()}
                   onViewRecord={() => mealRecordResultState.viewMeal()}
-                  onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+                  onRateRecord={(rating) => mealRecordResultState.rate(rating)}
                   onDismissRecord={() => mealRecordResultState.dismiss()}
                   updateMealComposition={(mealLogId, payload) =>
                     updateMealCompositionMutation.mutateAsync({ mealLogId, payload })
                   }
+                  refetchMealLog={async (mealLogId) => {
+                    const refreshed = await mealLogsQuery?.refetch();
+                    const list = Array.isArray(refreshed?.data) ? refreshed.data : [];
+                    return list.find((item: { id: string }) => item.id === mealLogId) ?? null;
+                  }}
                 />
               }
             />
@@ -377,11 +418,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
               recordResult={mealRecordResultState.result}
               isRevertingRecord={mealRecordResultState.isReverting}
+              isRatingRecord={mealRecordResultState.isRating}
               recordRevertError={mealRecordResultState.revertError}
               recordRateError={mealRecordResultState.rateError}
               onRevertRecord={() => void mealRecordResultState.revert()}
               onViewRecord={() => mealRecordResultState.viewMeal()}
-              onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+              onRateRecord={(rating) => mealRecordResultState.rate(rating)}
               onDismissRecord={() => mealRecordResultState.dismiss()}
               isRecordingMeal={recordMealMutation.isPending}
               openShoppingIntake={openShoppingIntake}
@@ -406,6 +448,9 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               createIngredient={(payload) => createIngredientMutation.mutateAsync(payload)}
               updateIngredient={(ingredientId, payload) => updateIngredientMutation.mutateAsync({ ingredientId, payload })}
               transitionIngredientTrackingMode={(ingredientId, payload) => transitionIngredientTrackingModeMutation.mutateAsync({ ingredientId, payload })}
+              archiveIngredient={archiveIngredientMutation ? (ingredientId, expectedRowVersion) => archiveIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion }) : undefined}
+              restoreIngredient={restoreIngredientMutation ? (ingredientId, expectedRowVersion) => restoreIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion }) : undefined}
+              isArchivingIngredient={Boolean(archiveIngredientMutation?.isPending || restoreIngredientMutation?.isPending)}
               createInventory={(payload) => createInventoryMutation.mutateAsync(payload)}
               upsertInventoryState={(ingredientId, payload) =>
                 upsertInventoryStateMutation.mutateAsync({ ingredientId, payload })

@@ -119,6 +119,11 @@ def lock_and_validate_versioned_items(
     ingredient = locked.ingredients.get(ingredient_id)
     if ingredient is None:
         raise ValueError("食材不存在或不属于当前家庭")
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再操作库存",
+            code="ingredient_archived",
+        )
     if not tracks_quantity(ingredient):
         raise PresenceStateRequiredError()
     items_by_id = locked.inventory_items
@@ -169,6 +174,11 @@ def lock_and_validate_versioned_food_items(
     food = locked.foods.get(food_id)
     if food is None:
         raise ValueError("食物不存在或不属于当前家庭")
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再操作库存",
+            code="food_archived",
+        )
 
     # Lock all batches of this food in ascending PK order after locking parent Food
     # to guarantee zero lock-order inversion with reconciliation/intake/meal writes.
@@ -279,6 +289,11 @@ def _lock_versioned_state(
     state = locked.states_by_ingredient_id.get(ingredient_id)
     if ingredient is None:
         raise ValueError("食材不存在或不属于当前家庭")
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再操作库存",
+            code="ingredient_archived",
+        )
     if state is None or state.id != state_id:
         raise ValueError("库存状态不存在或不属于当前食材")
     if tracks_quantity(ingredient):
@@ -504,6 +519,11 @@ def _correct_inventory_expiry_date_impl(
         food = locked.foods.get(provisional.food_id)
         if food is None:
             raise ValueError("库存批次不存在或不属于当前家庭")
+        if food.archived_at is not None:
+            raise InventoryConflictError(
+                f"食物“{food.name}”已归档，请先恢复后再更正到期日",
+                code="food_archived",
+            )
         all_food_batches = lock_food_inventory_batches(
             db,
             family_id=family_id,
@@ -630,6 +650,11 @@ def _correct_inventory_expiry_date_impl(
         or item.ingredient_id != ingredient.id
     ):
         raise ValueError("库存批次不存在或不属于当前家庭")
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再更正到期日",
+            code="ingredient_archived",
+        )
     if not tracks_quantity(ingredient):
         raise PresenceStateRequiredError()
     require_expected_version(

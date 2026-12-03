@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, FoodType
 from app.core.utils import create_id
-from app.models.domain import Food, Ingredient, InventoryItem, ShoppingListItem
+from app.models.domain import AIImageGenerationJob, Food, Ingredient, InventoryItem, ShoppingListItem
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.activity import log_activity
 from app.services.food_inventory import (
@@ -30,7 +30,7 @@ from app.services.inventory_operation_locking import (
     probe_committed_mysql_ids,
 )
 from app.services.inventory_usage import remaining_quantity
-from app.services.inventory_versions import require_expected_version
+from app.services.inventory_versions import InventoryConflictError, require_expected_version
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
 
@@ -225,13 +225,15 @@ def _lock_linked_ingredient_if_present(
     if linked_ingredient_id is None:
         return
     try:
-        lock_inventory_targets(
+        ingredient = lock_inventory_targets(
             db,
             family_id=family_id,
             ingredient_ids=[linked_ingredient_id],
-        )
-    except InventoryTargetNotFoundError as exc:
+        ).ingredients[linked_ingredient_id]
+    except (InventoryTargetNotFoundError, KeyError) as exc:
         raise FoodWriteValidationError("关联食材不存在或不属于当前家庭") from exc
+    if ingredient.archived_at is not None:
+        raise FoodWriteValidationError("关联食材已归档，请先恢复后再关联")
 
 
 def _attach_food_image_job(
@@ -240,6 +242,7 @@ def _attach_food_image_job(
     family_id: str,
     job_id: str,
     food_id: str,
+    locked_food: Food | None = None,
 ) -> None:
     from app.ai.images.jobs import attach_image_generation_job_to_entity
 
@@ -250,6 +253,7 @@ def _attach_food_image_job(
             job_id=job_id,
             entity_type="food",
             entity_id=food_id,
+            locked_target=locked_food,
         )
     except ValueError as exc:
         raise FoodMediaJobNotFoundError(str(exc)) from exc
@@ -384,6 +388,17 @@ def create_food(
 ) -> Food:
     """Create a non-synced Food profile, bind media/jobs, log activity, and enqueue search indexing."""
     validate_non_synced_food_payload(payload.type, payload.recipe_id)
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Ingredient/Food/MediaAsset locks
+        # to preserve the global AIImageGenerationJob -> Ingredient -> Food -> MediaAsset order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     linked_ingredient_id = _normalize_optional_id(payload.linked_ingredient_id)
     _lock_linked_ingredient_if_present(
         db,
@@ -407,11 +422,13 @@ def create_food(
         entity_id=food.id,
     )
     if payload.pending_image_job_id:
+        db.flush()
         _attach_food_image_job(
             db,
             family_id=family_id,
             job_id=payload.pending_image_job_id,
             food_id=food.id,
+            locked_food=food,
         )
     log_activity(
         db,
@@ -451,6 +468,17 @@ def update_food(
         if "linked_ingredient_id" in payload.model_fields_set
         else None
     )
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Ingredient/Food FOR UPDATE to preserve
+        # the global AIImageGenerationJob -> Ingredient -> Food -> MediaAsset lock order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     # Preserve global lock order (Ingredient -> Food) using only current locking reads so
     # MySQL REPEATABLE READ never opens a stale snapshot prior to acquiring row locks,
     # while still preferring 404 FoodNotFoundError over 400 when Food is missing.
@@ -469,6 +497,17 @@ def update_food(
     food = _lock_food(db, family_id=family_id, food_id=food_id)
     if requested_linked_ingredient_id is not None and locked_linked_ingredient is None:
         raise FoodWriteValidationError("关联食材不存在或不属于当前家庭")
+    if (
+        locked_linked_ingredient is not None
+        and locked_linked_ingredient.archived_at is not None
+        and requested_linked_ingredient_id != food.linked_ingredient_id
+    ):
+        raise FoodWriteValidationError("关联食材已归档，请先恢复后再关联")
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再编辑",
+            code="food_archived",
+        )
     if expected_row_version is not None:
         require_expected_version(
             food,
@@ -527,6 +566,7 @@ def update_food(
                 family_id=family_id,
                 job_id=payload.pending_image_job_id,
                 food_id=food.id,
+                locked_food=food,
             )
 
     log_activity(
@@ -571,6 +611,11 @@ def set_food_favorite(
 ) -> tuple[Food, bool]:
     """Lock, validate, toggle Food.favorite, log activity, and enqueue search re-indexing."""
     food = _lock_food(db, family_id=family_id, food_id=food_id)
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再操作",
+            code="food_archived",
+        )
     if expected_row_version is not None:
         require_expected_version(
             food,

@@ -86,8 +86,17 @@ def list_inventory_states(
     *,
     family_id: str,
     ingredient_ids: Iterable[str] | None = None,
+    include_archived: bool = False,
 ) -> list[IngredientInventoryState]:
     statement = select(IngredientInventoryState).where(IngredientInventoryState.family_id == family_id)
+    if not include_archived:
+        statement = statement.join(
+            Ingredient,
+            Ingredient.id == IngredientInventoryState.ingredient_id,
+        ).where(
+            Ingredient.family_id == family_id,
+            Ingredient.archived_at.is_(None),
+        )
     ids = [item for item in (ingredient_ids or []) if item]
     if ids:
         statement = statement.where(IngredientInventoryState.ingredient_id.in_(list(dict.fromkeys(ids))))
@@ -207,6 +216,12 @@ def upsert_inventory_state(
             entity_id=existing.id,
         )
         state = existing
+
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再更新库存状态",
+            code="ingredient_archived",
+        )
 
     previous_expiry = state.expiry_date
     resolved_purchase_date = purchase_date
@@ -434,6 +449,11 @@ def _apply_presence_fields(
         state.expiry_reviewed_at = None
         state.expiry_reviewed_by = None
     else:
+        if ingredient.archived_at is not None:
+            raise InventoryConflictError(
+                f"食材“{ingredient.name}”已归档，请先恢复后再更新库存状态",
+                code="ingredient_archived",
+            )
         if not resolved_storage:
             resolved_storage = ingredient.default_storage or "常温"
         if resolved_purchase_date is not None and resolved_expiry_date is not None:
@@ -568,6 +588,11 @@ def _transition_exact_to_presence(
         entity_type="ingredient",
         entity_id=ingredient.id,
     )
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再切换库存模式",
+            code="ingredient_archived",
+        )
 
     # Ingredient is already locked. Use current locking reads for the complete
     # State → InventoryItem → open ShoppingListItem subset so MySQL REPEATABLE READ cannot reuse an old snapshot.
@@ -753,6 +778,11 @@ def _transition_presence_to_exact(
         entity_type="ingredient",
         entity_id=ingredient.id,
     )
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再切换库存模式",
+            code="ingredient_archived",
+        )
 
     # Historical exact rows remain in storage during presence mode. Lock the
     # complete State → InventoryItem → open ShoppingListItem child set with current reads.

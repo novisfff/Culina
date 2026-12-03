@@ -1,7 +1,7 @@
 """add ai_run_changesets and expand ai_task_drafts / ai_approval_requests for composite staging (PR-H2-02)
 
 Revision ID: q9e0f1a2b3c4
-Revises: p8d9e0f1a2b3
+Revises: o8d9e0f1a2b3
 Create Date: 2026-12-03 13:35:00.000000
 """
 
@@ -13,7 +13,7 @@ from sqlalchemy.dialects import mysql
 
 
 revision = "q9e0f1a2b3c4"
-down_revision = "p8d9e0f1a2b3"
+down_revision = "o8d9e0f1a2b3"
 branch_labels = None
 depends_on = None
 

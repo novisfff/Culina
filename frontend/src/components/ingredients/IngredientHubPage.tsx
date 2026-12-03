@@ -177,6 +177,8 @@ export type IngredientHubPageProps = {
   catalogGridStyle: CSSProperties | undefined;
   setCatalogCategoryFilter: (value: string) => void;
   setCatalogStatusFilter: (value: CatalogStatusFilter) => void;
+  showArchived?: boolean;
+  onToggleShowArchived?: () => void;
   openInventoryPanel: (focus?: InventoryQuickFilter) => void;
   toggleCatalogCard: (ingredientId: string) => void;
   catalogMeasureRef: RefObject<HTMLDivElement>;
@@ -269,6 +271,8 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
           props.setCatalogCategoryFilter('all');
           props.setCatalogStatusFilter('all');
         }}
+        showArchived={props.showArchived}
+        onToggleShowArchived={props.onToggleShowArchived}
         onOpenInventoryPanelAlerted={() => props.openInventoryPanel('alerted')}
         onOpenShoppingPanel={() => props.openWorkspacePanel('shopping')}
         onOpenInventoryPanelAll={() => props.openInventoryPanel('all')}
@@ -435,6 +439,8 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
               isCatalogSearchFetching={props.isCatalogSearchFetching}
               onCatalogSearchCompositionStart={props.onCatalogSearchCompositionStart}
               onCatalogSearchCompositionEnd={props.onCatalogSearchCompositionEnd}
+              showArchived={props.showArchived}
+              onToggleShowArchived={props.onToggleShowArchived}
             />
             {props.mobileDetailPopover}
           </>

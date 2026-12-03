@@ -241,6 +241,31 @@ describe('MealRecordResultBar', () => {
     expect(onRate).not.toHaveBeenCalledWith(0);
   });
 
+  it('rolls back local compact rating when onRate fails', async () => {
+    const user = userEvent.setup();
+    const onRate = vi.fn(async () => false);
+    renderBar({ onRate });
+    const slider = screen.getByRole('slider', { name: '评分' });
+    slider.focus();
+    await user.keyboard('{End}');
+    expect(onRate).toHaveBeenCalledWith(5);
+    expect(slider).toHaveAttribute('aria-valuetext', '未评分');
+  });
+
+  it('does not treat void onRate callbacks as committed when rateError triggers rollback', async () => {
+    const user = userEvent.setup();
+    const onRate = vi.fn(() => undefined);
+    const { rerender, props } = renderBar({ onRate });
+    const slider = screen.getByRole('slider', { name: '评分' });
+    slider.focus();
+    await user.keyboard('{End}');
+    expect(onRate).toHaveBeenCalledWith(5);
+    expect(slider).toHaveAttribute('aria-valuetext', '5 分');
+
+    rerender(<MealRecordResultBar {...props} rateError="评分失败，请重试" />);
+    expect(slider).toHaveAttribute('aria-valuetext', '未评分');
+  });
+
   it('keeps result actions out of compact touch sizing', () => {
     renderBar({ onDismiss: vi.fn() });
 

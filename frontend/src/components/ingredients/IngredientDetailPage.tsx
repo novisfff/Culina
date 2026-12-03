@@ -26,6 +26,9 @@ type IngredientDetailPageProps = {
   openConsumeOverlay: (ingredientId: string) => void;
   openShoppingOverlay: (options?: { ingredient?: Ingredient; reason?: string }) => void;
   openEditView: (ingredient: Ingredient) => void;
+  onArchiveIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
+  onRestoreIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
+  isArchivingIngredient?: boolean;
   renderIcon: (name: string) => ReactNode;
   formatExpiryRuleLabel: (ingredient: Ingredient) => string;
   formatLowStockRuleLabel: (ingredient: Ingredient) => string;
@@ -57,6 +60,9 @@ export function IngredientDetailPage(props: IngredientDetailPageProps) {
         openConsumeOverlay={props.openConsumeOverlay}
         openShoppingOverlay={props.openShoppingOverlay}
         openEditView={props.openEditView}
+        onArchiveIngredient={props.onArchiveIngredient}
+        onRestoreIngredient={props.onRestoreIngredient}
+        isArchivingIngredient={props.isArchivingIngredient}
         renderIcon={props.renderIcon}
         formatExpiryRuleLabel={props.formatExpiryRuleLabel}
         formatLowStockRuleLabel={props.formatLowStockRuleLabel}

@@ -68,6 +68,7 @@ def lock_and_validate_meal_log_references(
     food_ids: Sequence[str],
     participant_user_ids: Sequence[str],
     prelocked_foods: Mapping[str, Food] | None = None,
+    allow_archived: bool = False,
 ) -> ValidatedMealLogReferences:
     raw_food_ids = list(food_ids)
     if not raw_food_ids:
@@ -101,6 +102,15 @@ def lock_and_validate_meal_log_references(
             food.family_id != family_id for food in foods_by_id.values()
         ):
             raise MealLogReferenceError("meal_log_food_not_found", "食物不存在或不属于当前家庭")
+
+    if not allow_archived:
+        for food_id in ordered_food_ids:
+            food = foods_by_id[food_id]
+            if food.archived_at is not None:
+                raise MealLogReferenceError(
+                    "food_archived",
+                    f"食物“{food.name}”已归档，请先恢复后再记录餐食",
+                )
 
     normalized_participants = normalize_and_validate_participant_user_ids(
         db,

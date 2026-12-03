@@ -1,5 +1,4 @@
 import type { Food, MealLogCandidate, MealType, RecordMealTarget } from '../../api/types/meal';
-import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   FormActions,
@@ -12,19 +11,12 @@ import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/as
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MealCandidateSelector } from './MealCandidateSelector';
 import { MealFoodCombobox } from './MealFoodCombobox';
+import { MealDateStrip, MealTypeSegment } from './MealSlotPickers';
 import {
-  getMealDateStripParts,
   mealDateStripLabel,
   type MealComposerFood,
   type MealComposerFoodType,
 } from './MealComposerModel';
-
-const MEAL_OPTIONS: Array<{ value: MealType; label: string }> = [
-  { value: 'breakfast', label: MEAL_TYPE_LABELS.breakfast },
-  { value: 'lunch', label: MEAL_TYPE_LABELS.lunch },
-  { value: 'dinner', label: MEAL_TYPE_LABELS.dinner },
-  { value: 'snack', label: MEAL_TYPE_LABELS.snack },
-];
 
 export type MealComposerProps = {
   open: boolean;
@@ -39,10 +31,13 @@ export type MealComposerProps = {
   searchQuery: string;
   searchResults: Food[];
   isSearchingFoods?: boolean;
+  foodSearchError?: string | null;
+  onRetryFoodSearch?: () => void;
   busy?: boolean;
   submitDisabled?: boolean;
   candidateSelectionDisabled?: boolean;
   error?: string | null;
+  statusMessage?: string | null;
   plannedFoodRefsByFoodId?: Record<string, Array<{ id: string; rowVersion: number }>>;
   overlayRootClassName?: string;
   onClose: () => void;
@@ -66,28 +61,6 @@ function createClientFoodId(): string {
 }
 
 export function MealComposer(props: MealComposerProps) {
-  const selectedDateRef = useRef<HTMLButtonElement | null>(null);
-  const dateStripRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    selectedDateRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'end' });
-    const scrollSelectedDate = () => {
-      const strip = dateStripRef.current;
-      const selected = selectedDateRef.current;
-      if (!strip || !selected || strip.scrollWidth <= strip.clientWidth) return;
-      strip.scrollLeft = Math.max(
-        0,
-        selected.offsetLeft + selected.offsetWidth - strip.clientWidth,
-      );
-    };
-    const frameId = window.requestAnimationFrame(scrollSelectedDate);
-    const settleTimer = window.setTimeout(scrollSelectedDate, 180);
-    return () => {
-      window.cancelAnimationFrame(frameId);
-      window.clearTimeout(settleTimer);
-    };
-  }, [props.date, props.open]);
-
   if (!props.open) {
     return null;
   }
@@ -192,60 +165,22 @@ export function MealComposer(props: MealComposerProps) {
               </div>
               <div className="meal-composer-field">
                 <span>日期</span>
-                <div
-                  ref={dateStripRef}
-                  className="meal-composer-date-strip"
-                  role="listbox"
-                  aria-label="选择日期"
-                >
-                  {props.dateOptions.map((dateKey) => {
-                    const parts = getMealDateStripParts(dateKey);
-                    const label = mealDateStripLabel(dateKey);
-                    return (
-                      <button
-                        key={dateKey}
-                        ref={props.date === dateKey ? selectedDateRef : undefined}
-                        type="button"
-                        className={
-                          props.date === dateKey
-                            ? 'meal-composer-date-option is-active'
-                            : 'meal-composer-date-option'
-                        }
-                        disabled={busy}
-                        aria-selected={props.date === dateKey}
-                        onClick={() => props.onDateChange(dateKey)}
-                      >
-                        <span>{label}</span>
-                        <strong>
-                          {parts.month}/{parts.day}
-                        </strong>
-                      </button>
-                    );
-                  })}
-                </div>
+                <MealDateStrip
+                  open={props.open}
+                  date={props.date}
+                  dateOptions={props.dateOptions}
+                  disabled={busy}
+                  onChange={props.onDateChange}
+                />
               </div>
 
               <div className="meal-composer-field">
                 <span>餐次</span>
-                <div className="meal-composer-segments" role="radiogroup" aria-label="选择餐次">
-                  {MEAL_OPTIONS.map((meal) => (
-                    <button
-                      key={meal.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={props.mealType === meal.value}
-                      className={
-                        props.mealType === meal.value
-                          ? 'meal-composer-segment is-active'
-                          : 'meal-composer-segment'
-                      }
-                      disabled={busy}
-                      onClick={() => props.onMealTypeChange(meal.value)}
-                    >
-                      {meal.label}
-                    </button>
-                  ))}
-                </div>
+                <MealTypeSegment
+                  mealType={props.mealType}
+                  disabled={busy}
+                  onChange={props.onMealTypeChange}
+                />
               </div>
             </section>
 
@@ -261,6 +196,8 @@ export function MealComposer(props: MealComposerProps) {
                   results={props.searchResults}
                   selectedFoods={props.foods}
                   isSearching={props.isSearchingFoods}
+                  searchError={props.foodSearchError}
+                  onRetrySearch={props.onRetryFoodSearch}
                   disabled={busy}
                   onQueryChange={props.onSearchQueryChange}
                   onSelectExisting={selectExisting}
@@ -334,6 +271,12 @@ export function MealComposer(props: MealComposerProps) {
               />
             </section>
           </div>
+
+          {props.statusMessage && !props.error ? (
+            <p className="meal-composer-status" role="status">
+              {props.statusMessage}
+            </p>
+          ) : null}
 
           {props.error ? (
             <p className="meal-composer-error" role="alert">
