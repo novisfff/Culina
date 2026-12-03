@@ -88,15 +88,23 @@ def verifiable_tool_progress_message(
     if tool_name == "recipe.batch_preview_cook":
         items = output.get("items") if isinstance(output.get("items"), list) else output.get("results")
         if isinstance(items, list):
+            conversion_errors = sum(
+                1
+                for item in items
+                if isinstance(item, dict) and bool(item.get("conversionError"))
+            )
             shortage_recipes = sum(
                 1
                 for item in items
                 if isinstance(item, dict)
+                and not bool(item.get("conversionError"))
                 and (
                     (isinstance(item.get("shortageCount"), int) and item["shortageCount"] > 0)
                     or (isinstance(item.get("shortages"), list) and len(item["shortages"]) > 0)
                 )
             )
+            if conversion_errors > 0:
+                return f"已核对 {len(items)} 道菜谱，{shortage_recipes} 道存在缺料，{conversion_errors} 道换算受阻"
             return f"已核对 {len(items)} 道菜谱，{shortage_recipes} 道存在缺料"
 
     if tool_name in {"ingredient.batch_resolve", "food.batch_resolve"}:
@@ -123,8 +131,8 @@ def verifiable_tool_progress_message(
         if count is not None:
             return f"已读取现有餐食计划 {count} 条"
 
-    if tool_name == "shopping_list.read_open":
-        count = _list_len(output, "items", "openItems")
+    if tool_name in {"shopping.read_pending", "shopping_list.read_open"}:
+        count = _count_or_list_len(output, count_keys=("count",), list_keys=("items", "openItems"))
         if count is not None:
             return f"已读取当前待买清单 {count} 项"
 

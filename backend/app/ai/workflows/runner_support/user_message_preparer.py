@@ -12,6 +12,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.ai.errors import AIConflictError
 from app.ai.workflows.conversations import (
+    ACTIVE_CONVERSATION_RUN_STATUSES,
     find_active_conversation_run,
     find_idempotent_run,
     get_or_create_conversation,
@@ -117,66 +118,66 @@ class UserMessagePreparer:
             family_id=family_id,
             conversation_id=conversation.id,
         )
-        if active_run is not None:
+        if active_run is not None or conversation.last_run_status in ACTIVE_CONVERSATION_RUN_STATUSES:
             raise AIConflictError("当前会话已有 AI 任务正在处理中，请稍后再发送。")
 
         attachment_assets = self._load_attachment_assets(family_id=family_id, attachments=attachments or [])
         user_attachment_summaries = attachment_summaries(attachment_assets)
-        user_message = self._create_user_message(
-            family_id=family_id,
-            user_id=user_id,
-            conversation_id=conversation.id,
-            prompt=prompt,
-            message_summary=message_summary,
-            client_message_id=client_message_id,
-            attachment_assets=attachment_assets,
-        )
-        self._bind_attachments_to_message(attachment_assets, user_message.id)
-        run = self._create_agent_run(
-            family_id=family_id,
-            user_id=user_id,
-            conversation_id=conversation.id,
-            user_message_id=user_message.id,
-            prompt=prompt,
-            message_summary=message_summary,
-            client_run_id=client_run_id,
-            quick_task=quick_task,
-            subject=normalized_subject,
-            attachments=user_attachment_summaries,
-            config_revision_id=selection.config_revision_id,
-            model=getattr(selected_provider, "model_name", ""),
-        )
-        # The run must exist before the canonical assistant message can be
-        # linked to it.  Both messages, their events and the run still commit
-        # atomically at the preparation boundary below.
-        self.db.flush()
-        assistant_message = self._create_assistant_message(
-            family_id=family_id,
-            user_id=user_id,
-            conversation_id=conversation.id,
-            run=run,
-        )
-        conversation.prompt = message_summary
-        conversation.last_message_at = utcnow()
-        conversation.last_run_status = "running"
-        conversation.context = self.json_record({
-            **(conversation.context or {}),
-            "activeRunId": run.id,
-        })
-        cancelled_before_start = consume_precreated_run_cancellation(
-            self.db,
-            family_id=family_id,
-            user_id=user_id,
-            run_id=run.id,
-        )
-        if cancelled_before_start:
-            self._finalize_precreated_cancellation(
-                run=run,
-                conversation=conversation,
-                assistant_message=assistant_message,
-                user_id=user_id,
-            )
         try:
+            user_message = self._create_user_message(
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation.id,
+                prompt=prompt,
+                message_summary=message_summary,
+                client_message_id=client_message_id,
+                attachment_assets=attachment_assets,
+            )
+            self._bind_attachments_to_message(attachment_assets, user_message.id)
+            run = self._create_agent_run(
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation.id,
+                user_message_id=user_message.id,
+                prompt=prompt,
+                message_summary=message_summary,
+                client_run_id=client_run_id,
+                quick_task=quick_task,
+                subject=normalized_subject,
+                attachments=user_attachment_summaries,
+                config_revision_id=selection.config_revision_id,
+                model=getattr(selected_provider, "model_name", ""),
+            )
+            # The run must exist before the canonical assistant message can be
+            # linked to it.  Both messages, their events and the run still commit
+            # atomically at the preparation boundary below.
+            self.db.flush()
+            assistant_message = self._create_assistant_message(
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation.id,
+                run=run,
+            )
+            conversation.prompt = message_summary
+            conversation.last_message_at = utcnow()
+            conversation.last_run_status = "running"
+            conversation.context = self.json_record({
+                **(conversation.context or {}),
+                "activeRunId": run.id,
+            })
+            cancelled_before_start = consume_precreated_run_cancellation(
+                self.db,
+                family_id=family_id,
+                user_id=user_id,
+                run_id=run.id,
+            )
+            if cancelled_before_start:
+                self._finalize_precreated_cancellation(
+                    run=run,
+                    conversation=conversation,
+                    assistant_message=assistant_message,
+                    user_id=user_id,
+                )
             self.db.commit()
         except IntegrityError:
             self.db.rollback()

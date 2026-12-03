@@ -109,15 +109,16 @@ def enqueue_run_steer(
         for_update=True,
     )
 
-    # 3. Idempotent replay check on `(family_id, client_message_id)` with locking current read.
+    # 3. Non-locking idempotent replay probe on `(family_id, client_message_id)`.
+    #    Avoid `.with_for_update()` on a unique-key miss before INSERT because
+    #    MySQL 8 InnoDB takes a gap lock that deadlocks concurrent steers on
+    #    different runs/conversations (Error 1213). Write races are resolved by
+    #    the unique constraint + `except IntegrityError:` below.
     existing = db.scalar(
-        select(AIRunSteerMessage)
-        .where(
+        select(AIRunSteerMessage).where(
             AIRunSteerMessage.family_id == family_id,
             AIRunSteerMessage.client_message_id == normalized_client_msg_id,
         )
-        .with_for_update()
-        .execution_options(populate_existing=True)
     )
     if existing is not None:
         return _replay_response(
@@ -131,6 +132,26 @@ def enqueue_run_steer(
     # 4. Only actively running, non-cancelling, non-closing runs accept new steers.
     steer_closed = bool((run.execution_state or {}).get("steerClosed"))
     if run.status != RUNNING or steer_closed or cancellation_wins(db, run=run, lock_request=True):
+        # Never inserts on this rejection branch: perform a locking current read
+        # so a stale REPEATABLE READ snapshot cannot mask an already-committed
+        # idempotent steer with `run_not_steerable`.
+        existing_locked = db.scalar(
+            select(AIRunSteerMessage)
+            .where(
+                AIRunSteerMessage.family_id == family_id,
+                AIRunSteerMessage.client_message_id == normalized_client_msg_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if existing_locked is not None:
+            return _replay_response(
+                existing=existing_locked,
+                run=run,
+                requested_run_id=run_id,
+                user_id=user_id,
+                normalized_content=normalized_content,
+            )
         return {
             "outcome": "run_not_steerable",
             "run_status": run.status,
@@ -138,15 +159,13 @@ def enqueue_run_steer(
             "http_status": 409,
         }
 
-    # Ensure `client_message_id` does not collide with an unrelated chat message.
+    # Ensure `client_message_id` does not collide with an unrelated chat message
+    # (non-locking pre-check; DB unique constraint enforces concurrency).
     existing_msg = db.scalar(
-        select(AIMessage)
-        .where(
+        select(AIMessage).where(
             AIMessage.family_id == family_id,
             AIMessage.client_message_id == normalized_client_msg_id,
         )
-        .with_for_update()
-        .execution_options(populate_existing=True)
     )
     if existing_msg is not None:
         raise AIConflictError("client_message_id 已被其他消息使用")

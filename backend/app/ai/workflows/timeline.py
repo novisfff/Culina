@@ -63,7 +63,7 @@ def build_planner_conversation(
         cutoff_position = max(0, int(compacted_through_position))
 
     window_size = max(1, int(recent_window))
-    effective_limit = max(window_size, 40) if cutoff_position > 0 else window_size
+    effective_limit = max(window_size, 80) if cutoff_position > 0 else window_size
     query = select(AIMessage).where(
         AIMessage.family_id == family_id,
         AIMessage.conversation_id == conversation_id,
@@ -71,15 +71,28 @@ def build_planner_conversation(
     if cutoff_position > 0:
         query = query.where(AIMessage.timeline_position > cutoff_position)
 
-    # Load uncompacted tail bounded by `effective_limit` (replaces legacy hard `limit=12`).
-    recent = list(
+    # Load uncompacted tail bounded by `effective_limit` AFTER excluding current-run
+    # steer rows so in-flight steers never evict real prior history from the window.
+    fetch_limit = effective_limit + 20 if exclude_steer_run_id else effective_limit
+    raw_recent = list(
         db.scalars(
             query.order_by(
                 AIMessage.timeline_position.desc(),
                 AIMessage.id.desc(),
-            ).limit(effective_limit)
+            ).limit(fetch_limit)
         )
     )
+    if exclude_steer_run_id:
+        recent = [
+            msg
+            for msg in raw_recent
+            if not (
+                bool((msg.message_metadata or {}).get("steer"))
+                and str((msg.message_metadata or {}).get("steerRunId") or "") == exclude_steer_run_id
+            )
+        ][:effective_limit]
+    else:
+        recent = raw_recent
     pending_draft_statuses = (
         *draft_status_values(DRAFT_PENDING_CONFIRMATION),
         *draft_status_values(DRAFT_PENDING_RETRY),

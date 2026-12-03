@@ -109,6 +109,7 @@ from app.services.ai_operations.run_cancellation import (
     is_run_cancellation_signaled,
     lock_run_for_transition,
 )
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 from app.services.ai_operations.status import is_operation_completed
 from app.services.ai_revert.registry import ai_revert_adapter_registry
 from app.services.ai_timeline import AITimelineService, TimelineMutation
@@ -1286,6 +1287,11 @@ class WorkspaceHarnessRunner:
                     exec_state = dict(run.execution_state or {})
                     exec_state.pop("nextNode", None)
                     run.execution_state = exec_state
+                    drop_unconsumed_steers_for_run(
+                        self.db,
+                        family_id=family_id,
+                        run_id=run_id,
+                    )
             run.context_summary = record_approval_outcome_summary(
                 dict(run.context_summary or {}),
                 approval_status=str(approval.get("status") or decision),

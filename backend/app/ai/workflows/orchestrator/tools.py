@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from app.ai.errors import ToolBudgetHardStop, ToolExecutionError
@@ -446,7 +447,10 @@ class OrchestratorToolGateway:
                     ),
                 }
                 if self.context.run_id and tool_call_id:
-                    part_data["event_id"] = f"plan-update:{self.context.run_id}:{tool_call_id}"
+                    digest = hashlib.sha256(
+                        f"{self.context.run_id}\0{tool_call_id}".encode("utf-8")
+                    ).hexdigest()[:40]
+                    part_data["event_id"] = f"plan-update:{digest}"
                 self.context.stream_writer(
                     {
                         "event": "message_part",

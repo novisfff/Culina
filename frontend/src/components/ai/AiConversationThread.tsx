@@ -345,7 +345,7 @@ function PlanProgressCard({ plan }: { plan: AiPlanProgress }) {
       <ol className="ai-plan-progress-list">
         {steps.map((step) => (
           <li key={step.id} className={`ai-plan-progress-step is-${step.status}`}>
-            <span className="ai-plan-progress-dot" aria-label={planStepStatusLabel(step.status)}>
+            <span className="ai-plan-progress-dot" role="img" aria-label={planStepStatusLabel(step.status)}>
               {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '•' : step.status === 'skipped' ? '–' : '○'}
             </span>
             <span className="ai-plan-progress-step-copy">

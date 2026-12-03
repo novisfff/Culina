@@ -276,6 +276,32 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
         )
         self.assertEqual(
             verifiable_tool_progress_message(
+                tool_name="recipe.batch_preview_cook",
+                display_name="批量试算菜谱",
+                side_effect="read",
+                status="completed",
+                output={
+                    "items": [
+                        {"recipeId": "r1", "shortageCount": 0, "shortages": [], "conversionError": "缺少单位换算"},
+                    ],
+                    "count": 1,
+                    "totalShortageCount": 0,
+                },
+            ),
+            "已核对 1 道菜谱，0 道存在缺料，1 道换算受阻",
+        )
+        self.assertEqual(
+            verifiable_tool_progress_message(
+                tool_name="shopping.read_pending",
+                display_name="待采购清单",
+                side_effect="read",
+                status="completed",
+                output={"items": [{"id": "s1"}, {"id": "s2"}], "count": 2, "hasMore": False},
+            ),
+            "已读取当前待买清单 2 项",
+        )
+        self.assertEqual(
+            verifiable_tool_progress_message(
                 tool_name="ingredient.batch_resolve",
                 display_name="批量解析食材",
                 side_effect="read",
@@ -319,7 +345,7 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
             [
                 _tool_turn(
                     (
-                        "call_plan_1",
+                        "fc_" + "A" * 48,
                         "plan.update",
                         {
                             "title": "五天晚餐规划",
@@ -335,7 +361,7 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 ),
                 _tool_turn(
                     (
-                        "call_plan_2",
+                        "fc_" + "a" * 48,
                         "plan.update",
                         {
                             "title": "五天晚餐规划",
@@ -350,19 +376,40 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
             ]
         )
 
+        long_client_run_id = "r" * 64
         with patch_ai_workspace_provider(provider):
-            resp = self.client.post("/api/ai/chat", json={"message": "帮我规划五天晚餐思路"})
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={"message": "帮我规划五天晚餐思路", "client_run_id": long_client_run_id},
+            )
             self.assertEqual(resp.status_code, 200, resp.text)
             data = resp.json()
 
         run_id = data["run"]["id"]
+        self.assertEqual(run_id, long_client_run_id)
         parts = data["message"]["parts"]
         plan_parts = [p for p in parts if p.get("type") == "plan_progress"]
-        # Updated in-place: exactly ONE plan_progress part with id = f"plan:{run_id}"!
+        # Updated in-place: exactly ONE plan_progress part with id = f"plan:{run_id}",
+        # and BOTH case-distinct long tool_call_ids persisted <= 64-char event IDs!
         self.assertEqual(len(plan_parts), 1)
         self.assertEqual(plan_parts[0]["id"], f"plan:{run_id}")
         self.assertEqual(plan_parts[0]["plan"]["completedCount"], 2)
         self.assertEqual(plan_parts[0]["plan"]["totalCount"], 2)
+
+        from app.models.domain import AIConversationEvent
+
+        with self.SessionLocal() as db:
+            plan_events = list(
+                db.scalars(
+                    select(AIConversationEvent).where(
+                        AIConversationEvent.run_id == run_id,
+                        AIConversationEvent.part_id == f"plan:{run_id}",
+                    )
+                )
+            )
+            self.assertEqual(len(plan_events), 2)
+            self.assertTrue(all(len(ev.id) <= 64 for ev in plan_events))
+            self.assertEqual(len({ev.id.lower() for ev in plan_events}), 2)
 
         # Verifiable tool progress messages recorded in events
         event_messages = [e["user_message"] for e in data["events"]]

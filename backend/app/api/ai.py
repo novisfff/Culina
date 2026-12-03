@@ -306,6 +306,27 @@ def delete_ai_conversation(
 ) -> Response:
     user, membership = auth
     try:
+        # 1. Verify ownership non-locking before acquiring row locks.
+        require_ai_conversation_access(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            conversation_id=conversation_id,
+            capability="manage",
+            for_update=False,
+        )
+        # 2. Enforce global lock order (§3.6: AIAgentRun ASC -> AIConversation)
+        #    so purging conversation runs cannot deadlock with concurrent
+        #    Run-first writers such as `POST /api/ai/runs/{run_id}/steer`.
+        db.scalars(
+            select(AIAgentRun.id)
+            .where(
+                AIAgentRun.family_id == membership.family_id,
+                AIAgentRun.conversation_id == conversation_id,
+            )
+            .order_by(AIAgentRun.id.asc())
+            .with_for_update()
+        ).all()
         conversation = require_ai_conversation_access(
             db,
             family_id=membership.family_id,

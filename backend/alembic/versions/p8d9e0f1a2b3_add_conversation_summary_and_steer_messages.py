@@ -84,6 +84,34 @@ def downgrade() -> None:
     inspector = sa.inspect(bind)
     tables = set(inspector.get_table_names())
 
+    if "ai_messages" in tables:
+        msg_cols = {col["name"] for col in inspector.get_columns("ai_messages")}
+        if "parts" in msg_cols:
+            messages_table = sa.table(
+                "ai_messages",
+                sa.column("id", sa.String(length=64)),
+                sa.column("parts", sa.JSON()),
+            )
+            rows = bind.execute(
+                sa.select(messages_table.c.id, messages_table.c.parts).where(
+                    messages_table.c.parts.is_not(None)
+                )
+            ).fetchall()
+            for row_id, raw_parts in rows:
+                if not isinstance(raw_parts, list):
+                    continue
+                filtered = [
+                    part
+                    for part in raw_parts
+                    if not (isinstance(part, dict) and part.get("type") == "plan_progress")
+                ]
+                if len(filtered) != len(raw_parts):
+                    bind.execute(
+                        messages_table.update()
+                        .where(messages_table.c.id == row_id)
+                        .values(parts=filtered)
+                    )
+
     if "ai_run_steer_messages" in tables:
         op.drop_table("ai_run_steer_messages")
 
