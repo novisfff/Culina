@@ -1336,10 +1336,10 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             for required_key in ("title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"):
                 self.assertIn(required_key, recipe_schema["properties"])
 
-            # PR-H1-01 permanent budget: 9 Draft tools total serialized schema must drop >= 60% from Wave 0 (63,520 -> <= 25,408).
+            # PR-H1-01 permanent budget (9 original draft tools <= 25,408) + Wave 3 family_memory.create_draft (<= 1,300).
             audit = collect_tool_catalog_audit(registry)
-            self.assertEqual(audit.draftToolCount, 9)
-            self.assertLessEqual(audit.draftSchemaChars, 25408)
+            self.assertEqual(audit.draftToolCount, 10)
+            self.assertLessEqual(audit.draftSchemaChars, 26800)
 
         def test_shopping_completed_items_can_be_found_by_name_and_restored(self) -> None:
             with self.SessionLocal() as db:

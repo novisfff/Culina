@@ -37,6 +37,7 @@ from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 EXPECTED_SKILL_MODES = {
     "cooking_assistant": ("answer", "ui_action"),
+    "family_memory": ("query", "create", "update"),
     "food_profile": ("query", "create", "update"),
     "ingredient_profile": ("query", "create", "update"),
     "inventory_analysis": ("query", "restock", "consume", "dispose"),

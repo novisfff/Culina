@@ -109,7 +109,7 @@ export interface AiMealIdeaIngredient {
   unit: string | null;
   available: boolean;
 }
-export type AiTaskDraftType = 'recipe' | 'recipe_cook' | 'ingredient_profile' | 'shopping_list' | 'inventory_intake' | 'meal_plan' | 'meal_log' | 'food_profile' | 'inventory_operation';
+export type AiTaskDraftType = 'recipe' | 'recipe_cook' | 'ingredient_profile' | 'shopping_list' | 'inventory_intake' | 'meal_plan' | 'meal_log' | 'food_profile' | 'inventory_operation' | 'family_memory';
 export type AiRecipeCookSchemaVersion = 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2';
 export type AiApprovalDecision = 'approved' | 'rejected';
 

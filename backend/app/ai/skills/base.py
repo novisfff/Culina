@@ -113,6 +113,8 @@ class SkillContext:
     previous_results: list["SkillResult"] = field(default_factory=list)
     current_run_artifacts: list[dict[str, Any]] = field(default_factory=list)
     conversation_summary: dict[str, Any] | None = None
+    audience_scope: str = "family"
+    family_memories: list[dict[str, Any]] = field(default_factory=list)
     plan_state: dict[str, Any] | None = None
     active_changeset: dict[str, Any] | None = None
     stream_writer: Callable[[dict[str, Any]], None] | None = None

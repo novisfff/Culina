@@ -8,4 +8,5 @@ export type * from './types/recipe';
 export type * from './types/search';
 export type * from './types/food';
 export type * from './types/meal';
+export type * from './types/familyMemories';
 export type * from './types/ai';

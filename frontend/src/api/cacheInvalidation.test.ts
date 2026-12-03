@@ -212,6 +212,7 @@ describe('cacheInvalidation', () => {
       ['meal-logs', 'insights'],
       ['foods'],
       ['food-recommendations'],
+      ['family-memories'],
       ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],

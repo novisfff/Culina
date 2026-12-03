@@ -14,6 +14,11 @@ from app.ai.workflows.timeline import build_planner_conversation
 from app.core.utils import create_id
 from app.models.domain import AIAgentRun, AIConversation, AIRunTraceSpan
 from app.services.ai_operations.staging_changeset import StagingChangesetService
+from app.services.family_memories import (
+    HouseholdMemoryService,
+    compact_memory_for_ai,
+    resolve_conversation_audience,
+)
 from app.services.media import read_media_object_for_ai
 
 if TYPE_CHECKING:
@@ -36,6 +41,8 @@ class OrchestratorExecutionContext:
     tool_executor: ToolExecutor
     timeline: list[dict[str, Any]]
     conversation_summary: dict[str, Any] | None
+    audience_scope: str
+    family_memories: list[dict[str, Any]]
     plan_state: dict[str, Any] | None
     active_changeset: dict[str, Any] | None
     current_run_artifacts: list[dict[str, Any]]
@@ -78,6 +85,22 @@ class OrchestratorContextBuilder:
         runner = self.runner
         conversation = runner.db.get(AIConversation, state["conversation_id"])
         conversation_summary = validated_conversation_summary(conversation)
+        audience = resolve_conversation_audience(
+            runner.db,
+            family_id=state["family_id"],
+            conversation_id=state["conversation_id"],
+            user_id=state["user_id"],
+        )
+        family_memories = [
+            compact_memory_for_ai(row)
+            for row in HouseholdMemoryService.list_effective_memories_for_audience(
+                runner.db,
+                family_id=state["family_id"],
+                audience_scope=audience.scope,
+                subject_user_id=audience.subject_user_id,
+                limit=30,
+            )
+        ]
         run_row = runner.db.get(AIAgentRun, state["run_id"])
         raw_plan_state = (
             (run_row.execution_state or {}).get("planState")
@@ -144,6 +167,8 @@ class OrchestratorContextBuilder:
             tool_executor=tool_executor,
             timeline=timeline,
             conversation_summary=conversation_summary,
+            audience_scope=audience.scope,
+            family_memories=family_memories,
             plan_state=plan_state,
             active_changeset=active_changeset,
             current_run_artifacts=current_run_artifacts,
