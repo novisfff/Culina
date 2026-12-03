@@ -1076,13 +1076,13 @@
 }
 
 .recipe-ai-source-grid small {
-  color: var(--text-muted);
+  color: var(--text-faint);
   font-weight: 760;
 }
 
 .recipe-ai-source-grid strong {
   min-width: 0;
-  color: var(--text-main);
+  color: var(--text);
   font-size: 0.92rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -1176,7 +1176,7 @@
   place-items: center;
   border-radius: 999px;
   background: rgba(143, 116, 94, 0.11);
-  color: var(--text-muted);
+  color: var(--text-faint);
   font-style: normal;
   font-size: 0.72rem;
   font-weight: 900;
@@ -1686,7 +1686,7 @@
 }
 
 .recipe-detail-shortage-more {
-  color: var(--text-muted);
+  color: var(--text-faint);
   font-size: 0.82rem;
   font-weight: 600;
 }
@@ -3398,7 +3398,8 @@
 }
 
 .recipe-cook-ai-send-btn.stop-mode:hover {
-  background: var(--danger-strong, #B33D31);
+  background: var(--danger);
+  filter: brightness(0.92);
 }
 
 .recipe-cook-ai-send-btn svg {
@@ -4351,7 +4352,7 @@
 
 .recipe-cook-time-picker-column > label,
 .recipe-cook-time-picker-column > span {
-  color: var(--text-muted, #8c7b70);
+  color: var(--text-faint);
   font-size: 0.78rem;
   font-weight: 700;
   text-align: center;
