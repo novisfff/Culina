@@ -220,7 +220,10 @@ def register_changeset_tools(registry: ToolRegistry) -> None:
             name="changeset.submit",
             display_name="提交组合方案单",
             description=(
-                "将当前组合变更篮中的全部餐食计划与待买清单草稿打包为一张统一组合方案单（AIApprovalRequest）提交给用户一次确认。"
+                "将当前组合变更篮中暂存的全部草稿（如食材档案、菜谱、餐食计划、待买清单等，含 $ref 依赖链）"
+                "打包为一张统一组合方案单（AIApprovalRequest）提交给用户一次确认。"
+                "若本轮开启了 plan.update 任务进度清单，调用本工具前（或同轮先于本工具）务必先调用 plan.update "
+                "将已完成的核查与起草/暂存步骤更新为 completed，并将等待用户确认步骤保持为 in_progress。"
                 "提交后当前任务将进入等待确认状态。"
             ),
             permission="ai:control",

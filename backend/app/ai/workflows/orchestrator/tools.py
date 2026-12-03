@@ -566,6 +566,9 @@ class OrchestratorToolGateway:
                         family_id=self.context.family_id,
                         run_id=self.context.run_id,
                     )
+            reminder = self._active_plan_progress_reminder()
+            if reminder is not None:
+                return {**output, "planReminder": reminder}
             return output
         if name == "changeset.submit" and isinstance(output, dict) and output.get("submitted") is True:
             from app.services.ai_operations.changeset_dag import approval_type_for_bundle_kind
@@ -605,8 +608,34 @@ class OrchestratorToolGateway:
             depends_on_refs=depends_on_refs,
         )
         if routed_result:
-            return {**output, **routed_result}
+            merged = {**output, **routed_result}
+            if routed_result.get("staged") is True:
+                reminder = self._active_plan_progress_reminder()
+                if reminder is not None:
+                    merged["planReminder"] = reminder
+            return merged
         return output
+
+    def _active_plan_progress_reminder(self) -> str | None:
+        plan_state = self.state.plan_state
+        if not isinstance(plan_state, dict):
+            return None
+        raw_steps = plan_state.get("steps")
+        if not isinstance(raw_steps, list) or not raw_steps:
+            return None
+        steps = [step for step in raw_steps if isinstance(step, dict)]
+        if not steps:
+            return None
+        total = len(steps)
+        completed = sum(1 for step in steps if step.get("status") == "completed")
+        terminal = sum(1 for step in steps if step.get("status") in {"completed", "skipped"})
+        if terminal >= total:
+            return None
+        return (
+            f"当前任务进度清单为已完成 {completed}/{total} 步；完成对应核查或起草暂存阶段后、"
+            "以及调用 changeset.submit 前，请先调用 plan.update 原位更新进度"
+            "（已核查/已暂存阶段可标为 completed，未获用户批准的正式写入不要标为 completed，确认步骤保持 in_progress）。"
+        )
 
     def _capture_tool_contract_metadata(
         self,
