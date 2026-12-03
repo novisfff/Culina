@@ -97,6 +97,22 @@ function validateFamilyFoodContext(values: string[]): string | null {
   return null;
 }
 
+function isValidOptionalEmail(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+function validatePasswordStrength(password: string, fieldLabel: string): string | null {
+  if (password.length < 8) {
+    return `${fieldLabel}至少需要 8 位字符。`;
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return `${fieldLabel}需要同时包含字母和数字。`;
+  }
+  return null;
+}
+
 function sameNormalizedFoodContext(left: string[], right: string[]): boolean {
   if (left.length !== right.length) return false;
   return left.every((item, index) => item === right[index]);
@@ -295,6 +311,9 @@ export function useFamilySettingsState(input: {
       setMemberEditFormError(null);
       setMemberLifecycleError(null);
       setResetPasswordResult(null);
+      setIsProfileAvatarPromptOpen(false);
+      setIsFamilyImagePromptOpen(false);
+      resetPasswordForm();
     }
     setOverlayMode(mode);
   }
@@ -323,6 +342,15 @@ export function useFamilySettingsState(input: {
       setInviteFormError('请填写初始密码。');
       return;
     }
+    const passwordStrengthError = validatePasswordStrength(inviteForm.password, '初始密码');
+    if (passwordStrengthError) {
+      setInviteFormError(passwordStrengthError);
+      return;
+    }
+    if (!isValidOptionalEmail(inviteForm.email)) {
+      setInviteFormError('请填写有效的邮箱地址。');
+      return;
+    }
     setInviteFormError(null);
     try {
       await createMemberMutation.mutateAsync({
@@ -345,6 +373,10 @@ export function useFamilySettingsState(input: {
     event.preventDefault();
     if (!profileForm.displayName.trim()) {
       setProfileFormError('请填写显示名称。');
+      return;
+    }
+    if (!isValidOptionalEmail(profileForm.email)) {
+      setProfileFormError('请填写有效的邮箱地址。');
       return;
     }
     const nextPreferences = tokenizeFamilyFoodContext(profileForm.foodPreferences ?? '');
@@ -383,6 +415,10 @@ export function useFamilySettingsState(input: {
     if (!input.isOwner || !memberEditForm.memberId) return;
     if (!memberEditForm.displayName.trim()) {
       setMemberEditFormError('请填写显示名称。');
+      return;
+    }
+    if (!isValidOptionalEmail(memberEditForm.email)) {
+      setMemberEditFormError('请填写有效的邮箱地址。');
       return;
     }
     const nextPreferences = tokenizeFamilyFoodContext(memberEditForm.foodPreferences ?? '');
@@ -502,12 +538,13 @@ export function useFamilySettingsState(input: {
       setPasswordFormError('请填写新密码。');
       return;
     }
-    if (passwordForm.newPassword.length < 8) {
-      setPasswordFormError('新密码至少需要 8 位字符。');
+    const passwordStrengthError = validatePasswordStrength(passwordForm.newPassword, '新密码');
+    if (passwordStrengthError) {
+      setPasswordFormError(passwordStrengthError);
       return;
     }
-    if (!/[A-Za-z]/.test(passwordForm.newPassword) || !/\d/.test(passwordForm.newPassword)) {
-      setPasswordFormError('新密码需要同时包含字母和数字。');
+    if (passwordForm.newPassword === passwordForm.currentPassword) {
+      setPasswordFormError('新密码不能与当前密码相同。');
       return;
     }
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
@@ -650,7 +687,10 @@ export function useFamilySettingsState(input: {
       onPromptClose: () => setIsProfileAvatarPromptOpen(false),
       onUploadDirect: (files: FileList | null, alt: string) => void profileImageComposer.uploadDirect(files, alt),
       onGenerateText: () => profileImageComposer.generate('text'),
-      onReset: profileImageComposer.reset,
+      onReset: () => {
+        profileImageComposer.reset();
+        setIsProfileAvatarPromptOpen(false);
+      },
     },
     familyImageControls: {
       isGenerating: familyImageComposer.state.isGenerating,
@@ -660,7 +700,10 @@ export function useFamilySettingsState(input: {
       onPromptClose: () => setIsFamilyImagePromptOpen(false),
       onUploadDirect: (files: FileList | null, alt: string) => void familyImageComposer.uploadDirect(files, alt),
       onGenerateText: () => familyImageComposer.generate('text'),
-      onReset: familyImageComposer.reset,
+      onReset: () => {
+        familyImageComposer.reset();
+        setIsFamilyImagePromptOpen(false);
+      },
     },
   };
 }

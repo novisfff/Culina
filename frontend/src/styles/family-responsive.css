@@ -736,7 +736,8 @@
     background-size: 200% 100%;
   }
 
-  .mobile-family-activity-refresh-warning {
+  .mobile-family-activity-refresh-warning,
+  .family-activity-viewer-refresh-warning {
     justify-self: start;
     min-height: var(--tap-min);
     padding: 0 14px;
@@ -846,10 +847,10 @@
   }
 
   .family-activity-viewer-date-presets button.active {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--surface);
-    box-shadow: 0 2px 6px rgba(210, 107, 51, 0.2);
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent-strong);
+    box-shadow: var(--shadow-sm);
   }
 
   .family-activity-viewer-custom-dates {

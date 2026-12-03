@@ -2433,6 +2433,13 @@ input:checked + .family-model-settings-switch-track::after,
   line-height: 1.45;
 }
 
+.family-model-settings-search-price-hint .tertiary-button {
+  min-height: var(--control-height-touch);
+  padding-inline: var(--space-3);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
 .family-model-settings-validation-issues {
   display: grid;
   gap: var(--space-3);
@@ -2453,24 +2460,26 @@ input:checked + .family-model-settings-switch-track::after,
   background: var(--warning-soft);
 }
 
-.family-model-settings-validation-issue > div {
+.family-model-settings-validation-issue > span {
   min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-
-.family-model-settings-validation-issue strong {
+  flex: 1 1 200px;
   color: var(--text);
-  font-size: var(--text-meta);
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.family-model-settings-validation-issue p {
-  margin: 0;
-  color: var(--text-soft);
   font-size: var(--text-sm);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.family-model-settings-validation-action {
+  min-height: var(--control-height-compact);
+  padding-inline: var(--space-3);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .family-model-settings-validation-action {
+    min-height: var(--control-height-touch);
+  }
 }
 
 .family-model-settings-initial-confirm-copy {

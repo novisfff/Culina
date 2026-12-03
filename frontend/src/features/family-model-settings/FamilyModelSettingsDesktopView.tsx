@@ -277,7 +277,7 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
             profiles={props.settings.provider_profiles}
             settingsVersionNumber={props.settings.version_number}
             selectedProfileId={selectedProfileId}
-            busy={busy}
+            busy={props.busyAction !== null}
             onSelectProfile={props.onSelectProfile}
             onRebindCreatedProfile={props.onRebindCreatedProfile}
             onCreate={(input) => props.actions.createProviderProfile({ ...input, idempotency_key: '' })}

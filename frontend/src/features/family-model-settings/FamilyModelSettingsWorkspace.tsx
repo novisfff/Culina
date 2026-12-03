@@ -265,7 +265,7 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
   }, [draft, persistDraftValue, queries.draftQuery]);
 
   const validate = useCallback(async () => {
-    const currentDraft = state.state.dirty ? await persistDraft() : serverDraft;
+    const currentDraft = (state.state.dirty || savingRef.current) ? await persistDraft() : serverDraft;
     if (!currentDraft) return;
     const result = await mutationState.actions.validateDraft(currentDraft.draft_version_number);
     setValidation(result);
@@ -277,7 +277,7 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
     confirmBillable: boolean,
     override?: FamilyModelCapabilityTestOverride,
   ) => {
-    const currentDraft = state.state.dirty ? await persistDraft() : serverDraft;
+    const currentDraft = (state.state.dirty || savingRef.current) ? await persistDraft() : serverDraft;
     if (!currentDraft) throw new Error('家庭模型设置还没有加载完成，请稍后再试。');
     return mutationState.actions.testCapability(
       capability,

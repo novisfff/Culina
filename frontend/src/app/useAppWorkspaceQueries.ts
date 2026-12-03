@@ -11,8 +11,13 @@ import { deriveHomeInventoryReadState } from '../features/home/homeInventoryRead
 
 type WeekRange = { start: string; end: string };
 
-export function useAppWorkspaceQueries(args: { navigationState: AppNavigationState; isAuthenticated: boolean; foodPlanWeekRange: WeekRange }) {
-  const scope = deriveAppQueryScope(args.navigationState);
+export function useAppWorkspaceQueries(args: {
+  navigationState: AppNavigationState;
+  isAuthenticated: boolean;
+  isOwner?: boolean;
+  foodPlanWeekRange: WeekRange;
+}) {
+  const scope = deriveAppQueryScope(args.navigationState, { isOwner: args.isOwner });
   const primary = args.navigationState.primaryTab;
   const planDetailId = args.navigationState.eat.task?.kind === 'plan-detail' ? args.navigationState.eat.task.foodPlanItemId : args.navigationState.eat.task?.kind === 'meal-create' && args.navigationState.eat.task.source.kind === 'plan' ? args.navigationState.eat.task.source.foodPlanItemId : null;
   const shell = useAppShellQueries({ isAuthenticated: args.isAuthenticated });

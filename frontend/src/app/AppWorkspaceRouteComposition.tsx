@@ -530,6 +530,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             state={navigation.state}
             isOwner={isOwner}
             family={family ?? null}
+            isFamilyLoading={familyQuery.isLoading}
             familyQueryError={familyQuery.error}
             onRetryFamily={() => {
               void familyQuery.refetch();

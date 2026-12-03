@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../api/client';
+import { queryKeys } from '../../api/queryKeys';
 import type { ModelUsageMode, ModelUsageScope, UserRole } from '../../api/types/modelUsage';
 import { DashboardIcon } from '../../app/shellIcons';
 import { DateRangePickerField, DropdownSelect, StateBlock } from '../../components/ui-kit';
@@ -42,6 +45,18 @@ export function ModelUsageRequestLogsPage(props: Props) {
   });
   const { draftFilters, filters, requestQuery } = logs;
   const isFamilyScope = logs.scope === 'family';
+  const providerSettingsQuery = useQuery({
+    queryKey: queryKeys.familyModelSettings(props.familyId),
+    queryFn: () => api.getSettings(),
+    enabled: !isDisabled && isFamilyScope && logs.isOwner && Boolean(props.familyId) && typeof api.getSettings === 'function',
+    staleTime: 60_000,
+    retry: false,
+  });
+  const providerNames = useMemo(() => {
+    const profiles = providerSettingsQuery.data?.provider_profiles;
+    if (!profiles?.length) return undefined;
+    return Object.fromEntries(profiles.map((profile) => [profile.id, profile.display_name]));
+  }, [providerSettingsQuery.data?.provider_profiles]);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const filtersDirty = ['dateFrom', 'dateTo', 'capability', 'status', 'provider', 'model'].some(
@@ -162,7 +177,11 @@ export function ModelUsageRequestLogsPage(props: Props) {
       {requestQuery.isLoading && !logs.page ? (
         <p role="status">正在加载请求记录。</p>
       ) : logs.page ? (
-        <ModelUsageRequestLogs page={logs.page} onResetFilters={logs.actions.resetFilters} />
+        <ModelUsageRequestLogs
+          page={logs.page}
+          providerNames={providerNames}
+          onResetFilters={logs.hasActiveFilters ? logs.actions.resetFilters : undefined}
+        />
       ) : null}
       {logs.page ? (
         <nav className="model-usage-request-pagination" aria-label="请求记录分页">

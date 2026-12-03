@@ -154,6 +154,7 @@ function MobileOverview(props: FamilyModelSettingsSurfaceProps) {
 
 function MobileTaskBody(props: FamilyModelSettingsSurfaceProps) {
   const busy = props.busyAction !== null && props.busyAction !== 'autosave';
+  const providerBusy = props.busyAction !== null;
   switch (props.state.section) {
     case 'providers':
       return (
@@ -161,7 +162,7 @@ function MobileTaskBody(props: FamilyModelSettingsSurfaceProps) {
           profiles={props.settings.provider_profiles}
           settingsVersionNumber={props.settings.version_number}
           selectedProfileId={props.state.selectedProfileId}
-          busy={busy}
+          busy={providerBusy}
           onSelectProfile={props.onSelectProfile}
           onRebindCreatedProfile={props.onRebindCreatedProfile}
           onCreate={(input) => props.actions.createProviderProfile({ ...input, idempotency_key: '' })}
@@ -187,9 +188,9 @@ function MobileTaskBody(props: FamilyModelSettingsSurfaceProps) {
     case 'prices':
       return <ModelPriceEditor draft={props.draft} busy={props.busyAction !== null && props.busyAction !== 'autosave'} onDraftChange={props.onDraftChange} />;
     case 'search':
-      return <SearchProfilePanel {...props} />;
+      return <SearchProfilePanel {...props} onSelectSection={props.onPushMobileTask} />;
     case 'review':
-      return <ConfigurationCheck {...props} />;
+      return <ConfigurationCheck {...props} onSelectSection={props.onPushMobileTask} />;
     case 'overview':
       return <MobileOverview {...props} />;
     default: {
@@ -222,6 +223,17 @@ function MobileFooter(props: FamilyModelSettingsSurfaceProps) {
 export function FamilyModelSettingsMobilePage(props: FamilyModelSettingsSurfaceProps) {
   const busy = props.busyAction !== null && props.busyAction !== 'autosave';
   const isOverview = props.state.section === 'overview';
+  const handleBack = () => {
+    if (isOverview) {
+      props.onBack();
+      return;
+    }
+    if (props.state.mobileTaskStack.length > 0) {
+      props.onPopMobileTask();
+      return;
+    }
+    props.onSelectSection('overview');
+  };
 
   return (
     <main className="family-model-settings-mobile-page" aria-label="家庭 AI 服务" aria-busy={busy || undefined}>
@@ -231,7 +243,7 @@ export function FamilyModelSettingsMobilePage(props: FamilyModelSettingsSurfaceP
           type="button"
           aria-label={isOverview ? '返回家庭' : '返回服务概览'}
           disabled={busy}
-          onClick={isOverview ? props.onBack : props.onPopMobileTask}
+          onClick={handleBack}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6" />

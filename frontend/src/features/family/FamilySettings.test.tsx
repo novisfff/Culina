@@ -720,21 +720,120 @@ describe('FamilySettings PR-FE-08 regressions', () => {
       .toContain('两次输入的新密码不一致。');
   });
 
-  it('uses tab roles, DatePickerField, and non-nested section in FamilyActivityViewer', () => {
+  it('uses toggle button group, DatePickerField, and non-nested section in FamilyActivityViewer', () => {
     const view = renderSettings({
       overlayMode: 'activity',
       isPhoneViewport: true,
     });
     const mobilePage = view.querySelector('.family-activity-mobile-page');
     expect(mobilePage?.tagName).toBe('SECTION');
-    const tabs = Array.from(view.querySelectorAll('[role="tablist"] [role="tab"]'));
-    expect(tabs.length).toBeGreaterThanOrEqual(4);
-    expect(tabs.some((tab) => tab.getAttribute('aria-selected') === 'true')).toBe(true);
+    const buttons = Array.from(view.querySelectorAll('[role="group"][aria-label="日期范围"] button'));
+    expect(buttons.length).toBeGreaterThanOrEqual(4);
+    expect(buttons.some((button) => button.getAttribute('aria-pressed') === 'true')).toBe(true);
+    expect(view.querySelector('[role="tablist"]')).toBeNull();
 
-    const customTab = tabs.find((tab) => tab.textContent?.trim() === '自定义') as HTMLButtonElement;
-    act(() => customTab.click());
+    const customButton = buttons.find((button) => button.textContent?.trim() === '自定义') as HTMLButtonElement;
+    act(() => customButton.click());
     expect(view.querySelector('input[type="date"]')).toBeNull();
     expect(view.querySelector('button[aria-label^="开始日期"]')).not.toBeNull();
     expect(view.querySelector('button[aria-label^="结束日期"]')).not.toBeNull();
+  });
+
+  it('mounts family modals outside main.family-workspace and keeps cached content visible on refresh error', () => {
+    const onRetryFamily = vi.fn();
+    const view = renderSettings({
+      family,
+      isLoading: false,
+      errorMessage: '后台同步超时',
+      onRetryFamily,
+      overlayMode: 'invite',
+    });
+
+    const main = view.querySelector('main.family-workspace');
+    const overlay = view.querySelector('.family-settings-overlay-root');
+    expect(main).not.toBeNull();
+    expect(overlay).not.toBeNull();
+    expect(main?.contains(overlay)).toBe(false);
+
+    const refreshBanner = view.querySelector('.family-refresh-banner[role="alert"]');
+    expect(refreshBanner?.textContent).toContain('后台同步超时');
+    act(() => buttonByText(refreshBanner!, '重新加载').click());
+    expect(onRetryFamily).toHaveBeenCalledTimes(1);
+
+    rerenderSettings({
+      family,
+      isOwner: false,
+      isPhoneViewport: false,
+      overlayMode: null,
+      errorMessage: null,
+    });
+    expect(view.querySelector('.family-owner-actions')).toBeNull();
+  });
+
+  it('allows direct local replacement on existing profile avatar and blocks empty-prompt generation', () => {
+    const onGenerateText = vi.fn();
+    const onPromptOpen = vi.fn();
+    const onUploadDirect = vi.fn();
+    const existingAvatar = {
+      id: 'media-avatar-1',
+      name: 'avatar.jpg',
+      url: '/uploads/avatar.jpg',
+      source: 'upload' as const,
+      alt: '头像',
+      created_at: '2026-08-01T00:00:00Z',
+    };
+
+    const view = renderSettings({
+      overlayMode: 'profile',
+      profileForm: {
+        displayName: '林妈妈',
+        email: 'mama@example.com',
+        phone: '',
+        avatarPrompt: '',
+        avatarImages: { generatedAsset: existingAvatar },
+      },
+      profileImageControls: {
+        isGenerating: false,
+        errorMessage: null,
+        isPromptOpen: false,
+        onPromptOpen,
+        onPromptClose: vi.fn(),
+        onUploadDirect,
+        onGenerateText,
+        onReset: vi.fn(),
+      },
+    });
+
+    const replaceInput = view.querySelector<HTMLInputElement>('.image-composer-upload-action input[type="file"]');
+    expect(replaceInput).not.toBeNull();
+    expect(replaceInput?.getAttribute('capture')).toBeNull();
+
+    act(() => buttonByText(view, '根据个人信息生成头像').click());
+    expect(onPromptOpen).toHaveBeenCalledTimes(1);
+    expect(onGenerateText).not.toHaveBeenCalled();
+
+    rerenderSettings({
+      overlayMode: 'profile',
+      profileForm: {
+        displayName: '林妈妈',
+        email: 'mama@example.com',
+        phone: '',
+        avatarPrompt: '   ',
+        avatarImages: { generatedAsset: existingAvatar },
+      },
+      profileImageControls: {
+        isGenerating: false,
+        errorMessage: null,
+        isPromptOpen: true,
+        onPromptOpen,
+        onPromptClose: vi.fn(),
+        onUploadDirect,
+        onGenerateText,
+        onReset: vi.fn(),
+      },
+    });
+
+    act(() => buttonByText(view, '根据个人信息生成头像').click());
+    expect(onGenerateText).not.toHaveBeenCalled();
   });
 });

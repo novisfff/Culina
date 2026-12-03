@@ -176,11 +176,11 @@ export function FamilySettings(props: FamilySettingsProps) {
         : 'loading');
   const previewLogs = props.activityQuery.data ?? [];
 
-  if (props.isLoading) {
+  if (!props.family && props.isLoading) {
     return <PageLoadingState title="家庭信息" description="正在同步家庭成员与饮食偏好。" className="family-page-loading" />;
   }
 
-  if (props.errorMessage) {
+  if (!props.family && props.errorMessage) {
     return (
       <main className="family-workspace">
         <StateBlock
@@ -216,8 +216,19 @@ export function FamilySettings(props: FamilySettingsProps) {
   }
 
   return (
-    <main className="family-workspace">
-      {props.isPhoneViewport ? (
+    <>
+      <main className="family-workspace">
+        {props.errorMessage ? (
+          <div className="family-refresh-banner" role="alert">
+            <p>家庭信息同步失败：{props.errorMessage}</p>
+            {props.onRetryFamily ? (
+              <button className="ghost-button button-compact" type="button" onClick={props.onRetryFamily}>
+                重新加载
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {props.isPhoneViewport ? (
         <FamilyMobileView
           familyName={props.family?.name}
           familyMotto={props.family?.motto}
@@ -333,16 +344,18 @@ export function FamilySettings(props: FamilySettingsProps) {
                     {props.currentUser.phone ?? '还没有填写手机号'}
                   </span>
                 </div>
-                <div className="family-owner-actions">
-                  <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('profile')}>
-                    <DashboardIcon name="user-plus" />
-                    编辑个人信息
-                  </button>
-                  <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('password')}>
-                    <DashboardIcon name="lock" />
-                    修改密码
-                  </button>
-                </div>
+                {props.isOwner ? (
+                  <div className="family-owner-actions">
+                    <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('profile')}>
+                      <DashboardIcon name="user-plus" />
+                      编辑个人信息
+                    </button>
+                    <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('password')}>
+                      <DashboardIcon name="lock" />
+                      修改密码
+                    </button>
+                  </div>
+                ) : null}
               </div>
             )}
           </div>
@@ -542,6 +555,7 @@ export function FamilySettings(props: FamilySettingsProps) {
         </div>
       </div>
       )}
+      </main>
 
       {props.overlayMode === 'invite' && (
         <InviteMemberModal
@@ -623,6 +637,6 @@ export function FamilySettings(props: FamilySettingsProps) {
           onClose={() => props.onOverlayChange(null)}
         />
       )}
-    </main>
+    </>
   );
 }

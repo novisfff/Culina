@@ -49,15 +49,14 @@ function FamilyActivityFiltersPanel(props: {
 
   return (
     <section className="family-activity-viewer-filters" aria-label="家庭活动筛选">
-      <div className="family-activity-viewer-date-presets" role="tablist" aria-label="日期范围">
+      <div className="family-activity-viewer-date-presets" role="group" aria-label="日期范围">
         {FAMILY_ACTIVITY_DATE_PRESETS.map((preset) => {
           const isSelected = props.filters.datePreset === preset.value;
           return (
             <button
               key={preset.value}
               type="button"
-              role="tab"
-              aria-selected={isSelected}
+              aria-pressed={isSelected}
               className={isSelected ? 'active' : ''}
               onClick={() => updateFilters({ datePreset: preset.value })}
             >

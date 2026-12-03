@@ -19,6 +19,7 @@ export type AppFamilyWorkspaceProps = {
   state: AppNavigationState;
   isOwner: boolean;
   family: FamilyDetail | null;
+  isFamilyLoading?: boolean;
   familyQueryError: unknown;
   onRetryFamily?: () => void;
   members: Member[];
@@ -145,7 +146,7 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
     <Suspense fallback={routeFallback('家庭信息', '正在加载家庭设置页面，请稍候。')}>
       <FamilySettings
         family={props.family}
-        isLoading={!props.family}
+        isLoading={props.isFamilyLoading ?? (!props.family && !props.familyQueryError)}
         errorMessage={props.familyQueryError instanceof Error ? props.familyQueryError.message : null}
         onRetryFamily={props.onRetryFamily}
         members={props.members}

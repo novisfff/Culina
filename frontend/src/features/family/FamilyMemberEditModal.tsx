@@ -207,6 +207,8 @@ export function MemberEditModal(props: {
                     className="text-input"
                     type="email"
                     value={props.form.email}
+                    aria-invalid={Boolean(props.validationError && props.form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(props.form.email.trim()))}
+                    aria-describedby={props.validationError ? errorId : undefined}
                     onChange={(event) => props.onChange({ ...props.form, email: event.target.value })}
                   />
                 </label>

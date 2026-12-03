@@ -1327,7 +1327,7 @@ describe('Family model settings editors', () => {
     expect(screen.getByText('检查只做提醒，当前可用配置不会被覆盖。')).toBeVisible();
   });
 
-  it('lists actionable validation issues and jumps straight to the target section', async () => {
+  it('lists actionable validation issues for real backend codes and jumps straight to the target section', async () => {
     const user = userEvent.setup();
     const onSelectSection = vi.fn();
     const draft = createEmptyFamilyModelDraft();
@@ -1335,8 +1335,11 @@ describe('Family model settings editors', () => {
       valid: false,
       draft_version_number: 3,
       errors: [
-        { code: 'family_model_provider_required', field: 'bindings.0' },
-        { code: 'family_search_profile_required', field: 'search_profile_id' },
+        { code: 'family_model_credentials_missing', field: 'bindings.0' },
+        { code: 'family_model_provider_disabled', field: 'bindings.0' },
+        { code: 'family_model_provider_protocol_unsupported', field: 'bindings.0' },
+        { code: 'family_search_profile_not_found', field: 'search_profile_id' },
+        { code: 'family_search_profile_locked', field: 'search_profile_id' },
       ],
       config_checksum: null,
       price_checksum: null,
@@ -1363,16 +1366,21 @@ describe('Family model settings editors', () => {
     );
 
     const list = screen.getByRole('list', { name: '需要完善的配置项' });
-    expect(within(list).getByText(/尚未选择可用的模型服务/)).toBeVisible();
+    expect(within(list).getByText(/尚未配置 API 密钥/)).toBeVisible();
+    expect(within(list).getByText(/不存在或已停用/)).toBeVisible();
+    expect(within(list).getByText(/不支持当前功能协议/)).toBeVisible();
     expect(within(list).getByText(/智能搜索尚未完成配置/)).toBeVisible();
+    expect(within(list).getByText(/当前搜索配置已锁定/)).toBeVisible();
     const buttons = within(list).getAllByRole('button', { name: '前往修改' });
     await user.click(buttons[0]);
+    expect(onSelectSection).toHaveBeenCalledWith('providers');
+    await user.click(buttons[2]);
     expect(onSelectSection).toHaveBeenCalledWith('capabilities');
-    await user.click(buttons[1]);
+    await user.click(buttons[3]);
     expect(onSelectSection).toHaveBeenCalledWith('search');
   });
 
-  it('keeps replacement target summary visible after submit and offers price shortcut when rates are empty', async () => {
+  it('keeps replacement target summary visible after submit, restores it on cancel failure, and offers price shortcut when rates are empty', async () => {
     const user = userEvent.setup();
     const onSelectSection = vi.fn();
     const emptyRatesDraft = createEmptyFamilyModelDraft();
@@ -1395,7 +1403,7 @@ describe('Family model settings editors', () => {
     });
     const createSearchReplacement = vi.fn().mockResolvedValue({
       profile_id: 'search-profile-new',
-      status: 'rebuilding',
+      status: 'provisioning',
       total_documents: 40,
       indexed_documents: 10,
       failed_documents: 0,
@@ -1404,6 +1412,7 @@ describe('Family model settings editors', () => {
       created_at: '2026-08-19T10:00:00Z',
       activated_at: null,
     });
+    const cancelSearchReplacement = vi.fn().mockRejectedValue(new Error('network error'));
 
     function Wrapper(props: { initialDraft: typeof emptyRatesDraft }) {
       const [replacementProfileId, setReplacementProfileId] = useState<string | null>(null);
@@ -1423,7 +1432,7 @@ describe('Family model settings editors', () => {
               return result;
             },
             retrySearchReplacement: vi.fn().mockResolvedValue(undefined),
-            cancelSearchReplacement: vi.fn().mockResolvedValue(undefined),
+            cancelSearchReplacement,
           } as unknown as React.ComponentProps<typeof SearchProfilePanel>['actions']}
           onReplacementProfileIdChange={setReplacementProfileId}
           onDraftChange={vi.fn()}
@@ -1457,6 +1466,11 @@ describe('Family model settings editors', () => {
     await user.click(screen.getByRole('button', { name: '确认并开始更新' }));
 
     expect(await screen.findByText('正在准备的新模型')).toBeVisible();
+    expect(screen.getByText('text-embedding-v4')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '取消更新' }));
+    await waitFor(() => expect(cancelSearchReplacement).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('正在准备的新模型')).toBeVisible();
     expect(screen.getByText('text-embedding-v4')).toBeVisible();
   });
 });

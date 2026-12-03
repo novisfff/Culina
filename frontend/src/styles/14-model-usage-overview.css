@@ -183,6 +183,8 @@
 }
 
 .model-usage-summary-price-link {
+  min-height: var(--control-height-compact);
+  padding-inline: var(--space-3);
   color: var(--accent-strong);
   font-weight: 600;
 }
@@ -271,10 +273,6 @@
   cursor: pointer;
 }
 
-.model-usage-trend-point-group:focus-visible {
-  outline: none;
-}
-
 .model-usage-trend-hit {
   fill: transparent;
 }
@@ -286,19 +284,13 @@
   transition: fill var(--motion-fast) ease;
 }
 
-.model-usage-trend-point-group:hover .model-usage-trend-point-subtle,
-.model-usage-trend-point-group:focus-visible .model-usage-trend-point-subtle {
+.model-usage-trend-point-group:hover .model-usage-trend-point-subtle {
   fill: var(--accent);
-}
-
-.model-usage-trend-point-group:focus-visible .model-usage-trend-point {
-  stroke: var(--accent-strong);
-  stroke-width: 3;
 }
 
 .model-usage-trend-readout {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
@@ -309,16 +301,42 @@
   font-size: var(--text-sm);
 }
 
-.model-usage-trend-readout > span {
+.model-usage-trend-readout-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.model-usage-trend-readout-copy > span {
   color: var(--text-soft);
   font-weight: 600;
 }
 
-.model-usage-trend-readout > strong {
+.model-usage-trend-readout-copy > strong {
   color: var(--text);
   font-size: var(--text-meta);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.model-usage-trend-readout-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.model-usage-trend-step {
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-3);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.model-usage-trend-step:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .model-usage-daily-details { border-top: 1px solid var(--line-soft); }
 .model-usage-daily-scroll { max-height: 240px; overflow-y: auto; }
@@ -423,11 +441,19 @@
   .model-usage-ledger .model-usage-page-actions > button,
   .model-usage-ledger .model-usage-scope-toggle button,
   .model-usage-period-step,
-  .model-usage-period-select .ui-dropdown-select-trigger { min-height: var(--control-height-touch); }
+  .model-usage-period-select .ui-dropdown-select-trigger,
+  .model-usage-summary-price-link,
+  .model-usage-trend-step { min-height: var(--control-height-touch); }
 }
 
 @media (max-width: 767px) {
-  .model-usage-ledger { width: min(100%, 480px); gap: var(--space-5); padding-inline: var(--space-1); padding-bottom: calc(var(--space-7) + env(safe-area-inset-bottom, 0px)); }
+  .model-usage-ledger {
+    width: min(100%, 480px);
+    gap: var(--space-5);
+    padding-top: max(var(--space-4), env(safe-area-inset-top, 0px));
+    padding-inline: var(--space-1);
+    padding-bottom: calc(var(--space-7) + env(safe-area-inset-bottom, 0px));
+  }
   .model-usage-ledger .model-usage-mobile-header { gap: var(--space-4); }
   .model-usage-ledger .model-usage-mobile-title-row { gap: var(--space-3); }
   .model-usage-ledger .model-usage-mobile-back { background: transparent; border-color: transparent; padding: 0; }
@@ -440,7 +466,9 @@
   }
   .model-usage-ledger .model-usage-mobile-controls .model-usage-period-label { display: none; }
   .model-usage-ledger .model-usage-period-step,
-  .model-usage-ledger .model-usage-period-select .ui-dropdown-select-trigger {
+  .model-usage-ledger .model-usage-period-select .ui-dropdown-select-trigger,
+  .model-usage-summary-price-link,
+  .model-usage-trend-step {
     min-height: var(--control-height-touch);
     font-size: var(--text-meta);
   }
@@ -493,5 +521,21 @@
     content: attr(data-label) '：';
     color: var(--text-soft);
     font-weight: 500;
+  }
+}
+
+@media (pointer: coarse) {
+  .model-usage-summary-price-link,
+  .model-usage-trend-step {
+    min-height: var(--control-height-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-usage-period-step,
+  .model-usage-trend-point-subtle,
+  .model-usage-summary-price-link,
+  .model-usage-trend-step {
+    transition-duration: 0.01ms;
   }
 }

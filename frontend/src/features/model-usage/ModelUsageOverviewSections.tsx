@@ -39,7 +39,7 @@ export function ModelUsageSummary(props: {
           {!props.overview.pricing_complete && props.overview.scope === 'family' && props.onOpenPriceSettings ? (
             <button
               type="button"
-              className="tertiary-button button-compact model-usage-summary-price-link"
+              className="tertiary-button model-usage-summary-price-link"
               onClick={props.onOpenPriceSettings}
             >
               前往配置价格

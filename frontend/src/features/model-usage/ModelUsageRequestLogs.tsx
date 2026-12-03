@@ -29,15 +29,21 @@ function dateTime(value: string): string {
   }).format(date);
 }
 
-function RequestLogEntry(props: { item: ModelUsagePersonalRequestLog; familyItem?: ModelUsageFamilyRequestLog }) {
+function RequestLogEntry(props: {
+  item: ModelUsagePersonalRequestLog;
+  familyItem?: ModelUsageFamilyRequestLog;
+  providerNames?: Record<string, string>;
+}) {
   const { item, familyItem } = props;
   const pricingKnown = item.pricing_status === 'priced';
   const subjectLabel = familyItem ? readableDiagnosticText(familyItem.subject_label) : null;
-  const providerLabel = familyItem ? readableDiagnosticText(familyItem.provider) : null;
-  const modelLabel = familyItem && providerLabel
+  const resolvedProviderName = familyItem?.provider
+    ? (props.providerNames?.[familyItem.provider]?.trim() || readableDiagnosticText(familyItem.provider))
+    : null;
+  const modelLabel = familyItem && resolvedProviderName
     ? readableDiagnosticText(familyItem.billing_model || familyItem.requested_model)
     : null;
-  const modelMeta = [providerLabel, modelLabel].filter(Boolean).join(' · ');
+  const modelMeta = [resolvedProviderName, modelLabel].filter(Boolean).join(' · ');
 
   return (
     <article className={`model-usage-request-record ${familyItem ? 'is-family' : 'is-personal'}`} role="listitem">
@@ -76,6 +82,7 @@ function RequestLogEntry(props: { item: ModelUsagePersonalRequestLog; familyItem
 
 export function ModelUsageRequestLogs(props: {
   page: ModelUsageRequestLogPage | null;
+  providerNames?: Record<string, string>;
   onResetFilters?: () => void;
 }) {
   const page = props.page;
@@ -93,8 +100,10 @@ export function ModelUsageRequestLogs(props: {
         <div className="model-usage-request-empty">
           <StateBlock
             status="empty"
-            title="没有符合当前条件的请求记录"
-            description="可以调整日期范围或筛选条件，或重置筛选查看全部记录。"
+            title={props.onResetFilters ? '没有符合当前条件的请求记录' : '当前时间范围还没有请求记录'}
+            description={props.onResetFilters
+              ? '可以调整日期范围或筛选条件，或重置筛选查看全部记录。'
+              : '使用菜谱生成、图片识别等功能后，请求明细会显示在这里。'}
             actionLabel={props.onResetFilters ? '重置筛选条件' : undefined}
             onAction={props.onResetFilters}
           />
@@ -106,7 +115,14 @@ export function ModelUsageRequestLogs(props: {
         </div>
         <div className="model-usage-request-log-list" role="list">
           {page.scope === 'family'
-            ? page.items.map((item) => <RequestLogEntry key={item.id} item={item} familyItem={item} />)
+            ? page.items.map((item) => (
+              <RequestLogEntry
+                key={item.id}
+                item={item}
+                familyItem={item}
+                providerNames={props.providerNames}
+              />
+            ))
             : page.items.map((item) => <RequestLogEntry key={item.id} item={item} />)}
         </div>
         </>

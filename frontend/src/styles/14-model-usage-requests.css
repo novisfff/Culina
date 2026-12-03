@@ -170,7 +170,10 @@
   .model-usage-request-ledger .model-usage-request-record-statuses:has(> .model-usage-request-record-normal:only-child) { display: none; }
 }
 @media (max-width: 767px) {
-  .model-usage-request-ledger { padding-inline: var(--space-1); }
+  .model-usage-request-logs-page.model-usage-request-ledger {
+    padding-inline: var(--space-1);
+    padding-bottom: calc(var(--space-7) + env(safe-area-inset-bottom, 0px));
+  }
   .model-usage-request-ledger .model-usage-request-filters-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);

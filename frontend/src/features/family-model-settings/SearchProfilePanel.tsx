@@ -96,8 +96,8 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   const [replacementLaunchPending, setReplacementLaunchPending] = useState(false);
 
   useEffect(() => {
+    setDiscoveredModels([]);
     if (!replacementEditorOpen || !providerProfileId) {
-      setDiscoveredModels([]);
       return undefined;
     }
     let cancelled = false;
@@ -298,6 +298,8 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   async function cancelReplacement() {
     if (!replacement) return;
     const replacementId = replacement.profile_id;
+    const previousStarted = startedReplacement;
+    const previousSubmitted = submittedTarget;
     setStartedReplacement((current) => current?.profile_id === replacementId ? null : current);
     setSubmittedTarget((current) => current?.profileId === replacementId ? null : current);
     setDismissedReplacementId(replacementId);
@@ -308,6 +310,8 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
       });
     } catch {
       // Preserve the operation state until the server settles it.
+      setStartedReplacement(previousStarted);
+      setSubmittedTarget(previousSubmitted);
       setDismissedReplacementId(null);
       props.onReplacementProfileIdChange(replacementId);
     }
@@ -574,7 +578,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                     {props.onSelectSection ? (
                       <button
                         type="button"
-                        className="tertiary-button button-compact"
+                        className="tertiary-button"
                         onClick={() => {
                           closeReplacementEditor();
                           props.onSelectSection?.('prices');

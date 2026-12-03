@@ -148,12 +148,17 @@ export function useModelUsageRequestLogs(args: UseModelUsageRequestLogsArgs) {
   }, [scope]);
 
   const totalPages = Math.max(1, Math.ceil((requestQuery.data?.total ?? 0) / filters.limit));
+  const baselineFilters = initialFilters[scope];
+  const hasActiveFilters = (
+    ['dateFrom', 'dateTo', 'capability', 'status', 'provider', 'model'] as const
+  ).some((key) => filters[key] !== baselineFilters[key] || draftFilters[key] !== baselineFilters[key]);
 
   return {
     isOwner,
     scope,
     filters,
     draftFilters,
+    hasActiveFilters,
     page: requestQuery.data ?? null,
     totalPages,
     requestQuery,

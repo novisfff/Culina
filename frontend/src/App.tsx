@@ -135,6 +135,7 @@ function App() {
   } = useAppWorkspaceQueries({
     navigationState: navigation.state,
     isAuthenticated: workspaceQueriesAuthenticated,
+    isOwner: membership?.role === 'Owner',
     foodPlanWeekRange,
   });
   const appNotifications = useAppNotifications({

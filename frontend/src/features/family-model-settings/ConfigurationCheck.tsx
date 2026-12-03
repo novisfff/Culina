@@ -46,13 +46,18 @@ function describeValidationIssue(
   if (field.startsWith('price_rates') || field.startsWith('price_draft') || issue.code.includes('price')) {
     section = 'prices';
     sectionLabel = '模型价格';
-  } else if (issue.code.startsWith('family_search_') || field.includes('search')) {
+  } else if (
+    issue.code.startsWith('family_search_')
+    || issue.code === 'family_model_embedding_dimensions_required'
+    || field.includes('search')
+  ) {
     section = 'search';
     sectionLabel = '智能搜索';
   } else if (
-    issue.code.includes('provider_credential')
-    || issue.code.includes('provider_not_found')
-    || issue.code.includes('provider_inactive')
+    issue.code === 'family_model_credentials_missing'
+    || issue.code === 'family_model_provider_not_found'
+    || issue.code === 'family_model_provider_disabled'
+    || issue.code === 'family_model_provider_scope_change_requires_new_profile'
   ) {
     section = 'providers';
     sectionLabel = '模型服务';
@@ -64,29 +69,47 @@ function describeValidationIssue(
       detail = '尚未选择可用的模型服务。';
       break;
     case 'family_model_provider_not_found':
-    case 'family_model_provider_inactive':
-      detail = '所选模型服务不存在或已停用，请重新选择。';
+    case 'family_model_provider_disabled':
+      detail = '所选模型服务不存在或已停用，请重新选择或启用。';
       break;
-    case 'family_model_provider_credential_missing':
+    case 'family_model_credentials_missing':
       detail = '模型服务尚未配置 API 密钥。';
       break;
-    case 'family_model_provider_capability_unsupported':
-      detail = '所选模型服务不支持当前功能类型。';
+    case 'family_model_provider_scope_change_requires_new_profile':
+      detail = '该模型服务范围变更需要新建服务配置后再重新绑定。';
+      break;
+    case 'family_model_provider_protocol_unsupported':
+      detail = '所选模型服务不支持当前功能协议。';
+      break;
+    case 'family_model_audio_output_format_unsupported':
+      detail = '当前语音播报格式不受所选服务支持，请调整输出格式。';
+      break;
+    case 'family_model_billing_scheme_unsupported':
+      detail = '当前计费方案不受所选模型服务支持，请调整功能配置。';
       break;
     case 'family_model_requested_model_required':
       detail = '尚未填写模型名称。';
       break;
+    case 'family_model_embedding_dimensions_required':
+      detail = '请为智能搜索填写有效的向量维度。';
+      break;
     case 'family_model_llm_fallback_requires_primary':
       detail = '启用备用对话模型前，请先配置并启用主用对话模型。';
+      break;
+    case 'family_model_llm_fallback_protocol_mismatch':
+      detail = '备用对话模型的服务类型与请求协议需与主用模型保持一致。';
       break;
     case 'family_model_price_incomplete':
       detail = '价格信息不完整或格式有误，请检查单价、币种与汇率。';
       break;
-    case 'family_search_initial_confirmation_required':
-      detail = '智能搜索模型尚未确认开启，请前往智能搜索确认建立索引。';
+    case 'family_search_profile_locked':
+      detail = '当前搜索配置已锁定，如需更改请前往智能搜索通过更换模型流程操作。';
       break;
-    case 'family_search_profile_required':
-      detail = '智能搜索尚未完成配置，请前往智能搜索设置并确认索引。';
+    case 'family_search_profile_not_found':
+      detail = '智能搜索尚未完成配置或原配置不可用，请前往智能搜索确认建立索引。';
+      break;
+    case 'family_model_draft_invalid':
+      detail = '草稿配置项存在不完整或冲突，请检查后重试。';
       break;
     default:
       if (field.startsWith('price_')) {
@@ -266,7 +289,7 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
                   {props.onSelectSection ? (
                     <button
                       type="button"
-                      className="tertiary-button button-compact"
+                      className="tertiary-button family-model-settings-validation-action"
                       onClick={() => props.onSelectSection?.(described.section)}
                     >
                       前往修改

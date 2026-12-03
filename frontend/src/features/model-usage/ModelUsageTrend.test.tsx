@@ -76,8 +76,8 @@ describe('ModelUsageTrend', () => {
     expect(screen.getByRole('img', { name: '最近 30 天每日模型费用趋势' })).toHaveAccessibleDescription(/小于 ¥0.01/);
   });
 
-  it('updates the interactive single-day readout when clicking or pressing Enter on a data point', () => {
-    render(
+  it('updates the interactive single-day readout via accessible buttons and point clicks without nested SVG roles', () => {
+    const { container, rerender } = render(
       <ModelUsageTrend
         window={{ startDate: '2026-06-19', endDate: '2026-07-18', periods: ['2026-06', '2026-07'] }}
         items={[
@@ -87,14 +87,36 @@ describe('ModelUsageTrend', () => {
       />,
     );
 
-    const day17Point = screen.getByRole('button', { name: '7 月 17 日 费用 ¥0.40' });
-    fireEvent.click(day17Point);
-    expect(screen.getByText('单日查看 · 7 月 17 日')).toBeVisible();
-    expect(day17Point).toHaveAttribute('aria-pressed', 'true');
-
-    const day18Point = screen.getByRole('button', { name: '7 月 18 日 费用 ¥1.50' });
-    fireEvent.keyDown(day18Point, { key: 'Enter' });
+    const svg = screen.getByRole('img', { name: '最近 30 天每日模型费用趋势' });
+    expect(svg.querySelector('[role="button"], [tabindex]')).toBeNull();
     expect(screen.getByText('单日查看 · 7 月 18 日')).toBeVisible();
-    expect(day18Point).toHaveAttribute('aria-pressed', 'true');
+
+    const prevButton = screen.getByRole('button', { name: '查看前一天' });
+    const nextButton = screen.getByRole('button', { name: '查看后一天' });
+    expect(nextButton).toBeDisabled();
+
+    fireEvent.click(prevButton);
+    expect(screen.getByText('单日查看 · 7 月 17 日')).toBeVisible();
+    expect(nextButton).not.toBeDisabled();
+
+    const day18Group = container.querySelector('[data-trend-date="2026-07-18"]')!;
+    fireEvent.click(day18Group);
+    expect(screen.getByText('单日查看 · 7 月 18 日')).toBeVisible();
+
+    rerender(
+      <ModelUsageTrend
+        window={{ startDate: '2026-07-01', endDate: '2026-07-30', periods: ['2026-07'] }}
+        items={[dailyItem('2026-07-20', '2.100000000000')]}
+      />,
+    );
+    expect(screen.getByText('单日查看 · 7 月 20 日')).toBeVisible();
+
+    rerender(
+      <ModelUsageTrend
+        window={{ startDate: '2026-07-01', endDate: '2026-07-30', periods: ['2026-07'] }}
+        items={[]}
+      />,
+    );
+    expect(screen.queryByText(/单日查看/)).not.toBeInTheDocument();
   });
 });

@@ -231,7 +231,7 @@ describe('ModelUsage privacy boundaries', () => {
       items: [{
         ...personalPage.items[0],
         capability: 'llm',
-        provider: 'OpenAI',
+        provider: 'family-model-profile-main',
         requested_model: 'gpt-4o',
         billing_model: 'gpt-4o-mini',
         subject_label: '林妈妈',
@@ -240,10 +240,20 @@ describe('ModelUsage privacy boundaries', () => {
         measurement_status: 'exact',
       }],
     };
-    const { rerender, container } = render(<ModelUsageRequestLogs page={page} />);
+    const { rerender, container } = render(
+      <ModelUsageRequestLogs
+        page={page}
+        providerNames={{ 'family-model-profile-main': '家庭主服务' }}
+      />,
+    );
     expect(screen.getByText('林妈妈')).toBeVisible();
-    expect(screen.getByText('OpenAI · gpt-4o-mini')).toBeVisible();
+    expect(screen.getByText('家庭主服务 · gpt-4o-mini')).toBeVisible();
+    expect(container.textContent).not.toContain('family-model-profile-main');
     expect(container.textContent).not.toContain('req_hidden_999');
+
+    rerender(<ModelUsageRequestLogs page={{ ...page, items: [] }} />);
+    expect(screen.getByText('当前时间范围还没有请求记录')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '重置筛选条件' })).not.toBeInTheDocument();
 
     rerender(
       <ModelUsageRequestLogs

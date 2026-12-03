@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ModelUsageBreakdownItem } from '../../api/types/modelUsage';
 import { formatModelUsageCny } from './modelUsageModel';
 import {
@@ -21,6 +21,10 @@ export interface ModelUsageTrendProps {
 export function ModelUsageTrend(props: ModelUsageTrendProps) {
   const chartId = useId();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  useEffect(() => {
+    setSelectedDate(null);
+  }, [props.window.startDate, props.window.endDate]);
+
   const points = buildModelUsageTrendPoints(props.items, props.window);
   if (props.isLoading) {
     return <div className="model-usage-trend-empty" role="status">正在加载每日趋势。</div>;
@@ -47,8 +51,12 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
     x: padding.left + step * index,
     y: padding.top + plotHeight - Number(point.amount * BigInt(plotHeight * 1000) / maximum) / 1000,
   }));
-  const activePoint = plotted.find((point) => point.date === selectedDate)
-    ?? (hasCost ? plotted.find((point) => point.date === highest?.date) ?? null : null);
+  const activePoint = hasCost
+    ? (plotted.find((point) => point.date === selectedDate)
+      ?? plotted.find((point) => point.date === highest?.date)
+      ?? null)
+    : null;
+  const activeIndex = activePoint ? plotted.findIndex((point) => point.date === activePoint.date) : -1;
   const line = plotted.map((point) => `${point.x},${point.y}`).join(' ');
   const area = plotted.length
     ? `M ${plotted[0]!.x} ${padding.top + plotHeight} L ${line.replace(/,/g, ' ')} L ${plotted.at(-1)!.x} ${padding.top + plotHeight} Z`
@@ -57,9 +65,37 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
   return (
     <div className="model-usage-trend">
       {activePoint ? (
-        <div className="model-usage-trend-readout" role="status" aria-live="polite">
-          <span>单日查看 · {monthDayLabel(activePoint.date)}</span>
-          <strong>{formatModelUsageCny(modelUsageScaledIntegerToDecimal(activePoint.amount))}</strong>
+        <div className="model-usage-trend-readout">
+          <div className="model-usage-trend-readout-copy" role="status" aria-live="polite">
+            <span>单日查看 · {monthDayLabel(activePoint.date)}</span>
+            <strong>{formatModelUsageCny(modelUsageScaledIntegerToDecimal(activePoint.amount))}</strong>
+          </div>
+          <div className="model-usage-trend-readout-nav" role="group" aria-label="切换查看日期">
+            <button
+              type="button"
+              className="ghost-button model-usage-trend-step"
+              aria-label="查看前一天"
+              disabled={activeIndex <= 0}
+              onClick={() => {
+                const previous = plotted[activeIndex - 1];
+                if (previous) setSelectedDate(previous.date);
+              }}
+            >
+              前一天
+            </button>
+            <button
+              type="button"
+              className="ghost-button model-usage-trend-step"
+              aria-label="查看后一天"
+              disabled={activeIndex < 0 || activeIndex >= plotted.length - 1}
+              onClick={() => {
+                const next = plotted[activeIndex + 1];
+                if (next) setSelectedDate(next.date);
+              }}
+            >
+              后一天
+            </button>
+          </div>
         </div>
       ) : null}
       <div className="model-usage-trend-chart-wrapper">
@@ -86,18 +122,8 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
                 {hasCost ? (
                   <g
                     className={`model-usage-trend-point-group ${isActive ? 'is-active' : ''}`}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`${monthDayLabel(point.date)} 费用 ${pointCost}`}
-                    aria-pressed={isActive}
+                    data-trend-date={point.date}
                     onClick={() => setSelectedDate(point.date)}
-                    onFocus={() => setSelectedDate(point.date)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        setSelectedDate(point.date);
-                      }
-                    }}
                   >
                     <circle className="model-usage-trend-hit" cx={point.x} cy={point.y} r="10" />
                     {isActive ? (

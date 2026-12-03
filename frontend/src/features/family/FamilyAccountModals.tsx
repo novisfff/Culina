@@ -65,6 +65,16 @@ export type ImageComposerControls = {
   onReset: () => void;
 };
 
+function isValidOptionalEmail(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+function isStrongPassword(password: string): boolean {
+  return password.length >= 8 && /[A-Za-z]/.test(password) && /\d/.test(password);
+}
+
 export function InviteMemberModal(props: {
   form: InviteFormState;
   isSubmitting: boolean;
@@ -133,7 +143,7 @@ export function InviteMemberModal(props: {
               className="text-input"
               type="password"
               value={props.form.password}
-              aria-invalid={Boolean(props.validationError && !props.form.password.trim())}
+              aria-invalid={Boolean(props.validationError && (!props.form.password.trim() || !isStrongPassword(props.form.password)))}
               aria-describedby={props.validationError ? errorId : undefined}
               onChange={(event) => props.onChange({ ...props.form, password: event.target.value })}
             />
@@ -157,6 +167,8 @@ export function InviteMemberModal(props: {
               className="text-input"
               type="email"
               value={props.form.email}
+              aria-invalid={Boolean(props.validationError && !isValidOptionalEmail(props.form.email))}
+              aria-describedby={props.validationError ? errorId : undefined}
               onChange={(event) => props.onChange({ ...props.form, email: event.target.value })}
             />
           </label>
@@ -187,6 +199,20 @@ export function PasswordChangeModal(props: {
       props.onClose();
     }
   };
+  const currentPasswordInvalid = Boolean(
+    props.validationError && (!props.form.currentPassword || props.validationError.includes('当前密码')),
+  );
+  const newPasswordInvalid = Boolean(
+    props.validationError && (
+      !props.form.newPassword
+      || !isStrongPassword(props.form.newPassword)
+      || props.form.newPassword === props.form.currentPassword
+      || props.form.newPassword !== props.form.confirmPassword
+    ),
+  );
+  const confirmPasswordInvalid = Boolean(
+    props.validationError && props.form.newPassword !== props.form.confirmPassword,
+  );
 
   return (
     <WorkspaceOverlayFrame
@@ -223,7 +249,7 @@ export function PasswordChangeModal(props: {
               type="password"
               autoComplete="current-password"
               value={props.form.currentPassword}
-              aria-invalid={Boolean(props.validationError && !props.form.currentPassword)}
+              aria-invalid={currentPasswordInvalid}
               aria-describedby={props.validationError ? errorId : undefined}
               onChange={(event) => props.onChange({ ...props.form, currentPassword: event.target.value })}
             />
@@ -235,7 +261,7 @@ export function PasswordChangeModal(props: {
               type="password"
               autoComplete="new-password"
               value={props.form.newPassword}
-              aria-invalid={Boolean(props.validationError)}
+              aria-invalid={newPasswordInvalid}
               aria-describedby={props.validationError ? errorId : undefined}
               onChange={(event) => props.onChange({ ...props.form, newPassword: event.target.value })}
             />
@@ -247,7 +273,7 @@ export function PasswordChangeModal(props: {
               type="password"
               autoComplete="new-password"
               value={props.form.confirmPassword}
-              aria-invalid={Boolean(props.validationError)}
+              aria-invalid={confirmPasswordInvalid}
               aria-describedby={props.validationError ? errorId : undefined}
               onChange={(event) => props.onChange({ ...props.form, confirmPassword: event.target.value })}
             />
@@ -292,6 +318,9 @@ export function ProfileEditModal(props: {
       props.imageControls.onPromptOpen();
       return;
     }
+    if (!props.form.avatarPrompt.trim()) {
+      return;
+    }
     void Promise.resolve(props.imageControls.onGenerateText()).then(
       () => props.imageControls.onPromptClose(),
       () => undefined,
@@ -307,7 +336,7 @@ export function ProfileEditModal(props: {
     >
       <WorkspaceModal
         title="编辑个人信息"
-        description="更新显示名称、联系方式和头像；可上传图片，也可以按说明生成。"
+        description="更新显示名称、联系方式和头像；可上传照片或按说明生成。"
         onClose={closeIfAllowed}
         busy={isBusy}
         className="profile-edit-modal"
@@ -348,6 +377,8 @@ export function ProfileEditModal(props: {
                   className="text-input"
                   type="email"
                   value={props.form.email}
+                  aria-invalid={Boolean(props.validationError && !isValidOptionalEmail(props.form.email))}
+                  aria-describedby={props.validationError ? errorId : undefined}
                   onChange={(event) => props.onChange({ ...props.form, email: event.target.value })}
                 />
               </label>
@@ -399,10 +430,13 @@ export function ProfileEditModal(props: {
               value={props.form.avatarImages}
               previewLabel={previewLabel}
               uploadTitle="上传本地头像"
-              uploadHint="支持本地照片或相册图片，上传后立即可见"
+              uploadHint="支持本地照片或相册图片，上传即生效"
               generatedTitle="当前头像"
               generateLabel="根据个人信息生成头像"
               clearLabel="清空头像"
+              allowDirectReplace
+              replaceLabel="更换本地头像"
+              capture={false}
               isGenerating={props.imageControls.isGenerating}
               errorMessage={props.imageControls.errorMessage}
               onUpload={(files) => props.imageControls.onUploadDirect(files, `${props.form.displayName || '成员'}头像`)}
@@ -469,6 +503,9 @@ export function FamilyEditModal(props: {
   const handleGenerateRequest = () => {
     if (!props.imageControls.isPromptOpen) {
       props.imageControls.onPromptOpen();
+      return;
+    }
+    if (!props.form.imagePrompt.trim()) {
       return;
     }
     void Promise.resolve(props.imageControls.onGenerateText()).then(
@@ -581,6 +618,9 @@ export function FamilyEditModal(props: {
               generatedTitle="当前家庭头像"
               generateLabel="根据家庭信息生成头像"
               clearLabel="清空家庭头像"
+              allowDirectReplace
+              replaceLabel="更换本地头像"
+              capture={false}
               isGenerating={props.imageControls.isGenerating}
               errorMessage={props.imageControls.errorMessage}
               onUpload={(files) => props.imageControls.onUploadDirect(files, `${props.form.name || '家庭'}头像`)}
