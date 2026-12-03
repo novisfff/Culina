@@ -26,7 +26,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
     updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport,
     handleLogout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
-    dashboardPlanDays, previewCookRecipeMutation, businessDateKey, updateShoppingMutation,
+    dashboardPlanDays, previewCookRecipeMutation, revertRecipeCookLogMutation, businessDateKey, updateShoppingMutation,
     createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation,
     openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
     ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation,
@@ -51,7 +51,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode,
     setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit,
     submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily,
-    openGlobalSearch, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect,
+    openGlobalSearch, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect, showNotice,
   } = context;
   return (
         <AppWorkspaceRouter navigationState={navigation.state} routes={{
@@ -181,6 +181,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   || updateFoodPlanItemMutation.isPending
                   || deleteFoodPlanItemMutation.isPending,
                 isCookingRecipe: cookRecipeMutation.isPending,
+                isRevertingCookLog: revertRecipeCookLogMutation?.isPending ?? false,
                 isCreatingShopping: createShoppingMutation.isPending,
                 isSavingFood: updateFoodMutation.isPending,
                 isUpdatingRecipe: updateRecipeMutation.isPending,
@@ -191,6 +192,9 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   cookRecipeMutation.mutateAsync({ recipeId, payload }),
                 previewCookRecipe: (recipeId, payload) =>
                   previewCookRecipeMutation.mutateAsync({ recipeId, payload }),
+                revertRecipeCookLog: revertRecipeCookLogMutation
+                  ? (cookLogId) => revertRecipeCookLogMutation.mutateAsync(cookLogId)
+                  : undefined,
                 updateFoodPlanItem: (itemId, payload) =>
                   updateFoodPlanItemMutation.mutateAsync({ itemId, payload }),
                 deleteFoodPlanItem: (itemId, expectedRowVersion) =>
@@ -225,6 +229,10 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 onCookCompleted: () => {
                   navigation.navigate({ workspace: 'eat', view: 'history' });
                 },
+                onCookReverted: () => {
+                  navigation.closeTask();
+                },
+                onNotify: showNotice,
                 onViewMealLog: (mealLogId) => {
                   navigation.navigate({ workspace: 'eat', view: 'history', mealLogId });
                 },

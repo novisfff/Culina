@@ -22,6 +22,7 @@ export const mutationOwnership = {
   deleteRecipe: 'recipe',
   cookRecipe: 'recipe',
   previewCookRecipe: 'recipe',
+  revertRecipeCookLog: 'recipe',
   createFoodPlanItem: 'food-plan',
   updateFoodPlanItem: 'food-plan',
   deleteFoodPlanItem: 'food-plan',

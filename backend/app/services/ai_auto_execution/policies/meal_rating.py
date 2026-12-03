@@ -197,6 +197,7 @@ class MealRatingPolicy:
         cook_id_stmt = select(RecipeCookLog.id).where(
             RecipeCookLog.family_id == context.family_id,
             RecipeCookLog.meal_log_id == meal_log_id,
+            RecipeCookLog.status != "reverted",
         )
         probed, probed_cook_ids = probe_committed_mysql_ids(context.db, cook_id_stmt)
         if not probed:

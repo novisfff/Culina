@@ -82,6 +82,8 @@ export function operationTypeLabel(operationType: InventoryOperationResult['oper
       return '更正到期日';
     case 'adjustment':
       return '库存变更';
+    case 'recipe_cook':
+      return '做菜扣减库存';
     default:
       return '库存变更';
   }
@@ -105,6 +107,8 @@ export function operationTypeEyebrow(operationType: InventoryOperationResult['op
       return '更正到期日';
     case 'adjustment':
       return '库存变更';
+    case 'recipe_cook':
+      return '做菜扣减';
     default:
       return '库存变更';
   }

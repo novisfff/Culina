@@ -734,7 +734,7 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
     def test_parity_drop_checkpoints_migration_closes_legacy_waiting_runs_and_roundtrips(self) -> None:
         migration_path = (
             Path(__file__).resolve().parents[2]
-            / "alembic/versions/m6b7c8d9e0f1_drop_ai_graph_checkpoints_and_writes.py"
+            / "alembic/versions/n7c8d9e0f1a2_drop_ai_graph_checkpoints_and_writes.py"
         )
         spec = spec_from_file_location("drop_checkpoints_migration", migration_path)
         assert spec is not None and spec.loader is not None

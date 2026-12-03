@@ -109,6 +109,7 @@ def probe_linked_rated_cook_log_recipe_ids(
             RecipeCookLog.meal_log_id == meal_log_id,
             RecipeCookLog.recipe_id.in_(unique_recipe_ids),
             RecipeCookLog.rating.is_not(None),
+            RecipeCookLog.status != "reverted",
         )
         .distinct()
     )
@@ -175,6 +176,8 @@ def collect_food_ratings(
     cook_logs = getattr(recipe, "cook_logs", None)
     if cook_logs:
         for cook_log in cook_logs:
+            if getattr(cook_log, "status", "applied") == "reverted":
+                continue
             if cook_log.rating is None:
                 continue
             if cook_log.meal_log_id and cook_log.meal_log_id in rated_meal_log_ids:
@@ -204,6 +207,8 @@ def collect_recipe_ratings(
     if not _is_attr_loaded(recipe, "cook_logs"):
         return ratings
     for cook_log in recipe.cook_logs:
+        if getattr(cook_log, "status", "applied") == "reverted":
+            continue
         if cook_log.rating is None:
             continue
         if cook_log.meal_log_id and cook_log.meal_log_id in rated_meal_log_ids:
@@ -411,6 +416,7 @@ def apply_meal_log_entry_ratings(
                     RecipeCookLog.meal_log_id == meal_log.id,
                     RecipeCookLog.recipe_id.in_(sorted(cleared_recipe_ids)),
                     RecipeCookLog.rating.is_not(None),
+                    RecipeCookLog.status != "reverted",
                 )
                 .order_by(RecipeCookLog.id.asc())
                 .with_for_update()

@@ -1,7 +1,7 @@
 """drop ai graph checkpoints and writes tables after LangGraph removal
 
-Revision ID: m6b7c8d9e0f1
-Revises: l5a6b7c8d9e0
+Revision ID: n7c8d9e0f1a2
+Revises: m6b7c8d9e0f1
 Create Date: 2026-12-03 09:40:00.000000
 """
 
@@ -14,8 +14,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "m6b7c8d9e0f1"
-down_revision = "l5a6b7c8d9e0"
+revision = "n7c8d9e0f1a2"
+down_revision = "m6b7c8d9e0f1"
 branch_labels = None
 depends_on = None
 

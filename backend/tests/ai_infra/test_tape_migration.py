@@ -20,7 +20,7 @@ def test_alembic_single_head_includes_tape_migration() -> None:
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
     assert len(heads) == 1
-    revisions = [rev.revision for rev in script.walk_revisions("base", heads[0])]
+    revisions = {rev.revision for rev in script.walk_revisions(base="base", head=heads[0])}
     assert "l5a6b7c8d9e0" in revisions
 
 

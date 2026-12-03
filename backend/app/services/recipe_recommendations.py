@@ -97,6 +97,8 @@ def recipe_recommendation_usage_maps(
                 recorded_meals.add((recipe_id, log.id))
     for recipe in recipes:
         for cook_log in recipe.cook_logs:
+            if getattr(cook_log, "status", "applied") == "reverted":
+                continue
             meal_key = (recipe.id, cook_log.meal_log_id) if cook_log.meal_log_id else None
             if meal_key is not None and meal_key in recorded_meals:
                 continue

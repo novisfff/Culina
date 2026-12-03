@@ -657,6 +657,7 @@ def restore_plan_items_to_planned(
     user_id: str,
     plan_items: Sequence[FoodPlanItem],
     foods_by_id: Mapping[str, Food] | None = None,
+    fresh_snapshot_after_food_lock: bool = False,
 ) -> None:
     """Restore already-locked cooked FoodPlanItem rows back to planned during meal-record revert.
 
@@ -686,6 +687,7 @@ def restore_plan_items_to_planned(
             meal_type=meal_type,
             food=food,
             exclude_item_id=plan_item.id,
+            fresh_snapshot_after_food_lock=fresh_snapshot_after_food_lock,
         )
         seen_slots.add(slot_key)
         resolved_foods.append(food)

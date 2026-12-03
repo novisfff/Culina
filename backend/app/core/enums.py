@@ -82,6 +82,12 @@ class InventoryOperationType(str, Enum):
     RESTOCK = "restock"
     EXPIRY_ADJUST = "expiry_adjust"
     ADJUSTMENT = "adjustment"
+    RECIPE_COOK = "recipe_cook"
+
+
+class RecipeCookLogStatus(str, Enum):
+    APPLIED = "applied"
+    REVERTED = "reverted"
 
 
 class InventoryOperationStatus(str, Enum):

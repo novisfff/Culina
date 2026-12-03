@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
+import { ApiError } from '../../api/request';
 import type { Recipe } from '../../api/types';
 import {
   buildCookSessionV3Key,
@@ -687,6 +688,174 @@ describe('useRecipeCookState scoped v3', () => {
         expected_food_plan_item_row_version: 6,
       }),
     );
+  });
+
+  it('reverts a completed cook via onCookReverted without calling onCookFinished and emits notice', async () => {
+    const recipe = makeRecipe();
+    const card = makeCard(recipe);
+    const futureDeadline = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const cookRecipe = vi.fn(async () => ({
+      recipe_id: recipe.id,
+      consumed_items: [],
+      shortages: [],
+      meal_log_id: 'meal-revert-1',
+      cook_log_id: 'cook-revert-1',
+      revertible_until: futureDeadline,
+      can_revert: true,
+    }));
+    const revertRecipeCookLog = vi.fn(async () => ({
+      cook_log_id: 'cook-revert-1',
+      recipe_id: recipe.id,
+      status: 'reverted' as const,
+      reverted_at: new Date().toISOString(),
+      reverted_inventory_operation_id: null,
+      deleted_meal_log_id: 'meal-revert-1',
+      updated_meal_log_id: null,
+      restored_food_plan_item_id: null,
+      replayed: false,
+    }));
+    const onCookFinished = vi.fn();
+    const onCookReverted = vi.fn();
+    const showRecipeNotice = vi.fn();
+
+    const { result } = renderHook(
+      () =>
+        useRecipeCookState({
+          cards: [card],
+          selectedCard: card,
+          view: 'library',
+          setView: vi.fn(),
+          setSelectedRecipeId: vi.fn(),
+          previewCookRecipe: vi.fn(async () => ({ recipe_id: recipe.id, preview_items: [], shortages: [] })),
+          cookRecipe,
+          revertRecipeCookLog,
+          showRecipeNotice,
+          sessionScope: SCOPE,
+          foodId: 'food-1',
+          ownershipVerified: true,
+          onCookFinished,
+          onCookReverted,
+          launchContext: {
+            date: '2026-07-15',
+            mealType: 'dinner',
+            servings: 2,
+            source: { kind: 'direct' },
+          },
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => result.current.openCook(card));
+    await waitFor(() => expect(result.current.cookSession).not.toBeNull());
+    act(() => result.current.setIsCookFinishOpen(true));
+    await waitFor(() => expect(result.current.cookSubmitDisabled).toBe(false));
+    await act(async () => {
+      await result.current.submitCookRecipe({ preventDefault() {} } as never);
+    });
+    expect(result.current.cookCompletionResult?.cookLogId).toBe('cook-revert-1');
+
+    await act(async () => {
+      await result.current.revertCookCompletion();
+    });
+    expect(revertRecipeCookLog).toHaveBeenCalledWith('cook-revert-1');
+    expect(onCookReverted).toHaveBeenCalledWith(recipe.id);
+    expect(onCookFinished).not.toHaveBeenCalled();
+    expect(showRecipeNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ tone: 'success', title: '已撤销本次做菜' }),
+    );
+  });
+
+  it('rotates completionRequestId and allows immediate re-submit when zero candidates exist after 409 recipe_cook_reverted', async () => {
+    const recipe = makeRecipe();
+    const card = makeCard(recipe);
+    const saved = buildDefaultCookSessionV3(recipe, {
+      source: 'direct',
+      planItemId: null,
+      completionRequestId: 'stale-reverted-req-1',
+      date: '2026-07-15',
+      mealType: 'dinner',
+      servings: 3,
+    });
+    saved.resultNote = '保留我的备注';
+    saveCookSessionV3({
+      scope: SCOPE,
+      recipeId: recipe.id,
+      session: saved,
+      savedAt: new Date().toISOString(),
+    });
+
+    const cookRecipe = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 409,
+          detail: '该做菜记录已被撤销',
+          path: `/api/recipes/${recipe.id}/cook`,
+          payload: { detail: { code: 'recipe_cook_reverted', message: '该做菜记录已被撤销' } },
+        }),
+      )
+      .mockResolvedValueOnce({
+        recipe_id: recipe.id,
+        consumed_items: [],
+        shortages: [],
+        meal_log_id: 'meal-retry-2',
+        cook_log_id: 'cook-retry-2',
+      });
+
+    const { result } = renderHook(
+      () =>
+        useRecipeCookState({
+          cards: [card],
+          selectedCard: card,
+          view: 'library',
+          setView: vi.fn(),
+          setSelectedRecipeId: vi.fn(),
+          previewCookRecipe: vi.fn(async () => ({ recipe_id: recipe.id, preview_items: [], shortages: [] })),
+          cookRecipe,
+          showRecipeNotice: vi.fn(),
+          sessionScope: SCOPE,
+          foodId: 'food-1',
+          ownershipVerified: true,
+          launchContext: {
+            date: '2026-07-15',
+            mealType: 'dinner',
+            servings: 3,
+            source: { kind: 'direct' },
+          },
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => result.current.openCook(card));
+    act(() => result.current.continueSavedCook());
+    await waitFor(() => expect(result.current.cookSession).not.toBeNull());
+    act(() => result.current.setIsCookFinishOpen(true));
+    await waitFor(() => expect(result.current.cookSubmitDisabled).toBe(false));
+
+    await act(async () => {
+      await result.current.submitCookRecipe({ preventDefault() {} } as never);
+    });
+
+    const nextReqId = (result.current.cookSession as { completionRequestId?: string })?.completionRequestId;
+    expect(nextReqId).toBeTruthy();
+    expect(nextReqId).not.toBe('stale-reverted-req-1');
+    expect(result.current.cookSession?.resultNote).toBe('保留我的备注');
+    // Zero candidate meals must NOT lock out submit button!
+    expect(result.current.cookTargetNeedsReconfirm).toBe(false);
+    expect(result.current.cookSubmitDisabled).toBe(false);
+
+    // Second submit succeeds cleanly with the rotated completionRequestId.
+    await act(async () => {
+      await result.current.submitCookRecipe({ preventDefault() {} } as never);
+    });
+    expect(cookRecipe).toHaveBeenLastCalledWith(
+      recipe.id,
+      expect.objectContaining({
+        completion_request_id: nextReqId,
+        result_note: '保留我的备注',
+      }),
+    );
+    expect(result.current.cookCompletionResult?.cookLogId).toBe('cook-retry-2');
   });
 
 });
