@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { aiChangesetCommitConflictFromError } from '../../api/aiApi';
 import { api } from '../../api/client';
 import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
 import { isSuccessfulOperationResultCard } from './aiWorkspaceHelpers';
@@ -68,7 +69,8 @@ export function useAiApprovalStream(context: StreamMutationContext) {
     };
     const decisionPayload = {
       decision: payload.decision,
-      draft_version: payload.approval.draft_version,
+      draft_version: payload.approval.draft_version ?? 1,
+      ...(payload.approval.changeset_id ? { changeset_version: payload.approval.changeset_version ?? 1 } : {}),
       values: payload.values,
       comment: payload.comment,
     };
@@ -116,6 +118,14 @@ export function useAiApprovalStream(context: StreamMutationContext) {
           }
           if (successfulOperationResultReceived || context.hasSuccessfulOperationResultForRun(runId)) settle();
           else reject(error);
+          return;
+        }
+        if (aiChangesetCommitConflictFromError(error) !== null) {
+          // A 409 changeset commit conflict rolled back atomically and leaves the
+          // approval & changeset pending/editable in place. Do not mark the assistant
+          // message failed or clobber user edits; surface the structured conflict to ApprovalPanel.
+          context.stopThinking(runId);
+          reject(error);
           return;
         }
         let operationResultPersisted = successfulOperationResultReceived || context.hasSuccessfulOperationResultForRun(runId);

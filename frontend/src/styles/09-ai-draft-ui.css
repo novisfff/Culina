@@ -1581,3 +1581,184 @@ fieldset.ai-inventory-intake-conversion {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Composite Changeset Bundle Approval View (PR-H2-02) */
+.ai-changeset-bundle-view {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.ai-changeset-bundle-summary {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.ai-changeset-item-list {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.ai-changeset-item-card.is-deselected {
+  opacity: 0.72;
+  background: var(--surface-muted);
+}
+
+.ai-changeset-item-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.ai-changeset-item-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap-min);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ai-changeset-item-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ai-changeset-item-skipped-note {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.ai-changeset-item-diagnostics {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.ai-changeset-item-diagnostics.tone-danger {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--text);
+}
+
+.ai-changeset-item-diagnostics.tone-warning {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--text);
+}
+
+.ai-changeset-diagnostic-row {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.ai-changeset-conflict-panel {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ai-changeset-conflict-message,
+.ai-changeset-conflict-preserve-note,
+.ai-changeset-conflict-current,
+.ai-changeset-conflict-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.ai-changeset-conflict-preserve-note,
+.ai-changeset-conflict-hint {
+  color: var(--text-soft);
+}
+
+.ai-changeset-conflict-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-changeset-conflict-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.ai-changeset-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ai-changeset-recovery-button {
+  min-height: var(--control-height);
+  border-radius: var(--radius-sm);
+}
+
+.ai-changeset-resolved-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-changeset-resolved-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+
+@media (pointer: coarse) {
+  .ai-changeset-item-toggle,
+  .ai-changeset-recovery-button {
+    min-height: var(--control-height-touch);
+  }
+}
+
+@media (max-width: 767px) {
+  .ai-changeset-item-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .ai-changeset-conflict-actions {
+    flex-direction: column;
+  }
+
+  .ai-changeset-recovery-button {
+    width: 100%;
+  }
+}

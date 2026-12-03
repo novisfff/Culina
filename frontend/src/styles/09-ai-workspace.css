@@ -10413,3 +10413,54 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   line-height: 1.4;
   word-break: break-word;
 }
+
+.ai-composer-steer-note {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-sm);
+  background: var(--info-soft);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ai-steer-submit-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--surface);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, opacity var(--motion-fast) ease;
+}
+
+.ai-steer-submit-button:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.ai-steer-submit-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.ai-steer-submit-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .ai-steer-submit-button {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+}

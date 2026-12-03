@@ -295,10 +295,10 @@ class ProgressiveMultiDraftProvider(BaseChatProvider):
     ) -> ChatProviderResult:
         del system, max_rounds
         payload = decode_provider_user_payload(user)
-        tool_handler("skill.inject", {"skills": ["meal_plan", "shopping_list"], "reason": "需要先安排餐食，确认后继续购物清单"})
+        tool_handler("skill.inject", {"skills": ["meal_plan", "meal_log"], "reason": "需要先安排餐食，确认后继续记录餐食"})
         tool_names = _tool_names(tools)
         assert "meal_plan.create_draft" in tool_names
-        assert "shopping.create_draft" in tool_names
+        assert "meal_log.create_draft" in tool_names
         current_artifacts = payload.get("currentRunArtifacts") if isinstance(payload.get("currentRunArtifacts"), list) else []
         approval_artifacts = [
             artifact
@@ -324,14 +324,17 @@ class ProgressiveMultiDraftProvider(BaseChatProvider):
             ],
             "source": {"days": 1, "mealTypes": ["dinner"]},
         }
-        shopping_draft = {
-            "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
-            "items": [{"ingredientId": "ingredient-tomato", "title": "番茄", "quantity": 2, "unit": "个", "reason": "搭配晚餐"}],
+        meal_log_draft = {
+            "draftType": "meal_log",
+            "schemaVersion": "meal_log.v1",
+            "date": date.today().isoformat(),
+            "mealType": "dinner",
+            "foods": [{"foodId": "food-tomato", "name": "番茄小炒", "servings": 1, "note": "搭配晚餐"}],
+            "notes": "记录晚餐",
         }
         self.active_calls += 1
         if self.active_calls == 1:
-            text = "我先生成餐食计划草稿，确认后再继续购物清单。"
+            text = "我先生成餐食计划草稿，确认后再继续记录餐食。"
             _emit_text(message_handler, text)
             tool_handler(
                 "meal_plan.create_draft",
@@ -345,9 +348,9 @@ class ProgressiveMultiDraftProvider(BaseChatProvider):
         assert approval_artifacts
         decision_payload = approval_artifacts[-1].get("payload", {})
         assert decision_payload.get("draft", {}).get("draft_type") == "meal_plan"
-        text = "已确认餐食计划。接下来我根据已确认的餐食计划生成购物清单草稿。"
+        text = "已确认餐食计划。接下来我根据已确认的餐食计划生成餐食记录草稿。"
         _emit_text(message_handler, text)
-        tool_handler("shopping.create_draft", {"draft": shopping_draft})
+        tool_handler("meal_log.create_draft", {"draft": meal_log_draft})
         return ChatProviderResult(
             text=text,
             status="waiting_approval",
@@ -1619,13 +1622,13 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 draft.ai_metadata = {
                     "continuation": {
                         "version": 1,
-                        "workflowId": "wf-meal-plan-to-shopping",
+                        "workflowId": "wf-meal-plan-to-log",
                         "stepKey": "meal-plan-approved",
                         "reasonCode": "post_approval_followup",
                         "nextSkillKey": "meal_plan",
-                        "resumeSkillKey": "shopping_list",
-                        "stateSchema": "meal_plan_shopping.v1",
-                        "state": {"goal": "根据这次确认结果继续生成购物清单草稿。"},
+                        "resumeSkillKey": "meal_log",
+                        "stateSchema": "meal_plan_log.v1",
+                        "state": {"goal": "根据这次确认结果继续生成餐食记录草稿。"},
                     },
                 }
                 db.commit()
@@ -1652,11 +1655,10 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                     resume_body = "".join(response.iter_text())
 
             self.assertEqual(provider.active_calls, 2)
-            self.assertIn("已确认餐食计划。接下来我根据已确认的餐食计划生成购物清单草稿。", resume_body)
+            self.assertIn("已确认餐食计划。接下来我根据已确认的餐食计划生成餐食记录草稿。", resume_body)
             self.assertNotIn("如果还有", resume_body)
             self.assertNotIn("你也可以", resume_body)
-            self.assertIn("生成「购物清单确认表单」", resume_body)
-            self.assertNotIn("购物清单草稿也准备好了。", resume_body)
+            self.assertIn("生成「餐食记录确认表单」", resume_body)
             resume_events = _sse_events(resume_body)
             approval_result_index = next(
                 index
@@ -1678,21 +1680,21 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 index
                 for index, (event_name, data) in enumerate(resume_events)
                 if event_name == "message_delta"
-                and "接下来我根据已确认的餐食计划生成购物清单草稿。" in data.get("delta", "")
+                and "接下来我根据已确认的餐食计划生成餐食记录草稿。" in data.get("delta", "")
             )
             next_draft_activity_index = next(
                 index
                 for index, (event_name, data) in enumerate(resume_events)
                 if event_name == "message_part"
                 and data.get("part", {}).get("type") == "run_activity"
-                and data.get("part", {}).get("activity", {}).get("user_message") == "生成「购物清单确认表单」"
+                and data.get("part", {}).get("activity", {}).get("user_message") == "生成「餐食记录确认表单」"
             )
             next_approval_index = next(
                 index
                 for index, (event_name, data) in enumerate(resume_events)
                 if event_name == "message_part"
                 and data.get("part", {}).get("type") == "approval_request"
-                and data.get("part", {}).get("approval", {}).get("approval_type") == "shopping_list.create"
+                and data.get("part", {}).get("approval", {}).get("approval_type") == "meal_log.create"
             )
             self.assertLess(approval_result_index, result_part_index)
             self.assertLess(approval_result_index, followup_text_index)
@@ -1700,10 +1702,10 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertLess(result_part_index, next_draft_activity_index)
             self.assertLess(next_draft_activity_index, next_approval_index)
             self.assertLess(
-                resume_body.index("接下来我根据已确认的餐食计划生成购物清单草稿。"),
-                resume_body.index("生成「购物清单确认表单」"),
+                resume_body.index("接下来我根据已确认的餐食计划生成餐食记录草稿。"),
+                resume_body.index("生成「餐食记录确认表单」"),
             )
-            self.assertIn("shopping_list.create", resume_body)
+            self.assertIn("meal_log.create", resume_body)
             resume_response = _response_event(resume_body)
             self.assertEqual(resume_response["message"]["status"], "waiting_approval")
             self.assertEqual(resume_response["run"]["status"], "waiting_approval")
@@ -1714,22 +1716,22 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 for approval in resume_response["included"]["approvals"]
                 if approval["status"] == "pending"
             ]
-            self.assertEqual([approval["approval_type"] for approval in pending_approvals], ["shopping_list.create"])
+            self.assertEqual([approval["approval_type"] for approval in pending_approvals], ["meal_log.create"])
             resume_parts = resume_response["message"]["parts"]
             self.assertEqual(
                 [part["text"].strip() for part in resume_parts if part.get("type") == "text"],
                 [
-                    "我先生成餐食计划草稿，确认后再继续购物清单。",
-                    "已确认餐食计划。接下来我根据已确认的餐食计划生成购物清单草稿。",
+                    "我先生成餐食计划草稿，确认后再继续记录餐食。",
+                    "已确认餐食计划。接下来我根据已确认的餐食计划生成餐食记录草稿。",
                 ],
             )
             self.assertLess(
                 next(index for index, part in enumerate(resume_parts) if part.get("text", "").startswith("已确认餐食计划")),
-                next(index for index, part in enumerate(resume_parts) if part.get("activity", {}).get("user_message") == "生成「购物清单确认表单」"),
+                next(index for index, part in enumerate(resume_parts) if part.get("activity", {}).get("user_message") == "生成「餐食记录确认表单」"),
             )
             self.assertLess(
-                next(index for index, part in enumerate(resume_parts) if part.get("activity", {}).get("user_message") == "生成「购物清单确认表单」"),
-                next(index for index, part in enumerate(resume_parts) if part.get("approval", {}).get("approval_type") == "shopping_list.create"),
+                next(index for index, part in enumerate(resume_parts) if part.get("activity", {}).get("user_message") == "生成「餐食记录确认表单」"),
+                next(index for index, part in enumerate(resume_parts) if part.get("approval", {}).get("approval_type") == "meal_log.create"),
             )
             with self.SessionLocal() as db:
                 drafts = list(db.scalars(select(AITaskDraft).where(AITaskDraft.source_run_id == "agent_run-approval-resume-next-draft")))

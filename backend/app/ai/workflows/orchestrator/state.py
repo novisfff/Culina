@@ -48,4 +48,9 @@ class OrchestratorRunState:
     current_tool_definitions: dict[str, ToolDefinition] = field(default_factory=dict)
     preview_event_ids_by_key: dict[str, str] = field(default_factory=dict)
     plan_state: dict[str, Any] | None = None
+    active_changeset_id: str | None = None
+    active_changeset_summary: dict[str, Any] | None = None
+    staged_draft_ids: list[str] = field(default_factory=list)
+    changeset_submitted_this_call: bool = False
+    submitted_changeset_approval_id: str | None = None
     quality_summary: dict[str, Any] = field(default_factory=dict)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from app.ai.errors import ToolBudgetHardStop, ToolExecutionError
+from app.ai.errors import ApprovalRequired, ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.skills.base import SkillContext
 from app.ai.tools.base import ToolDefinition, ToolResult
@@ -251,6 +251,7 @@ class OrchestratorToolGateway:
                 injection_manager=self.injection_manager,
                 tool_name=name,
                 tool_payload=prepared_payload.payload,
+                stage_in_changeset=prepared_payload.stage_in_changeset,
             )
         if name == "human.request_input" and self.state.human_input_requested_this_call:
             output = repeated_human_input_output()
@@ -320,6 +321,7 @@ class OrchestratorToolGateway:
             prepared_payload.continuation,
             tool_call_id=tool_call_id,
             definition=runtime_definition,
+            stage_in_changeset=prepared_payload.stage_in_changeset,
         )
         return output
 
@@ -410,6 +412,7 @@ class OrchestratorToolGateway:
         *,
         tool_call_id: str | None = None,
         definition: ToolDefinition | None = None,
+        stage_in_changeset: bool = False,
     ) -> dict[str, Any]:
         self._capture_tool_contract_metadata(name, side_effect, output, definition=definition)
         if side_effect == "read":
@@ -459,6 +462,35 @@ class OrchestratorToolGateway:
                 )
         if name == "human.request_input":
             raise_human_input_request(state=self.state, output=output)
+        if name in {"changeset.update_item", "changeset.remove_item"} and isinstance(output, dict):
+            from app.services.ai_operations.staging_changeset import StagingChangesetService
+
+            remaining_count = output.get("remainingItemCount")
+            if remaining_count == 0:
+                self.state.active_changeset_id = None
+                self.state.active_changeset_summary = None
+            else:
+                if output.get("changesetId"):
+                    self.state.active_changeset_id = str(output["changesetId"])
+                if self.context.run_id:
+                    self.state.active_changeset_summary = StagingChangesetService.summarize_active_changeset(
+                        self.context.db,
+                        family_id=self.context.family_id,
+                        run_id=self.context.run_id,
+                    )
+            return output
+        if name == "changeset.submit" and isinstance(output, dict) and output.get("submitted") is True:
+            self.state.changeset_submitted_this_call = True
+            self.state.active_changeset_id = str(output.get("changesetId") or "") or self.state.active_changeset_id
+            self.state.submitted_changeset_approval_id = str(output.get("approvalId") or "") or None
+            raise ApprovalRequired(
+                "approval required",
+                draft={
+                    "changesetId": str(output.get("changesetId") or ""),
+                    "approvalId": str(output.get("approvalId") or ""),
+                    "draftType": "changeset.plan_and_shopping",
+                },
+            )
         if side_effect != "draft":
             return output
         routed_result = capture_draft_output(
@@ -473,6 +505,12 @@ class OrchestratorToolGateway:
             family_id=self.context.family_id,
             trusted_resolution_sources=self.state.trusted_resolution_sources,
             tool_call_id=tool_call_id,
+            db=self.context.db,
+            user_id=self.context.user_id,
+            conversation_id=self.context.conversation_id,
+            run_id=self.context.run_id,
+            message_id=self.context.assistant_message_id or None,
+            stage_in_changeset=stage_in_changeset,
         )
         if routed_result:
             return {**output, **routed_result}

@@ -63,6 +63,7 @@ class ApprovalResumePreparer:
         values: dict[str, Any],
         comment: str | None,
         stream: bool,
+        changeset_version: int | None = None,
     ) -> PreparedApprovalResume:
         conversation = require_conversation(
             self.db,
@@ -149,6 +150,7 @@ class ApprovalResumePreparer:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             comment=comment,
             user_id=user_id,

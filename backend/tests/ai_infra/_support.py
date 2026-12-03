@@ -645,7 +645,12 @@ class FakeChatProvider(BaseChatProvider):
             }
             draft_args = {"draft": draft}
             state_patch = {"activeTask": "meal_plan", "activeDraftType": "meal_plan"}
-            call("meal_plan.create_draft", draft_args)
+            meal_result = call("meal_plan.create_draft", draft_args)
+            if isinstance(meal_result, dict) and meal_result.get("staged") and "shopping.create_draft" in available_tool_names:
+                shop_res = self._shopping_tool_result(payload, message, call, emit_visible, tool_names)
+                if "changeset.submit" in available_tool_names:
+                    call("changeset.submit", {})
+                return shop_res
             return self._tool_result(
                 {
                     "text": "我先看一下临期食材和最近餐食。",

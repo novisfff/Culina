@@ -51,19 +51,21 @@ def _lock_approval_and_draft(
     family_id: str,
     conversation_id: str,
     approval_id: str,
+    approval_ref: AIApprovalRequest | None = None,
 ) -> tuple[AIApprovalRequest, AITaskDraft, Any]:
-    try:
-        approval_ref = db.scalar(
-            select(AIApprovalRequest).where(
-                AIApprovalRequest.id == approval_id,
-                AIApprovalRequest.family_id == family_id,
-                AIApprovalRequest.conversation_id == conversation_id,
+    if approval_ref is None:
+        try:
+            approval_ref = db.scalar(
+                select(AIApprovalRequest).where(
+                    AIApprovalRequest.id == approval_id,
+                    AIApprovalRequest.family_id == family_id,
+                    AIApprovalRequest.conversation_id == conversation_id,
+                )
             )
-        )
-    except OperationalError as exc:
-        if is_database_lock_conflict(exc):
-            raise AIConflictError("确认请求正在处理，请稍后刷新或重试") from exc
-        raise
+        except OperationalError as exc:
+            if is_database_lock_conflict(exc):
+                raise AIConflictError("确认请求正在处理，请稍后刷新或重试") from exc
+            raise
     if approval_ref is None:
         raise LookupError("确认请求不存在")
     run = (
@@ -150,6 +152,7 @@ def apply_ai_approval_decision(
     values: dict[str, Any],
     resolve_user_id: ResolveUserId,
     comment: str | None = None,
+    changeset_version: int | None = None,
 ) -> dict[str, Any]:
     conversation = db.scalar(
         select(AIConversation).where(
@@ -159,11 +162,41 @@ def apply_ai_approval_decision(
     )
     if conversation is None:
         raise LookupError("会话不存在")
+    try:
+        approval_ref = db.scalar(
+            select(AIApprovalRequest).where(
+                AIApprovalRequest.id == approval_id,
+                AIApprovalRequest.family_id == family_id,
+                AIApprovalRequest.conversation_id == conversation_id,
+            )
+        )
+    except OperationalError as exc:
+        if is_database_lock_conflict(exc):
+            raise AIConflictError("确认请求正在处理，请稍后刷新或重试") from exc
+        raise
+    if approval_ref is None:
+        raise LookupError("确认请求不存在")
+    if approval_ref.changeset_id:
+        from app.services.ai_operations.changeset_commit import apply_changeset_approval_decision
+
+        return apply_changeset_approval_decision(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            approval_id=approval_id,
+            decision=decision,
+            changeset_version=changeset_version if changeset_version is not None else draft_version,
+            values=values,
+            resolve_user_id=resolve_user_id,
+            comment=comment,
+        )
     approval, draft, run = _lock_approval_and_draft(
         db,
         family_id=family_id,
         conversation_id=conversation_id,
         approval_id=approval_id,
+        approval_ref=approval_ref,
     )
     if approval.status != "pending":
         raise AIConflictError("确认请求已处理，不能重复提交")

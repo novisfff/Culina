@@ -328,6 +328,98 @@ export interface AiOperationRevertConflict extends AiOperationRevertResponse {
   message: string;
 }
 
+export type AiChangesetDryRunStatus = 'pending' | 'valid' | 'warning' | 'error';
+
+export interface AiChangesetCurrentValue {
+  id?: string;
+  label?: string;
+  summary?: string;
+  row_version?: number;
+  payload?: Record<string, unknown> | null;
+}
+
+export interface AiChangesetDiagnostic {
+  code: string;
+  severity: 'info' | 'warning' | 'error' | string;
+  message: string;
+  targetId?: string | null;
+  operationId?: string | null;
+  expectedRowVersion?: number | null;
+  currentRowVersion?: number | null;
+  currentValue?: AiChangesetCurrentValue | null;
+  recoveryHint?: string | null;
+}
+
+export interface AiChangesetBundleItem {
+  draftId: string;
+  draftVersion: number;
+  seq: number;
+  draftType: AiTaskDraftType | string;
+  previewSummary?: string;
+  selected: boolean;
+  dryRunStatus?: AiChangesetDryRunStatus | string;
+  diagnostics?: AiChangesetDiagnostic[];
+  payload: Record<string, unknown>;
+}
+
+export interface AiChangesetBundle {
+  schemaVersion: 'changeset_bundle.v1' | string;
+  changesetId: string;
+  changesetVersion: number;
+  bundleKind: string;
+  summary?: string;
+  items: AiChangesetBundleItem[];
+}
+
+export interface AiChangesetCommitConflictItem {
+  draftId: string;
+  draftType: string;
+  seq?: number;
+  code: string;
+  message: string;
+  targetId?: string;
+  operationId?: string;
+  expectedRowVersion?: number;
+  currentRowVersion?: number;
+  currentValue?: AiChangesetCurrentValue | null;
+  recoveryHint?: string;
+}
+
+export interface AiChangesetCommitConflict {
+  code: 'changeset_commit_conflict';
+  message: string;
+  changesetId: string;
+  changesetVersion: number;
+  conflicts: AiChangesetCommitConflictItem[];
+}
+
+export interface AiChangesetRevertResponse {
+  changeset_id: string;
+  status: string;
+  reverted_operation_ids: string[];
+  result_card: AiResultCard | null;
+  cache_scopes: AiCacheScope[];
+  server_now: string;
+  replayed: boolean;
+}
+
+export interface AiRunSteerResponse {
+  outcome: 'queued' | 'already_queued' | 'already_consumed' | 'already_dropped';
+  steer: Record<string, unknown>;
+  run: AiRun;
+}
+
+export interface AiChangesetChildOperationSummary {
+  draftId: string;
+  operationId: string;
+  draftType: string;
+  seq: number;
+  previewSummary?: string;
+  entityCount?: number;
+  operationStatus?: string;
+  revertAvailability?: string;
+}
+
 export interface AiResultCardData {
   recommendations?: AiTodayRecommendationItem[];
   targetDate?: string | null;
@@ -367,6 +459,9 @@ export interface AiResultCardData {
   revert_blocked_code?: string | null;
   server_now?: string;
   cache_scopes?: AiCacheScope[];
+  changeset_id?: string | null;
+  changesetId?: string | null;
+  childOperations?: AiChangesetChildOperationSummary[];
   [key: string]: unknown;
 }
 
@@ -382,6 +477,11 @@ export interface AiTaskDraft {
   conversation_id: string;
   message_id?: string | null;
   run_id?: string | null;
+  changeset_id?: string | null;
+  changeset_seq?: number | null;
+  selected_for_commit?: boolean;
+  dry_run_status?: AiChangesetDryRunStatus | string;
+  dry_run_diagnostics?: AiChangesetDiagnostic[];
   draft_type: AiTaskDraftType;
   payload: AiGeneratedRecipeDraft | Record<string, unknown>;
   preview_summary: string;
@@ -398,7 +498,7 @@ export interface AiApprovalField {
   name: string;
   label: string;
   type: 'string' | 'number' | 'integer' | 'boolean' | 'array' | 'object';
-  widget: 'input' | 'textarea' | 'switch' | 'select' | 'radio' | 'checkbox_group' | 'tag_selector' | 'date' | 'time' | 'recipe_draft_editor' | 'inventory_intake_editor';
+  widget: 'input' | 'textarea' | 'switch' | 'select' | 'radio' | 'checkbox_group' | 'tag_selector' | 'date' | 'time' | 'recipe_draft_editor' | 'inventory_intake_editor' | 'changeset_bundle_editor';
   options?: Array<string | { value: string; label: string; description?: string }> | null;
   allow_custom?: boolean;
   placeholder?: string | null;
@@ -410,9 +510,11 @@ export interface AiApprovalRequest {
   conversation_id: string;
   message_id?: string | null;
   run_id?: string | null;
-  draft_id: string;
-  draft_version: number;
-  draft_schema_version: string;
+  draft_id: string | null;
+  draft_version: number | null;
+  draft_schema_version: string | null;
+  changeset_id?: string | null;
+  changeset_version?: number | null;
   approval_type: string;
   status: string;
   title: string;
@@ -422,8 +524,8 @@ export interface AiApprovalRequest {
   require_reject_comment: boolean;
   failure_summary?: Record<string, unknown> | null;
   field_schema: AiApprovalField[];
-  initial_values: { recipe?: AiGeneratedRecipeDraft; draft?: Record<string, unknown>; [key: string]: unknown };
-  submitted_values: { recipe?: AiGeneratedRecipeDraft; draft?: Record<string, unknown>; [key: string]: unknown };
+  initial_values: { recipe?: AiGeneratedRecipeDraft; draft?: Record<string, unknown>; changeset?: AiChangesetBundle; [key: string]: unknown };
+  submitted_values: { recipe?: AiGeneratedRecipeDraft; draft?: Record<string, unknown>; changeset?: AiChangesetBundle; [key: string]: unknown };
   decision?: AiApprovalDecision | null;
   comment?: string | null;
   resolved_at?: string | null;
@@ -802,8 +904,10 @@ export interface AiChatResponse {
 
 export interface AiApprovalDecisionResponse {
   approval: AiApprovalRequest;
-  draft: AiTaskDraft;
+  draft?: AiTaskDraft | null;
+  changeset?: Record<string, unknown> | null;
   operation?: Record<string, unknown> | null;
+  operations?: Array<Record<string, unknown>>;
   business_entity?: Recipe | Record<string, unknown> | null;
 }
 

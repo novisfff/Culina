@@ -13,6 +13,7 @@ from app.ai.workflows.runner_support.attachments import provider_images_for_atta
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.utils import create_id
 from app.models.domain import AIAgentRun, AIConversation, AIRunTraceSpan
+from app.services.ai_operations.staging_changeset import StagingChangesetService
 from app.services.media import read_media_object_for_ai
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ class OrchestratorExecutionContext:
     timeline: list[dict[str, Any]]
     conversation_summary: dict[str, Any] | None
     plan_state: dict[str, Any] | None
+    active_changeset: dict[str, Any] | None
     current_run_artifacts: list[dict[str, Any]]
     current_message_attachments: list[dict[str, Any]]
     current_message_images: list[Any]
@@ -83,6 +85,11 @@ class OrchestratorContextBuilder:
             else None
         )
         plan_state = dict(raw_plan_state) if isinstance(raw_plan_state, dict) and raw_plan_state.get("steps") else None
+        active_changeset = StagingChangesetService.summarize_active_changeset(
+            runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+        )
         conversation_context = dict(conversation.context or {}) if conversation is not None else {}
         task_state = conversation_context.get("taskState") if isinstance(conversation_context.get("taskState"), dict) else {}
         stream_writer = runner._persistent_progress_writer(runner._optional_stream_writer(), state)
@@ -138,6 +145,7 @@ class OrchestratorContextBuilder:
             timeline=timeline,
             conversation_summary=conversation_summary,
             plan_state=plan_state,
+            active_changeset=active_changeset,
             current_run_artifacts=current_run_artifacts,
             current_message_attachments=current_message_attachments,
             current_message_images=current_message_images,

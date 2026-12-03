@@ -200,6 +200,8 @@ export function AiWorkspace({
 }: AiWorkspaceProps) {
   const queryClient = useQueryClient();
   const [activeConversationKey, setActiveConversationKey] = useState<string | null>(conversations[0]?.id ?? null);
+  const activeConversationKeyRef = useRef<string | null>(activeConversationKey);
+  activeConversationKeyRef.current = activeConversationKey;
   const [isStartingNewConversation, setIsStartingNewConversation] = useState(false);
   const composerScopeKey = activeConversationKey ?? NEW_AI_CONVERSATION_SCOPE;
   const {
@@ -226,6 +228,10 @@ export function AiWorkspace({
   const [runEventsById, setRunEventsById] = useState<Record<string, AiRunEvent[]>>({});
   const [recommendationPlanRequest, setRecommendationPlanRequest] = useState<AiRecommendationPlanRequest | null>(null);
   const [planFeedback, setPlanFeedback] = useState('');
+  const [isSteering, setIsSteering] = useState(false);
+  const [steerFeedback, setSteerFeedback] = useState('');
+  const [steerError, setSteerError] = useState('');
+  const steerFeedbackTimerRef = useRef<number | null>(null);
   const [isQualityModalOpen, setIsQualityModalOpen] = useState(false);
   const [debugRunId, setDebugRunId] = useState<string | null>(null);
   const inventoryDraftAction = useAiInventoryDraftAction({
@@ -291,6 +297,9 @@ export function AiWorkspace({
     }
   }, [draft]);
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       const form = e.currentTarget.form;
@@ -1375,6 +1384,29 @@ export function AiWorkspace({
   const isCancellationInFlight = cancellationState.phase === 'requesting' || cancellationState.phase === 'cancelling';
   const cancellationError = cancellationState.phase === 'failed' ? cancellationState.error : '';
   const isAssistantBusy = isCurrentConversationBusy || isCancellationInFlight;
+  const activeSteerableRunId = isAssistantBusy
+    && !isCancellationInFlight
+    && !effectiveComposerPaused
+    && !isSubmittingActiveApproval
+    && !isSubmittingActiveHumanInput
+    ? activeVisibleRunId
+    : null;
+  const canSteerActiveRun = Boolean(activeSteerableRunId);
+
+  useEffect(() => {
+    setSteerFeedback('');
+    setSteerError('');
+    if (steerFeedbackTimerRef.current !== null) {
+      window.clearTimeout(steerFeedbackTimerRef.current);
+      steerFeedbackTimerRef.current = null;
+    }
+  }, [activeConversationKey]);
+
+  useEffect(() => () => {
+    if (steerFeedbackTimerRef.current !== null) {
+      window.clearTimeout(steerFeedbackTimerRef.current);
+    }
+  }, []);
   const thinkingMessageIds = useMemo(() => {
     if (!isSubmittingActiveHumanInput || !humanInputMutationMessageId || !humanInputMutationRequestId) {
       return new Set<string>();
@@ -1542,8 +1574,49 @@ export function AiWorkspace({
       // Keep request failures out of the form event promise; message-level state already carries visible run feedback.
     }
   }
+  async function submitRunSteer(textOverride?: string) {
+    if (!activeSteerableRunId || isSteering) return;
+    const text = (textOverride ?? draft).trim();
+    if (!text) return;
+    const originConversationKey = activeConversationKeyRef.current;
+    const clientMessageId = `steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setIsSteering(true);
+    setSteerError('');
+    try {
+      await api.steerAiRun(activeSteerableRunId, {
+        content: text,
+        client_message_id: clientMessageId,
+      });
+      if (activeConversationKeyRef.current !== originConversationKey) {
+        return;
+      }
+      if (textOverride === undefined && draftRef.current.trim() === text) {
+        setDraft('');
+      }
+      setSteerFeedback('补充指令已加入队列，将在下一步生效');
+      if (steerFeedbackTimerRef.current !== null) {
+        window.clearTimeout(steerFeedbackTimerRef.current);
+      }
+      steerFeedbackTimerRef.current = window.setTimeout(() => {
+        if (activeConversationKeyRef.current === originConversationKey) {
+          setSteerFeedback('');
+        }
+        steerFeedbackTimerRef.current = null;
+      }, 4000);
+    } catch (reason) {
+      if (activeConversationKeyRef.current === originConversationKey) {
+        setSteerError(reason instanceof Error && reason.message ? reason.message : '补充指令发送失败，请重试');
+      }
+    } finally {
+      setIsSteering(false);
+    }
+  }
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (canSteerActiveRun) {
+      await submitRunSteer();
+      return;
+    }
     if (voiceInputStatus === 'recording') {
       submitAfterVoiceRecognitionRef.current = true;
       if (voiceInputStatusByComposer.desktop === 'recording') {
@@ -1734,6 +1807,10 @@ export function AiWorkspace({
         hasUploadingAttachment={attachmentState.hasUploadingAttachment}
         hasFailedAttachment={attachmentState.hasFailedAttachment || isVisionUnavailableForAttachments}
         isSending={isAssistantBusy}
+        canSteerActiveRun={canSteerActiveRun}
+        isSteering={isSteering}
+        steerFeedback={steerFeedback}
+        steerError={steerError}
         isCancellationInFlight={isCancellationInFlight}
         cancellationError={cancellationError}
         voiceInputStatus={voiceInputStatus}
@@ -1902,6 +1979,12 @@ export function AiWorkspace({
             {cancellationError ? (
               <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{cancellationError}</p>
             ) : null}
+            {steerError ? (
+              <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{steerError}</p>
+            ) : null}
+            {steerFeedback ? (
+              <p className="ai-composer-steer-note" role="status" aria-live="polite">{steerFeedback}</p>
+            ) : null}
             {isVisionUnavailableForAttachments && <p className="ai-composer-pause-note">当前 AI 模型暂不支持图片识别，请移除图片或切换支持视觉输入的模型。</p>}
             <AiComposerAttachments
               attachments={attachmentState.attachments}
@@ -1935,7 +2018,13 @@ export function AiWorkspace({
                 className="text-input"
                 rows={1}
                 value={draft}
-                placeholder={effectiveComposerPaused ? effectiveComposerPauseMessage ?? '等待你确认草稿…' : '输入你的问题，或让 AI 帮你安排一餐…'}
+                placeholder={
+                  effectiveComposerPaused
+                    ? effectiveComposerPauseMessage ?? '等待你确认草稿…'
+                    : canSteerActiveRun
+                      ? 'AI 正在处理，可输入补充指令调整方案…'
+                      : '输入你的问题，或让 AI 帮你安排一餐…'
+                }
                 disabled={effectiveComposerPaused}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={handleKeyDown}
@@ -1953,6 +2042,17 @@ export function AiWorkspace({
                   ))}
                   onTranscript={handleMainVoiceTranscript}
                 />
+                {canSteerActiveRun && draft.trim() ? (
+                  <button
+                    className="ai-steer-submit-button"
+                    type="submit"
+                    disabled={isSteering}
+                    aria-label={isSteering ? '正在发送补充指令' : '发送补充指令'}
+                    aria-busy={isSteering}
+                  >
+                    {isSteering ? '发送中…' : '补充'}
+                  </button>
+                ) : null}
                 <button
                   className={`ai-send-button ${isAssistantBusy ? 'is-sending' : ''}`}
                   type={isAssistantBusy ? 'button' : 'submit'}

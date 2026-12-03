@@ -995,7 +995,11 @@ class AgentLoopEngine:
                     tool_call_id=call_id,
                 )
                 if receipt is not None:
-                    if receipt.get("recoveredFrom") == "ai_task_draft" and is_draft_pending(receipt.get("status")):
+                    if (
+                        receipt.get("recoveredFrom") == "ai_task_draft"
+                        and is_draft_pending(receipt.get("status"))
+                        and not receipt.get("staged")
+                    ):
                         recovered_approval_item = ToolDispatchItem(
                             call_id=call_id,
                             name=name,

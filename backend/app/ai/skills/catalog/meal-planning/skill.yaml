@@ -28,6 +28,9 @@ allowed_tools:
 - meal_plan.recommend_today
 - meal_plan.propose_from_inventory
 - meal_plan.create_draft
+- changeset.update_item
+- changeset.remove_item
+- changeset.submit
 script_files:
 - scripts/expand_meal_slots.py
 - scripts/validate_meal_plan.py

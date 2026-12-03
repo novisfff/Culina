@@ -322,6 +322,28 @@ def find_existing_side_effect_receipt(
             "result": _sanitize_operation_result(operation.result_json),
         }
 
+    staged_draft = db.scalar(
+        select(AITaskDraft).where(
+            AITaskDraft.family_id == family_id,
+            AITaskDraft.source_run_id == run_id,
+            AITaskDraft.source_tool_call_id == tool_call_id,
+        )
+    )
+    if staged_draft is not None and staged_draft.changeset_id:
+        return {
+            "recoveredFrom": "ai_task_draft",
+            "staged": True,
+            "changesetId": staged_draft.changeset_id,
+            "itemDraftId": staged_draft.id,
+            "draftId": staged_draft.id,
+            "draftType": staged_draft.draft_type,
+            "seq": int(staged_draft.changeset_seq or 1),
+            "status": staged_draft.status,
+            "dryRunStatus": staged_draft.dry_run_status or "valid",
+            "diagnostics": list(staged_draft.dry_run_diagnostics or []),
+            "version": int(staged_draft.version or 1),
+        }
+
     drafts = list(
         db.scalars(
             select(AITaskDraft)

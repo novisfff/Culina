@@ -208,6 +208,7 @@ class DraftCommitCoordinator:
         locked_run: AIAgentRun | None,
         locked_draft: AITaskDraft,
         degrade_recoverable_conflicts: bool = False,
+        persist_message_result: bool = True,
     ) -> DraftCommitResult:
         cls._validate_locked_request(
             db,
@@ -224,6 +225,7 @@ class DraftCommitCoordinator:
                     locked_draft=locked_draft,
                     retry_operation_id=None,
                     degrade_recoverable_conflicts=degrade_recoverable_conflicts,
+                    persist_message_result=persist_message_result,
                 )
         except OperationalError as error:
             if _is_retryable_database_failure(error):
@@ -497,12 +499,26 @@ class DraftCommitCoordinator:
             if request.authorization_source != "approval_request" or not request.approval_request_id:
                 raise AIConflictError("人工提交缺少真实确认依据")
             approval = db.get(AIApprovalRequest, request.approval_request_id)
+            if approval is None:
+                raise AIConflictError("人工确认事实与提交请求不一致")
+            is_changeset_approval = approval.changeset_id is not None
+            if is_changeset_approval:
+                target_matches = (
+                    approval.draft_id is None
+                    and locked_draft.changeset_id == approval.changeset_id
+                    and bool(locked_draft.selected_for_commit)
+                    and request.authorization_snapshot.get("changeset_id") == approval.changeset_id
+                    and request.authorization_snapshot.get("changeset_version") == approval.changeset_version
+                )
+            else:
+                target_matches = (
+                    approval.draft_id == locked_draft.id
+                    and approval.draft_version == locked_draft.version
+                )
             if (
-                approval is None
-                or approval.family_id != request.family_id
+                approval.family_id != request.family_id
                 or approval.conversation_id != request.conversation_id
-                or approval.draft_id != locked_draft.id
-                or approval.draft_version != locked_draft.version
+                or not target_matches
                 or approval.status != "approved"
                 or approval.decision != "approved"
                 or approval.updated_by != request.actor_user_id
@@ -530,6 +546,7 @@ class DraftCommitCoordinator:
         locked_draft: AITaskDraft,
         retry_operation_id: str | None,
         degrade_recoverable_conflicts: bool = False,
+        persist_message_result: bool = True,
     ) -> DraftCommitResult:
         config = draft_operation_registry.approval_config_for_payload(
             locked_draft.draft_type,
@@ -556,7 +573,12 @@ class DraftCommitCoordinator:
             run_id=request.run_id,
         )
         if is_operation_completed(operation.status):
-            return cls._replay_result(db, operation=operation, draft=locked_draft)
+            return cls._replay_result(
+                db,
+                operation=operation,
+                draft=locked_draft,
+                persist_message_result=persist_message_result,
+            )
         if not created and operation.status == "failed":
             retry_allowed = retry_operation_id == operation.id
             if request.execution_mode == "manual_approval" and request.approval_request_id:
@@ -566,7 +588,12 @@ class DraftCommitCoordinator:
                     and approval.approval_type.endswith(".retry")
                 )
             if not retry_allowed:
-                return cls._failed_result(db, operation=operation, draft=locked_draft)
+                return cls._failed_result(
+                    db,
+                    operation=operation,
+                    draft=locked_draft,
+                    persist_message_result=persist_message_result,
+                )
             expected_code = TRANSIENT_DATABASE_ERROR_CODE if request.execution_mode == "policy_auto" else None
             claimed = claim_failed_operation_for_retry(
                 db,
@@ -577,7 +604,12 @@ class DraftCommitCoordinator:
                 db.expire(operation)
                 db.refresh(operation)
                 if is_operation_completed(operation.status):
-                    return cls._replay_result(db, operation=operation, draft=locked_draft)
+                    return cls._replay_result(
+                        db,
+                        operation=operation,
+                        draft=locked_draft,
+                        persist_message_result=persist_message_result,
+                    )
                 raise AIConflictError("该草稿操作正在由另一请求恢复")
         elif not created and operation.status not in {"pending"}:
             raise AIConflictError("该草稿操作正在执行")
@@ -594,6 +626,7 @@ class DraftCommitCoordinator:
             locked_run=locked_run,
             is_retry=retry_operation_id is not None,
             degrade_recoverable_conflicts=degrade_recoverable_conflicts,
+            persist_message_result=persist_message_result,
         )
 
     @classmethod
@@ -607,6 +640,7 @@ class DraftCommitCoordinator:
         locked_run: AIAgentRun | None,
         is_retry: bool = False,
         degrade_recoverable_conflicts: bool = False,
+        persist_message_result: bool = True,
     ) -> DraftCommitResult:
         receipt: DraftExecutionReceipt | None = None
         recipe_cook_effect = _payload_contains_recipe_cook(
@@ -649,6 +683,11 @@ class DraftCommitCoordinator:
                     conversation_id=request.conversation_id,
                     committed_at=request.committed_at,
                     revertible_until=revertible_until,
+                    changeset_id=(
+                        str(request.authorization_snapshot.get("changeset_id") or "").strip() or None
+                        if isinstance(request.authorization_snapshot, dict)
+                        else None
+                    ),
                 )
                 if (draft.ai_metadata or {}).get("continuation") and receipt.revert_adapter_key:
                     receipt = replace(
@@ -701,6 +740,7 @@ class DraftCommitCoordinator:
                 operation=operation,
                 draft=draft,
                 receipt=receipt,
+                persist_message_result=persist_message_result,
             )
         except OperationalError:
             raise
@@ -723,6 +763,7 @@ class DraftCommitCoordinator:
                 receipt=receipt,
                 error_code=DATABASE_FAILURE_ERROR_CODE,
                 error_message=DATABASE_FAILURE_ERROR_MESSAGE,
+                persist_message_result=persist_message_result,
             )
         except SQLAlchemyError:
             if request.execution_mode == "manual_approval" and locked_run is not None:
@@ -743,6 +784,7 @@ class DraftCommitCoordinator:
                 receipt=receipt,
                 error_code=DATABASE_FAILURE_ERROR_CODE,
                 error_message=DATABASE_FAILURE_ERROR_MESSAGE,
+                persist_message_result=persist_message_result,
             )
         except (
             AIConflictError,
@@ -799,6 +841,7 @@ class DraftCommitCoordinator:
                 error_code=error_code,
                 error_message=DOMAIN_CONFLICT_ERROR_MESSAGE,
                 recovery_hint=recovery_hint,
+                persist_message_result=persist_message_result,
             )
         except ValueError as exc:
             if request.execution_mode == "manual_approval" and locked_run is not None:
@@ -822,6 +865,7 @@ class DraftCommitCoordinator:
                     error_code=exc_code,
                     error_message=DOMAIN_CONFLICT_ERROR_MESSAGE,
                     recovery_hint=NON_DEGRADABLE_CONFLICT_RECOVERY_HINT,
+                    persist_message_result=persist_message_result,
                 )
             if (
                 degrade_recoverable_conflicts
@@ -841,6 +885,7 @@ class DraftCommitCoordinator:
                 receipt=receipt,
                 error_code=DOMAIN_FAILURE_ERROR_CODE,
                 error_message=DOMAIN_FAILURE_ERROR_MESSAGE,
+                persist_message_result=persist_message_result,
             )
         except Exception:
             if request.execution_mode == "manual_approval" and locked_run is not None:
@@ -861,6 +906,7 @@ class DraftCommitCoordinator:
                 receipt=receipt,
                 error_code=DOMAIN_FAILURE_ERROR_CODE,
                 error_message=DOMAIN_FAILURE_ERROR_MESSAGE,
+                persist_message_result=persist_message_result,
             )
 
     @classmethod
@@ -875,6 +921,7 @@ class DraftCommitCoordinator:
         error_code: str,
         error_message: str,
         recovery_hint: str | None = None,
+        persist_message_result: bool = True,
     ) -> DraftCommitResult:
         operation.status = "failed"
         operation.result_json = (
@@ -901,6 +948,7 @@ class DraftCommitCoordinator:
             operation=operation,
             draft=draft,
             receipt=receipt or _empty_receipt(),
+            persist_message_result=persist_message_result,
         )
 
     @classmethod
@@ -1313,6 +1361,7 @@ class DraftCommitCoordinator:
         *,
         operation: AIOperation,
         draft: AITaskDraft,
+        persist_message_result: bool = True,
     ) -> DraftCommitResult:
         request = DraftCommitRequest(
             family_id=operation.family_id,
@@ -1337,6 +1386,7 @@ class DraftCommitCoordinator:
             operation=operation,
             draft=draft,
             receipt=cls._receipt_from_operation(operation),
+            persist_message_result=persist_message_result,
         )
 
     @classmethod
@@ -1346,6 +1396,7 @@ class DraftCommitCoordinator:
         *,
         operation: AIOperation,
         draft: AITaskDraft,
+        persist_message_result: bool = True,
     ) -> DraftCommitResult:
         request = DraftCommitRequest(
             family_id=operation.family_id,
@@ -1370,6 +1421,7 @@ class DraftCommitCoordinator:
             operation=operation,
             draft=draft,
             receipt=_empty_receipt(),
+            persist_message_result=persist_message_result,
         )
 
     @classmethod
@@ -1381,6 +1433,7 @@ class DraftCommitCoordinator:
         operation: AIOperation,
         draft: AITaskDraft,
         receipt: DraftExecutionReceipt,
+        persist_message_result: bool = True,
     ) -> DraftCommitResult:
         approval_record: dict[str, Any]
         if request.approval_request_id:
@@ -1466,13 +1519,17 @@ class DraftCommitCoordinator:
             recovery_hint=recovery_hint,
         )
         result_artifacts = operation_result_artifacts(projection, card=card)
-        result_part = upsert_message_operation_result(
-            db,
-            message_id=draft.message_id,
-            projection=projection,
-            card=card,
-            artifacts=result_artifacts,
-            approval_id=(str(approval_record.get("id")) if approval_record.get("id") else None),
+        result_part = (
+            upsert_message_operation_result(
+                db,
+                message_id=draft.message_id,
+                projection=projection,
+                card=card,
+                artifacts=result_artifacts,
+                approval_id=(str(approval_record.get("id")) if approval_record.get("id") else None),
+            )
+            if persist_message_result
+            else {}
         )
         return DraftCommitResult(
             operation_id=operation.id,

@@ -69,8 +69,13 @@ from app.services.ai_operations.run_cancellation import (
     serialize_run_cancellation_result,
 )
 from app.services.ai_operations.run_steer import enqueue_run_steer as enqueue_run_steer_message
+from app.services.ai_operations.changeset_commit import revert_changeset as revert_changeset_service
 from app.ai.draft_contracts import DraftContractCapabilities
-from app.services.ai_client_projection import project_ai_approval, require_viewer_contract
+from app.services.ai_client_projection import (
+    approval_contract_schema,
+    project_ai_approval,
+    require_viewer_contract,
+)
 from app.services.model_usage.types import UsageAttribution
 from app.services.serializers import (
     serialize_ai_approval_request,
@@ -496,7 +501,7 @@ class AIApplicationService:
             )
         )
         for item in approvals:
-            require_viewer_contract(item.draft_schema_version, capabilities)
+            require_viewer_contract(approval_contract_schema(item), capabilities)
         return [
             project_ai_approval(serialize_ai_approval_request(item), capabilities)
             for item in approvals
@@ -526,7 +531,7 @@ class AIApplicationService:
         )
         if approval is None:
             raise LookupError("审批请求不存在")
-        require_viewer_contract(approval.draft_schema_version, capabilities)
+        require_viewer_contract(approval_contract_schema(approval), capabilities)
         return approval
 
     def record_run_cancellation(self, *, family_id: str, user_id: str, run_id: str) -> dict[str, Any]:
@@ -660,6 +665,7 @@ class AIApplicationService:
         draft_version: int,
         values: dict[str, Any],
         comment: str | None = None,
+        changeset_version: int | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
         viewer_capabilities: DraftContractCapabilities | None = None,
     ) -> dict[str, Any]:
@@ -686,6 +692,7 @@ class AIApplicationService:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             comment=comment,
             generation_contracts=frozenset(generation_contracts or ()),
@@ -702,6 +709,7 @@ class AIApplicationService:
         draft_version: int,
         values: dict[str, Any],
         comment: str | None = None,
+        changeset_version: int | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
         viewer_capabilities: DraftContractCapabilities | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -728,9 +736,29 @@ class AIApplicationService:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             comment=comment,
             generation_contracts=frozenset(generation_contracts or ()),
+        )
+
+    def revert_changeset(
+        self,
+        *,
+        family_id: str,
+        actor_user_id: str,
+        actor_role: Any,
+        changeset_id: str,
+        client_request_id: str,
+    ) -> dict[str, Any]:
+        return revert_changeset_service(
+            self.db,
+            family_id=family_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            changeset_id=changeset_id,
+            client_request_id=client_request_id,
+            now=utcnow(),
         )
 
     def respond_human_input(
@@ -802,6 +830,7 @@ class AIApplicationService:
         draft_version: int,
         values: dict[str, Any],
         comment: str | None = None,
+        changeset_version: int | None = None,
     ) -> dict[str, Any]:
         return apply_ai_approval_decision(
             self.db,
@@ -811,6 +840,7 @@ class AIApplicationService:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             resolve_user_id=self._resolve_conversation_user_id,
             comment=comment,

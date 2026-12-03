@@ -1,0 +1,1255 @@
+"""Staging Changeset service & deterministic Dry-Run validator (Spec §7.2, PR-H2-02).
+
+First wave (`bundle_kind = "plan_and_shopping"`) supports staging multiple
+`meal_plan` and `shopping_list` drafts inside one run without halting the
+model loop, running live Dry-Run diagnostics on each staged/updated item, and
+packaging them into a single unified `AIApprovalRequest(changeset_id=...)`.
+
+AST boundary: MUST NEVER import `app.ai.*`.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Any
+
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from app.core.enums import MealType
+from app.core.utils import create_id, utcnow
+from app.models.domain import (
+    AIAgentRun,
+    AIApprovalRequest,
+    AIConversation,
+    AIMessage,
+    AIRunChangeset,
+    AITaskDraft,
+    Food,
+    FoodPlanItem,
+    Ingredient,
+    Recipe,
+    ShoppingListItem,
+)
+from app.services.ai_contracts.draft_contracts import CHANGESET_BUNDLE_V1
+from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_operations.commit_coordinator import derive_draft_payload_hash
+from app.services.ai_operations.common import (
+    extract_supplied_row_version,
+    is_database_lock_conflict,
+)
+from app.services.ai_operations.drafts import (
+    draft_preview_summary,
+    normalize_ai_draft_payload,
+)
+from app.services.ai_operations.registry import draft_operation_registry
+from app.services.ai_operations.run_cancellation import lock_run_for_transition
+from app.services.ai_operations.status import (
+    DRAFT_CANCELLED,
+    DRAFT_PENDING_CONFIRMATION,
+    normalize_draft_status,
+)
+from app.services.ai_timeline import AITimelineService
+from app.services.serializers import (
+    serialize_ai_approval_request,
+    serialize_food_plan_item,
+    serialize_shopping_item,
+)
+
+BUNDLE_KIND_PLAN_AND_SHOPPING = "plan_and_shopping"
+CHANGESET_APPROVAL_TYPE_V1 = "changeset.plan_and_shopping"
+ALLOWED_V1_BUNDLE_DRAFT_TYPES = frozenset({"meal_plan", "shopping_list"})
+
+_MEAL_TYPE_LABELS = {
+    "breakfast": "早餐",
+    "lunch": "午餐",
+    "dinner": "晚餐",
+    "snack": "加餐",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class DryRunResult:
+    status: str  # "valid" | "warning" | "error"
+    normalized_payload: dict[str, Any]
+    diagnostics: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _diagnostic(
+    *,
+    severity: str,
+    code: str,
+    message: str,
+    recovery_hint: str = "",
+    target_id: str | None = None,
+    operation_id: str | None = None,
+    expected_row_version: int | None = None,
+    current_row_version: int | None = None,
+    current_value: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "severity": severity,
+        "code": code,
+        "message": message,
+    }
+    if recovery_hint:
+        record["recoveryHint"] = recovery_hint
+    if target_id:
+        record["targetId"] = target_id
+    if operation_id:
+        record["operationId"] = operation_id
+    if expected_row_version is not None:
+        record["expectedRowVersion"] = int(expected_row_version)
+    if current_row_version is not None:
+        record["currentRowVersion"] = int(current_row_version)
+    if current_value is not None:
+        record["currentValue"] = jsonable_encoder(current_value)
+    return record
+
+
+def _meal_plan_current_value(plan_item: FoodPlanItem) -> dict[str, Any]:
+    serialized = serialize_food_plan_item(plan_item)
+    meal_label = _MEAL_TYPE_LABELS.get(str(serialized.get("meal_type") or ""), str(serialized.get("meal_type") or ""))
+    status_label = {
+        "planned": "计划中",
+        "cooked": "已完成",
+        "skipped": "已跳过",
+    }.get(str(serialized.get("status") or ""), str(serialized.get("status") or ""))
+    return {
+        "id": plan_item.id,
+        "label": str(serialized.get("food_name") or "当前计划"),
+        "summary": " · ".join(
+            [part for part in (str(serialized.get("plan_date") or ""), meal_label, status_label) if part]
+        ),
+        "row_version": int(plan_item.row_version),
+        "payload": serialized,
+    }
+
+
+def _shopping_item_current_value(item_row: ShoppingListItem) -> dict[str, Any]:
+    serialized = serialize_shopping_item(item_row)
+    status_label = "已完成" if serialized.get("done") else "待购买"
+    return {
+        "id": item_row.id,
+        "label": str(serialized.get("title") or "当前购物项"),
+        "summary": f"{serialized.get('quantity')} {serialized.get('unit')} · {status_label}",
+        "row_version": int(item_row.row_version),
+        "payload": serialized,
+    }
+
+
+def _parse_optional_row_version(mapping: dict[str, Any]) -> tuple[int | None, str | None]:
+    try:
+        raw = extract_supplied_row_version(mapping, "expectedRowVersion", "expected_row_version")
+    except ValueError as exc:
+        return None, str(exc)
+    if raw is None:
+        return None, None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return None, "目标版本号格式无效，请刷新后重试。"
+    return int(raw), None
+
+
+def _dry_run_meal_plan(
+    db: Session,
+    *,
+    family_id: str,
+    payload: dict[str, Any],
+    locked: bool,
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    operations = payload.get("operations")
+    if isinstance(operations, list):
+        for op in operations:
+            if not isinstance(op, dict):
+                continue
+            action = str(op.get("action") or "").strip()
+            op_id = str(op.get("operationId") or "").strip() or None
+            if action == "create":
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                _check_meal_plan_create_item(
+                    db,
+                    family_id=family_id,
+                    item=op_payload,
+                    diagnostics=diagnostics,
+                    operation_id=op_id,
+                    locked=locked,
+                )
+                continue
+            target_id = str(op.get("targetId") or op.get("target_id") or "").strip()
+            if not target_id:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="missing_target_id",
+                        message="餐食计划修改项缺少目标计划 ID。",
+                        recovery_hint="请重新生成草稿或取消勾选此项。",
+                        operation_id=op_id,
+                    )
+                )
+                continue
+            stmt = select(FoodPlanItem).where(
+                FoodPlanItem.family_id == family_id,
+                FoodPlanItem.id == target_id,
+            )
+            if locked:
+                stmt = stmt.with_for_update().execution_options(populate_existing=True)
+            plan_item = db.scalar(stmt)
+            if plan_item is None:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="target_not_found",
+                        message="目标餐食计划已不存在或已被删除。",
+                        recovery_hint="请取消勾选此项后再提交。",
+                        target_id=target_id,
+                        operation_id=op_id,
+                    )
+                )
+                continue
+            expected_rv, rv_error = _parse_optional_row_version(op)
+            if rv_error is not None:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="invalid_row_version",
+                        message=rv_error,
+                        recovery_hint="请刷新最新状态或取消勾选此项。",
+                        target_id=target_id,
+                        operation_id=op_id,
+                        current_row_version=int(plan_item.row_version),
+                        current_value=_meal_plan_current_value(plan_item),
+                    )
+                )
+                continue
+            if expected_rv is not None and int(plan_item.row_version) != expected_rv:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="stale_row_version",
+                        message="其他成员已修改这条餐食计划，当前版本与草稿不一致。",
+                        recovery_hint="可点击「应用最新状态」同步版本号，或取消勾选此项后重试。",
+                        target_id=target_id,
+                        operation_id=op_id,
+                        expected_row_version=expected_rv,
+                        current_row_version=int(plan_item.row_version),
+                        current_value=_meal_plan_current_value(plan_item),
+                    )
+                )
+                continue
+            if action in {"update", "delete"} and str(getattr(plan_item.status, "value", plan_item.status)) != "planned":
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="target_already_completed",
+                        message="该餐食计划已完成或跳过，不能直接修改或删除。",
+                        recovery_hint="请取消勾选此项后再提交。",
+                        target_id=target_id,
+                        operation_id=op_id,
+                        current_row_version=int(plan_item.row_version),
+                        current_value=_meal_plan_current_value(plan_item),
+                    )
+                )
+        return diagnostics
+
+    items = payload.get("items")
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict):
+                _check_meal_plan_create_item(
+                    db,
+                    family_id=family_id,
+                    item=item,
+                    diagnostics=diagnostics,
+                    operation_id=None,
+                    locked=locked,
+                )
+    return diagnostics
+
+
+def _check_meal_plan_create_item(
+    db: Session,
+    *,
+    family_id: str,
+    item: dict[str, Any],
+    diagnostics: list[dict[str, Any]],
+    operation_id: str | None,
+    locked: bool,
+) -> None:
+    raw_date = str(item.get("date") or item.get("planDate") or "").strip()
+    raw_meal = str(item.get("mealType") or "").strip()
+    food_id = str(item.get("foodId") or item.get("food_id") or "").strip()
+    recipe_id = str(item.get("recipeId") or item.get("recipe_id") or "").strip()
+    title = str(item.get("title") or "").strip()
+    if food_id:
+        food_stmt = select(Food).where(
+            Food.family_id == family_id,
+            Food.id == food_id,
+            Food.archived_at.is_(None),
+        )
+        if locked:
+            food_stmt = food_stmt.with_for_update().execution_options(populate_existing=True)
+        food = db.scalar(food_stmt)
+        if food is None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="food_not_found",
+                    message=f"引用的食物「{title or food_id}」不存在或已移除。",
+                    recovery_hint="请重新选择家庭已有食物，或取消勾选此项。",
+                    target_id=food_id,
+                    operation_id=operation_id,
+                )
+            )
+            return
+    if recipe_id:
+        recipe_stmt = select(Recipe).where(
+            Recipe.family_id == family_id,
+            Recipe.id == recipe_id,
+            Recipe.archived_at.is_(None),
+        )
+        if locked:
+            recipe_stmt = recipe_stmt.execution_options(populate_existing=True)
+        recipe = db.scalar(recipe_stmt)
+        if recipe is None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="recipe_not_found",
+                    message=f"引用的菜谱「{title or recipe_id}」不存在或已移除。",
+                    recovery_hint="请重新选择家庭已有菜谱，或取消勾选此项。",
+                    target_id=recipe_id,
+                    operation_id=operation_id,
+                )
+            )
+            return
+    if not raw_date or not raw_meal or not food_id:
+        return
+    try:
+        plan_date = date.fromisoformat(raw_date)
+        meal_enum = MealType(raw_meal)
+    except ValueError:
+        return
+    stmt = select(FoodPlanItem).where(
+        FoodPlanItem.family_id == family_id,
+        FoodPlanItem.plan_date == plan_date,
+        FoodPlanItem.meal_type == meal_enum,
+        FoodPlanItem.food_id == food_id,
+        FoodPlanItem.status == "planned",
+    )
+    if locked:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    duplicate = db.scalar(stmt)
+    if duplicate is not None:
+        meal_label = _MEAL_TYPE_LABELS.get(raw_meal, raw_meal)
+        diagnostics.append(
+            _diagnostic(
+                severity="warning",
+                code="duplicate_meal_plan_slot",
+                message=f"{raw_date} {meal_label}已存在「{title or duplicate.food_name}」计划。",
+                recovery_hint="若无需重复安排，可取消勾选此项或改排其他日期。",
+                target_id=duplicate.id,
+                operation_id=operation_id,
+                current_row_version=int(duplicate.row_version),
+                current_value=_meal_plan_current_value(duplicate),
+            )
+        )
+
+
+def _dry_run_shopping_list(
+    db: Session,
+    *,
+    family_id: str,
+    payload: dict[str, Any],
+    locked: bool,
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    operations = payload.get("operations")
+    if isinstance(operations, list):
+        for op in operations:
+            if not isinstance(op, dict):
+                continue
+            action = str(op.get("action") or "").strip()
+            op_id = str(op.get("operationId") or "").strip() or None
+            if action == "create":
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                _check_shopping_create_item(
+                    db,
+                    family_id=family_id,
+                    item=op_payload,
+                    diagnostics=diagnostics,
+                    operation_id=op_id,
+                    locked=locked,
+                )
+                continue
+            if action == "set_done":
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                if op_payload.get("done") is True:
+                    diagnostics.append(
+                        _diagnostic(
+                            severity="error",
+                            code="shopping_completion_requires_inventory_intake",
+                            message="完成采购并入库请改由统一入库草稿处理，不能通过购物清单草稿直接标记买到。",
+                            recovery_hint="请取消勾选此项，或改用统一入库流程更新采购状态和库存。",
+                            target_id=str(op.get("targetId") or op.get("target_id") or "").strip() or None,
+                            operation_id=op_id,
+                        )
+                    )
+                    continue
+            target_id = str(op.get("targetId") or op.get("target_id") or "").strip()
+            if not target_id:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="missing_target_id",
+                        message="购物清单修改项缺少目标项 ID。",
+                        recovery_hint="请重新生成草稿或取消勾选此项。",
+                        operation_id=op_id,
+                    )
+                )
+                continue
+            stmt = select(ShoppingListItem).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.id == target_id,
+            )
+            if locked:
+                stmt = stmt.with_for_update().execution_options(populate_existing=True)
+            item_row = db.scalar(stmt)
+            if item_row is None:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="target_not_found",
+                        message="目标待买项已不存在或已被删除。",
+                        recovery_hint="请取消勾选此项后再提交。",
+                        target_id=target_id,
+                        operation_id=op_id,
+                    )
+                )
+                continue
+            expected_rv, rv_error = _parse_optional_row_version(op)
+            if rv_error is not None:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="invalid_row_version",
+                        message=rv_error,
+                        recovery_hint="请刷新最新状态或取消勾选此项。",
+                        target_id=target_id,
+                        operation_id=op_id,
+                        current_row_version=int(item_row.row_version),
+                        current_value=_shopping_item_current_value(item_row),
+                    )
+                )
+                continue
+            if expected_rv is not None and int(item_row.row_version) != expected_rv:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="stale_row_version",
+                        message=f"待买项「{item_row.title}」已被其他成员更新，版本号已变化。",
+                        recovery_hint="可点击「应用最新状态」同步版本号，或取消勾选此项后重试。",
+                        target_id=target_id,
+                        operation_id=op_id,
+                        expected_row_version=expected_rv,
+                        current_row_version=int(item_row.row_version),
+                        current_value=_shopping_item_current_value(item_row),
+                    )
+                )
+        return diagnostics
+
+    items = payload.get("items")
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict):
+                _check_shopping_create_item(
+                    db,
+                    family_id=family_id,
+                    item=item,
+                    diagnostics=diagnostics,
+                    operation_id=None,
+                    locked=locked,
+                )
+    return diagnostics
+
+
+def _check_shopping_create_item(
+    db: Session,
+    *,
+    family_id: str,
+    item: dict[str, Any],
+    diagnostics: list[dict[str, Any]],
+    operation_id: str | None,
+    locked: bool,
+) -> None:
+    ingredient_id = str(item.get("ingredient_id") or item.get("ingredientId") or "").strip()
+    food_id = str(item.get("food_id") or item.get("foodId") or "").strip()
+    title = str(item.get("title") or item.get("display_label") or "").strip()
+    if ingredient_id:
+        ing_stmt = select(Ingredient).where(
+            Ingredient.family_id == family_id,
+            Ingredient.id == ingredient_id,
+            Ingredient.archived_at.is_(None),
+        )
+        if locked:
+            ing_stmt = ing_stmt.with_for_update().execution_options(populate_existing=True)
+        ing = db.scalar(ing_stmt)
+        if ing is None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="ingredient_not_found",
+                    message=f"引用的食材「{title or ingredient_id}」不存在或已移除。",
+                    recovery_hint="请重新选择已有食材或取消勾选此项。",
+                    target_id=ingredient_id,
+                    operation_id=operation_id,
+                )
+            )
+            return
+        stmt = select(ShoppingListItem).where(
+            ShoppingListItem.family_id == family_id,
+            ShoppingListItem.ingredient_id == ingredient_id,
+            ShoppingListItem.done.is_(False),
+        )
+        if locked:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        existing = db.scalar(stmt)
+        if existing is not None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="warning",
+                    code="already_in_shopping_list",
+                    message=f"待买清单已有「{existing.title}」，确认时将自动合并数量。",
+                    recovery_hint="如需避免合并，可取消勾选或修改数量。",
+                    target_id=existing.id,
+                    operation_id=operation_id,
+                    current_row_version=int(existing.row_version),
+                    current_value=_shopping_item_current_value(existing),
+                )
+            )
+    elif food_id:
+        food_stmt = select(Food).where(
+            Food.family_id == family_id,
+            Food.id == food_id,
+            Food.archived_at.is_(None),
+        )
+        if locked:
+            food_stmt = food_stmt.with_for_update().execution_options(populate_existing=True)
+        food = db.scalar(food_stmt)
+        if food is None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="food_not_found",
+                    message=f"引用的食物「{title or food_id}」不存在或已移除。",
+                    recovery_hint="请重新选择已有食物或取消勾选此项。",
+                    target_id=food_id,
+                    operation_id=operation_id,
+                )
+            )
+            return
+        stmt = select(ShoppingListItem).where(
+            ShoppingListItem.family_id == family_id,
+            ShoppingListItem.food_id == food_id,
+            ShoppingListItem.done.is_(False),
+        )
+        if locked:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        existing = db.scalar(stmt)
+        if existing is not None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="warning",
+                    code="already_in_shopping_list",
+                    message=f"待买清单已有「{existing.title}」，确认时将自动合并数量。",
+                    recovery_hint="如需避免合并，可取消勾选或修改数量。",
+                    target_id=existing.id,
+                    operation_id=operation_id,
+                    current_row_version=int(existing.row_version),
+                    current_value=_shopping_item_current_value(existing),
+                )
+            )
+
+
+def run_draft_dry_run(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str | None,
+    conversation_id: str,
+    draft_type: str,
+    payload: dict[str, Any],
+    phase: str = "proposal",
+    locked: bool = False,
+) -> DryRunResult:
+    try:
+        normalized = normalize_ai_draft_payload(
+            db,
+            draft_type=draft_type,
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            payload=copy.deepcopy(payload),
+            phase=phase,
+        )
+    except (ValueError, AIConflictError) as exc:
+        code = str(getattr(exc, "code", "") or "validation_error")
+        return DryRunResult(
+            status="error",
+            normalized_payload=copy.deepcopy(payload) if isinstance(payload, dict) else {},
+            diagnostics=[
+                _diagnostic(
+                    severity="error",
+                    code=code,
+                    message=str(exc) or "草稿校验未通过",
+                    recovery_hint=str(getattr(exc, "recovery_hint", "") or "请修正该项内容或取消勾选后再试。"),
+                )
+            ],
+        )
+
+    diagnostics: list[dict[str, Any]] = []
+    if draft_type == "meal_plan":
+        diagnostics = _dry_run_meal_plan(db, family_id=family_id, payload=normalized, locked=locked)
+    elif draft_type == "shopping_list":
+        diagnostics = _dry_run_shopping_list(db, family_id=family_id, payload=normalized, locked=locked)
+
+    if any(item.get("severity") == "error" for item in diagnostics):
+        status = "error"
+    elif any(item.get("severity") == "warning" for item in diagnostics):
+        status = "warning"
+    else:
+        status = "valid"
+    return DryRunResult(status=status, normalized_payload=normalized, diagnostics=diagnostics)
+
+
+def _changeset_summary(drafts: list[AITaskDraft]) -> tuple[str, str]:
+    active = [d for d in drafts if normalize_draft_status(d.status) != DRAFT_CANCELLED]
+    meal_count = sum(1 for d in active if d.draft_type == "meal_plan")
+    shop_count = sum(1 for d in active if d.draft_type == "shopping_list")
+    if meal_count and shop_count:
+        title = "餐食计划与待买清单组合方案"
+    elif meal_count:
+        title = "餐食计划方案单"
+    elif shop_count:
+        title = "待买清单方案单"
+    else:
+        title = "组合方案单"
+    parts = [d.preview_summary for d in active if (d.preview_summary or "").strip()]
+    summary = "；".join(parts)[:500] if parts else f"共 {len(active)} 项待确认变更"
+    return title, summary
+
+
+def build_changeset_bundle_values(
+    changeset: AIRunChangeset,
+    drafts: list[AITaskDraft],
+) -> dict[str, Any]:
+    ordered = sorted(
+        [d for d in drafts if normalize_draft_status(d.status) != DRAFT_CANCELLED],
+        key=lambda d: (d.changeset_seq if d.changeset_seq is not None else 999999, d.id),
+    )
+    items: list[dict[str, Any]] = []
+    for index, draft in enumerate(ordered, start=1):
+        items.append(
+            {
+                "draftId": draft.id,
+                "draftVersion": int(draft.version or 1),
+                "seq": int(draft.changeset_seq or index),
+                "draftType": draft.draft_type,
+                "schemaVersion": draft.schema_version,
+                "previewSummary": draft.preview_summary,
+                "selected": bool(draft.selected_for_commit),
+                "dryRunStatus": draft.dry_run_status or "valid",
+                "dryRunDiagnostics": list(draft.dry_run_diagnostics or []),
+                "diagnostics": list(draft.dry_run_diagnostics or []),
+                "payload": copy.deepcopy(draft.payload),
+            }
+        )
+    return {
+        "changeset": {
+            "schemaVersion": CHANGESET_BUNDLE_V1,
+            "changesetId": changeset.id,
+            "changesetVersion": int(changeset.version or 1),
+            "bundleKind": changeset.bundle_kind,
+            "title": changeset.title,
+            "summary": changeset.summary,
+            "items": items,
+        }
+    }
+
+
+class StagingChangesetService:
+    """Manages active per-run Staging Changesets and unified approval packaging."""
+
+    @staticmethod
+    def find_active_staging_changeset(
+        db: Session,
+        *,
+        family_id: str,
+        run_id: str,
+    ) -> AIRunChangeset | None:
+        return db.scalar(
+            select(AIRunChangeset)
+            .where(
+                AIRunChangeset.family_id == family_id,
+                AIRunChangeset.run_id == run_id,
+                AIRunChangeset.status == "staging",
+            )
+            .order_by(AIRunChangeset.created_at.desc(), AIRunChangeset.id.desc())
+        )
+
+    @staticmethod
+    def load_changeset_drafts(
+        db: Session,
+        *,
+        family_id: str,
+        changeset_id: str,
+        include_cancelled: bool = False,
+        for_update: bool = False,
+    ) -> list[AITaskDraft]:
+        stmt = select(AITaskDraft).where(
+            AITaskDraft.family_id == family_id,
+            AITaskDraft.changeset_id == changeset_id,
+        )
+        # Always lock in deterministic id ASC order per Spec §3.6 global lock order.
+        stmt = stmt.order_by(AITaskDraft.id.asc())
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        rows = list(db.scalars(stmt))
+        if not include_cancelled:
+            rows = [row for row in rows if normalize_draft_status(row.status) != DRAFT_CANCELLED]
+        rows.sort(key=lambda d: (d.changeset_seq if d.changeset_seq is not None else 999999, d.id))
+        return rows
+
+    @classmethod
+    def get_or_create_active_changeset(
+        cls,
+        db: Session,
+        *,
+        family_id: str,
+        user_id: str,
+        conversation_id: str,
+        run_id: str,
+        message_id: str | None = None,
+        bundle_kind: str = BUNDLE_KIND_PLAN_AND_SHOPPING,
+        title: str = "",
+        summary: str = "",
+    ) -> AIRunChangeset:
+        existing = cls.find_active_staging_changeset(db, family_id=family_id, run_id=run_id)
+        if existing is not None:
+            if message_id and not existing.message_id:
+                existing.message_id = message_id
+            return existing
+        changeset_id = create_id("ai_changeset")
+        changeset = AIRunChangeset(
+            id=changeset_id,
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+            bundle_kind=bundle_kind,
+            title=title or "餐食计划与待买清单组合方案",
+            summary=summary,
+            status="staging",
+            version=1,
+            idempotency_key=f"cs-stage:{changeset_id}",
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add(changeset)
+        db.flush()
+        return changeset
+
+    @classmethod
+    def stage_draft_item(
+        cls,
+        db: Session,
+        *,
+        family_id: str,
+        user_id: str,
+        conversation_id: str,
+        run_id: str,
+        message_id: str | None,
+        draft_type: str,
+        payload: dict[str, Any],
+        schema_version: str | None = None,
+        source_tool_call_id: str | None = None,
+        tool_name: str = "",
+        bundle_kind: str = BUNDLE_KIND_PLAN_AND_SHOPPING,
+        temp_ref_key: str | None = None,
+        depends_on_refs: list[str] | None = None,
+    ) -> dict[str, Any]:
+        if bundle_kind == BUNDLE_KIND_PLAN_AND_SHOPPING and draft_type not in ALLOWED_V1_BUNDLE_DRAFT_TYPES:
+            raise ValueError(f"当前组合变更集仅支持餐食计划与购物清单，暂不支持：{draft_type}")
+        if not draft_operation_registry.supports(draft_type):
+            raise ValueError(f"暂不支持的草稿类型：{draft_type}")
+
+        # Idempotent replay on `(family_id, source_run_id, source_tool_call_id)`
+        # without gap-locking a miss.
+        if source_tool_call_id:
+            existing_draft = db.scalar(
+                select(AITaskDraft).where(
+                    AITaskDraft.family_id == family_id,
+                    AITaskDraft.source_run_id == run_id,
+                    AITaskDraft.source_tool_call_id == source_tool_call_id,
+                )
+            )
+            if existing_draft is not None and existing_draft.changeset_id:
+                existing_cs = db.get(AIRunChangeset, existing_draft.changeset_id)
+                active_drafts = cls.load_changeset_drafts(
+                    db,
+                    family_id=family_id,
+                    changeset_id=existing_draft.changeset_id,
+                )
+                return {
+                    "staged": True,
+                    "replayed": True,
+                    "changesetId": existing_draft.changeset_id,
+                    "changesetVersion": int(existing_cs.version if existing_cs is not None else 1),
+                    "itemDraftId": existing_draft.id,
+                    "seq": int(existing_draft.changeset_seq or 1),
+                    "draftType": existing_draft.draft_type,
+                    "previewSummary": existing_draft.preview_summary,
+                    "dryRunStatus": existing_draft.dry_run_status or "valid",
+                    "diagnostics": list(existing_draft.dry_run_diagnostics or []),
+                    "itemCount": len(active_drafts),
+                }
+
+        changeset = cls.get_or_create_active_changeset(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+            bundle_kind=bundle_kind,
+        )
+        dry_run = run_draft_dry_run(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            draft_type=draft_type,
+            payload=payload,
+            phase="proposal",
+            locked=False,
+        )
+        resolved_payload = dry_run.normalized_payload
+        preview_summary = (
+            draft_preview_summary(draft_type, resolved_payload)
+            if dry_run.status != "error"
+            else f"{draft_type} 草稿（需修正）"
+        )
+        resolved_schema_version = (
+            str(schema_version or resolved_payload.get("schemaVersion") or f"{draft_type}.v1").strip()
+        )
+        max_seq = db.scalar(
+            select(func.max(AITaskDraft.changeset_seq)).where(
+                AITaskDraft.family_id == family_id,
+                AITaskDraft.changeset_id == changeset.id,
+            )
+        )
+        next_seq = int(max_seq or 0) + 1
+        draft_id = create_id("ai_draft")
+        draft = AITaskDraft(
+            id=draft_id,
+            family_id=family_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            source_run_id=run_id,
+            draft_type=draft_type,
+            schema_version=resolved_schema_version,
+            payload=jsonable_encoder(resolved_payload),
+            payload_hash=derive_draft_payload_hash(resolved_payload),
+            preview_summary=preview_summary,
+            status=DRAFT_PENDING_CONFIRMATION,
+            version=1,
+            execution_route="manual_confirmation",
+            idempotency_key=f"cs-draft:{draft_id}",
+            ai_metadata={
+                "toolName": tool_name,
+                **({"sourceToolCallId": source_tool_call_id} if source_tool_call_id else {}),
+                "stagedInChangeset": True,
+                "changesetId": changeset.id,
+            },
+            validation_errors=[d for d in dry_run.diagnostics if d.get("severity") == "error"],
+            changeset_id=changeset.id,
+            changeset_seq=next_seq,
+            source_tool_call_id=source_tool_call_id,
+            temp_ref_key=temp_ref_key,
+            depends_on_refs=list(depends_on_refs or []),
+            dry_run_status=dry_run.status,
+            dry_run_diagnostics=jsonable_encoder(dry_run.diagnostics),
+            selected_for_commit=True,
+            expires_at=utcnow() + timedelta(hours=24),
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add(draft)
+        db.flush()
+
+        all_drafts = cls.load_changeset_drafts(db, family_id=family_id, changeset_id=changeset.id)
+        changeset.version = int(changeset.version or 1) + 1
+        changeset.title, changeset.summary = _changeset_summary(all_drafts)
+        changeset.updated_by = user_id
+        db.flush()
+
+        return {
+            "staged": True,
+            "replayed": False,
+            "changesetId": changeset.id,
+            "changesetVersion": int(changeset.version),
+            "itemDraftId": draft.id,
+            "seq": next_seq,
+            "draftType": draft.draft_type,
+            "previewSummary": draft.preview_summary,
+            "dryRunStatus": dry_run.status,
+            "diagnostics": list(dry_run.diagnostics),
+            "itemCount": len(all_drafts),
+        }
+
+    @classmethod
+    def update_staged_item(
+        cls,
+        db: Session,
+        *,
+        family_id: str,
+        user_id: str,
+        run_id: str,
+        item_draft_id: str | None = None,
+        seq: int | None = None,
+        draft_type: str | None = None,
+        payload: dict[str, Any] | None = None,
+        selected_for_commit: bool | None = None,
+    ) -> dict[str, Any]:
+        changeset = cls.find_active_staging_changeset(db, family_id=family_id, run_id=run_id)
+        if changeset is None:
+            raise LookupError("当前运行没有活跃的暂存变更篮。")
+        drafts = cls.load_changeset_drafts(db, family_id=family_id, changeset_id=changeset.id)
+        target = cls._resolve_staged_target(
+            drafts,
+            item_draft_id=item_draft_id,
+            seq=seq,
+            draft_type=draft_type,
+        )
+        next_payload = payload if isinstance(payload, dict) else dict(target.payload or {})
+        dry_run = run_draft_dry_run(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=target.conversation_id,
+            draft_type=target.draft_type,
+            payload=next_payload,
+            phase="proposal",
+            locked=False,
+        )
+        target.payload = jsonable_encoder(dry_run.normalized_payload)
+        target.payload_hash = derive_draft_payload_hash(dry_run.normalized_payload)
+        target.preview_summary = (
+            draft_preview_summary(target.draft_type, dry_run.normalized_payload)
+            if dry_run.status != "error"
+            else f"{target.draft_type} 草稿（需修正）"
+        )
+        target.dry_run_status = dry_run.status
+        target.dry_run_diagnostics = jsonable_encoder(dry_run.diagnostics)
+        target.validation_errors = [d for d in dry_run.diagnostics if d.get("severity") == "error"]
+        if selected_for_commit is not None:
+            target.selected_for_commit = bool(selected_for_commit)
+        target.version = int(target.version or 1) + 1
+        target.updated_by = user_id
+
+        changeset.version = int(changeset.version or 1) + 1
+        changeset.title, changeset.summary = _changeset_summary(drafts)
+        changeset.updated_by = user_id
+        db.flush()
+
+        return {
+            "updated": True,
+            "changesetId": changeset.id,
+            "changesetVersion": int(changeset.version),
+            "itemDraftId": target.id,
+            "itemDraftVersion": int(target.version),
+            "seq": int(target.changeset_seq or 1),
+            "draftType": target.draft_type,
+            "previewSummary": target.preview_summary,
+            "selected": bool(target.selected_for_commit),
+            "dryRunStatus": dry_run.status,
+            "diagnostics": list(dry_run.diagnostics),
+            "itemCount": len(drafts),
+        }
+
+    @classmethod
+    def remove_staged_item(
+        cls,
+        db: Session,
+        *,
+        family_id: str,
+        user_id: str,
+        run_id: str,
+        item_draft_id: str | None = None,
+        seq: int | None = None,
+    ) -> dict[str, Any]:
+        changeset = cls.find_active_staging_changeset(db, family_id=family_id, run_id=run_id)
+        if changeset is None:
+            raise LookupError("当前运行没有活跃的暂存变更篮。")
+        drafts = cls.load_changeset_drafts(db, family_id=family_id, changeset_id=changeset.id)
+        target = cls._resolve_staged_target(
+            drafts,
+            item_draft_id=item_draft_id,
+            seq=seq,
+            draft_type=None,
+        )
+        target.status = DRAFT_CANCELLED
+        target.selected_for_commit = False
+        target.updated_by = user_id
+        remaining = [d for d in drafts if d.id != target.id]
+        changeset.version = int(changeset.version or 1) + 1
+        changeset.title, changeset.summary = _changeset_summary(remaining)
+        changeset.updated_by = user_id
+        db.flush()
+
+        return {
+            "removed": True,
+            "changesetId": changeset.id,
+            "changesetVersion": int(changeset.version),
+            "itemDraftId": target.id,
+            "remainingItemCount": len(remaining),
+        }
+
+    @classmethod
+    def submit_changeset_for_approval(
+        cls,
+        db: Session,
+        *,
+        family_id: str,
+        user_id: str,
+        conversation_id: str,
+        run_id: str,
+        message_id: str | None = None,
+        title: str | None = None,
+        summary: str | None = None,
+    ) -> tuple[AIRunChangeset, AIApprovalRequest, list[AITaskDraft]]:
+        """Package the run's active staging changeset into ONE unified AIApprovalRequest.
+
+        Strictly follows Spec §3.6 lock order:
+          AIAgentRun -> AIConversation -> AIRunChangeset -> AITaskDraft (id ASC)
+        """
+        if run_id:
+            lock_run_for_transition(db, family_id=family_id, run_id=run_id)
+
+        try:
+            conversation = db.scalar(
+                select(AIConversation)
+                .where(
+                    AIConversation.id == conversation_id,
+                    AIConversation.family_id == family_id,
+                )
+                .with_for_update()
+            )
+            if conversation is None:
+                raise LookupError("会话不存在")
+
+            changeset = db.scalar(
+                select(AIRunChangeset)
+                .where(
+                    AIRunChangeset.family_id == family_id,
+                    AIRunChangeset.run_id == run_id,
+                    AIRunChangeset.status.in_({"staging", "pending_approval"}),
+                )
+                .order_by(AIRunChangeset.created_at.desc(), AIRunChangeset.id.desc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        except OperationalError as exc:
+            if is_database_lock_conflict(exc):
+                raise AIConflictError("组合方案单正在打包，请稍后刷新。") from exc
+            raise
+
+        if changeset is None:
+            raise ValueError("当前没有待提交的暂存变更篮，请先生成餐食计划或待买清单草稿。")
+
+        # Idempotent return if already packaged into pending_approval.
+        if changeset.status == "pending_approval" and changeset.approval_request_id:
+            existing_approval = db.get(AIApprovalRequest, changeset.approval_request_id)
+            if existing_approval is not None:
+                existing_drafts = cls.load_changeset_drafts(
+                    db,
+                    family_id=family_id,
+                    changeset_id=changeset.id,
+                    for_update=True,
+                )
+                return changeset, existing_approval, existing_drafts
+
+        drafts = cls.load_changeset_drafts(
+            db,
+            family_id=family_id,
+            changeset_id=changeset.id,
+            for_update=True,
+        )
+        if not drafts:
+            raise ValueError("当前暂存变更篮为空，请先暂存至少一项草稿。")
+
+        resolved_message_id = message_id or changeset.message_id
+        if not resolved_message_id:
+            assistant_msg = db.scalar(
+                select(AIMessage)
+                .where(
+                    AIMessage.family_id == family_id,
+                    AIMessage.conversation_id == conversation_id,
+                    AIMessage.run_id == run_id,
+                    AIMessage.role == "assistant",
+                )
+                .order_by(AIMessage.timeline_position.desc(), AIMessage.id.desc())
+            )
+            if assistant_msg is not None:
+                resolved_message_id = assistant_msg.id
+
+        for draft in drafts:
+            dry_run = run_draft_dry_run(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                draft_type=draft.draft_type,
+                payload=dict(draft.payload or {}),
+                phase="approval",
+                locked=True,
+            )
+            draft.payload = jsonable_encoder(dry_run.normalized_payload)
+            draft.payload_hash = derive_draft_payload_hash(dry_run.normalized_payload)
+            draft.dry_run_status = dry_run.status
+            draft.dry_run_diagnostics = jsonable_encoder(dry_run.diagnostics)
+            draft.validation_errors = [d for d in dry_run.diagnostics if d.get("severity") == "error"]
+            if dry_run.status != "error":
+                draft.preview_summary = draft_preview_summary(draft.draft_type, dry_run.normalized_payload)
+            if resolved_message_id:
+                draft.message_id = resolved_message_id
+            draft.source_run_id = run_id
+
+        auto_title, auto_summary = _changeset_summary(drafts)
+        changeset.title = (title or "").strip() or auto_title
+        changeset.summary = (summary or "").strip() or auto_summary
+        if resolved_message_id:
+            changeset.message_id = resolved_message_id
+
+        initial_values = build_changeset_bundle_values(changeset, drafts)
+        approval = AIApprovalRequest(
+            id=create_id("ai_approval"),
+            family_id=family_id,
+            conversation_id=conversation_id,
+            message_id=resolved_message_id,
+            run_id=run_id,
+            draft_id=None,
+            draft_version=None,
+            draft_schema_version=None,
+            changeset_id=changeset.id,
+            changeset_version=int(changeset.version or 1),
+            approval_type=CHANGESET_APPROVAL_TYPE_V1,
+            status="pending",
+            request_payload={
+                "title": changeset.title,
+                "instruction": "请核对以下餐食计划与待买清单，可取消勾选或微调后一次确认执行。",
+                "approveLabel": "确认执行组合方案",
+                "rejectLabel": "暂不执行",
+                "requireRejectComment": False,
+                "bundleKind": changeset.bundle_kind,
+            },
+            field_schema=[
+                {
+                    "name": "changeset",
+                    "label": "组合方案单",
+                    "type": "object",
+                    "widget": "changeset_bundle_editor",
+                    "required": True,
+                }
+            ],
+            initial_values=jsonable_encoder(initial_values),
+            submitted_values={},
+            expires_at=utcnow() + timedelta(hours=24),
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        db.add(approval)
+        db.flush()
+
+        changeset.status = "pending_approval"
+        changeset.approval_request_id = approval.id
+        changeset.updated_by = user_id
+        db.flush()
+
+        if resolved_message_id:
+            AITimelineService(db).upsert_part(
+                family_id=family_id,
+                conversation_id=conversation_id,
+                message_id=resolved_message_id,
+                run_id=run_id,
+                part={
+                    "id": f"approval-part-{approval.id}",
+                    "type": "approval_request",
+                    "approval": jsonable_encoder(serialize_ai_approval_request(approval)),
+                },
+                created_by=user_id,
+            )
+
+        return changeset, approval, drafts
+
+    @classmethod
+    def summarize_active_changeset(
+        cls,
+        db: Session,
+        *,
+        family_id: str,
+        run_id: str,
+    ) -> dict[str, Any] | None:
+        changeset = cls.find_active_staging_changeset(db, family_id=family_id, run_id=run_id)
+        if changeset is None:
+            return None
+        drafts = cls.load_changeset_drafts(db, family_id=family_id, changeset_id=changeset.id)
+        return {
+            "changesetId": changeset.id,
+            "version": int(changeset.version or 1),
+            "status": changeset.status,
+            "bundleKind": changeset.bundle_kind,
+            "title": changeset.title,
+            "itemCount": len(drafts),
+            "items": [
+                {
+                    "draftId": d.id,
+                    "seq": int(d.changeset_seq or idx),
+                    "draftType": d.draft_type,
+                    "previewSummary": d.preview_summary,
+                    "dryRunStatus": d.dry_run_status or "valid",
+                    "selected": bool(d.selected_for_commit),
+                }
+                for idx, d in enumerate(drafts, start=1)
+            ],
+        }
+
+    @staticmethod
+    def _resolve_staged_target(
+        drafts: list[AITaskDraft],
+        *,
+        item_draft_id: str | None,
+        seq: int | None,
+        draft_type: str | None,
+    ) -> AITaskDraft:
+        if item_draft_id:
+            for d in drafts:
+                if d.id == item_draft_id:
+                    return d
+            raise LookupError(f"暂存变更篮中不存在草稿项：{item_draft_id}")
+        if seq is not None:
+            for d in drafts:
+                if d.changeset_seq == seq:
+                    return d
+            raise LookupError(f"暂存变更篮中不存在序号为 {seq} 的草稿项。")
+        if draft_type:
+            matching = [d for d in drafts if d.draft_type == draft_type]
+            if len(matching) == 1:
+                return matching[0]
+            if len(matching) > 1:
+                raise ValueError(f"变更篮中存在多条 {draft_type} 草稿，请明确指定 itemDraftId 或 seq。")
+        raise ValueError("请指定要操作的暂存草稿 itemDraftId 或 seq。")
