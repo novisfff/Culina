@@ -235,6 +235,7 @@ def revoke_all_user_sessions(
                 AuthSession.revoked_at.is_(None),
             )
             .order_by(AuthSession.id.asc())
+            .execution_options(populate_existing=True)
             .with_for_update()
         )
     )

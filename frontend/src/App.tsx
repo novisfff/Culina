@@ -820,7 +820,7 @@ function App() {
     return (
       <ForcePasswordChangeModal
         currentUser={user}
-        onLogout={handleLogout}
+        onLogout={logout}
       />
     );
   }

@@ -587,6 +587,9 @@ describe('FamilySettings member lifecycle and dietary context', () => {
 
     expect(view.querySelector('.member-lifecycle-card')).not.toBeNull();
     expect(view.querySelector('.family-lifecycle-temp-password-code')?.textContent).toBe('Temp-9876-Abcd');
+    // Lifecycle/danger action buttons must satisfy >= 44px touch targets (no button-compact)
+    const dangerRemoveBtn = buttonByText(view, '移除成员');
+    expect(dangerRemoveBtn.classList.contains('button-compact')).toBe(false);
 
     // Clicking 停用账号 opens ConfirmDialog and confirming calls onDisableMember
     act(() => buttonByText(view, '停用账号').click());
@@ -595,6 +598,33 @@ describe('FamilySettings member lifecycle and dietary context', () => {
       buttonByText(view, '确认停用').click();
     });
     expect(onDisableMember).toHaveBeenCalledWith('user-2');
+
+    // Failed custom password reset preserves custom password input
+    const failingReset = vi.fn().mockResolvedValue(false);
+    rerenderSettings({
+      overlayMode: 'member',
+      isOwner: true,
+      currentUser: {
+        id: 'user-1',
+        username: 'owner_a',
+        display_name: '主理人',
+        avatar_seed: '主理人',
+      },
+      editingMember: otherMember,
+      onResetMemberPassword: failingReset,
+    });
+    const tempPwInput = view.querySelector<HTMLInputElement>('input[name="resetMemberPassword"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(tempPwInput, 'MyCustomTemp99');
+      tempPwInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => buttonByText(view, '重置密码').click());
+    await act(async () => {
+      buttonByText(view, '确认重置密码').click();
+    });
+    expect(failingReset).toHaveBeenCalledWith('user-2', 'MyCustomTemp99');
+    expect(tempPwInput.value).toBe('MyCustomTemp99');
 
     // Editing self hides lifecycle controls
     rerenderSettings({

@@ -159,6 +159,40 @@ def _is_sqlite_static_pool(bind: object) -> bool:
     )
 
 
+def _verify_live_ws_auth_sync(
+    session_factory: Callable[[], Session],
+    *,
+    auth_session_id: str | None,
+    user_id: str,
+    family_id: str,
+) -> tuple[int, str] | None:
+    """Re-check auth session, active membership, and must_change_password in a short DB session.
+
+    Returns ``None`` when the caller is still authorized, or ``(ws_close_code, user_message)``
+    when the session/member has been revoked, disabled, removed, or flagged for forced password change.
+    """
+    with session_factory() as check_db:
+        if auth_session_id is not None:
+            if (
+                get_active_auth_session(
+                    check_db,
+                    session_id=auth_session_id,
+                    user_id=user_id,
+                )
+                is None
+            ):
+                return 4401, "登录已失效，请重新登录"
+        live_user = get_user_by_id(check_db, user_id)
+        live_membership = get_active_membership(check_db, user_id)
+        if live_user is None or live_membership is None:
+            return 4401, "账号或家庭成员身份已失效，请重新登录"
+        if getattr(live_user, "must_change_password", False):
+            return 4403, "请先修改密码后再继续使用"
+        if live_membership.family_id != family_id:
+            return 4403, "家庭权限已变更，请重新连接"
+    return None
+
+
 def _session_factory_for_db(db: Session) -> tuple[Callable[[], Session], bool]:
     get_bind = getattr(db, "get_bind", None)
     if not callable(get_bind):
@@ -493,6 +527,22 @@ async def cooking_realtime_session_ws(
         # long-lived WebSocket never pins a pooled SQLAlchemy connection.
         db.close()
 
+    async def _verify_live_ws_auth() -> tuple[int, str] | None:
+        if is_sqlite_static_pool:
+            return _verify_live_ws_auth_sync(
+                ws_session_factory,
+                auth_session_id=claims.auth_session_id,
+                user_id=user_id,
+                family_id=family_id,
+            )
+        return await asyncio.to_thread(
+            _verify_live_ws_auth_sync,
+            ws_session_factory,
+            auth_session_id=claims.auth_session_id,
+            user_id=user_id,
+            family_id=family_id,
+        )
+
     def _resolve_realtime_provider_sync():
         with ws_session_factory() as stt_db:
             return AIAudioService(
@@ -713,6 +763,15 @@ async def cooking_realtime_session_ws(
                 await cancel_current_turn(reason="client_cancel")
                 await send_json({"type": "turn_cancelled", "turn_id": str(event.get("turn_id") or "")})
             elif event_type in {"audio_chunk_done", "user_transcript_done"}:
+                auth_failure = await _verify_live_ws_auth()
+                if auth_failure is not None:
+                    close_code, error_message = auth_failure
+                    disconnect_reason = "auth_revoked"
+                    await teardown_session(reason="auth_revoked", notify_client=True)
+                    await send_json({"type": "error", "message": error_message})
+                    socket_closed = True
+                    await websocket.close(code=close_code)
+                    return
                 if utcnow() >= session.expires_at:
                     disconnect_reason = "session_expired"
                     await teardown_session(reason="session_expired", notify_client=True)

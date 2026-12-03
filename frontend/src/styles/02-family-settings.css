@@ -2124,7 +2124,7 @@
   }
 }
 
-.family-member-dietary-meta {
+.family-member-copy .family-member-dietary-meta {
   display: block;
   margin-top: var(--space-1);
   color: var(--text-soft);

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import ActivityAction, ActivityHighlightKind, MembershipStatus, UserRole
+from app.core.security import get_password_hash
 from app.models.domain import Membership, User
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.auth_credentials import admin_reset_user_password, generate_temporary_password
@@ -48,6 +49,24 @@ def _lock_family_memberships(db: Session, *, family_id: str) -> list[Membership]
             .execution_options(populate_existing=True)
         )
     )
+
+
+def lock_family_memberships_for_owner(
+    db: Session,
+    *,
+    family_id: str,
+    actor_user_id: str,
+) -> list[Membership]:
+    """Lock all family memberships in PK order and re-verify actor is still an active Owner."""
+    memberships = _lock_family_memberships(db, family_id=family_id)
+    actor_membership = next((item for item in memberships if item.user_id == actor_user_id), None)
+    if (
+        actor_membership is None
+        or actor_membership.status != MembershipStatus.ACTIVE
+        or actor_membership.role != UserRole.OWNER
+    ):
+        raise MemberLifecyclePermissionError("Owner permission required")
+    return memberships
 
 
 def _resolve_actor_and_target(
@@ -253,6 +272,14 @@ def reset_member_password(
     new_password: str | None = None,
 ) -> ResetMemberPasswordResult:
     """Reset a family member's password, flag must_change_password=True, and revoke all sessions."""
+    # Precompute bcrypt hash BEFORE acquiring family-wide Membership locks.
+    generated_password: str | None = None
+    effective_password = new_password if isinstance(new_password, str) and new_password.strip() else None
+    if effective_password is None:
+        generated_password = generate_temporary_password()
+        effective_password = generated_password
+    precomputed_hash = get_password_hash(effective_password)
+
     memberships = _lock_family_memberships(db, family_id=family_id)
     _, target = _resolve_actor_and_target(
         memberships,
@@ -267,16 +294,10 @@ def reset_member_password(
     if target.status == MembershipStatus.REMOVED:
         raise MemberLifecycleConflictError("member_removed", "该成员已被移除，无法重置密码")
 
-    generated_password: str | None = None
-    effective_password = new_password if isinstance(new_password, str) and new_password.strip() else None
-    if effective_password is None:
-        generated_password = generate_temporary_password()
-        effective_password = generated_password
-
     updated = admin_reset_user_password(
         db,
         user_id=target.user_id,
-        new_password=effective_password,
+        precomputed_password_hash=precomputed_hash,
         must_change_password=True,
         actor_user_id=actor_user_id,
         reason="owner_password_reset",

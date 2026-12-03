@@ -31,6 +31,7 @@ from app.services.member_lifecycle import (
     MemberLifecyclePermissionError,
     disable_member as disable_member_record,
     enable_member as enable_member_record,
+    lock_family_memberships_for_owner,
     remove_member as remove_member_record,
     reset_member_password as reset_member_password_record,
     transfer_ownership as transfer_ownership_record,
@@ -139,6 +140,16 @@ def create_member(
     user, membership = auth
     if payload.role.name == "OWNER" and payload.role != membership.role:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Members cannot promote to owner")
+    # Precompute bcrypt hash outside family Membership row locks.
+    password_hash = get_password_hash(payload.password)
+    try:
+        lock_family_memberships_for_owner(
+            db,
+            family_id=membership.family_id,
+            actor_user_id=user.id,
+        )
+    except MemberLifecyclePermissionError as exc:
+        _raise_member_lifecycle_http_error(exc)
     if get_user_by_username(db, payload.username):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already exists")
 
@@ -157,7 +168,7 @@ def create_member(
     credential = UserCredential(
         id=create_id("credential"),
         user_id=member_user.id,
-        password_hash=get_password_hash(payload.password),
+        password_hash=password_hash,
     )
     member_membership = Membership(
         id=create_id("membership"),
@@ -202,13 +213,15 @@ def update_member(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    member_membership = db.scalar(
-        select(Membership)
-        .options(selectinload(Membership.user))
-        .where(Membership.family_id == membership.family_id, Membership.user_id == member_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    try:
+        family_memberships = lock_family_memberships_for_owner(
+            db,
+            family_id=membership.family_id,
+            actor_user_id=user.id,
+        )
+    except MemberLifecyclePermissionError as exc:
+        _raise_member_lifecycle_http_error(exc)
+    member_membership = next((item for item in family_memberships if item.user_id == member_id), None)
     if member_membership is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
     if member_membership.status == MembershipStatus.REMOVED:
@@ -216,7 +229,14 @@ def update_member(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "member_removed", "message": "该成员已被移除，无法编辑"},
         )
-    member_user = member_membership.user
+    member_user = db.scalar(
+        select(User)
+        .where(User.id == member_membership.user_id)
+        .execution_options(populate_existing=True)
+        .with_for_update()
+    )
+    if member_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
     display_name = payload.display_name.strip()
     if not display_name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Display name is required")

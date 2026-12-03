@@ -132,9 +132,19 @@ export function buildMealEnrichmentRecordPayload(args: {
   };
 }
 
+function sameParticipantSet(left: string[], right: string[]): boolean {
+  const leftSet = new Set(left.map((id) => id.trim()).filter(Boolean));
+  const rightSet = new Set(right.map((id) => id.trim()).filter(Boolean));
+  if (leftSet.size !== rightSet.size) return false;
+  for (const id of leftSet) {
+    if (!rightSet.has(id)) return false;
+  }
+  return true;
+}
+
 export function buildUpdateMealLogPayload(args: {
   meal: MealLog;
-  participants: string[];
+  participants?: string[];
   notes: string;
   entryRatings: Record<string, string>;
   mediaIds?: string[];
@@ -157,10 +167,12 @@ export function buildUpdateMealLogPayload(args: {
     .map((entry) => entry.rating)
     .filter((rating): rating is number => rating !== null);
   const averageRating = ratedValues.length > 0 ? ratedValues.reduce((sum, rating) => sum + rating, 0) / ratedValues.length : null;
+  const participantsChanged = args.participants !== undefined
+    && !sameParticipantSet(args.participants, args.meal.participant_user_ids);
 
   return {
     expected_row_version: args.expectedRowVersion ?? args.meal.row_version,
-    participant_user_ids: args.participants,
+    ...(participantsChanged ? { participant_user_ids: args.participants } : {}),
     notes: args.notes.trim(),
     mood: averageRating == null
       ? (changedFoodEntryRatings.length > 0 ? '' : args.meal.mood)

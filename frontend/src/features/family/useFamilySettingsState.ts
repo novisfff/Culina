@@ -142,6 +142,8 @@ export function useFamilySettingsState(input: {
   const [memberEditFormError, setMemberEditFormError] = useState<string | null>(null);
   const [memberLifecycleError, setMemberLifecycleError] = useState<string | null>(null);
   const [resetPasswordResult, setResetPasswordResult] = useState<ResetMemberPasswordResponse | null>(null);
+  const [profileDietaryDirty, setProfileDietaryDirty] = useState({ preferences: false, avoidances: false });
+  const [memberDietaryDirty, setMemberDietaryDirty] = useState({ preferences: false, avoidances: false });
   const [isProfileAvatarPromptOpen, setIsProfileAvatarPromptOpen] = useState(false);
   const [isFamilyImagePromptOpen, setIsFamilyImagePromptOpen] = useState(false);
   const profileImagePayload = buildProfileImagePayload(profileForm, input.membershipRole ?? 'Member');
@@ -160,54 +162,42 @@ export function useFamilySettingsState(input: {
 
   const createMemberMutation = useMutation({
     mutationFn: api.createMember,
-    onSuccess: () => {
-      invalidateAfterMemberChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
   });
   const updateProfileMutation = useMutation({
     mutationFn: api.updateMe,
-    onSuccess: () => {
-      invalidateAfterProfileChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterProfileChanged(queryClient),
   });
   const updateMemberMutation = useMutation({
     mutationFn: ({ memberId, payload }: { memberId: string; payload: Parameters<typeof api.updateMember>[1] }) =>
       api.updateMember(memberId, payload),
-    onSuccess: () => {
-      invalidateAfterProfileChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterProfileChanged(queryClient),
   });
   const disableMemberMutation = useMutation({
     mutationFn: (memberId: string) => api.disableMember(memberId),
-    onSuccess: () => {
-      invalidateAfterMemberChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
   });
   const enableMemberMutation = useMutation({
     mutationFn: (memberId: string) => api.enableMember(memberId),
-    onSuccess: () => {
-      invalidateAfterMemberChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
   });
   const removeMemberMutation = useMutation({
     mutationFn: (memberId: string) => api.removeMember(memberId),
-    onSuccess: () => {
-      invalidateAfterMemberChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
   });
   const transferOwnershipMutation = useMutation({
     mutationFn: (memberId: string) => api.transferOwnership(memberId),
-    onSuccess: () => {
-      invalidateAfterMemberChanged(queryClient);
-      invalidateAfterFamilyChanged(queryClient);
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateAfterMemberChanged(queryClient),
+        invalidateAfterFamilyChanged(queryClient),
+      ]);
     },
   });
   const resetMemberPasswordMutation = useMutation({
     mutationFn: ({ memberId, newPassword }: { memberId: string; newPassword?: string }) =>
       api.resetMemberPassword(memberId, newPassword ? { new_password: newPassword } : {}),
-    onSuccess: () => {
-      invalidateAfterMemberChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
   });
   const updatePasswordMutation = useMutation({
     mutationFn: api.updatePassword,
@@ -225,6 +215,7 @@ export function useFamilySettingsState(input: {
   useEffect(() => {
     if (!input.user) return;
     setProfileForm(createProfileForm(input.user, input.membership));
+    setProfileDietaryDirty({ preferences: false, avoidances: false });
   }, [
     input.user?.id,
     input.user?.display_name,
@@ -259,6 +250,7 @@ export function useFamilySettingsState(input: {
 
   function openMemberEdit(member: Member) {
     setMemberEditForm(createMemberEditForm(member));
+    setMemberDietaryDirty({ preferences: false, avoidances: false });
     setMemberEditFormError(null);
     setMemberLifecycleError(null);
     setResetPasswordResult(null);
@@ -266,11 +258,17 @@ export function useFamilySettingsState(input: {
   }
 
   function setControlledOverlayMode(mode: FamilyOverlayMode) {
+    if (mode === 'profile' && input.user) {
+      setProfileForm(createProfileForm(input.user, input.membership));
+      setProfileDietaryDirty({ preferences: false, avoidances: false });
+    }
     if (mode === null) {
       setProfileFormError(null);
       setMemberEditFormError(null);
       setMemberLifecycleError(null);
       setResetPasswordResult(null);
+      setProfileDietaryDirty({ preferences: false, avoidances: false });
+      setMemberDietaryDirty({ preferences: false, avoidances: false });
     }
     setOverlayMode(mode);
   }
@@ -306,9 +304,15 @@ export function useFamilySettingsState(input: {
   async function submitProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!profileForm.displayName.trim()) return;
-    const foodPreferences = tokenizeFamilyFoodContext(profileForm.foodPreferences ?? '');
-    const foodAvoidances = tokenizeFamilyFoodContext(profileForm.foodAvoidances ?? '');
-    const validationError = validateFamilyFoodContext(foodPreferences) ?? validateFamilyFoodContext(foodAvoidances);
+    const foodPreferences = profileDietaryDirty.preferences
+      ? tokenizeFamilyFoodContext(profileForm.foodPreferences ?? '')
+      : undefined;
+    const foodAvoidances = profileDietaryDirty.avoidances
+      ? tokenizeFamilyFoodContext(profileForm.foodAvoidances ?? '')
+      : undefined;
+    const validationError =
+      (foodPreferences ? validateFamilyFoodContext(foodPreferences) : null)
+      ?? (foodAvoidances ? validateFamilyFoodContext(foodAvoidances) : null);
     if (validationError) {
       setProfileFormError(validationError);
       return;
@@ -322,8 +326,8 @@ export function useFamilySettingsState(input: {
         avatar_seed: profileForm.displayName.trim(),
         avatar_media_id: getMediaIds(profileForm.avatarImages)[0] ?? null,
         pending_image_job_id: getPendingImageJobId(profileForm.avatarImages),
-        food_preferences: foodPreferences,
-        food_avoidances: foodAvoidances,
+        ...(foodPreferences !== undefined ? { food_preferences: foodPreferences } : {}),
+        ...(foodAvoidances !== undefined ? { food_avoidances: foodAvoidances } : {}),
       });
       closeOverlay();
     } catch (reason) {
@@ -334,9 +338,15 @@ export function useFamilySettingsState(input: {
   async function submitMemberEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!input.isOwner || !memberEditForm.memberId || !memberEditForm.displayName.trim()) return;
-    const foodPreferences = tokenizeFamilyFoodContext(memberEditForm.foodPreferences ?? '');
-    const foodAvoidances = tokenizeFamilyFoodContext(memberEditForm.foodAvoidances ?? '');
-    const validationError = validateFamilyFoodContext(foodPreferences) ?? validateFamilyFoodContext(foodAvoidances);
+    const foodPreferences = memberDietaryDirty.preferences
+      ? tokenizeFamilyFoodContext(memberEditForm.foodPreferences ?? '')
+      : undefined;
+    const foodAvoidances = memberDietaryDirty.avoidances
+      ? tokenizeFamilyFoodContext(memberEditForm.foodAvoidances ?? '')
+      : undefined;
+    const validationError =
+      (foodPreferences ? validateFamilyFoodContext(foodPreferences) : null)
+      ?? (foodAvoidances ? validateFamilyFoodContext(foodAvoidances) : null);
     if (validationError) {
       setMemberEditFormError(validationError);
       return;
@@ -349,8 +359,8 @@ export function useFamilySettingsState(input: {
           display_name: memberEditForm.displayName.trim(),
           email: memberEditForm.email.trim() || null,
           phone: memberEditForm.phone.trim() || null,
-          food_preferences: foodPreferences,
-          food_avoidances: foodAvoidances,
+          ...(foodPreferences !== undefined ? { food_preferences: foodPreferences } : {}),
+          ...(foodAvoidances !== undefined ? { food_avoidances: foodAvoidances } : {}),
         },
       });
       closeOverlay();
@@ -413,17 +423,25 @@ export function useFamilySettingsState(input: {
     }
   }
 
-  async function resetMemberPassword(memberId: string, newPassword?: string) {
-    if (!input.isOwner) return;
+  async function resetMemberPassword(memberId: string, newPassword?: string): Promise<boolean> {
+    if (!input.isOwner) return false;
     setMemberLifecycleError(null);
     try {
       const result = await resetMemberPasswordMutation.mutateAsync({ memberId, newPassword });
       setResetPasswordResult(result);
-      input.showNotice({ tone: 'success', title: '密码已重置', message: '请复制下方一次性临时密码并告知成员。' });
+      input.showNotice({
+        tone: 'success',
+        title: '密码已重置',
+        message: result.temporary_password
+          ? '请复制下方一次性临时密码并告知成员。'
+          : '已使用自定义临时密码完成重置，该成员现有会话已吊销。',
+      });
+      return true;
     } catch (reason) {
       const message = formatApiError(reason, '重置成员密码失败');
       setMemberLifecycleError(message);
       input.showNotice({ tone: 'danger', title: '重置成员密码失败', message });
+      return false;
     }
   }
 
@@ -484,11 +502,19 @@ export function useFamilySettingsState(input: {
 
   function updateProfileForm(form: ProfileFormState) {
     setProfileFormError(null);
+    setProfileDietaryDirty((current) => ({
+      preferences: current.preferences || (form.foodPreferences ?? '') !== (profileForm.foodPreferences ?? ''),
+      avoidances: current.avoidances || (form.foodAvoidances ?? '') !== (profileForm.foodAvoidances ?? ''),
+    }));
     setProfileForm(form);
   }
 
   function updateMemberEditForm(form: MemberEditFormState) {
     setMemberEditFormError(null);
+    setMemberDietaryDirty((current) => ({
+      preferences: current.preferences || (form.foodPreferences ?? '') !== (memberEditForm.foodPreferences ?? ''),
+      avoidances: current.avoidances || (form.foodAvoidances ?? '') !== (memberEditForm.foodAvoidances ?? ''),
+    }));
     setMemberEditForm(form);
   }
 

@@ -99,7 +99,7 @@ export type FamilySettingsProps = {
   onEnableMember?: (memberId: string) => Promise<void> | void;
   onRemoveMember?: (memberId: string) => Promise<void> | void;
   onTransferOwnership?: (memberId: string) => Promise<void> | void;
-  onResetMemberPassword?: (memberId: string, newPassword?: string) => Promise<void> | void;
+  onResetMemberPassword?: (memberId: string, newPassword?: string) => Promise<boolean | void> | boolean | void;
   onPasswordSubmit: FormEventHandler<HTMLFormElement>;
   onFamilySubmit: FormEventHandler<HTMLFormElement>;
   onLogout?: () => void;

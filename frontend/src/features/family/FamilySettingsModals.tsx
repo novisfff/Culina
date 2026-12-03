@@ -172,7 +172,7 @@ export function MemberEditModal(props: {
   onEnableMember?: (memberId: string) => Promise<void> | void;
   onRemoveMember?: (memberId: string) => Promise<void> | void;
   onTransferOwnership?: (memberId: string) => Promise<void> | void;
-  onResetMemberPassword?: (memberId: string, newPassword?: string) => Promise<void> | void;
+  onResetMemberPassword?: (memberId: string, newPassword?: string) => Promise<boolean | void> | boolean | void;
   onClose: () => void;
 }) {
   const memberEditFormId = 'family-member-edit-form';
@@ -234,9 +234,11 @@ export function MemberEditModal(props: {
         await props.onTransferOwnership?.(props.member.id);
       } else if (action === 'reset-password') {
         const trimmed = customTempPassword.trim();
-        await props.onResetMemberPassword?.(props.member.id, trimmed || undefined);
-        setCustomTempPassword('');
-        setCopyFeedback(null);
+        const result = await props.onResetMemberPassword?.(props.member.id, trimmed || undefined);
+        if (result !== false) {
+          setCustomTempPassword('');
+          setCopyFeedback(null);
+        }
       }
     } finally {
       setPendingAction(null);
@@ -449,7 +451,6 @@ export function MemberEditModal(props: {
                     </label>
                     <ActionButton
                       tone="secondary"
-                      size="compact"
                       type="button"
                       disabled={isBusy}
                       onClick={() => setPendingAction('reset-password')}
@@ -464,7 +465,6 @@ export function MemberEditModal(props: {
                     props.onEnableMember ? (
                       <ActionButton
                         tone="secondary"
-                        size="compact"
                         type="button"
                         disabled={isBusy}
                         onClick={() => setPendingAction('enable')}
@@ -476,7 +476,6 @@ export function MemberEditModal(props: {
                     props.onDisableMember ? (
                       <ActionButton
                         tone="secondary"
-                        size="compact"
                         type="button"
                         disabled={isBusy}
                         onClick={() => setPendingAction('disable')}
@@ -488,7 +487,6 @@ export function MemberEditModal(props: {
                   {isActiveNonOwner && props.onTransferOwnership ? (
                     <ActionButton
                       tone="secondary"
-                      size="compact"
                       type="button"
                       disabled={isBusy}
                       onClick={() => setPendingAction('transfer')}
@@ -499,7 +497,6 @@ export function MemberEditModal(props: {
                   {props.onRemoveMember ? (
                     <ActionButton
                       tone="secondary"
-                      size="compact"
                       type="button"
                       className="family-lifecycle-danger-button"
                       disabled={isBusy}

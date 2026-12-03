@@ -15,6 +15,14 @@ from sqlalchemy.pool import StaticPool
 from app.ai.tools.base import ToolContext, ToolResult
 from app.ai.tools.catalog.family_context import execute_family_read_context
 from app.ai.tools.catalog.meal_ideas import execute_propose_meal_idea
+from app.ai.tools.catalog.meal_plan import meal_plan_recommend_today
+from app.services.dietary_avoidances import (
+    collect_effective_family_dietary_context,
+    food_matches_avoidances,
+    ingredient_matches_avoidances,
+    match_avoidance_terms,
+    recipe_matches_avoidances,
+)
 from app.core.deps import get_current_auth
 from app.core.enums import (
     FoodType,
@@ -513,14 +521,118 @@ def test_ai_family_context_and_meal_ideas_respect_effective_member_avoidances(
                 },
             )
 
-        # Safe ingredients (only avoided by disabled/removed members) succeed
+        # Positive mention in reason is rejected
+        with pytest.raises(ValueError, match="dietary_avoidance_conflict"):
+            execute_propose_meal_idea(
+                tool_ctx,
+                {
+                    "title": "家常炒蛋",
+                    "ingredientIds": ["ing-tomato", "ing-egg"],
+                    "reason": "出锅撒一点香菜更香",
+                },
+            )
+
+        # Safe ingredients with negated avoidance note ("不放香菜、无花生") succeed
         accepted = execute_propose_meal_idea(
             tool_ctx,
             {
                 "title": "西红柿炒鸡蛋",
                 "ingredientIds": ["ing-tomato", "ing-egg"],
-                "reason": "使用现有新鲜食材",
+                "reason": "已避开花生并全程不放香菜，使用现有新鲜食材",
+                "preparationSummary": "无花生、不放香菜，小火翻炒",
             },
         )
         assert accepted["card"]["type"] == "meal_idea_proposal"
         assert accepted["card"]["title"] == "西红柿炒鸡蛋"
+
+        # meal_plan.recommend_today filters out avoided items and keeps safe ones
+        rec_card = meal_plan_recommend_today(
+            tool_ctx,
+            {
+                "recommendations": [
+                    {"foodId": "food-peanut", "reason": "经典下饭菜"},
+                    {"recipeId": "rec-cilantro", "reason": "清爽拌菜"},
+                    {"foodId": "food-safe", "recipeId": "rec-safe", "reason": "快手家常且不放香菜"},
+                ]
+            },
+        )
+        rec_ids = [item["entityId"] for item in rec_card["card"]["data"]["recommendations"]]
+        assert rec_ids == ["food-safe"]
+
+        # When every candidate conflicts with effective avoidances, fail closed
+        with pytest.raises(ValueError, match="dietary_avoidance_conflict"):
+            meal_plan_recommend_today(
+                tool_ctx,
+                {
+                    "recommendations": [
+                        {"foodId": "food-peanut", "reason": "经典下饭菜"},
+                        {"recipeId": "rec-cilantro", "reason": "清爽拌菜"},
+                    ]
+                },
+            )
+
+
+def test_dietary_avoidance_word_boundaries_negation_and_ingredient_note_consistency(
+    dietary_ctx: DietaryTestContext,
+) -> None:
+    # ASCII word boundary prevents false positives on eggplant / coconut
+    assert match_avoidance_terms(["roasted eggplant with coconut milk"], ["egg", "nut"]) == []
+    assert match_avoidance_terms(["scrambled eggs with peanut butter"], ["egg", "peanut"]) == ["egg", "peanut"]
+
+    # Negation stripping prevents false positives in free text while catching positive mentions
+    assert match_avoidance_terms(["不放香菜，无花生，peanut-free"], ["香菜", "花生", "peanut"], respect_negation=True) == []
+    assert match_avoidance_terms(["不放香菜，但撒一点花生碎"], ["香菜", "花生"], respect_negation=True) == ["花生"]
+
+    # Ingredient note avoidance is consistently detected across ingredient, linked food, and recipe
+    with dietary_ctx.SessionLocal() as db:
+        ing = Ingredient(
+            id="ing-sauce-note",
+            family_id=dietary_ctx.family_id,
+            name="拌面酱",
+            category="调味品",
+            default_unit="勺",
+            unit_conversions=[],
+            default_storage="冷藏",
+            default_expiry_mode=IngredientExpiryMode.NONE,
+            notes="配料含少量花生酱",
+            created_by=dietary_ctx.owner_id,
+            updated_by=dietary_ctx.owner_id,
+        )
+        food = Food(
+            id="food-linked-note",
+            family_id=dietary_ctx.family_id,
+            name="葱油拌面",
+            category="主食",
+            type=FoodType.SELF_MADE.value,
+            linked_ingredient_id=ing.id,
+            created_by=dietary_ctx.owner_id,
+            updated_by=dietary_ctx.owner_id,
+        )
+        recipe = Recipe(
+            id="rec-linked-note",
+            family_id=dietary_ctx.family_id,
+            title="家常拌面",
+            servings=1,
+            prep_minutes=10,
+            difficulty="easy",
+            tips="",
+            scene_tags=["午餐"],
+            created_by=dietary_ctx.owner_id,
+            updated_by=dietary_ctx.owner_id,
+        )
+        recipe.ingredient_items = [
+            RecipeIngredient(
+                id="ri-sauce-note",
+                recipe_id=recipe.id,
+                ingredient_id=ing.id,
+                ingredient_name="拌面酱",
+                quantity=Decimal("1"),
+                unit="勺",
+                note="",
+                sort_order=0,
+            )
+        ]
+        lookup = {ing.id: ing}
+        assert ingredient_matches_avoidances(ing, ["花生"]) == ["花生"]
+        assert food_matches_avoidances(food, ["花生"], ingredient_lookup=lookup) == ["花生"]
+        assert recipe_matches_avoidances(recipe, ["花生"], ingredient_lookup=lookup) == ["花生"]

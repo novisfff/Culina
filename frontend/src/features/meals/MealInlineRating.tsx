@@ -40,7 +40,6 @@ export function MealInlineRating(props: MealInlineRatingProps) {
     try {
       const payload = buildUpdateMealLogPayload({
         meal: props.meal,
-        participants: props.meal.participant_user_ids,
         notes: props.meal.notes,
         entryRatings,
       });

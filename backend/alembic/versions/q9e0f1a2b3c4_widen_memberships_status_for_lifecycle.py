@@ -84,6 +84,17 @@ def downgrade() -> None:
                 existing_nullable=False,
                 nullable=False,
             )
+    elif bind.dialect.name == "mysql":
+        # Atomically validate legacy enum whitelist under MySQL's table metadata lock
+        # while narrowing back to VARCHAR(7), eliminating any TOCTOU window for 7-char 'REMOVED'.
+        op.execute(
+            sa.text(
+                f"ALTER TABLE memberships "
+                f"ADD CONSTRAINT ck_q9e0f1a2b3c4_legacy_status CHECK (UPPER(status) IN ('ACTIVE', 'INVITED')), "
+                f"MODIFY COLUMN status VARCHAR({MEMBERSHIP_STATUS_OLD_LENGTH}) NOT NULL"
+            )
+        )
+        op.execute(sa.text("ALTER TABLE memberships DROP CHECK ck_q9e0f1a2b3c4_legacy_status"))
     elif current_length is None or current_length > MEMBERSHIP_STATUS_OLD_LENGTH:
         op.alter_column(
             "memberships",

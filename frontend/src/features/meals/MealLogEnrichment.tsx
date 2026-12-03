@@ -590,16 +590,18 @@ export function MealEnrichmentForm(props: {
               <strong>参与家人</strong>
             </div>
             <div className="meal-enrichment-member-pills">
-              {props.members.map((member) => {
-                const selected = enrichmentState.participants.includes(member.id);
-                return (
-                  <button key={member.id} type="button" className={selected ? 'active' : ''} onClick={() => enrichmentState.toggleParticipant(member.id, !selected)}>
-                    <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} />
-                    {member.display_name}
-                    <i>{selected && <MealEnrichmentIcon name="check" />}</i>
-                  </button>
-                );
-              })}
+              {props.members
+                .filter((member) => member.status === 'active' || enrichmentState.participants.includes(member.id))
+                .map((member) => {
+                  const selected = enrichmentState.participants.includes(member.id);
+                  return (
+                    <button key={member.id} type="button" className={selected ? 'active' : ''} onClick={() => enrichmentState.toggleParticipant(member.id, !selected)}>
+                      <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} />
+                      {member.display_name}
+                      <i>{selected && <MealEnrichmentIcon name="check" />}</i>
+                    </button>
+                  );
+                })}
             </div>
           </section>
 

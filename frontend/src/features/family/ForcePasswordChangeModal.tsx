@@ -15,14 +15,17 @@ function validateNewPasswordClient(password: string): string | null {
 
 export function ForcePasswordChangeModal(props: {
   currentUser: UserSummary | null;
-  onLogout: () => void;
+  onLogout: () => Promise<void> | void;
 }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const formId = 'force-password-change-form';
+  const errorId = 'force-password-change-error';
+  const isBusy = isSubmitting || isLoggingOut;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,12 +65,30 @@ export function ForcePasswordChangeModal(props: {
     }
   }
 
+  async function handleLogoutClick() {
+    if (isBusy) return;
+    setErrorMessage(null);
+    setIsLoggingOut(true);
+    try {
+      await Promise.resolve(props.onLogout());
+    } catch (reason) {
+      const detail = isApiError(reason) && reason.detail
+        ? reason.detail
+        : reason instanceof Error && reason.message
+          ? reason.message
+          : '退出登录失败，请检查网络后重试。';
+      setErrorMessage(detail);
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }
+
   return (
     <WorkspaceOverlayFrame
       rootClassName="family-settings-overlay-root"
       onClose={() => undefined}
       closeOnBackdrop={false}
-      busy={isSubmitting}
+      busy={isBusy}
     >
       <WorkspaceModal
         title="请先修改登录密码"
@@ -76,7 +97,7 @@ export function ForcePasswordChangeModal(props: {
         size="small"
         className="force-password-change-modal"
         hideCloseButton
-        busy={isSubmitting}
+        busy={isBusy}
         onClose={() => undefined}
         footerActions={
           <FormActions
@@ -85,7 +106,8 @@ export function ForcePasswordChangeModal(props: {
             primaryForm={formId}
             isSubmitting={isSubmitting}
             secondaryLabel="退出登录"
-            onSecondary={props.onLogout}
+            secondaryIsSubmitting={isLoggingOut}
+            onSecondary={() => void handleLogoutClick()}
           />
         }
       >
@@ -97,7 +119,9 @@ export function ForcePasswordChangeModal(props: {
               type="password"
               autoComplete="current-password"
               value={currentPassword}
-              disabled={isSubmitting}
+              disabled={isBusy}
+              aria-invalid={Boolean(errorMessage)}
+              aria-describedby={errorMessage ? errorId : undefined}
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
           </label>
@@ -108,7 +132,9 @@ export function ForcePasswordChangeModal(props: {
               type="password"
               autoComplete="new-password"
               value={newPassword}
-              disabled={isSubmitting}
+              disabled={isBusy}
+              aria-invalid={Boolean(errorMessage)}
+              aria-describedby={errorMessage ? errorId : undefined}
               onChange={(event) => setNewPassword(event.target.value)}
             />
           </label>
@@ -119,12 +145,14 @@ export function ForcePasswordChangeModal(props: {
               type="password"
               autoComplete="new-password"
               value={confirmPassword}
-              disabled={isSubmitting}
+              disabled={isBusy}
+              aria-invalid={Boolean(errorMessage)}
+              aria-describedby={errorMessage ? errorId : undefined}
               onChange={(event) => setConfirmPassword(event.target.value)}
             />
           </label>
           {errorMessage ? (
-            <p className="family-lifecycle-inline-error span-two" role="alert">
+            <p id={errorId} className="family-lifecycle-inline-error span-two" role="alert">
               {errorMessage}
             </p>
           ) : null}

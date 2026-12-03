@@ -40,7 +40,8 @@ from app.services.auth_sessions import (
     rotate_refresh_session,
 )
 from app.services.auth_credentials import (
-    lock_verified_login_credential,
+    SamePasswordError,
+    lock_verified_login_target,
     update_password_and_revoke_sessions,
 )
 from app.services.media import replace_media_assets
@@ -174,22 +175,22 @@ def login(
             code="invalid_credentials",
             message="用户名或密码不正确",
         )
-    locked_credential = lock_verified_login_credential(
+    verified = lock_verified_login_target(
         db,
         credential=credential,
         plain_password=payload.password,
     )
-    if locked_credential is None:
+    if verified is None:
         raise _auth_error(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="invalid_credentials",
             message="用户名或密码不正确",
         )
 
-    prune_stale_user_sessions(db, user_id=user.id)
-    issued = create_auth_session(db, user_id=user.id)
-    snapshot = _auth_snapshot(db, user, membership)
-    token = create_access_token(user.id, session_id=issued.session.id)
+    prune_stale_user_sessions(db, user_id=verified.user.id)
+    issued = create_auth_session(db, user_id=verified.user.id)
+    snapshot = _auth_snapshot(db, verified.user, verified.membership)
+    token = create_access_token(verified.user.id, session_id=issued.session.id)
     commit_session(db)
     _set_refresh_cookie(response, issued)
     return {"access_token": token, **snapshot}
@@ -304,12 +305,16 @@ def update_password(
     db: Session = Depends(get_db),
 ) -> Response:
     user, _ = auth
-    if not update_password_and_revoke_sessions(
-        db,
-        user_id=user.id,
-        current_password=payload.current_password,
-        new_password=payload.new_password,
-    ):
+    try:
+        updated = update_password_and_revoke_sessions(
+            db,
+            user_id=user.id,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+    except SamePasswordError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not updated:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
     commit_session(db)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)

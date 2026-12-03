@@ -131,7 +131,13 @@ def execute_propose_meal_idea(context: ToolContext, payload: dict[str, Any]) -> 
         family_id=context.family_id,
     )
     if effective_avoidances:
-        if match_avoidance_terms([title, payload.get("preparationSummary")], effective_avoidances):
+        if match_avoidance_terms([title], effective_avoidances, respect_negation=False):
+            raise ValueError("dietary_avoidance_conflict")
+        if match_avoidance_terms(
+            [payload.get("preparationSummary"), payload.get("reason")],
+            effective_avoidances,
+            respect_negation=True,
+        ):
             raise ValueError("dietary_avoidance_conflict")
         if any(
             ingredient_matches_avoidances(ingredient, effective_avoidances)

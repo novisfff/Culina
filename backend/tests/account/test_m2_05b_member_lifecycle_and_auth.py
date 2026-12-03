@@ -21,8 +21,9 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 
+from app.api.ai_audio import _verify_live_ws_auth_sync
 from app.cli.reset_owner_password import main as reset_owner_cli_main, reset_owner_password_cli
-from app.core.enums import ActivityAction, ActivityHighlightKind, MembershipStatus, UserRole
+from app.core.enums import ActivityAction, ActivityHighlightKind, FoodType, MealType, MembershipStatus, UserRole
 from app.core.security import get_password_hash
 from app.db.session import get_db
 from app.main import app
@@ -31,6 +32,9 @@ from app.models.domain import (
     ActivityLog,
     Base,
     Family,
+    Food,
+    MealLog,
+    MealLogFood,
     Membership,
     User,
     UserCredential,
@@ -441,6 +445,15 @@ def test_owner_reset_member_password_enforces_must_change_password_gate_and_clea
     assert refresh_resp.status_code == 200
     refreshed_token = refresh_resp.json()["access_token"]
 
+    # Attempting to keep the same temporary password is rejected and preserves must_change_password=True
+    same_pw_resp = member_client.patch(
+        "/api/auth/password",
+        headers={**_bearer(refreshed_token), "Origin": LOCAL_ORIGIN},
+        json={"current_password": temp_pw, "new_password": temp_pw},
+    )
+    assert same_pw_resp.status_code in (400, 422), same_pw_resp.text
+    assert member_client.get("/api/auth/me", headers=_bearer(refreshed_token)).json()["user"]["must_change_password"] is True
+
     # Member changes password via PATCH /api/auth/password -> clears flag and revokes temp session
     pw_resp = member_client.patch(
         "/api/auth/password",
@@ -482,6 +495,15 @@ def test_cli_reset_owner_password_resets_owner_revokes_sessions_and_rejects_non_
             session_factory=lifecycle_ctx.SessionLocal,
         )
 
+    # Empty password explicitly rejected (does not silently generate)
+    with pytest.raises(ValueError, match="Password is required"):
+        reset_owner_password_cli(
+            username="owner_a",
+            password="",
+            generate=False,
+            session_factory=lifecycle_ctx.SessionLocal,
+        )
+
     # Generated password reset via CLI function
     user_id, generated = reset_owner_password_cli(
         username="owner_a",
@@ -491,6 +513,15 @@ def test_cli_reset_owner_password_resets_owner_revokes_sessions_and_rejects_non_
     )
     assert user_id == lifecycle_ctx.owner_id
     assert generated is not None and len(generated) >= 12
+    with lifecycle_ctx.SessionLocal() as db:
+        cli_log = db.scalar(
+            select(ActivityLog).where(
+                ActivityLog.family_id == lifecycle_ctx.family_id,
+                ActivityLog.entity_type == "User",
+                ActivityLog.entity_id == lifecycle_ctx.owner_id,
+            )
+        )
+        assert cli_log is not None and "CLI" in cli_log.summary
 
     # Previous owner session is revoked
     assert owner_client.get("/api/auth/me", headers=_bearer(old_owner_token)).status_code == 401
@@ -580,6 +611,159 @@ def test_refresh_token_out_of_range_generation_revokes_immediately(
 
     # Current G3 holder is also rejected
     assert client.post("/api/auth/refresh", headers={"Origin": LOCAL_ORIGIN}).status_code == 401
+
+
+def test_historical_meal_log_edits_succeed_after_participant_disabled_or_removed(
+    lifecycle_ctx: LifecycleTestContext,
+) -> None:
+    from datetime import date
+    from decimal import Decimal
+
+    owner_client = lifecycle_ctx.client()
+    owner_token, _ = _login(owner_client, "owner_a", "OwnerPass123")
+
+    with lifecycle_ctx.SessionLocal() as db:
+        food = Food(
+            id="food-hist-meal",
+            family_id=lifecycle_ctx.family_id,
+            name="番茄炒蛋",
+            category="家常菜",
+            type=FoodType.SELF_MADE.value,
+            created_by=lifecycle_ctx.owner_id,
+            updated_by=lifecycle_ctx.owner_id,
+        )
+        meal = MealLog(
+            id="meal-hist-1",
+            family_id=lifecycle_ctx.family_id,
+            date=date.today(),
+            meal_type=MealType.DINNER,
+            participant_user_ids=[lifecycle_ctx.owner_id, lifecycle_ctx.member_id],
+            notes="初始备注",
+            mood="",
+            created_by=lifecycle_ctx.owner_id,
+            updated_by=lifecycle_ctx.owner_id,
+        )
+        entry = MealLogFood(
+            id="mlf-hist-1",
+            meal_log_id=meal.id,
+            food_id=food.id,
+            servings=Decimal("1.00"),
+            note="",
+        )
+        db.add_all([food, meal, entry])
+        db.commit()
+
+    # Disable member_b and verify historical meal rating/note edit succeeds even with participant_user_ids sent
+    assert owner_client.post(
+        f"/api/members/{lifecycle_ctx.member_id}/disable",
+        headers=_bearer(owner_token),
+    ).status_code == 200
+
+    patch_after_disable = owner_client.patch(
+        "/api/meal-logs/meal-hist-1",
+        headers=_bearer(owner_token),
+        json={
+            "expected_row_version": 1,
+            "participant_user_ids": [lifecycle_ctx.owner_id, lifecycle_ctx.member_id],
+            "notes": "停用后补备注",
+            "food_entry_ratings": [{"id": "mlf-hist-1", "rating": 4.5}],
+        },
+    )
+    assert patch_after_disable.status_code == 200, patch_after_disable.text
+    assert set(patch_after_disable.json()["participant_user_ids"]) == {
+        lifecycle_ctx.owner_id,
+        lifecycle_ctx.member_id,
+    }
+
+    # Remove member_b and verify historical meal edit still succeeds
+    assert owner_client.post(
+        f"/api/members/{lifecycle_ctx.member_id}/remove",
+        headers=_bearer(owner_token),
+    ).status_code == 200
+
+    patch_after_remove = owner_client.patch(
+        "/api/meal-logs/meal-hist-1",
+        headers=_bearer(owner_token),
+        json={
+            "expected_row_version": patch_after_disable.json()["row_version"],
+            "participant_user_ids": [lifecycle_ctx.owner_id, lifecycle_ctx.member_id],
+            "notes": "移除后补备注",
+        },
+    )
+    assert patch_after_remove.status_code == 200, patch_after_remove.text
+
+    # Adding a newly disabled member who was NOT previously on the meal must still be rejected (404)
+    assert owner_client.post(
+        f"/api/members/{lifecycle_ctx.second_member_id}/disable",
+        headers=_bearer(owner_token),
+    ).status_code == 200
+
+    bad_add = owner_client.patch(
+        "/api/meal-logs/meal-hist-1",
+        headers=_bearer(owner_token),
+        json={
+            "expected_row_version": patch_after_remove.json()["row_version"],
+            "participant_user_ids": [
+                lifecycle_ctx.owner_id,
+                lifecycle_ctx.member_id,
+                lifecycle_ctx.second_member_id,
+            ],
+        },
+    )
+    assert bad_add.status_code == 404
+
+
+def test_realtime_ws_live_auth_recheck_blocks_revoked_disabled_and_must_change_password(
+    lifecycle_ctx: LifecycleTestContext,
+) -> None:
+    owner_client = lifecycle_ctx.client()
+    member_client = lifecycle_ctx.client()
+    owner_token, _ = _login(owner_client, "owner_a", "OwnerPass123")
+    _login(member_client, "member_b", "MemberPass123")
+
+    with lifecycle_ctx.SessionLocal() as db:
+        session = db.scalars(
+            select(AuthSession).where(AuthSession.user_id == lifecycle_ctx.member_id)
+        ).one()
+        auth_session_id = session.id
+
+    # Active session passes live WS auth re-check
+    assert (
+        _verify_live_ws_auth_sync(
+            lifecycle_ctx.SessionLocal,
+            auth_session_id=auth_session_id,
+            user_id=lifecycle_ctx.member_id,
+            family_id=lifecycle_ctx.family_id,
+        )
+        is None
+    )
+
+    # Marking must_change_password fails with 4403
+    with lifecycle_ctx.SessionLocal() as db:
+        u = db.get(User, lifecycle_ctx.member_id)
+        assert u is not None
+        u.must_change_password = True
+        db.commit()
+    failure_4403 = _verify_live_ws_auth_sync(
+        lifecycle_ctx.SessionLocal,
+        auth_session_id=auth_session_id,
+        user_id=lifecycle_ctx.member_id,
+        family_id=lifecycle_ctx.family_id,
+    )
+    assert failure_4403 is not None and failure_4403[0] == 4403
+
+    # Disabling member revokes session and fails live WS auth re-check with 4401
+    assert owner_client.post(
+        f"/api/members/{lifecycle_ctx.member_id}/disable",
+        headers=_bearer(owner_token),
+    ).status_code == 200
+    failure_4401 = _verify_live_ws_auth_sync(
+        lifecycle_ctx.SessionLocal,
+        auth_session_id=auth_session_id,
+        user_id=lifecycle_ctx.member_id,
+        family_id=lifecycle_ctx.family_id,
+    )
+    assert failure_4401 is not None and failure_4401[0] == 4401
 
 
 def _load_q9_migration_module():
@@ -693,10 +877,140 @@ def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrad
                 command.downgrade(alembic_cfg, "o8d9e0f1a2b3")
 
             with engine.begin() as conn:
+                conn.execute(sa.text("UPDATE memberships SET status = 'REMOVED' WHERE id = 'mem-q9'"))
+
+            with pytest.raises(RuntimeError, match="disabled/removed"):
+                command.downgrade(alembic_cfg, "o8d9e0f1a2b3")
+
+            with engine.begin() as conn:
                 conn.execute(sa.text("UPDATE memberships SET status = 'ACTIVE' WHERE id = 'mem-q9'"))
 
             command.downgrade(alembic_cfg, "o8d9e0f1a2b3")
+            with engine.begin() as conn:
+                leftover_check = conn.execute(
+                    sa.text(
+                        """
+                        SELECT COUNT(*)
+                        FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND TABLE_NAME = 'memberships'
+                          AND CONSTRAINT_NAME = 'ck_q9e0f1a2b3c4_legacy_status'
+                        """
+                    )
+                ).scalar_one()
+                assert int(leftover_check) == 0
             command.upgrade(alembic_cfg, "head")
+    finally:
+        _drop_all_tables()
+        engine.dispose()
+
+
+@pytest.mark.mysql
+def test_mysql_login_races_with_disable_member_never_leaves_active_session() -> None:
+    """When disable_member commits during login's bcrypt verification, login must fail 401 and create zero sessions."""
+    import threading
+    from app.services import auth_credentials as auth_credentials_mod
+    from app.services.member_lifecycle import disable_member as disable_member_svc
+
+    url = (os.environ.get("CULINA_TEST_MYSQL_URL") or "").strip()
+    if not url:
+        pytest.skip("CULINA_TEST_MYSQL_URL is not set")
+    database = (urlparse(url).path or "").lstrip("/")
+    if not database.endswith("_test"):
+        pytest.fail("CULINA_TEST_MYSQL_URL database name must end with _test")
+
+    alembic_cfg = Config()
+    alembic_cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
+    engine = create_engine(url, poolclass=NullPool, future=True)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False, future=True)
+
+    def _drop_all_tables() -> None:
+        with engine.begin() as conn:
+            conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 0"))
+            try:
+                for table_name in sa.inspect(conn).get_table_names():
+                    conn.execute(sa.text(f"DROP TABLE IF EXISTS `{table_name}`"))
+            finally:
+                conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 1"))
+
+    try:
+        _drop_all_tables()
+        fake_settings = SimpleNamespace(database_url=url)
+        with patch("app.core.config.get_settings", return_value=fake_settings):
+            command.upgrade(alembic_cfg, "head")
+
+        with SessionLocal() as db:
+            fam = Family(id="fam-race", name="并发家庭", motto="", location="")
+            owner = User(id="u-race-owner", username="race_owner", display_name="主理", avatar_seed="主", is_active=True)
+            member = User(id="u-race-member", username="race_member", display_name="成员", avatar_seed="成", is_active=True)
+            db.add_all(
+                [
+                    fam,
+                    owner,
+                    member,
+                    Membership(id="m-race-owner", family_id=fam.id, user_id=owner.id, role=UserRole.OWNER, status=MembershipStatus.ACTIVE),
+                    Membership(id="m-race-member", family_id=fam.id, user_id=member.id, role=UserRole.MEMBER, status=MembershipStatus.ACTIVE),
+                    UserCredential(id="c-race-member", user_id=member.id, password_hash=get_password_hash("RacePass123")),
+                ]
+            )
+            db.commit()
+
+        entered_verify = threading.Event()
+        disable_committed = threading.Event()
+        real_verify = auth_credentials_mod.verify_password
+
+        def paused_verify(plain: str, hashed: str) -> bool:
+            ok = real_verify(plain, hashed)
+            entered_verify.set()
+            assert disable_committed.wait(timeout=10.0), "disable thread did not commit in time"
+            return ok
+
+        def override_db() -> Iterator[Session]:
+            with SessionLocal() as db:
+                yield db
+
+        app.dependency_overrides[get_db] = override_db
+        disable_errors: list[BaseException] = []
+
+        def disable_worker() -> None:
+            try:
+                assert entered_verify.wait(timeout=10.0), "login thread did not reach verify_password"
+                with SessionLocal() as db:
+                    disable_member_svc(
+                        db,
+                        family_id="fam-race",
+                        actor_user_id="u-race-owner",
+                        target_user_id="u-race-member",
+                    )
+                    db.commit()
+                disable_committed.set()
+            except BaseException as exc:  # pragma: no cover
+                disable_errors.append(exc)
+                disable_committed.set()
+
+        t = threading.Thread(target=disable_worker)
+        t.start()
+        try:
+            with patch.object(auth_credentials_mod, "verify_password", side_effect=paused_verify):
+                resp = TestClient(app).post(
+                    "/api/auth/login",
+                    headers={"Origin": LOCAL_ORIGIN},
+                    json={"username": "race_member", "password": "RacePass123"},
+                )
+        finally:
+            t.join(timeout=10.0)
+            app.dependency_overrides.clear()
+
+        assert not disable_errors, f"disable worker failed: {disable_errors!r}"
+        assert resp.status_code == 401, resp.text
+        with SessionLocal() as db:
+            active_sessions = db.scalars(
+                select(AuthSession).where(
+                    AuthSession.user_id == "u-race-member",
+                    AuthSession.revoked_at.is_(None),
+                )
+            ).all()
+            assert active_sessions == []
     finally:
         _drop_all_tables()
         engine.dispose()

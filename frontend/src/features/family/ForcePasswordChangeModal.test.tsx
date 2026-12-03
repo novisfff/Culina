@@ -100,4 +100,26 @@ describe('ForcePasswordChangeModal', () => {
       new_password: 'StrongPass123',
     });
   });
+
+  it('shows inline error and aria-invalid bindings when logout fails', async () => {
+    const failingLogout = vi.fn().mockRejectedValue(new Error('网络中断，无法退出'));
+    const { view } = renderModal(failingLogout);
+    const logoutBtn = Array.from(view.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '退出登录',
+    );
+    expect(logoutBtn).toBeDefined();
+
+    await act(async () => {
+      logoutBtn?.click();
+    });
+
+    expect(failingLogout).toHaveBeenCalledTimes(1);
+    const alert = view.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('网络中断，无法退出');
+    const inputs = Array.from(view.querySelectorAll<HTMLInputElement>('input[type="password"]'));
+    for (const input of inputs) {
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(input.getAttribute('aria-describedby')).toBe('force-password-change-error');
+    }
+  });
 });
