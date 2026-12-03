@@ -8,7 +8,10 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.ai.errors import AIConflictError
-from app.ai.harness.workspace_state import load_suspended_run_state
+from app.ai.harness.workspace_state import (
+    find_suspended_run_id_for_conversation,
+    snapshot_from_run,
+)
 from app.ai.workflows.conversations import require_conversation
 from app.ai.workflows.runner_support.human_input_resume import (
     human_input_resume_payload_hash,
@@ -65,12 +68,12 @@ class HumanInputResumePreparer:
             capability="contribute",
         )
         config = {"configurable": {"thread_id": conversation_id}}
-        snapshot = load_suspended_run_state(
+        snapshot_run_id = find_suspended_run_id_for_conversation(
             self.db,
             family_id=family_id,
             conversation_id=conversation_id,
         )
-        if not snapshot.values or not snapshot.next:
+        if not snapshot_run_id:
             logger.warning(
                 "AI harness human input %sresume missing execution_state family_id=%s user_id=%s conversation_id=%s request_id=%s",
                 "stream " if stream else "",
@@ -80,10 +83,6 @@ class HumanInputResumePreparer:
                 request_id,
             )
             raise LookupError("用户补充信息请求不存在或已结束")
-        snapshot_values = snapshot.values or {}
-        snapshot_run_id = str(snapshot_values.get("run_id") or snapshot.run_id or "")
-        if not snapshot_run_id:
-            raise AIConflictError("这次补充信息任务已取消或结束，请刷新后重试")
         run = lock_run_for_transition(
             self.db,
             family_id=family_id,
@@ -95,12 +94,7 @@ class HumanInputResumePreparer:
             or cancellation_wins(self.db, run=run, lock_request=False)
         ):
             raise AIConflictError("这次补充信息任务已取消或结束，请刷新后重试")
-        locked_snapshot = load_suspended_run_state(
-            self.db,
-            family_id=family_id,
-            conversation_id=conversation_id,
-            run_id=run.id,
-        )
+        locked_snapshot = snapshot_from_run(run)
         locked_values = locked_snapshot.values or {}
         pending = (
             locked_values.get("pending_human_input")

@@ -111,6 +111,36 @@ def load_suspended_run_state(
     return SuspendedRunSnapshot(values={}, next=(), run_id="")
 
 
+def find_suspended_run_id_for_conversation(
+    db: Session,
+    *,
+    family_id: str,
+    conversation_id: str,
+) -> str | None:
+    """Locate the latest suspended run id without hydrating `AIAgentRun` into the Session identity map."""
+    rows = db.execute(
+        select(AIAgentRun.id, AIAgentRun.execution_state)
+        .where(
+            AIAgentRun.family_id == family_id,
+            AIAgentRun.conversation_id == conversation_id,
+        )
+        .order_by(AIAgentRun.created_at.desc(), AIAgentRun.id.desc())
+        .limit(10)
+    ).all()
+    for run_id, raw_state in rows:
+        exec_state = raw_state if isinstance(raw_state, dict) else {}
+        workflow_state = exec_state.get(_WORKFLOW_STATE_KEY)
+        next_node = exec_state.get(_NEXT_NODE_KEY)
+        if isinstance(workflow_state, dict) and workflow_state and isinstance(next_node, str) and next_node.strip():
+            return str(run_id)
+    return None
+
+
+def _flush_dirty_run(db: Session, run_id: str) -> None:
+    if any(isinstance(obj, AIAgentRun) and obj.id == run_id for obj in db.dirty):
+        db.flush()
+
+
 def persist_suspended_run_state(
     db: Session,
     *,
@@ -120,6 +150,7 @@ def persist_suspended_run_state(
     next_node: str | None,
 ) -> None:
     """Merge workflow state & nextNode into locked `AIAgentRun.execution_state`."""
+    _flush_dirty_run(db, run_id)
     run = db.scalar(
         select(AIAgentRun)
         .where(
@@ -127,6 +158,7 @@ def persist_suspended_run_state(
             AIAgentRun.family_id == family_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if run is None:
         return
@@ -145,8 +177,10 @@ def clear_suspended_run_state(
     *,
     family_id: str,
     run_id: str,
+    clear_workflow_state: bool = False,
 ) -> None:
-    """Clear `nextNode` on `AIAgentRun.execution_state` once a run reaches terminal state."""
+    """Clear `nextNode` (and optionally `workflowState`) on locked `AIAgentRun.execution_state`."""
+    _flush_dirty_run(db, run_id)
     run = db.scalar(
         select(AIAgentRun)
         .where(
@@ -154,10 +188,13 @@ def clear_suspended_run_state(
             AIAgentRun.family_id == family_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if run is None:
         return
     exec_state = dict(run.execution_state or {})
     exec_state.pop(_NEXT_NODE_KEY, None)
+    if clear_workflow_state:
+        exec_state.pop(_WORKFLOW_STATE_KEY, None)
     run.execution_state = exec_state
     db.flush()

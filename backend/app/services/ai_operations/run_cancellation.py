@@ -317,10 +317,13 @@ def lock_run_for_transition(
     family_id: str,
     run_id: str,
 ) -> AIAgentRun:
+    if any(isinstance(obj, AIAgentRun) and obj.id == run_id for obj in db.dirty):
+        db.flush()
     run = db.scalar(
         select(AIAgentRun)
         .where(AIAgentRun.id == run_id, AIAgentRun.family_id == family_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if run is None:
         raise LookupError("运行任务不存在")

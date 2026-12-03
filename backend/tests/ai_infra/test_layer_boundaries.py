@@ -574,18 +574,27 @@ def test_no_legacy_ai_debt_regression_in_code_or_skills() -> None:
                     code_violations.append(f"{rel}:{lineno}: contains legacy debt token {token!r}")
     assert code_violations == [], "Legacy AI debt found in backend/app:\n" + "\n".join(code_violations)
 
+    import yaml
+
     skills_dir = APP_DIR / "ai" / "skills"
     skill_violations: list[str] = []
-    for pattern in ("SKILL.md", "skill.yaml"):
-        for path in sorted(skills_dir.rglob(pattern)):
-            text = path.read_text(encoding="utf-8")
-            rel = path.relative_to(BACKEND_DIR)
-            for lineno, line in enumerate(text.splitlines(), start=1):
-                for token in ("afterApproval", "draft_after_approval", "resume_after_approval"):
-                    if token in line:
-                        skill_violations.append(f"{rel}:{lineno}: contains legacy token {token!r}")
-                if line.strip() in {"version: 2", "version: '2'", 'version: "2"'}:
-                    skill_violations.append(f"{rel}:{lineno}: contains legacy Skill v2 version")
+    skill_files = sorted(
+        {
+            *skills_dir.rglob("*.md"),
+            *skills_dir.rglob("skill.yaml"),
+        }
+    )
+    for path in skill_files:
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(BACKEND_DIR)
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for token in forbidden_code_tokens:
+                if token in line:
+                    skill_violations.append(f"{rel}:{lineno}: contains legacy token {token!r}")
+        if path.name == "skill.yaml":
+            parsed = yaml.safe_load(text)
+            if isinstance(parsed, dict) and str(parsed.get("version") or "").strip() == "2":
+                skill_violations.append(f"{rel}: contains legacy Skill v2 version")
     assert skill_violations == [], "Legacy AI debt found in skill files:\n" + "\n".join(skill_violations)
 
 

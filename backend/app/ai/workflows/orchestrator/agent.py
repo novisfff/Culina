@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import logging
 import inspect
+import threading
 from time import perf_counter
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.errors import (
@@ -16,7 +18,7 @@ from app.ai.errors import (
 from app.ai.harness.dispatcher import ToolDispatchItem, ToolDispatchResult, is_sqlite_static_pool
 from app.ai.harness.engine import AgentLoopEngine, AgentLoopResult
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
-from app.ai.runtime.execution_guard import _stream_cancel_check
+from app.ai.runtime.execution_guard import _dispatch_guard, _stream_cancel_check
 from app.ai.runtime.provider import BaseChatProvider, ChatProviderResult
 from app.ai.runtime.single_turn import SingleTurnModelProvider
 from app.ai.runtime.types import provider_control_flow_metadata
@@ -40,7 +42,13 @@ from app.ai.workflows.orchestrator.tools import (
 from app.ai.workflows.runner_support.run_summary import record_route_selection
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.core.utils import create_id
-from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+from app.models.domain import AIAgentRun
+from app.services.ai_operations.execution_lease import ExecutionFence, ExecutionLeaseLost
+from app.services.ai_operations.run_cancellation import (
+    cancellation_wins,
+    is_run_cancellation_requested,
+    is_run_cancellation_signaled,
+)
 from app.services.model_usage.types import UsageAttribution
 
 logger = logging.getLogger(__name__)
@@ -73,21 +81,26 @@ def usage_logical_operation_id(context: SkillContext) -> str:
 
 
 class _CancellableSingleTurnProxy:
-    """Forwards a `SingleTurnModelProvider` while binding stream-chunk cancellation checks."""
+    """Forwards a `SingleTurnModelProvider` while binding dispatch fence & stream-chunk cancellation checks."""
 
-    def __init__(self, inner: SingleTurnModelProvider, *, cancel_check=None) -> None:
+    def __init__(self, inner: SingleTurnModelProvider, *, cancel_check=None, dispatch_guard=None) -> None:
         self._inner = inner
         self._cancel_check = cancel_check
+        self._dispatch_guard = dispatch_guard
 
     def __getattr__(self, name: str):
         return getattr(self._inner, name)
 
     def stream_turn(self, request):
-        token = _stream_cancel_check.set(self._cancel_check)
+        guard_token = _dispatch_guard.set(self._dispatch_guard)
+        cancel_token = _stream_cancel_check.set(self._cancel_check)
         try:
+            if self._dispatch_guard is not None:
+                self._dispatch_guard()
             yield from self._inner.stream_turn(request)
         finally:
-            _stream_cancel_check.reset(token)
+            _stream_cancel_check.reset(cancel_token)
+            _dispatch_guard.reset(guard_token)
 
 
 class WorkspaceOrchestratorAgent:
@@ -281,7 +294,9 @@ class WorkspaceOrchestratorAgent:
                     else:
                         context.db.rollback()
 
-                parallel_call_ids: set[str] = set()
+                parallel_meta: dict[str, dict] = {}
+                gateway_lock = threading.Lock()
+                reserved_parallel_reads = 0
 
                 def _serial_tool_handler(
                     name: str,
@@ -290,21 +305,41 @@ class WorkspaceOrchestratorAgent:
                     tool_call_id: str | None = None,
                 ) -> dict:
                     try:
-                        return gateway.call_tool(
+                        output = gateway.call_tool(
                             name,
                             payload,
                             progress_event_id=progress_event_id,
                             tool_call_id=tool_call_id,
                         )
-                    finally:
+                    except BaseException:
                         if context.db.in_transaction():
-                            if context.db.new or context.db.dirty or context.db.deleted:
-                                context.db.commit()
-                            elif not static_sqlite:
-                                context.db.rollback()
+                            context.db.rollback()
+                        raise
+                    if context.db.in_transaction():
+                        if context.db.new or context.db.dirty or context.db.deleted:
+                            context.db.commit()
+                        elif not static_sqlite:
+                            context.db.rollback()
+                    return output
 
                 def _parallel_read_handler(item: ToolDispatchItem) -> dict:
-                    parallel_call_ids.add(item.call_id)
+                    nonlocal reserved_parallel_reads
+                    with gateway_lock:
+                        short_circuit, prepared_args, _runtime_def, signature = gateway.prepare_parallel_read(
+                            item.name,
+                            item.args,
+                            tool_call_id=item.call_id,
+                            reserved_count=reserved_parallel_reads,
+                        )
+                        if short_circuit is not None:
+                            parallel_meta[item.call_id] = {
+                                "short_circuited": True,
+                                "progress_event_id": item.progress_event_id,
+                                "signature": "",
+                            }
+                            return short_circuit
+                        reserved_parallel_reads += 1
+                    assert prepared_args is not None
                     read_db = Session(
                         bind=db_bind,
                         autoflush=False,
@@ -313,6 +348,15 @@ class WorkspaceOrchestratorAgent:
                         future=True,
                     )
                     try:
+                        def _thread_safe_cancel_check() -> bool:
+                            if is_run_cancellation_signaled(context.run_id):
+                                return True
+                            return is_run_cancellation_requested(
+                                read_db,
+                                family_id=context.family_id,
+                                run_id=context.run_id,
+                            )
+
                         read_executor = ToolExecutor(
                             build_workspace_tool_registry(),
                             ToolContext(
@@ -321,31 +365,108 @@ class WorkspaceOrchestratorAgent:
                                 user_id=context.user_id,
                                 conversation_id=context.conversation_id,
                                 run_id=context.run_id,
-                                current_message_attachments=list(context.current_message_attachments),
-                                generation_contracts=context.generation_contracts,
-                                cancel_check=context.cancel_check,
+                                current_message_attachments=list(
+                                    root_tool_executor.context.current_message_attachments
+                                ),
+                                generation_contracts=root_tool_executor.context.generation_contracts,
+                                cancel_check=_thread_safe_cancel_check,
                             ),
                             allowed_tools={item.name},
                             allowed_side_effects={"read"},
                         )
-                        return read_executor.call(
+                        raw_output = read_executor.call(
                             item.name,
-                            item.args,
+                            prepared_args,
                             progress_event_id=item.progress_event_id,
                         )
+                        enriched_output = gateway._attach_intent_evidence_source(
+                            item.name,
+                            "read",
+                            raw_output,
+                            tool_call_id=item.call_id,
+                        )
+                        last_result = read_executor.results[-1] if read_executor.results else None
+                        with gateway_lock:
+                            parallel_meta[item.call_id] = {
+                                "short_circuited": False,
+                                "progress_event_id": item.progress_event_id,
+                                "signature": signature,
+                                "duration_ms": last_result.duration_ms if last_result is not None else 0,
+                                "permission": last_result.permission if last_result is not None else None,
+                                "error": last_result.error if last_result is not None else None,
+                                "error_code": last_result.error_code if last_result is not None else None,
+                            }
+                        return enriched_output
+                    except BaseException as exc:
+                        with gateway_lock:
+                            parallel_meta[item.call_id] = {
+                                "short_circuited": False,
+                                "progress_event_id": item.progress_event_id,
+                                "signature": signature,
+                                "duration_ms": 0,
+                                "permission": None,
+                                "error": str(exc),
+                                "error_code": str(getattr(exc, "code", "") or "") or None,
+                            }
+                        raise
                     finally:
                         read_db.close()
 
                 def _on_after_tx_c(_step_idx: int, ordered_results: list[ToolDispatchResult]) -> None:
+                    nonlocal reserved_parallel_reads
+                    with gateway_lock:
+                        reserved_parallel_reads = 0
+                    recorded_any = False
                     for res in ordered_results:
-                        if res.call_id in parallel_call_ids:
+                        meta = parallel_meta.pop(res.call_id, None)
+                        if meta is not None:
+                            recorded_any = True
                             gateway.record_parallel_read_output(
                                 name=res.name,
                                 args=res.args,
                                 output=res.output,
                                 status=res.status,
                                 tool_call_id=res.call_id,
+                                duration_ms=int(meta.get("duration_ms") or res.duration_ms or 0),
+                                permission=meta.get("permission"),
+                                error=meta.get("error"),
+                                error_code=meta.get("error_code"),
+                                progress_event_id=meta.get("progress_event_id"),
+                                signature=str(meta.get("signature") or ""),
+                                short_circuited=bool(meta.get("short_circuited")),
                             )
+                    if recorded_any and context.db.in_transaction():
+                        if context.db.new or context.db.dirty or context.db.deleted:
+                            context.db.commit()
+                        elif not static_sqlite:
+                            context.db.rollback()
+
+                def _short_tx_dispatch_guard() -> None:
+                    if is_run_cancellation_signaled(context.run_id):
+                        raise AIExecutionCancelled("AI run was cancelled")
+                    check_db = Session(
+                        bind=db_bind,
+                        autoflush=False,
+                        autocommit=False,
+                        expire_on_commit=False,
+                        future=True,
+                    )
+                    fence = ExecutionFence(check_db, active_lease)
+                    fence.install()
+                    try:
+                        fence.check(force=True)
+                        run_row = check_db.scalar(
+                            select(AIAgentRun).where(
+                                AIAgentRun.id == context.run_id,
+                                AIAgentRun.family_id == context.family_id,
+                            )
+                        )
+                        if run_row is not None and cancellation_wins(check_db, run=run_row, lock_request=False):
+                            raise AIExecutionCancelled("AI run was cancelled")
+                    finally:
+                        check_db.rollback()
+                        fence.remove()
+                        check_db.close()
 
                 exchange_recorder = (
                     LLMExchangeRecorder(
@@ -369,7 +490,11 @@ class WorkspaceOrchestratorAgent:
                     logical_operation_id=usage_logical_operation_id(context),
                 )
                 stream_cancel_cb = getattr(self.provider, "_cancel_check", None) or context.ensure_active
-                loop_provider = _CancellableSingleTurnProxy(single_turn, cancel_check=stream_cancel_cb)
+                loop_provider = _CancellableSingleTurnProxy(
+                    single_turn,
+                    cancel_check=stream_cancel_cb,
+                    dispatch_guard=_short_tx_dispatch_guard,
+                )
                 loop_engine = AgentLoopEngine(
                     session_factory=lambda: Session(
                         bind=db_bind,

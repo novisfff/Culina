@@ -5,7 +5,7 @@ from typing import Any
 from app.ai.errors import ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.skills.base import SkillContext
-from app.ai.tools.base import ToolDefinition
+from app.ai.tools.base import ToolDefinition, ToolResult
 from app.ai.workflows.orchestrator.context_assembler import visible_tools
 from app.ai.workflows.orchestrator.draft_capture import (
     capture_draft_output,
@@ -468,6 +468,80 @@ class OrchestratorToolGateway:
             definition=definition,
         )
 
+    def prepare_parallel_read(
+        self,
+        name: str,
+        payload: dict[str, Any],
+        *,
+        tool_call_id: str | None = None,
+        reserved_count: int = 0,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, ToolDefinition | None, str]:
+        """Validate availability, input contract, and budget BEFORE dispatching a parallel read.
+
+        Must be called under a short lock when multiple parallel reads share one batch.
+        Returns `(short_circuit_output, prepared_payload_dict, runtime_definition, signature)`.
+        """
+        if self.state.current_scoped_executor is None:
+            self.refresh_tools()
+        assert self.state.current_scoped_executor is not None
+        runtime_definition = self.state.current_tool_definitions.get(name)
+        allowed_tools = self.state.current_scoped_executor.allowed_tools
+        if runtime_definition is None or (allowed_tools is not None and name not in allowed_tools):
+            output = {
+                "error": f"工具 {name} 当前未对已加载的技能开放，请先通过 skill.inject 注入所需技能或直接回答用户。",
+                "code": "unavailable_tool",
+                "tool": name,
+                "injectedSkills": list(self.state.active_skill_keys),
+            }
+            self._capture_tool_contract_metadata(name, "read", output, definition=runtime_definition)
+            return output, None, runtime_definition, ""
+        execution_definition = self.state.current_scoped_executor.registry.get(name)
+        try:
+            prepared_payload = prepare_tool_payload(
+                payload=payload,
+                execution_definition=execution_definition,
+            )
+        except Exception as exc:
+            if isinstance(exc, ToolExecutionError):
+                raise
+            error_code = str(getattr(exc, "code", "") or "") or error_codes.TOOL_INPUT_VALIDATION_FAILED
+            raise ToolExecutionError(
+                str(exc) or f"{name} 输入参数校验失败",
+                code=error_code,
+            ) from exc
+
+        budget_decision = evaluate_tool_budget(
+            state=self.state,
+            historical_record_count=len(self.context.tool_executor.records()) + max(0, int(reserved_count)),
+            tool_name=name,
+            tool_payload=prepared_payload.payload,
+            execution_definition=execution_definition,
+        )
+        if not budget_decision.allowed:
+            output = budget_decision.output or {}
+            if output.get("code") == "tool_budget_exhausted":
+                record_tool_budget_exhausted(
+                    self.state.quality_summary,
+                    budget_key=f"{self.context.run_id}:tool-budget",
+                )
+                self.state.tool_budget_exhausted_attempts += 1
+                self.state.tool_budget_last_output = dict(output)
+                if budget_decision.hard_stop:
+                    self.state.tool_budget_hard_stopped = True
+                    raise ToolBudgetHardStop(output)
+                self.state.tool_budget_exhausted = True
+            self._capture_tool_contract_metadata(
+                name,
+                execution_definition.side_effect,
+                output,
+                definition=runtime_definition,
+            )
+            return output, None, runtime_definition, ""
+
+        # Reserve signature immediately so duplicate parallel calls in the same batch are blocked.
+        self.state.tool_signatures_this_call.append(budget_decision.signature)
+        return None, prepared_payload.payload, runtime_definition, budget_decision.signature
+
     def record_parallel_read_output(
         self,
         *,
@@ -476,23 +550,64 @@ class OrchestratorToolGateway:
         output: dict[str, Any],
         status: str,
         tool_call_id: str | None = None,
+        duration_ms: int = 0,
+        permission: str | None = None,
+        error: str | None = None,
+        error_code: str | None = None,
+        progress_event_id: str | None = None,
+        signature: str = "",
+        short_circuited: bool = False,
     ) -> None:
         """Record a read-only tool call executed on a parallel worker thread back onto main-thread state."""
+        if short_circuited:
+            return
+        self._advance_text_segment()
         definition = self.state.current_tool_definitions.get(name)
-        if definition is None and self.state.current_scoped_executor is not None:
+        scoped = self.state.current_scoped_executor
+        if definition is None and scoped is not None:
             try:
-                definition = self.state.current_scoped_executor.registry.get(name)
+                definition = scoped.registry.get(name)
             except KeyError:
                 definition = None
-        if self.state.current_scoped_executor is not None:
-            self.state.current_scoped_executor._records.append(
-                {
-                    "name": name,
-                    "side_effect": "read",
-                    "status": status,
-                    "input": dict(args),
-                    "output": dict(output) if isinstance(output, dict) else {"value": output},
-                }
+        if signature and signature not in self.state.tool_signatures_this_call:
+            self.state.tool_signatures_this_call.append(signature)
+        if scoped is not None:
+            resolved_permission = permission or (definition.permission if definition is not None else "ai:read")
+            scoped.results.append(
+                ToolResult(
+                    name=name,
+                    input=dict(args),
+                    permission=resolved_permission,
+                    side_effect="read",
+                    output=dict(output) if isinstance(output, dict) else {"value": output},
+                    status=status,
+                    duration_ms=max(0, int(duration_ms)),
+                    error=error,
+                    error_code=error_code,
+                )
+            )
+            display_name = definition.display_name if definition is not None else name
+            scoped._emit_tool_progress(
+                name,
+                scoped._tool_message(display_name, "read", status),
+                status,
+                event_id=progress_event_id,
+            )
+        if self.context.tracer is not None:
+            self.context.tracer.record_event(
+                "tool_call",
+                name,
+                status=status,
+                parent_span_id=self.context.trace_parent_span_id,
+                round_index=self.context.trace_round_index,
+                payload={
+                    "inputKeys": sorted(args.keys()) if isinstance(args, dict) else [],
+                    "outputKeys": sorted(output.keys()) if isinstance(output, dict) else [],
+                    "durationMs": max(0, int(duration_ms)),
+                    "parallel": True,
+                },
+                error_code=error_code,
+                error_message=error,
             )
         self._capture_tool_contract_metadata(name, "read", output, definition=definition)
         self.state.read_outputs.setdefault(name, []).append(output)
@@ -504,3 +619,15 @@ class OrchestratorToolGateway:
                 family_id=self.context.family_id,
             )
         )
+        card = output.get("card") if isinstance(output, dict) and isinstance(output.get("card"), dict) else None
+        if card is not None:
+            card_type = str(card.get("type") or "")
+            if self.injection_manager.allows_tool_output_type(
+                skill_keys=self.state.active_skill_keys,
+                tool_name=name,
+                output_type=card_type,
+                capability_policy=self.state.capability_policy,
+            ):
+                self.state.result_card_outputs.append(card)
+            elif definition is not None and definition.terminal_output:
+                raise ValueError(f"Orchestrator returned undeclared card type: {card_type}")

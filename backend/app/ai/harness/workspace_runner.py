@@ -23,7 +23,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.ai.errors import AIExecutionCancelled
+from app.ai.errors import AIConflictError, AIExecutionCancelled
+from app.ai.harness.tape import append_tape_entry
 from app.ai.harness.worker_pool import get_ai_run_worker_pool
 from app.ai.harness.workspace_state import (
     WorkspaceRunState,
@@ -61,6 +62,7 @@ from app.ai.workflows.runner_support.message_preparation import message_summary
 from app.ai.workflows.runner_support.orchestrator_node import OrchestratorNode
 from app.ai.workflows.runner_support.progressive_draft_publisher import ProgressiveDraftPublisher
 from app.ai.workflows.runner_support.run_finalizer import RunFinalizer
+from app.ai.workflows.runner_support.human_input_resume_claim import clear_stream_resume_claim
 from app.ai.workflows.runner_support.run_status import (
     CANCELLED,
     CANCELLING,
@@ -68,6 +70,7 @@ from app.ai.workflows.runner_support.run_status import (
     FAILED,
     PENDING,
     RUNNING,
+    TERMINAL_RUN_STATUSES,
     WAITING_APPROVAL,
     WAITING_INPUT,
 )
@@ -258,23 +261,59 @@ class WorkspaceHarnessRunner:
                     continue
 
                 if current_node == "orchestrator":
-                    patch = self._run_transactional_node(self._orchestrator_step, state)  # type: ignore[arg-type]
+                    def _run_orchestrator(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                        step_patch = self._orchestrator_step(cur_state)
+                        merged = {**cur_state, **step_patch}
+                        routed_next = self._route_after_orchestrator(merged)  # type: ignore[arg-type]
+                        if routed_next in {"approval_interrupt", "human_input_interrupt"}:
+                            locked_run = lock_run_for_transition(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                            )
+                            if cancellation_wins(self.db, run=locked_run, lock_request=False):
+                                finalize_run_cancellation(self.db, run=locked_run)
+                                step_patch = {**step_patch, "status": CANCELLED}
+                            elif locked_run.status not in TERMINAL_RUN_STATUSES:
+                                persist_suspended_run_state(
+                                    self.db,
+                                    family_id=str(cur_state["family_id"]),
+                                    run_id=str(cur_state["run_id"]),
+                                    state=merged,
+                                    next_node=routed_next,
+                                )
+                        return step_patch
+
+                    patch = self._run_transactional_node(_run_orchestrator, state)  # type: ignore[arg-type]
                     state = {**state, **patch}
                     yield ("updates", {"orchestrator": patch})
                     current_node = self._route_after_orchestrator(state)  # type: ignore[arg-type]
                     continue
 
                 if current_node == "approval_interrupt":
-                    pending, recorded_decision = self._resolve_approval_interrupt_target(state)  # type: ignore[arg-type]
+                    pending, has_recorded = self._peek_approval_interrupt_target(state)  # type: ignore[arg-type]
                     if pending is None:
-                        if recorded_decision is not None:
+                        if has_recorded:
+                            recorded_resume_payload = pending_resume
+                            pending_resume = None
+
                             def _run_recorded(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                                # Enforce global lock order: Lease (fence) -> Run -> Conversation.
+                                lock_run_for_transition(
+                                    self.db,
+                                    family_id=str(cur_state["family_id"]),
+                                    run_id=str(cur_state["run_id"]),
+                                )
+                                pending_approval_id = str(cur_state.get("pending_approval_id") or "")
+                                recorded_decision = self._pop_fast_approval_decision(cur_state, pending_approval_id)
+                                if recorded_decision is None:
+                                    raise LookupError("确认请求不存在")
                                 tracer = self._tracer_for_state(cur_state)
                                 tracer.record_event(
                                     "approval_resume",
                                     "recorded_approval_decision",
                                     payload={
-                                        "pendingApprovalId": str(cur_state.get("pending_approval_id") or ""),
+                                        "pendingApprovalId": pending_approval_id,
                                         "decision": recorded_decision.get("decision"),
                                     },
                                 )
@@ -282,10 +321,10 @@ class WorkspaceHarnessRunner:
                                     cur_state,
                                     recorded_decision,
                                     list(cur_state.get("run_artifacts") or []),
+                                    resume=recorded_resume_payload,
                                 )
 
                             patch = self._run_transactional_node(_run_recorded, state)  # type: ignore[arg-type]
-                            pending_resume = None
                             state = {**state, **patch}
                             yield ("updates", {"approval_interrupt": patch})
                             current_node = self._route_after_orchestrator(state)  # type: ignore[arg-type]
@@ -294,6 +333,16 @@ class WorkspaceHarnessRunner:
 
                     if pending_resume is None:
                         def _pause_approval(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                            locked_run = lock_run_for_transition(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                            )
+                            if cancellation_wins(self.db, run=locked_run, lock_request=False):
+                                finalize_run_cancellation(self.db, run=locked_run)
+                                return {"status": CANCELLED}
+                            if locked_run.status in TERMINAL_RUN_STATUSES:
+                                return {"status": locked_run.status}
                             tracer = self._tracer_for_state(cur_state)
                             tracer.record_event(
                                 "approval_wait",
@@ -357,6 +406,16 @@ class WorkspaceHarnessRunner:
 
                     if pending_resume is None:
                         def _pause_human_input(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                            locked_run = lock_run_for_transition(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                            )
+                            if cancellation_wins(self.db, run=locked_run, lock_request=False):
+                                finalize_run_cancellation(self.db, run=locked_run)
+                                return {"status": CANCELLED}
+                            if locked_run.status in TERMINAL_RUN_STATUSES:
+                                return {"status": locked_run.status}
                             tracer = self._tracer_for_state(cur_state)
                             tracer.record_event(
                                 "human_input_wait",
@@ -411,14 +470,22 @@ class WorkspaceHarnessRunner:
                 if current_node == "finalize":
                     def _run_finalize(cur_state: WorkspaceRunState) -> dict[str, Any]:
                         final_patch = self._finalize(cur_state)
-                        merged_final = {**cur_state, **final_patch}
-                        persist_suspended_run_state(
-                            self.db,
-                            family_id=str(cur_state["family_id"]),
-                            run_id=str(cur_state["run_id"]),
-                            state=merged_final,
-                            next_node=None,
-                        )
+                        if final_patch.get("status") == CANCELLED:
+                            clear_suspended_run_state(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                                clear_workflow_state=True,
+                            )
+                        else:
+                            merged_final = {**cur_state, **final_patch}
+                            persist_suspended_run_state(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                                state=merged_final,
+                                next_node=None,
+                            )
                         return final_patch
 
                     patch = self._run_transactional_node(_run_finalize, state)  # type: ignore[arg-type]
@@ -449,10 +516,11 @@ class WorkspaceHarnessRunner:
                         final_state = {**final_state, **value}
         return final_state
 
-    def _resolve_approval_interrupt_target(
+    def _peek_approval_interrupt_target(
         self,
         state: WorkspaceRunState,
-    ) -> tuple[AIApprovalRequest | None, dict[str, Any] | None]:
+    ) -> tuple[AIApprovalRequest | None, bool]:
+        """Read-only probe for pending approval or recorded fast decision (no mutations outside tx)."""
         pending_approval_id = str(state.get("pending_approval_id") or "")
         pending = None
         if pending_approval_id:
@@ -477,9 +545,8 @@ class WorkspaceHarnessRunner:
                 .order_by(AIApprovalRequest.created_at.asc(), AIApprovalRequest.id.asc())
             )
         if pending is not None:
-            return pending, None
-        recorded = self._pop_fast_approval_decision(state, pending_approval_id)
-        return None, recorded
+            return pending, False
+        return None, self._has_fast_approval_decision(state, pending_approval_id)
 
     def invoke_user_message(
         self,
@@ -1073,6 +1140,8 @@ class WorkspaceHarnessRunner:
                 conversation_id=conversation_id,
                 run_id=prepared.run_id,
             )
+            if not snapshot.values or not snapshot.next:
+                raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")
             resumed_state = WorkspaceHarnessRunner._merge_resumed_state(
                 snapshot.values,
                 generation_contracts=contracts,
@@ -1153,6 +1222,32 @@ class WorkspaceHarnessRunner:
                 next_status = CANCELLED
             else:
                 run.status = next_status
+                if approval.get("status") != PENDING:
+                    draft_type_str = str(draft.get("draft_type") or draft.get("draftType") or "")
+                    recorded_decision_str = str(approval.get("decision") or approval.get("status") or decision)
+                    append_tape_entry(
+                        self.db,
+                        family_id=family_id,
+                        run_id=run_id,
+                        conversation_id=conversation_id,
+                        step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
+                        entry_type="approval_outcome",
+                        role="user",
+                        content_json={
+                            "approvalId": str(approval.get("id") or approval_id),
+                            "decision": recorded_decision_str,
+                            "draftType": draft_type_str,
+                            "text": (
+                                f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
+                                if recorded_decision_str == "rejected"
+                                else f"用户已确认并执行 {draft_type_str or '草稿'}。"
+                            ),
+                        },
+                    )
+                if next_status in {COMPLETED, FAILED}:
+                    exec_state = dict(run.execution_state or {})
+                    exec_state.pop("nextNode", None)
+                    run.execution_state = exec_state
             run.context_summary = record_approval_outcome_summary(
                 dict(run.context_summary or {}),
                 approval_status=str(approval.get("status") or decision),
@@ -1222,6 +1317,8 @@ class WorkspaceHarnessRunner:
                 conversation_id=conversation_id,
                 run_id=prepared.run_id,
             )
+            if not snapshot.values or not snapshot.next:
+                raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")
             resumed_state = WorkspaceHarnessRunner._merge_resumed_state(
                 snapshot.values,
                 generation_contracts=contracts,
@@ -1492,11 +1589,14 @@ class WorkspaceHarnessRunner:
         state: WorkspaceRunState,
         serialized: dict[str, Any],
         run_artifacts: list[dict[str, Any]],
+        *,
+        resume: Any = None,
     ) -> dict[str, Any]:
         return self.approval_resume_handler.resume_recorded_decision(
             state=state,
             serialized=serialized,
             run_artifacts=run_artifacts,
+            resume=resume,
         )
 
     def _approval_has_continuation(self, decision_result: dict[str, Any]) -> bool:
@@ -1538,7 +1638,15 @@ class WorkspaceHarnessRunner:
     def _pop_fast_approval_decision(self, state: WorkspaceRunState, approval_id: str) -> dict[str, Any] | None:
         if not approval_id:
             return None
-        conversation = self.db.get(AIConversation, state["conversation_id"])
+        conversation = self.db.scalar(
+            select(AIConversation)
+            .where(
+                AIConversation.id == state["conversation_id"],
+                AIConversation.family_id == state["family_id"],
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if conversation is None:
             return None
         context = dict(conversation.context or {})
@@ -1682,6 +1790,23 @@ class WorkspaceHarnessRunner:
                 )
                 if lease_row is not None and lease_row.worker_id is not None:
                     return
+                locked_run = cleanup_db.scalar(
+                    select(AIAgentRun)
+                    .where(
+                        AIAgentRun.id == ctx_run_id,
+                        AIAgentRun.family_id == ctx_family_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if locked_run is None:
+                    return
+                if locked_run.status in {WAITING_APPROVAL, WAITING_INPUT, *TERMINAL_RUN_STATUSES}:
+                    clear_stream_resume_claim(locked_run)
+                    cleanup_db.commit()
+                    return
+                clear_stream_resume_claim(locked_run)
+                cleanup_db.commit()
                 from app.ai.workspace_service import AIApplicationService
 
                 temp_service = AIApplicationService(
@@ -1693,11 +1818,9 @@ class WorkspaceHarnessRunner:
                     run_id=ctx_run_id,
                     conversation_id=ctx_conversation_id,
                     family_id=ctx_family_id,
-                    user_id=ctx_user_id,
+                    user_id=ctx_user_id or "",
                     error=exc,
-                    clear_resume_claim=True,
                 )
-                cleanup_db.commit()
             except Exception:
                 cleanup_db.rollback()
                 logger.warning(
@@ -2093,6 +2216,9 @@ class WorkspaceHarnessRunner:
         try:
             self.db.commit()
             return True
+        except ExecutionLeaseLost:
+            self.db.rollback()
+            raise
         except Exception:
             self.db.rollback()
             logger.exception(

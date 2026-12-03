@@ -9,7 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.errors import AIConflictError
-from app.ai.harness.workspace_state import load_suspended_run_state
+from app.ai.harness.workspace_state import (
+    find_suspended_run_id_for_conversation,
+    snapshot_from_run,
+)
 from app.ai.workflows.conversations import require_conversation
 from app.ai.workflows.runner_support.approval_resume import approval_resume_payload_hash
 from app.ai.workflows.runner_support.human_input_resume_claim import (
@@ -86,13 +89,15 @@ class ApprovalResumePreparer:
                     approval_id,
                 )
             raise LookupError("确认请求不存在")
-        snapshot = load_suspended_run_state(
-            self.db,
-            family_id=family_id,
-            conversation_id=conversation_id,
-            run_id=pending.run_id,
+        run_id = str(pending.run_id or "").strip() or (
+            find_suspended_run_id_for_conversation(
+                self.db,
+                family_id=family_id,
+                conversation_id=conversation_id,
+            )
+            or ""
         )
-        if not snapshot.values or not snapshot.next:
+        if not run_id:
             logger.warning(
                 "AI harness approval %sresume missing execution_state family_id=%s user_id=%s conversation_id=%s approval_id=%s",
                 "stream " if stream else "",
@@ -102,9 +107,6 @@ class ApprovalResumePreparer:
                 approval_id,
             )
             raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")
-        run_id = pending.run_id or str((snapshot.values or {}).get("run_id") or "")
-        if not run_id:
-            raise AIConflictError("确认请求关联的运行状态已变化，请刷新后重试")
         run = lock_run_for_transition(
             self.db,
             family_id=family_id,
@@ -125,12 +127,7 @@ class ApprovalResumePreparer:
         if cancellation_wins(self.db, run=run, lock_request=False):
             finalize_run_cancellation(self.db, run=run)
             raise AIConflictError("运行任务已取消，不能继续提交确认")
-        snapshot = load_suspended_run_state(
-            self.db,
-            family_id=family_id,
-            conversation_id=conversation_id,
-            run_id=run.id,
-        )
+        snapshot = snapshot_from_run(run)
         checkpoint_run_id = str((snapshot.values or {}).get("run_id") or "")
         if not snapshot.values or not snapshot.next or checkpoint_run_id != run.id:
             raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")

@@ -270,6 +270,8 @@ def append_tape_entry(
     if role not in TAPE_ROLES:
         raise ValueError(f"Unsupported tape role: {role}")
 
+    if any(isinstance(obj, AIAgentRun) and obj.id == run_id for obj in db.dirty):
+        db.flush()
     run = db.scalar(
         select(AIAgentRun)
         .where(
@@ -277,6 +279,7 @@ def append_tape_entry(
             AIAgentRun.family_id == family_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if run is None:
         raise LookupError(f"AI agent run not found for tape append: {run_id}")
@@ -290,6 +293,22 @@ def append_tape_entry(
         )
         if existing is not None:
             return existing
+
+    if entry_type == "approval_outcome":
+        approval_id = str((content_json or {}).get("approvalId") or "").strip()
+        if approval_id:
+            existing_outcomes = list(
+                db.scalars(
+                    select(AIRunTapeEntry).where(
+                        AIRunTapeEntry.family_id == family_id,
+                        AIRunTapeEntry.run_id == run_id,
+                        AIRunTapeEntry.entry_type == "approval_outcome",
+                    )
+                )
+            )
+            for row in existing_outcomes:
+                if isinstance(row.content_json, dict) and str(row.content_json.get("approvalId") or "") == approval_id:
+                    return row
 
     next_seq = int(run.next_tape_seq or 0) + 1
     run.next_tape_seq = next_seq
