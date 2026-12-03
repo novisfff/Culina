@@ -1096,7 +1096,7 @@ describe('FoodWorkspace shopping-origin restock cutover', () => {
     expect(view.querySelector(`[aria-label="收藏：${food.name}"]`)).not.toBeNull();
   });
 
-  it('surfaces semantic expiry badges for expired and expiring ready-made foods on mobile cards', () => {
+  it('surfaces semantic expiry badges only for expired or soon-expiring ready-made foods on mobile cards', () => {
     const expiredFood: Food = {
       ...baseFood,
       id: 'food-mobile-expired',
@@ -1107,10 +1107,38 @@ describe('FoodWorkspace shopping-origin restock cutover', () => {
       stock_unit: '盒',
       expiry_date: dateOffset(-2),
     };
-    const { view } = renderWorkspace({ food: expiredFood, isPhoneViewport: true, navigationRequest: null });
-    const badgeRow = view.querySelector('.mobile-food-badge-row');
+    const { view: expiredView } = renderWorkspace({ food: expiredFood, isPhoneViewport: true, navigationRequest: null });
+    expect(expiredView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-danger')?.textContent).toContain('已过期');
 
-    expect(badgeRow?.querySelector('.ui-status-badge.tone-danger')?.textContent).toContain('已过期');
+    const soonFood: Food = {
+      ...baseFood,
+      id: 'food-mobile-soon',
+      name: '临期酸奶',
+      type: 'readyMade',
+      recipe_id: null,
+      stock_quantity: 2,
+      stock_unit: '盒',
+      expiry_date: dateOffset(4),
+    };
+    const { view: soonView } = renderWorkspace({ food: soonFood, isPhoneViewport: true, navigationRequest: null });
+    expect(soonView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-warning')?.textContent).toContain('4 天后到期');
+
+    const freshFood: Food = {
+      ...baseFood,
+      id: 'food-mobile-fresh',
+      name: '常温燕麦奶',
+      type: 'readyMade',
+      recipe_id: null,
+      stock_quantity: 6,
+      stock_unit: '盒',
+      expiry_date: dateOffset(30),
+      scene_tags: ['早餐', '低糖', '常备'],
+    };
+    const { view: freshView } = renderWorkspace({ food: freshFood, isPhoneViewport: true, navigationRequest: null });
+    const freshBadges = Array.from(freshView.querySelectorAll('.mobile-food-badge-row .ui-status-badge'));
+    expect(freshView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-warning')).toBeNull();
+    expect(freshView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-danger')).toBeNull();
+    expect(freshBadges).toHaveLength(3);
   });
 
   it('opens a confirmation dialog before creating a desktop food shopping item', async () => {

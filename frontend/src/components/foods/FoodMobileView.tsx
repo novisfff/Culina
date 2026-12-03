@@ -9,7 +9,7 @@ import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { OptionChipGroup, SearchField, StateBlock, StatusBadge, type StatusBadgeTone } from '../ui-kit';
 import { resolveMobileSceneCoverSource } from './FoodMobileSceneModel';
 import { FoodMobileWeekPlanCard, type MobileWeekPlanDay } from './FoodMobileWeekPlanCard';
-import { describeExpiry, type FoodCookingSummary } from './FoodWorkspaceHelpers';
+import { describeExpiry, getDaysUntil, isFoodExpiring, type FoodCookingSummary } from './FoodWorkspaceHelpers';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
 
 function getCookingAvailabilityTone(label: string): StatusBadgeTone {
@@ -253,9 +253,10 @@ export function FoodMobileView(props: {
               const usageCount = countMealUsage(food, props.mealLogs);
               const tagLabels = props.getFoodSceneTags(food);
               const cookingSummary = props.getFoodCookingSummary(food);
-              const expiryLabel = describeExpiry(food);
+              const expiryLabel = isFoodExpiring(food) ? describeExpiry(food) : null;
+              const expiryDays = expiryLabel ? getDaysUntil(food.expiry_date) : null;
               const expiryTone = expiryLabel
-                ? (expiryLabel.includes('已过期') || expiryLabel === '今天到期' ? 'danger' as const : 'warning' as const)
+                ? (expiryDays != null && expiryDays <= 0 ? 'danger' as const : 'warning' as const)
                 : null;
               const badgeItems: Array<{ label: string; tone: StatusBadgeTone }> = (cookingSummary
                 ? [

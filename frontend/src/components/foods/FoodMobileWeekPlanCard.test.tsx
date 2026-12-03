@@ -159,6 +159,12 @@ describe('FoodMobileWeekPlanCard', () => {
     expect(backTodayBtn?.textContent).toBe('回今天');
     act(() => backTodayBtn?.click());
     expect(view.querySelector<HTMLButtonElement>('button[data-date="2026-12-03"]')?.getAttribute('aria-pressed')).toBe('true');
+
+    // Past days older than yesterday do not show quick-schedule buttons that would clamp to today
+    const pastMonBtn = view.querySelector<HTMLButtonElement>('button[data-date="2026-11-30"]');
+    act(() => pastMonBtn?.click());
+    expect(view.querySelectorAll('.mobile-food-week-quick-slot')).toHaveLength(0);
+    expect(view.querySelector('.mobile-food-week-back-today')?.textContent).toBe('回今天');
   });
 
   it('caps inline rows at 3 and offers a direct link for overflow meals', () => {

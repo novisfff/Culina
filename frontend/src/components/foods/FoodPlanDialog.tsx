@@ -2,6 +2,7 @@ import type { FormEvent } from 'react';
 import type { Food, MealType, Recipe, MediaAsset } from '../../api/types/food';
 import { FormActions, OperationLoadingOverlay, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
+import { addDateKeyDays } from '../../lib/date';
 import { useFoodResourceSearch } from '../../hooks/useFoodResourceSearch';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS } from '../../lib/ui';
@@ -60,8 +61,8 @@ export function FoodPlanDialog(props: FoodPlanDialogProps) {
     resolveMediaUrl(selectedPlanFoodCoverAsset, 'card') ??
     (props.selectedPlanFood ? props.resolveFoodAssetUrl(props.getFoodCover(props.selectedPlanFood, props.recipes) ?? '') : undefined);
   const selectedFoodId = props.planForm.foodId ?? props.selectedPlanFood?.id ?? '';
-  const planDateOptions = createFoodPlanDateOptions(props.todayDate);
-  const yesterdayDate = planDateOptions[0];
+  const planDateOptions = createFoodPlanDateOptions(props.todayDate, props.planForm.planDate);
+  const yesterdayDate = addDateKeyDays(props.todayDate, -1);
 
   if (!props.isOpen) {
     return null;

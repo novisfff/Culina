@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FoodPlanItem, MealType, MediaAsset } from '../../api/types/food';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import { parseDateKey, parseDateKeyParts, todayKey } from '../../lib/date';
+import { addDateKeyDays, parseDateKey, parseDateKeyParts, todayKey } from '../../lib/date';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
@@ -76,7 +76,8 @@ export function FoodMobileWeekPlanCard(props: {
   const hiddenCount = Math.max(0, sortedItems.length - visibleItems.length);
   const recordedCount = sortedItems.filter((item) => isFoodPlanRecorded(item)).length;
   const hasTodayInWeek = props.days.some((day) => day.date === currentDate);
-  const canAdd = Boolean(props.onCreatePlan) && props.canCreatePlan !== false;
+  const isSchedulableDay = activeDate >= addDateKeyDays(currentDate, -1);
+  const canAdd = Boolean(props.onCreatePlan) && props.canCreatePlan !== false && isSchedulableDay;
 
   return (
     <section className="mobile-food-panel mobile-food-week-summary" aria-label="本周餐食计划">
@@ -170,7 +171,7 @@ export function FoodMobileWeekPlanCard(props: {
                 回今天
               </button>
             ) : null}
-            {sortedItems.length > 0 && props.onCreatePlan ? (
+            {sortedItems.length > 0 && props.onCreatePlan && isSchedulableDay ? (
               <button
                 type="button"
                 className="mobile-food-week-create"
@@ -260,8 +261,14 @@ export function FoodMobileWeekPlanCard(props: {
           </div>
         ) : (
           <div className="mobile-food-week-agenda-empty">
-            <p>{activeMeta.isToday ? '今天还没有餐食安排，挑一餐快速排进计划吧' : `${activeMeta.weekdayLabel}还没有餐食安排`}</p>
-            {props.onCreatePlan ? (
+            <p>
+              {activeMeta.isToday
+                ? '今天还没有餐食安排，挑一餐快速排进计划吧'
+                : isSchedulableDay
+                  ? `${activeMeta.weekdayLabel}还没有餐食安排`
+                  : `${activeMeta.weekdayLabel}没有餐食安排`}
+            </p>
+            {props.onCreatePlan && isSchedulableDay ? (
               <div className="mobile-food-week-quick-slots" aria-label="快捷安排餐次">
                 {QUICK_ADD_MEALS.map((mealType) => {
                   const slotMeta = MEAL_SLOT_META[mealType];
