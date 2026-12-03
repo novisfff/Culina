@@ -3849,7 +3849,7 @@
   padding: 10px 12px;
 }
 
-.ai-draft-impact-note.ai-ingredient-profile-before-after p {
+div.ai-ingredient-profile-before-after p {
   max-width: none;
   margin: 0;
   color: var(--text-soft);
