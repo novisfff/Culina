@@ -243,4 +243,71 @@ describe('useFamilyModelSettingsActions', () => {
       idempotency_key: expect.any(String),
     }));
   });
+
+  it('queues validateDraft behind autosave with latest version and aborts cleanly if autosave fails', async () => {
+    const queryClient = new QueryClient();
+    let resolveAutosave!: (value: typeof draft) => void;
+    vi.mocked(familyModelSettingsApi.saveDraft).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveAutosave = resolve; }),
+    );
+    vi.mocked(familyModelSettingsApi.validateDraft).mockResolvedValue({
+      valid: true,
+      draft_version_number: 8,
+      errors: [],
+      config_checksum: 'cfg-8',
+      price_checksum: 'prc-8',
+    });
+
+    const { result } = renderHook(
+      () => useFamilyModelSettingsActions({ familyId: 'family-a', settings, draft, queryClient }),
+      { wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> },
+    );
+
+    const autosavePromise = result.current.actions.saveDraft(
+      { ...draft.payload, base_draft_version_number: draft.draft_version_number },
+      { background: true },
+    );
+    await waitFor(() => expect(result.current.busyAction).toBe('autosave'));
+
+    const validatePromise = result.current.actions.validateDraft();
+    await waitFor(() => expect(result.current.busyAction).toBe('validate'));
+    await expect(result.current.actions.validateDraft()).rejects.toThrow('操作正在进行，请稍候。');
+
+    await act(async () => {
+      resolveAutosave({ ...draft, draft_version_number: 8 });
+      await Promise.all([autosavePromise, validatePromise]);
+    });
+
+    expect(familyModelSettingsApi.validateDraft).toHaveBeenCalledWith({
+      base_draft_version_number: 8,
+    });
+    expect(result.current.busyAction).toBeNull();
+
+    let rejectAutosave!: (reason: Error) => void;
+    vi.mocked(familyModelSettingsApi.saveDraft).mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectAutosave = reject; }),
+    );
+    vi.mocked(familyModelSettingsApi.validateDraft).mockClear();
+
+    const failingAutosave = result.current.actions.saveDraft(
+      { ...draft.payload, base_draft_version_number: 8 },
+      { background: true },
+    );
+    const abortedValidate = result.current.actions.validateDraft();
+
+    await act(async () => {
+      rejectAutosave(new ApiError({
+        status: 409,
+        detail: '版本冲突',
+        path: '/api/family/model-settings/draft',
+        payload: { detail: { code: 'family_model_settings_version_conflict' } },
+      }));
+      await expect(failingAutosave).rejects.toThrow();
+      await expect(abortedValidate).rejects.toThrow();
+    });
+
+    expect(familyModelSettingsApi.validateDraft).not.toHaveBeenCalled();
+    expect(result.current.errorMessage).toBe('配置已在别处更新，请刷新后继续编辑。');
+    expect(result.current.busyAction).toBeNull();
+  });
 });

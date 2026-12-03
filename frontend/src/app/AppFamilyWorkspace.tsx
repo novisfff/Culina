@@ -6,6 +6,7 @@ import { queryKeys } from '../api/queryKeys';
 import type { AppNavigationState } from './appNavigationModel';
 import { canRenderFamilyAiServices } from './appNavigationModel';
 import type { FamilyDetail, Member, MembershipSummary, UserSummary } from '../api/types/shell';
+import { PageLoadingState } from '../components/ui-kit';
 
 const FamilySettings = lazy(() => import('./routeEntries/family').then((module) => module.loadFamilySettings()));
 const ModelUsageWorkspace = lazy(() => import('./routeEntries/modelUsage').then((module) => module.loadModelUsageWorkspace()));
@@ -18,7 +19,9 @@ export type AppFamilyWorkspaceProps = {
   state: AppNavigationState;
   isOwner: boolean;
   family: FamilyDetail | null;
+  isFamilyLoading?: boolean;
   familyQueryError: unknown;
+  onRetryFamily?: () => void;
   members: Member[];
   currentUser: UserSummary | null;
   membership: MembershipSummary | null;
@@ -43,6 +46,8 @@ export type AppFamilyWorkspaceProps = {
   isMutatingMemberLifecycle?: FamilySettingsProps['isMutatingMemberLifecycle'];
   isUpdatingPassword: FamilySettingsProps['isUpdatingPassword'];
   isUpdatingFamily: FamilySettingsProps['isUpdatingFamily'];
+  inviteFormError?: FamilySettingsProps['inviteFormError'];
+  passwordFormError?: FamilySettingsProps['passwordFormError'];
   familyFormError: FamilySettingsProps['familyFormError'];
   profileFormError?: FamilySettingsProps['profileFormError'];
   memberEditFormError?: FamilySettingsProps['memberEditFormError'];
@@ -88,9 +93,12 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
     setUsageContext({ ...context, familyId });
     props.onNavigate({ workspace: 'family', view, period: context.period });
   };
+  const routeFallback = (title: string, description: string) => (
+    <PageLoadingState title={title} description={description} eyebrow="正在准备" />
+  );
   if (canRenderFamilyAiServices(familyView, props.isOwner)) {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={routeFallback('家庭 AI 服务', '正在加载服务配置页面，请稍候。')}>
         <FamilyModelSettingsWorkspace
           familyId={familyId}
           role={props.membership?.role ?? 'Member'}
@@ -102,7 +110,7 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
   }
   if (familyView === 'modelUsageRequests') {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={routeFallback('请求记录', '正在加载请求明细页面，请稍候。')}>
         <ModelUsageRequestLogsPage
           familyId={familyId}
           role={props.membership?.role ?? 'Member'}
@@ -119,7 +127,7 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
   }
   if (familyView === 'modelUsage') {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={routeFallback('模型用量', '正在加载模型用量页面，请稍候。')}>
         <ModelUsageWorkspace
           familyId={familyId}
           role={props.membership?.role ?? 'Member'}
@@ -129,16 +137,18 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
           isPhoneViewport={props.isPhoneViewport}
           onBack={() => props.onNavigate({ workspace: 'family', view: 'profile' })}
           onOpenRequestLogs={(context) => navigateUsage('modelUsageRequests', context)}
+          onOpenPriceSettings={props.isOwner ? () => props.onNavigate({ workspace: 'family', view: 'aiServices' }) : undefined}
         />
       </Suspense>
     );
   }
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={routeFallback('家庭信息', '正在加载家庭设置页面，请稍候。')}>
       <FamilySettings
         family={props.family}
-        isLoading={!props.family}
+        isLoading={props.isFamilyLoading ?? (!props.family && !props.familyQueryError)}
         errorMessage={props.familyQueryError instanceof Error ? props.familyQueryError.message : null}
+        onRetryFamily={props.onRetryFamily}
         members={props.members}
         currentUser={props.currentUser}
         membership={props.membership}
@@ -165,6 +175,8 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
         isMutatingMemberLifecycle={props.isMutatingMemberLifecycle}
         isUpdatingPassword={props.isUpdatingPassword}
         isUpdatingFamily={props.isUpdatingFamily}
+        inviteFormError={props.inviteFormError}
+        passwordFormError={props.passwordFormError}
         familyFormError={props.familyFormError}
         profileFormError={props.profileFormError}
         memberEditFormError={props.memberEditFormError}

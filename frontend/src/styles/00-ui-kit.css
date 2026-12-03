@@ -1186,13 +1186,35 @@
   transform: scale(1.1);
 }
 
-.image-composer-actions .ghost-button:disabled {
+.image-composer-actions .ghost-button:disabled,
+.image-composer-actions .image-composer-upload-action.is-disabled {
   cursor: not-allowed;
   opacity: 0.5;
   background: rgba(92, 67, 48, 0.02);
   border-color: rgba(92, 67, 48, 0.08);
   color: var(--text-faint);
   box-shadow: none;
+}
+
+.image-composer-actions .image-composer-upload-action {
+  position: relative;
+  overflow: hidden;
+}
+
+.image-composer-actions .image-composer-upload-action input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.image-composer-actions .image-composer-upload-action.is-disabled input {
+  cursor: not-allowed;
+}
+
+.image-composer-actions .image-composer-upload-action:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .image-composer-intro-grid {

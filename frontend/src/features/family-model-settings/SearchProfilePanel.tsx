@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   FamilyModelBindingDraft,
   FamilyModelEmbeddingBindingDraft,
@@ -7,6 +7,7 @@ import type {
   FamilyModelSearchReplacementPreviewResult,
 } from '../../api/types/modelUsage';
 import {
+  ComboboxField,
   ConfirmDialog,
   DropdownSelect,
   FormActions,
@@ -30,7 +31,16 @@ type SearchProfilePanelProps = Pick<FamilyModelSettingsSurfaceProps,
   | 'onConfirmInitialSearchIndex'
   | 'onDiscoverModels'
   | 'onTestCapability'
->;
+> & {
+  onSelectSection?: FamilyModelSettingsSurfaceProps['onSelectSection'];
+};
+
+type SubmittedReplacementTarget = {
+  profileId: string;
+  providerName: string;
+  requestedModel: string;
+  dimensions: string;
+};
 
 function findEmbedding(draft: FamilyModelSettingsDraft): FamilyModelEmbeddingBindingDraft {
   const binding = draft.bindings.find(
@@ -81,7 +91,29 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   } | null>(null);
   const [dismissedReplacementId, setDismissedReplacementId] = useState<string | null>(null);
   const [startedReplacement, setStartedReplacement] = useState<FamilyModelSearchReplacement | null>(null);
+  const [submittedTarget, setSubmittedTarget] = useState<SubmittedReplacementTarget | null>(null);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [replacementLaunchPending, setReplacementLaunchPending] = useState(false);
+
+  useEffect(() => {
+    setDiscoveredModels([]);
+    if (!replacementEditorOpen || !providerProfileId) {
+      return undefined;
+    }
+    let cancelled = false;
+    void props.onDiscoverModels(providerProfileId)
+      .then((result) => {
+        if (!cancelled) {
+          setDiscoveredModels(Array.isArray(result.models) ? result.models : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDiscoveredModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.onDiscoverModels, providerProfileId, replacementEditorOpen]);
   const embeddingProfiles = useMemo(
     () => props.settings.provider_profiles.filter((profile) => profileSupportsCapability(profile, 'embedding')),
     [props.settings.provider_profiles],
@@ -227,6 +259,15 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
         confirm_checksum: preview.confirmation_checksum,
         current_password: currentPassword,
       });
+      const targetProviderName = props.settings.provider_profiles.find(
+        (profile) => profile.id === providerProfileId,
+      )?.display_name ?? '已选模型服务';
+      setSubmittedTarget({
+        profileId: result.profile_id,
+        providerName: targetProviderName,
+        requestedModel: requestedModel.trim(),
+        dimensions: dimensions.trim(),
+      });
       setStartedReplacement(result);
       props.onReplacementProfileIdChange(result.profile_id);
       setCurrentPassword('');
@@ -257,7 +298,10 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   async function cancelReplacement() {
     if (!replacement) return;
     const replacementId = replacement.profile_id;
+    const previousStarted = startedReplacement;
+    const previousSubmitted = submittedTarget;
     setStartedReplacement((current) => current?.profile_id === replacementId ? null : current);
+    setSubmittedTarget((current) => current?.profileId === replacementId ? null : current);
     setDismissedReplacementId(replacementId);
     props.onReplacementProfileIdChange(null);
     try {
@@ -266,6 +310,8 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
       });
     } catch {
       // Preserve the operation state until the server settles it.
+      setStartedReplacement(previousStarted);
+      setSubmittedTarget(previousSubmitted);
       setDismissedReplacementId(null);
       props.onReplacementProfileIdChange(replacementId);
     }
@@ -368,7 +414,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
               </button>
             </div>
           </section>
-          {replacementIsCandidate && replacement && preview ? (
+          {replacementIsCandidate && replacement ? (
             <section className="family-model-settings-search-replacing" aria-labelledby="family-model-search-replacing-title">
               <div className="family-model-settings-search-section-head">
                 <div>
@@ -376,16 +422,24 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                   <h3 id="family-model-search-replacing-title">正在准备的新模型</h3>
                   <p>搜索数据生成完成后会自动切换；在此之前仍使用当前生效模型。</p>
                 </div>
-                <span className="family-model-settings-search-replacing-badge">即将生效</span>
+                <span className="family-model-settings-search-replacing-badge">
+                  {replacement.status === 'failed' ? '更新失败' : '即将生效'}
+                </span>
               </div>
-              <div className="family-model-settings-search-current-grid">
-                <div><span>模型服务</span><strong>{props.settings.provider_profiles.find((profile) => profile.id === providerProfileId)?.display_name ?? '当前服务'}</strong></div>
-                <div><span>模型名称</span><strong>{requestedModel}</strong></div>
-                <div><span>模型维度</span><strong>{dimensions} 维</strong></div>
-              </div>
+              {submittedTarget && submittedTarget.profileId === replacement.profile_id ? (
+                <div className="family-model-settings-search-current-grid">
+                  <div><span>模型服务</span><strong>{submittedTarget.providerName}</strong></div>
+                  <div><span>模型名称</span><strong>{submittedTarget.requestedModel}</strong></div>
+                  <div><span>模型维度</span><strong>{submittedTarget.dimensions} 维</strong></div>
+                </div>
+              ) : null}
               <div className="family-model-settings-search-replacing-progress" role="status">
                 <span className="family-model-settings-search-replacing-dot" aria-hidden="true" />
-                <span>已准备替换任务，正在生成 {replacement.indexed_documents} / {replacement.total_documents} 项搜索数据</span>
+                <span>
+                  {replacement.status === 'failed'
+                    ? `替换任务中断，已完成 ${replacement.indexed_documents} / ${replacement.total_documents} 项，可在上方重试或取消`
+                    : `已准备替换任务，正在生成 ${replacement.indexed_documents} / ${replacement.total_documents} 项搜索数据`}
+                </span>
               </div>
             </section>
           ) : null}
@@ -496,16 +550,45 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                       onChange={(value) => { setProviderProfileId(value); setPreview(null); setReplacementTest(null); }}
                     />
                   </div>
-                  <label className="family-model-settings-field">
+                  <div className="family-model-settings-field">
                     <span>新的搜索模型</span>
-                    <input value={requestedModel} disabled={busy} onChange={(event) => { setRequestedModel(event.target.value); setPreview(null); setReplacementTest(null); }} placeholder="输入模型名称" />
-                  </label>
+                    <ComboboxField
+                      ariaLabel="新的搜索模型"
+                      value={requestedModel}
+                      options={discoveredModels.map((model) => ({ value: model, label: model }))}
+                      allowCustom
+                      disabled={busy}
+                      placeholder="输入或选择模型名称"
+                      onChange={(value) => {
+                        setRequestedModel(value);
+                        setPreview(null);
+                        setReplacementTest(null);
+                      }}
+                    />
+                  </div>
                   <label className="family-model-settings-field">
                     <span>模型维度</span>
                     <input aria-label="模型维度" type="number" min="1" max="65536" step="1" value={dimensions} disabled={busy} onChange={(event) => { setDimensions(event.target.value); setPreview(null); setReplacementTest(null); }} />
                     <small>按新模型支持的维度填写，测试通过后再重建搜索数据。</small>
                   </label>
                 </div>
+                {rates.length === 0 ? (
+                  <div className="family-model-settings-search-price-hint" role="status">
+                    <span>更换搜索模型前，请先在「模型价格」中为智能搜索配置计费项（免费模型可填 0）。</span>
+                    {props.onSelectSection ? (
+                      <button
+                        type="button"
+                        className="tertiary-button"
+                        onClick={() => {
+                          closeReplacementEditor();
+                          props.onSelectSection?.('prices');
+                        }}
+                      >
+                        前往配置价格
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div className={`family-model-settings-replacement-test ${replacementTest ? `is-${replacementTest.status}` : ''}`}>
                   <button
                     className={`ghost-button family-model-settings-test-button ${replacementTest ? `is-${replacementTest.status}` : ''}`}

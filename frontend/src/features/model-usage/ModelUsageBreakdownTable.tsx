@@ -5,6 +5,7 @@ import type {
   ModelUsagePersonalBreakdownItem,
   ModelUsagePersonalGroupBy,
 } from '../../api/types/modelUsage';
+import { StatusBadge } from '../../components/ui-kit';
 import { MODEL_USAGE_CAPABILITY_OPTIONS, MODEL_USAGE_METER_OPTIONS } from './modelUsageOptions';
 import { costDisplay, formatModelUsageQuantity } from './modelUsageModel';
 
@@ -41,11 +42,13 @@ function usageValue(item: ModelUsagePersonalBreakdownItem): string {
 }
 
 function pricingStatus(item: ModelUsagePersonalBreakdownItem): ReactNode {
-  if (item.pricing_complete) return <span className="model-usage-table-status is-good">已定价</span>;
-  if (item.unpriced_event_count > 0) {
-    return <span className="model-usage-table-status is-warning">{item.unpriced_event_count} 次未定价</span>;
+  if (item.pricing_complete) {
+    return <StatusBadge tone="success" size="compact" className="model-usage-table-status is-good">已定价</StatusBadge>;
   }
-  return <span className="model-usage-table-status is-warning">待定价</span>;
+  if (item.unpriced_event_count > 0) {
+    return <StatusBadge tone="warning" size="compact" className="model-usage-table-status is-warning">{item.unpriced_event_count} 次未定价</StatusBadge>;
+  }
+  return <StatusBadge tone="warning" size="compact" className="model-usage-table-status is-warning">待定价</StatusBadge>;
 }
 
 function requestCountColumn<Item extends ModelUsagePersonalBreakdownItem>(): Column<Item> {

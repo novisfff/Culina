@@ -4,7 +4,8 @@ import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
 import type { ActivityLog, Member } from '../../api/types/shell';
 import { DashboardIcon } from '../../app/shellIcons';
-import { DropdownSelect, EmptyState, FormActions, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
+import { DatePickerField, DropdownSelect, EmptyState, FormActions, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
+import { todayKey } from '../../lib/date';
 import { formatDateTime } from '../../lib/ui';
 import {
   DEFAULT_FAMILY_ACTIVITY_FILTERS,
@@ -17,6 +18,7 @@ import {
   familyActivityActionLabel,
   familyActivityEmptyDescription,
   familyActivityEntityLabel,
+  familyActivityIconName,
   groupFamilyActivitiesByDate,
   hasFamilyActivityFilters,
   resolveFamilyActivityViewerPhase,
@@ -25,18 +27,10 @@ import {
 } from './FamilyActivityViewerModel';
 
 type FamilyActivityViewerProps = {
+  familyId?: string;
   members: Member[];
   previewQuery: FamilyActivityQueryState;
 };
-
-function activityIconName(log: ActivityLog) {
-  if (log.entity_type === 'ShoppingListItem') return 'cart';
-  if (log.entity_type === 'Ingredient' || log.entity_type === 'InventoryItem') return 'leaf';
-  if (log.entity_type === 'FoodPlanItem') return 'calendar';
-  if (log.action === 'invite') return 'user-plus';
-  if (log.action === 'create') return 'plus';
-  return 'edit';
-}
 
 function FamilyActivityFiltersPanel(props: {
   filters: FamilyActivityFilters;
@@ -55,38 +49,47 @@ function FamilyActivityFiltersPanel(props: {
 
   return (
     <section className="family-activity-viewer-filters" aria-label="家庭活动筛选">
-      <div className="family-activity-viewer-date-presets" role="tablist" aria-label="日期范围">
-        {FAMILY_ACTIVITY_DATE_PRESETS.map((preset) => (
-          <button
-            key={preset.value}
-            type="button"
-            className={props.filters.datePreset === preset.value ? 'active' : ''}
-            onClick={() => updateFilters({ datePreset: preset.value })}
-          >
-            {preset.label}
-          </button>
-        ))}
+      <div className="family-activity-viewer-date-presets" role="group" aria-label="日期范围">
+        {FAMILY_ACTIVITY_DATE_PRESETS.map((preset) => {
+          const isSelected = props.filters.datePreset === preset.value;
+          return (
+            <button
+              key={preset.value}
+              type="button"
+              aria-pressed={isSelected}
+              className={isSelected ? 'active' : ''}
+              onClick={() => updateFilters({ datePreset: preset.value })}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
       </div>
       {props.filters.datePreset === 'custom' && (
         <div className="family-activity-viewer-custom-dates">
-          <label>
+          <div className="family-activity-viewer-date-field">
             <span>开始日期</span>
-            <input
-              type="date"
-              className="text-input"
+            <DatePickerField
+              ariaLabel="开始日期"
               value={props.filters.startDate}
-              onChange={(event) => updateFilters({ startDate: event.target.value })}
+              max={props.filters.endDate || todayKey()}
+              allowClear
+              placeholder="选择开始日期"
+              onChange={(startDate) => updateFilters({ startDate })}
             />
-          </label>
-          <label>
+          </div>
+          <div className="family-activity-viewer-date-field">
             <span>结束日期</span>
-            <input
-              type="date"
-              className="text-input"
+            <DatePickerField
+              ariaLabel="结束日期"
               value={props.filters.endDate}
-              onChange={(event) => updateFilters({ endDate: event.target.value })}
+              min={props.filters.startDate || undefined}
+              max={todayKey()}
+              allowClear
+              placeholder="选择结束日期"
+              onChange={(endDate) => updateFilters({ endDate })}
             />
-          </label>
+          </div>
         </div>
       )}
       <div className="family-activity-viewer-select-grid">
@@ -185,7 +188,7 @@ function FamilyActivityTimeline(props: {
             {group.items.map((log, index) => (
               <article key={log.id} className="family-activity-viewer-row">
                 <span className={`family-activity-viewer-icon tone-${index % 4}`}>
-                  <DashboardIcon name={activityIconName(log)} />
+                  <DashboardIcon name={familyActivityIconName(log)} />
                 </span>
                 <div className="family-activity-viewer-row-copy">
                   <strong>{log.summary}</strong>
@@ -208,13 +211,13 @@ function FamilyActivityTimeline(props: {
   );
 }
 
-function useFamilyActivityViewerData(previewQuery: FamilyActivityQueryState) {
+function useFamilyActivityViewerData(previewQuery: FamilyActivityQueryState, familyId?: string) {
   const [filters, setFilters] = useState<FamilyActivityFilters>(DEFAULT_FAMILY_ACTIVITY_FILTERS);
   const [limit, setLimit] = useState(FAMILY_ACTIVITY_PAGE_SIZE);
   const query = useMemo(() => buildFamilyActivityQuery(filters, limit), [filters, limit]);
   const hasFilters = hasFamilyActivityFilters(filters);
   const activityQuery = useQuery({
-    queryKey: queryKeys.activityLogList(query),
+    queryKey: queryKeys.activityLogList({ ...query, family_id: familyId }),
     queryFn: () => api.getActivityLogs(query),
     placeholderData: keepPreviousData,
   });
@@ -259,7 +262,7 @@ function useFamilyActivityViewerData(previewQuery: FamilyActivityQueryState) {
 }
 
 export function FamilyActivityModal(props: FamilyActivityViewerProps & { onClose: () => void }) {
-  const viewer = useFamilyActivityViewerData(props.previewQuery);
+  const viewer = useFamilyActivityViewerData(props.previewQuery, props.familyId);
   const canLoadMore = viewer.phase === 'ready' && viewer.logs.length >= viewer.limit;
 
   return (
@@ -303,7 +306,7 @@ export function FamilyActivityModal(props: FamilyActivityViewerProps & { onClose
 }
 
 export function FamilyActivityMobilePage(props: FamilyActivityViewerProps & { onBack: () => void }) {
-  const viewer = useFamilyActivityViewerData(props.previewQuery);
+  const viewer = useFamilyActivityViewerData(props.previewQuery, props.familyId);
   const canLoadMore = viewer.phase === 'ready' && viewer.logs.length >= viewer.limit;
   const pageRef = useRef<HTMLElement | null>(null);
 
@@ -326,7 +329,7 @@ export function FamilyActivityMobilePage(props: FamilyActivityViewerProps & { on
   }, []);
 
   return (
-    <main ref={pageRef} className="family-activity-mobile-page" aria-label="家庭活动记录">
+    <section ref={pageRef} className="family-activity-mobile-page" aria-label="家庭活动记录">
       <header className="family-activity-mobile-head">
         <button type="button" onClick={props.onBack} aria-label="返回家庭页">
           <DashboardIcon name="chevron" />
@@ -359,6 +362,6 @@ export function FamilyActivityMobilePage(props: FamilyActivityViewerProps & { on
           onPrimary={() => viewer.setLimit((current) => current + FAMILY_ACTIVITY_PAGE_SIZE)}
         />
       )}
-    </main>
+    </section>
   );
 }

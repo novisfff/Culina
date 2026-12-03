@@ -91,6 +91,30 @@
 .model-usage-request-ledger .model-usage-request-record:nth-child(even) { background: var(--surface-warm); }
 .model-usage-request-ledger .model-usage-request-record:hover { background: var(--surface-muted); }
 .model-usage-request-ledger .model-usage-request-record-identity strong { font-size: var(--text-meta); font-weight: 500; }
+.model-usage-request-record-identity-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.model-usage-request-record-subject {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.model-usage-request-record-model {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
 .model-usage-request-ledger .model-usage-request-record-time {
   color: var(--text-soft);
   font-size: var(--text-sm);
@@ -146,6 +170,13 @@
   .model-usage-request-ledger .model-usage-request-record-statuses:has(> .model-usage-request-record-normal:only-child) { display: none; }
 }
 @media (max-width: 767px) {
-  .model-usage-request-ledger { padding-inline: var(--space-1); }
+  .model-usage-request-logs-page.model-usage-request-ledger {
+    padding-inline: var(--space-1);
+    padding-bottom: calc(var(--space-7) + env(safe-area-inset-bottom, 0px));
+  }
+  .model-usage-request-ledger .model-usage-request-filters-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
   .model-usage-request-ledger .model-usage-request-filter-actions button { min-height: var(--control-height-touch); padding-inline: var(--space-4); }
 }

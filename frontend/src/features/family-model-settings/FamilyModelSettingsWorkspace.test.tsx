@@ -457,4 +457,96 @@ describe('FamilyModelSettingsWorkspace', () => {
     await waitFor(() => expect(screen.getByText('正在加载家庭 AI 服务')).toBeVisible());
     expect(screen.queryByText(/1 类已启用功能/)).not.toBeInTheDocument();
   });
+
+  it('ignores Escape inside focused text inputs and pops mobile task stack layer by layer', async () => {
+    setupConfiguredWorkspace();
+    const onBack = vi.fn();
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <FamilyModelSettingsWorkspace familyId="family-a" role="Owner" isPhoneViewport={false} onBack={onBack} />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole('button', { name: /功能设置/ }));
+    const modelInput = await screen.findByRole('combobox', { name: '模型名称' });
+    modelInput.focus();
+    fireEvent.keyDown(modelInput, { key: 'Escape' });
+    expect(onBack).not.toHaveBeenCalled();
+    unmount();
+
+    render(
+      <FamilyModelSettingsWorkspace familyId="family-a" role="Owner" isPhoneViewport onBack={onBack} />,
+      { wrapper: wrapper() },
+    );
+    await user.click(await screen.findByRole('button', { name: '模型服务' }));
+    expect(await screen.findByRole('button', { name: '返回服务概览' })).toBeVisible();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.getByRole('button', { name: '返回家庭' })).toBeVisible());
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('queues an explicit user action behind an in-flight autosave instead of failing with a lock error', async () => {
+    const configured = setupConfiguredWorkspace();
+    let resolveAutosave!: (value: FamilyModelConfigDraft) => void;
+    vi.mocked(familyModelSettingsApi.saveDraft).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveAutosave = resolve; }),
+    );
+    vi.mocked(familyModelSettingsApi.testCapability).mockResolvedValue({
+      status: 'succeeded',
+    } as Awaited<ReturnType<typeof familyModelSettingsApi.testCapability>>);
+
+    const user = userEvent.setup();
+    render(
+      <FamilyModelSettingsWorkspace familyId="family-a" role="Owner" isPhoneViewport={false} onBack={() => undefined} />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole('button', { name: /功能设置/ }));
+    const input = await screen.findByRole('combobox', { name: '模型名称' });
+    fireEvent.change(input, { target: { value: 'model-v2' } });
+    await waitFor(() => expect(familyModelSettingsApi.saveDraft).toHaveBeenCalledTimes(1));
+
+    const testButton = screen.getByRole('button', { name: '测试功能' });
+    await user.click(testButton);
+    expect(screen.queryByText('操作正在进行，请稍候。')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveAutosave({
+        ...configured,
+        draft_version_number: 5,
+        payload: vi.mocked(familyModelSettingsApi.saveDraft).mock.calls[0][0],
+      });
+    });
+
+    await waitFor(() => expect(familyModelSettingsApi.testCapability).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('操作正在进行，请稍候。')).not.toBeInTheDocument();
+  });
+
+  it('pushes validation issue jump targets onto the mobile task stack so back returns to review first', async () => {
+    const configured = setupConfiguredWorkspace();
+    vi.mocked(familyModelSettingsApi.getDraft).mockResolvedValue({
+      ...configured,
+      validation_status: 'invalid',
+      validation_errors: [{ code: 'family_model_credentials_missing', field: 'bindings.0' }],
+    });
+
+    const user = userEvent.setup();
+    render(
+      <FamilyModelSettingsWorkspace familyId="family-a" role="Owner" isPhoneViewport onBack={() => undefined} />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole('button', { name: '配置检查' }));
+    expect(await screen.findByRole('heading', { name: '配置检查' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '前往修改' }));
+    expect(await screen.findByRole('heading', { name: '模型服务' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '返回服务概览' }));
+    expect(await screen.findByRole('heading', { name: '配置检查' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '返回服务概览' }));
+    expect(await screen.findByRole('button', { name: '返回家庭' })).toBeVisible();
+  });
 });

@@ -1277,12 +1277,12 @@ describe('Family model settings editors', () => {
     expect(screen.getByRole('heading', { name: '配置状态良好' })).toBeVisible();
     expect(screen.getByText('2 项功能已就绪')).toBeVisible();
 
-    const llmRow = screen.getByRole('article', { name: '对话与图片理解 primary' });
+    const llmRow = screen.getByRole('article', { name: '对话与图片理解 主用' });
     expect(within(llmRow).getByText('家庭主服务 · chat-model')).toBeVisible();
     expect(within(llmRow).getByText('价格已填写')).toBeVisible();
     expect(within(llmRow).getByText('3/3 项')).toBeVisible();
 
-    const imageRow = screen.getByRole('article', { name: '图片生成 text' });
+    const imageRow = screen.getByRole('article', { name: '图片生成 文字生成' });
     expect(within(imageRow).getByText('按 0 元计入费用')).toBeVisible();
     expect(within(imageRow).getByText('0/1 项')).toBeVisible();
     expect(screen.queryByText('价格设置可用')).not.toBeInTheDocument();
@@ -1325,6 +1325,153 @@ describe('Family model settings editors', () => {
 
     expect(screen.getByRole('heading', { name: '还有 2 项需要完善' })).toBeVisible();
     expect(screen.getByText('检查只做提醒，当前可用配置不会被覆盖。')).toBeVisible();
+  });
+
+  it('lists actionable validation issues for real backend codes and jumps straight to the target section', async () => {
+    const user = userEvent.setup();
+    const onSelectSection = vi.fn();
+    const draft = createEmptyFamilyModelDraft();
+    const validation: FamilyModelDraftValidation = {
+      valid: false,
+      draft_version_number: 3,
+      errors: [
+        { code: 'family_model_credentials_missing', field: 'bindings.0' },
+        { code: 'family_model_provider_disabled', field: 'bindings.0' },
+        { code: 'family_model_provider_protocol_unsupported', field: 'bindings.0' },
+        { code: 'family_search_profile_not_found', field: 'search_profile_id' },
+        { code: 'family_search_profile_locked', field: 'search_profile_id' },
+      ],
+      config_checksum: null,
+      price_checksum: null,
+    };
+
+    render(
+      <ConfigurationCheck
+        settings={settings}
+        serverDraft={{
+          base_config_revision_id: null,
+          draft_version_number: 3,
+          payload: draft,
+          validation_status: 'invalid',
+          validation_errors: validation.errors,
+          updated_at: '2026-08-19T10:00:00Z',
+        }}
+        draft={draft}
+        validation={validation}
+        busyAction={null}
+        errorMessage={null}
+        onValidate={vi.fn().mockResolvedValue(undefined)}
+        onSelectSection={onSelectSection}
+      />,
+    );
+
+    const list = screen.getByRole('list', { name: '需要完善的配置项' });
+    expect(within(list).getByText(/尚未配置 API 密钥/)).toBeVisible();
+    expect(within(list).getByText(/不存在或已停用/)).toBeVisible();
+    expect(within(list).getByText(/不支持当前功能协议/)).toBeVisible();
+    expect(within(list).getByText(/智能搜索尚未完成配置/)).toBeVisible();
+    expect(within(list).getByText(/当前搜索配置已锁定/)).toBeVisible();
+    const buttons = within(list).getAllByRole('button', { name: '前往修改' });
+    await user.click(buttons[0]);
+    expect(onSelectSection).toHaveBeenCalledWith('providers');
+    await user.click(buttons[2]);
+    expect(onSelectSection).toHaveBeenCalledWith('capabilities');
+    await user.click(buttons[3]);
+    expect(onSelectSection).toHaveBeenCalledWith('search');
+  });
+
+  it('keeps replacement target summary visible after submit, restores it on cancel failure, and offers price shortcut when rates are empty', async () => {
+    const user = userEvent.setup();
+    const onSelectSection = vi.fn();
+    const emptyRatesDraft = createEmptyFamilyModelDraft();
+    emptyRatesDraft.search_profile_id = 'search-profile-active';
+    emptyRatesDraft.price_rates = [];
+
+    const pricedDraft = createEmptyFamilyModelDraft();
+    pricedDraft.search_profile_id = 'search-profile-active';
+    pricedDraft.bindings = pricedDraft.bindings.map((binding) => (
+      binding.capability === 'embedding'
+        ? { ...binding, enabled: true, provider_profile_id: profile.id, requested_model: 'text-embedding-v3' }
+        : binding
+    ));
+    pricedDraft.price_rates = normalizeFamilyModelPriceRates(pricedDraft.bindings, []);
+
+    const previewSearchReplacement = vi.fn().mockResolvedValue({
+      document_count: 40,
+      conservative_estimated_cost_cny: '0.02',
+      confirmation_checksum: 'chk-1',
+    });
+    const createSearchReplacement = vi.fn().mockResolvedValue({
+      profile_id: 'search-profile-new',
+      status: 'provisioning',
+      total_documents: 40,
+      indexed_documents: 10,
+      failed_documents: 0,
+      budget_blocked_documents: 0,
+      retryable: false,
+      created_at: '2026-08-19T10:00:00Z',
+      activated_at: null,
+    });
+    const cancelSearchReplacement = vi.fn().mockRejectedValue(new Error('network error'));
+
+    function Wrapper(props: { initialDraft: typeof emptyRatesDraft }) {
+      const [replacementProfileId, setReplacementProfileId] = useState<string | null>(null);
+      const [replacement, setReplacement] = useState<React.ComponentProps<typeof SearchProfilePanel>['searchReplacement']>(null);
+      return (
+        <SearchProfilePanel
+          settings={{ ...settings, active_search_profile_id: 'search-profile-active' }}
+          draft={props.initialDraft}
+          busyAction={null}
+          searchReplacement={replacement}
+          replacementProfileId={replacementProfileId}
+          actions={{
+            previewSearchReplacement,
+            createSearchReplacement: async (payload: unknown) => {
+              const result = await createSearchReplacement(payload);
+              setReplacement(result);
+              return result;
+            },
+            retrySearchReplacement: vi.fn().mockResolvedValue(undefined),
+            cancelSearchReplacement,
+          } as unknown as React.ComponentProps<typeof SearchProfilePanel>['actions']}
+          onReplacementProfileIdChange={setReplacementProfileId}
+          onDraftChange={vi.fn()}
+          onConfirmInitialSearchIndex={vi.fn().mockResolvedValue(undefined)}
+          onSelectSection={onSelectSection}
+          onDiscoverModels={vi.fn().mockResolvedValue({ status: 'reachable', models: ['text-embedding-v4'] })}
+          onTestCapability={vi.fn().mockResolvedValue({ status: 'succeeded' })}
+        />
+      );
+    }
+
+    const { unmount } = render(<Wrapper initialDraft={emptyRatesDraft} />);
+    await user.click(screen.getByRole('button', { name: '更换搜索模型' }));
+    expect(screen.getByText(/请先在「模型价格」中为智能搜索配置计费项/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '前往配置价格' }));
+    expect(onSelectSection).toHaveBeenCalledWith('prices');
+    unmount();
+
+    render(<Wrapper initialDraft={pricedDraft} />);
+    await user.click(screen.getByRole('button', { name: '更换搜索模型' }));
+    await chooseDropdown(user, '新的模型服务', /家庭主服务/);
+    const modelInput = screen.getByRole('combobox', { name: '新的搜索模型' });
+    await user.clear(modelInput);
+    await user.type(modelInput, 'text-embedding-v4');
+    await user.click(screen.getByRole('button', { name: '测试模型' }));
+    await screen.findByRole('button', { name: '测试成功' });
+    await user.click(screen.getByRole('button', { name: '查看更新范围' }));
+    await screen.findByText('预计更新 40 项家庭内容的搜索数据');
+    await user.type(screen.getByLabelText('当前密码'), 'password');
+    await user.click(screen.getByLabelText(/我确认更换搜索模型/));
+    await user.click(screen.getByRole('button', { name: '确认并开始更新' }));
+
+    expect(await screen.findByText('正在准备的新模型')).toBeVisible();
+    expect(screen.getByText('text-embedding-v4')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '取消更新' }));
+    await waitFor(() => expect(cancelSearchReplacement).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('正在准备的新模型')).toBeVisible();
+    expect(screen.getByText('text-embedding-v4')).toBeVisible();
   });
 });
 

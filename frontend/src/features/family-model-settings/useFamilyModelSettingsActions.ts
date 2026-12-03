@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import { familyModelSettingsApi } from '../../api/familyModelSettingsApi';
@@ -94,7 +94,15 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
   const [busyAction, setBusyAction] = useState<FamilyModelSettingsBusyAction | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const pending = useRef(false);
+  const pendingActionRef = useRef<FamilyModelSettingsBusyAction | null>(null);
+  const pendingPromiseRef = useRef<Promise<unknown> | null>(null);
+  const queuedActionRef = useRef<FamilyModelSettingsBusyAction | null>(null);
+  const latestDraftVersionRef = useRef<number | null>(args.draft?.draft_version_number ?? null);
   const { keyFor, clearKey } = useInputIdempotencyKeys();
+
+  useEffect(() => {
+    latestDraftVersionRef.current = args.draft?.draft_version_number ?? null;
+  }, [args.familyId, args.draft?.draft_version_number]);
 
   const idempotentRequest = useCallback(async <T,>(
     operation: string,
@@ -119,23 +127,57 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
     operation: () => Promise<T>,
     options: RunOptions = {},
   ): Promise<T> => {
-    if (pending.current) throw new Error('操作正在进行，请稍候。');
+    if (pending.current) {
+      if (
+        pendingActionRef.current === 'autosave'
+        && action !== 'autosave'
+        && pendingPromiseRef.current
+        && !queuedActionRef.current
+      ) {
+        queuedActionRef.current = action;
+        setBusyAction(action);
+        args.onBusy?.(action);
+        try {
+          await pendingPromiseRef.current;
+        } catch (autosaveReason) {
+          queuedActionRef.current = null;
+          setBusyAction(null);
+          args.onSettled?.();
+          throw autosaveReason;
+        }
+        queuedActionRef.current = null;
+      } else {
+        throw new Error('操作正在进行，请稍候。');
+      }
+      if (pending.current) {
+        throw new Error('操作正在进行，请稍候。');
+      }
+    }
     pending.current = true;
+    pendingActionRef.current = action;
     setBusyAction(action);
     setErrorMessage(null);
     args.onBusy?.(action);
-    try {
-      return await operation();
-    } catch (reason) {
-      if (options.reportError !== false) {
-        setErrorMessage(safeFamilyModelSettingsError(reason));
+    const execution = (async () => {
+      try {
+        return await operation();
+      } catch (reason) {
+        if (options.reportError !== false) {
+          setErrorMessage(safeFamilyModelSettingsError(reason));
+        }
+        throw reason;
+      } finally {
+        pending.current = false;
+        pendingActionRef.current = null;
+        pendingPromiseRef.current = null;
+        if (!queuedActionRef.current) {
+          setBusyAction(null);
+          args.onSettled?.();
+        }
       }
-      throw reason;
-    } finally {
-      pending.current = false;
-      setBusyAction(null);
-      args.onSettled?.();
-    }
+    })();
+    pendingPromiseRef.current = execution;
+    return execution;
   }, [args]);
 
   const invalidateSettings = useCallback(async () => {
@@ -166,6 +208,7 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
       const result = await idempotentRequest('save-draft', input, (key) => (
         familyModelSettingsApi.saveDraft(toSaveDraftPayload(draft, key, options))
       ));
+      latestDraftVersionRef.current = result.draft_version_number;
       refreshSettingsInBackground();
       return result;
     });
@@ -174,7 +217,10 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
   const validateDraft = useCallback(async (baseDraftVersionNumber?: number) => {
     const context = requireContext();
     return run('validate', () => familyModelSettingsApi.validateDraft({
-      base_draft_version_number: baseDraftVersionNumber ?? context.draft.draft_version_number,
+      base_draft_version_number:
+        baseDraftVersionNumber
+        ?? latestDraftVersionRef.current
+        ?? context.draft.draft_version_number,
     }));
   }, [requireContext, run]);
 

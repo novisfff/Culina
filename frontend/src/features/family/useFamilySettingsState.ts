@@ -97,6 +97,22 @@ function validateFamilyFoodContext(values: string[]): string | null {
   return null;
 }
 
+function isValidOptionalEmail(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+function validatePasswordStrength(password: string, fieldLabel: string): string | null {
+  if (password.length < 8) {
+    return `${fieldLabel}至少需要 8 位字符。`;
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return `${fieldLabel}需要同时包含字母和数字。`;
+  }
+  return null;
+}
+
 function sameNormalizedFoodContext(left: string[], right: string[]): boolean {
   if (left.length !== right.length) return false;
   return left.every((item, index) => item === right[index]);
@@ -143,6 +159,8 @@ export function useFamilySettingsState(input: {
   const [passwordForm, setPasswordForm] = useState<PasswordFormState>(createPasswordForm);
   const [familyForm, setFamilyForm] = useState<FamilyFormState>(() => createFamilyForm(input.family));
   const [familyFormError, setFamilyFormError] = useState<string | null>(null);
+  const [inviteFormError, setInviteFormError] = useState<string | null>(null);
+  const [passwordFormError, setPasswordFormError] = useState<string | null>(null);
   const [profileFormError, setProfileFormError] = useState<string | null>(null);
   const [memberEditFormError, setMemberEditFormError] = useState<string | null>(null);
   const [memberLifecycleError, setMemberLifecycleError] = useState<string | null>(null);
@@ -241,9 +259,10 @@ export function useFamilySettingsState(input: {
   ]);
 
   useEffect(() => {
-    if (!input.family) return;
+    if (!input.family || overlayMode === 'family') return;
     setFamilyForm(createFamilyForm(input.family));
   }, [
+    overlayMode,
     input.family?.id,
     input.family?.name,
     input.family?.motto,
@@ -281,11 +300,20 @@ export function useFamilySettingsState(input: {
         avoidances: tokenizeFamilyFoodContext((input.membership?.food_avoidances ?? []).join('\n')),
       });
     }
+    if (mode === 'family' && input.family) {
+      setFamilyForm(createFamilyForm(input.family));
+    }
     if (mode === null) {
+      setInviteFormError(null);
+      setPasswordFormError(null);
+      setFamilyFormError(null);
       setProfileFormError(null);
       setMemberEditFormError(null);
       setMemberLifecycleError(null);
       setResetPasswordResult(null);
+      setIsProfileAvatarPromptOpen(false);
+      setIsFamilyImagePromptOpen(false);
+      resetPasswordForm();
     }
     setOverlayMode(mode);
   }
@@ -302,7 +330,28 @@ export function useFamilySettingsState(input: {
 
   async function submitInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!inviteForm.username.trim() || !inviteForm.displayName.trim() || !inviteForm.password.trim()) return;
+    if (!inviteForm.username.trim()) {
+      setInviteFormError('请填写用户名。');
+      return;
+    }
+    if (!inviteForm.displayName.trim()) {
+      setInviteFormError('请填写显示名称。');
+      return;
+    }
+    if (!inviteForm.password.trim()) {
+      setInviteFormError('请填写初始密码。');
+      return;
+    }
+    const passwordStrengthError = validatePasswordStrength(inviteForm.password, '初始密码');
+    if (passwordStrengthError) {
+      setInviteFormError(passwordStrengthError);
+      return;
+    }
+    if (!isValidOptionalEmail(inviteForm.email)) {
+      setInviteFormError('请填写有效的邮箱地址。');
+      return;
+    }
+    setInviteFormError(null);
     try {
       await createMemberMutation.mutateAsync({
         username: inviteForm.username.trim(),
@@ -314,13 +363,22 @@ export function useFamilySettingsState(input: {
       resetInviteForm();
       closeOverlay();
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '创建成员账号失败', message: formatApiError(reason, '创建成员账号失败') });
+      const message = formatApiError(reason, '创建成员账号失败');
+      setInviteFormError(message);
+      input.showNotice({ tone: 'danger', title: '创建成员账号失败', message });
     }
   }
 
   async function submitProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!profileForm.displayName.trim()) return;
+    if (!profileForm.displayName.trim()) {
+      setProfileFormError('请填写显示名称。');
+      return;
+    }
+    if (!isValidOptionalEmail(profileForm.email)) {
+      setProfileFormError('请填写有效的邮箱地址。');
+      return;
+    }
     const nextPreferences = tokenizeFamilyFoodContext(profileForm.foodPreferences ?? '');
     const nextAvoidances = tokenizeFamilyFoodContext(profileForm.foodAvoidances ?? '');
     const preferencesChanged = !sameNormalizedFoodContext(nextPreferences, profileDietaryBaseline.preferences);
@@ -346,13 +404,23 @@ export function useFamilySettingsState(input: {
       });
       closeOverlay();
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '保存个人信息失败', message: formatApiError(reason, '保存个人信息失败') });
+      const message = formatApiError(reason, '保存个人信息失败');
+      setProfileFormError(message);
+      input.showNotice({ tone: 'danger', title: '保存个人信息失败', message });
     }
   }
 
   async function submitMemberEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!input.isOwner || !memberEditForm.memberId || !memberEditForm.displayName.trim()) return;
+    if (!input.isOwner || !memberEditForm.memberId) return;
+    if (!memberEditForm.displayName.trim()) {
+      setMemberEditFormError('请填写显示名称。');
+      return;
+    }
+    if (!isValidOptionalEmail(memberEditForm.email)) {
+      setMemberEditFormError('请填写有效的邮箱地址。');
+      return;
+    }
     const nextPreferences = tokenizeFamilyFoodContext(memberEditForm.foodPreferences ?? '');
     const nextAvoidances = tokenizeFamilyFoodContext(memberEditForm.foodAvoidances ?? '');
     const preferencesChanged = !sameNormalizedFoodContext(nextPreferences, memberDietaryBaseline.preferences);
@@ -378,7 +446,9 @@ export function useFamilySettingsState(input: {
       });
       closeOverlay();
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '保存成员信息失败', message: formatApiError(reason, '保存成员信息失败') });
+      const message = formatApiError(reason, '保存成员信息失败');
+      setMemberEditFormError(message);
+      input.showNotice({ tone: 'danger', title: '保存成员信息失败', message });
     }
   }
 
@@ -460,24 +530,47 @@ export function useFamilySettingsState(input: {
 
   async function submitPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!passwordForm.currentPassword || !passwordForm.newPassword) return;
+    if (!passwordForm.currentPassword) {
+      setPasswordFormError('请填写当前密码。');
+      return;
+    }
+    if (!passwordForm.newPassword) {
+      setPasswordFormError('请填写新密码。');
+      return;
+    }
+    const passwordStrengthError = validatePasswordStrength(passwordForm.newPassword, '新密码');
+    if (passwordStrengthError) {
+      setPasswordFormError(passwordStrengthError);
+      return;
+    }
+    if (passwordForm.newPassword === passwordForm.currentPassword) {
+      setPasswordFormError('新密码不能与当前密码相同。');
+      return;
+    }
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setPasswordFormError('两次输入的新密码不一致。');
       input.showNotice({ tone: 'warning', title: '还不能修改密码', message: '两次输入的新密码不一致。' });
       return;
     }
+    setPasswordFormError(null);
     try {
       await updatePasswordMutation.mutateAsync({
         current_password: passwordForm.currentPassword,
         new_password: passwordForm.newPassword,
       });
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '修改密码失败', message: formatApiError(reason, '修改密码失败') });
+      const message = formatApiError(reason, '修改密码失败');
+      setPasswordFormError(message);
+      input.showNotice({ tone: 'danger', title: '修改密码失败', message });
     }
   }
 
   async function submitFamily(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!familyForm.name.trim()) return;
+    if (!familyForm.name.trim()) {
+      setFamilyFormError('请填写家庭名称。');
+      return;
+    }
     const foodPreferences = tokenizeFamilyFoodContext(familyForm.foodPreferences);
     const foodAvoidances = tokenizeFamilyFoodContext(familyForm.foodAvoidances);
     const validationError = validateFamilyFoodContext(foodPreferences) ?? validateFamilyFoodContext(foodAvoidances);
@@ -498,14 +591,26 @@ export function useFamilySettingsState(input: {
       });
       closeOverlay();
     } catch (reason) {
+      const message = isApiError(reason) && reason.status === 403
+        ? '只有主理人可以编辑家庭饮食偏好。'
+        : formatApiError(reason, '保存家庭信息失败');
+      setFamilyFormError(message);
       input.showNotice({
         tone: 'danger',
         title: '保存家庭信息失败',
-        message: isApiError(reason) && reason.status === 403
-          ? '只有主理人可以编辑家庭饮食偏好。'
-          : formatApiError(reason, '保存家庭信息失败'),
+        message,
       });
     }
+  }
+
+  function updateInviteForm(form: InviteFormState) {
+    setInviteFormError(null);
+    setInviteForm(form);
+  }
+
+  function updatePasswordForm(form: PasswordFormState) {
+    setPasswordFormError(null);
+    setPasswordForm(form);
   }
 
   function updateFamilyForm(form: FamilyFormState) {
@@ -534,15 +639,17 @@ export function useFamilySettingsState(input: {
     overlayMode,
     setOverlayMode: setControlledOverlayMode,
     inviteForm,
-    setInviteForm,
+    setInviteForm: updateInviteForm,
     profileForm,
     setProfileForm: updateProfileForm,
     memberEditForm,
     setMemberEditForm: updateMemberEditForm,
     passwordForm,
-    setPasswordForm,
+    setPasswordForm: updatePasswordForm,
     familyForm,
     setFamilyForm: updateFamilyForm,
+    inviteFormError,
+    passwordFormError,
     familyFormError,
     profileFormError,
     memberEditFormError,
@@ -580,7 +687,10 @@ export function useFamilySettingsState(input: {
       onPromptClose: () => setIsProfileAvatarPromptOpen(false),
       onUploadDirect: (files: FileList | null, alt: string) => void profileImageComposer.uploadDirect(files, alt),
       onGenerateText: () => profileImageComposer.generate('text'),
-      onReset: profileImageComposer.reset,
+      onReset: () => {
+        profileImageComposer.reset();
+        setIsProfileAvatarPromptOpen(false);
+      },
     },
     familyImageControls: {
       isGenerating: familyImageComposer.state.isGenerating,
@@ -590,7 +700,10 @@ export function useFamilySettingsState(input: {
       onPromptClose: () => setIsFamilyImagePromptOpen(false),
       onUploadDirect: (files: FileList | null, alt: string) => void familyImageComposer.uploadDirect(files, alt),
       onGenerateText: () => familyImageComposer.generate('text'),
-      onReset: familyImageComposer.reset,
+      onReset: () => {
+        familyImageComposer.reset();
+        setIsFamilyImagePromptOpen(false);
+      },
     },
   };
 }

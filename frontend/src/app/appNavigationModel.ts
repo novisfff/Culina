@@ -515,7 +515,10 @@ function scopeForEatTask(task: EatTask): AppQueryScope {
   }
 }
 
-export function deriveAppQueryScope(state: AppNavigationState): AppQueryScope {
+export function deriveAppQueryScope(
+  state: AppNavigationState,
+  options?: { isOwner?: boolean },
+): AppQueryScope {
   switch (state.primaryTab) {
     case 'home':
       return enable(EMPTY_QUERY_SCOPE, [
@@ -539,14 +542,23 @@ export function deriveAppQueryScope(state: AppNavigationState): AppQueryScope {
       ]);
     case 'ai':
       return enable(EMPTY_QUERY_SCOPE, ['needsAiConversations']);
-    case 'family':
-      return enable(EMPTY_QUERY_SCOPE, [
-        'needsMembers',
-        'needsRecipes',
-        'needsFoods',
-        'needsMealLogs',
-        'needsActivityLogs',
-      ]);
+    case 'family': {
+      const effectiveFamilyView =
+        state.family.view === 'aiServices' && options?.isOwner === false
+          ? 'profile'
+          : state.family.view;
+      if (effectiveFamilyView === 'profile') {
+        return enable(EMPTY_QUERY_SCOPE, [
+          'needsMembers',
+          'needsShopping',
+          'needsRecipes',
+          'needsFoods',
+          'needsMealLogs',
+          'needsActivityLogs',
+        ]);
+      }
+      return enable(EMPTY_QUERY_SCOPE, ['needsMembers']);
+    }
     case 'eat':
       if (state.eat.task) {
         return scopeForEatTask(state.eat.task);

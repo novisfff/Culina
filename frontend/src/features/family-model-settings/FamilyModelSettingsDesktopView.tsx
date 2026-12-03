@@ -293,7 +293,7 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
             draft={props.draft}
             profiles={props.settings.provider_profiles}
             busy={busy}
-            testBusy={props.busyAction !== null}
+            testBusy={busy}
             onDraftChange={props.onDraftChange}
             onDiscoverModels={props.onDiscoverModels}
             onTestCapability={props.onTestCapability}

@@ -8,6 +8,7 @@ import {
 import {
   FAMILY_MODEL_CAPABILITY_OPTIONS,
   FAMILY_MODEL_METER_LABELS,
+  familyModelVariantLabel,
 } from './familyModelSettingsOptions';
 
 const PRICE_GROUPS: ReadonlyArray<{
@@ -165,7 +166,7 @@ export function ModelPriceEditor(props: ModelPriceEditorProps) {
                           </span>
                         </button>
                         <span className={`family-model-settings-price-status ${error ? 'is-error' : ''}`}>
-                          {error ? '待修正' : binding.variant_key}
+                          {error ? '待修正' : familyModelVariantLabel(binding.variant_key)}
                         </span>
                       </div>
                       {expanded ? (

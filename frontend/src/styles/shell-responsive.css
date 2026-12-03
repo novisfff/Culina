@@ -26,13 +26,13 @@
      not cover the last task or intercept the swipe gesture. */
   .app-shell:has(.family-model-settings-mobile-page),
   .app-shell:has(.model-usage-mobile),
-  .app-shell:has(.model-usage-policy-mobile) {
+  .app-shell:has(.model-usage-request-ledger) {
     padding-bottom: 0;
   }
 
   .app-shell:has(.family-model-settings-mobile-page) > .mobile-bottom-nav,
   .app-shell:has(.model-usage-mobile) > .mobile-bottom-nav,
-  .app-shell:has(.model-usage-policy-mobile) > .mobile-bottom-nav {
+  .app-shell:has(.model-usage-request-ledger) > .mobile-bottom-nav {
     display: none;
   }
 

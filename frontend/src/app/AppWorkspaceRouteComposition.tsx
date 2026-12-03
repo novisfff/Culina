@@ -54,7 +54,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner,
     editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm,
     isCreatingMember, isUpdatingProfile, isUpdatingMember, isMutatingMemberLifecycle, isUpdatingPassword, isUpdatingFamily,
-    familyFormError, profileFormError, memberEditFormError, memberLifecycleError, resetPasswordResult,
+    inviteFormError, passwordFormError, familyFormError, profileFormError, memberEditFormError, memberLifecycleError, resetPasswordResult,
     profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation,
     sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode,
     setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit,
@@ -550,7 +550,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             state={navigation.state}
             isOwner={isOwner}
             family={family ?? null}
+            isFamilyLoading={familyQuery.isLoading}
             familyQueryError={familyQuery.error}
+            onRetryFamily={() => {
+              void familyQuery.refetch();
+            }}
             members={members}
             currentUser={currentUser}
             membership={membership}
@@ -575,6 +579,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             isMutatingMemberLifecycle={isMutatingMemberLifecycle}
             isUpdatingPassword={isUpdatingPassword}
             isUpdatingFamily={isUpdatingFamily}
+            inviteFormError={inviteFormError}
+            passwordFormError={passwordFormError}
             familyFormError={familyFormError}
             profileFormError={profileFormError}
             memberEditFormError={memberEditFormError}

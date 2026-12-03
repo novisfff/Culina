@@ -201,7 +201,8 @@ describe('ModelUsageWorkspace', () => {
     renderWorkspace({ onOpenRequestLogs });
     await screen.findByRole('heading', { name: '家庭模型用量' });
     await user.click(screen.getByRole('button', { name: '我的' }));
-    fireEvent.change(screen.getByLabelText('选择统计周期'), { target: { value: '2026-06' } });
+    await user.click(screen.getByRole('button', { name: '选择统计周期' }));
+    await user.click(screen.getByRole('option', { name: '2026 年 6 月' }));
     await user.click(await screen.findByRole('button', { name: '请求记录' }));
     expect(onOpenRequestLogs).toHaveBeenCalledWith({ period: '2026-06', scope: 'me' });
   });
@@ -273,10 +274,12 @@ describe('ModelUsageWorkspace', () => {
 
   it('requests overview, selected breakdown and daily trend for the selected historical month', async () => {
     resolveOwner();
+    const user = userEvent.setup();
     renderWorkspace();
 
     await screen.findByRole('heading', { name: '家庭模型用量' });
-    fireEvent.change(screen.getByLabelText('选择统计周期'), { target: { value: '2026-06' } });
+    await user.click(screen.getByRole('button', { name: '选择统计周期' }));
+    await user.click(screen.getByRole('option', { name: '2026 年 6 月' }));
 
     await waitFor(() => expect(modelUsageApi.getFamilyModelUsageOverview).toHaveBeenCalledWith('2026-06'));
     expect(modelUsageApi.getFamilyModelUsageBreakdown).toHaveBeenCalledWith('2026-06', 'capability');
@@ -433,5 +436,57 @@ describe('ModelUsageWorkspace', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(modelUsageApi.getFamilyModelUsageOverview).not.toHaveBeenCalled();
     expect(modelUsageApi.getMyModelUsageOverview).not.toHaveBeenCalled();
+  });
+
+  it('steps months with prev/next buttons and jumps Owners to price settings when unpriced', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-07-18T08:00:00.000Z'));
+    try {
+      resolveOwner();
+      modelUsageApi.getFamilyModelUsageOverview.mockResolvedValue(familyOverview({
+        pricing_complete: false,
+        unpriced_event_count: 2,
+      }));
+      const onOpenPriceSettings = vi.fn();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWorkspace({ onOpenPriceSettings });
+
+      await screen.findByRole('heading', { name: '家庭模型用量' });
+      expect(screen.getByRole('button', { name: '下一月' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: '上一月' }));
+      await waitFor(() => expect(modelUsageApi.getFamilyModelUsageOverview).toHaveBeenCalledWith('2026-06'));
+      expect(await screen.findByRole('button', { name: '下一月' })).toBeEnabled();
+
+      await user.click(screen.getByRole('button', { name: '前往配置价格' }));
+      expect(onOpenPriceSettings).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reacts to browser offline and online events in real time', async () => {
+    const originalOnline = navigator.onLine;
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+    try {
+      resolveOwner();
+      renderWorkspace();
+      await screen.findByRole('heading', { name: '家庭模型用量' });
+      expect(screen.queryByText('当前离线，以下显示已缓存的数据。')).not.toBeInTheDocument();
+
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+      await act(async () => {
+        window.dispatchEvent(new Event('offline'));
+      });
+      expect(await screen.findByText('当前离线，以下显示已缓存的数据。')).toBeVisible();
+
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+      await act(async () => {
+        window.dispatchEvent(new Event('online'));
+      });
+      await waitFor(() => expect(screen.queryByText('当前离线，以下显示已缓存的数据。')).not.toBeInTheDocument());
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: originalOnline });
+    }
   });
 });

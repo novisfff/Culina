@@ -18,10 +18,14 @@ export function ImageComposer(props: {
   generatedTitle?: string;
   generateLabel?: string;
   clearLabel?: string;
+  allowDirectReplace?: boolean;
+  replaceLabel?: string;
+  capture?: 'environment' | 'user' | false;
 }) {
   const preview = getImagePreview(props.value);
   const hasReference = Boolean(props.value.referenceAsset);
   const hasGenerated = Boolean(props.value.generatedAsset);
+  const captureAttr = props.capture === undefined ? 'environment' : props.capture || undefined;
   const generateLabel = props.generateLabel ?? (hasReference
     ? hasGenerated
       ? '重新生成主图'
@@ -73,7 +77,7 @@ export function ImageComposer(props: {
                 <input
                   type="file"
                   accept="image/*,.svg"
-                  capture="environment"
+                  capture={captureAttr}
                   disabled={props.isGenerating}
                   onChange={(event) => {
                     props.onUpload(event.target.files);
@@ -91,7 +95,7 @@ export function ImageComposer(props: {
               <input
                 type="file"
                 accept="image/*,.svg"
-                capture="environment"
+                capture={captureAttr}
                 disabled={props.isGenerating}
                 onChange={(event) => {
                   props.onUpload(event.target.files);
@@ -111,7 +115,7 @@ export function ImageComposer(props: {
                 <input
                   type="file"
                   accept="image/*,.svg"
-                  capture="environment"
+                  capture={captureAttr}
                   disabled={props.isGenerating}
                   onChange={(event) => {
                     props.onUpload(event.target.files);
@@ -155,6 +159,26 @@ export function ImageComposer(props: {
         )}
       </div>
       <div className="image-composer-actions">
+        {props.allowDirectReplace && hasGenerated && !hasReference ? (
+          <label className={props.isGenerating ? 'ghost-button image-composer-upload-action is-disabled' : 'ghost-button image-composer-upload-action'}>
+            <input
+              type="file"
+              accept="image/*,.svg"
+              capture={captureAttr}
+              disabled={props.isGenerating}
+              onChange={(event) => {
+                props.onUpload(event.target.files);
+                event.currentTarget.value = '';
+              }}
+            />
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 16V4" />
+              <path d="m7 9 5-5 5 5" />
+              <path d="M4 20h16" />
+            </svg>
+            {props.replaceLabel ?? '更换本地图片'}
+          </label>
+        ) : null}
         <button
           className="ghost-button ai-action"
           type="button"

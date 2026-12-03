@@ -60,6 +60,7 @@ export const queryKeys = {
   mealInsights: ['meal-logs', 'insights'] as const,
   activityLogs: ['activity-logs'] as const,
   activityLogList: (params: {
+    family_id?: string;
     start_date?: string;
     end_date?: string;
     actor_id?: string;
@@ -70,6 +71,7 @@ export const queryKeys = {
   } = {}) =>
     [
       'activity-logs',
+      params.family_id ?? '',
       params.start_date ?? '',
       params.end_date ?? '',
       params.actor_id ?? '',

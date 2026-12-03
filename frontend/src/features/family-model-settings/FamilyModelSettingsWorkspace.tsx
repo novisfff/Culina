@@ -265,7 +265,7 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
   }, [draft, persistDraftValue, queries.draftQuery]);
 
   const validate = useCallback(async () => {
-    const currentDraft = state.state.dirty ? await persistDraft() : serverDraft;
+    const currentDraft = (state.state.dirty || savingRef.current) ? await persistDraft() : serverDraft;
     if (!currentDraft) return;
     const result = await mutationState.actions.validateDraft(currentDraft.draft_version_number);
     setValidation(result);
@@ -277,7 +277,7 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
     confirmBillable: boolean,
     override?: FamilyModelCapabilityTestOverride,
   ) => {
-    const currentDraft = state.state.dirty ? await persistDraft() : serverDraft;
+    const currentDraft = (state.state.dirty || savingRef.current) ? await persistDraft() : serverDraft;
     if (!currentDraft) throw new Error('家庭模型设置还没有加载完成，请稍后再试。');
     return mutationState.actions.testCapability(
       capability,
@@ -324,6 +324,11 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
         props.onBack();
         return;
       }
+      if (props.isPhoneViewport && state.state.mobileTaskStack.length > 0) {
+        preserveWorkspaceHistory();
+        state.actions.popMobileTask();
+        return;
+      }
       if (busy || state.state.dirty) preserveWorkspaceHistory();
       requestBack();
     };
@@ -331,8 +336,24 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       // Let the active dropdown or overlay consume Escape first.
       if (document.querySelector('[role="dialog"], [role="listbox"], [aria-haspopup][aria-expanded="true"]')) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        target
+        && (
+          target.tagName === 'INPUT'
+          || target.tagName === 'TEXTAREA'
+          || target.tagName === 'SELECT'
+          || target.isContentEditable
+        )
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
+      if (props.isPhoneViewport && state.state.mobileTaskStack.length > 0) {
+        state.actions.popMobileTask();
+        return;
+      }
       requestBack();
     };
 
@@ -349,7 +370,7 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [busy, historyMarker, props.onBack, requestBack, state.state.dirty]);
+  }, [busy, historyMarker, props.isPhoneViewport, props.onBack, requestBack, state.actions, state.state.dirty, state.state.mobileTaskStack.length]);
 
   if (!queries.isOwner) {
     return (

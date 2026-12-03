@@ -6,6 +6,7 @@ import {
 } from './ModelUsageOverviewSections';
 import { ModelUsageBreakdown } from './ModelUsageBreakdown';
 import { ModelUsageInsights } from './ModelUsageInsights';
+import { ModelUsagePeriodSelector } from './ModelUsagePeriodSelector';
 import type { ModelUsageWorkspaceViewProps } from './modelUsageWorkspaceViewModel';
 
 function UsageHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'scope' | 'period' | 'actions' | 'onBack' | 'onOpenRequestLogs'>) {
@@ -35,19 +36,10 @@ function UsageHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'scop
               <button type="button" aria-pressed={props.scope === 'me'} onClick={() => props.actions.setScope('me')}>我的</button>
             </div>
           ) : null}
-          <label className="model-usage-period-field">
-            <span>统计周期</span>
-            <div className="model-usage-period-input-wrapper">
-              <input
-                aria-label="选择统计周期"
-                type="month"
-                value={props.period}
-                onChange={(event) => {
-                  if (/^\d{4}-\d{2}$/.test(event.target.value)) props.actions.setPeriod(event.target.value);
-                }}
-              />
-            </div>
-          </label>
+          <ModelUsagePeriodSelector
+            period={props.period}
+            onChange={props.actions.setPeriod}
+          />
         </div>
       </div>
     </header>
@@ -89,7 +81,10 @@ export function ModelUsageDesktopView(props: ModelUsageWorkspaceViewProps) {
           {props.isOffline ? '当前离线，以下显示已缓存的数据。' : `暂时无法刷新，以下显示最近一次成功加载的数据：${props.model.refreshError}`}
         </p>
       ) : null}
-      <ModelUsageSummary overview={overview} />
+      <ModelUsageSummary
+        overview={overview}
+        onOpenPriceSettings={props.isOwner ? props.onOpenPriceSettings : undefined}
+      />
       {props.model.state === 'empty' ? (
         <ModelUsageEmptyState usageMode={overview.usage_mode} />
       ) : (
