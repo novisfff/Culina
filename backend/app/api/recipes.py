@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
 from app.core.enums import Difficulty, MealType
+from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Recipe
@@ -27,6 +28,7 @@ from app.schemas.recipes import (
     RecipeDiscoveryOut,
     RecipeOut,
     RecipeStatsOut,
+    RevertRecipeCookLogResponse,
     UpdateRecipeRequest,
 )
 from app.services.clock import today_for_family
@@ -39,6 +41,12 @@ from app.services.recipe_cook_completion import (
     CompletionConflict,
     RecipeCookCompletionCommand,
     complete_recipe_cook,
+)
+from app.services.recipe_cook_revert import (
+    RecipeCookRevertError,
+    RecipeCookRevertNotFoundError,
+    RecipeCookRevertPermissionError,
+    revert_recipe_cook_log,
 )
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard, recipe_has_history_detail
 from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError, recipe_ingredient_reference_error_detail
@@ -78,10 +86,26 @@ def _load_recipe(db: Session, *, family_id: str, recipe_id: str, for_update: boo
     return recipe
 
 
-def _serialize_discovery_section(recipes: list[Recipe], media_map: dict[tuple[str, str], list[object]]) -> dict:
+def _serialize_discovery_section(
+    recipes: list[Recipe],
+    media_map: dict[tuple[str, str], list[object]],
+    *,
+    user_id: str | None = None,
+    user_role: object | None = None,
+    now: object | None = None,
+) -> dict:
     return {
         "recipe_ids": [recipe.id for recipe in recipes],
-        "recipes": [serialize_recipe(recipe, media_map) for recipe in recipes],
+        "recipes": [
+            serialize_recipe(
+                recipe,
+                media_map,
+                user_id=user_id,
+                user_role=user_role,
+                now=now,  # type: ignore[arg-type]
+            )
+            for recipe in recipes
+        ],
     }
 
 
@@ -203,7 +227,17 @@ def list_recipes(
         recipes = recipes[:limit]
 
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=[recipe.id for recipe in recipes]))
-    return [serialize_recipe(item, media_map) for item in recipes]
+    now = utcnow()
+    return [
+        serialize_recipe(
+            item,
+            media_map,
+            user_id=user.id,
+            user_role=membership.role,
+            now=now,
+        )
+        for item in recipes
+    ]
 
 
 @router.get("/api/recipes/discovery", response_model=RecipeDiscoveryOut)
@@ -238,11 +272,12 @@ def discover_recipes(
     )
     section_recipe_ids = list({recipe.id for values in sections.values() for recipe in values})
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=section_recipe_ids))
+    now = utcnow()
     return {
-        "recommended": _serialize_discovery_section(sections["recommended"], media_map),
-        "ready": _serialize_discovery_section(sections["ready"], media_map),
-        "quick": _serialize_discovery_section(sections["quick"], media_map),
-        "missing": _serialize_discovery_section(sections["missing"], media_map),
+        "recommended": _serialize_discovery_section(sections["recommended"], media_map, user_id=user.id, user_role=membership.role, now=now),
+        "ready": _serialize_discovery_section(sections["ready"], media_map, user_id=user.id, user_role=membership.role, now=now),
+        "quick": _serialize_discovery_section(sections["quick"], media_map, user_id=user.id, user_role=membership.role, now=now),
+        "missing": _serialize_discovery_section(sections["missing"], media_map, user_id=user.id, user_role=membership.role, now=now),
     }
 
 
@@ -342,6 +377,7 @@ def update_recipe(
     user, membership = auth
     user_id = user.id
     family_id = membership.family_id
+    user_role = membership.role
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
     try:
@@ -388,7 +424,7 @@ def update_recipe(
             entity_ids=[recipe.id],
         )
     )
-    return serialize_recipe(recipe, media_map)
+    return serialize_recipe(recipe, media_map, user_id=user_id, user_role=user_role, now=utcnow())
 
 
 @router.delete("/api/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -508,12 +544,16 @@ def cook_recipe(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     command = RecipeCookCompletionCommand(
         completion_request_id=payload.completion_request_id,
-        family_id=membership.family_id,
-        actor_user_id=user.id,
+        family_id=family_id,
+        actor_user_id=user_id,
         recipe_id=recipe_id,
-        cook_date=payload.date or today_for_family(membership.family_id),
+        cook_date=payload.date or today_for_family(family_id),
         meal_type=payload.meal_type or MealType.DINNER,
         servings=Decimal(str(payload.servings)),
         participant_user_ids=tuple(payload.participant_user_ids),
@@ -540,7 +580,7 @@ def cook_recipe(
         db.rollback()
         detail = build_meal_log_conflict_detail(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             meal_log_id=payload.target_meal_log_id or "",
             code=exc.code,
             recovery_hint=exc.recovery_hint,
@@ -561,7 +601,7 @@ def cook_recipe(
         if payload.target_meal_log_id:
             detail = build_meal_log_conflict_detail(
                 db,
-                family_id=membership.family_id,
+                family_id=family_id,
                 meal_log_id=payload.target_meal_log_id,
                 code="meal_log_stale",
                 recovery_hint="refresh_and_review",
@@ -573,3 +613,55 @@ def cook_recipe(
             detail=STALE_INVENTORY_DETAIL,
         ) from exc
     return result.model_dump(mode="json")
+
+
+@router.post("/api/recipes/cook-logs/{cook_log_id}/revert", response_model=RevertRecipeCookLogResponse)
+def revert_cook_log(
+    cook_log_id: str,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> RevertRecipeCookLogResponse:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    user_role = membership.role
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    try:
+        result = revert_recipe_cook_log(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            user_role=user_role,
+            cook_log_id=cook_log_id,
+            now=utcnow(),
+        )
+        commit_session(db)
+        return result
+    except RecipeCookRevertNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except RecipeCookRevertPermissionError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except RecipeCookRevertError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "recipe_cook_target_changed", "message": "数据刚发生变化，请刷新后重试"},
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise

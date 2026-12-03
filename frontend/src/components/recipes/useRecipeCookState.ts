@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { isApiError } from '../../api/request';
 import type {
   CookRecipePreviewRequest,
   CookRecipePreviewResponse,
   CookRecipeRequest,
   CookRecipeResponse,
+  RevertRecipeCookLogResponse,
 } from '../../api/types/recipe';
 import type {
   RecordMealTarget,
@@ -109,7 +111,9 @@ export function useRecipeCookState(args: {
   onCookReturnToSource?: (target: RecipeCookReturnTarget) => void;
   previewCookRecipe: (recipeId: string, payload: CookRecipePreviewRequest) => Promise<CookRecipePreviewResponse>;
   cookRecipe: (recipeId: string, payload: CookRecipeRequest) => Promise<CookRecipeResponse>;
+  revertRecipeCookLog?: (cookLogId: string) => Promise<RevertRecipeCookLogResponse>;
   isCookingRecipe?: boolean;
+  isRevertingCookLog?: boolean;
   showRecipeNotice: (notice: RecipeNotice) => void;
   /** Authenticated scope for v3 persistence. When absent, falls back to unscoped v2. */
   sessionScope?: RecipeCookSessionScope | null;
@@ -148,7 +152,11 @@ export function useRecipeCookState(args: {
     cookLogId: string;
     message: string;
     recipeTitle: string;
+    revertibleUntil: string | null;
+    canRevert: boolean;
   } | null>(null);
+  const [cookRevertError, setCookRevertError] = useState<string | null>(null);
+  const [isRevertingCookCompletion, setIsRevertingCookCompletion] = useState(false);
   const [cookTarget, setCookTarget] = useState<RecordMealTarget>({ kind: 'new' });
   const [cookSelectedCandidateId, setCookSelectedCandidateId] = useState<string | null>(null);
   const [cookCandidateMode, setCookCandidateMode] = useState<'none' | 'single' | 'multi'>('none');
@@ -1038,11 +1046,14 @@ export function useRecipeCookState(args: {
         mealType: cookSession.mealType,
       });
       setCookFinishStatusMessage('烹饪完成');
+      setCookRevertError(null);
       setCookCompletionResult({
         mealLogId: response.meal_log_id as string,
         cookLogId: response.cook_log_id as string,
         message,
         recipeTitle: activeCookCard.recipe.title,
+        revertibleUntil: response.revertible_until ?? null,
+        canRevert: Boolean(response.can_revert),
       });
       args.setSelectedRecipeId(activeCookCard.recipe.id);
       args.showRecipeNotice({
@@ -1069,6 +1080,7 @@ export function useRecipeCookState(args: {
     }
     setCookCompletionResult(null);
     setCookFinishStatusMessage(null);
+    setCookRevertError(null);
     setIsCookFinishOpen(false);
     if (result && options?.viewMeal) {
       args.onViewMealLog?.(result.mealLogId);
@@ -1080,6 +1092,37 @@ export function useRecipeCookState(args: {
     }
     closeCookDialog();
     args.setView('detail');
+  }
+
+  async function revertCookCompletion() {
+    if (!cookCompletionResult || !args.revertRecipeCookLog || isRevertingCookCompletion) {
+      return;
+    }
+    const targetCookLogId = cookCompletionResult.cookLogId;
+    setIsRevertingCookCompletion(true);
+    setCookRevertError(null);
+    try {
+      await args.revertRecipeCookLog(targetCookLogId);
+      args.showRecipeNotice({
+        tone: 'success',
+        title: '已撤销本次做菜',
+        message: '已还原库存扣减、餐食记录与关联计划。',
+      });
+      dismissCookCompletion();
+    } catch (reason) {
+      if (isApiError(reason) && reason.status === 409) {
+        setCookCompletionResult((current) =>
+          current && current.cookLogId === targetCookLogId
+            ? { ...current, canRevert: false }
+            : current,
+        );
+      }
+      const message = resolveErrorMessage(reason, '撤销本次做菜失败，请刷新后重试');
+      setCookRevertError(message);
+      args.showRecipeNotice({ tone: 'danger', title: '撤销失败', message });
+    } finally {
+      setIsRevertingCookCompletion(false);
+    }
   }
 
   return {
@@ -1110,6 +1153,9 @@ export function useRecipeCookState(args: {
     cookSubmitDisabled,
     cookFinishStatusMessage,
     cookCompletionResult,
+    cookRevertError,
+    isRevertingCookCompletion: isRevertingCookCompletion || Boolean(args.isRevertingCookLog),
+    revertCookCompletion,
     cookCandidates,
     cookCandidateMode,
     cookSelectedCandidateId,

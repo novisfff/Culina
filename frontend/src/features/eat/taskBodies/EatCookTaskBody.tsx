@@ -147,9 +147,11 @@ export function EatCookTaskBody(props: {
   inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   isCookingRecipe?: boolean;
+  isRevertingCookLog?: boolean;
   isCreatingShopping?: boolean;
   cookRecipe: (recipeId: string, payload: CookRecipeRequest) => Promise<CookRecipeResponse>;
   previewCookRecipe: (recipeId: string, payload: CookRecipePreviewRequest) => Promise<CookRecipePreviewResponse>;
+  revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../../api/types/recipe').RevertRecipeCookLogResponse>;
   createShoppingItem: (payload: {
     title: string;
     quantity?: number | null;
@@ -200,7 +202,9 @@ export function EatCookTaskBody(props: {
     },
     previewCookRecipe: props.previewCookRecipe,
     cookRecipe: props.cookRecipe,
+    revertRecipeCookLog: props.revertRecipeCookLog,
     isCookingRecipe: props.isCookingRecipe,
+    isRevertingCookLog: props.isRevertingCookLog,
     showRecipeNotice: () => undefined,
     sessionScope: props.sessionScope ?? null,
     launchContext: props.launchContext,
@@ -342,6 +346,8 @@ export function EatCookTaskBody(props: {
           isCookPreviewLoading={cookState.isCookPreviewLoading}
           session={cookState.cookSession}
           isCooking={props.isCookingRecipe}
+          isRevertingCook={cookState.isRevertingCookCompletion}
+          revertError={cookState.cookRevertError}
           submitDisabled={cookState.cookSubmitDisabled}
           statusMessage={cookState.cookFinishStatusMessage}
           success={
@@ -349,6 +355,9 @@ export function EatCookTaskBody(props: {
               ? {
                   message: cookState.cookCompletionResult.message,
                   mealLogId: cookState.cookCompletionResult.mealLogId,
+                  cookLogId: cookState.cookCompletionResult.cookLogId,
+                  revertibleUntil: cookState.cookCompletionResult.revertibleUntil,
+                  canRevert: cookState.cookCompletionResult.canRevert,
                 }
               : null
           }
@@ -363,6 +372,7 @@ export function EatCookTaskBody(props: {
           onSubmit={cookState.submitCookRecipe}
           onFinishAndReturn={() => cookState.dismissCookCompletion()}
           onViewMeal={() => cookState.dismissCookCompletion({ viewMeal: true })}
+          onRevertCook={props.revertRecipeCookLog ? () => cookState.revertCookCompletion() : undefined}
         />
       ) : null}
 

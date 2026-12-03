@@ -496,6 +496,7 @@ def _discover_meal_log_related_ids(
     cook_stmt = select(RecipeCookLog.id).where(
         RecipeCookLog.family_id == family_id,
         RecipeCookLog.meal_log_id == meal_log_id,
+        RecipeCookLog.status != "reverted",
     )
     media_stmt = select(MediaAsset.id).where(
         MediaAsset.family_id == family_id,
@@ -927,7 +928,11 @@ def revert_record_operation(
                 if discovered_cook_ids
                 else []
             )
-            cook_logs = [log for log in cook_logs if log.meal_log_id == meal_log.id]
+            cook_logs = [
+                log
+                for log in cook_logs
+                if log.meal_log_id == meal_log.id and getattr(log, "status", "applied") != "reverted"
+            ]
             current_media_ids = (
                 set(
                     db.scalars(
@@ -976,6 +981,7 @@ def revert_record_operation(
                     .where(
                         RecipeCookLog.family_id == family_id,
                         RecipeCookLog.meal_log_id == meal_log.id,
+                        RecipeCookLog.status != "reverted",
                     )
                     .order_by(RecipeCookLog.id.asc())
                     .with_for_update()

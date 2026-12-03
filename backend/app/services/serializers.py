@@ -297,7 +297,19 @@ def serialize_shopping_item(item: ShoppingListItem) -> dict:
     }
 
 
-def serialize_recipe(recipe: Recipe, media_map: dict[tuple[str, str], list[MediaAsset]]) -> dict:
+def serialize_recipe(
+    recipe: Recipe,
+    media_map: dict[tuple[str, str], list[MediaAsset]],
+    *,
+    user_id: str | None = None,
+    user_role: object | None = None,
+    now: datetime | None = None,
+) -> dict:
+    active_cook_logs = [
+        item
+        for item in list(recipe.cook_logs)
+        if getattr(item, "status", "applied") != "reverted"
+    ]
     return {
         "id": recipe.id,
         "family_id": recipe.family_id,
@@ -332,7 +344,15 @@ def serialize_recipe(recipe: Recipe, media_map: dict[tuple[str, str], list[Media
         "tips": recipe.tips,
         "scene_tags": list(recipe.scene_tags or []),
         "images": [serialize_media(asset) for asset in media_map.get(("recipe", recipe.id), [])],
-        "cook_logs": [serialize_recipe_cook_log(item) for item in list(recipe.cook_logs)[:5]],
+        "cook_logs": [
+            serialize_recipe_cook_log(
+                item,
+                user_id=user_id,
+                user_role=user_role,
+                now=now,
+            )
+            for item in active_cook_logs[:5]
+        ],
         "row_version": 1 if recipe.row_version is None else int(recipe.row_version),
         "created_at": _utc_datetime(recipe.created_at),
         "updated_at": _utc_datetime(recipe.updated_at),
@@ -341,7 +361,35 @@ def serialize_recipe(recipe: Recipe, media_map: dict[tuple[str, str], list[Media
     }
 
 
-def serialize_recipe_cook_log(item: RecipeCookLog) -> dict:
+def _compute_cook_log_can_revert(
+    item: RecipeCookLog,
+    *,
+    user_id: str | None,
+    user_role: object | None,
+    now: datetime | None,
+) -> bool:
+    if user_id is None:
+        return False
+    status_value = getattr(item, "status", "applied") or "applied"
+    if status_value != "applied":
+        return False
+    deadline = _utc_datetime(getattr(item, "revertible_until", None))
+    if deadline is None:
+        return False
+    current = _utc_datetime(now) if now is not None else datetime.now(UTC)
+    if current is None or current > deadline:
+        return False
+    role_value = user_role.value if hasattr(user_role, "value") else str(user_role or "")
+    return item.created_by == user_id or role_value == "owner"
+
+
+def serialize_recipe_cook_log(
+    item: RecipeCookLog,
+    *,
+    user_id: str | None = None,
+    user_role: object | None = None,
+    now: datetime | None = None,
+) -> dict:
     return {
         "id": item.id,
         "family_id": item.family_id,
@@ -353,6 +401,17 @@ def serialize_recipe_cook_log(item: RecipeCookLog) -> dict:
         "result_note": item.result_note,
         "adjustments": item.adjustments,
         "rating": item.rating,
+        "status": getattr(item, "status", "applied") or "applied",
+        "inventory_operation_id": getattr(item, "inventory_operation_id", None),
+        "food_plan_item_id": getattr(item, "food_plan_item_id", None),
+        "revertible_until": _utc_datetime(getattr(item, "revertible_until", None)),
+        "reverted_at": _utc_datetime(getattr(item, "reverted_at", None)),
+        "can_revert": _compute_cook_log_can_revert(
+            item,
+            user_id=user_id,
+            user_role=user_role,
+            now=now,
+        ),
         "created_at": _utc_datetime(item.created_at),
         "updated_at": _utc_datetime(item.updated_at),
         "created_by": item.created_by,

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.deps import get_current_auth
+from app.core.enums import InventoryOperationType
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
@@ -195,6 +196,20 @@ def post_inventory_operation_revert(
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
     now = utcnow()
+    op_type = db.scalar(
+        select(InventoryOperation.operation_type).where(
+            InventoryOperation.family_id == family_id,
+            InventoryOperation.id == operation_id,
+        )
+    )
+    if op_type == InventoryOperationType.RECIPE_COOK:
+        db.rollback()
+        raise _http_conflict(
+            InventoryConflictError(
+                "该库存扣减来自菜谱做菜记录，请前往菜谱页撤销整条做菜记录",
+                code="recipe_cook_must_revert_as_whole",
+            )
+        )
     linked_ai_op = _find_linked_ai_operation(
         db,
         family_id=family_id,

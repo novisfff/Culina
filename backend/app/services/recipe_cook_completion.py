@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -13,24 +13,43 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import ActivityAction, ActivityHighlightKind, FoodType, MealType
+from app.core.enums import (
+    ActivityAction,
+    ActivityHighlightKind,
+    FoodType,
+    InventoryOperationChangeType,
+    InventoryOperationEntityType,
+    InventoryOperationStatus,
+    InventoryOperationType,
+    MealType,
+    RecipeCookLogStatus,
+)
 from app.core.utils import create_id, utcnow
 from app.models.domain import (
     Food,
     FoodPlanItem,
     Ingredient,
     InventoryItem,
+    InventoryOperation,
     MealLog,
     MealLogFood,
+    MediaAsset,
     Recipe,
     RecipeCookLog,
 )
+from app.schemas.inventory_operations import InventoryOperationDisplaySummary
 from app.schemas.recipes import CookRecipeResponse
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
 from app.services.food_plan_writes import mark_plan_items_cooked
+from app.services.inventory_operation_history import (
+    record_ingredient_collection_guard,
+    record_operation_line,
+    snapshot_inventory_item,
+)
 from app.services.search.jobs import enqueue_search_index_job
+from app.services.revert_window import DOMAIN_REVERT_WINDOW
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     LockedInventoryTargets,
@@ -77,10 +96,30 @@ from app.services.recipe_food_sync import ensure_food_for_recipe
 COMPLETION_RESULT_VERSION = 1
 IDEMPOTENCY_KEY_REUSED_CODE = "idempotency_key_reused"
 IDEMPOTENCY_KEY_REUSED_MESSAGE = "相同请求标识已用于不同内容，请使用新的请求标识"
+RECIPE_COOK_REVERTED_CODE = "recipe_cook_reverted"
+RECIPE_COOK_REVERTED_MESSAGE = "该做菜记录已被撤销，请使用新的请求重新完成"
 COMPLETION_RESULT_VERSION_UNSUPPORTED_CODE = "completion_result_version_unsupported"
 COMPLETION_RESULT_VERSION_UNSUPPORTED_MESSAGE = "完成结果版本不受支持，无法安全重放"
 INVENTORY_TARGETS_CHANGED_CODE = "inventory_targets_changed"
 INVENTORY_TARGETS_CHANGED_MESSAGE = "库存目标已变化，请刷新后重试"
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _cook_log_is_within_revert_window(cook_log: RecipeCookLog, *, now: datetime) -> bool:
+    if getattr(cook_log, "status", RecipeCookLogStatus.APPLIED.value) != RecipeCookLogStatus.APPLIED.value:
+        return False
+    deadline = _as_utc(getattr(cook_log, "revertible_until", None))
+    current = _as_utc(now)
+    if deadline is None or current is None:
+        return False
+    return current <= deadline
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,10 +234,17 @@ def normalize_participant_ids_for_hash(
     return normalized
 
 
-def encode_completion_result(response: CookRecipeResponse) -> dict[str, Any]:
+def encode_completion_result(
+    response: CookRecipeResponse,
+    *,
+    post_state_refs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     payload = response.model_dump(mode="json")
     payload.pop("replayed", None)
-    return {"version": COMPLETION_RESULT_VERSION, "response": payload}
+    envelope: dict[str, Any] = {"version": COMPLETION_RESULT_VERSION, "response": payload}
+    if post_state_refs is not None:
+        envelope["post_state_refs"] = jsonable_encoder(post_state_refs)
+    return envelope
 
 
 def load_completion_replay_if_present(
@@ -207,23 +253,38 @@ def load_completion_replay_if_present(
     family_id: str,
     completion_request_id: str,
     request_hash: str,
+    for_share: bool = False,
 ) -> CookRecipeResponse | None:
     """Return a replayed response when a claim already exists.
 
     Returns None only when no claim row is present. An existing claim with a
-    mismatched hash, missing result, or unsupported envelope raises
-    CompletionConflict and never re-executes the cook path.
+    mismatched hash, reverted status, missing result, or unsupported envelope
+    raises CompletionConflict and never re-executes the cook path.
     """
-    claim = db.scalar(
-        select(RecipeCookLog).where(
-            RecipeCookLog.family_id == family_id,
-            RecipeCookLog.completion_request_id == completion_request_id,
-        )
+    stmt = select(RecipeCookLog).where(
+        RecipeCookLog.family_id == family_id,
+        RecipeCookLog.completion_request_id == completion_request_id,
     )
+    if for_share:
+        stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
+    claim = db.scalar(stmt)
     if claim is None:
         return None
+    if not for_share:
+        # Refresh existing PK via FOR SHARE current read (no gap lock) so MySQL
+        # REPEATABLE READ observes any concurrent revert of this claim.
+        refreshed = db.scalar(
+            select(RecipeCookLog)
+            .where(RecipeCookLog.family_id == family_id, RecipeCookLog.id == claim.id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if refreshed is not None:
+            claim = refreshed
     if claim.completion_request_hash != request_hash:
         raise CompletionConflict(IDEMPOTENCY_KEY_REUSED_CODE, IDEMPOTENCY_KEY_REUSED_MESSAGE)
+    if claim.status == RecipeCookLogStatus.REVERTED.value:
+        raise CompletionConflict(RECIPE_COOK_REVERTED_CODE, RECIPE_COOK_REVERTED_MESSAGE)
 
     envelope = claim.completion_result_json
     if not isinstance(envelope, dict):
@@ -250,7 +311,15 @@ def load_completion_replay_if_present(
             COMPLETION_RESULT_VERSION_UNSUPPORTED_CODE,
             COMPLETION_RESULT_VERSION_UNSUPPORTED_MESSAGE,
         ) from exc
-    return response.model_copy(update={"replayed": True})
+    now = utcnow()
+    return response.model_copy(
+        update={
+            "replayed": True,
+            "inventory_operation_id": claim.inventory_operation_id,
+            "revertible_until": _as_utc(claim.revertible_until),
+            "can_revert": _cook_log_is_within_revert_window(claim, now=now),
+        }
+    )
 
 
 def claim_completion(
@@ -622,16 +691,29 @@ def apply_locked_inventory_plan(
     plan: list[CookInventoryPlanItem],
     locked: LockedInventoryTargets,
     actor_user_id: str,
+    family_id: str | None = None,
+    recipe: Recipe | None = None,
+    cook_log: RecipeCookLog | None = None,
+    request_hash: str | None = None,
+    applied_at: datetime | None = None,
+    revertible_until: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    del db  # mutations happen on already-locked ORM instances
     consumed_items: list[dict[str, Any]] = []
     bumped_ingredient_ids: set[str] = set()
+    item_before_snapshots: dict[str, dict[str, Any]] = {}
+    mutated_items_order: list[InventoryItem] = []
+    ingredient_before_versions: dict[str, int] = {}
+    mutated_ingredients_order: list[Ingredient] = []
+
     for plan_item in plan:
         affected_item_ids: list[str] = []
         for deduction in plan_item.deductions:
             item = locked.inventory_items.get(deduction.item.id)
             if item is None:
                 raise CompletionConflict(INVENTORY_TARGETS_CHANGED_CODE, INVENTORY_TARGETS_CHANGED_MESSAGE)
+            if item.id not in item_before_snapshots:
+                item_before_snapshots[item.id] = snapshot_inventory_item(item)
+                mutated_items_order.append(item)
             item.consumed_quantity = item.consumed_quantity + deduction.quantity
             item.updated_by = actor_user_id
             affected_item_ids.append(item.id)
@@ -640,8 +722,10 @@ def apply_locked_inventory_plan(
             ingredient = locked.ingredients.get(plan_item.ingredient.id)
             if ingredient is None:
                 raise CompletionConflict(INVENTORY_TARGETS_CHANGED_CODE, INVENTORY_TARGETS_CHANGED_MESSAGE)
+            ingredient_before_versions[ingredient.id] = int(ingredient.row_version)
             bump_ingredient_collection(ingredient, user_id=actor_user_id)
             bumped_ingredient_ids.add(plan_item.ingredient.id)
+            mutated_ingredients_order.append(ingredient)
 
         if plan_item.ingredient is None:
             continue
@@ -656,6 +740,75 @@ def apply_locked_inventory_plan(
                 "affected_item_ids": affected_item_ids,
             }
         )
+
+    if mutated_items_order and cook_log is not None and family_id is not None:
+        effective_applied_at = _as_utc(applied_at) or utcnow()
+        effective_deadline = _as_utc(revertible_until) or (effective_applied_at + DOMAIN_REVERT_WINDOW)
+        # Flush mutated InventoryItem + Ingredient rows so version_id_col and
+        # row_version increments are persisted before recording after_snapshots.
+        db.flush()
+        recipe_title = recipe.title if recipe is not None else "菜谱"
+        summary = InventoryOperationDisplaySummary(
+            title="做菜扣减库存",
+            description=f"完成 {recipe_title}，扣减 {len(mutated_items_order)} 项批次",
+            adjusted_count=len(mutated_items_order),
+        )
+        ledger = InventoryOperation(
+            id=create_id("inventory-operation"),
+            family_id=family_id,
+            operation_type=InventoryOperationType.RECIPE_COOK,
+            status=InventoryOperationStatus.APPLIED,
+            client_request_id=f"recipe-cook:{cook_log.id}",
+            request_hash=request_hash or cook_log.completion_request_hash or cook_log.id,
+            actor_id=actor_user_id,
+            applied_at=effective_applied_at,
+            revertible_until=effective_deadline,
+            summary_json={
+                **summary.model_dump(mode="json"),
+                "result_payload": {
+                    "cook_log_id": cook_log.id,
+                    "recipe_id": cook_log.recipe_id,
+                },
+            },
+        )
+        db.add(ledger)
+        db.flush()
+
+        sequence = 0
+        for item in mutated_items_order:
+            sequence += 1
+            before_snap = item_before_snapshots[item.id]
+            after_snap = snapshot_inventory_item(item)
+            record_operation_line(
+                db,
+                operation=ledger,
+                sequence=sequence,
+                entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                entity_id=item.id,
+                change_type=InventoryOperationChangeType.UPDATE,
+                before_snapshot=before_snap,
+                after_snapshot=after_snap,
+                before_row_version=int(before_snap["row_version"]),
+                after_row_version=int(after_snap["row_version"]),
+                change_metadata={
+                    "action": "recipe_cook",
+                    "cook_log_id": cook_log.id,
+                    "recipe_id": cook_log.recipe_id,
+                },
+            )
+        for ingredient in mutated_ingredients_order:
+            sequence += 1
+            record_ingredient_collection_guard(
+                db,
+                operation=ledger,
+                sequence=sequence,
+                ingredient=ingredient,
+                before_row_version=ingredient_before_versions[ingredient.id],
+                after_row_version=int(ingredient.row_version),
+            )
+        cook_log.inventory_operation_id = ledger.id
+        db.flush()
+
     return consumed_items
 
 
@@ -733,7 +886,7 @@ def create_completion_meal_log(
     food: Food,
     references: ValidatedMealLogReferences,
     target_meal_log: MealLog | None = None,
-) -> MealLog:
+) -> tuple[MealLog, MealLogFood]:
     if food.id not in references.foods_by_id:
         raise CompletionConflict("meal_log_food_not_found", "食物不存在或不属于当前家庭")
     entry = MealEntryWrite(
@@ -744,11 +897,11 @@ def create_completion_meal_log(
     )
     if target_meal_log is not None:
         # Version/date already validated immediately after locks; only append here.
-        append_meal_log_entries(db, meal_log=target_meal_log, entries=[entry])
+        created_entries = append_meal_log_entries(db, meal_log=target_meal_log, entries=[entry])
         bump_meal_log_collection(target_meal_log, user_id=command.actor_user_id)
-        return target_meal_log
+        return target_meal_log, created_entries[0]
 
-    meal_log, _ = create_meal_log_with_entries(
+    meal_log, created_entries = create_meal_log_with_entries(
         db,
         family_id=command.family_id,
         user_id=command.actor_user_id,
@@ -759,7 +912,7 @@ def create_completion_meal_log(
         notes=command.notes,
         mood="",
     )
-    return meal_log
+    return meal_log, created_entries[0]
 
 
 def finish_claimed_cook_log(
@@ -767,9 +920,20 @@ def finish_claimed_cook_log(
     *,
     command: RecipeCookCompletionCommand,
     meal_log: MealLog,
+    created_entry_id: str | None = None,
+    target_kind: str | None = None,
+    food_plan_item_id: str | None = None,
+    created_food_id: str | None = None,
+    revertible_until: datetime | None = None,
 ) -> None:
     del command
     cook_log.meal_log_id = meal_log.id
+    cook_log.status = RecipeCookLogStatus.APPLIED.value
+    cook_log.food_plan_item_id = food_plan_item_id
+    cook_log.meal_log_target_kind = target_kind
+    cook_log.created_meal_entry_id = created_entry_id
+    cook_log.created_food_id = created_food_id
+    cook_log.revertible_until = _as_utc(revertible_until)
     cook_log.updated_by = cook_log.updated_by or meal_log.updated_by
 
 
@@ -823,6 +987,10 @@ def successful_completion_response(
     shortages: list[dict],
     meal_log_id: str,
     cook_log_id: str,
+    *,
+    inventory_operation_id: str | None = None,
+    revertible_until: datetime | None = None,
+    can_revert: bool = False,
 ) -> CookRecipeResponse:
     return CookRecipeResponse(
         recipe_id=recipe_id,
@@ -830,6 +998,9 @@ def successful_completion_response(
         shortages=shortages,
         meal_log_id=meal_log_id,
         cook_log_id=cook_log_id,
+        inventory_operation_id=inventory_operation_id,
+        revertible_until=_as_utc(revertible_until),
+        can_revert=can_revert,
         replayed=False,
     )
 
@@ -932,6 +1103,7 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
             family_id=command.family_id,
             completion_request_id=command.completion_request_id,
             request_hash=request_hash,
+            for_share=db.in_nested_transaction(),
         )
         if replay is not None:
             return replay
@@ -965,11 +1137,25 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
             recipe=recipe,
             locked_foods=locked_foods,
         )
+    effective_now = utcnow()
+    revertible_until = effective_now + DOMAIN_REVERT_WINDOW
     consumed_items = apply_locked_inventory_plan(
         db,
         plan=plan,
         locked=locked,
         actor_user_id=command.actor_user_id,
+        family_id=command.family_id,
+        recipe=recipe,
+        cook_log=cook_log,
+        request_hash=request_hash,
+        applied_at=effective_now,
+        revertible_until=revertible_until,
+    )
+    had_existing_food = any(
+        existing_food.family_id == command.family_id
+        and existing_food.recipe_id == recipe.id
+        and existing_food.type == FoodType.SELF_MADE.value
+        for existing_food in locked_foods.values()
     )
     food = ensure_completion_food_after_claim(
         db,
@@ -985,14 +1171,23 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
         participant_user_ids=normalized_participants,
         prelocked_foods={**locked_foods, food.id: food},
     )
-    meal_log = create_completion_meal_log(
+    meal_log, created_entry = create_completion_meal_log(
         db,
         command=normalized_command,
         food=food,
         references=references,
         target_meal_log=target_meal_log,
     )
-    finish_claimed_cook_log(cook_log, command=normalized_command, meal_log=meal_log)
+    finish_claimed_cook_log(
+        cook_log,
+        command=normalized_command,
+        meal_log=meal_log,
+        created_entry_id=created_entry.id,
+        target_kind="existing" if target_meal_log is not None else "new",
+        food_plan_item_id=plan_item.id if plan_item is not None else None,
+        created_food_id=None if had_existing_food else food.id,
+        revertible_until=revertible_until,
+    )
     finish_optional_plan_item(
         db,
         plan_item,
@@ -1006,13 +1201,79 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
         command=normalized_command,
         consumed_items=consumed_items,
     )
+    db.flush()
+    # For newly created meals no other plan/cook_log/media can reference the
+    # uncommitted meal_log.id yet. For existing meals, capture post_state_refs
+    # via FOR SHARE current reads after MealLog is locked so MySQL REPEATABLE
+    # READ never stores pre-lock stale versions or misses linked rows.
+    if target_meal_log is not None:
+        other_plan_versions = {
+            str(other_plan.id): int(other_plan.row_version)
+            for other_plan in db.scalars(
+                select(FoodPlanItem)
+                .where(
+                    FoodPlanItem.family_id == command.family_id,
+                    FoodPlanItem.meal_log_id == meal_log.id,
+                )
+                .order_by(FoodPlanItem.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+            if plan_item is None or other_plan.id != plan_item.id
+        }
+        other_cook_log_ids = sorted(
+            str(other_id)
+            for other_id in db.scalars(
+                select(RecipeCookLog.id)
+                .where(
+                    RecipeCookLog.family_id == command.family_id,
+                    RecipeCookLog.meal_log_id == meal_log.id,
+                    RecipeCookLog.status != RecipeCookLogStatus.REVERTED.value,
+                )
+                .order_by(RecipeCookLog.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+            if str(other_id) != cook_log.id
+        )
+        media_ids = sorted(
+            str(mid)
+            for mid in db.scalars(
+                select(MediaAsset.id)
+                .where(
+                    MediaAsset.family_id == command.family_id,
+                    MediaAsset.entity_type == "meal_log",
+                    MediaAsset.entity_id == meal_log.id,
+                )
+                .order_by(MediaAsset.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+    else:
+        other_plan_versions = {}
+        other_cook_log_ids = []
+        media_ids = []
+    post_state_refs = {
+        "meal_log_row_version": int(meal_log.row_version),
+        "created_meal_entry_id": created_entry.id,
+        "other_plan_versions": other_plan_versions,
+        "other_cook_log_ids": other_cook_log_ids,
+        "media_ids": media_ids,
+    }
     response = successful_completion_response(
         recipe.id,
         consumed_items,
         shortages,
         meal_log.id,
         cook_log.id,
+        inventory_operation_id=cook_log.inventory_operation_id,
+        revertible_until=revertible_until,
+        can_revert=True,
     )
-    cook_log.completion_result_json = encode_completion_result(response)
+    cook_log.completion_result_json = encode_completion_result(
+        response,
+        post_state_refs=post_state_refs,
+    )
     db.flush()
     return response

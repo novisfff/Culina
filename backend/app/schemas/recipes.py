@@ -56,6 +56,12 @@ class RecipeCookLogOut(BaseModel):
     result_note: str
     adjustments: str
     rating: int | None = None
+    status: str = "applied"
+    inventory_operation_id: str | None = None
+    food_plan_item_id: str | None = None
+    revertible_until: datetime | None = None
+    reverted_at: datetime | None = None
+    can_revert: bool = False
     created_at: datetime
     updated_at: datetime
     created_by: str | None = None
@@ -231,6 +237,21 @@ class CookRecipeResponse(BaseModel):
     shortages: list[CookRecipeShortageOut] = Field(default_factory=list)
     meal_log_id: str | None = None
     cook_log_id: str | None = None
+    inventory_operation_id: str | None = None
+    revertible_until: datetime | None = None
+    can_revert: bool = False
+    replayed: bool = False
+
+
+class RevertRecipeCookLogResponse(BaseModel):
+    cook_log_id: str
+    recipe_id: str
+    status: str = "reverted"
+    reverted_at: datetime
+    reverted_inventory_operation_id: str | None = None
+    deleted_meal_log_id: str | None = None
+    updated_meal_log_id: str | None = None
+    restored_food_plan_item_id: str | None = None
     replayed: bool = False
 
 

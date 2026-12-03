@@ -394,6 +394,7 @@ _OPERATION_DEFAULT_TITLES: dict[InventoryOperationType, str] = {
     InventoryOperationType.RESTOCK: "补充食物库存",
     InventoryOperationType.EXPIRY_ADJUST: "更正到期日",
     InventoryOperationType.ADJUSTMENT: "库存变更",
+    InventoryOperationType.RECIPE_COOK: "做菜扣减库存",
 }
 
 
@@ -453,6 +454,8 @@ def compute_can_revert(
 ) -> bool:
     """Whether the requesting member may currently request a whole-operation revert."""
     if operation.status != InventoryOperationStatus.APPLIED:
+        return False
+    if operation.operation_type == InventoryOperationType.RECIPE_COOK:
         return False
     if has_retired_legacy_food_stock or _is_noop_operation(operation):
         return False

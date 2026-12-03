@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react';
 import { ActionButton, Badge, WorkspaceSubpageShell } from '../ui-kit';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { formatDate, formatDateTime, MEAL_TYPE_LABELS } from '../../lib/ui';
+import { isApiError } from '../../api/request';
 import { RecipeCover, RecipeUiIcon } from './RecipeWorkspaceCards';
 import { SHOW_RECIPE_PLAN_MANAGEMENT } from './RecipeWorkspaceOptions';
 import { getRecipeStepSummary, getRecipeStepTitle, resolveIngredientImageUrl } from './RecipeWorkspaceModel';
@@ -15,6 +17,7 @@ type RecipeDetailViewProps = {
   selectedRecipePlanItems: Array<{ id: string }>;
   isCreatingShopping?: boolean;
   isDeletingRecipe?: boolean;
+  isRevertingCookLog?: boolean;
   compactHeader?: boolean;
   showPlanAction?: boolean;
   showShoppingAction?: boolean;
@@ -28,6 +31,7 @@ type RecipeDetailViewProps = {
   onShopping: (card: RecipeCardViewModel) => void;
   onEdit: (card: RecipeCardViewModel) => void;
   onDelete: () => Promise<void> | void;
+  onRevertCookLog?: (cookLogId: string) => Promise<unknown> | void;
 };
 
 export function RecipeDetailView({
@@ -39,6 +43,7 @@ export function RecipeDetailView({
   selectedRecipePlanItems,
   isCreatingShopping,
   isDeletingRecipe,
+  isRevertingCookLog,
   compactHeader = false,
   showPlanAction = false,
   showShoppingAction = true,
@@ -52,7 +57,53 @@ export function RecipeDetailView({
   onShopping,
   onEdit,
   onDelete,
+  onRevertCookLog,
 }: RecipeDetailViewProps) {
+  const [revertError, setRevertError] = useState<string | null>(null);
+  const [blockedCookLogIds, setBlockedCookLogIds] = useState<Record<string, boolean>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    setRevertError(null);
+  }, [selectedRecentCookLog?.id]);
+
+  useEffect(() => {
+    if (!selectedRecentCookLog?.can_revert || !selectedRecentCookLog.revertible_until) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [selectedRecentCookLog?.can_revert, selectedRecentCookLog?.revertible_until]);
+
+  const recentCookDeadlineMs = selectedRecentCookLog?.revertible_until
+    ? Date.parse(selectedRecentCookLog.revertible_until)
+    : Number.NaN;
+  const canRevertRecentCook = Boolean(
+    selectedRecentCookLog
+      && selectedRecentCookLog.status !== 'reverted'
+      && selectedRecentCookLog.can_revert
+      && !blockedCookLogIds[selectedRecentCookLog.id]
+      && !Number.isNaN(recentCookDeadlineMs)
+      && recentCookDeadlineMs >= nowMs
+      && onRevertCookLog,
+  );
+
+  async function handleRevertRecentCook() {
+    if (!selectedRecentCookLog || !onRevertCookLog || isRevertingCookLog) return;
+    setRevertError(null);
+    try {
+      await onRevertCookLog(selectedRecentCookLog.id);
+    } catch (reason) {
+      if (isApiError(reason) && reason.status === 409) {
+        setBlockedCookLogIds((current) => ({ ...current, [selectedRecentCookLog.id]: true }));
+      }
+      const message =
+        isApiError(reason) && reason.detail
+          ? reason.detail
+          : reason instanceof Error && reason.message
+            ? reason.message
+            : '撤销失败，请刷新后重试';
+      setRevertError(message);
+    }
+  }
   return (
         <WorkspaceSubpageShell className="recipe-detail-subpage">
           {!compactHeader && (
@@ -226,7 +277,25 @@ export function RecipeDetailView({
                         <div className="recipe-detail-note-footer">
                           <span>{MEAL_TYPE_LABELS[selectedRecentCookLog.meal_type]}</span>
                           <Badge>{selectedRecentCookLog.rating ? `${selectedRecentCookLog.rating}/5` : `${selectedRecentCookLog.servings} 人份`}</Badge>
+                          {canRevertRecentCook ? (
+                            <ActionButton
+                              tone="secondary"
+                              size="compact"
+                              type="button"
+                              disabled={Boolean(isRevertingCookLog)}
+                              onClick={() => {
+                                void handleRevertRecentCook();
+                              }}
+                            >
+                              {isRevertingCookLog ? '正在撤销…' : '撤销本次做菜'}
+                            </ActionButton>
+                          ) : null}
                         </div>
+                        {revertError ? (
+                          <p className="subtle" role="alert">
+                            {revertError}
+                          </p>
+                        ) : null}
                       </>
                     ) : (
                       <p>做完一次后，这里会留下本次调整和满意度。</p>

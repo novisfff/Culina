@@ -5,6 +5,7 @@ import {
   invalidateAfterFoodPlanChanged,
   invalidateAfterRecipeChanged,
   invalidateAfterRecipeCooked,
+  invalidateAfterRecipeCookReverted,
   invalidateAfterRecipeDeleted,
 } from '../../api/cacheInvalidation';
 
@@ -46,5 +47,22 @@ export function useRecipeMutations() {
     onError: refreshCookOnConflict,
   });
   const previewCookRecipeMutation = useMutation({ mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.previewCookRecipe>[1] }) => api.previewCookRecipe(recipeId, payload) });
-  return { createRecipeMutation, updateRecipeMutation, deleteRecipeMutation, cookRecipeMutation, previewCookRecipeMutation };
+  const revertRecipeCookLogMutation = useMutation({
+    mutationFn: (cookLogId: string) => api.revertRecipeCookLog(cookLogId),
+    retry: false,
+    onSuccess: async () => invalidateAfterRecipeCookReverted(queryClient),
+    onError: async (reason) => {
+      if (isApiError(reason) && reason.status === 409) {
+        await invalidateAfterRecipeCookReverted(queryClient);
+      }
+    },
+  });
+  return {
+    createRecipeMutation,
+    updateRecipeMutation,
+    deleteRecipeMutation,
+    cookRecipeMutation,
+    previewCookRecipeMutation,
+    revertRecipeCookLogMutation,
+  };
 }
