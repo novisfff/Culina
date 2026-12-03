@@ -1406,7 +1406,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertEqual(events_response.status_code, 200)
             event_messages = [event["user_message"] for event in events_response.json()]
             self.assertIn("调用「餐食安排」技能", event_messages)
-            self.assertIn("调用「可用库存」", event_messages)
+            self.assertIn("已读取可用库存 1 项", event_messages)
             self.assertNotIn("餐食安排执行完成", event_messages)
 
         def test_ai_workspace_phase4_streams_draft_progress_before_approval_response(self) -> None:
@@ -1460,7 +1460,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertEqual(text_parts, ["我先看一下临期食材和最近餐食。"])
             self.assertLess(
                 next(index for index, part in enumerate(parts) if part.get("text", "").startswith("我先看一下临期食材")),
-                next(index for index, part in enumerate(parts) if part.get("activity", {}).get("user_message") == "调用「临期食材」"),
+                next(index for index, part in enumerate(parts) if part.get("activity", {}).get("user_message") == "已读取临期库存 1 项"),
             )
             self.assertLess(
                 next(index for index, part in enumerate(parts) if part.get("activity", {}).get("user_message") == "生成「餐食计划确认表单」"),
@@ -1470,7 +1470,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertEqual(events_response.status_code, 200)
             event_messages = [event["user_message"] for event in events_response.json()]
             self.assertIn("调用「餐食安排」技能", event_messages)
-            self.assertIn("调用「临期食材」", event_messages)
+            self.assertIn("已读取临期库存 1 项", event_messages)
             self.assertIn("生成「餐食计划确认表单」", event_messages)
             self.assertNotIn("餐食安排执行完成", event_messages)
 

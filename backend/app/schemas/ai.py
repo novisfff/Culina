@@ -114,6 +114,7 @@ AIMessagePartType = Literal[
     "human_input_request",
     "error_recovery",
     "run_activity",
+    "plan_progress",
 ]
 AIResultCardType = Literal[
     "today_recommendation",
@@ -580,6 +581,21 @@ class AIMessageImageDTO(BaseModel):
     alt: str = ""
 
 
+class AIPlanProgressStepDTO(BaseModel):
+    id: str
+    label: str
+    status: Literal["pending", "in_progress", "completed", "skipped"]
+    detail: str | None = None
+
+
+class AIPlanProgressDTO(BaseModel):
+    title: str = ""
+    steps: list[AIPlanProgressStepDTO] = Field(default_factory=list)
+    completedCount: int = 0
+    totalCount: int = 0
+    updatedAt: str | None = None
+
+
 class AIMessagePartDTO(BaseModel):
     id: str
     type: AIMessagePartType
@@ -593,6 +609,7 @@ class AIMessagePartDTO(BaseModel):
     request: AIHumanInputRequestDTO | None = None
     response: AIHumanInputResponseDTO | None = None
     activity: AIRunEventDTO | None = None
+    plan: AIPlanProgressDTO | None = None
 
 
 class AIMessageDTO(BaseModel):
@@ -671,6 +688,49 @@ class AIRunCancellationResponse(BaseModel):
     request: AIRunCancellationRequestDTO
     run: AIRunDTO | None = None
     events: list[AIRunEventDTO] = Field(default_factory=list)
+
+
+class AIRunSteerRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+    client_message_id: str = Field(min_length=1, max_length=120)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_steer_keys(cls, value):
+        if not isinstance(value, dict):
+            return value
+        normalized = dict(value)
+        if "clientMessageId" in normalized and "client_message_id" not in normalized:
+            normalized["client_message_id"] = normalized["clientMessageId"]
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_non_empty_content(self) -> "AIRunSteerRequest":
+        if not self.content.strip():
+            raise ValueError("补充指令内容不能为空")
+        if not self.client_message_id.strip():
+            raise ValueError("client_message_id 不能为空")
+        return self
+
+
+class AIRunSteerDTO(BaseModel):
+    id: str
+    run_id: str
+    conversation_id: str
+    user_id: str
+    client_message_id: str
+    content: str
+    status: Literal["queued", "consumed", "dropped"]
+    consumed_at_step: int | None = None
+    consumed_tape_seq: int | None = None
+    timeline_message_id: str | None = None
+    created_at: datetime
+
+
+class AIRunSteerResponse(BaseModel):
+    outcome: Literal["queued", "already_queued", "already_consumed", "already_dropped"]
+    steer: AIRunSteerDTO
+    run: AIRunDTO
 
 
 class AIRunTraceSpanDTO(BaseModel):

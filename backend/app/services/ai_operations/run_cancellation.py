@@ -482,6 +482,9 @@ def finalize_run_cancellation(db: Session, *, run: AIAgentRun) -> None:
             context = dict(conversation.context or {})
             context.pop("activeRunId", None)
             conversation.context = context
+    from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
+
+    drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)
 
 
 def _finalize_waiting_run_cancellation(

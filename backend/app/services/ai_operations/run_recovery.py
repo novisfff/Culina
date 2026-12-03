@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIOperation, AIRunCancelRequest, AIRunEvent, AIRunExecutionLease
 from app.services.ai_operations.execution_lease import as_utc, database_now, is_lock_contention
 from app.services.ai_operations.run_cancellation import _canonical_assistant_message, _finalize_waiting_run_cancellation, cancellation_wins, finalize_run_cancellation
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 from app.services.ai_timeline import AITimelineService
 from app.services.ai_operations.status import normalize_operation_statuses
 
@@ -92,6 +93,8 @@ def _project_recovery(db: Session, run: AIAgentRun, *, provider_started: bool) -
     run.error_code = code
     run.error = text if status == "failed" else None
     run.output_summary = text
+    if status in TERMINAL_RUN_STATUSES:
+        drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)
     timeline = AITimelineService(db)
     if run.conversation_id:
         if message is None:

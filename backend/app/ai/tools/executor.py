@@ -6,6 +6,7 @@ from typing import Any
 from app.ai.errors import AIExecutionCancelled, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext, ToolResult, ToolSideEffect, timed_call
+from app.ai.tools.progress_facts import verifiable_tool_progress_message
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.validation import validate_json_value
 from app.core.utils import create_id, utcnow
@@ -190,13 +191,19 @@ class ToolExecutor:
         if self.context.cancel_check is not None and self.context.cancel_check():
             raise AIExecutionCancelled("AI run was cancelled")
         self.results.append(result)
-        self._emit_tool_progress(
-            definition.name,
-            self._tool_message(definition.display_name, definition.side_effect, result.status),
-            result.status,
-            event_id=progress_event_id,
-        )
         if result.status == "failed":
+            self._emit_tool_progress(
+                definition.name,
+                verifiable_tool_progress_message(
+                    tool_name=definition.name,
+                    display_name=definition.display_name,
+                    side_effect=definition.side_effect,
+                    status=result.status,
+                    output=result.output,
+                ),
+                result.status,
+                event_id=progress_event_id,
+            )
             if span is not None:
                 span.finish(
                     status="failed",
@@ -247,6 +254,18 @@ class ToolExecutor:
                 str(exc) or f"工具 {name} 输出结果校验失败",
                 code=error_codes.TOOL_OUTPUT_VALIDATION_FAILED,
             ) from exc
+        self._emit_tool_progress(
+            definition.name,
+            verifiable_tool_progress_message(
+                tool_name=definition.name,
+                display_name=definition.display_name,
+                side_effect=definition.side_effect,
+                status=result.status,
+                output=result.output,
+            ),
+            result.status,
+            event_id=progress_event_id,
+        )
         logger.info(
             "AI tool call completed tool=%s side_effect=%s run_id=%s conversation_id=%s family_id=%s duration_ms=%s output_keys=%s",
             name,

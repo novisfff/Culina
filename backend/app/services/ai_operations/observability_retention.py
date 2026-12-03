@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.utils import utcnow
-from app.models.domain import AIAgentRun, AIRunLLMExchange, AIRunTapeEntry, AIRunTraceSpan
+from app.models.domain import AIAgentRun, AIRunLLMExchange, AIRunSteerMessage, AIRunTapeEntry, AIRunTraceSpan
 from app.services.ai_contracts.run_status import TERMINAL_RUN_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ def prune_expired_ai_observability(
             deleted_exchanges = int(res.rowcount or 0)
 
     deleted_tape = 0
+    deleted_steers = 0
     # Respect `AI_TAPE_RETENTION_DAYS <= 0` as disabled independently of traces.
     if resolved_tape_days > 0:
         tape_cutoff = now - timedelta(days=resolved_tape_days)
@@ -87,16 +88,34 @@ def prune_expired_ai_observability(
             res = db.execute(delete(AIRunTapeEntry).where(AIRunTapeEntry.id.in_(tape_ids)))
             deleted_tape = int(res.rowcount or 0)
 
-    if deleted_spans or deleted_exchanges or deleted_tape:
+        steer_ids = list(
+            db.scalars(
+                select(AIRunSteerMessage.id)
+                .join(AIAgentRun, AIRunSteerMessage.run_id == AIAgentRun.id)
+                .where(
+                    AIRunSteerMessage.created_at < tape_cutoff,
+                    AIAgentRun.status.in_(tuple(TERMINAL_RUN_STATUSES)),
+                )
+                .order_by(AIRunSteerMessage.created_at.asc(), AIRunSteerMessage.id.asc())
+                .limit(resolved_batch)
+            )
+        )
+        if steer_ids:
+            res = db.execute(delete(AIRunSteerMessage).where(AIRunSteerMessage.id.in_(steer_ids)))
+            deleted_steers = int(res.rowcount or 0)
+
+    if deleted_spans or deleted_exchanges or deleted_tape or deleted_steers:
         db.commit()
         logger.info(
-            "AI observability pruning completed spans=%s exchanges=%s tape_entries=%s",
+            "AI observability pruning completed spans=%s exchanges=%s tape_entries=%s steer_messages=%s",
             deleted_spans,
             deleted_exchanges,
             deleted_tape,
+            deleted_steers,
         )
     return {
         "trace_spans": deleted_spans,
         "llm_exchanges": deleted_exchanges,
         "tape_entries": deleted_tape,
+        "steer_messages": deleted_steers,
     }

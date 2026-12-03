@@ -4,6 +4,8 @@ import type {
   AiInventoryResultItem,
   AiMessage,
   AiMessageImagePartData,
+  AiPlanProgress,
+  AiPlanProgressStep,
   AiProductLoopPrompt,
   AiResultCard,
   AiRunEvent,
@@ -320,6 +322,43 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
   return durableItems;
 }
 
+function planStepStatusLabel(status: AiPlanProgressStep['status']) {
+  if (status === 'completed') return '已完成';
+  if (status === 'in_progress') return '进行中';
+  if (status === 'skipped') return '已跳过';
+  return '待执行';
+}
+
+function PlanProgressCard({ plan }: { plan: AiPlanProgress }) {
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  if (steps.length === 0) return null;
+  const total = plan.totalCount > 0 ? plan.totalCount : steps.length;
+  const completed = Math.min(total, Math.max(0, plan.completedCount));
+  const heading = plan.title.trim() || '任务进度';
+
+  return (
+    <section className="ai-plan-progress" aria-label={heading}>
+      <div className="ai-plan-progress-header">
+        <strong className="ai-plan-progress-title">{heading}</strong>
+        <span className="ai-plan-progress-count">已完成 {completed}/{total}</span>
+      </div>
+      <ol className="ai-plan-progress-list">
+        {steps.map((step) => (
+          <li key={step.id} className={`ai-plan-progress-step is-${step.status}`}>
+            <span className="ai-plan-progress-dot" role="img" aria-label={planStepStatusLabel(step.status)}>
+              {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '•' : step.status === 'skipped' ? '–' : '○'}
+            </span>
+            <span className="ai-plan-progress-step-copy">
+              <span className="ai-plan-progress-step-label">{step.label}</span>
+              {step.detail ? <small className="ai-plan-progress-step-detail">{step.detail}</small> : null}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 export { HumanInputRequestPanel };
 export type { AiHumanInputResponseSubmit };
 export function MessageBubble({
@@ -385,6 +424,7 @@ export function MessageBubble({
   const hasRenderableParts = displayParts.some((part) => {
     if (part.type === 'text') return Boolean(part.text?.trim());
     if (part.type === 'run_activity') return Boolean(part.activity);
+    if (part.type === 'plan_progress') return Boolean(part.plan?.steps?.length);
     if (part.type === 'image') return Boolean(part.image);
     if (part.type === 'error_recovery') return Boolean(part.card || part.text?.trim());
     return Boolean(part.card || part.approval || part.draft || part.request);
@@ -468,6 +508,13 @@ export function MessageBubble({
               );
             }
             const { part } = item;
+            if (part.type === 'plan_progress' && part.plan) {
+              return (
+                <div key={item.key} className="ai-message-part ai-plan-progress-part">
+                  <PlanProgressCard plan={part.plan} />
+                </div>
+              );
+            }
             if (part.type === 'image' && part.image) {
               return (
                 <div key={item.key} className="ai-message-part ai-message-image-part">

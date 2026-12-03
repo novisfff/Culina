@@ -374,7 +374,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 self.assertEqual(len(messages), 2)
                 event_messages = [event.user_message for event in events]
                 self.assertIn("调用「餐食安排」技能", event_messages)
-                self.assertIn("调用「可用库存」", event_messages)
+                self.assertIn("已读取可用库存 1 项", event_messages)
                 self.assertNotIn("餐食安排执行完成", event_messages)
                 self.assertIsNotNone(run)
                 assert run is not None

@@ -89,6 +89,8 @@ def find_idempotent_run(
             )
             if run is not None:
                 candidates.append(run)
+            elif bool((message.message_metadata or {}).get("steer")):
+                raise AIConflictError("client_message_id 已被运行中补充指令使用")
     if not candidates:
         return None
     if len({item.id for item in candidates}) != 1:

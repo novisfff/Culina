@@ -12,6 +12,9 @@ function partScrollKey(part: AiMessagePart) {
   if (part.type === 'run_activity' && part.activity) {
     return `${part.id}:activity:${part.activity.id}:${part.activity.status}:${part.activity.user_message.length}`;
   }
+  if (part.type === 'plan_progress' && part.plan) {
+    return `${part.id}:plan:${part.plan.completedCount}/${part.plan.totalCount}:${part.plan.updatedAt ?? ''}`;
+  }
   if (part.type === 'approval_request' && part.approval) {
     return `${part.id}:approval:${part.approval.id}:${part.approval.status}:${part.approval.resolved_at ?? ''}`;
   }
