@@ -1819,7 +1819,7 @@
     min-height: var(--tap-min, 44px);
     border-radius: var(--radius-sm);
     background: var(--surface-muted);
-    color: var(--text-muted);
+    color: var(--text-soft);
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-primary-actions .solid-button,
