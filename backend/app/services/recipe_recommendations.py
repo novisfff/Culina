@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import Difficulty, IngredientQuantityTrackingMode
+from app.core.enums import Difficulty, IngredientQuantityTrackingMode, InventoryTargetType
 from app.models.domain import Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, Recipe
 from app.services.dietary_avoidances import (
     collect_effective_family_avoidances,
@@ -14,8 +14,15 @@ from app.services.dietary_avoidances import (
     recipe_matches_avoidances,
 )
 from app.services.ingredient_inventory_state import state_is_physically_present
-from app.services.inventory_usage import recipe_availability_summary, remaining_quantity, tracks_quantity
+from app.services.inventory_usage import (
+    inventory_has_remaining_clause,
+    recipe_availability_summary,
+    remaining_quantity,
+    tracks_quantity,
+)
 from app.services.meal_log_writes import collect_recipe_ratings
+
+RECIPE_DISCOVERY_WINDOW_DAYS = 90
 
 
 def recipe_search_text(recipe: Recipe) -> str:
@@ -103,9 +110,12 @@ def recipe_recommendation_usage_maps(
                     event_dates_by_recipe_id[recipe_id] = []
                 event_dates_by_recipe_id[recipe_id].append(log.date)
                 recorded_meals.add((recipe_id, log.id))
+    window_start = today - timedelta(days=RECIPE_DISCOVERY_WINDOW_DAYS)
     for recipe in recipes:
         for cook_log in recipe.cook_logs:
             if getattr(cook_log, "status", "applied") == "reverted":
+                continue
+            if cook_log.cook_date < window_start or cook_log.cook_date > today:
                 continue
             meal_key = (recipe.id, cook_log.meal_log_id) if cook_log.meal_log_id else None
             if meal_key is not None and meal_key in recorded_meals:
@@ -116,7 +126,6 @@ def recipe_recommendation_usage_maps(
             if meal_key is not None:
                 recorded_meals.add(meal_key)
 
-    window_start = today - timedelta(days=90)
     counts = {
         recipe_id: sum(1 for event_date in event_dates if window_start <= event_date <= today)
         for recipe_id, event_dates in event_dates_by_recipe_id.items()
@@ -171,8 +180,16 @@ def recipe_rating_bonus(
     *,
     meal_logs: Sequence[MealLog] | None = None,
     foods: Sequence[Food] | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> float:
-    ratings = collect_recipe_ratings(recipe, meal_logs=meal_logs, foods=foods)
+    ratings = collect_recipe_ratings(
+        recipe,
+        meal_logs=meal_logs,
+        foods=foods,
+        date_from=date_from,
+        date_to=date_to,
+    )
     if not ratings:
         return 0
     return (sum(ratings) / len(ratings)) * 8
@@ -209,15 +226,26 @@ def build_recipe_discovery(
                 ingredient_lookup=ingredient_lookup,
             )
         ]
-    foods = list(db.scalars(select(Food).where(Food.family_id == family_id)))
+    foods = list(
+        db.scalars(
+            select(Food).where(
+                Food.family_id == family_id,
+                Food.archived_at.is_(None),
+                Food.recipe_id.is_not(None),
+            )
+        )
+    )
     inventory_items = list(
         db.scalars(
             select(InventoryItem)
             .join(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
             .where(
                 InventoryItem.family_id == family_id,
+                InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                 Ingredient.family_id == family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.quantity_tracking_mode == IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                inventory_has_remaining_clause(),
             )
             .options(selectinload(InventoryItem.ingredient))
         )
@@ -226,12 +254,17 @@ def build_recipe_discovery(
         db.scalars(select(IngredientInventoryState).where(IngredientInventoryState.family_id == family_id))
     )
     presence_states_by_ingredient = {state.ingredient_id: state for state in presence_states}
+    window_start = today - timedelta(days=RECIPE_DISCOVERY_WINDOW_DAYS)
     meal_logs = list(
         db.scalars(
             select(MealLog)
-            .where(MealLog.family_id == family_id)
+            .where(
+                MealLog.family_id == family_id,
+                MealLog.date >= window_start,
+                MealLog.date <= today,
+            )
             .options(selectinload(MealLog.food_entries))
-            .order_by(MealLog.date.desc(), MealLog.created_at.desc())
+            .order_by(MealLog.date.desc(), MealLog.created_at.desc(), MealLog.id.desc())
         )
     )
     usage_counts, last_used_at = recipe_recommendation_usage_maps(
@@ -240,7 +273,16 @@ def build_recipe_discovery(
         foods=foods,
         today=today,
     )
-    favorite_recipe_ids = set(db.scalars(select(Food.recipe_id).where(Food.family_id == family_id, Food.favorite.is_(True), Food.recipe_id.is_not(None))))
+    favorite_recipe_ids = set(
+        db.scalars(
+            select(Food.recipe_id).where(
+                Food.family_id == family_id,
+                Food.archived_at.is_(None),
+                Food.favorite.is_(True),
+                Food.recipe_id.is_not(None),
+            )
+        )
+    )
     planned_recipe_ids = set(
         db.scalars(
             select(Food.recipe_id)
@@ -250,13 +292,20 @@ def build_recipe_discovery(
                 FoodPlanItem.status == "planned",
                 FoodPlanItem.plan_date >= today,
                 FoodPlanItem.plan_date <= today + timedelta(days=2),
+                Food.archived_at.is_(None),
                 Food.recipe_id.is_not(None),
             )
         )
     )
 
     rating_bonus_by_recipe_id = {
-        recipe.id: recipe_rating_bonus(recipe, meal_logs=meal_logs, foods=foods)
+        recipe.id: recipe_rating_bonus(
+            recipe,
+            meal_logs=meal_logs,
+            foods=foods,
+            date_from=window_start,
+            date_to=today,
+        )
         for recipe in recipes
     }
 

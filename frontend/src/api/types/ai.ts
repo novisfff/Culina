@@ -359,6 +359,9 @@ export interface AiChangesetBundleItem {
   selected: boolean;
   dryRunStatus?: AiChangesetDryRunStatus | string;
   diagnostics?: AiChangesetDiagnostic[];
+  tempRefKey?: string | null;
+  dependsOnRefs?: string[];
+  explicitDependsOnRefs?: string[];
   payload: Record<string, unknown>;
 }
 

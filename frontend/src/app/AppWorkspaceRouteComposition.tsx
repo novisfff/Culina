@@ -1,3 +1,4 @@
+import { api, isApiError } from '../api/client';
 import { AppWorkspaceRouter } from './AppWorkspaceRouter';
 import { AppAiWorkspaceRoute } from './AppAiWorkspaceRoute';
 import { AppFoodWorkspaceRoute } from './AppFoodWorkspaceRoute';
@@ -22,13 +23,14 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
   const {
     navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members,
     eatTaskRecipes, eatTaskFoods, eatTaskRecipesQuery, eatTaskFoodsQuery,
-    foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching,
+    foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, needsMealLogDetailFallback, mealLogDetailQuery, mealLogDetail, mealLogsFetching,
     ingredientsQuery, inventoryQuery, inventoryStatesQuery, shoppingQuery,
     mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation,
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
     updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
     updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport,
-    handleLogout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
+    handleLogout, inventoryStates, shoppingItems, doneShoppingTotalCount, hasMoreDoneShopping, isLoadingMoreDoneShopping, loadMoreDoneShoppingError, loadMoreDoneShopping,
+    mealLogsTotalCount, hasMoreMealLogs, isLoadingMoreMealLogs, loadMoreMealLogsError, loadMoreMealLogs, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
     dashboardPlanDays, previewCookRecipeMutation, revertRecipeCookLogMutation, businessDateKey, updateShoppingMutation,
     createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation,
     openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
@@ -146,10 +148,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 foods: eatTaskFoods ?? foods,
                 planDetail: foodPlanDetail,
                 mealLogs,
+                mealLogDetail,
                 recipesQuery: eatTaskRecipesQuery ?? recipesQuery,
                 foodsQuery: eatTaskFoodsQuery ?? foodsQuery,
                 planDetailQuery: foodPlanDetailQuery,
                 mealLogsQuery,
+                mealLogDetailQuery: needsMealLogDetailFallback ? mealLogDetailQuery : undefined,
                 mealLogsFetching: mealLogsQuery.isFetching,
               })}
               completionPending={
@@ -167,6 +171,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 if (eatTaskRecipesQuery?.isError) void eatTaskRecipesQuery.refetch();
                 if (foodPlanDetailQuery.isError) void foodPlanDetailQuery.refetch();
                 if (mealLogsQuery.isError) void mealLogsQuery.refetch();
+                if (mealLogDetailQuery?.isError) void mealLogDetailQuery.refetch();
               }}
               taskBodyArgs={useAppEatTaskBodyArgs({
                 data: {
@@ -348,7 +353,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   isPhoneViewport={isPhoneViewport}
                   foodPlanItems={foodPlanItems}
                   members={members}
-                  recentMeals={recentMeals}
+                  recentMeals={mealLogs}
+                  totalMealCount={mealLogsTotalCount}
+                  hasMoreMeals={hasMoreMealLogs}
+                  isLoadingMoreMeals={isLoadingMoreMealLogs}
+                  loadMoreMealsError={loadMoreMealLogsError}
+                  onLoadMoreMeals={loadMoreMealLogs}
                   foods={foods}
                   isLoadingMeals={Boolean(mealLogsQuery?.isLoading)}
                   mealLogsError={Boolean(mealLogsQuery?.isError && mealLogsQuery?.data === undefined)}
@@ -396,9 +406,14 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                     updateMealCompositionMutation.mutateAsync({ mealLogId, payload })
                   }
                   refetchMealLog={async (mealLogId) => {
-                    const refreshed = await mealLogsQuery?.refetch();
-                    const list = Array.isArray(refreshed?.data) ? refreshed.data : [];
-                    return list.find((item: { id: string }) => item.id === mealLogId) ?? null;
+                    try {
+                      return await api.getMealLog(mealLogId);
+                    } catch (reason) {
+                      if (isApiError(reason) && reason.status === 404) {
+                        return null;
+                      }
+                      throw reason;
+                    }
                   }}
                 />
               }
@@ -428,6 +443,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               inventoryItems={inventoryItems}
               inventoryStates={inventoryStates}
               shoppingItems={shoppingItems}
+              doneShoppingTotalCount={doneShoppingTotalCount}
+              hasMoreDoneShopping={hasMoreDoneShopping}
+              isLoadingMoreDoneShopping={isLoadingMoreDoneShopping}
+              loadMoreDoneShoppingError={loadMoreDoneShoppingError}
+              onLoadMoreDoneShopping={loadMoreDoneShopping}
               recipes={recipes}
               recordMeal={(payload) => recordMealMutation.mutateAsync(payload)}
               loadMealCandidates={loadMealCandidates}

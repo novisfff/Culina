@@ -456,4 +456,82 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
     });
     expect(deleteShoppingItem).toHaveBeenCalledWith('s-1', 3);
   });
+
+  it('shows done shopping total badge and load-more control on desktop and mobile', async () => {
+    const doneItem = {
+      id: 's-done-1',
+      family_id: 'family-1',
+      title: '鲜奶',
+      quantity: 1,
+      unit: '盒',
+      done: true,
+      reason: '补货',
+      ingredient_id: null,
+      food_id: null,
+      quantity_mode: 'exact',
+      display_label: null,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+      row_version: 2,
+    } as never;
+
+    const onLoadMoreDesktop = vi.fn();
+    const queryClientDesktop = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const desktopView = render(
+      <QueryClientProvider client={queryClientDesktop}>
+        <IngredientWorkspace
+          {...makeWorkspaceProps({ ingredients: [], inventoryItems: [] })}
+          isPhoneViewport={false}
+          shoppingItems={[doneItem]}
+          doneShoppingTotalCount={88}
+          hasMoreDoneShopping={true}
+          onLoadMoreDoneShopping={onLoadMoreDesktop}
+        />
+      </QueryClientProvider>,
+    );
+
+    const shoppingTabBtn = Array.from(desktopView.container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.trim() === '采购',
+    );
+    expect(shoppingTabBtn).toBeDefined();
+    fireEvent.click(shoppingTabBtn!);
+    expect(desktopView.container.textContent).toContain('88 项');
+    const toggleDesktopBtn = Array.from(desktopView.container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('查看已购买'),
+    );
+    expect(toggleDesktopBtn).toBeDefined();
+    fireEvent.click(toggleDesktopBtn!);
+    const loadMoreDesktopBtn = Array.from(desktopView.container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.trim() === '加载更多已完成采购',
+    );
+    expect(loadMoreDesktopBtn).toBeDefined();
+    fireEvent.click(loadMoreDesktopBtn!);
+    expect(onLoadMoreDesktop).toHaveBeenCalledTimes(1);
+    desktopView.unmount();
+
+    const onLoadMoreMobile = vi.fn();
+    const queryClientMobile = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mobileView = render(
+      <QueryClientProvider client={queryClientMobile}>
+        <IngredientWorkspace
+          {...makeWorkspaceProps({ ingredients: [], inventoryItems: [] })}
+          isPhoneViewport={true}
+          shoppingItems={[doneItem]}
+          doneShoppingTotalCount={88}
+          hasMoreDoneShopping={true}
+          onLoadMoreDoneShopping={onLoadMoreMobile}
+        />
+      </QueryClientProvider>,
+    );
+
+    const historyToggle = mobileView.container.querySelector<HTMLButtonElement>('.mobile-ingredient-shopping-history-toggle');
+    expect(historyToggle?.textContent).toContain('已购买记录（88 项）');
+    fireEvent.click(historyToggle!);
+    const loadMoreMobileBtn = Array.from(mobileView.container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.trim() === '加载更多已完成采购',
+    );
+    expect(loadMoreMobileBtn).toBeDefined();
+    fireEvent.click(loadMoreMobileBtn!);
+    expect(onLoadMoreMobile).toHaveBeenCalledTimes(1);
+  });
 });

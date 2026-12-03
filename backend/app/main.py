@@ -53,6 +53,14 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
+CORS_EXPOSED_HEADERS = (
+    "X-Total-Count",
+    "X-Has-More",
+    "X-Done-Total",
+    "X-Done-Has-More",
+)
+
+
 def local_dev_origin_regex(current_settings: Settings) -> str | None:
     if current_settings.environment.strip().lower() not in LOCAL_ENVIRONMENTS:
         return None
@@ -231,6 +239,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=list(CORS_EXPOSED_HEADERS),
 )
 app.include_router(api_router)
 

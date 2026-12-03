@@ -1,17 +1,33 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from app.ai.errors import AIExecutionCancelled, ToolExecutionError
 from app.ai.observability import error_codes
-from app.ai.tools.base import ToolContext, ToolResult, ToolSideEffect, timed_call
+from app.ai.tools.base import ToolContext, ToolDefinition, ToolResult, ToolSideEffect, timed_call
 from app.ai.tools.progress_facts import verifiable_tool_progress_message
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.validation import validate_json_value
 from app.core.utils import create_id, utcnow
 
 logger = logging.getLogger(__name__)
+
+_DRAFT_WRAPPER_INPUT_KEYS = frozenset(
+    {"draft", "continuation", "intentEvidence", "stageInChangeset", "tempRefKey", "dependsOnRefs"}
+)
+
+
+def _declared_input_key_summary(tool_input: dict[str, Any], definition: ToolDefinition) -> tuple[list[str], int]:
+    props = definition.input_schema.get("properties") if isinstance(definition.input_schema, dict) else None
+    allowed_keys = set(props.keys()) if isinstance(props, dict) else set()
+    if definition.side_effect == "draft":
+        allowed_keys |= _DRAFT_WRAPPER_INPUT_KEYS
+    declared = sorted(str(k) for k in tool_input.keys() if str(k) in allowed_keys)
+    undeclared_count = sum(1 for k in tool_input.keys() if str(k) not in allowed_keys)
+    return declared, undeclared_count
 
 
 class ToolExecutor:
@@ -33,7 +49,15 @@ class ToolExecutor:
         self.results = results if results is not None else []
         self.context.tool_results = self.results
 
-    def call(self, name: str, payload: dict[str, Any] | None = None, *, progress_event_id: str | None = None) -> dict[str, Any]:
+    def call(
+        self,
+        name: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        progress_event_id: str | None = None,
+        handler_override: Callable[[ToolContext, dict[str, Any]], dict[str, Any]] | None = None,
+        skip_output_validation: bool = False,
+    ) -> dict[str, Any]:
         if self.context.cancel_check is not None and self.context.cancel_check():
             raise AIExecutionCancelled("AI run was cancelled")
         tool_input = payload or {}
@@ -48,32 +72,36 @@ class ToolExecutor:
                     status="failed",
                     parent_span_id=self.context.trace_parent_span_id,
                     round_index=self.context.trace_round_index,
-                    payload={"inputKeys": sorted(tool_input.keys())},
+                    payload={"inputKeyCount": len(tool_input)},
                     error_code=error_codes.TOOL_UNKNOWN,
                     error_message=f"unknown tool: {name}",
                 )
             logger.warning(
-                "AI tool rejected unknown tool=%s run_id=%s conversation_id=%s family_id=%s input_keys=%s",
+                "AI tool rejected unknown tool=%s run_id=%s conversation_id=%s family_id=%s input_key_count=%s",
                 name,
                 self.context.run_id,
                 self.context.conversation_id,
                 self.context.family_id,
-                sorted(tool_input.keys()),
+                len(tool_input),
                 exc_info=True,
             )
             raise
+        declared_input_keys, undeclared_input_key_count = _declared_input_key_summary(tool_input, definition)
+        span_input_summary: dict[str, Any] = {
+            "inputKeys": declared_input_keys,
+            "sideEffect": definition.side_effect,
+            "permission": definition.permission,
+            "requiresConfirmation": definition.requires_confirmation,
+        }
+        if undeclared_input_key_count > 0:
+            span_input_summary["undeclaredInputKeyCount"] = undeclared_input_key_count
         span = (
             tracer.start_span(
                 "tool_call",
                 name,
                 parent_span_id=self.context.trace_parent_span_id,
                 round_index=self.context.trace_round_index,
-                input_summary={
-                    "inputKeys": sorted(tool_input.keys()),
-                    "sideEffect": definition.side_effect,
-                    "permission": definition.permission,
-                    "requiresConfirmation": definition.requires_confirmation,
-                },
+                input_summary=span_input_summary,
             )
             if tracer is not None
             else None
@@ -172,8 +200,13 @@ class ToolExecutor:
             "running",
             event_id=progress_event_id,
         )
+        active_definition = (
+            replace(definition, handler=handler_override)
+            if handler_override is not None
+            else definition
+        )
         try:
-            result = timed_call(definition, self.context, tool_input)
+            result = timed_call(active_definition, self.context, tool_input)
         except Exception:
             if span is not None:
                 span.finish(
@@ -225,35 +258,36 @@ class ToolExecutor:
                 result.error or f"工具 {name} 执行失败",
                 code=result.error_code,
             )
-        try:
-            validate_json_value(result.output, definition.output_schema, location=f"{name} output")
-        except Exception as exc:
-            if span is not None:
-                span.finish(
-                    status="failed",
-                    output_summary={"durationMs": result.duration_ms, "outputKeys": sorted(result.output.keys())},
-                    error_code=error_codes.TOOL_OUTPUT_VALIDATION_FAILED,
-                    error_message=f"{name} output validation failed",
+        if not skip_output_validation:
+            try:
+                validate_json_value(result.output, definition.output_schema, location=f"{name} output")
+            except Exception as exc:
+                if span is not None:
+                    span.finish(
+                        status="failed",
+                        output_summary={"durationMs": result.duration_ms, "outputKeys": sorted(result.output.keys())},
+                        error_code=error_codes.TOOL_OUTPUT_VALIDATION_FAILED,
+                        error_message=f"{name} output validation failed",
+                    )
+                self._emit_tool_progress(
+                    definition.name,
+                    self._tool_message(definition.display_name, definition.side_effect, "failed"),
+                    "failed",
+                    event_id=progress_event_id,
                 )
-            self._emit_tool_progress(
-                definition.name,
-                self._tool_message(definition.display_name, definition.side_effect, "failed"),
-                "failed",
-                event_id=progress_event_id,
-            )
-            logger.warning(
-                "AI tool output validation failed tool=%s run_id=%s conversation_id=%s family_id=%s output_keys=%s",
-                name,
-                self.context.run_id,
-                self.context.conversation_id,
-                self.context.family_id,
-                sorted(result.output.keys()),
-                exc_info=True,
-            )
-            raise ToolExecutionError(
-                str(exc) or f"工具 {name} 输出结果校验失败",
-                code=error_codes.TOOL_OUTPUT_VALIDATION_FAILED,
-            ) from exc
+                logger.warning(
+                    "AI tool output validation failed tool=%s run_id=%s conversation_id=%s family_id=%s output_keys=%s",
+                    name,
+                    self.context.run_id,
+                    self.context.conversation_id,
+                    self.context.family_id,
+                    sorted(result.output.keys()),
+                    exc_info=True,
+                )
+                raise ToolExecutionError(
+                    str(exc) or f"工具 {name} 输出结果校验失败",
+                    code=error_codes.TOOL_OUTPUT_VALIDATION_FAILED,
+                ) from exc
         self._emit_tool_progress(
             definition.name,
             verifiable_tool_progress_message(

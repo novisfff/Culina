@@ -15,8 +15,13 @@ from app.services.ai_auto_execution.intent_evidence import (
     validate_intent_evidence,
 )
 from app.services.ai_auto_execution.policy_types import TrustedResolutionSource
+from app.services.ai_operations.changeset_dag import (
+    ALLOWED_DAG_BUNDLE_DRAFT_TYPES,
+    has_payload_refs,
+    normalize_depends_on_refs,
+    validate_temp_ref_key,
+)
 from app.services.ai_operations.staging_changeset import (
-    ALLOWED_V1_BUNDLE_DRAFT_TYPES,
     StagingChangesetService,
 )
 
@@ -26,6 +31,8 @@ class PreparedToolPayload:
     payload: dict[str, Any]
     continuation: dict[str, Any] = field(default_factory=dict)
     stage_in_changeset: bool = False
+    temp_ref_key: str | None = None
+    depends_on_refs: list[str] = field(default_factory=list)
 
 
 def should_stage_in_changeset(
@@ -33,14 +40,21 @@ def should_stage_in_changeset(
     state: OrchestratorRunState,
     draft_type: str,
     stage_in_changeset: bool = False,
+    temp_ref_key: str | None = None,
+    depends_on_refs: list[str] | None = None,
+    draft_payload: dict[str, Any] | None = None,
 ) -> bool:
-    if draft_type not in ALLOWED_V1_BUNDLE_DRAFT_TYPES:
+    if draft_type not in ALLOWED_DAG_BUNDLE_DRAFT_TYPES:
         return False
-    if stage_in_changeset:
+    if stage_in_changeset or bool(temp_ref_key) or bool(depends_on_refs):
         return True
     if state.active_changeset_id is not None:
         return True
-    return {"meal_plan", "shopping_list"} <= set(state.active_skill_keys)
+    if isinstance(draft_payload, dict) and has_payload_refs(draft_payload):
+        return True
+    return draft_type in {"meal_plan", "shopping_list"} and {"meal_plan", "shopping_list"} <= set(
+        state.active_skill_keys
+    )
 
 
 def _reject_nested_intent_evidence(draft: dict[str, Any]) -> None:
@@ -89,9 +103,18 @@ def prepare_tool_payload(
         if isinstance(tool_payload, dict) and isinstance(input_properties, dict) and "draft" in input_properties:
             tool_payload["intentEvidence"] = payload["intentEvidence"]
     stage_in_changeset = bool(payload.get("stageInChangeset"))
+    temp_ref_key = validate_temp_ref_key(payload.get("tempRefKey"))
+    depends_on_refs = normalize_depends_on_refs(payload.get("dependsOnRefs"))
+    if temp_ref_key or depends_on_refs:
+        stage_in_changeset = True
     raw_continuation = payload.get("continuation")
     if raw_continuation is None:
-        return PreparedToolPayload(payload=tool_payload, stage_in_changeset=stage_in_changeset)
+        return PreparedToolPayload(
+            payload=tool_payload,
+            stage_in_changeset=stage_in_changeset,
+            temp_ref_key=temp_ref_key,
+            depends_on_refs=depends_on_refs,
+        )
     if not isinstance(raw_continuation, dict):
         raise ValueError("continuation must be an object")
     if not source_skill_key or injection_manager is None or capability_policy is None:
@@ -106,6 +129,8 @@ def prepare_tool_payload(
         payload=tool_payload,
         continuation=continuation,
         stage_in_changeset=stage_in_changeset,
+        temp_ref_key=temp_ref_key,
+        depends_on_refs=depends_on_refs,
     )
 
 
@@ -116,6 +141,8 @@ def enforce_single_draft_per_call(
     tool_name: str,
     tool_payload: dict[str, Any],
     stage_in_changeset: bool = False,
+    temp_ref_key: str | None = None,
+    depends_on_refs: list[str] | None = None,
 ) -> None:
     if not state.draft_created_this_call:
         return
@@ -130,6 +157,9 @@ def enforce_single_draft_per_call(
             state=state,
             draft_type=retry_draft_type,
             stage_in_changeset=stage_in_changeset,
+            temp_ref_key=temp_ref_key,
+            depends_on_refs=depends_on_refs,
+            draft_payload=retry_draft,
         ):
             return
         retry_key = (
@@ -160,6 +190,8 @@ def capture_draft_output(
     run_id: str = "",
     message_id: str | None = None,
     stage_in_changeset: bool = False,
+    temp_ref_key: str | None = None,
+    depends_on_refs: list[str] | None = None,
 ) -> dict[str, Any] | None:
     input_draft = tool_payload.get("draft") if isinstance(tool_payload.get("draft"), dict) else {}
     raw_intent_evidence = (
@@ -179,6 +211,9 @@ def capture_draft_output(
                 state=state,
                 draft_type=draft_type,
                 stage_in_changeset=stage_in_changeset,
+                temp_ref_key=temp_ref_key,
+                depends_on_refs=depends_on_refs,
+                draft_payload=draft,
             )
         ):
             staged_receipt = StagingChangesetService.stage_draft_item(
@@ -193,6 +228,8 @@ def capture_draft_output(
                 schema_version=str(draft.get("schemaVersion") or f"{draft_type}.v1"),
                 source_tool_call_id=tool_call_id,
                 tool_name=tool_name,
+                temp_ref_key=temp_ref_key,
+                depends_on_refs=depends_on_refs,
             )
             state.active_changeset_id = str(staged_receipt["changesetId"])
             item_draft_id = str(staged_receipt["itemDraftId"])

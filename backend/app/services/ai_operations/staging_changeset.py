@@ -11,6 +11,7 @@ AST boundary: MUST NEVER import `app.ai.*`.
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
@@ -36,7 +37,25 @@ from app.models.domain import (
     ShoppingListItem,
 )
 from app.services.ai_contracts.draft_contracts import CHANGESET_BUNDLE_V1
+from app.services.ai_contracts.drafts import validate_draft_envelope
 from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_operations.changeset_dag import (
+    ALLOWED_DAG_BUNDLE_DRAFT_TYPES,
+    ALLOWED_V1_BUNDLE_DRAFT_TYPES,
+    BUNDLE_KIND_GENERIC_REF_DAG,
+    BUNDLE_KIND_PLAN_AND_SHOPPING,
+    CHANGESET_APPROVAL_TYPE_DAG,
+    CHANGESET_APPROVAL_TYPE_V1,
+    approval_type_for_bundle_kind,
+    extract_payload_refs,
+    has_payload_refs,
+    is_create_producer_draft,
+    is_ref_token,
+    normalize_depends_on_refs,
+    validate_and_sort_changeset_dag,
+    validate_ref_occurrence_against_producer,
+    validate_temp_ref_key,
+)
 from app.services.ai_operations.commit_coordinator import derive_draft_payload_hash
 from app.services.ai_operations.common import (
     extract_supplied_row_version,
@@ -60,9 +79,7 @@ from app.services.serializers import (
     serialize_shopping_item,
 )
 
-BUNDLE_KIND_PLAN_AND_SHOPPING = "plan_and_shopping"
-CHANGESET_APPROVAL_TYPE_V1 = "changeset.plan_and_shopping"
-ALLOWED_V1_BUNDLE_DRAFT_TYPES = frozenset({"meal_plan", "shopping_list"})
+_UNSET: Any = object()
 
 _MEAL_TYPE_LABELS = {
     "breakfast": "早餐",
@@ -285,7 +302,7 @@ def _check_meal_plan_create_item(
     food_id = str(item.get("foodId") or item.get("food_id") or "").strip()
     recipe_id = str(item.get("recipeId") or item.get("recipe_id") or "").strip()
     title = str(item.get("title") or "").strip()
-    if food_id:
+    if food_id and not is_ref_token(food_id):
         food_stmt = select(Food).where(
             Food.family_id == family_id,
             Food.id == food_id,
@@ -306,7 +323,7 @@ def _check_meal_plan_create_item(
                 )
             )
             return
-    if recipe_id:
+    if recipe_id and not is_ref_token(recipe_id):
         recipe_stmt = select(Recipe).where(
             Recipe.family_id == family_id,
             Recipe.id == recipe_id,
@@ -327,7 +344,7 @@ def _check_meal_plan_create_item(
                 )
             )
             return
-    if not raw_date or not raw_meal or not food_id:
+    if not raw_date or not raw_meal or not food_id or is_ref_token(food_id):
         return
     try:
         plan_date = date.fromisoformat(raw_date)
@@ -489,7 +506,7 @@ def _check_shopping_create_item(
     ingredient_id = str(item.get("ingredient_id") or item.get("ingredientId") or "").strip()
     food_id = str(item.get("food_id") or item.get("foodId") or "").strip()
     title = str(item.get("title") or item.get("display_label") or "").strip()
-    if ingredient_id:
+    if ingredient_id and not is_ref_token(ingredient_id):
         ing_stmt = select(Ingredient).where(
             Ingredient.family_id == family_id,
             Ingredient.id == ingredient_id,
@@ -531,7 +548,7 @@ def _check_shopping_create_item(
                     current_value=_shopping_item_current_value(existing),
                 )
             )
-    elif food_id:
+    elif food_id and not is_ref_token(food_id):
         food_stmt = select(Food).where(
             Food.family_id == family_id,
             Food.id == food_id,
@@ -575,6 +592,51 @@ def _check_shopping_create_item(
             )
 
 
+def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Canonicalize legacy snake_case FK aliases before strict Pydantic envelope validation."""
+    cloned = copy.deepcopy(payload)
+    if draft_type == "meal_plan":
+        def _norm_mp_entry(entry: Any) -> None:
+            if not isinstance(entry, dict):
+                return
+            if "food_id" in entry:
+                if not entry.get("foodId"):
+                    entry["foodId"] = entry["food_id"]
+                entry.pop("food_id", None)
+            if "recipe_id" in entry:
+                if not entry.get("recipeId"):
+                    entry["recipeId"] = entry["recipe_id"]
+                entry.pop("recipe_id", None)
+
+        if isinstance(cloned.get("items"), list):
+            for item in cloned["items"]:
+                _norm_mp_entry(item)
+        if isinstance(cloned.get("operations"), list):
+            for op in cloned["operations"]:
+                if isinstance(op, dict) and isinstance(op.get("payload"), dict):
+                    _norm_mp_entry(op["payload"])
+    elif draft_type == "inventory_intake":
+        if not str(cloned.get("clientRequestId") or "").strip():
+            cloned["clientRequestId"] = create_id("ai-inventory-intake")
+        if not str(cloned.get("intakeDateSource") or "").strip():
+            cloned["intakeDateSource"] = "family_today"
+        if not isinstance(cloned.get("ignoredItems"), list):
+            cloned["ignoredItems"] = []
+        if isinstance(cloned.get("items"), list):
+            for idx, item in enumerate(cloned["items"], start=1):
+                if not isinstance(item, dict):
+                    continue
+                if not str(item.get("lineId") or "").strip():
+                    item["lineId"] = f"line-{idx}"
+                if not str(item.get("sourceLineId") or "").strip():
+                    item["sourceLineId"] = item["lineId"]
+                if not str(item.get("sourceText") or "").strip():
+                    item["sourceText"] = str(item.get("title") or item["lineId"])
+                if not isinstance(item.get("before"), dict):
+                    item["before"] = {}
+    return cloned
+
+
 def run_draft_dry_run(
     db: Session,
     *,
@@ -585,7 +647,96 @@ def run_draft_dry_run(
     payload: dict[str, Any],
     phase: str = "proposal",
     locked: bool = False,
+    allow_deferred_refs: bool = False,
+    deferred_producers: Mapping[str, str] | None = None,
+    deferred_producer_payloads: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> DryRunResult:
+    if allow_deferred_refs and isinstance(payload, dict) and has_payload_refs(payload):
+        diagnostics: list[dict[str, Any]] = []
+        canonical_payload = _canonicalize_deferred_payload_aliases(draft_type, payload)
+        try:
+            validate_draft_envelope(draft_type, canonical_payload)
+        except ValueError as exc:
+            return DryRunResult(
+                status="error",
+                normalized_payload=copy.deepcopy(canonical_payload),
+                diagnostics=[
+                    _diagnostic(
+                        severity="error",
+                        code="validation_error",
+                        message=str(exc) or "草稿结构校验未通过",
+                        recovery_hint="请修正该项字段结构或取消勾选后再试。",
+                    )
+                ],
+            )
+        occurrences = extract_payload_refs(draft_type, canonical_payload)
+        producers = dict(deferred_producers or {})
+        producer_payloads = dict(deferred_producer_payloads or {})
+        for occ in occurrences:
+            if occ.syntax_error:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="invalid_ref_syntax",
+                        message=f"字段 {occ.path} 引用语法无效：{occ.syntax_error}",
+                        recovery_hint="请修正 $ref 引用语法或取消勾选此项。",
+                        target_id=occ.token,
+                    )
+                )
+                continue
+            if occ.allowed_producer_types is None:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="unsupported_ref_field",
+                        message=f"字段 {occ.path} 不支持临时引用「{occ.token}」。",
+                        recovery_hint="请替换为真实实体 ID 或取消勾选此项。",
+                        target_id=occ.token,
+                    )
+                )
+                continue
+            assert occ.ref_key is not None
+            producer_type = producers.get(occ.ref_key)
+            if producer_type is None:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="warning",
+                        code="unresolved_ref_pending",
+                        message=f"引用的前置草稿「{occ.ref_key}」尚未暂存，请在提交前补齐。",
+                        recovery_hint=f"请先暂存 tempRefKey=\"{occ.ref_key}\" 的前置草稿后再提交。",
+                        target_id=occ.ref_key,
+                    )
+                )
+            else:
+                mismatch = validate_ref_occurrence_against_producer(
+                    occ,
+                    producer_draft_type=producer_type,
+                    producer_payload=producer_payloads.get(occ.ref_key),
+                )
+                if mismatch is not None:
+                    err_code, err_msg = mismatch
+                    diagnostics.append(
+                        _diagnostic(
+                            severity="error",
+                            code=err_code,
+                            message=err_msg,
+                            recovery_hint="请核对前置草稿类型及引用属性后缀或取消勾选此项。",
+                            target_id=occ.ref_key,
+                        )
+                    )
+        normalized_copy = copy.deepcopy(canonical_payload)
+        if draft_type == "meal_plan":
+            diagnostics.extend(_dry_run_meal_plan(db, family_id=family_id, payload=normalized_copy, locked=locked))
+        elif draft_type == "shopping_list":
+            diagnostics.extend(_dry_run_shopping_list(db, family_id=family_id, payload=normalized_copy, locked=locked))
+        if any(item.get("severity") == "error" for item in diagnostics):
+            status = "error"
+        elif any(item.get("severity") == "warning" for item in diagnostics):
+            status = "warning"
+        else:
+            status = "valid"
+        return DryRunResult(status=status, normalized_payload=normalized_copy, diagnostics=diagnostics)
+
     try:
         normalized = normalize_ai_draft_payload(
             db,
@@ -611,7 +762,7 @@ def run_draft_dry_run(
             ],
         )
 
-    diagnostics: list[dict[str, Any]] = []
+    diagnostics = []
     if draft_type == "meal_plan":
         diagnostics = _dry_run_meal_plan(db, family_id=family_id, payload=normalized, locked=locked)
     elif draft_type == "shopping_list":
@@ -626,18 +777,26 @@ def run_draft_dry_run(
     return DryRunResult(status=status, normalized_payload=normalized, diagnostics=diagnostics)
 
 
-def _changeset_summary(drafts: list[AITaskDraft]) -> tuple[str, str]:
+def _changeset_summary(
+    drafts: list[AITaskDraft],
+    *,
+    bundle_kind: str = BUNDLE_KIND_PLAN_AND_SHOPPING,
+) -> tuple[str, str]:
     active = [d for d in drafts if normalize_draft_status(d.status) != DRAFT_CANCELLED]
-    meal_count = sum(1 for d in active if d.draft_type == "meal_plan")
-    shop_count = sum(1 for d in active if d.draft_type == "shopping_list")
-    if meal_count and shop_count:
-        title = "餐食计划与待买清单组合方案"
-    elif meal_count:
-        title = "餐食计划方案单"
-    elif shop_count:
-        title = "待买清单方案单"
+    draft_types = {d.draft_type for d in active}
+    if bundle_kind == BUNDLE_KIND_GENERIC_REF_DAG or not (draft_types <= ALLOWED_V1_BUNDLE_DRAFT_TYPES):
+        title = "跨模块联动组合方案单"
     else:
-        title = "组合方案单"
+        meal_count = sum(1 for d in active if d.draft_type == "meal_plan")
+        shop_count = sum(1 for d in active if d.draft_type == "shopping_list")
+        if meal_count and shop_count:
+            title = "餐食计划与待买清单组合方案"
+        elif meal_count:
+            title = "餐食计划方案单"
+        elif shop_count:
+            title = "待买清单方案单"
+        else:
+            title = "组合方案单"
     parts = [d.preview_summary for d in active if (d.preview_summary or "").strip()]
     summary = "；".join(parts)[:500] if parts else f"共 {len(active)} 项待确认变更"
     return title, summary
@@ -653,6 +812,11 @@ def build_changeset_bundle_values(
     )
     items: list[dict[str, Any]] = []
     for index, draft in enumerate(ordered, start=1):
+        explicit_depends = (
+            list(draft.ai_metadata.get("explicit_depends_on_refs") or [])
+            if isinstance(draft.ai_metadata, dict) and "explicit_depends_on_refs" in draft.ai_metadata
+            else list(draft.depends_on_refs or [])
+        )
         items.append(
             {
                 "draftId": draft.id,
@@ -665,6 +829,9 @@ def build_changeset_bundle_values(
                 "dryRunStatus": draft.dry_run_status or "valid",
                 "dryRunDiagnostics": list(draft.dry_run_diagnostics or []),
                 "diagnostics": list(draft.dry_run_diagnostics or []),
+                "tempRefKey": draft.temp_ref_key,
+                "dependsOnRefs": list(draft.depends_on_refs or []),
+                "explicitDependsOnRefs": explicit_depends,
                 "payload": copy.deepcopy(draft.payload),
             }
         )
@@ -782,10 +949,34 @@ class StagingChangesetService:
         temp_ref_key: str | None = None,
         depends_on_refs: list[str] | None = None,
     ) -> dict[str, Any]:
-        if bundle_kind == BUNDLE_KIND_PLAN_AND_SHOPPING and draft_type not in ALLOWED_V1_BUNDLE_DRAFT_TYPES:
-            raise ValueError(f"当前组合变更集仅支持餐食计划与购物清单，暂不支持：{draft_type}")
+        if draft_type not in ALLOWED_DAG_BUNDLE_DRAFT_TYPES:
+            raise ValueError(f"当前组合变更集暂不支持草稿类型：{draft_type}")
         if not draft_operation_registry.supports(draft_type):
             raise ValueError(f"暂不支持的草稿类型：{draft_type}")
+
+        validated_ref_key = validate_temp_ref_key(temp_ref_key)
+        explicit_depends = normalize_depends_on_refs(depends_on_refs)
+        normalized_depends = list(explicit_depends)
+        payload_has_refs = isinstance(payload, dict) and has_payload_refs(payload)
+        if payload_has_refs:
+            for occ in extract_payload_refs(draft_type, payload):
+                if occ.ref_key and occ.ref_key not in normalized_depends:
+                    normalized_depends.append(occ.ref_key)
+        if validated_ref_key and validated_ref_key in normalized_depends:
+            raise ValueError(f"草稿项不能引用自身 tempRefKey「{validated_ref_key}」")
+        if validated_ref_key and not is_create_producer_draft(draft_type, payload):
+            raise ValueError(f"tempRefKey「{validated_ref_key}」只能绑定在新建食材、食物或菜谱草稿上")
+
+        is_dag_item = (
+            bundle_kind == BUNDLE_KIND_GENERIC_REF_DAG
+            or draft_type not in ALLOWED_V1_BUNDLE_DRAFT_TYPES
+            or validated_ref_key is not None
+            or bool(normalized_depends)
+            or payload_has_refs
+        )
+        effective_bundle_kind = (
+            BUNDLE_KIND_GENERIC_REF_DAG if is_dag_item else BUNDLE_KIND_PLAN_AND_SHOPPING
+        )
 
         # Idempotent replay on `(family_id, source_run_id, source_tool_call_id)`
         # without gap-locking a miss.
@@ -809,9 +1000,12 @@ class StagingChangesetService:
                     "replayed": True,
                     "changesetId": existing_draft.changeset_id,
                     "changesetVersion": int(existing_cs.version if existing_cs is not None else 1),
+                    "bundleKind": existing_cs.bundle_kind if existing_cs is not None else effective_bundle_kind,
                     "itemDraftId": existing_draft.id,
                     "seq": int(existing_draft.changeset_seq or 1),
                     "draftType": existing_draft.draft_type,
+                    "tempRefKey": existing_draft.temp_ref_key,
+                    "dependsOnRefs": list(existing_draft.depends_on_refs or []),
                     "previewSummary": existing_draft.preview_summary,
                     "dryRunStatus": existing_draft.dry_run_status or "valid",
                     "diagnostics": list(existing_draft.dry_run_diagnostics or []),
@@ -825,8 +1019,27 @@ class StagingChangesetService:
             conversation_id=conversation_id,
             run_id=run_id,
             message_id=message_id,
-            bundle_kind=bundle_kind,
+            bundle_kind=effective_bundle_kind,
         )
+        if is_dag_item and changeset.bundle_kind != BUNDLE_KIND_GENERIC_REF_DAG:
+            changeset.bundle_kind = BUNDLE_KIND_GENERIC_REF_DAG
+
+        prior_drafts = cls.load_changeset_drafts(db, family_id=family_id, changeset_id=changeset.id)
+        if validated_ref_key:
+            for existing_item in prior_drafts:
+                if existing_item.temp_ref_key == validated_ref_key:
+                    raise ValueError(f"当前暂存变更篮已存在相同的 tempRefKey「{validated_ref_key}」")
+
+        deferred_producers = {
+            d.temp_ref_key: d.draft_type
+            for d in prior_drafts
+            if d.temp_ref_key and is_create_producer_draft(d.draft_type, d.payload)
+        }
+        deferred_producer_payloads = {
+            d.temp_ref_key: d.payload
+            for d in prior_drafts
+            if d.temp_ref_key and isinstance(d.payload, dict) and is_create_producer_draft(d.draft_type, d.payload)
+        }
         dry_run = run_draft_dry_run(
             db,
             family_id=family_id,
@@ -836,6 +1049,9 @@ class StagingChangesetService:
             payload=payload,
             phase="proposal",
             locked=False,
+            allow_deferred_refs=True,
+            deferred_producers=deferred_producers,
+            deferred_producer_payloads=deferred_producer_payloads,
         )
         resolved_payload = dry_run.normalized_payload
         preview_summary = (
@@ -874,13 +1090,14 @@ class StagingChangesetService:
                 **({"sourceToolCallId": source_tool_call_id} if source_tool_call_id else {}),
                 "stagedInChangeset": True,
                 "changesetId": changeset.id,
+                "explicit_depends_on_refs": explicit_depends,
             },
             validation_errors=[d for d in dry_run.diagnostics if d.get("severity") == "error"],
             changeset_id=changeset.id,
             changeset_seq=next_seq,
             source_tool_call_id=source_tool_call_id,
-            temp_ref_key=temp_ref_key,
-            depends_on_refs=list(depends_on_refs or []),
+            temp_ref_key=validated_ref_key,
+            depends_on_refs=normalized_depends,
             dry_run_status=dry_run.status,
             dry_run_diagnostics=jsonable_encoder(dry_run.diagnostics),
             selected_for_commit=True,
@@ -893,7 +1110,7 @@ class StagingChangesetService:
 
         all_drafts = cls.load_changeset_drafts(db, family_id=family_id, changeset_id=changeset.id)
         changeset.version = int(changeset.version or 1) + 1
-        changeset.title, changeset.summary = _changeset_summary(all_drafts)
+        changeset.title, changeset.summary = _changeset_summary(all_drafts, bundle_kind=changeset.bundle_kind)
         changeset.updated_by = user_id
         db.flush()
 
@@ -902,9 +1119,12 @@ class StagingChangesetService:
             "replayed": False,
             "changesetId": changeset.id,
             "changesetVersion": int(changeset.version),
+            "bundleKind": changeset.bundle_kind,
             "itemDraftId": draft.id,
             "seq": next_seq,
             "draftType": draft.draft_type,
+            "tempRefKey": draft.temp_ref_key,
+            "dependsOnRefs": list(draft.depends_on_refs or []),
             "previewSummary": draft.preview_summary,
             "dryRunStatus": dry_run.status,
             "diagnostics": list(dry_run.diagnostics),
@@ -924,6 +1144,8 @@ class StagingChangesetService:
         draft_type: str | None = None,
         payload: dict[str, Any] | None = None,
         selected_for_commit: bool | None = None,
+        temp_ref_key: Any = _UNSET,
+        depends_on_refs: list[str] | None = None,
     ) -> dict[str, Any]:
         changeset = cls.find_active_staging_changeset(db, family_id=family_id, run_id=run_id)
         if changeset is None:
@@ -936,6 +1158,49 @@ class StagingChangesetService:
             draft_type=draft_type,
         )
         next_payload = payload if isinstance(payload, dict) else dict(target.payload or {})
+        next_temp_ref_key = (
+            validate_temp_ref_key(temp_ref_key)
+            if temp_ref_key is not _UNSET
+            else target.temp_ref_key
+        )
+        if next_temp_ref_key:
+            if not is_create_producer_draft(target.draft_type, next_payload):
+                raise ValueError(f"tempRefKey「{next_temp_ref_key}」只能绑定在新建食材、食物或菜谱草稿上")
+            for other in drafts:
+                if other.id != target.id and other.temp_ref_key == next_temp_ref_key:
+                    raise ValueError(f"当前暂存变更篮已存在相同的 tempRefKey「{next_temp_ref_key}」")
+
+        existing_explicit_depends = (
+            normalize_depends_on_refs(target.ai_metadata.get("explicit_depends_on_refs"))
+            if isinstance(target.ai_metadata, dict) and "explicit_depends_on_refs" in target.ai_metadata
+            else []
+        )
+        next_explicit_depends = (
+            normalize_depends_on_refs(depends_on_refs)
+            if depends_on_refs is not None
+            else existing_explicit_depends
+        )
+        next_depends = list(next_explicit_depends)
+        if isinstance(next_payload, dict) and has_payload_refs(next_payload):
+            for occ in extract_payload_refs(target.draft_type, next_payload):
+                if occ.ref_key and occ.ref_key not in next_depends:
+                    next_depends.append(occ.ref_key)
+        if next_temp_ref_key and next_temp_ref_key in next_depends:
+            raise ValueError(f"草稿项不能引用自身 tempRefKey「{next_temp_ref_key}」")
+
+        deferred_producers = {
+            d.temp_ref_key: d.draft_type
+            for d in drafts
+            if d.id != target.id and d.temp_ref_key and is_create_producer_draft(d.draft_type, d.payload)
+        }
+        deferred_producer_payloads = {
+            d.temp_ref_key: d.payload
+            for d in drafts
+            if d.id != target.id
+            and d.temp_ref_key
+            and isinstance(d.payload, dict)
+            and is_create_producer_draft(d.draft_type, d.payload)
+        }
         dry_run = run_draft_dry_run(
             db,
             family_id=family_id,
@@ -945,9 +1210,17 @@ class StagingChangesetService:
             payload=next_payload,
             phase="proposal",
             locked=False,
+            allow_deferred_refs=True,
+            deferred_producers=deferred_producers,
+            deferred_producer_payloads=deferred_producer_payloads,
         )
         target.payload = jsonable_encoder(dry_run.normalized_payload)
         target.payload_hash = derive_draft_payload_hash(dry_run.normalized_payload)
+        target.temp_ref_key = next_temp_ref_key
+        target.depends_on_refs = next_depends
+        target_meta = dict(target.ai_metadata or {})
+        target_meta["explicit_depends_on_refs"] = next_explicit_depends
+        target.ai_metadata = target_meta
         target.preview_summary = (
             draft_preview_summary(target.draft_type, dry_run.normalized_payload)
             if dry_run.status != "error"
@@ -961,8 +1234,15 @@ class StagingChangesetService:
         target.version = int(target.version or 1) + 1
         target.updated_by = user_id
 
+        if (
+            next_temp_ref_key
+            or next_depends
+            or (isinstance(next_payload, dict) and has_payload_refs(next_payload))
+            or target.draft_type not in ALLOWED_V1_BUNDLE_DRAFT_TYPES
+        ):
+            changeset.bundle_kind = BUNDLE_KIND_GENERIC_REF_DAG
         changeset.version = int(changeset.version or 1) + 1
-        changeset.title, changeset.summary = _changeset_summary(drafts)
+        changeset.title, changeset.summary = _changeset_summary(drafts, bundle_kind=changeset.bundle_kind)
         changeset.updated_by = user_id
         db.flush()
 
@@ -970,10 +1250,13 @@ class StagingChangesetService:
             "updated": True,
             "changesetId": changeset.id,
             "changesetVersion": int(changeset.version),
+            "bundleKind": changeset.bundle_kind,
             "itemDraftId": target.id,
             "itemDraftVersion": int(target.version),
             "seq": int(target.changeset_seq or 1),
             "draftType": target.draft_type,
+            "tempRefKey": target.temp_ref_key,
+            "dependsOnRefs": list(target.depends_on_refs or []),
             "previewSummary": target.preview_summary,
             "selected": bool(target.selected_for_commit),
             "dryRunStatus": dry_run.status,
@@ -1007,7 +1290,7 @@ class StagingChangesetService:
         target.updated_by = user_id
         remaining = [d for d in drafts if d.id != target.id]
         changeset.version = int(changeset.version or 1) + 1
-        changeset.title, changeset.summary = _changeset_summary(remaining)
+        changeset.title, changeset.summary = _changeset_summary(remaining, bundle_kind=changeset.bundle_kind)
         changeset.updated_by = user_id
         db.flush()
 
@@ -1069,7 +1352,7 @@ class StagingChangesetService:
             raise
 
         if changeset is None:
-            raise ValueError("当前没有待提交的暂存变更篮，请先生成餐食计划或待买清单草稿。")
+            raise ValueError("当前没有待提交的暂存变更篮，请先生成组合方案草稿。")
 
         # Idempotent return if already packaged into pending_approval.
         if changeset.status == "pending_approval" and changeset.approval_request_id:
@@ -1092,6 +1375,42 @@ class StagingChangesetService:
         if not drafts:
             raise ValueError("当前暂存变更篮为空，请先暂存至少一项草稿。")
 
+        has_dag_features = (
+            changeset.bundle_kind == BUNDLE_KIND_GENERIC_REF_DAG
+            or any(
+                d.draft_type not in ALLOWED_V1_BUNDLE_DRAFT_TYPES
+                or bool(d.temp_ref_key)
+                or bool(d.depends_on_refs)
+                or (isinstance(d.payload, dict) and has_payload_refs(d.payload))
+                for d in drafts
+            )
+        )
+        if has_dag_features:
+            changeset.bundle_kind = BUNDLE_KIND_GENERIC_REF_DAG
+
+        # Validate DAG edges (cycles, missing refs, type mismatches) BEFORE packaging approval.
+        dag_check = validate_and_sort_changeset_dag(
+            drafts,
+            selected_draft_ids={d.id for d in drafts if bool(d.selected_for_commit)} or {d.id for d in drafts},
+            strict_missing_refs=True,
+        )
+        if not dag_check.ok:
+            first_conflict = dag_check.conflicts[0]
+            raise ValueError(
+                f"组合方案单依赖校验未通过（{first_conflict.get('code')}）：{first_conflict.get('message')}"
+            )
+
+        deferred_producers = {
+            d.temp_ref_key: d.draft_type
+            for d in drafts
+            if d.temp_ref_key and is_create_producer_draft(d.draft_type, d.payload)
+        }
+        deferred_producer_payloads = {
+            d.temp_ref_key: d.payload
+            for d in drafts
+            if d.temp_ref_key and isinstance(d.payload, dict) and is_create_producer_draft(d.draft_type, d.payload)
+        }
+
         resolved_message_id = message_id or changeset.message_id
         if not resolved_message_id:
             assistant_msg = db.scalar(
@@ -1107,7 +1426,24 @@ class StagingChangesetService:
             if assistant_msg is not None:
                 resolved_message_id = assistant_msg.id
 
+        # Pre-lock concrete domain rows in strict M1 global order before per-draft locked dry-runs.
+        from app.services.ai_operations.changeset_commit import _prelock_changeset_domain_rows_m1_order
+
+        try:
+            _prelock_changeset_domain_rows_m1_order(
+                db,
+                family_id=family_id,
+                selected_entries=[(d, dict(d.payload or {})) for d in drafts],
+            )
+        except OperationalError as exc:
+            if is_database_lock_conflict(exc):
+                raise AIConflictError("组合方案单涉及的业务数据正在被其他操作更新，请稍后重试。") from exc
+            raise
+
         for draft in drafts:
+            effective_deps = dag_check.effective_depends_by_draft_id.get(draft.id)
+            if effective_deps is not None:
+                draft.depends_on_refs = list(effective_deps)
             dry_run = run_draft_dry_run(
                 db,
                 family_id=family_id,
@@ -1117,6 +1453,9 @@ class StagingChangesetService:
                 payload=dict(draft.payload or {}),
                 phase="approval",
                 locked=True,
+                allow_deferred_refs=has_dag_features,
+                deferred_producers=deferred_producers,
+                deferred_producer_payloads=deferred_producer_payloads,
             )
             draft.payload = jsonable_encoder(dry_run.normalized_payload)
             draft.payload_hash = derive_draft_payload_hash(dry_run.normalized_payload)
@@ -1129,13 +1468,18 @@ class StagingChangesetService:
                 draft.message_id = resolved_message_id
             draft.source_run_id = run_id
 
-        auto_title, auto_summary = _changeset_summary(drafts)
+        auto_title, auto_summary = _changeset_summary(drafts, bundle_kind=changeset.bundle_kind)
         changeset.title = (title or "").strip() or auto_title
         changeset.summary = (summary or "").strip() or auto_summary
         if resolved_message_id:
             changeset.message_id = resolved_message_id
 
         initial_values = build_changeset_bundle_values(changeset, drafts)
+        approval_instruction = (
+            "请核对以下跨模块联动变更，可取消勾选或微调后一次原子执行；取消勾选前置项将联动跳过依赖它的后续项。"
+            if changeset.bundle_kind == BUNDLE_KIND_GENERIC_REF_DAG
+            else "请核对以下餐食计划与待买清单，可取消勾选或微调后一次确认执行。"
+        )
         approval = AIApprovalRequest(
             id=create_id("ai_approval"),
             family_id=family_id,
@@ -1147,11 +1491,11 @@ class StagingChangesetService:
             draft_schema_version=None,
             changeset_id=changeset.id,
             changeset_version=int(changeset.version or 1),
-            approval_type=CHANGESET_APPROVAL_TYPE_V1,
+            approval_type=approval_type_for_bundle_kind(changeset.bundle_kind),
             status="pending",
             request_payload={
                 "title": changeset.title,
-                "instruction": "请核对以下餐食计划与待买清单，可取消勾选或微调后一次确认执行。",
+                "instruction": approval_instruction,
                 "approveLabel": "确认执行组合方案",
                 "rejectLabel": "暂不执行",
                 "requireRejectComment": False,
@@ -1220,6 +1564,8 @@ class StagingChangesetService:
                     "draftId": d.id,
                     "seq": int(d.changeset_seq or idx),
                     "draftType": d.draft_type,
+                    "tempRefKey": d.temp_ref_key,
+                    "dependsOnRefs": list(d.depends_on_refs or []),
                     "previewSummary": d.preview_summary,
                     "dryRunStatus": d.dry_run_status or "valid",
                     "selected": bool(d.selected_for_commit),

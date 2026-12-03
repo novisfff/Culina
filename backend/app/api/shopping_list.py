@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from datetime import datetime, timezone
+from typing import Literal
+
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -39,16 +42,85 @@ def _shopping_conflict_http(exc: InventoryConflictError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail(exc))
 
 
+def _sort_timestamp_utc(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.min
+    if value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
 @router.get("/api/shopping-list", response_model=list[ShoppingListItemOut])
-def list_shopping_items(auth: tuple = Depends(get_current_auth), db: Session = Depends(get_db)) -> list[dict]:
+def list_shopping_items(
+    response: Response,
+    list_status: Literal["open", "done", "all"] = Query(default="all", alias="status"),
+    done_limit: int = Query(default=50, ge=0, le=200),
+    done_offset: int = Query(default=0, ge=0, le=100_000),
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> list[dict]:
     _, membership = auth
-    items = list(
-        db.scalars(
-            select(ShoppingListItem)
-            .where(ShoppingListItem.family_id == membership.family_id)
-            .order_by(ShoppingListItem.updated_at.desc())
+    family_id = membership.family_id
+
+    done_total = int(
+        db.scalar(
+            select(func.count(ShoppingListItem.id)).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.done.is_(True),
+            )
         )
+        or 0
     )
+
+    open_items: list[ShoppingListItem] = []
+    if list_status in {"open", "all"}:
+        open_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.done.is_(False),
+                )
+                .order_by(ShoppingListItem.updated_at.desc(), ShoppingListItem.id.desc())
+            )
+        )
+
+    done_items: list[ShoppingListItem] = []
+    if list_status in {"done", "all"} and done_limit > 0 and done_offset < done_total:
+        done_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.done.is_(True),
+                )
+                .order_by(ShoppingListItem.updated_at.desc(), ShoppingListItem.id.desc())
+                .offset(done_offset)
+                .limit(done_limit)
+            )
+        )
+
+    if list_status == "open":
+        items = open_items
+        done_has_more = done_total > 0
+        total_count = len(open_items)
+        has_more = False
+    elif list_status == "done":
+        items = done_items
+        done_has_more = (done_offset + len(done_items)) < done_total
+        total_count = done_total
+        has_more = done_has_more
+    else:
+        items = [*open_items, *done_items]
+        items.sort(key=lambda item: (_sort_timestamp_utc(item.updated_at), item.id), reverse=True)
+        done_has_more = (done_offset + len(done_items)) < done_total
+        total_count = len(open_items) + done_total
+        has_more = done_has_more
+
+    response.headers["X-Done-Total"] = str(done_total)
+    response.headers["X-Done-Has-More"] = "true" if done_has_more else "false"
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["X-Has-More"] = "true" if has_more else "false"
     return [serialize_shopping_item(item) for item in items]
 
 

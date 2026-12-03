@@ -799,6 +799,29 @@ class AIRunTraceTreeResponse(BaseModel):
     tree: list[AIRunTraceTreeNodeDTO]
 
 
+class AIRunOtelSpanDTO(BaseModel):
+    traceId: str
+    spanId: str
+    parentSpanId: str | None = None
+    name: str
+    kind: str
+    startTime: str | None = None
+    endTime: str | None = None
+    durationMs: int
+    status: dict = Field(default_factory=dict)
+    resource: dict = Field(default_factory=dict)
+    attributes: dict = Field(default_factory=dict)
+
+
+class AIRunTraceOtelResponse(BaseModel):
+    runId: str
+    traceId: str
+    status: str
+    schemaUrl: str
+    serviceName: str
+    spans: list[AIRunOtelSpanDTO]
+
+
 class AIRunLLMExchangeDTO(BaseModel):
     id: str
     runId: str

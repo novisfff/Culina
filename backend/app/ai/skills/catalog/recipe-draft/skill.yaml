@@ -16,6 +16,9 @@ allowed_tools:
 - recipe.search
 - recipe.read_by_id
 - recipe.create_draft
+- changeset.update_item
+- changeset.remove_item
+- changeset.submit
 script_files:
 - scripts/lint_recipe_draft.py
 output_types: []

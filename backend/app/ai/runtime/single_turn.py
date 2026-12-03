@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
 from typing import Any, Literal
@@ -29,6 +29,7 @@ from app.ai.runtime.prompt_cache import (
     prompt_cache_api_params,
 )
 from app.ai.runtime.tooling import (
+    build_model_tool_parameters,
     chat_tool_definition_to_model_tool,
     dedupe_responses_tool_calls,
     json_object,
@@ -40,6 +41,7 @@ from app.ai.tools.base import ToolDefinition
 from app.core.enums import ModelUsageProviderOutcome
 from app.core.utils import utcnow
 from app.db.session import SessionLocal
+from app.services.ai_contracts.drafts import strip_strict_mode_nulls
 from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import (
@@ -757,10 +759,16 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         wire_messages = self._to_chat_messages(request.messages)
         effective_strict = self.effective_strict_tools(request.strict_tools)
         name_map = {model_tool_name(tool.name): tool.name for tool in request.tools}
-        model_tools = [
-            chat_tool_definition_to_model_tool(tool, strict=effective_strict)
+        tool_pairs = [
+            (tool, chat_tool_definition_to_model_tool(tool, strict=effective_strict))
             for tool in request.tools
         ]
+        model_tools = [model_tool for _, model_tool in tool_pairs]
+        strict_schemas_by_name = {
+            tool.name: build_model_tool_parameters(tool)[1]
+            for tool, model_tool in tool_pairs
+            if isinstance(model_tool.get("function"), dict) and model_tool["function"].get("strict") is True
+        }
         effective_enable_thinking = self._effective_enable_thinking(request)
         effective_reasoning_effort = self._effective_chat_reasoning_effort(request)
         is_openai_reasoning = _is_openai_reasoning_model(self.model_name)
@@ -877,6 +885,15 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                 error_code = "provider_stream_failed" if request.stream else "provider_unavailable"
                 exchange.fail(error_code=error_code, error_message=str(exc), response_message={})
             raise
+
+        if strict_schemas_by_name and result.tool_calls:
+            cleaned_calls = [
+                replace(call, args=strip_strict_mode_nulls(call.args, schema))
+                if (schema := strict_schemas_by_name.get(call.name)) is not None and isinstance(call.args, dict)
+                else call
+                for call in result.tool_calls
+            ]
+            result = replace(result, tool_calls=cleaned_calls)
 
         self._record_usage(
             usage_attribution=request.usage_attribution,
@@ -1336,11 +1353,17 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         request_input = self._to_responses_input(request.messages)
         effective_strict = self.effective_strict_tools(request.strict_tools)
         name_map = {model_tool_name(tool.name): tool.name for tool in request.tools}
+        tool_pairs = [
+            (tool, responses_tool_definition_to_model_tool(tool, strict=effective_strict))
+            for tool in request.tools
+        ]
+        strict_schemas_by_name = {
+            tool.name: build_model_tool_parameters(tool)[1]
+            for tool, model_tool in tool_pairs
+            if model_tool.get("strict") is True
+        }
         model_tools = sorted(
-            [
-                responses_tool_definition_to_model_tool(tool, strict=effective_strict)
-                for tool in request.tools
-            ],
+            [model_tool for _, model_tool in tool_pairs],
             key=lambda item: str(item.get("name") or ""),
         )
         effective_effort, reasoning_active, include_encrypted = self._effective_reasoning_config(request)
@@ -1582,13 +1605,19 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         structured_calls = [
             SingleTurnToolCall(
                 id=str(call.get("id") or f"call_{idx}"),
-                name=name_map.get(str(call.get("name") or ""), str(call.get("name") or "")),
+                name=resolved_name,
                 model_name=str(call.get("name") or ""),
-                args=call.get("args") if isinstance(call.get("args"), dict) else {},
+                args=(
+                    strip_strict_mode_nulls(raw_args, strict_schemas_by_name[resolved_name])
+                    if resolved_name in strict_schemas_by_name
+                    else raw_args
+                ),
                 raw=call.get("_raw") if isinstance(call.get("_raw"), dict) else None,
                 synthetic_id=not bool(call.get("id")),
             )
             for idx, call in enumerate(deduped_calls, start=1)
+            for resolved_name in (name_map.get(str(call.get("name") or ""), str(call.get("name") or "")),)
+            for raw_args in (call.get("args") if isinstance(call.get("args"), dict) else {},)
         ]
         reasoning_envelopes = [
             {

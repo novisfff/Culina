@@ -63,6 +63,8 @@ describe('queryKeys', () => {
 
   it('centralizes meal candidate, record-operation and insight keys', () => {
     expect(queryKeys.mealLogs).toEqual(['meal-logs']);
+    expect(queryKeys.mealLogDetail('meal-55')).toEqual(['meal-logs', 'detail', 'meal-55']);
+    expect(queryKeys.mealLogDetail('meal-55')[0]).toBe(queryKeys.mealLogs[0]);
     expect(queryKeys.mealCandidatesRoot).toEqual(['meal-logs', 'candidates']);
     expect(queryKeys.mealCandidates('2026-07-15', 'dinner')).toEqual([
       'meal-logs',

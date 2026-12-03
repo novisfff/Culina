@@ -59,6 +59,8 @@ def _preview(payload: dict) -> str:
 
 
 def _after_inventory_intake_success(context: DraftPostExecuteContext) -> None:
+    if not context.persist_message_result:
+        return
     refresh_inventory_intake_result_card(
         context.db,
         family_id=context.family_id,

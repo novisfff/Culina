@@ -267,16 +267,89 @@ export async function authorizedFetch(
   return response;
 }
 
-export async function request<T>(
+export type PaginationMeta = {
+  total: number;
+  hasMore: boolean;
+};
+
+export type ShoppingPaginationMeta = PaginationMeta & {
+  doneTotal: number;
+  doneHasMore: boolean;
+};
+
+const listPaginationMeta = new WeakMap<object, PaginationMeta>();
+const shoppingPaginationMeta = new WeakMap<object, ShoppingPaginationMeta>();
+
+function parseNonNegativeHeaderInt(headers: Headers, name: string, fallback: number): number {
+  const raw = headers.get(name);
+  if (raw === null) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function parseBooleanHeader(headers: Headers, name: string, fallback: boolean): boolean {
+  const raw = headers.get(name);
+  if (raw === null) {
+    return fallback;
+  }
+  return raw.trim().toLowerCase() === 'true';
+}
+
+export function parsePaginationHeaders(headers: Headers, fallbackCount: number): PaginationMeta {
+  return {
+    total: parseNonNegativeHeaderInt(headers, 'X-Total-Count', fallbackCount),
+    hasMore: parseBooleanHeader(headers, 'X-Has-More', false),
+  };
+}
+
+export function parseShoppingPaginationHeaders(
+  headers: Headers,
+  fallbackTotal: number,
+  fallbackDoneCount: number,
+): ShoppingPaginationMeta {
+  const base = parsePaginationHeaders(headers, fallbackTotal);
+  return {
+    ...base,
+    doneTotal: parseNonNegativeHeaderInt(headers, 'X-Done-Total', fallbackDoneCount),
+    doneHasMore: parseBooleanHeader(headers, 'X-Done-Has-More', false),
+  };
+}
+
+export function attachPaginationMeta<T extends object>(target: T, meta: PaginationMeta): T {
+  listPaginationMeta.set(target, meta);
+  return target;
+}
+
+export function readPaginationMeta(target: object | null | undefined): PaginationMeta | undefined {
+  return target ? listPaginationMeta.get(target) : undefined;
+}
+
+export function attachShoppingPaginationMeta<T extends object>(
+  target: T,
+  meta: ShoppingPaginationMeta,
+): T {
+  shoppingPaginationMeta.set(target, meta);
+  return target;
+}
+
+export function readShoppingPaginationMeta(
+  target: object | null | undefined,
+): ShoppingPaginationMeta | undefined {
+  return target ? shoppingPaginationMeta.get(target) : undefined;
+}
+
+export async function requestWithHeaders<T>(
   path: string,
   init: RequestInit = {},
   behavior: AuthRequestBehavior = {},
-): Promise<T> {
+): Promise<{ data: T; headers: Headers }> {
   const response = await authorizedFetch(path, init, behavior);
 
   if (response.status === 204) {
     assertAuthorizedResponseIdentity(response);
-    return undefined as T;
+    return { data: undefined as T, headers: response.headers };
   }
 
   const payload = await responsePayload(response);
@@ -290,7 +363,16 @@ export async function request<T>(
     });
   }
 
-  return payload as T;
+  return { data: payload as T, headers: response.headers };
+}
+
+export async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  behavior: AuthRequestBehavior = {},
+): Promise<T> {
+  const { data } = await requestWithHeaders<T>(path, init, behavior);
+  return data;
 }
 
 subscribeAuthCookieTransition((payload) => {

@@ -36,21 +36,22 @@ from app.services.ai_operations.draft_specs.common import (
 def _profile_media_ids(payload: Any) -> list[str]:
     if not isinstance(payload, dict):
         return []
+    collected: list[str] = []
+    if isinstance(payload.get("media_ids"), list):
+        collected.extend(str(media_id) for media_id in payload["media_ids"] if media_id is not None)
+    nested = payload.get("payload")
+    if isinstance(nested, dict) and isinstance(nested.get("media_ids"), list):
+        collected.extend(str(media_id) for media_id in nested["media_ids"] if media_id is not None)
     if isinstance(payload.get("operations"), list):
-        return [
-            str(media_id)
-            for operation in payload.get("operations") or []
-            if isinstance(operation, dict)
-            for media_id in (
-                (operation.get("payload") or {}).get("media_ids")
-                if isinstance(operation.get("payload"), dict)
-                else []
-            ) or []
-        ]
-    profile_payload = payload.get("payload") if payload.get("action") in {"create", "update"} else payload
-    if not isinstance(profile_payload, dict):
-        return []
-    return [str(media_id) for media_id in profile_payload.get("media_ids") or []]
+        for operation in payload["operations"]:
+            if not isinstance(operation, dict):
+                continue
+            if isinstance(operation.get("media_ids"), list):
+                collected.extend(str(media_id) for media_id in operation["media_ids"] if media_id is not None)
+            op_payload = operation.get("payload")
+            if isinstance(op_payload, dict) and isinstance(op_payload.get("media_ids"), list):
+                collected.extend(str(media_id) for media_id in op_payload["media_ids"] if media_id is not None)
+    return collected
 
 
 def _validate_profile_attachment_value(original: Any, submitted: Any) -> None:

@@ -34,6 +34,7 @@ export function useAppWorkspaceQueries(args: {
     eatTask?.kind === 'recipe' || eatTask?.kind === 'recipe-target'
       ? eatTask.recipeId
       : null;
+  const detailMealLogId = eatTask?.kind === 'meal-detail' ? eatTask.mealLogId : null;
   const eat = useEatQueries({
     isAuthenticated: args.isAuthenticated,
     needsRecipes: scope.needsRecipes,
@@ -43,6 +44,7 @@ export function useAppWorkspaceQueries(args: {
     needsMealInsights: primary === 'eat' && args.navigationState.eat.baseView === 'history',
     detailFoodId,
     detailRecipeId,
+    detailMealLogId,
   });
   const activeFoods = eat.foodsQuery.data ?? [];
   const activeRecipes = eat.recipesQuery.data ?? [];
@@ -80,6 +82,6 @@ export function useAppWorkspaceQueries(args: {
     ),
     ...shell, ...ingredients, ...eat, ...foodPlan, ...family, ...ai, ...home, isShellBootLoading, isBootLoading,
     eatTaskFoods, eatTaskRecipes, eatTaskFoodsQuery, eatTaskRecipesQuery,
-    members: shell.membersQuery.data ?? [], ingredients: ingredients.ingredientsQuery.data ?? [], inventoryItems: ingredients.inventoryQuery.data ?? [], inventoryStates: ingredients.inventoryStatesQuery.data ?? [], shoppingItems: ingredients.shoppingQuery.data ?? [], inventoryOperations: ingredients.inventoryOperationsQuery.data ?? [], recipes: eat.recipesQuery.data ?? [], recipeDiscovery: eat.recipeDiscoveryQuery.data ?? null, recipeStats: eat.recipeStatsQuery.data ?? null, foodPlanItems: foodPlan.foodPlanQuery.data ?? [], foodPlanDetail: foodPlan.foodPlanDetailQuery.data ?? null, foodScenes: foodPlan.foodScenesQuery.data ?? [], foods: eat.foodsQuery.data ?? [], foodRecommendations: foodPlan.foodRecommendationsQuery.data ?? null, mealLogs: eat.mealLogsQuery.data ?? [], mealInsights: eat.mealInsightsQuery.data ?? [], activeMealRecordOperations: home.activeMealRecordOperationsQuery.data ?? [], aiConversations: ai.aiConversationsQuery.data ?? [], family: shell.familyQuery.data,
+    members: shell.membersQuery.data ?? [], ingredients: ingredients.ingredientsQuery.data ?? [], inventoryItems: ingredients.inventoryQuery.data ?? [], inventoryStates: ingredients.inventoryStatesQuery.data ?? [], shoppingItems: ingredients.shoppingItems, inventoryOperations: ingredients.inventoryOperationsQuery.data ?? [], recipes: eat.recipesQuery.data ?? [], recipeDiscovery: eat.recipeDiscoveryQuery.data ?? null, recipeStats: eat.recipeStatsQuery.data ?? null, foodPlanItems: foodPlan.foodPlanQuery.data ?? [], foodPlanDetail: foodPlan.foodPlanDetailQuery.data ?? null, foodScenes: foodPlan.foodScenesQuery.data ?? [], foods: eat.foodsQuery.data ?? [], foodRecommendations: foodPlan.foodRecommendationsQuery.data ?? null, mealLogs: eat.mealLogs, mealInsights: eat.mealInsightsQuery.data ?? [], activeMealRecordOperations: home.activeMealRecordOperationsQuery.data ?? [], aiConversations: ai.aiConversationsQuery.data ?? [], family: shell.familyQuery.data,
   };
 }

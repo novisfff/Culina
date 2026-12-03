@@ -13,6 +13,7 @@ from app.ai.workflows.orchestrator.draft_capture import (
     capture_draft_output,
     enforce_single_draft_per_call,
     prepare_tool_payload,
+    should_stage_in_changeset,
 )
 from app.ai.workflows.orchestrator.human_input import raise_human_input_request, repeated_human_input_output
 from app.ai.workflows.orchestrator.progress import preview_tool_call_progress
@@ -252,6 +253,8 @@ class OrchestratorToolGateway:
                 tool_name=name,
                 tool_payload=prepared_payload.payload,
                 stage_in_changeset=prepared_payload.stage_in_changeset,
+                temp_ref_key=prepared_payload.temp_ref_key,
+                depends_on_refs=prepared_payload.depends_on_refs,
             )
         if name == "human.request_input" and self.state.human_input_requested_this_call:
             output = repeated_human_input_output()
@@ -268,13 +271,94 @@ class OrchestratorToolGateway:
             if execution_definition.side_effect == "draft"
             else 0
         )
+        raw_draft_for_staging = (
+            (
+                prepared_payload.payload.get("draft")
+                if isinstance(prepared_payload.payload.get("draft"), dict)
+                else prepared_payload.payload
+            )
+            if execution_definition.side_effect == "draft" and isinstance(prepared_payload.payload, dict)
+            else None
+        )
+        deferred_ref_staging = False
+        deferred_candidate_draft_type: str | None = None
+        if (
+            raw_draft_for_staging is not None
+            and not prepared_payload.continuation
+            and self.context.db is not None
+            and self.context.run_id
+            and self.context.conversation_id
+        ):
+            from app.services.ai_operations.changeset_dag import has_payload_refs
+
+            if has_payload_refs(raw_draft_for_staging):
+                try:
+                    candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                        name,
+                        raw_draft_for_staging,
+                        self.state.active_skill_keys,
+                    )
+                except ValueError:
+                    candidate_draft_type = ""
+                tool_allows_type = (
+                    not execution_definition.draft_types
+                    or candidate_draft_type in execution_definition.draft_types
+                )
+                skill_allows_type = candidate_draft_type in self.injection_manager.allowed_draft_types(
+                    self.state.active_skill_keys
+                )
+                if candidate_draft_type and tool_allows_type and skill_allows_type:
+                    deferred_ref_staging = should_stage_in_changeset(
+                        state=self.state,
+                        draft_type=candidate_draft_type,
+                        stage_in_changeset=prepared_payload.stage_in_changeset,
+                        temp_ref_key=prepared_payload.temp_ref_key,
+                        depends_on_refs=prepared_payload.depends_on_refs,
+                        draft_payload=raw_draft_for_staging,
+                    )
+                    if deferred_ref_staging:
+                        deferred_candidate_draft_type = candidate_draft_type
         try:
             self._advance_text_segment()
-            output = self.state.current_scoped_executor.call(
-                name,
-                prepared_payload.payload,
-                progress_event_id=progress_event_id,
-            )
+            if deferred_ref_staging and raw_draft_for_staging is not None and deferred_candidate_draft_type:
+                import copy
+                from app.ai.workflows.runner_support.attachments import validate_draft_media_attachments
+                from app.services.ai_contracts.drafts import validate_draft_envelope
+
+                expected_draft_type = deferred_candidate_draft_type
+
+                def _deferred_ref_draft_handler(tool_ctx: Any, tool_args: dict[str, Any]) -> dict[str, Any]:
+                    inner = (
+                        tool_args.get("draft")
+                        if isinstance(tool_args.get("draft"), dict)
+                        else tool_args
+                    )
+                    if not isinstance(inner, dict):
+                        raise ValueError("草稿载荷格式不正确")
+                    validate_draft_envelope(expected_draft_type, inner)
+                    staged_copy = copy.deepcopy(inner)
+                    validate_draft_media_attachments(
+                        tool_ctx.db,
+                        family_id=tool_ctx.family_id,
+                        draft_type=expected_draft_type,
+                        payload=staged_copy,
+                        current_attachments=tool_ctx.current_message_attachments,
+                    )
+                    return {"draft": staged_copy, "itemCount": 1}
+
+                output = self.state.current_scoped_executor.call(
+                    name,
+                    prepared_payload.payload,
+                    progress_event_id=progress_event_id,
+                    handler_override=_deferred_ref_draft_handler,
+                    skip_output_validation=True,
+                )
+            else:
+                output = self.state.current_scoped_executor.call(
+                    name,
+                    prepared_payload.payload,
+                    progress_event_id=progress_event_id,
+                )
         except Exception as exc:
             if execution_definition.side_effect == "draft":
                 record_draft_validation(
@@ -322,6 +406,8 @@ class OrchestratorToolGateway:
             tool_call_id=tool_call_id,
             definition=runtime_definition,
             stage_in_changeset=prepared_payload.stage_in_changeset,
+            temp_ref_key=prepared_payload.temp_ref_key,
+            depends_on_refs=prepared_payload.depends_on_refs,
         )
         return output
 
@@ -413,6 +499,8 @@ class OrchestratorToolGateway:
         tool_call_id: str | None = None,
         definition: ToolDefinition | None = None,
         stage_in_changeset: bool = False,
+        temp_ref_key: str | None = None,
+        depends_on_refs: list[str] | None = None,
     ) -> dict[str, Any]:
         self._capture_tool_contract_metadata(name, side_effect, output, definition=definition)
         if side_effect == "read":
@@ -480,6 +568,8 @@ class OrchestratorToolGateway:
                     )
             return output
         if name == "changeset.submit" and isinstance(output, dict) and output.get("submitted") is True:
+            from app.services.ai_operations.changeset_dag import approval_type_for_bundle_kind
+
             self.state.changeset_submitted_this_call = True
             self.state.active_changeset_id = str(output.get("changesetId") or "") or self.state.active_changeset_id
             self.state.submitted_changeset_approval_id = str(output.get("approvalId") or "") or None
@@ -488,7 +578,7 @@ class OrchestratorToolGateway:
                 draft={
                     "changesetId": str(output.get("changesetId") or ""),
                     "approvalId": str(output.get("approvalId") or ""),
-                    "draftType": "changeset.plan_and_shopping",
+                    "draftType": approval_type_for_bundle_kind(output.get("bundleKind")),
                 },
             )
         if side_effect != "draft":
@@ -511,6 +601,8 @@ class OrchestratorToolGateway:
             run_id=self.context.run_id,
             message_id=self.context.assistant_message_id or None,
             stage_in_changeset=stage_in_changeset,
+            temp_ref_key=temp_ref_key,
+            depends_on_refs=depends_on_refs,
         )
         if routed_result:
             return {**output, **routed_result}
@@ -664,18 +756,28 @@ class OrchestratorToolGateway:
                 event_id=progress_event_id,
             )
         if self.context.tracer is not None:
+            from app.ai.tools.executor import _declared_input_key_summary
+
+            declared_keys, undeclared_count = (
+                _declared_input_key_summary(args, definition)
+                if isinstance(args, dict) and definition is not None
+                else ([], len(args) if isinstance(args, dict) else 0)
+            )
+            span_payload: dict[str, Any] = {
+                "inputKeys": declared_keys,
+                "outputKeys": sorted(output.keys()) if isinstance(output, dict) else [],
+                "durationMs": max(0, int(duration_ms)),
+                "parallel": True,
+            }
+            if undeclared_count > 0:
+                span_payload["undeclaredInputKeyCount"] = undeclared_count
             self.context.tracer.record_event(
                 "tool_call",
                 name,
                 status=status,
                 parent_span_id=self.context.trace_parent_span_id,
                 round_index=self.context.trace_round_index,
-                payload={
-                    "inputKeys": sorted(args.keys()) if isinstance(args, dict) else [],
-                    "outputKeys": sorted(output.keys()) if isinstance(output, dict) else [],
-                    "durationMs": max(0, int(duration_ms)),
-                    "parallel": True,
-                },
+                payload=span_payload,
                 error_code=error_code,
                 error_message=error,
             )

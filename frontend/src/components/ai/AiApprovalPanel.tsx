@@ -203,6 +203,13 @@ function validateRecipeDraftForSubmit(recipe: AiGeneratedRecipeDraft) {
 
 function validateRecipeOperationDraftForSubmit(draft: Record<string, unknown>) {
   const action = asText(draft.action);
+  if (
+    !action
+    && asText(draft.schemaVersion) !== 'recipe_operation.v1'
+    && (asText(draft.schemaVersion) === 'recipe.v1' || 'title' in draft || 'ingredient_items' in draft)
+  ) {
+    return validateRecipeDraftForSubmit(recipeDraftFromRecord(draft));
+  }
   const payload = typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {};
   const before = typeof draft.before === 'object' && draft.before !== null && !Array.isArray(draft.before) ? (draft.before as Record<string, unknown>) : {};
   if (!['create', 'update', 'delete'].includes(action)) return '这份菜谱变更无法识别，请重新生成后再试';

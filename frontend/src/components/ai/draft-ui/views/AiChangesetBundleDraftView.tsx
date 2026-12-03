@@ -18,15 +18,20 @@ import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import type { AiDraftResolvedStatus } from '../types';
 import { AiFoodProfileDraftView } from './AiFoodProfileDraftView';
+import { AiGeneratedRecipeDraftView } from './AiGeneratedRecipeDraftView';
 import { AiIngredientProfileDraftView } from './AiIngredientProfileDraftView';
 import { AiMealLogDraftView } from './AiMealLogDraftView';
 import { AiMealPlanDraftView } from './AiMealPlanDraftView';
 import { AiRecipeOperationDraftView } from './AiRecipeOperationDraftView';
 import { AiShoppingListDraftView } from './AiShoppingListDraftView';
+import { recipeDraftFromRecord } from './aiRecipeDraftViewModel';
 import {
   canApplyLatestConflictState,
   draftTypeDisplayLabel,
   dryRunStatusMeta,
+  effectiveItemDependsOnRefs,
+  toggleBundleItemSelectionWithDependencies,
+  updateBundleItemPayload,
 } from './changesetApprovalModel';
 
 export type AiChangesetBundleDraftViewProps = {
@@ -114,7 +119,36 @@ function renderChildDraftEditor(
           onDraftChange={onPayloadChange}
         />
       );
-    case 'recipe':
+    case 'recipe': {
+      const action = asText(item.payload.action);
+      const isFlatRecipeDraft = !action && asText(item.payload.schemaVersion) !== 'recipe_operation.v1';
+      if (isFlatRecipeDraft) {
+        const flatRecipe = recipeDraftFromRecord(item.payload);
+        return (
+          <AiGeneratedRecipeDraftView
+            recipe={flatRecipe}
+            readonly={props.readonly}
+            status={props.status}
+            ingredients={props.ingredients}
+            ingredientOptions={props.ingredientOptions}
+            onRecipeChange={(next) => {
+              onPayloadChange({
+                ...item.payload,
+                title: next.title,
+                servings: next.servings,
+                prep_minutes: next.prep_minutes,
+                difficulty: next.difficulty,
+                ingredient_items: next.ingredient_items,
+                steps: next.steps,
+                tips: next.tips,
+                scene_tags: next.scene_tags,
+                media_ids: next.media_ids,
+              });
+            }}
+            onLoadResourceOptions={props.onLoadResourceOptions}
+          />
+        );
+      }
       return (
         <AiRecipeOperationDraftView
           draft={item.payload}
@@ -126,6 +160,7 @@ function renderChildDraftEditor(
           onLoadResourceOptions={props.onLoadResourceOptions}
         />
       );
+    }
     case 'inventory_intake':
       return (
         <AiInventoryIntakeApproval
@@ -216,22 +251,12 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
 
   const toggleItemSelected = (draftId: string, selected: boolean) => {
     if (readonly) return;
-    props.onBundleChange({
-      ...bundle,
-      items: bundle.items.map((item) => (
-        item.draftId === draftId ? { ...item, selected } : item
-      )),
-    });
+    props.onBundleChange(toggleBundleItemSelectionWithDependencies(bundle, draftId, selected));
   };
 
   const updateItemPayload = (draftId: string, nextPayload: Record<string, unknown>) => {
     if (readonly) return;
-    props.onBundleChange({
-      ...bundle,
-      items: bundle.items.map((item) => (
-        item.draftId === draftId ? { ...item, payload: nextPayload } : item
-      )),
-    });
+    props.onBundleChange(updateBundleItemPayload(bundle, draftId, nextPayload));
   };
 
   const canRefreshLatest = canApplyLatestConflictState(commitConflict ?? null);
@@ -244,11 +269,14 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
   return (
     <div className="ai-changeset-bundle-view">
       <AiDraftSummaryCard
-        title="组合方案单概览"
+        title={bundle.bundleKind === 'generic_ref_dag' ? '跨模块联动方案概览' : '组合方案单概览'}
         tone={summaryTone}
         items={[
           { label: '勾选执行', value: `${selectedCount} / ${bundle.items.length} 组` },
-          { label: '提交方式', value: '单事务整包提交' },
+          {
+            label: '提交方式',
+            value: bundle.bundleKind === 'generic_ref_dag' ? '单事务按依赖序提交' : '单事务整包提交',
+          },
           {
             label: '校验状态',
             value: warningOrErrorCount > 0 ? `${warningOrErrorCount} 组需留意` : '全部校验通过',
@@ -326,6 +354,7 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
                   ? 'warning'
                   : 'plan';
 
+            const effectiveDepends = effectiveItemDependsOnRefs(item);
             return (
               <AiDraftItemCard
                 key={item.draftId}
@@ -351,6 +380,21 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
                   </div>
                 )}
               >
+                {(item.tempRefKey || effectiveDepends.length > 0) ? (
+                  <div className="ai-changeset-item-refs" aria-label="依赖关系">
+                    {item.tempRefKey ? (
+                      <StatusBadge tone="plan" size="compact">
+                        {`产出 #${item.tempRefKey}`}
+                      </StatusBadge>
+                    ) : null}
+                    {effectiveDepends.map((refKey) => (
+                      <StatusBadge key={refKey} tone="neutral" size="compact">
+                        {`依赖 #${refKey}`}
+                      </StatusBadge>
+                    ))}
+                  </div>
+                ) : null}
+
                 {itemConflicts.length > 0 ? (
                   <div className="ai-changeset-item-diagnostics tone-danger" role="alert">
                     {itemConflicts.map((conflict, idx) => (

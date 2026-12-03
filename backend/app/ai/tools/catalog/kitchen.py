@@ -18,7 +18,7 @@ from app.ai.tools.catalog.inventory import (
 )
 from app.ai.tools.registry import ToolRegistry
 from app.core.enums import AIConversationVisibility
-from app.models.domain import AIConversation, Food, FoodPlanItem, Ingredient, MealLog, MealLogFood, ShoppingListItem
+from app.models.domain import AIConversation, Food, FoodPlanItem, Ingredient, MealLog, MealLogFood, Recipe, ShoppingListItem
 from app.services.clock import today_for_family
 from app.services.inventory_overview import build_inventory_overview
 
@@ -290,6 +290,28 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
         else set()
     )
 
+    upcoming_recipe_ids = sorted(
+        {
+            scoped_food.recipe_id
+            for item in upcoming_plans
+            for scoped_food in (_same_family_food(item.food, context.family_id),)
+            if scoped_food is not None and scoped_food.archived_at is None and scoped_food.recipe_id
+        }
+    )
+    valid_upcoming_recipe_ids = (
+        set(
+            context.db.scalars(
+                select(Recipe.id).where(
+                    Recipe.family_id == context.family_id,
+                    Recipe.archived_at.is_(None),
+                    Recipe.id.in_(upcoming_recipe_ids),
+                )
+            )
+        )
+        if upcoming_recipe_ids
+        else set()
+    )
+
     return {
         "audienceScope": audience_scope,
         "today": today.isoformat(),
@@ -320,9 +342,18 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
                 "mealType": _enum_text(log.meal_type),
                 "foods": [
                     {
-                        "foodId": entry.food_id,
+                        "foodId": (
+                            scoped_food.id
+                            if scoped_food is not None and scoped_food.archived_at is None
+                            else None
+                        ),
                         "foodName": scoped_food.name if scoped_food is not None else "",
                         "rating": float(entry.rating) if entry.rating is not None else None,
+                        **(
+                            {"foodArchived": True}
+                            if scoped_food is not None and scoped_food.archived_at is not None
+                            else {}
+                        ),
                     }
                     for entry in log.food_entries
                     for scoped_food in (_same_family_food(entry.food, context.family_id),)
@@ -338,8 +369,19 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
                 "date": _date_text(item.plan_date),
                 "mealType": _enum_text(item.meal_type),
                 "title": scoped_food.name if scoped_food is not None else (item.note or ""),
-                "foodId": item.food_id if (item.food is None or scoped_food is not None) else None,
-                "recipeId": scoped_food.recipe_id if scoped_food is not None else None,
+                "foodId": (
+                    scoped_food.id
+                    if scoped_food is not None and scoped_food.archived_at is None
+                    else None
+                ),
+                "recipeId": (
+                    scoped_food.recipe_id
+                    if scoped_food is not None
+                    and scoped_food.archived_at is None
+                    and scoped_food.recipe_id in valid_upcoming_recipe_ids
+                    else None
+                ),
+                "foodArchived": bool(scoped_food is not None and scoped_food.archived_at is not None),
                 "status": _enum_text(item.status),
                 "rowVersion": row_version_int(item.row_version),
             }

@@ -51,6 +51,7 @@ export const queryKeys = {
   search: (query: string, scopes: readonly string[] = [], limit = 20, offset = 0) =>
     ['search', query.trim(), [...scopes].sort().join(','), limit, offset] as const,
   mealLogs: ['meal-logs'] as const,
+  mealLogDetail: (mealLogId: string) => ['meal-logs', 'detail', mealLogId] as const,
   mealCandidatesRoot,
   mealCandidates: (date: string, mealType: string) =>
     [...mealCandidatesRoot, date, mealType] as const,
