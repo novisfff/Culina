@@ -135,6 +135,8 @@ class AIConversationVisibility(str, Enum):
 class ActivityAction(str, Enum):
     CREATE = "create"
     UPDATE = "update"
+    DELETE = "delete"
+    ARCHIVE = "archive"
     INVITE = "invite"
     SWITCH = "switch"
     REVERT = "revert"

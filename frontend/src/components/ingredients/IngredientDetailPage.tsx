@@ -29,6 +29,9 @@ type IngredientDetailPageProps = {
   onHandleAlert?: (ingredientId: string) => void;
   onUpdatePresenceAvailability?: (availability: 'sufficient' | 'low' | 'absent') => Promise<void>;
   isUpdatingPresence?: boolean;
+  onArchiveIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
+  onRestoreIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
+  isArchivingIngredient?: boolean;
   renderIcon: (name: string) => ReactNode;
   formatExpiryRuleLabel: (ingredient: Ingredient) => string;
   formatLowStockRuleLabel: (ingredient: Ingredient) => string;
@@ -54,6 +57,9 @@ export function IngredientDetailPage(props: IngredientDetailPageProps) {
         onHandleAlert={props.onHandleAlert}
         onUpdatePresenceAvailability={props.onUpdatePresenceAvailability}
         isUpdatingPresence={props.isUpdatingPresence}
+        onArchiveIngredient={props.onArchiveIngredient}
+        onRestoreIngredient={props.onRestoreIngredient}
+        isArchivingIngredient={props.isArchivingIngredient}
         renderIcon={props.renderIcon}
         formatExpiryRuleLabel={props.formatExpiryRuleLabel}
         formatLowStockRuleLabel={props.formatLowStockRuleLabel}

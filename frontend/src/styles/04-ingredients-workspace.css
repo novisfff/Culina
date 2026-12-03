@@ -8260,3 +8260,22 @@
     border-top: 1px solid var(--line-soft);
   }
 }
+
+.ingredients-catalog-clear-filter[aria-pressed='true'],
+.ingredients-workspace .ingredients-catalog-clear-filter[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.ingredient-detail-archive-error {
+  margin-top: var(--space-3);
+  padding: 10px 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  font-weight: 500;
+}

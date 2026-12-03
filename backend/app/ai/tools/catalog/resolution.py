@@ -167,7 +167,10 @@ def _load_exact_entities_by_normalized_names(
     """
     if not normalized_names:
         return []
-    id_name_stmt = select(model.id, model.name).where(model.family_id == context.family_id)
+    id_name_stmt = select(model.id, model.name).where(
+        model.family_id == context.family_id,
+        model.archived_at.is_(None),
+    )
     if model is Food and food_types is not None:
         id_name_stmt = id_name_stmt.where(Food.type.in_(food_types))
     matched_ids = [
@@ -179,6 +182,7 @@ def _load_exact_entities_by_normalized_names(
         return []
     load_stmt = select(model).where(
         model.family_id == context.family_id,
+        model.archived_at.is_(None),
         model.id.in_(matched_ids),
     )
     if model is Food and food_types is not None:
@@ -295,6 +299,7 @@ def ingredient_resolve_candidates(context: ToolContext, payload: dict[str, Any])
             context.db.scalars(
                 select(Ingredient).where(
                     Ingredient.family_id == context.family_id,
+                    Ingredient.archived_at.is_(None),
                     Ingredient.id.in_(ids),
                 )
             )
@@ -387,6 +392,7 @@ def purchasable_resolve_candidates(context: ToolContext, payload: dict[str, Any]
                         for entity in context.db.scalars(
                             select(Ingredient).where(
                                 Ingredient.family_id == context.family_id,
+                                Ingredient.archived_at.is_(None),
                                 Ingredient.id.in_(ingredient_ids),
                             )
                         )
@@ -396,6 +402,7 @@ def purchasable_resolve_candidates(context: ToolContext, payload: dict[str, Any]
                         for entity in context.db.scalars(
                             select(Food).where(
                                 Food.family_id == context.family_id,
+                                Food.archived_at.is_(None),
                                 Food.type.in_(PURCHASABLE_FOOD_TYPES),
                                 Food.id.in_(food_ids),
                             )
@@ -565,6 +572,7 @@ def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[st
             return []
         stmt = select(Food).where(
             Food.family_id == context.family_id,
+            Food.archived_at.is_(None),
             Food.id.in_(ids),
         )
         if allowed_types is not None:

@@ -151,6 +151,7 @@ class RecipeCookCompletionCommand:
     expected_recipe_row_version: int | None = None
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = None
+    emit_highlight: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,6 +408,8 @@ def lock_recipe_for_completion(db: Session, command: RecipeCookCompletionCommand
     )
     if recipe is None:
         raise CompletionConflict("recipe_not_found", "菜谱不存在或不属于当前家庭")
+    if recipe.archived_at is not None:
+        raise CompletionConflict("recipe_archived", f"菜谱“{recipe.title}”已归档，请先恢复后再开始做菜")
     if command.expected_recipe_row_version is not None:
         if int(recipe.row_version) != int(command.expected_recipe_row_version):
             raise CompletionConflict("recipe_stale", "菜谱已被其他成员更新，请刷新后重试")
@@ -1009,9 +1012,13 @@ def record_completion_activity(
         entity_type="Recipe",
         entity_id=recipe.id,
         summary=f"完成菜谱 {recipe.title}，扣减 {len(consumed_items)} 项食材",
-        highlight=ActivityHighlight(
-            kind=ActivityHighlightKind.MEAL,
-            summary=f"完成 {recipe.title} 并记录用餐",
+        highlight=(
+            ActivityHighlight(
+                kind=ActivityHighlightKind.MEAL,
+                summary=f"完成 {recipe.title} 并记录用餐",
+            )
+            if command.emit_highlight
+            else None
         ),
     )
 

@@ -402,7 +402,11 @@ def _apply_shopping_item_operations(
                 )
             except ShoppingItemNotFoundError as exc:
                 raise AIConflictError("购物项不存在或已被删除") from exc
-            except (InventoryConflictError, StaleDataError) as exc:
+            except InventoryConflictError as exc:
+                if exc.code in {"food_archived", "ingredient_archived"} and str(exc):
+                    raise AIConflictError(str(exc)) from exc
+                raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
+            except StaleDataError as exc:
                 raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
             deleted_target_ids.add(target_id)
             results.append({"operationId": operation.get("operationId"), "action": "delete", "item": snapshot})
@@ -436,7 +440,11 @@ def _apply_shopping_item_operations(
                 )
             except ShoppingItemNotFoundError as exc:
                 raise AIConflictError("购物项不存在或已被删除") from exc
-            except (InventoryConflictError, StaleDataError) as exc:
+            except InventoryConflictError as exc:
+                if exc.code in {"food_archived", "ingredient_archived"} and str(exc):
+                    raise AIConflictError(str(exc)) from exc
+                raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
+            except StaleDataError as exc:
                 raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
             after_sync_state = (
                 item.quantity_mode,
@@ -503,7 +511,11 @@ def _apply_shopping_item_operations(
             )
         except ShoppingItemNotFoundError as exc:
             raise AIConflictError("购物项不存在或已被删除") from exc
-        except (InventoryConflictError, StaleDataError) as exc:
+        except InventoryConflictError as exc:
+            if exc.code in {"food_archived", "ingredient_archived"} and str(exc):
+                raise AIConflictError(str(exc)) from exc
+            raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
+        except StaleDataError as exc:
             raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
         except ShoppingTargetNotFoundError as exc:
             raise _translate_target_not_found(exc) from exc

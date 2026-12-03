@@ -1266,3 +1266,15 @@
     min-height: var(--tap-min);
   }
 }
+
+.food-detail-archive-error {
+  margin-top: var(--space-3);
+  padding: 10px 14px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  font-weight: 500;
+}

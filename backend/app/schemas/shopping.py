@@ -1,11 +1,27 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.enums import IngredientQuantityTrackingMode
+
+_SHOPPING_QUANTITY_QUANTUM = Decimal("0.01")
+
+
+def _validate_positive_shopping_quantity(value: float) -> float:
+    try:
+        dec = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("采购数量必须大于 0") from exc
+    if not dec.is_finite() or dec <= 0:
+        raise ValueError("采购数量必须大于 0")
+    quantized = dec.quantize(_SHOPPING_QUANTITY_QUANTUM, rounding=ROUND_HALF_UP)
+    if quantized <= 0:
+        raise ValueError("采购数量必须大于 0（至少为 0.01）")
+    return float(quantized)
 
 ShoppingTargetType = Literal["ingredient", "food", "free_text"]
 
@@ -50,7 +66,11 @@ class CreateShoppingListItemRequest(BaseModel):
         if self.display_label is not None:
             self.display_label = self.display_label.strip() or None
         if self.quantity_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
-            self.quantity = self.quantity if self.quantity is not None else 1
+            self.quantity = (
+                _validate_positive_shopping_quantity(self.quantity)
+                if self.quantity is not None
+                else 1
+            )
             self.unit = self.unit or "份"
             self.display_label = self.display_label or "需要补充"
             return self
@@ -58,8 +78,8 @@ class CreateShoppingListItemRequest(BaseModel):
         # Bound rows continue to resolve defaults from the selected target in the API layer.
         if self.quantity is None and not (self.ingredient_id or self.food_id):
             self.quantity = 1
-        if self.quantity is not None and self.quantity <= 0:
-            raise ValueError("采购数量必须大于 0")
+        if self.quantity is not None:
+            self.quantity = _validate_positive_shopping_quantity(self.quantity)
         if self.quantity is None and not (self.ingredient_id or self.food_id):
             raise ValueError("采购数量必须大于 0")
         if not self.unit and not (self.ingredient_id or self.food_id):
@@ -92,6 +112,6 @@ class UpdateShoppingListItemRequest(BaseModel):
             self.display_label = self.display_label.strip() or None
         if "reason" in self.model_fields_set and self.reason is not None:
             self.reason = self.reason.strip()
-        if "quantity" in self.model_fields_set and self.quantity is not None and self.quantity <= 0:
-            raise ValueError("采购数量必须大于 0")
+        if "quantity" in self.model_fields_set and self.quantity is not None:
+            self.quantity = _validate_positive_shopping_quantity(self.quantity)
         return self

@@ -242,6 +242,8 @@ def _seed_meals_for_food(
 
 
 def test_insights_use_distinct_meals_and_meal_level_rating_average(harness: InsightHarness) -> None:
+    from sqlalchemy.exc import IntegrityError
+
     with harness.SessionLocal() as db:
         _add_food(
             db,
@@ -251,9 +253,7 @@ def test_insights_use_distinct_meals_and_meal_level_rating_average(harness: Insi
             name="即食鸡胸",
             food_type=FoodType.READY_MADE,
         )
-        # Meal 1: duplicate entries 5.0 and 4.0 → meal-level 4.5
-        # Meal 2: single 4.0 → meal-level 4.0
-        # average = 4.25, rating_count=2, meal_count=2
+        # Meal 1: 4.5, Meal 2: 4.0 -> average = 4.25, rating_count=2, meal_count=2
         day1 = TODAY - timedelta(days=5)
         day2 = TODAY - timedelta(days=10)
         meal1 = _meal("meal-dup-1", harness.family_id, day1, harness.owner_id)
@@ -262,12 +262,17 @@ def test_insights_use_distinct_meals_and_meal_level_rating_average(harness: Insi
             [
                 meal1,
                 meal2,
-                _entry("e1a", meal1.id, "food-ready", rating=5.0),
-                _entry("e1b", meal1.id, "food-ready", rating=4.0),
+                _entry("e1a", meal1.id, "food-ready", rating=4.5),
                 _entry("e2a", meal2.id, "food-ready", rating=4.0),
             ]
         )
         db.commit()
+
+        # Verify DB-level unique constraint rejects duplicate (meal_log_id, food_id).
+        db.add(_entry("e1b", meal1.id, "food-ready", rating=5.0))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
 
     response = harness.client.get("/api/meal-logs/insights")
     assert response.status_code == 200

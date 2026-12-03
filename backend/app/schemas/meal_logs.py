@@ -1,11 +1,27 @@
 from __future__ import annotations
 
 from datetime import date as date_type, datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.enums import MealType
 from app.schemas.media import MediaAssetOut
+
+_SERVINGS_QUANTUM = Decimal("0.01")
+
+
+def _validate_positive_servings(value: float) -> float:
+    try:
+        dec = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("份量必须为有效数字") from exc
+    if not dec.is_finite():
+        raise ValueError("份量必须为有效数字")
+    quantized = dec.quantize(_SERVINGS_QUANTUM, rounding=ROUND_HALF_UP)
+    if quantized <= 0:
+        raise ValueError("份量至少为 0.01")
+    return float(quantized)
 
 
 class MealLogFoodIn(BaseModel):
@@ -14,11 +30,17 @@ class MealLogFoodIn(BaseModel):
     note: str = ""
     rating: float | None = Field(default=None, ge=0.5, le=5)
 
+    @field_validator("servings")
+    @classmethod
+    def validate_servings_precision(cls, value: float) -> float:
+        return _validate_positive_servings(value)
+
 
 class MealLogFoodOut(BaseModel):
     id: str
     food_id: str
     food_name: str
+    food_cover: MediaAssetOut | None = None
     servings: float
     note: str = ""
     rating: float | None = Field(default=None, ge=0.5, le=5)
@@ -72,6 +94,11 @@ class MealCompositionEntryIn(BaseModel):
     food_id: str
     servings: float = Field(gt=0)
     note: str = ""
+
+    @field_validator("servings")
+    @classmethod
+    def validate_servings_precision(cls, value: float) -> float:
+        return _validate_positive_servings(value)
 
     @field_validator("food_id")
     @classmethod

@@ -75,18 +75,27 @@ def load_agent_context(
             if (
                 item.target_type == InventoryTargetType.FOOD.value
                 and item.food is not None
+                and item.food.archived_at is None
                 and is_food_stock_managed(item.food)
             )
             or (
                 item.target_type == InventoryTargetType.INGREDIENT.value
                 and item.ingredient_id is not None
-                and (item.ingredient is None or tracks_quantity(item.ingredient))
+                and (
+                    item.ingredient is None
+                    or (item.ingredient.archived_at is None and tracks_quantity(item.ingredient))
+                )
             )
         ]
         presence_states = list(
             db.scalars(
                 select(IngredientInventoryState)
-                .where(IngredientInventoryState.family_id == family_id)
+                .join(Ingredient, Ingredient.id == IngredientInventoryState.ingredient_id)
+                .where(
+                    IngredientInventoryState.family_id == family_id,
+                    Ingredient.family_id == family_id,
+                    Ingredient.archived_at.is_(None),
+                )
                 .order_by(
                     IngredientInventoryState.updated_at.desc(),
                     IngredientInventoryState.ingredient_id.asc(),
@@ -128,7 +137,11 @@ def load_agent_context(
         list(
             db.scalars(
                 select(Food)
-                .where(Food.family_id == family_id, Food.type == FoodType.SELF_MADE.value)
+                .where(
+                    Food.family_id == family_id,
+                    Food.type == FoodType.SELF_MADE.value,
+                    Food.archived_at.is_(None),
+                )
                 .options(selectinload(Food.recipe).selectinload(Recipe.ingredient_items))
             )
         )

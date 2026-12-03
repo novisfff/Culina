@@ -112,6 +112,7 @@ def execute_propose_meal_idea(context: ToolContext, payload: dict[str, Any]) -> 
         context.db.scalars(
             select(Ingredient).where(
                 Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.id.in_(ingredient_ids),
             )
         )

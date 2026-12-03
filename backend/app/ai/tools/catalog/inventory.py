@@ -300,10 +300,15 @@ def _contextual_record_sort_key(record: dict[str, Any]) -> tuple[bool, str, str,
 
 def _is_tracked_inventory_item(item: InventoryItem) -> bool:
     if item.target_type == InventoryTargetType.FOOD.value:
-        return item.food is not None and is_food_stock_managed(item.food)
+        return (
+            item.food is not None
+            and item.food.archived_at is None
+            and is_food_stock_managed(item.food)
+        )
     if item.target_type == InventoryTargetType.INGREDIENT.value:
         return item.ingredient_id is not None and (
-            item.ingredient is None or tracks_quantity(item.ingredient)
+            item.ingredient is None
+            or (item.ingredient.archived_at is None and tracks_quantity(item.ingredient))
         )
     return False
 
@@ -334,6 +339,7 @@ def _presence_low_stock_records(
         for ingredient in context.db.scalars(
             select(Ingredient).where(
                 Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.id.in_([state.ingredient_id for state in states]),
             )
         )
@@ -419,6 +425,7 @@ def inventory_read_available_items(context: ToolContext, payload: dict[str, Any]
         for ingredient in context.db.scalars(
             select(Ingredient).where(
                 Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.id.in_(ingredient_ids_needed),
             )
         )
@@ -490,6 +497,7 @@ def inventory_read_expiring_items(context: ToolContext, payload: dict[str, Any])
         for ingredient in context.db.scalars(
             select(Ingredient).where(
                 Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.id.in_([state.ingredient_id for state in states]),
             )
         )
@@ -560,6 +568,7 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
         for ingredient in context.db.scalars(
             select(Ingredient).where(
                 Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.id.in_([state.ingredient_id for state in states]),
             )
         )
@@ -602,6 +611,7 @@ def _load_ingredient_low_stock_batches(context: ToolContext) -> list[InventoryIt
             .where(
                 InventoryItem.family_id == context.family_id,
                 Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
                 InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                 InventoryItem.ingredient_id.is_not(None),
                 remaining > 0,
@@ -657,6 +667,7 @@ def _load_food_low_stock_records(
             select(Food)
             .where(
                 Food.family_id == context.family_id,
+                Food.archived_at.is_(None),
                 Food.type.in_(READY_LIKE_FOOD_TYPE_VALUES),
                 threshold_condition,
             )
@@ -775,6 +786,7 @@ def inventory_read_low_stock_items(context: ToolContext, payload: dict[str, Any]
             select(Ingredient)
             .where(
                 Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.quantity_tracking_mode == IngredientQuantityTrackingMode.TRACK_QUANTITY,
                 Ingredient.default_low_stock_threshold.is_not(None),
                 Ingredient.default_low_stock_threshold > 0,

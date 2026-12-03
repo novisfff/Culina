@@ -265,6 +265,7 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
             context.db.scalars(
                 select(Ingredient.id).where(
                     Ingredient.family_id == context.family_id,
+                    Ingredient.archived_at.is_(None),
                     Ingredient.id.in_(shopping_ingredient_ids),
                 )
             )
@@ -280,6 +281,7 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
             context.db.scalars(
                 select(Food.id).where(
                     Food.family_id == context.family_id,
+                    Food.archived_at.is_(None),
                     Food.id.in_(shopping_food_ids),
                 )
             )

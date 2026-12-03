@@ -135,7 +135,11 @@ class SimpleMealPolicy:
         foods_by_id = {
             food.id: food
             for food in context.db.scalars(
-                select(Food).where(Food.family_id == context.family_id, Food.id.in_(food_ids))
+                select(Food).where(
+                    Food.family_id == context.family_id,
+                    Food.id.in_(food_ids),
+                    Food.archived_at.is_(None),
+                )
             )
         }
         if len(foods_by_id) != len(food_ids):

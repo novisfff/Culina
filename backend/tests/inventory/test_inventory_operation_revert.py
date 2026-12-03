@@ -1125,7 +1125,7 @@ def test_food_and_shopping_restore_together_and_versions_increase(revert_ctx: Re
         db.add(added_batch)
         bump_food_collection(food, user_id=revert_ctx.member_id)
         shopping.done = True
-        shopping.quantity = Decimal("0")
+        shopping.quantity = Decimal("2")
         shopping.updated_by = revert_ctx.member_id
         db.flush()
         operation = start_operation(

@@ -4,7 +4,7 @@ import type { MealLog } from '../../api/types/meal';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, getFoodCoverAsset } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton } from '../ui-kit';
+import { ActionButton, Badge } from '../ui-kit';
 import { usePagedList } from '../../hooks/usePagedList';
 import {
   describeExpiry,
@@ -80,6 +80,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
   isQuickAdding: boolean;
 }) {
   const { food } = model;
+  const isArchived = Boolean(food.archived_at);
   const actions = () => actionsRef.current;
 
   return (
@@ -96,7 +97,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
           className={food.favorite ? 'food-favorite-chip active' : 'food-favorite-chip'}
           type="button"
           aria-label={food.favorite ? '取消收藏' : '收藏食物'}
-          disabled={isUpdatingFavorite}
+          disabled={isUpdatingFavorite || isArchived}
           onClick={() => {
             actions()?.onToggleFavorite(food);
           }}
@@ -117,7 +118,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
               </button>
             </h3>
           </div>
-          {food.price != null && <strong className="food-price">¥{food.price}</strong>}
+          {isArchived ? <Badge>已归档</Badge> : food.price != null ? <strong className="food-price">¥{food.price}</strong> : null}
         </div>
         <p className="food-card-meta">
           {[food.source_name || food.purchase_source, food.category, model.usageCount > 0 ? `吃过 ${model.usageCount} 次` : '还没有用餐记录'].filter(Boolean).join(' · ')}
@@ -138,44 +139,60 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
             {model.compactLabels.map((label) => <span key={label}>{label}</span>)}
           </div>
         )}
-        <div className={`food-card-actions${model.shoppingEligible ? ' has-shopping-action' : ''}`}>
-          <ActionButton
-            tone="secondary"
-            size="compact"
-            className="food-card-primary-action"
-            type="button"
-            disabled={isQuickAdding}
-            onClick={() => {
-              actions()?.onPrimaryAction(food, model.defaultMealType);
-            }}
-          >
-            <FoodUiIcon name="plus" />
-            <span>{model.primaryActionLabel}</span>
-          </ActionButton>
-          {model.shoppingEligible && (
-            <button
-              className="food-card-icon-button"
+        <div className={`food-card-actions${!isArchived && model.shoppingEligible ? ' has-shopping-action' : ''}`}>
+          {isArchived ? (
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              className="food-card-primary-action"
               type="button"
-              aria-label={`加入采购清单：${food.name}`}
-              title="加入采购清单"
               onClick={() => {
-                actions()?.onAddShopping(food);
+                actions()?.onOpenDetail(food);
               }}
             >
-              <FoodUiIcon name="clipboard" />
-            </button>
+              <span>查看详情 / 恢复</span>
+            </ActionButton>
+          ) : (
+            <>
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                className="food-card-primary-action"
+                type="button"
+                disabled={isQuickAdding}
+                onClick={() => {
+                  actions()?.onPrimaryAction(food, model.defaultMealType);
+                }}
+              >
+                <FoodUiIcon name="plus" />
+                <span>{model.primaryActionLabel}</span>
+              </ActionButton>
+              {model.shoppingEligible && (
+                <button
+                  className="food-card-icon-button"
+                  type="button"
+                  aria-label={`加入采购清单：${food.name}`}
+                  title="加入采购清单"
+                  onClick={() => {
+                    actions()?.onAddShopping(food);
+                  }}
+                >
+                  <FoodUiIcon name="clipboard" />
+                </button>
+              )}
+              <button
+                className="food-card-icon-button"
+                type="button"
+                aria-label={`加入餐食计划：${food.name}`}
+                title="加入餐食计划"
+                onClick={() => {
+                  actions()?.onAddPlan(food);
+                }}
+              >
+                <FoodUiIcon name="calendar" />
+              </button>
+            </>
           )}
-          <button
-            className="food-card-icon-button"
-            type="button"
-            aria-label={`加入餐食计划：${food.name}`}
-            title="加入餐食计划"
-            onClick={() => {
-              actions()?.onAddPlan(food);
-            }}
-          >
-            <FoodUiIcon name="calendar" />
-          </button>
         </div>
       </div>
     </article>

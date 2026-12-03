@@ -214,6 +214,7 @@ def recipe_cook_command_from_ai_payload(
         expected_recipe_row_version=expected_recipe_row_version,
         target_meal_log_id=target_meal_log_id,
         expected_meal_log_row_version=expected_meal_log_row_version,
+        emit_highlight=False,
     )
 
 

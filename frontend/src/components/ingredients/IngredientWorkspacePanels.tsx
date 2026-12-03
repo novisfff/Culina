@@ -134,6 +134,8 @@ type CatalogPanelProps = {
   onCatalogCategoryFilterChange: (value: string) => void;
   onCatalogStatusFilterChange: (value: CatalogStatusFilter) => void;
   onResetCatalogFilters: () => void;
+  showArchived?: boolean;
+  onToggleShowArchived?: () => void;
   onOpenInventoryPanelAlerted: () => void;
   onOpenShoppingPanel: () => void;
   onOpenInventoryPanelAll: () => void;
@@ -224,6 +226,16 @@ export function IngredientCatalogPanel(props: CatalogPanelProps) {
                 onChange={props.onCatalogStatusFilterChange}
               />
             </div>
+            {props.onToggleShowArchived ? (
+              <button
+                className="ingredients-catalog-clear-filter"
+                type="button"
+                aria-pressed={Boolean(props.showArchived)}
+                onClick={props.onToggleShowArchived}
+              >
+                {props.showArchived ? '隐藏已归档' : '查看已归档'}
+              </button>
+            ) : null}
             <button className="ingredients-catalog-clear-filter" type="button" onClick={props.onResetCatalogFilters}>
               <span className="ingredients-catalog-clear-filter-icon" aria-hidden="true">
                 <props.IngredientWorkspaceIcon name="reset" />

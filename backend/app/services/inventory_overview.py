@@ -119,6 +119,7 @@ def _ingredient_rows(
         for ingredient in db.scalars(
             select(Ingredient).where(
                 Ingredient.family_id == family_id,
+                Ingredient.archived_at.is_(None),
                 Ingredient.id.in_(list({*state_ingredient_ids, *[item.ingredient_id for item in items]})),
             )
         )
@@ -134,8 +135,8 @@ def _ingredient_rows(
     rows: list[dict[str, Any]] = []
 
     for item in items:
-        ingredient = item.ingredient or ingredients_by_id.get(item.ingredient_id)
-        if ingredient is None or ingredient.family_id != family_id:
+        ingredient = ingredients_by_id.get(item.ingredient_id)
+        if ingredient is None or ingredient.family_id != family_id or ingredient.archived_at is not None:
             continue
         if not tracks_quantity(ingredient):
             # Historical presence placeholders must not appear in overview.
@@ -245,7 +246,11 @@ def _food_rows(
     foods = list(
         db.scalars(
             select(Food)
-            .where(Food.family_id == family_id, Food.type.in_(READY_LIKE_FOOD_TYPES))
+            .where(
+                Food.family_id == family_id,
+                Food.type.in_(READY_LIKE_FOOD_TYPES),
+                Food.archived_at.is_(None),
+            )
             .order_by(Food.updated_at.desc(), Food.id)
         )
     )

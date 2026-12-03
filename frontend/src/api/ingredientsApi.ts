@@ -29,9 +29,10 @@ export type UpdateShoppingItemPayload = {
 };
 
 export const ingredientsApi = {
-  getIngredients: (params: { q?: string; limit?: number; offset?: number } = {}) => {
+  getIngredients: (params: { q?: string; include_archived?: boolean; limit?: number; offset?: number } = {}) => {
     const search = new URLSearchParams();
     if (params.q?.trim()) search.set('q', params.q.trim());
+    if (params.include_archived) search.set('include_archived', 'true');
     if (params.limit !== undefined) search.set('limit', String(params.limit));
     if (params.offset !== undefined) search.set('offset', String(params.offset));
     const suffix = search.size > 0 ? `?${search.toString()}` : '';
@@ -81,6 +82,16 @@ export const ingredientsApi = {
     request<Ingredient>(`/api/ingredients/${ingredientId}/tracking-mode`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  archiveIngredient: (ingredientId: string, expectedRowVersion: number) =>
+    request<Ingredient>(`/api/ingredients/${ingredientId}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_row_version: expectedRowVersion }),
+    }),
+  restoreIngredient: (ingredientId: string, expectedRowVersion: number) =>
+    request<Ingredient>(`/api/ingredients/${ingredientId}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_row_version: expectedRowVersion }),
     }),
   getInventory: (params: { q?: string } = {}) => {
     const search = new URLSearchParams();

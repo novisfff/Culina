@@ -274,8 +274,11 @@ export function EatRecipeTaskBody(props: {
   mealLogs: MealLog[];
   members?: Member[];
   isUpdatingRecipe?: boolean;
+  isArchivingRecipe?: boolean;
   isRevertingCookLog?: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
+  archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  restoreRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../../api/types/recipe').RevertRecipeCookLogResponse>;
   onClose: () => void;
   onCook: (foodId: string, recipeId: string) => void;
@@ -304,7 +307,7 @@ export function EatRecipeTaskBody(props: {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (props.mode !== 'edit') {
+    if (props.mode !== 'edit' || selectedCard?.recipe.archived_at) {
       if (seededKey !== null) setSeededKey(null);
       return;
     }
@@ -327,7 +330,7 @@ export function EatRecipeTaskBody(props: {
     );
   }
 
-  if (props.mode === 'edit') {
+  if (props.mode === 'edit' && !selectedCard.recipe.archived_at) {
     return (
       <EatRecipeEditTaskBody
         foodId={props.foodId}
@@ -386,6 +389,22 @@ export function EatRecipeTaskBody(props: {
           onShopping={() => undefined}
           onEdit={() => props.onEdit(props.recipeId)}
           onDelete={async () => undefined}
+          isArchivingRecipe={props.isArchivingRecipe}
+          onArchive={
+            props.archiveRecipe
+              ? async () => {
+                  await props.archiveRecipe?.(selectedCard.recipe.id, selectedCard.recipe.row_version);
+                  props.onClose();
+                }
+              : undefined
+          }
+          onRestore={
+            props.restoreRecipe
+              ? async () => {
+                  await props.restoreRecipe?.(selectedCard.recipe.id, selectedCard.recipe.row_version);
+                }
+              : undefined
+          }
           isRevertingCookLog={props.isRevertingCookLog}
           onRevertCookLog={props.revertRecipeCookLog}
         />

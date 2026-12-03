@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { Ingredient, InventoryItem, Recipe } from '../../api/types';
+import { isApiError } from '../../api/request';
 import { resolveAssetUrl } from '../../lib/assets';
 import { businessDateKey, calendarDaysBetweenDateKeys } from '../../lib/date';
 import { isActionableInventoryBatch } from '../../features/inventory/inventoryActionModel';
@@ -12,6 +13,7 @@ import {
 import {
   ActionButton,
   Badge,
+  ConfirmDialog,
   EmptyState,
   OptionChipGroup,
   SectionHeading,
@@ -46,6 +48,9 @@ type IngredientDetailViewProps = {
   onHandleAlert?: (ingredientId: string) => void;
   onUpdatePresenceAvailability?: (availability: PresenceQuickAvailability) => Promise<void>;
   isUpdatingPresence?: boolean;
+  onArchiveIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
+  onRestoreIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
+  isArchivingIngredient?: boolean;
   renderIcon: (name: string) => ReactNode;
   formatExpiryRuleLabel: (ingredient: Ingredient) => string;
   formatLowStockRuleLabel: (ingredient: Ingredient) => string;
@@ -94,6 +99,18 @@ function inventoryBatchPresentation(item: InventoryItem, referenceDate: string) 
 export function IngredientDetailView(props: IngredientDetailViewProps) {
   const { selectedIngredient } = props;
   const ingredient = selectedIngredient.ingredient;
+  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [isArchivePending, setIsArchivePending] = useState(false);
+
+  useEffect(() => {
+    setConfirmArchiveOpen(false);
+    setArchiveError(null);
+    setIsArchivePending(false);
+  }, [ingredient.id]);
+
+  const isArchived = Boolean(ingredient.archived_at);
+  const isArchiveBusy = Boolean(props.isArchivingIngredient || isArchivePending);
   const imageUrl = resolveAssetUrl(ingredient.image?.url);
   const tracksQuantity = tracksIngredientQuantity(ingredient);
   const activeBatchesCount = selectedIngredient.availableInventoryItems.length;
@@ -104,6 +121,46 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
     ? 'danger'
     : 'warning';
   const currentPresenceValue = resolvePresenceQuickValue(selectedIngredient);
+
+  async function handleConfirmArchive() {
+    if (!props.onArchiveIngredient || isArchiveBusy) return;
+    setArchiveError(null);
+    setIsArchivePending(true);
+    try {
+      await props.onArchiveIngredient(ingredient);
+      setConfirmArchiveOpen(false);
+    } catch (reason) {
+      const message =
+        isApiError(reason) && reason.detail
+          ? reason.detail
+          : reason instanceof Error && reason.message.trim()
+            ? reason.message
+            : '归档食材失败，请先清空库存或完成待买项后重试';
+      setArchiveError(message);
+      setConfirmArchiveOpen(false);
+    } finally {
+      setIsArchivePending(false);
+    }
+  }
+
+  async function handleRestore() {
+    if (!props.onRestoreIngredient || isArchiveBusy) return;
+    setArchiveError(null);
+    setIsArchivePending(true);
+    try {
+      await props.onRestoreIngredient(ingredient);
+    } catch (reason) {
+      const message =
+        isApiError(reason) && reason.detail
+          ? reason.detail
+          : reason instanceof Error && reason.message.trim()
+            ? reason.message
+            : '恢复食材失败，请刷新后重试';
+      setArchiveError(message);
+    } finally {
+      setIsArchivePending(false);
+    }
+  }
 
   return (
     <WorkspaceSubpageShell className={['ingredients-workspace-subpage ingredients-detail-page', props.inMobileDrawer ? 'is-mobile-drawer' : ''].filter(Boolean).join(' ')}>
@@ -123,6 +180,7 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
 
             <div className="ingredient-detail-title-line">
               <h2>{ingredient.name}</h2>
+              {isArchived ? <Badge>已归档</Badge> : null}
               <span className="ingredient-detail-category-chip">
                 {ingredient.category || '未分类食材'}
               </span>
@@ -139,60 +197,104 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
 
         <div className="ingredient-detail-header-side">
           <div className="ingredient-detail-primary-actions">
-            <button
-              className="ghost-button ingredient-detail-edit-action"
-              type="button"
-              onClick={() => props.openEditView(ingredient)}
-            >
-              <span className="ingredient-detail-button-icon" aria-hidden="true">
-                {props.renderIcon('edit')}
-              </span>
-              编辑食材信息
-            </button>
+            {isArchived ? (
+              props.onRestoreIngredient ? (
+                <ActionButton
+                  tone="primary"
+                  type="button"
+                  className="ingredient-detail-restore-action"
+                  disabled={isArchiveBusy}
+                  onClick={() => void handleRestore()}
+                >
+                  {isArchiveBusy ? '恢复中…' : '恢复食材'}
+                </ActionButton>
+              ) : null
+            ) : (
+              <>
+                <button
+                  className="ghost-button ingredient-detail-edit-action"
+                  type="button"
+                  onClick={() => props.openEditView(ingredient)}
+                >
+                  <span className="ingredient-detail-button-icon" aria-hidden="true">
+                    {props.renderIcon('edit')}
+                  </span>
+                  编辑食材信息
+                </button>
 
-            <button
-              className="solid-button ingredient-detail-restock-action"
-              type="button"
-              onClick={() => props.openInventoryOverlay(ingredient.id)}
-            >
-              <span className="ingredient-detail-button-icon" aria-hidden="true">
-                {props.renderIcon('plus')}
-              </span>
-              {tracksQuantity ? '补货' : '更新库存'}
-            </button>
+                <button
+                  className="solid-button ingredient-detail-restock-action"
+                  type="button"
+                  onClick={() => props.openInventoryOverlay(ingredient.id)}
+                >
+                  <span className="ingredient-detail-button-icon" aria-hidden="true">
+                    {props.renderIcon('plus')}
+                  </span>
+                  {tracksQuantity ? '补货' : '更新库存'}
+                </button>
 
-            {tracksQuantity ? (
-              <button
-                className="ghost-button ingredient-detail-consume-action"
-                type="button"
-                onClick={() => props.openConsumeOverlay(ingredient.id)}
-                disabled={isOutOfStock}
-              >
-                <span className="ingredient-detail-button-icon" aria-hidden="true">
-                  {props.renderIcon('check')}
-                </span>
-                快速记录用量
-              </button>
-            ) : null}
+                {tracksQuantity ? (
+                  <button
+                    className="ghost-button ingredient-detail-consume-action"
+                    type="button"
+                    onClick={() => props.openConsumeOverlay(ingredient.id)}
+                    disabled={isOutOfStock}
+                  >
+                    <span className="ingredient-detail-button-icon" aria-hidden="true">
+                      {props.renderIcon('check')}
+                    </span>
+                    快速记录用量
+                  </button>
+                ) : null}
 
-            <button
-              className="tertiary-button ingredient-detail-shopping-action"
-              type="button"
-              onClick={() =>
-                props.openShoppingOverlay({
-                  ingredient,
-                  reason: '库存偏低，准备补货',
-                })
-              }
-            >
-              <span className="ingredient-detail-button-icon" aria-hidden="true">
-                {props.renderIcon('shopping')}
-              </span>
-              加入采购清单
-            </button>
+                <button
+                  className="tertiary-button ingredient-detail-shopping-action"
+                  type="button"
+                  onClick={() =>
+                    props.openShoppingOverlay({
+                      ingredient,
+                      reason: '库存偏低，准备补货',
+                    })
+                  }
+                >
+                  <span className="ingredient-detail-button-icon" aria-hidden="true">
+                    {props.renderIcon('shopping')}
+                  </span>
+                  加入采购清单
+                </button>
+
+                {props.onArchiveIngredient ? (
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    className="ingredient-detail-archive-action"
+                    disabled={isArchiveBusy}
+                    onClick={() => setConfirmArchiveOpen(true)}
+                  >
+                    归档食材
+                  </ActionButton>
+                ) : null}
+              </>
+            )}
           </div>
         </div>
       </header>
+
+      {archiveError ? (
+        <div className="ingredient-detail-archive-error" role="alert">
+          <span>{archiveError}</span>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmArchiveOpen}
+        title={`归档「${ingredient.name}」？`}
+        description="归档后不会出现在默认食材库和库存列表中，历史记录仍会保留，随时可以恢复。"
+        confirmLabel="确认归档"
+        isSubmitting={isArchiveBusy}
+        onCancel={() => setConfirmArchiveOpen(false)}
+        onConfirm={() => void handleConfirmArchive()}
+      />
 
       {/* 2. Hero Section */}
       <article className="ingredient-detail-hero">
@@ -280,7 +382,7 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
                 : '这类常备调料仅记录家里有没有，可直接切换状态。'
             }
           />
-          {!tracksQuantity && props.onUpdatePresenceAvailability ? (
+          {!tracksQuantity && !isArchived && props.onUpdatePresenceAvailability ? (
             <div className="ingredient-detail-presence-switcher">
               <div className="ingredient-detail-presence-head">
                 <strong>当前库存状态</strong>

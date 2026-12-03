@@ -29,7 +29,7 @@ export function MealDetailPreview(props: MealDetailPreviewProps) {
     return {
       id: entry.id,
       name: entry.food_name || food?.name || '未命名食物',
-      cover: food?.images[0] ?? null,
+      cover: food?.images[0] ?? entry.food_cover ?? null,
     };
   });
 

@@ -32,8 +32,13 @@ export type FoodWorkspaceDetailOverlayProps = {
   recipeCards: ReturnType<typeof buildRecipeCards>;
   todayDate: string;
   isQuickAdding?: boolean;
+  isArchiving?: boolean;
+  isRestoreLoading?: boolean;
+  restoreUnavailableMessage?: string | null;
   onClose: DrawerProps['onClose'];
   onEdit: DrawerProps['onEdit'];
+  onArchive?: DrawerProps['onArchive'];
+  onRestore?: DrawerProps['onRestore'];
   onEditRecipe: DrawerProps['onEditRecipe'];
   onOpenPlanDialog: DrawerProps['onOpenPlanDialog'];
   onStartCook: DrawerProps['onStartCook'];
@@ -66,6 +71,9 @@ export function FoodWorkspaceDetailOverlay(props: FoodWorkspaceDetailOverlayProp
     inventoryConfirmation={isReadyLikeFood(food) ? getFoodInventoryConfirmation(food, props.todayDate) : null}
     isOutsideFood={isOutsideFood(food)}
     isQuickAdding={props.isQuickAdding}
+    isArchiving={props.isArchiving}
+    isRestoreLoading={props.isRestoreLoading}
+    restoreUnavailableMessage={props.restoreUnavailableMessage}
     isReadyLikeFood={isReadyLikeFood(food)}
     normalizedType={normalizedType}
     recipe={recipe}
@@ -79,6 +87,8 @@ export function FoodWorkspaceDetailOverlay(props: FoodWorkspaceDetailOverlayProp
     getSecondaryFoodActionLabel={getSecondaryFoodActionLabel}
     onClose={props.onClose}
     onEdit={props.onEdit}
+    onArchive={props.onArchive}
+    onRestore={props.onRestore}
     onEditRecipe={props.onEditRecipe}
     onOpenPlanDialog={props.onOpenPlanDialog}
     onStartCook={props.onStartCook}

@@ -77,8 +77,16 @@ export function EatFoodTaskBody(props: {
   foods: Food[];
   isQuickAdding?: boolean;
   isSavingFood?: boolean;
+  isArchivingFood?: boolean;
+  isArchivingRecipe?: boolean;
+  isRecipesFallbackLoading?: boolean;
+  isRecipesFallbackError?: boolean;
   isUpdatingPlan?: boolean;
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<unknown>;
+  archiveFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
+  restoreFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
+  archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  restoreRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   createFoodPlanItem: (payload: {
     food_id: string;
     plan_date: string;
@@ -297,6 +305,49 @@ export function EatFoodTaskBody(props: {
         getSecondaryFoodActionLabel={getSecondaryFoodActionLabel}
         onClose={props.onClose}
         onEdit={openEditor}
+        onArchive={
+          props.food.recipe_id
+            ? (recipe && props.archiveRecipe
+                ? async () => {
+                    await props.archiveRecipe?.(recipe.id, recipe.row_version);
+                    props.onClose();
+                  }
+                : undefined)
+            : (props.archiveFood
+                ? async (food) => {
+                    await props.archiveFood?.(food.id, food.row_version);
+                    props.onClose();
+                  }
+                : undefined)
+        }
+        onRestore={
+          props.food.recipe_id
+            ? (recipe && props.restoreRecipe
+                ? async () => {
+                    await props.restoreRecipe?.(recipe.id, recipe.row_version);
+                  }
+                : undefined)
+            : (props.restoreFood
+                ? async (food) => {
+                    await props.restoreFood?.(food.id, food.row_version);
+                  }
+                : undefined)
+        }
+        isArchiving={Boolean(props.isArchivingFood || props.isArchivingRecipe)}
+        isRestoreLoading={Boolean(
+          props.food.archived_at
+          && props.food.recipe_id
+          && !recipe
+          && props.isRecipesFallbackLoading
+        )}
+        restoreUnavailableMessage={
+          props.food.archived_at
+          && props.food.recipe_id
+          && !recipe
+          && props.isRecipesFallbackError
+            ? '关联做法加载失败，请关闭后重试查看已归档内容。'
+            : null
+        }
         onEditRecipe={props.onEditRecipe}
         onOpenPlanDialog={() => {
           setPlanError(null);

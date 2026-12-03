@@ -17,6 +17,7 @@ from app.models.domain import Food, MealLog, Recipe
 from app.repos.media import get_food_media_map
 from app.schemas.foods import (
     CreateFoodRequest,
+    FoodArchiveRequest,
     FoodOut,
     FoodRecommendationsOut,
     FoodStockChangeOut,
@@ -52,6 +53,13 @@ from app.services.meal_log_foods import is_food_recommendation_eligible
 from app.services.meal_log_writes import collect_food_ratings
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_food
+from app.services.soft_archive import (
+    SoftArchiveConflictError,
+    SoftArchiveNotFoundError,
+    archive_food as archive_food_record,
+    restore_food as restore_food_record,
+    soft_archive_conflict_detail,
+)
 
 router = APIRouter(tags=["foods"])
 
@@ -354,7 +362,7 @@ def recommend_foods(
     foods = list(
         db.scalars(
             select(Food)
-            .where(Food.family_id == membership.family_id)
+            .where(Food.family_id == membership.family_id, Food.archived_at.is_(None))
             .options(
                 selectinload(Food.recipe).selectinload(Recipe.ingredient_items),
                 selectinload(Food.recipe).selectinload(Recipe.steps),
@@ -455,9 +463,29 @@ def recommend_foods(
     }
 
 
+def _food_matches_query(food: Food, query_lower: str) -> bool:
+    haystack = " ".join(
+        part
+        for part in (
+            food.name,
+            food.category,
+            food.source_name,
+            food.purchase_source,
+            food.scene,
+            food.notes,
+            food.routine_note,
+            *(food.flavor_tags or []),
+            *(food.scene_tags or []),
+        )
+        if part
+    ).lower()
+    return query_lower in haystack
+
+
 @router.get("/api/foods", response_model=list[FoodOut])
 def list_foods(
     q: str = Query(default="", max_length=100),
+    include_archived: bool = Query(default=False),
     limit: int | None = Query(default=None, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     auth: tuple = Depends(get_current_auth),
@@ -466,8 +494,8 @@ def list_foods(
     user, membership = auth
     query = q.strip()
     if query:
-        search_limit = limit or 100
-        search_offset = offset if limit is not None else 0
+        search_limit = max(100, offset + (limit or 100)) if include_archived else (limit or 100)
+        search_offset = 0 if include_archived else (offset if limit is not None else 0)
         search_result = hybrid_search(
             db,
             family_id=membership.family_id,
@@ -478,13 +506,36 @@ def list_foods(
             offset=search_offset,
         )
         ids = [item.entity_id for item in search_result.items if item.entity_type == "food"]
-        if not ids:
-            return []
-        foods_by_id = {
-            item.id: item
-            for item in db.scalars(select(Food).where(Food.family_id == membership.family_id, Food.id.in_(ids)))
-        }
+        foods_by_id: dict[str, Food] = {}
+        if ids:
+            stmt = select(Food).where(Food.family_id == membership.family_id, Food.id.in_(ids))
+            if not include_archived:
+                stmt = stmt.where(Food.archived_at.is_(None))
+            foods_by_id = {item.id: item for item in db.scalars(stmt)}
         foods = [foods_by_id[item_id] for item_id in ids if item_id in foods_by_id]
+        if include_archived:
+            query_lower = query.lower()
+            archived_rows = list(
+                db.scalars(
+                    select(Food)
+                    .where(
+                        Food.family_id == membership.family_id,
+                        Food.archived_at.is_not(None),
+                    )
+                    .order_by(Food.updated_at.desc(), Food.id)
+                )
+            )
+            foods.extend(
+                item
+                for item in archived_rows
+                if item.id not in foods_by_id and _food_matches_query(item, query_lower)
+            )
+            if offset:
+                foods = foods[offset:]
+            if limit is not None:
+                foods = foods[:limit]
+        if not foods:
+            return []
         media_map = get_food_media_map(
             db,
             family_id=membership.family_id,
@@ -498,6 +549,8 @@ def list_foods(
         ]
 
     statement = select(Food).where(Food.family_id == membership.family_id)
+    if not include_archived:
+        statement = statement.where(Food.archived_at.is_(None))
     statement = statement.order_by(Food.updated_at.desc(), Food.id)
     if limit is not None:
         statement = statement.offset(offset).limit(limit)
@@ -828,3 +881,75 @@ def dispose_food_stock(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
     return response_payload
+
+
+@router.post("/api/foods/{food_id}/archive", response_model=FoodOut)
+def archive_food(
+    food_id: str,
+    payload: FoodArchiveRequest,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    try:
+        food = archive_food_record(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
+        )
+    except SoftArchiveNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
+    except SoftArchiveConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=soft_archive_conflict_detail(exc),
+        ) from exc
+    _commit_food_session(db)
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
+    return serialize_food(food, media_map, stock_summary=stock_summary)
+
+
+@router.post("/api/foods/{food_id}/restore", response_model=FoodOut)
+def restore_food(
+    food_id: str,
+    payload: FoodArchiveRequest,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    try:
+        food = restore_food_record(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
+        )
+    except SoftArchiveNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
+    except SoftArchiveConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=soft_archive_conflict_detail(exc),
+        ) from exc
+    _commit_food_session(db)
+    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
+    return serialize_food(food, media_map, stock_summary=stock_summary)

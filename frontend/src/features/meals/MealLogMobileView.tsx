@@ -42,7 +42,7 @@ export function buildMealTimelineRowModel(args: {
   membersById: Map<string, Member>;
 }): MealTimelineRowModel {
   const foodCovers = args.meal.food_entries.map(
-    (entry) => args.foodsById.get(entry.food_id)?.images?.[0] ?? null,
+    (entry) => args.foodsById.get(entry.food_id)?.images?.[0] ?? entry.food_cover ?? null,
   );
   const preview = selectMealPreviewMedia({
     mealPhotos: args.meal.photos,
@@ -51,7 +51,7 @@ export function buildMealTimelineRowModel(args: {
   const foods = args.meal.food_entries.map((entry) => ({
     id: entry.id,
     name: entry.food_name,
-    cover: args.foodsById.get(entry.food_id)?.images?.[0] ?? null,
+    cover: args.foodsById.get(entry.food_id)?.images?.[0] ?? entry.food_cover ?? null,
   }));
   const extraPhotoCount = Math.max(0, args.meal.photos.length - 1);
   const recorderId = args.meal.created_by ?? args.meal.updated_by ?? null;

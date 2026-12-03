@@ -42,6 +42,7 @@ class FoodOut(BaseModel):
     unit_conversions: list[IngredientUnitConversion] = Field(default_factory=list)
     favorite: bool
     recipe_id: str | None = None
+    archived_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     created_by: str | None = None
@@ -161,3 +162,14 @@ class UpdateFoodRequest(CreateFoodRequest):
 class UpdateFoodFavoriteRequest(BaseModel):
     favorite: bool
     expected_row_version: int = Field(ge=1)
+
+
+class FoodArchiveRequest(BaseModel):
+    expected_row_version: int = Field(ge=1)
+
+    @field_validator("expected_row_version", mode="before")
+    @classmethod
+    def _reject_bool_row_version(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("版本号必须是大于等于 1 的整数")
+        return value

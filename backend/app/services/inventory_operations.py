@@ -181,6 +181,11 @@ def create_food_inventory_batch(
     """Create one concrete InventoryItem(target_type='food') batch under a locked Food."""
     if not already_locked:
         food = _lock_parent_food(db, family_id=family_id, food=food)
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再操作库存",
+            code="food_archived",
+        )
     if not is_food_stock_managed(food):
         raise ValueError("只有成品、速食和包装食品支持食物库存操作")
     if quantity is None or quantity <= 0:
@@ -344,6 +349,11 @@ def consume_food_inventory(
     """Consume Food stock across InventoryItem(target_type='food') batches in FEFO order."""
     if not already_locked:
         food = _lock_parent_food(db, family_id=family_id, food=food)
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再操作库存",
+            code="food_archived",
+        )
     if not is_food_stock_managed(food):
         raise ValueError("只有成品、速食和包装食品支持食物库存操作")
     if quantity is None or quantity <= 0:
@@ -486,6 +496,11 @@ def dispose_food_inventory_quantity(
         raise ValueError("请填写处理原因")
     if not already_locked:
         food = _lock_parent_food(db, family_id=family_id, food=food)
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再操作库存",
+            code="food_archived",
+        )
     if not is_food_stock_managed(food):
         raise ValueError("只有成品、速食和包装食品支持食物库存操作")
 
@@ -675,6 +690,11 @@ def create_inventory_batch(
 ) -> InventoryItem:
     if not already_locked:
         ingredient = _lock_parent_ingredient(db, family_id=family_id, ingredient=ingredient)
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再操作库存",
+            code="ingredient_archived",
+        )
     if not tracks_quantity(ingredient):
         raise PresenceStateRequiredError()
     if quantity is None:
@@ -759,6 +779,11 @@ def consume_ingredient_inventory(
 ) -> dict:
     if not already_locked:
         ingredient = _lock_parent_ingredient(db, family_id=family_id, ingredient=ingredient)
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再操作库存",
+            code="ingredient_archived",
+        )
     if not tracks_quantity(ingredient):
         raise PresenceStateRequiredError()
 
@@ -906,6 +931,11 @@ def dispose_inventory_quantity(
             expected_row_version,
             entity_type="inventory_item",
             entity_id=item.id,
+        )
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再处理库存",
+            code="ingredient_archived",
         )
 
     if not tracks_quantity(ingredient):

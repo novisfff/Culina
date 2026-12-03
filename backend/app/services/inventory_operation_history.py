@@ -1050,6 +1050,15 @@ def _collect_lock_ids(lines: list[InventoryOperationLine]) -> tuple[set[str], se
             food_ids.add(line.entity_id)
         elif line.entity_type == InventoryOperationEntityType.SHOPPING_LIST_ITEM:
             shopping_item_ids.add(line.entity_id)
+            for snap in (line.before_snapshot, line.after_snapshot):
+                if not isinstance(snap, dict):
+                    continue
+                snap_ingredient_id = snap.get("ingredient_id")
+                if isinstance(snap_ingredient_id, str) and snap_ingredient_id:
+                    ingredient_ids.add(snap_ingredient_id)
+                snap_food_id = snap.get("food_id")
+                if isinstance(snap_food_id, str) and snap_food_id:
+                    food_ids.add(snap_food_id)
     return ingredient_ids, food_ids, state_ingredient_ids, inventory_item_ids, shopping_item_ids
 
 
@@ -1305,6 +1314,23 @@ def revert_inventory_operation(
             assert shopping is not None
             if line.before_snapshot is None:
                 raise _conflict("operation_not_revertible", "缺少恢复快照，无法撤销")
+            if not bool(line.before_snapshot.get("done", False)):
+                snap_ing_id = line.before_snapshot.get("ingredient_id")
+                if isinstance(snap_ing_id, str) and snap_ing_id:
+                    parent_ing = locked.ingredients.get(snap_ing_id)
+                    if parent_ing is not None and parent_ing.archived_at is not None:
+                        raise _conflict(
+                            "ingredient_archived",
+                            f"食材“{parent_ing.name}”已归档，无法撤销并重启其采购项",
+                        )
+                snap_food_id = line.before_snapshot.get("food_id")
+                if isinstance(snap_food_id, str) and snap_food_id:
+                    parent_food = locked.foods.get(snap_food_id)
+                    if parent_food is not None and parent_food.archived_at is not None:
+                        raise _conflict(
+                            "food_archived",
+                            f"食物“{parent_food.name}”已归档，无法撤销并重启其采购项",
+                        )
             _restore_shopping(shopping, line.before_snapshot, user_id=user_id)
             continue
 
