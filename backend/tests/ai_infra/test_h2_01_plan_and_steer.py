@@ -691,3 +691,400 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
         )
         self.assertEqual(r_closed.status_code, 409)
         self.assertEqual(r_closed.json()["detail"]["code"], "run_not_steerable")
+
+    def test_plan_progress_guidance_in_prompts_and_tool_definitions(self) -> None:
+        from app.ai.runtime.tooling import chat_tool_definition_to_model_tool
+        from app.ai.skills.base import SkillContext
+        from app.ai.skills.registry import build_workspace_skill_registry
+        from app.ai.tools.base import ToolContext
+        from app.ai.tools.executor import ToolExecutor
+        from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
+        from app.ai.workflows.orchestrator.profiles import COOKING_ASSISTANT_PROFILE, MAIN_WORKSPACE_PROFILE
+        from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
+
+        from ._support import prompt_contract_metadata
+
+        registry = build_workspace_tool_registry()
+        plan_tool = registry.get("plan.update")
+        submit_tool = registry.get("changeset.submit")
+        self.assertIn("changeset.submit", plan_tool.description)
+        self.assertIn("completed", plan_tool.description)
+        self.assertIn("in_progress", plan_tool.description)
+        step_props = plan_tool.input_schema["properties"]["steps"]["items"]["properties"]
+        self.assertIn("in_progress", step_props["status"]["description"])
+        self.assertIn("plan.update", submit_tool.description)
+        self.assertIn("$ref", submit_tool.description)
+        self.assertTrue(chat_tool_definition_to_model_tool(plan_tool, strict=True)["function"].get("strict"))
+        self.assertTrue(chat_tool_definition_to_model_tool(submit_tool, strict=True)["function"].get("strict"))
+
+        assembler = ContextAssembler(SkillInjectionManager(build_workspace_skill_registry()))
+        with self.SessionLocal() as db:
+            executor = ToolExecutor(
+                registry,
+                ToolContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-prompt-check",
+                    run_id="run-prompt-check",
+                ),
+            )
+            main_context = SkillContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-prompt-check",
+                run_id="run-prompt-check",
+                conversation=[],
+                current_message="帮我规划并建档",
+                tool_executor=executor,
+                orchestrator_profile=MAIN_WORKSPACE_PROFILE.to_state(),
+            )
+            main_prompt = assembler.system_prompt(main_context, [])
+            main_metadata = prompt_contract_metadata(main_prompt)
+            self.assertTrue(main_metadata["includePlanProgressContract"])
+            self.assertIn("调用 changeset.submit", main_prompt)
+            self.assertIn("绝不将未获用户批准的正式写入标为 completed", main_prompt)
+
+            cook_context = SkillContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-prompt-check",
+                run_id="run-prompt-check",
+                conversation=[],
+                current_message="这一步火候怎么看",
+                tool_executor=executor,
+                quick_task="cooking_assistant",
+                orchestrator_profile=COOKING_ASSISTANT_PROFILE.to_state(),
+            )
+            cook_prompt = assembler.system_prompt(cook_context, ["cooking_assistant"])
+            cook_metadata = prompt_contract_metadata(cook_prompt)
+            self.assertFalse(cook_metadata["includePlanProgressContract"])
+            self.assertNotIn("绝不将未获用户批准的正式写入标为 completed", cook_prompt)
+
+    def test_plan_progress_reminder_on_staging_changeset_and_same_turn_submit(self) -> None:
+        import json as _json
+
+        provider = _ScriptedSingleTurn(
+            [
+                _tool_turn(
+                    (
+                        "call_plan_init",
+                        "plan.update",
+                        {
+                            "title": "新建白味噌并加入待买",
+                            "steps": [
+                                {"id": "s1", "label": "核查现有食材与待买清单", "status": "in_progress"},
+                                {"id": "s2", "label": "起草并暂存食材与待买草稿", "status": "pending"},
+                                {"id": "s3", "label": "提交组合方案单待你确认执行", "status": "pending"},
+                            ],
+                        },
+                    ),
+                    (
+                        "call_inject_skills",
+                        "skill.inject",
+                        {"skills": ["ingredient_profile"]},
+                    ),
+                ),
+                _tool_turn(
+                    (
+                        "call_stage_ing",
+                        "ingredient_profile.create_draft",
+                        {
+                            "stageInChangeset": True,
+                            "tempRefKey": "ing_white_miso",
+                            "draft": {
+                                "draftType": "ingredient_profile",
+                                "schemaVersion": "ingredient_profile.v1",
+                                "action": "create",
+                                "payload": {
+                                    "name": "白味噌",
+                                    "category": "调味",
+                                    "default_unit": "g",
+                                    "quantity_tracking_mode": "track_quantity",
+                                    "default_storage": "冷藏",
+                                    "default_expiry_mode": "none",
+                                },
+                            },
+                        },
+                    ),
+                ),
+                _tool_turn(
+                    (
+                        "call_plan_before_submit",
+                        "plan.update",
+                        {
+                            "title": "新建白味噌并加入待买",
+                            "steps": [
+                                {"id": "s1", "label": "核查现有食材与待买清单", "status": "completed"},
+                                {
+                                    "id": "s2",
+                                    "label": "起草并暂存食材与待买草稿",
+                                    "status": "completed",
+                                    "detail": "已暂存待确认",
+                                },
+                                {
+                                    "id": "s3",
+                                    "label": "提交组合方案单待你确认执行",
+                                    "status": "in_progress",
+                                    "detail": "等待你确认执行",
+                                },
+                            ],
+                        },
+                    ),
+                    (
+                        "call_submit_cs",
+                        "changeset.submit",
+                        {"title": "白味噌建档方案"},
+                    ),
+                ),
+            ]
+        )
+
+        with patch_ai_workspace_provider(provider):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={"message": "帮我建一个白味噌食材档案，按组合方案单提交确认"},
+            )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            data = resp.json()
+
+        self.assertEqual(data["run"]["status"], "waiting_approval")
+        run_id = data["run"]["id"]
+
+        # Turn 3 received the staged draft tool output containing planReminder.
+        self.assertGreaterEqual(len(provider.calls), 3)
+        turn3_tool_messages = [
+            msg for msg in provider.calls[2].messages if msg.get("role") == "tool" and msg.get("tool_call_id") == "call_stage_ing"
+        ]
+        self.assertEqual(len(turn3_tool_messages), 1)
+        staged_output = _json.loads(str(turn3_tool_messages[0]["content"]))
+        self.assertTrue(staged_output.get("staged"))
+        self.assertIn("已完成 0/3 步", str(staged_output.get("planReminder") or ""))
+        self.assertIn("changeset.submit", str(staged_output.get("planReminder") or ""))
+
+        # Same-turn [plan.update, changeset.submit] persisted BOTH the updated plan_progress part and execution_state.
+        plan_parts = [p for p in data["message"]["parts"] if p.get("type") == "plan_progress"]
+        self.assertEqual(len(plan_parts), 1)
+        self.assertEqual(plan_parts[0]["plan"]["completedCount"], 2)
+        self.assertEqual(plan_parts[0]["plan"]["totalCount"], 3)
+        self.assertEqual(plan_parts[0]["plan"]["steps"][2]["status"], "in_progress")
+
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            assert run is not None
+            self.assertEqual((run.execution_state or {}).get("planState", {}).get("completedCount"), 2)
+            # Because planReminder was already attached to the staged receipt, no duplicate system_note was emitted.
+            plan_notes = list(
+                db.scalars(
+                    select(AIRunTapeEntry).where(
+                        AIRunTapeEntry.run_id == run_id,
+                        AIRunTapeEntry.entry_type == "system_note",
+                    )
+                )
+            )
+            self.assertFalse(
+                any((entry.content_json or {}).get("code") == "plan_progress_reminder" for entry in plan_notes)
+            )
+
+        # Without an active plan, staging a draft must NOT emit planReminder.
+        no_plan_provider = _ScriptedSingleTurn(
+            [
+                _tool_turn(("call_inj_2", "skill.inject", {"skills": ["ingredient_profile"]})),
+                _tool_turn(
+                    (
+                        "call_stage_no_plan",
+                        "ingredient_profile.create_draft",
+                        {
+                            "stageInChangeset": True,
+                            "tempRefKey": "ing_red_miso",
+                            "draft": {
+                                "draftType": "ingredient_profile",
+                                "schemaVersion": "ingredient_profile.v1",
+                                "action": "create",
+                                "payload": {
+                                    "name": "红味噌",
+                                    "category": "调味",
+                                    "default_unit": "g",
+                                    "quantity_tracking_mode": "track_quantity",
+                                    "default_storage": "冷藏",
+                                    "default_expiry_mode": "none",
+                                },
+                            },
+                        },
+                    ),
+                ),
+                _tool_turn(("call_submit_no_plan", "changeset.submit", {"title": "红味噌建档"})),
+            ]
+        )
+        with patch_ai_workspace_provider(no_plan_provider):
+            resp2 = self.client.post(
+                "/api/ai/chat",
+                json={"message": "帮我建一个红味噌食材档案"},
+            )
+            self.assertEqual(resp2.status_code, 200, resp2.text)
+        no_plan_tool_msgs = [
+            msg
+            for msg in no_plan_provider.calls[2].messages
+            if msg.get("role") == "tool" and msg.get("tool_call_id") == "call_stage_no_plan"
+        ]
+        self.assertEqual(len(no_plan_tool_msgs), 1)
+        self.assertNotIn("planReminder", _json.loads(str(no_plan_tool_msgs[0]["content"])))
+
+    def test_stale_plan_emits_single_system_note_after_consecutive_progress_steps(self) -> None:
+        with self.SessionLocal() as db:
+            conv = AIConversation(
+                id="conv-plan-stale",
+                family_id=self.family.id,
+                owner_user_id=self.user.id,
+                visibility=AIConversationVisibility.PRIVATE,
+                mode=AiMode.RECOMMENDATION,
+                prompt="帮我做五天晚餐分析",
+                response="",
+                created_by=self.user.id,
+            )
+            run = AIAgentRun(
+                id="run-plan-stale",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_orchestrator",
+                feature_key="ai_workspace_chat",
+                intent="meal_plan",
+                status="running",
+                model="h2-01-steer-model",
+                execution_state={},
+                created_by=self.user.id,
+            )
+            db.add_all([conv, run])
+            db.commit()
+            lease = claim_execution(
+                db,
+                family_id=self.family.id,
+                run_id=run.id,
+            )
+            db.commit()
+
+        from app.ai.tools.base import ToolDefinition
+
+        fake_read_tool = ToolDefinition(
+            name="kitchen.read_planning_snapshot",
+            display_name="家庭规划快照",
+            description="读取快照",
+            permission="ai:read",
+            side_effect="read",
+            input_schema={"type": "object", "properties": {"tag": {"type": "string"}}},
+            output_schema={"type": "object"},
+            handler=lambda _ctx, _payload: {},
+        )
+        plan_tool = build_workspace_tool_registry().get("plan.update")
+
+        provider = _ScriptedSingleTurn(
+            [
+                # Step 1: start plan (0/2)
+                _tool_turn(
+                    (
+                        "c1",
+                        "plan.update",
+                        {
+                            "title": "五天分析",
+                            "steps": [
+                                {"id": "s1", "label": "核查库存", "status": "in_progress"},
+                                {"id": "s2", "label": "输出建议", "status": "pending"},
+                            ],
+                        },
+                    ),
+                ),
+                # Step 2: first novel read -> planStaleSteps becomes 1 (no reminder yet)
+                _tool_turn(("c2", "kitchen.read_planning_snapshot", {"tag": "a"})),
+                # Step 3: failed tool call -> no progress, must NOT increment planStaleSteps
+                _tool_turn(("c3", "kitchen.read_planning_snapshot", {"tag": "fail"})),
+                # Step 4: second novel read -> planStaleSteps hits 2 -> emits plan_progress_reminder system_note
+                _tool_turn(("c4", "kitchen.read_planning_snapshot", {"tag": "b"})),
+                # Step 5: model receives reminder and finishes plan.update (2/2)
+                _tool_turn(
+                    (
+                        "c5",
+                        "plan.update",
+                        {
+                            "title": "五天分析",
+                            "steps": [
+                                {"id": "s1", "label": "核查库存", "status": "completed"},
+                                {"id": "s2", "label": "输出建议", "status": "completed"},
+                            ],
+                        },
+                    ),
+                ),
+                # Step 6: final text
+                _text_turn("已完成五天晚餐分析。"),
+            ]
+        )
+
+        def _tool_handler(name: str, args: dict[str, Any], _call_id: str | None = None) -> dict[str, Any]:
+            if name == "plan.update":
+                steps = list(args["steps"])
+                completed = sum(1 for s in steps if s["status"] == "completed")
+                return {
+                    "partId": "plan:run-plan-stale",
+                    "plan": {
+                        "title": args.get("title") or "",
+                        "steps": steps,
+                        "completedCount": completed,
+                        "totalCount": len(steps),
+                        "updatedAt": datetime.now(UTC).isoformat(),
+                    },
+                }
+            if args.get("tag") == "fail":
+                return {"error": "temporary_failure"}
+            return {"ok": True, "tag": args.get("tag")}
+
+        engine = AgentLoopEngine(
+            session_factory=self.SessionLocal,
+            provider=provider,
+            lease=lease,
+            family_id=self.family.id,
+            run_id="run-plan-stale",
+            conversation_id="conv-plan-stale",
+            system_prompt_builder=lambda _state: "system",
+            user_input_builder=lambda _state: "帮我做五天晚餐分析",
+            tools_provider=lambda _state: [plan_tool, fake_read_tool],
+            tool_handler=_tool_handler,
+            soft_step_limit=10,
+            hard_step_limit=12,
+        )
+        try:
+            loop_result = engine.run()
+        finally:
+            with self.SessionLocal() as db:
+                release_execution(db, lease=lease)
+                db.commit()
+
+        self.assertEqual(loop_result.status, "completed")
+        self.assertEqual(loop_result.execution_state.get("planState", {}).get("completedCount"), 2)
+        self.assertNotIn("planStaleSteps", loop_result.execution_state)
+
+        # Turn 4 (after Step 3 failed call) must NOT have received the reminder yet.
+        turn4_user_texts = [
+            str(m.get("content") or "") for m in provider.calls[3].messages if m.get("role") == "user"
+        ]
+        self.assertFalse(any("已连续多步未更新" in text for text in turn4_user_texts))
+
+        # Turn 5 (after Step 4 second novel read) MUST have received the plan_progress_reminder system_note!
+        turn5_user_texts = [
+            str(m.get("content") or "") for m in provider.calls[4].messages if m.get("role") == "user"
+        ]
+        self.assertTrue(any("已连续多步未更新" in text and "0/2" in text for text in turn5_user_texts))
+
+        with self.SessionLocal() as db:
+            reminder_notes = [
+                entry
+                for entry in db.scalars(
+                    select(AIRunTapeEntry).where(
+                        AIRunTapeEntry.run_id == "run-plan-stale",
+                        AIRunTapeEntry.entry_type == "system_note",
+                    )
+                )
+                if (entry.content_json or {}).get("code") == "plan_progress_reminder"
+            ]
+            self.assertEqual(len(reminder_notes), 1)
+            self.assertEqual(reminder_notes[0].step_index, 4)

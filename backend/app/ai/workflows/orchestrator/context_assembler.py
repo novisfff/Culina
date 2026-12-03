@@ -276,6 +276,7 @@ class ContextAssembler:
             profile_state=profile_state,
             include_catalog_records=capability_policy.exposes_catalog_records(),
             include_dynamic_injection_contract=capability_policy.exposes_dynamic_injection_contract(),
+            include_plan_progress_contract="plan.update" in capability_policy.base_tools,
             include_draft_contract=include_draft_contract,
             include_allowed_draft_types=include_draft_contract,
             include_injected_skill_records=capability_policy.exposes_dynamic_injection_contract(),
