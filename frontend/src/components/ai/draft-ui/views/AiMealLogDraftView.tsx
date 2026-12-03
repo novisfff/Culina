@@ -19,6 +19,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 const MEAL_TYPE_OPTIONS = [
   { value: 'breakfast', label: '早餐' },
@@ -109,23 +110,19 @@ function actionLabel(action: string) {
 
 function statusTitle(status: AiApprovalRequest['status'], action: string) {
   const label = actionLabel(action);
-  if (status === 'approved') return `${label}餐食记录已确认`;
-  if (status === 'rejected') return '这条餐食记录没有保存';
-  if (status === 'expired') return '这份餐食记录草稿已过期';
-  return `${label}餐食记录`;
+  if (status === 'pending') return `${label}餐食记录`;
+  return resolveDraftStatusCopy(status, {
+    approved: `${label}餐食记录已确认`,
+    rejected: '这条餐食记录没有保存',
+    expired: '这份餐食记录草稿已过期',
+    cancelled: '这份餐食记录草稿已取消',
+  });
 }
 
 function pendingTitle(action: string) {
   if (action === 'update_details') return '补充餐食记录';
   if (action === 'rate_food') return '更新餐食评分';
   return '待确认餐食记录';
-}
-
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
 }
 
 export function AiMealLogDraftView(props: {
@@ -177,7 +174,7 @@ export function AiMealLogDraftView(props: {
 
   const renderResolvedSummary = (record: Record<string, unknown>, recordAction: string) => (
     <AiDraftResolvedSummary
-      status={resolvedStatus(props.status)}
+      status={normalizeDraftResolvedStatus(props.status)}
       title={statusTitle(props.status, recordAction)}
       summary={[asText(record.date), mealTypeLabel(record.mealType)].filter(Boolean).join(' · ') || '餐食记录'}
       className="ai-meal-log-summary-card"

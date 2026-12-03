@@ -8,6 +8,7 @@ import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftResolvedSummary } from './draft-ui/AiDraftResolvedSummary';
 import { AiDraftSection } from './draft-ui/AiDraftSection';
 import { AiDraftSummaryCard } from './draft-ui/AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from './draft-ui/aiDraftStatusModel';
 import {
   groupInventoryIntakeItems,
   intakeDateSourceLabel,
@@ -35,18 +36,13 @@ type AiInventoryIntakeApprovalProps = {
   onChange: (draft: InventoryIntakeDraft) => void;
 };
 
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
-}
-
 function resolvedTitle(status: string) {
-  if (status === 'approved') return '库存已确认';
-  if (status === 'rejected') return '本次库存未保存';
-  if (status === 'expired') return '本次库存建议已过期';
-  return '本次库存建议已处理';
+  return resolveDraftStatusCopy(status, {
+    approved: '库存已确认',
+    rejected: '本次库存未保存',
+    expired: '本次库存建议已过期',
+    cancelled: '本次库存建议已取消',
+  });
 }
 
 const STORAGE_LOCATION_OPTIONS = INVENTORY_STORAGE_PRESETS.map((storage) => ({
@@ -356,13 +352,15 @@ export function AiInventoryIntakeApproval({
   const overviewItems = [
     { label: '记录日期', value: draft.intakeDate || '未填写' },
     { label: '日期依据', value: intakeDateSourceLabel(String(draft.intakeDateSource)) },
-    { label: '待确认', value: `${activeCount} 项` },
+    { label: status === 'pending' ? '待确认' : '涉及条目', value: `${activeCount} 项` },
     { label: '采购清单内容', value: `${groups.shopping.length} 项` },
     { label: '直接加入库存', value: `${groups.direct.length} 项` },
     { label: '已忽略', value: `${groups.ignored.length} 项` },
   ];
 
   if (status !== 'pending') {
+    const resolved = normalizeDraftResolvedStatus(status);
+    const isApproved = resolved === 'approved';
     const resolvedGroup = (
       title: string,
       description: string,
@@ -388,9 +386,14 @@ export function AiInventoryIntakeApproval({
     return (
       <section className="ai-inventory-intake-editor" aria-label="确认库存更新内容">
         <AiDraftResolvedSummary
-          status={resolvedStatus(status)}
+          status={resolved}
           title={resolvedTitle(status)}
-          summary="保留本次库存更新范围与结果，方便后续核对。"
+          summary={resolveDraftStatusCopy(status, {
+            approved: '已按确认内容加入库存，这里保留结果供你核对。',
+            rejected: '已拒绝本次库存更新，家庭库存未被修改。',
+            expired: '本次库存更新建议已过期，家庭库存未被修改。',
+            cancelled: '本次库存更新建议已取消，家庭库存未被修改。',
+          })}
           className="ai-inventory-intake-summary-card"
         >
           <dl className="ai-draft-summary-items">
@@ -401,8 +404,8 @@ export function AiInventoryIntakeApproval({
               </div>
             ))}
           </dl>
-          {groups.shopping.length > 0 ? resolvedGroup('采购清单内容', '对应待买内容的库存结果。', groups.shopping) : null}
-          {groups.direct.length > 0 ? resolvedGroup('直接加入库存', '本次直接保存到库存的内容。', groups.direct) : null}
+          {groups.shopping.length > 0 ? resolvedGroup('采购清单内容', isApproved ? '对应待买内容的库存结果。' : '原建议关联的采购清单内容（未执行）。', groups.shopping) : null}
+          {groups.direct.length > 0 ? resolvedGroup('直接加入库存', isApproved ? '本次直接保存到库存的内容。' : '原建议直接加入库存的内容（未执行）。', groups.direct) : null}
           {groups.ignored.length > 0 ? resolvedGroup('已忽略', '不会保存到库存的内容。', groups.ignored) : null}
         </AiDraftResolvedSummary>
       </section>

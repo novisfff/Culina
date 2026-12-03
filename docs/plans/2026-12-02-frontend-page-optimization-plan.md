@@ -465,10 +465,14 @@ node frontend/scripts/style-contract.mjs
 
 ---
 
-## 九、PR-FE-07｜AI 助手工作区（AI Workspace）状态真实性与大瘦身
+## 九、PR-FE-07（拆分为 PR-FE-07a + PR-FE-07b）｜AI 助手工作区状态真实性、交互修复与 CSS/治理收官
+
+> **2026-12-03 校准说明**：在 `PR-H1-01 ~ PR-H2-03`、`#199` 及 `PR-FE-08` 合并至 `main`（`e4eb2bbd`）后，结合新增的组合方案草稿（`AiChangesetBundleDraftView`）、任务进度条（`PlanProgressCard`）、运行中补充指令（Mid-run Steer）及 `PR-FE-08` 提前落地的现状，将本阶段拆分为两个边界清晰、回归可控的子 PR：
+> - **`PR-FE-07a`**：全部功能与状态真实性修复（13 个草稿视图五态真实性、2 个特化编辑器迁入 `draft-ui/`、单树按视口渲染、移动端安全区/热区/`<=1023px` 吸底/历史抽屉、`PlanProgressCard` 与 `Steer` 适配、止住 N+1 `getAiRunEvents`、Markdown 表格与完整代码块、StrictMode 附件上传与重试、结果卡与无障碍修复）。
+> - **`PR-FE-07b`**：`09-ai-workspace.css`（10,466 行 / 152 `!important`）深度瘦身与规范化、AI 零引用重构脚手架精准清理（保留已生产引用的 `views/AiApprovalHost` / `AiHumanInputHost` / `AiMessagePartRenderer` / `AiDebugHost`）、全站 Token 漂移基线 `8 → 0` 清零及治理基线收官。
 
 ### 9.1 目标与边界
-- **目标**：守住 Culina 最核心的 AI 状态真实性红线（绝不在非批准态显示“已完成/待确认”），补齐 2 个裸样式特化审批编辑器，解决移动端安全区/32px 撤销/审批底栏吸底失效/双挂载与端侧分叉，止住切换历史会话 N+1 请求风暴与 Markdown 断代码块问题，重度瘦身 10,313 行 AI CSS。
+- **目标**：守住 Culina 最核心的 AI 状态真实性红线（绝不在非批准态显示“已完成/待确认/绿色已勾选”），补齐 2 个裸样式特化审批编辑器与组合方案草稿适配，解决移动端安全区/32px 撤销/审批底栏吸底失效/双挂载与端侧分叉，止住切换历史会话 N+1 请求风暴与 Markdown 断代码块问题，并在 `PR-FE-07b` 重度瘦身 10,466 行 AI CSS、清零全站最后 8 处 Token 漂移。
 - **非目标**：不修改后端 SSE 事件协议、Tool/Skill 定义、草稿 payload 契约或 `aiWorkspaceContracts` 结构（仅修前端渲染与交互）。
 
 ### 9.2 详细改动清单

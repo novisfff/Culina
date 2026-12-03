@@ -538,6 +538,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               conversations={aiConversations}
               isLoading={aiConversationsQuery.isLoading}
               currentUser={user}
+              isPhoneViewport={isPhoneViewport}
               createFoodPlanItem={(payload) => createFoodPlanItemMutation.mutateAsync(payload)}
               isCreatingFoodPlanItem={createFoodPlanItemMutation.isPending}
               onBackHome={() => navigation.navigate({ workspace: 'home' })}

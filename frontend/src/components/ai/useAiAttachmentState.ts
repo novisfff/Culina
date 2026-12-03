@@ -52,7 +52,9 @@ export function useAiAttachmentState(scopeKey: string) {
   const [attachmentsByScope, setAttachmentsByScope] = useState<Record<string, AiComposerAttachment[]>>({});
   const attachmentsByScopeRef = useRef<Record<string, AiComposerAttachment[]>>({});
   const hiddenAttachmentsByScopeRef = useRef<Record<string, AiComposerAttachment[]>>({});
+  const failedFilesByIdRef = useRef<Record<string, File>>({});
   const scopeKeyRef = useRef(scopeKey);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
     scopeKeyRef.current = scopeKey;
@@ -80,53 +82,101 @@ export function useAiAttachmentState(scopeKey: string) {
     updateAttachmentsByScope((current) => mapScopeRecord(current, targetScope, updater));
   }, [updateAttachmentsByScope]);
 
+  const startSingleUpload = useCallback((uploadScopeKey: string, clientAttachmentId: string, file: File) => {
+    void api.uploadMedia(file, 'upload', file.name || 'AI 对话图片').then((asset) => {
+      delete failedFilesByIdRef.current[clientAttachmentId];
+      if (!isMountedRef.current) return;
+      updateAttachmentsByScope((itemsByScope) => {
+        // Resolve the scope where this attachment currently lives (it may have moved via moveScope).
+        const ownerScope = (itemsByScope[uploadScopeKey] ?? []).some((item) => item.clientAttachmentId === clientAttachmentId)
+          ? uploadScopeKey
+          : Object.keys(itemsByScope).find((key) => (itemsByScope[key] ?? []).some((item) => item.clientAttachmentId === clientAttachmentId));
+        if (!ownerScope) return itemsByScope;
+        return mapScopeRecord(itemsByScope, ownerScope, (items) => (
+          items.map((item) => (
+            item.clientAttachmentId === clientAttachmentId
+              ? { ...item, status: 'ready', asset, errorMessage: undefined }
+              : item
+          ))
+        ));
+      });
+    }).catch((reason) => {
+      if (!isMountedRef.current) return;
+      failedFilesByIdRef.current[clientAttachmentId] = file;
+      const errorMessage = reason instanceof Error && reason.message.trim() ? reason.message : '图片上传失败';
+      updateAttachmentsByScope((itemsByScope) => {
+        const ownerScope = (itemsByScope[uploadScopeKey] ?? []).some((item) => item.clientAttachmentId === clientAttachmentId)
+          ? uploadScopeKey
+          : Object.keys(itemsByScope).find((key) => (itemsByScope[key] ?? []).some((item) => item.clientAttachmentId === clientAttachmentId));
+        if (!ownerScope) return itemsByScope;
+        return mapScopeRecord(itemsByScope, ownerScope, (items) => (
+          items.map((item) => (
+            item.clientAttachmentId === clientAttachmentId
+              ? { ...item, status: 'failed', errorMessage }
+              : item
+          ))
+        ));
+      });
+    });
+  }, [updateAttachmentsByScope]);
+
   const uploadFiles = useCallback((files: File[]) => {
     const imageFiles = files.filter((file) => ACCEPTED_IMAGE_TYPES.has(file.type));
     if (imageFiles.length === 0) return;
     const uploadScopeKey = scopeKeyRef.current;
+    const existing = attachmentsByScopeRef.current[uploadScopeKey] ?? [];
+    const remainingSlots = Math.max(0, MAX_ATTACHMENTS - existing.length);
+    const acceptedFiles = imageFiles.slice(0, remainingSlots);
+    if (acceptedFiles.length === 0) return;
 
-    updateAttachmentsByScope((current) => {
-      const existing = current[uploadScopeKey] ?? [];
-      const remainingSlots = Math.max(0, MAX_ATTACHMENTS - existing.length);
-      const acceptedFiles = imageFiles.slice(0, remainingSlots);
-      if (acceptedFiles.length === 0) return current;
-      const pendingAttachments = acceptedFiles.map((file) => ({
-        clientAttachmentId: createAttachmentId(),
-        status: 'uploading' as const,
-        fileName: file.name || '图片',
-        previewUrl: URL.createObjectURL(file),
-      }));
+    // Create Object URLs and trigger uploads outside the React state updater so
+    // StrictMode double-invocations never duplicate network uploads or leak blobs.
+    const pendingAttachments: AiComposerAttachment[] = acceptedFiles.map((file) => ({
+      clientAttachmentId: createAttachmentId(),
+      status: 'uploading',
+      fileName: file.name || '图片',
+      previewUrl: URL.createObjectURL(file),
+    }));
 
-      for (const [index, attachment] of pendingAttachments.entries()) {
-        const file = acceptedFiles[index];
-        void api.uploadMedia(file, 'upload', file.name || 'AI 对话图片').then((asset) => {
-          updateAttachmentsByScope((itemsByScope) => mapScopeRecord(itemsByScope, uploadScopeKey, (items) => (
-            items.map((item) => (
-              item.clientAttachmentId === attachment.clientAttachmentId
-                ? { ...item, status: 'ready', asset, errorMessage: undefined }
-                : item
-            ))
-          )));
-        }).catch((reason) => {
-          const errorMessage = reason instanceof Error && reason.message.trim() ? reason.message : '图片上传失败';
-          updateAttachmentsByScope((itemsByScope) => mapScopeRecord(itemsByScope, uploadScopeKey, (items) => (
-            items.map((item) => (
-              item.clientAttachmentId === attachment.clientAttachmentId
-                ? { ...item, status: 'failed', errorMessage }
-                : item
-            ))
-          )));
-        });
-      }
-
-      return {
+    const nextByScope = {
+      ...attachmentsByScopeRef.current,
+      [uploadScopeKey]: [...existing, ...pendingAttachments],
+    };
+    attachmentsByScopeRef.current = nextByScope;
+    setAttachmentsByScope((current) => {
+      const currentScopeItems = current[uploadScopeKey] ?? [];
+      const existingIds = new Set(currentScopeItems.map((item) => item.clientAttachmentId));
+      const additions = pendingAttachments.filter((item) => !existingIds.has(item.clientAttachmentId));
+      if (additions.length === 0) return current;
+      const merged = {
         ...current,
-        [uploadScopeKey]: [...existing, ...pendingAttachments],
+        [uploadScopeKey]: [...currentScopeItems, ...additions],
       };
+      attachmentsByScopeRef.current = merged;
+      return merged;
     });
-  }, [updateAttachmentsByScope]);
+
+    for (const [index, attachment] of pendingAttachments.entries()) {
+      startSingleUpload(uploadScopeKey, attachment.clientAttachmentId, acceptedFiles[index]);
+    }
+  }, [startSingleUpload]);
+
+  const retryAttachment = useCallback((clientAttachmentId: string) => {
+    const file = failedFilesByIdRef.current[clientAttachmentId];
+    if (!file) return;
+    const targetScope = scopeKeyRef.current;
+    updateScopeAttachments(targetScope, (current) => (
+      current.map((item) => (
+        item.clientAttachmentId === clientAttachmentId
+          ? { ...item, status: 'uploading', errorMessage: undefined }
+          : item
+      ))
+    ));
+    startSingleUpload(targetScope, clientAttachmentId, file);
+  }, [startSingleUpload, updateScopeAttachments]);
 
   const removeAttachment = useCallback((clientAttachmentId: string) => {
+    delete failedFilesByIdRef.current[clientAttachmentId];
     const targetScope = scopeKeyRef.current;
     updateScopeAttachments(targetScope, (current) => {
       const removed = current.find((item) => item.clientAttachmentId === clientAttachmentId);
@@ -137,6 +187,10 @@ export function useAiAttachmentState(scopeKey: string) {
 
   const clearAttachments = useCallback(() => {
     const targetScope = scopeKeyRef.current;
+    const existing = attachmentsByScopeRef.current[targetScope] ?? [];
+    for (const item of existing) {
+      delete failedFilesByIdRef.current[item.clientAttachmentId];
+    }
     updateScopeAttachments(targetScope, (current) => {
       revokeAttachments(current);
       return [];
@@ -296,7 +350,10 @@ export function useAiAttachmentState(scopeKey: string) {
   }, [updateAttachmentsByScope]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
+      failedFilesByIdRef.current = {};
       Object.values(attachmentsByScopeRef.current).forEach(revokeAttachments);
       Object.values(hiddenAttachmentsByScopeRef.current).forEach(revokeAttachments);
     };
@@ -309,6 +366,7 @@ export function useAiAttachmentState(scopeKey: string) {
     hasFailedAttachment: attachments.some((item) => item.status === 'failed'),
     canAddMore: attachments.length < MAX_ATTACHMENTS,
     uploadFiles,
+    retryAttachment,
     removeAttachment,
     clearAttachments,
     hideAttachments,

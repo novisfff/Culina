@@ -62,6 +62,7 @@ import {
   settledOperationResultInvalidationKey,
   isSuccessfulOperationResultCard,
   preferredRunActivityEvent,
+  resolveMessageBubbleState,
   runActivityCollapseKey,
   updateAiConversationSnapshot,
 } from './aiWorkspaceHelpers';
@@ -88,6 +89,7 @@ type AiWorkspaceProps = {
   conversations: AiConversation[];
   isLoading: boolean;
   currentUser?: UserSummary | null;
+  isPhoneViewport?: boolean;
   onBackHome?: () => void;
   createFoodPlanItem?: (payload: CreateFoodPlanItemPayload) => Promise<FoodPlanItem>;
   isCreatingFoodPlanItem?: boolean;
@@ -97,6 +99,42 @@ type AiWorkspaceProps = {
 };
 export { ApprovalPanel } from './AiConversationThread';
 const AI_TABLET_SIDEBAR_COLLAPSE_MAX_WIDTH = 1280;
+const AI_PHONE_VIEWPORT_QUERY = '(max-width: 767px)';
+
+type AiPlanFeedbackState = {
+  message: string;
+  tone: 'success' | 'warning' | 'danger';
+};
+
+function inferPlanFeedbackTone(message: string): AiPlanFeedbackState['tone'] {
+  if (/失败|不可用|错误|无法/.test(message)) return 'danger';
+  if (/取消公开|等待|草稿已生成/.test(message)) return 'warning';
+  return 'success';
+}
+
+function usePhoneViewportFallback(controlledValue: boolean | undefined) {
+  const [matched, setMatched] = useState(() => {
+    if (controlledValue !== undefined) return controlledValue;
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(AI_PHONE_VIEWPORT_QUERY).matches
+      : false;
+  });
+
+  useEffect(() => {
+    if (controlledValue !== undefined) {
+      setMatched(controlledValue);
+      return undefined;
+    }
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia(AI_PHONE_VIEWPORT_QUERY);
+    const update = () => setMatched(mediaQuery.matches);
+    update();
+    mediaQuery.addEventListener('change', update);
+    return () => mediaQuery.removeEventListener('change', update);
+  }, [controlledValue]);
+
+  return controlledValue ?? matched;
+}
 
 function isTabletAiWorkspaceViewport() {
   return typeof window !== 'undefined' && window.innerWidth <= AI_TABLET_SIDEBAR_COLLAPSE_MAX_WIDTH;
@@ -193,11 +231,13 @@ export function AiWorkspace({
   conversations,
   isLoading,
   currentUser = null,
+  isPhoneViewport,
   onBackHome,
   createFoodPlanItem,
   isCreatingFoodPlanItem = false,
   onNavigate,
 }: AiWorkspaceProps) {
+  const effectiveIsPhoneViewport = usePhoneViewportFallback(isPhoneViewport);
   const queryClient = useQueryClient();
   const [activeConversationKey, setActiveConversationKey] = useState<string | null>(conversations[0]?.id ?? null);
   const activeConversationKeyRef = useRef<string | null>(activeConversationKey);
@@ -227,11 +267,35 @@ export function AiWorkspace({
   const replayingTimelineConversationRef = useRef<Set<string>>(new Set());
   const [runEventsById, setRunEventsById] = useState<Record<string, AiRunEvent[]>>({});
   const [recommendationPlanRequest, setRecommendationPlanRequest] = useState<AiRecommendationPlanRequest | null>(null);
-  const [planFeedback, setPlanFeedback] = useState('');
+  const [planFeedback, setPlanFeedbackState] = useState<AiPlanFeedbackState | null>(null);
+  const setPlanFeedback = useCallback((next: string | ((prev: string) => string), explicitTone?: AiPlanFeedbackState['tone']) => {
+    setPlanFeedbackState((current) => {
+      const nextMessage = typeof next === 'function' ? next(current?.message ?? '') : next;
+      if (!nextMessage.trim()) return null;
+      return {
+        message: nextMessage,
+        tone: explicitTone ?? inferPlanFeedbackTone(nextMessage),
+      };
+    });
+  }, []);
   const [isSteering, setIsSteering] = useState(false);
   const [steerFeedback, setSteerFeedback] = useState('');
   const [steerError, setSteerError] = useState('');
   const steerFeedbackTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (steerFeedbackTimerRef.current !== null) {
+      window.clearTimeout(steerFeedbackTimerRef.current);
+      steerFeedbackTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    if (steerFeedbackTimerRef.current !== null) {
+      window.clearTimeout(steerFeedbackTimerRef.current);
+      steerFeedbackTimerRef.current = null;
+    }
+    setSteerFeedback('');
+    setSteerError('');
+  }, [activeConversationKey]);
   const [isQualityModalOpen, setIsQualityModalOpen] = useState(false);
   const [debugRunId, setDebugRunId] = useState<string | null>(null);
   const inventoryDraftAction = useAiInventoryDraftAction({
@@ -716,7 +780,13 @@ export function AiWorkspace({
     const missingRunIds = Array.from(
       new Set(
         remoteMessages
-          .filter((message) => message.role === 'assistant' && message.run_id && message.run_id !== activeStreamRunId && (runEventsById[message.run_id]?.length ?? 0) === 0)
+          .filter((message) => (
+            message.role === 'assistant'
+            && isUnfinishedConversationStatus(message.status)
+            && message.run_id
+            && message.run_id !== activeStreamRunId
+            && (runEventsById[message.run_id]?.length ?? 0) === 0
+          ))
           .filter((message) => message.run_id && !requestedRunEventsRef.current.has(message.run_id))
           .map((message) => message.run_id as string),
       ),
@@ -1569,8 +1639,13 @@ export function AiWorkspace({
         attachments: requestAttachments,
       });
       attachmentState.discardHiddenAttachments(sendableAttachments, sendAttachmentScope);
-    } catch {
+    } catch (reason) {
       attachmentState.restoreHiddenAttachments(sendableAttachments, sendAttachmentScope);
+      const isAbort = reason instanceof DOMException && reason.name === 'AbortError';
+      if (!isAbort && !options?.preserveDraft && text && activeConversationKeyRef.current === sendAttachmentScope && !draftRef.current.trim()) {
+        setDraft(text);
+        setPlanFeedback('消息发送失败，已保留你的输入内容，可直接重试。', 'danger');
+      }
       // Keep request failures out of the form event promise; message-level state already carries visible run feedback.
     }
   }
@@ -1755,6 +1830,7 @@ export function AiWorkspace({
     resetKey: activeConversationKey,
     activeOutputKey: activeThreadOutputKey,
     forceScrollKey: latestUserMessageScrollKey(displayedMessages),
+    enabled: !effectiveIsPhoneViewport,
   });
   return (
     <AiWorkspaceRoute>
@@ -1762,8 +1838,11 @@ export function AiWorkspace({
     <AiOperationRevertProvider>
     <main className={`ai-workspace-shell ${isSidebarCollapsed ? 'is-collapsed' : ''}`}>
       {planFeedback && (
-        <div className="ai-plan-feedback" role="status">
-          {planFeedback}
+        <div
+          className={`ai-plan-feedback tone-${planFeedback.tone}`}
+          role={planFeedback.tone === 'danger' ? 'alert' : 'status'}
+        >
+          <span>{planFeedback.message}</span>
           <button type="button" aria-label="关闭提示" onClick={() => setPlanFeedback('')}>×</button>
         </div>
       )}
@@ -1783,302 +1862,303 @@ export function AiWorkspace({
           onConfirm={confirmDeleteConversation}
         />
       )}
-      <AiMobilePage
-        conversations={historyConversations}
-        isLoading={isLoading}
-        activeConversationKey={activeConversationKey}
-        runningConversationKeys={runningConversationKeys}
-        waitingConversationKeys={effectiveWaitingConversationKeys}
-        updatingConversationId={updatingConversationId}
-        isMobileHistoryOpen={isMobileHistoryOpen}
-        currentUser={currentUser}
-        resourceOptionLoader={loadResourceOptions}
-        messages={displayedMessages}
-        runEventsById={runEventsById}
-        streamProgress={streamProgress}
-        thinkingRunIds={thinkingRunIds}
-        thinkingMessageIds={thinkingMessageIds}
-        activeAssistantRunId={activeVisibleRunId}
-        activeStreamRunId={activeStreamRunId}
-        submittingApprovalId={submittingApprovalId}
-        draft={draft}
-        attachments={attachmentState.attachments}
-        canAddAttachment={attachmentState.canAddMore && !isVisionUnavailableForAttachments}
-        hasUploadingAttachment={attachmentState.hasUploadingAttachment}
-        hasFailedAttachment={attachmentState.hasFailedAttachment || isVisionUnavailableForAttachments}
-        isSending={isAssistantBusy}
-        canSteerActiveRun={canSteerActiveRun}
-        isSteering={isSteering}
-        steerFeedback={steerFeedback}
-        steerError={steerError}
-        isCancellationInFlight={isCancellationInFlight}
-        cancellationError={cancellationError}
-        voiceInputStatus={voiceInputStatus}
-        isComposerPaused={effectiveComposerPaused}
-        composerPauseMessage={effectiveComposerPauseMessage}
-        messagesLoading={isMessageHistoryLoading}
-        messagesError={
-          messagesQuery.isError
-            ? messagesQuery.error instanceof Error
-              ? messagesQuery.error.message
-              : '请稍后重试。'
-            : undefined
-        }
-        onRetryMessages={() => void messagesQuery.refetch()}
-        onBackHome={onBackHome}
-        onOpenMobileHistory={() => setIsMobileHistoryOpen(true)}
-        onCloseMobileHistory={() => setIsMobileHistoryOpen(false)}
-        onStartNewConversation={startNewConversation}
-        onSelectConversation={selectConversation}
-        onChangeVisibility={changeConversationVisibility}
-        onDeleteConversation={deleteConversation}
-        onDraftChange={setDraft}
-        onAttachmentFiles={addAttachmentFiles}
-        onRemoveAttachment={attachmentState.removeAttachment}
-        voiceButtonRef={mobileVoiceButtonRef}
-        onVoiceTranscript={handleMainVoiceTranscript}
-        onVoiceStateChange={(state) => setVoiceInputStatusByComposer((current) => (
-          current.mobile === state.status ? current : { ...current, mobile: state.status }
-        ))}
-        onPasteFiles={handleComposerPaste}
-        onDropFiles={handleComposerDrop}
-        onPickSuggestion={setDraft}
-        onSubmit={sendMessage}
-        onApprovalDecision={submitApprovalDecision}
-        onHumanInputResponse={submitHumanInputResponse}
-        onAddRecommendationToPlan={openRecommendationPlan}
-        onInventoryAction={createInventoryOperationDraft}
-        isInventoryActionPending={inventoryDraftAction.isPending}
-        onPromptAction={(prompt) => void submitComposerMessage(prompt, { includeAttachments: false, preserveDraft: true })}
-        onProductLoopPrompt={(prompt) => void submitComposerMessage(prompt.message, {
-          includeAttachments: false,
-          preserveDraft: true,
-          quick_task: prompt.quick_task,
-          subject: prompt.subject,
-        })}
-        onCancelSending={cancelStreamingChat}
-        onOpenRunDebug={setDebugRunId}
-        onNavigate={onNavigate}
-      />
-      <div className="ai-desktop-view">
-        <AiDesktopConversationHistory
+      {effectiveIsPhoneViewport ? (
+        <AiMobilePage
           conversations={historyConversations}
           isLoading={isLoading}
           activeConversationKey={activeConversationKey}
           runningConversationKeys={runningConversationKeys}
           waitingConversationKeys={effectiveWaitingConversationKeys}
           updatingConversationId={updatingConversationId}
-          onToggleSidebar={toggleSidebar}
+          isMobileHistoryOpen={isMobileHistoryOpen}
+          aiStatusLabel={aiStatusLabel}
+          isAiUnavailable={isAiUnavailable}
+          isVisionUnavailableForAttachments={isVisionUnavailableForAttachments}
+          onOpenQualityDiagnostics={() => setIsQualityModalOpen(true)}
+          currentUser={currentUser}
+          resourceOptionLoader={loadResourceOptions}
+          messages={displayedMessages}
+          runEventsById={runEventsById}
+          streamProgress={streamProgress}
+          thinkingRunIds={thinkingRunIds}
+          thinkingMessageIds={thinkingMessageIds}
+          activeAssistantRunId={activeVisibleRunId}
+          activeStreamRunId={activeStreamRunId}
+          submittingApprovalId={submittingApprovalId}
+          draft={draft}
+          attachments={attachmentState.attachments}
+          canAddAttachment={attachmentState.canAddMore && !isVisionUnavailableForAttachments}
+          hasUploadingAttachment={attachmentState.hasUploadingAttachment}
+          hasFailedAttachment={attachmentState.hasFailedAttachment || isVisionUnavailableForAttachments}
+          isSending={isAssistantBusy}
+          isPromptActionPending={isAssistantBusy || isLocalAssistantBusy}
+          canSteerActiveRun={canSteerActiveRun}
+          isSteering={isSteering}
+          steerFeedback={steerFeedback}
+          steerError={steerError}
+          isCancellationInFlight={isCancellationInFlight}
+          cancellationError={cancellationError}
+          voiceInputStatus={voiceInputStatus}
+          isComposerPaused={effectiveComposerPaused}
+          composerPauseMessage={effectiveComposerPauseMessage}
+          messagesLoading={isMessageHistoryLoading}
+          messagesError={
+            messagesQuery.isError
+              ? messagesQuery.error instanceof Error
+                ? messagesQuery.error.message
+                : '请稍后重试。'
+              : undefined
+          }
+          onRetryMessages={() => void messagesQuery.refetch()}
+          onBackHome={onBackHome}
+          onOpenMobileHistory={() => setIsMobileHistoryOpen(true)}
+          onCloseMobileHistory={() => setIsMobileHistoryOpen(false)}
           onStartNewConversation={startNewConversation}
           onSelectConversation={selectConversation}
           onChangeVisibility={changeConversationVisibility}
           onDeleteConversation={deleteConversation}
+          onDraftChange={setDraft}
+          onAttachmentFiles={addAttachmentFiles}
+          onRemoveAttachment={attachmentState.removeAttachment}
+          onRetryAttachment={attachmentState.retryAttachment}
+          voiceButtonRef={mobileVoiceButtonRef}
+          onVoiceTranscript={handleMainVoiceTranscript}
+          onVoiceStateChange={(state) => setVoiceInputStatusByComposer((current) => (
+            current.mobile === state.status ? current : { ...current, mobile: state.status }
+          ))}
+          onPasteFiles={handleComposerPaste}
+          onDropFiles={handleComposerDrop}
+          onPickSuggestion={setDraft}
+          onSubmit={sendMessage}
+          onApprovalDecision={submitApprovalDecision}
+          onHumanInputResponse={submitHumanInputResponse}
+          onAddRecommendationToPlan={openRecommendationPlan}
+          onInventoryAction={createInventoryOperationDraft}
+          isInventoryActionPending={inventoryDraftAction.isPending}
+          onPromptAction={(prompt) => void submitComposerMessage(prompt, { includeAttachments: false, preserveDraft: true })}
+          onProductLoopPrompt={(prompt) => void submitComposerMessage(prompt.message, {
+            includeAttachments: false,
+            preserveDraft: true,
+            quick_task: prompt.quick_task,
+            subject: prompt.subject,
+          })}
+          onCancelSending={cancelStreamingChat}
+          onOpenRunDebug={setDebugRunId}
+          onNavigate={onNavigate}
         />
-        <section className="ai-main-panel">
-          <div className="ai-main-head">
-            <div className="ai-hero-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                {isSidebarCollapsed && (
-                  <button
-                    className="ai-sidebar-trigger-btn"
-                    type="button"
-                    title="展开侧边栏"
-                    onClick={() => toggleSidebar(false)}
-                  >
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg>
-                  </button>
-                )}
-                <span>AI 厨房助手</span>
-              </div>
-              <div className="ai-workspace-header-actions"><button className={`ai-ready-pill ai-quality-trigger ${isAiUnavailable ? 'is-disabled' : ''}`} type="button" onClick={() => setIsQualityModalOpen(true)} aria-label="查看 AI 使用情况" title="查看 AI 使用情况">
-                <span />{aiStatusLabel}
-              </button></div>
-            </div>
-          </div>
-          <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
-            {isMessageHistoryLoading ? (
-              <p className="subtle">正在加载消息…</p>
-            ) : messagesQuery.isError && activeConversationId ? (
-              <div className="ai-query-empty ai-message-load-error">
-                <strong>历史消息加载失败</strong>
-                <span>{messagesQuery.error instanceof Error ? messagesQuery.error.message : '请稍后重试。'}</span>
-                <button className="ghost-button" type="button" onClick={() => void messagesQuery.refetch()}>
-                  重新加载
-                </button>
-              </div>
-            ) : displayedMessages.length > 0 ? (
-              <>
-                {displayedMessages.map((message) => (
-                  <MessageBubble
-                    key={message.id}
-                    message={message}
-                    user={currentUser}
-                    resourceOptionLoader={loadResourceOptions}
-                    runEvents={
-                      message.run_id && message.run_id === activeStreamRunId
-                        ? streamProgress
-                        : message.run_id
-                          ? runEventsById[message.run_id] ?? (message.id.startsWith('local-') ? streamProgress : [])
-                          : message.id.startsWith('local-')
-                            ? streamProgress
-                            : []
-                    }
-                    isThinking={Boolean(
-                      (message.run_id && thinkingRunIds.has(message.run_id))
-                      || thinkingMessageIds.has(message.id)
-                      || (
-                        message.role === 'assistant'
-                        && message.run_id === activeVisibleRunId
-                        && message.status === 'running'
-                        && message.parts[message.parts.length - 1]?.type === 'result_card'
-                      ),
-                    )}
-                    isLatestAssistant={message.id === latestAssistantMessageId}
-                    activeStreamRunId={activeStreamRunId}
-                    submittingApprovalId={submittingApprovalId}
-                    isAssistantResponseActive={
-                      message.role === 'assistant'
-                      && Boolean(
-                        (message.run_id && message.run_id === activeVisibleRunId)
-                        || (message.id.startsWith('local-') && activeVisibleRunId),
-                      )
-                    }
-                    onApprovalDecision={submitApprovalDecision}
-                    onHumanInputResponse={submitHumanInputResponse}
-                    onAddRecommendationToPlan={openRecommendationPlan}
-                    onInventoryAction={createInventoryOperationDraft}
-                    isInventoryActionPending={inventoryDraftAction.isPending}
-                    onPromptAction={(prompt) => void submitComposerMessage(prompt, { includeAttachments: false, preserveDraft: true })}
-                    onProductLoopPrompt={(prompt) => void submitComposerMessage(prompt.message, {
-                      includeAttachments: false,
-                      preserveDraft: true,
-                      quick_task: prompt.quick_task,
-                      subject: prompt.subject,
-                    })}
-                    isPromptActionPending={isAssistantBusy || isLocalAssistantBusy}
-                    onOpenRunDebug={setDebugRunId}
-                    onNavigate={onNavigate}
-                    onResultCard={replaceOperationResultCard}
-                  />
-                ))}
-              </>
-            ) : (
-              <AiWelcomePrompt onPickSuggestion={setDraft} />
-            )}
-          </div>
-          {threadAutoScroll.isAutoScrollPaused ? (
-            <button className="ai-thread-follow-button" type="button" onClick={threadAutoScroll.resumeAutoScroll}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 5v14" />
-                <path d="m6 13 6 6 6-6" />
-              </svg>
-              <span>最新回复</span>
-            </button>
-          ) : null}
-          <div className="ai-composer-dock">
-            {cancellationError ? (
-              <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{cancellationError}</p>
-            ) : null}
-            {steerError ? (
-              <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{steerError}</p>
-            ) : null}
-            {steerFeedback ? (
-              <p className="ai-composer-steer-note" role="status" aria-live="polite">{steerFeedback}</p>
-            ) : null}
-            {isVisionUnavailableForAttachments && <p className="ai-composer-pause-note">当前 AI 模型暂不支持图片识别，请移除图片或切换支持视觉输入的模型。</p>}
-            <AiComposerAttachments
-              attachments={attachmentState.attachments}
-              disabled={effectiveComposerPaused || isAssistantBusy}
-              onRemove={attachmentState.removeAttachment}
-            />
-            <form className="ai-composer" onSubmit={sendMessage} onDrop={handleComposerDrop} onDragOver={(event) => event.preventDefault()}>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/bmp"
-                multiple
-                hidden
-                onChange={(event) => {
-                  addAttachmentFiles(Array.from(event.target.files ?? []));
-                  event.currentTarget.value = '';
-                }}
-              />
-              <button
-                type="button"
-                className="ai-attachment-button"
-                title="添加图片"
-                aria-label="添加图片"
-                disabled={effectiveComposerPaused || isAssistantBusy || !attachmentState.canAddMore || isVisionUnavailableForAttachments}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-              </button>
-              <textarea
-                ref={textareaRef}
-                className="text-input"
-                rows={1}
-                value={draft}
-                placeholder={
-                  effectiveComposerPaused
-                    ? effectiveComposerPauseMessage ?? '等待你确认草稿…'
-                    : canSteerActiveRun
-                      ? 'AI 正在处理，可输入补充指令调整方案…'
-                      : '输入你的问题，或让 AI 帮你安排一餐…'
-                }
-                disabled={effectiveComposerPaused}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={handleKeyDown}
-                onPaste={handleComposerPaste}
-              />
-              <div className="ai-composer-actions">
-                <AiVoiceInputButton
-                  surface="main_ai"
-                  className="ai-composer-voice-button"
-                  disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
-                  buttonRef={desktopVoiceButtonRef}
-                  enableHoldToSend
-                  onStateChange={(state) => setVoiceInputStatusByComposer((current) => (
-                    current.desktop === state.status ? current : { ...current, desktop: state.status }
-                  ))}
-                  onTranscript={handleMainVoiceTranscript}
-                />
-                {canSteerActiveRun && draft.trim() ? (
-                  <button
-                    className="ai-steer-submit-button"
-                    type="submit"
-                    disabled={isSteering}
-                    aria-label={isSteering ? '正在发送补充指令' : '发送补充指令'}
-                    aria-busy={isSteering}
-                  >
-                    {isSteering ? '发送中…' : '补充'}
-                  </button>
-                ) : null}
-                <button
-                  className={`ai-send-button ${isAssistantBusy ? 'is-sending' : ''}`}
-                  type={isAssistantBusy ? 'button' : 'submit'}
-                  disabled={isCancellationInFlight || (!isAssistantBusy && (isAiUnavailable || (voiceInputStatus !== 'recording' && voiceInputStatus !== 'recognizing' && !canSubmitMessage) || isAttachmentSendBlocked || effectiveComposerPaused || isLocalAssistantBusy))}
-                  aria-label={isCancellationInFlight ? '正在停止生成' : isAssistantBusy ? '中止生成' : '发送消息'}
-                  aria-busy={isCancellationInFlight}
-                  onClick={isAssistantBusy ? cancelStreamingChat : undefined}
-                >
-                  {isAssistantBusy ? (
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </section>
-        {isQualityModalOpen && (
-          <AiQualityDiagnosticsModal
-            metrics={aiQualityMetricsQuery.data}
-            isLoading={aiQualityMetricsQuery.isLoading || aiQualityMetricsQuery.isFetching} isError={aiQualityMetricsQuery.isError}
-            onRetry={() => void aiQualityMetricsQuery.refetch()} onClose={() => setIsQualityModalOpen(false)}
+      ) : (
+        <div className="ai-desktop-view">
+          <AiDesktopConversationHistory
+            conversations={historyConversations}
+            isLoading={isLoading}
+            activeConversationKey={activeConversationKey}
+            runningConversationKeys={runningConversationKeys}
+            waitingConversationKeys={effectiveWaitingConversationKeys}
+            updatingConversationId={updatingConversationId}
+            onToggleSidebar={toggleSidebar}
+            onStartNewConversation={startNewConversation}
+            onSelectConversation={selectConversation}
+            onChangeVisibility={changeConversationVisibility}
+            onDeleteConversation={deleteConversation}
           />
-        )}
-      </div>
+          <section className="ai-main-panel">
+            <div className="ai-main-head">
+              <div className="ai-hero-bar">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {isSidebarCollapsed && (
+                    <button
+                      className="ai-sidebar-trigger-btn"
+                      type="button"
+                      title="展开侧边栏"
+                      aria-label="展开侧边栏"
+                      onClick={() => toggleSidebar(false)}
+                    >
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg>
+                    </button>
+                  )}
+                  <span>AI 厨房助手</span>
+                </div>
+                <div className="ai-workspace-header-actions"><button className={`ai-ready-pill ai-quality-trigger ${isAiUnavailable ? 'is-disabled' : ''}`} type="button" onClick={() => setIsQualityModalOpen(true)} aria-label="查看 AI 使用情况" title="查看 AI 使用情况">
+                  <span />{aiStatusLabel}
+                </button></div>
+              </div>
+            </div>
+            <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
+              {isMessageHistoryLoading ? (
+                <p className="subtle">正在加载消息…</p>
+              ) : messagesQuery.isError && activeConversationId ? (
+                <div className="ai-query-empty ai-message-load-error">
+                  <strong>历史消息加载失败</strong>
+                  <span>{messagesQuery.error instanceof Error ? messagesQuery.error.message : '请稍后重试。'}</span>
+                  <button className="ghost-button" type="button" onClick={() => void messagesQuery.refetch()}>
+                    重新加载
+                  </button>
+                </div>
+              ) : displayedMessages.length > 0 ? (
+                <>
+                  {displayedMessages.map((message) => {
+                    const bubbleState = resolveMessageBubbleState({
+                      message,
+                      latestAssistantMessageId,
+                      activeVisibleRunId,
+                      activeStreamRunId,
+                      runEventsById,
+                      streamProgress,
+                      thinkingRunIds,
+                      thinkingMessageIds,
+                    });
+                    return (
+                      <MessageBubble
+                        key={message.id}
+                        message={message}
+                        user={currentUser}
+                        resourceOptionLoader={loadResourceOptions}
+                        runEvents={bubbleState.runEvents}
+                        isThinking={bubbleState.isThinking}
+                        isLatestAssistant={bubbleState.isLatestAssistant}
+                        activeStreamRunId={activeStreamRunId}
+                        submittingApprovalId={submittingApprovalId}
+                        isAssistantResponseActive={bubbleState.isAssistantResponseActive}
+                        onApprovalDecision={submitApprovalDecision}
+                        onHumanInputResponse={submitHumanInputResponse}
+                        onAddRecommendationToPlan={openRecommendationPlan}
+                        onInventoryAction={createInventoryOperationDraft}
+                        isInventoryActionPending={inventoryDraftAction.isPending}
+                        onPromptAction={(prompt) => void submitComposerMessage(prompt, { includeAttachments: false, preserveDraft: true })}
+                        onProductLoopPrompt={(prompt) => void submitComposerMessage(prompt.message, {
+                          includeAttachments: false,
+                          preserveDraft: true,
+                          quick_task: prompt.quick_task,
+                          subject: prompt.subject,
+                        })}
+                        isPromptActionPending={isAssistantBusy || isLocalAssistantBusy}
+                        onOpenRunDebug={setDebugRunId}
+                        onNavigate={onNavigate}
+                        onResultCard={replaceOperationResultCard}
+                      />
+                    );
+                  })}
+                </>
+              ) : (
+                <AiWelcomePrompt onPickSuggestion={setDraft} />
+              )}
+            </div>
+            {threadAutoScroll.showScrollToBottom ? (
+              <button className="ai-thread-follow-button" type="button" onClick={threadAutoScroll.resumeAutoScroll}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14" />
+                  <path d="m6 13 6 6 6-6" />
+                </svg>
+                <span>{threadAutoScroll.isAutoScrollPaused ? '最新回复' : '回到底部'}</span>
+              </button>
+            ) : null}
+            <div className="ai-composer-dock">
+              {cancellationError ? (
+                <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{cancellationError}</p>
+              ) : null}
+              {steerError ? (
+                <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{steerError}</p>
+              ) : null}
+              {steerFeedback ? (
+                <p className="ai-composer-steer-note" role="status" aria-live="polite">{steerFeedback}</p>
+              ) : null}
+              {isVisionUnavailableForAttachments && <p className="ai-composer-pause-note" role="alert">当前 AI 模型暂不支持图片识别，请移除图片或切换支持视觉输入的模型。</p>}
+              <AiComposerAttachments
+                attachments={attachmentState.attachments}
+                disabled={effectiveComposerPaused || isAssistantBusy}
+                onRemove={attachmentState.removeAttachment}
+                onRetry={attachmentState.retryAttachment}
+              />
+              <form className="ai-composer" onSubmit={sendMessage} onDrop={handleComposerDrop} onDragOver={(event) => event.preventDefault()}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/bmp"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    addAttachmentFiles(Array.from(event.target.files ?? []));
+                    event.currentTarget.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ai-attachment-button"
+                  title="添加图片"
+                  aria-label="添加图片"
+                  disabled={effectiveComposerPaused || isAssistantBusy || !attachmentState.canAddMore || isVisionUnavailableForAttachments}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                </button>
+                <textarea
+                  ref={textareaRef}
+                  className="text-input"
+                  aria-label="输入消息"
+                  rows={1}
+                  value={draft}
+                  placeholder={
+                    effectiveComposerPaused
+                      ? effectiveComposerPauseMessage ?? '等待你确认草稿…'
+                      : canSteerActiveRun
+                        ? 'AI 正在处理，可输入补充指令调整方案…'
+                        : '输入你的问题，或让 AI 帮你安排一餐…'
+                  }
+                  disabled={effectiveComposerPaused}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={handleKeyDown}
+                  onPaste={handleComposerPaste}
+                />
+                <div className="ai-composer-actions">
+                  <AiVoiceInputButton
+                    surface="main_ai"
+                    className="ai-composer-voice-button"
+                    disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
+                    buttonRef={desktopVoiceButtonRef}
+                    enableHoldToSend
+                    onStateChange={(state) => setVoiceInputStatusByComposer((current) => (
+                      current.desktop === state.status ? current : { ...current, desktop: state.status }
+                    ))}
+                    onTranscript={handleMainVoiceTranscript}
+                  />
+                  {canSteerActiveRun && draft.trim() ? (
+                    <button
+                      className="ai-steer-submit-button"
+                      type="submit"
+                      disabled={isSteering}
+                      aria-label={isSteering ? '正在发送补充指令' : '发送补充指令'}
+                      aria-busy={isSteering}
+                    >
+                      {isSteering ? '发送中…' : '补充'}
+                    </button>
+                  ) : null}
+                  <button
+                    className={`ai-send-button ${isAssistantBusy ? 'is-sending' : ''}`}
+                    type={isAssistantBusy ? 'button' : 'submit'}
+                    disabled={isCancellationInFlight || (!isAssistantBusy && (isAiUnavailable || (voiceInputStatus !== 'recording' && voiceInputStatus !== 'recognizing' && !canSubmitMessage) || isAttachmentSendBlocked || effectiveComposerPaused || isLocalAssistantBusy))}
+                    aria-label={isCancellationInFlight ? '正在停止生成' : isAssistantBusy ? '中止生成' : '发送消息'}
+                    aria-busy={isCancellationInFlight}
+                    onClick={isAssistantBusy ? cancelStreamingChat : undefined}
+                  >
+                    {isAssistantBusy ? (
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </section>
+        </div>
+      )}
+      {isQualityModalOpen && (
+        <AiQualityDiagnosticsModal
+          metrics={aiQualityMetricsQuery.data}
+          isLoading={aiQualityMetricsQuery.isLoading || aiQualityMetricsQuery.isFetching} isError={aiQualityMetricsQuery.isError}
+          onRetry={() => void aiQualityMetricsQuery.refetch()} onClose={() => setIsQualityModalOpen(false)}
+        />
+      )}
       <AiDebugHost open={Boolean(debugRunId)}>
         <LazyAiDebugEntry
           runId={debugRunId}

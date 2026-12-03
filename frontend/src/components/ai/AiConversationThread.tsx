@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   AiInventoryCardAction,
   AiInventoryResultItem,
@@ -22,14 +22,12 @@ import {
 import { resolveAssetUrl } from '../../lib/assets';
 import { avatarColor, initials } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ApprovalPanel } from './AiApprovalPanel';
 import type { AiApprovalDecisionSubmit, AiResourceOptionLoader } from './AiApprovalPanel';
 import { AiMessageImageGrid } from './AiMessageImageGrid';
 import { AiApprovalHost } from './views/AiApprovalHost';
 import { AiHumanInputHost } from './views/AiHumanInputHost';
 import { AiMessagePartRenderer, type NormalizedAiMessagePart } from './views/AiMessagePartRenderer';
-import { loadAiApproval } from './entries';
-import { loadAiHumanInput } from './entries';
+import { loadAiApproval, loadAiHumanInput } from './entries';
 import { ResultCard } from './AiResultCards';
 import {
   extractRunActivitySkillName,
@@ -42,7 +40,8 @@ import {
 
 export { ApprovalPanel } from './AiApprovalPanel';
 export type { AiApprovalDecisionSubmit, AiResourceOptionLoader } from './AiApprovalPanel';
-import { HumanInputRequestPanel, type AiHumanInputResponseSubmit } from './AiHumanInputRequestPanel';
+export { HumanInputRequestPanel } from './AiHumanInputRequestPanel';
+import type { AiHumanInputResponseSubmit } from './AiHumanInputRequestPanel';
 
 type AiResultCardReplacement = (card: AiResultCard, messageId: string, partId: string) => void;
 
@@ -64,9 +63,7 @@ export function AiResultCardReplacementProvider({
 
 const MarkdownMessage = lazy(() => import('./MarkdownMessage'));
 const LazyAiApprovalEntry = lazy(loadAiApproval);
-void LazyAiApprovalEntry;
 const LazyAiHumanInputEntry = lazy(loadAiHumanInput);
-void LazyAiHumanInputEntry;
 
 function resolveAiAvatarUrl(url: string | null | undefined) {
   return resolveAssetUrl(url) ?? null;
@@ -277,7 +274,8 @@ function RunActivityInline({
 }
 
 type MessageTimelineItem =
-  | { key: string; type: 'activity'; entry: RunActivityEventEntry }
+  | { key: string; type: 'activity_group'; entries: RunActivityEventEntry[] }
+  | { key: string; type: 'image_group'; images: AiMessageImagePartData[] }
   | { key: string; type: 'text'; text: string }
   | { key: string; type: 'part'; part: AiMessage['parts'][number] };
 
@@ -297,27 +295,56 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
       partIndex,
     });
   });
-  const durableItems = parts.flatMap((part, partIndex): MessageTimelineItem[] => {
+
+  const durableItems: MessageTimelineItem[] = [];
+  parts.forEach((part, partIndex) => {
     if (part.type === 'run_activity' && part.activity) {
       const collapseKey = runActivityCollapseKey(part.activity);
       const activityState = collapseKey ? activityStateByCollapseKey.get(collapseKey) : undefined;
-      if (activityState && activityState.partIndex !== partIndex) return [];
+      if (activityState && activityState.partIndex !== partIndex) return;
       const activity = activityState?.event ?? part.activity;
-      return [{
-        key: `activity-part:${part.id || partIndex}`,
-        type: 'activity',
-        entry: { key: part.activity.id || part.id || `activity-${partIndex}`, event: activity, sequence: partIndex + 1 },
-      }];
+      const entry: RunActivityEventEntry = {
+        key: part.activity.id || part.id || `activity-${partIndex}`,
+        event: activity,
+        sequence: partIndex + 1,
+      };
+      const previous = durableItems[durableItems.length - 1];
+      if (previous?.type === 'activity_group') {
+        previous.entries.push(entry);
+      } else {
+        durableItems.push({
+          key: `activity-group:${part.id || partIndex}`,
+          type: 'activity_group',
+          entries: [entry],
+        });
+      }
+      return;
     }
     if (part.type === 'text') {
-      const textSegments = (part.text ?? '').split(/\n\n+/).map((segment) => segment.trim()).filter(Boolean);
-      return textSegments.map((text, segmentIndex) => ({
-        key: `text:${part.id}:${segmentIndex}`,
+      const trimmed = (part.text ?? '').trim();
+      if (!trimmed) return;
+      durableItems.push({
+        key: `text:${part.id || partIndex}`,
         type: 'text',
-        text,
-      }));
+        text: trimmed,
+      });
+      return;
     }
-    return [{ key: `part:${part.id || partIndex}`, type: 'part', part }];
+    if (part.type === 'image' && part.image) {
+      const imageData = part.image as AiMessageImagePartData;
+      const previous = durableItems[durableItems.length - 1];
+      if (previous?.type === 'image_group') {
+        previous.images.push(imageData);
+      } else {
+        durableItems.push({
+          key: `image-group:${part.id || partIndex}`,
+          type: 'image_group',
+          images: [imageData],
+        });
+      }
+      return;
+    }
+    durableItems.push({ key: `part:${part.id || partIndex}`, type: 'part', part });
   });
   return durableItems;
 }
@@ -329,39 +356,59 @@ function planStepStatusLabel(status: AiPlanProgressStep['status']) {
   return '待执行';
 }
 
-function PlanProgressCard({ plan }: { plan: AiPlanProgress }) {
+function PlanProgressCard({ plan, isRunActive = false }: { plan: AiPlanProgress; isRunActive?: boolean }) {
   const steps = Array.isArray(plan.steps) ? plan.steps : [];
-  if (steps.length === 0) return null;
   const total = plan.totalCount > 0 ? plan.totalCount : steps.length;
   const completed = Math.min(total, Math.max(0, plan.completedCount));
+  const isAllSettled = steps.length > 0 && !isRunActive && steps.every((step) => step.status === 'completed' || step.status === 'skipped');
+  const [isExpanded, setIsExpanded] = useState(!isAllSettled);
+
+  useEffect(() => {
+    if (isRunActive) {
+      setIsExpanded(true);
+    } else if (isAllSettled) {
+      setIsExpanded(false);
+    }
+  }, [isAllSettled, isRunActive]);
+
+  if (steps.length === 0) return null;
   const heading = plan.title.trim() || '任务进度';
 
   return (
-    <section className="ai-plan-progress" aria-label={heading}>
-      <div className="ai-plan-progress-header">
+    <section className={`ai-plan-progress${isExpanded ? ' is-expanded' : ' is-collapsed'}`} aria-label={heading}>
+      <button
+        type="button"
+        className="ai-plan-progress-header ai-plan-progress-toggle"
+        aria-expanded={isExpanded}
+        onClick={() => setIsExpanded((current) => !current)}
+      >
         <strong className="ai-plan-progress-title">{heading}</strong>
-        <span className="ai-plan-progress-count">已完成 {completed}/{total}</span>
-      </div>
-      <ol className="ai-plan-progress-list">
-        {steps.map((step) => (
-          <li key={step.id} className={`ai-plan-progress-step is-${step.status}`}>
-            <span className="ai-plan-progress-dot" role="img" aria-label={planStepStatusLabel(step.status)}>
-              {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '•' : step.status === 'skipped' ? '–' : '○'}
-            </span>
-            <span className="ai-plan-progress-step-copy">
-              <span className="ai-plan-progress-step-label">{step.label}</span>
-              {step.detail ? <small className="ai-plan-progress-step-detail">{step.detail}</small> : null}
-            </span>
-          </li>
-        ))}
-      </ol>
+        <span className="ai-plan-progress-header-meta">
+          <span className="ai-plan-progress-count">已完成 {completed}/{total}</span>
+          <span className="ai-plan-progress-chevron" aria-hidden="true">{isExpanded ? '收起' : '展开'}</span>
+        </span>
+      </button>
+      {isExpanded ? (
+        <ol className="ai-plan-progress-list">
+          {steps.map((step) => (
+            <li key={step.id} className={`ai-plan-progress-step is-${step.status}`}>
+              <span className="ai-plan-progress-dot" role="img" aria-label={planStepStatusLabel(step.status)}>
+                {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '•' : step.status === 'skipped' ? '–' : '○'}
+              </span>
+              <span className="ai-plan-progress-step-copy">
+                <span className="ai-plan-progress-step-label">{step.label}</span>
+                {step.detail ? <small className="ai-plan-progress-step-detail">{step.detail}</small> : null}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
     </section>
   );
 }
 
-export { HumanInputRequestPanel };
 export type { AiHumanInputResponseSubmit };
-export function MessageBubble({
+export const MessageBubble = memo(function MessageBubble({
   message,
   user,
   foods = [],
@@ -445,8 +492,15 @@ export function MessageBubble({
   const fallbackCode = isUser ? null : modelUsageFallbackCodeFromMessageMetadata(message.metadata);
 
   const [messageCopied, setMessageCopied] = useState(false);
-  const [feedback, setFeedback] = useState<'up' | 'down' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const showFooter = isMessageFooterReady(message, isAssistantResponseActive, runEvents);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
 
   const copyMessageText = async () => {
     const textContent = displayParts
@@ -456,7 +510,13 @@ export function MessageBubble({
     try {
       await navigator.clipboard.writeText(textContent);
       setMessageCopied(true);
-      setTimeout(() => setMessageCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setMessageCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch (err) {
       console.error('Failed to copy message text: ', err);
     }
@@ -495,8 +555,15 @@ export function MessageBubble({
         <div className="ai-message-body">
           {fallbackCode ? <ModelUsageDegradationNotice capability="llm" code={fallbackCode} /> : null}
           {timelineItems.map((item) => {
-            if (item.type === 'activity') {
-              return <RunActivityInline key={item.key} entries={[item.entry]} isLive={isUnfinishedAssistantMessage(message)} includeCompletedSkill />;
+            if (item.type === 'activity_group') {
+              return <RunActivityInline key={item.key} entries={item.entries} isLive={isUnfinishedAssistantMessage(message)} includeCompletedSkill />;
+            }
+            if (item.type === 'image_group') {
+              return (
+                <div key={item.key} className="ai-message-part ai-message-image-part">
+                  <AiMessageImageGrid images={item.images} />
+                </div>
+              );
             }
             if (item.type === 'text') {
               return (
@@ -511,14 +578,7 @@ export function MessageBubble({
             if (part.type === 'plan_progress' && part.plan) {
               return (
                 <div key={item.key} className="ai-message-part ai-plan-progress-part">
-                  <PlanProgressCard plan={part.plan} />
-                </div>
-              );
-            }
-            if (part.type === 'image' && part.image) {
-              return (
-                <div key={item.key} className="ai-message-part ai-message-image-part">
-                  <AiMessageImageGrid images={[part.image as AiMessageImagePartData]} />
+                  <PlanProgressCard plan={part.plan} isRunActive={isUnfinishedAssistantMessage(message) || isAssistantResponseActive} />
                 </div>
               );
             }
@@ -576,16 +636,18 @@ export function MessageBubble({
                     : undefined;
               return (
                 <AiApprovalHost key={item.key} open busy={isSubmittingThisApproval}>
-                <ApprovalPanel
-                  approval={part.approval}
-                  foods={foods}
-                  ingredients={ingredients}
-                  resourceOptionLoader={resourceOptionLoader}
-                  onDecision={onApprovalDecision}
-                  isLatest={isLatestAssistant}
-                  canSubmit={canSubmitApproval || !isPendingApproval}
-                  submitDisabledReason={submitDisabledReason}
-                />
+                  <Suspense fallback={<div className="subtle" role="status">正在加载待确认内容…</div>}>
+                    <LazyAiApprovalEntry
+                      approval={part.approval}
+                      foods={foods}
+                      ingredients={ingredients}
+                      resourceOptionLoader={resourceOptionLoader}
+                      onDecision={onApprovalDecision}
+                      isLatest={isLatestAssistant}
+                      canSubmit={canSubmitApproval || !isPendingApproval}
+                      submitDisabledReason={submitDisabledReason}
+                    />
+                  </Suspense>
                 </AiApprovalHost>
               );
             }
@@ -594,15 +656,17 @@ export function MessageBubble({
               const isCancelledHumanInput = part.status === 'cancelled';
               return (
                 <AiHumanInputHost key={item.key} open>
-                <HumanInputRequestPanel
-                  message={message}
-                  request={part.request}
-                  response={part.response}
-                  isLatest={isLatestAssistant && isPendingHumanInput}
-                  isPending={isPendingHumanInput}
-                  isCancelled={isCancelledHumanInput}
-                  onResponse={onHumanInputResponse}
-                />
+                  <Suspense fallback={<div className="subtle" role="status">正在加载补充问题…</div>}>
+                    <LazyAiHumanInputEntry
+                      message={message}
+                      request={part.request}
+                      response={part.response}
+                      isLatest={isLatestAssistant && isPendingHumanInput}
+                      isPending={isPendingHumanInput}
+                      isCancelled={isCancelledHumanInput}
+                      onResponse={onHumanInputResponse}
+                    />
+                  </Suspense>
                 </AiHumanInputHost>
               );
             }
@@ -639,30 +703,15 @@ export function MessageBubble({
                   <button
                     className={`ai-message-action-btn ${messageCopied ? 'copied' : ''}`}
                     title={messageCopied ? '已复制' : '复制回复'}
+                    aria-label={messageCopied ? '已复制回复' : '复制回复'}
                     type="button"
                     onClick={copyMessageText}
                   >
                     {messageCopied ? (
-                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
                     ) : (
-                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                     )}
-                  </button>
-                  <button
-                    className={`ai-message-action-btn ${feedback === 'up' ? 'active' : ''}`}
-                    title="赞同"
-                    type="button"
-                    onClick={() => setFeedback(feedback === 'up' ? null : 'up')}
-                  >
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>
-                  </button>
-                  <button
-                    className={`ai-message-action-btn ${feedback === 'down' ? 'active' : ''}`}
-                    title="反对"
-                    type="button"
-                    onClick={() => setFeedback(feedback === 'down' ? null : 'down')}
-                  >
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm12-5v9a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2z"></path></svg>
                   </button>
                   {canOpenRunDebug && message.run_id ? (
                     <button
@@ -689,4 +738,4 @@ export function MessageBubble({
       </div>
     </article>
   );
-}
+});

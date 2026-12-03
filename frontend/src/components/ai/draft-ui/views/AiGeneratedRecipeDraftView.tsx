@@ -3,21 +3,17 @@ import type { AiResourceOption, AiResourceOptionLoader } from '../../AiApprovalF
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AiRecipeDraftEditorFields } from './AiRecipeDraftEditorFields';
 import { recipeDraftSummaryItems } from './aiRecipeDraftViewModel';
 
 function resolvedRecipeTitle(status: string) {
-  if (status === 'approved') return '已创建菜谱';
-  if (status === 'rejected') return '这份菜谱没有保存';
-  if (status === 'expired') return '这份菜谱建议已过期';
-  return '这份菜谱建议已处理';
-}
-
-function resolvedRecipeStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
+  return resolveDraftStatusCopy(status, {
+    approved: '已创建菜谱',
+    rejected: '这份菜谱没有保存',
+    expired: '这份菜谱建议已过期',
+    cancelled: '这份菜谱建议已取消',
+  });
 }
 
 export function AiGeneratedRecipeDraftView(props: {
@@ -35,7 +31,7 @@ export function AiGeneratedRecipeDraftView(props: {
     return (
       <div className="ai-recipe-editor ai-confirmation-editor ai-recipe-draft-editor">
         <AiDraftResolvedSummary
-          status={resolvedRecipeStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={resolvedRecipeTitle(props.status)}
           summary={props.recipe.title || '未命名菜谱'}
           className="ai-recipe-summary-card"

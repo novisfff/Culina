@@ -20,6 +20,7 @@ import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftTagInput, normalizeAiDraftTagValues } from '../AiDraftTagInput';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 const MEAL_TYPE_OPTIONS = [
   { value: 'breakfast', label: '早餐' },
@@ -316,17 +317,30 @@ function actionLabel(action: string) {
 
 function statusTitle(status: AiApprovalRequest['status'], action: string) {
   const label = actionLabel(action);
-  if (status === 'approved') return `${label}食物信息已确认`;
-  if (status === 'rejected') return '这份食物信息没有保存';
-  if (status === 'expired') return '这份食物信息建议已过期';
-  return `${label}食物信息`;
+  if (status === 'pending') return `${label}食物信息`;
+  return resolveDraftStatusCopy(status, {
+    approved: `${label}食物信息已确认`,
+    rejected: '这份食物信息没有保存',
+    expired: '这份食物信息建议已过期',
+    cancelled: '这份食物信息建议已取消',
+  });
 }
 
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
+function resolvedSummaryText(status: AiApprovalRequest['status'], action: string) {
+  if (action === 'set_favorite') {
+    return resolveDraftStatusCopy(status, {
+      approved: '已按确认内容更新食物收藏状态。',
+      rejected: '已拒绝，该食物收藏状态保持不变。',
+      expired: '本次收藏调整建议已过期，食物收藏状态保持不变。',
+      cancelled: '本次收藏调整建议已取消，食物收藏状态保持不变。',
+    });
   }
-  return 'expired';
+  return resolveDraftStatusCopy(status, {
+    approved: '已按确认内容保存食物信息。',
+    rejected: '已拒绝，食物库未被修改。',
+    expired: '本次食物信息建议已过期，食物库未被修改。',
+    cancelled: '本次食物信息建议已取消，食物库未被修改。',
+  });
 }
 
 function favoriteLabel(value: unknown) {
@@ -455,16 +469,16 @@ export function AiFoodProfileDraftView(props: {
   );
 
   const renderSummary = () => {
-    const summary = action === 'set_favorite'
+    const pendingSummary = action === 'set_favorite'
       ? '确认后只更新收藏状态，不修改其他食物信息。'
       : '确认后会保存食物信息，用于餐食记录、计划和推荐。';
 
     if (props.status !== 'pending') {
       return (
         <AiDraftResolvedSummary
-          status={resolvedStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={statusTitle(props.status, currentAction)}
-          summary={summary}
+          summary={resolvedSummaryText(props.status, currentAction)}
           className="ai-food-profile-summary-card"
         >
           {renderSummaryDetails()}
@@ -489,7 +503,7 @@ export function AiFoodProfileDraftView(props: {
           </AiDraftImpactNote>
         ) : null}
         <AiDraftImpactNote tone="plan" title="确认后">
-          <p>{summary}</p>
+          <p>{pendingSummary}</p>
         </AiDraftImpactNote>
       </>
     );

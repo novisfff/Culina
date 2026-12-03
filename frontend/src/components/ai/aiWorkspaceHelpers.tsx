@@ -650,3 +650,63 @@ export function appendDeltaToMessageParts(
   }
   return [{ id: effectivePartId, type: 'text' as const, text: delta }];
 }
+
+export function resolveMessageBubbleState(args: {
+  message: AiMessage;
+  latestAssistantMessageId: string | null;
+  activeVisibleRunId: string | null;
+  activeStreamRunId: string | null;
+  runEventsById: Record<string, AiRunEvent[]>;
+  streamProgress: AiRunEvent[];
+  thinkingRunIds: Set<string>;
+  thinkingMessageIds: Set<string>;
+}) {
+  const {
+    message,
+    latestAssistantMessageId,
+    activeVisibleRunId,
+    activeStreamRunId,
+    runEventsById,
+    streamProgress,
+    thinkingRunIds,
+    thinkingMessageIds,
+  } = args;
+
+  const activeRunForStream = activeStreamRunId ?? activeVisibleRunId;
+  const runEvents =
+    message.run_id && message.run_id === activeRunForStream
+      ? streamProgress
+      : message.run_id
+        ? runEventsById[message.run_id] ?? (message.id.startsWith('local-') ? streamProgress : [])
+        : message.id.startsWith('local-')
+          ? streamProgress
+          : [];
+
+  const isThinking = Boolean(
+    (message.run_id && thinkingRunIds.has(message.run_id))
+    || thinkingMessageIds.has(message.id)
+    || (
+      message.role === 'assistant'
+      && Boolean(activeVisibleRunId)
+      && message.run_id === activeVisibleRunId
+      && message.status === 'running'
+      && message.parts[message.parts.length - 1]?.type === 'result_card'
+    ),
+  );
+
+  const isLatestAssistant = message.role === 'assistant' && message.id === latestAssistantMessageId;
+
+  const isAssistantResponseActive =
+    message.role === 'assistant'
+    && Boolean(
+      (message.run_id && message.run_id === activeVisibleRunId)
+      || (message.id.startsWith('local-') && activeVisibleRunId),
+    );
+
+  return {
+    runEvents,
+    isThinking,
+    isLatestAssistant,
+    isAssistantResponseActive,
+  };
+}

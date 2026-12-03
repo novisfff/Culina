@@ -829,11 +829,22 @@ export function ApprovalPanel({
   });
 
   const [isExpanded, setIsExpanded] = useState(isLatest && approval.status === 'pending');
-  const foldTimeoutRef = useRef<any>(null);
+  const foldTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bodyWrapperRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setIsExpanded(isLatest && approval.status === 'pending');
-  }, [isLatest, approval.status]);
+  }, [isLatest, approval.id, approval.status]);
+
+  useEffect(() => {
+    const wrapper = bodyWrapperRef.current;
+    if (!wrapper) return;
+    if (isExpanded) {
+      wrapper.removeAttribute('inert');
+    } else {
+      wrapper.setAttribute('inert', '');
+    }
+  }, [isExpanded]);
 
   useEffect(() => {
     return () => {
@@ -1206,18 +1217,11 @@ export function ApprovalPanel({
 
   return (
     <section className={`ai-approval-panel${isExpanded ? ' is-expanded' : ' is-collapsed'}`}>
-      <div
+      <button
         className="ai-approval-head"
-        role="button"
-        tabIndex={0}
+        type="button"
         aria-expanded={isExpanded}
-        onClick={() => setIsExpanded(!isExpanded)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            setIsExpanded((current) => !current);
-          }
-        }}
+        onClick={() => setIsExpanded((current) => !current)}
       >
         <div className="ai-approval-head-copy">
           <div className="ai-approval-title-row">
@@ -1242,14 +1246,18 @@ export function ApprovalPanel({
         </div>
         <div className="ai-approval-head-actions">
           <span className={`ai-approval-status status-${currentApproval.status}`}>{readonly ? approvalStatusText(currentApproval.status) : '待确认'}</span>
-          <span className={`ai-approval-toggle-icon ${isExpanded ? 'is-expanded' : ''}`}>
+          <span className={`ai-approval-toggle-icon ${isExpanded ? 'is-expanded' : ''}`} aria-hidden="true">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
           </span>
         </div>
-      </div>
-      <div className="ai-approval-body-wrapper">
+      </button>
+      <div
+        ref={bodyWrapperRef}
+        className="ai-approval-body-wrapper"
+        aria-hidden={!isExpanded || undefined}
+      >
         <div className="ai-approval-body-content">
           {failureSummary && (
             <AiDraftImpactNote tone="danger" title="上次保存失败">
@@ -1317,10 +1325,12 @@ export function ApprovalPanel({
               </label>
             </div>
           )}
-          <label className="ai-approval-comment-field">
-            <span>确认备注</span>
-            <input className="text-input" value={comment} disabled={readonly} placeholder="可选，补充本次确认说明" onChange={(event) => setComment(event.target.value)} />
-          </label>
+          {(!readonly || comment.trim()) ? (
+            <label className="ai-approval-comment-field">
+              <span>确认备注</span>
+              <input className="text-input" value={comment} disabled={readonly} placeholder="可选，补充本次确认说明" onChange={(event) => setComment(event.target.value)} />
+            </label>
+          ) : null}
           {pendingButLocked && submitDisabledReason && <p className="ai-approval-submit-hint">{submitDisabledReason}</p>}
           {error && (
             <p className="form-error" role="alert">

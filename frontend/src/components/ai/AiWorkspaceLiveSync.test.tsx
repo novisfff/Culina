@@ -110,7 +110,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
       replayed: false,
     };
     vi.spyOn(aiApi, 'revertAiOperation').mockResolvedValue(response);
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport />);
     await flushAsync();
 
     await act(async () => {
@@ -120,6 +120,8 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
     const cached = rendered.queryClient.getQueryData<AiConversationSnapshot>(queryKeys.aiMessages('conversation-1'));
     expect(cached?.messages[0]?.parts[0]?.card?.data.result_status).toBe('reverted');
+    expect((rendered.container.querySelector('.ai-mobile-page') as HTMLElement).textContent).toContain('已撤销');
+    await rendered.rerender(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport={false} />);
     expect((rendered.container.querySelector('.ai-desktop-view') as HTMLElement).textContent).toContain('已撤销');
     expect(cached?.messages[0]?.parts).toHaveLength(1);
     rendered.unmount();
@@ -158,52 +160,49 @@ describe('AiWorkspace live sync and conversation migration', () => {
         return new Promise((resolve) => { resolveRetry = resolve; });
       });
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport={false} />);
     await flushAsync();
     const desktopButton = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-operation-revert-button') as HTMLButtonElement;
-    const mobileButton = rendered.container.querySelector<HTMLButtonElement>('.ai-mobile-page .ai-operation-revert-button') as HTMLButtonElement;
+    expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
 
     await act(async () => { desktopButton.click(); });
     expect(desktopButton.disabled).toBe(false);
-    expect(mobileButton.disabled).toBe(false);
     expect(desktopButton.getAttribute('aria-disabled')).toBe('true');
-    expect(mobileButton.getAttribute('aria-disabled')).toBe('true');
     expect(desktopButton.textContent).toBe('撤销中…');
-    expect(mobileButton.textContent).toBe('撤销中…');
     expect(requestIds).toHaveLength(1);
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
+    await rendered.rerender(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport />);
+    const mobileButton = rendered.container.querySelector<HTMLButtonElement>('.ai-mobile-page .ai-operation-revert-button') as HTMLButtonElement;
+    expect(rendered.container.querySelector('.ai-desktop-view')).toBeNull();
+    expect(mobileButton.disabled).toBe(false);
+    expect(mobileButton.getAttribute('aria-disabled')).toBe('true');
+    expect(mobileButton.textContent).toBe('撤销中…');
     await act(async () => { mobileButton.click(); });
     expect(requestIds).toHaveLength(1);
 
-    await act(async () => {
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(mobileButton.disabled).toBe(false);
-    expect(mobileButton.getAttribute('aria-disabled')).toBe('true');
-
     await act(async () => { rejectFirst?.(new TypeError('network unavailable')); });
     await flushAsync();
-    expect(desktopButton.disabled).toBe(false);
     expect(mobileButton.disabled).toBe(false);
+    expect(mobileButton.getAttribute('aria-disabled')).toBeNull();
 
     await act(async () => { mobileButton.click(); });
     expect(requestIds).toHaveLength(2);
     expect(requestIds[1]).toBe(requestIds[0]);
-    expect(desktopButton.disabled).toBe(false);
     expect(mobileButton.disabled).toBe(false);
-    expect(desktopButton.getAttribute('aria-disabled')).toBe('true');
     expect(mobileButton.getAttribute('aria-disabled')).toBe('true');
 
     await act(async () => { resolveRetry?.(response); });
     await flushAsync();
-    expect(desktopButton.isConnected).toBe(true);
     expect(mobileButton.isConnected).toBe(true);
-    expect(desktopButton.textContent).toBe('已撤销');
     expect(mobileButton.textContent).toBe('已撤销');
-    expect(desktopButton.disabled).toBe(false);
     expect(mobileButton.disabled).toBe(false);
-    expect(desktopButton.getAttribute('aria-disabled')).toBe('true');
     expect(mobileButton.getAttribute('aria-disabled')).toBe('true');
+
+    await rendered.rerender(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport={false} />);
+    const restoredDesktopButton = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-operation-revert-button') as HTMLButtonElement;
+    expect(restoredDesktopButton.textContent).toBe('已撤销');
+    expect(restoredDesktopButton.getAttribute('aria-disabled')).toBe('true');
     rendered.unmount();
   });
 
@@ -787,9 +786,10 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
-    const mobileView = rendered.container.querySelector('.ai-mobile-page') as HTMLElement;
     expect(desktopView.textContent).toContain('确认创建菜谱');
     expect(desktopView.textContent).toContain('已创建菜谱');
+    await rendered.rerender(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport />);
+    const mobileView = rendered.container.querySelector('.ai-mobile-page') as HTMLElement;
     expect(mobileView.textContent).toContain('确认创建菜谱');
     expect(mobileView.textContent).toContain('已创建菜谱');
     rendered.unmount();

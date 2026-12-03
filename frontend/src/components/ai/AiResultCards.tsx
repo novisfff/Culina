@@ -26,7 +26,9 @@ import {
   inventoryExpiryText,
   inventoryItems,
   inventoryStatusText,
+  localizeDifficultyLabel,
   localizeInventoryOperationText,
+  localizeOperationResultText,
   operationResultEntityLabel,
   operationResultEntities,
   operationResultOperationLabel,
@@ -92,6 +94,7 @@ function InventoryCard({
         </div>
       </header>
       {items.length > 0 ? (
+        <>
         <div className="ai-query-item-grid ai-query-inventory-list">
           {items.slice(0, 6).map((item) => (
             <section className="ai-query-item" key={item.id}>
@@ -136,6 +139,10 @@ function InventoryCard({
             </section>
           ))}
         </div>
+        {items.length > 6 ? (
+          <p className="ai-query-more-hint">还有 {items.length - 6} 项库存未展开，可前往食材库查看全部。</p>
+        ) : null}
+        </>
       ) : (
         <div className="ai-query-empty">
           <strong>当前没有可展示的库存</strong>
@@ -234,13 +241,13 @@ function RecommendationCard({
                     </button>
                   ) : (
                     <button
-                      className="solid-button"
+                      className="ghost-button ai-recommendation-plan-button"
                       type="button"
                       disabled={!item.foodId || !onAddToPlan}
                       title={item.foodId ? '加入餐食计划' : '需要先选择食物'}
                       onClick={() => onAddToPlan?.(item, card)}
                     >
-                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '4px', display: 'inline-block', verticalAlign: 'middle' }}>
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ marginRight: '4px', display: 'inline-block', verticalAlign: 'middle' }}>
                         <line x1="12" y1="5" x2="12" y2="19"></line>
                         <line x1="5" y1="12" x2="19" y2="12"></line>
                       </svg>
@@ -704,7 +711,7 @@ export function ResultCard({
           <div className="ai-recipe-draft-summary">
             <span>{draft.servings} 人份</span>
             <span>{draft.prep_minutes} 分钟</span>
-            <span>{draft.difficulty}</span>
+            <span>{localizeDifficultyLabel(draft.difficulty)}</span>
             <span>{draft.ingredient_items.length} 种食材</span>
             <span>{draft.steps.length} 步</span>
           </div>
@@ -738,14 +745,18 @@ export function ResultCard({
         <div className="ai-recommendation-list">
           {items.slice(0, 6).map((item, index) => {
             const value = item as { title?: string; name?: string; reason?: string; note?: string; date?: string; mealType?: string };
+            const localizedMeal = localizeOperationResultText(value.mealType);
             return (
               <section key={`${value.title ?? value.name ?? 'draft'}-${index}`} className="ai-recommendation-item">
                 <strong>{value.title ?? value.name ?? '待确认内容'}</strong>
-                <p>{value.reason ?? value.note ?? [value.date, value.mealType].filter(Boolean).join(' · ')}</p>
+                <p>{value.reason ?? value.note ?? [value.date, localizedMeal].filter(Boolean).join(' · ')}</p>
               </section>
             );
           })}
         </div>
+        {items.length > 6 ? (
+          <p className="ai-query-more-hint">还有 {items.length - 6} 项内容未展开。</p>
+        ) : null}
       </article>
     );
   }

@@ -138,4 +138,39 @@ describe('AiMobileChrome touch targets', () => {
     expect(history?.classList.contains('ai-mobile-auto-execution-trigger')).toBe(false);
     rendered.unmount();
   });
+
+  it('renders mobile history drawer inside an accessible dialog overlay with real status label', async () => {
+    const onClose = vi.fn();
+    const onOpenDiagnostics = vi.fn();
+    const rendered = await renderWithQuery(
+      <AiMobileChrome
+        conversations={[]}
+        isLoading={false}
+        activeConversationKey={null}
+        runningConversationKeys={new Set()}
+        waitingConversationKeys={new Set()}
+        updatingConversationId={null}
+        isMobileHistoryOpen
+        aiStatusLabel="已就绪"
+        onOpenQualityDiagnostics={onOpenDiagnostics}
+        onOpenMobileHistory={() => undefined}
+        onCloseMobileHistory={onClose}
+        onStartNewConversation={() => undefined}
+        onSelectConversation={() => undefined}
+        onChangeVisibility={() => undefined}
+        onDeleteConversation={() => undefined}
+      />,
+    );
+
+    const dialog = rendered.container.querySelector('[role="dialog"][aria-modal="true"]');
+    expect(dialog).not.toBeNull();
+    const statusButton = rendered.container.querySelector<HTMLButtonElement>('.ai-mobile-status-trigger');
+    expect(statusButton?.textContent).toContain('已就绪');
+    statusButton?.click();
+    expect(onOpenDiagnostics).toHaveBeenCalledTimes(1);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rendered.unmount();
+  });
 });

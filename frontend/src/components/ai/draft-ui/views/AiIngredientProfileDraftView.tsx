@@ -11,6 +11,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 const INGREDIENT_CATEGORY_OPTIONS = getIngredientEditorCategoryPresets().map((item) => ({
   value: item.label,
@@ -82,16 +83,12 @@ function actionLabel(action: string) {
 }
 
 function resolvedTitle(status: AiApprovalRequest['status'], action: string) {
-  if (status === 'approved') return `${action === 'update' ? '已更新' : '已添加'}食材信息`;
-  if (status === 'rejected') return '这份食材信息没有保存';
-  return '这份食材信息建议已过期';
-}
-
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
+  return resolveDraftStatusCopy(status, {
+    approved: `${action === 'update' ? '已更新' : '已添加'}食材信息`,
+    rejected: '这份食材信息没有保存',
+    expired: '这份食材信息建议已过期',
+    cancelled: '这份食材信息建议已取消',
+  });
 }
 
 function profileSummaryItems(payload: DraftRecord, before: DraftRecord) {
@@ -327,7 +324,7 @@ function AiIngredientProfileBatchDraftView(props: {
   const names = props.operations.map((operation) => asText(recordFrom(operation.payload).name)).filter(Boolean);
   const batchItems = [
     { label: '食材信息', value: `${props.operations.length} 项` },
-    { label: '将添加', value: names.join('、') || '食材' },
+    { label: props.status === 'pending' ? '将添加' : '涉及食材', value: names.join('、') || '食材' },
   ];
   const updatePayload = (index: number, patch: DraftRecord) => {
     props.onDraftChange({
@@ -341,15 +338,16 @@ function AiIngredientProfileBatchDraftView(props: {
   };
 
   if (props.status !== 'pending') {
-    const title = props.status === 'approved'
-      ? `已添加 ${props.operations.length} 项食材`
-      : props.status === 'rejected'
-        ? '这些食材信息没有保存'
-        : '这组食材建议已过期';
+    const title = resolveDraftStatusCopy(props.status, {
+      approved: `已添加 ${props.operations.length} 项食材`,
+      rejected: '这些食材信息没有保存',
+      expired: '这组食材建议已过期',
+      cancelled: '这组食材建议已取消',
+    });
     return (
       <div className="ai-recipe-editor ai-confirmation-editor ai-ingredient-profile-draft-editor">
         <AiDraftResolvedSummary
-          status={resolvedStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={title}
           summary={names.join('、') || '食材'}
           className="ai-ingredient-profile-summary-card"
@@ -436,7 +434,7 @@ export function AiIngredientProfileDraftView(props: {
     return (
       <div className="ai-recipe-editor ai-confirmation-editor ai-ingredient-profile-draft-editor">
         <AiDraftResolvedSummary
-          status={resolvedStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={resolvedTitle(props.status, action)}
           summary={asText(payload.name) || asText(before.name) || '食材信息'}
           className="ai-ingredient-profile-summary-card"

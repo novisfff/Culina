@@ -16,6 +16,7 @@ import { AiDraftItemCard } from './draft-ui/AiDraftItemCard';
 import { AiDraftResolvedSummary } from './draft-ui/AiDraftResolvedSummary';
 import { AiDraftSection } from './draft-ui/AiDraftSection';
 import { AiDraftSummaryCard } from './draft-ui/AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from './draft-ui/aiDraftStatusModel';
 
 const ACTION_LABELS: Record<string, string> = {
   consume: '扣减库存',
@@ -99,13 +100,6 @@ function operationDescription(
     : '按到期日优先扣减';
 }
 
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
-}
-
 export function AiInventoryOperationEditor({
   draft,
   readonly,
@@ -129,11 +123,13 @@ export function AiInventoryOperationEditor({
   const isResolved = Boolean(status && status !== 'pending');
 
   if (readonly) {
+    const resolved = normalizeDraftResolvedStatus(status);
+    const isApproved = resolved === 'approved';
     const resultCards = (
       <div className="ai-inventory-operation-result-list">
         <div className="ai-inventory-operation-result-copy">
-          <h4>变更结果</h4>
-          <p>每项变更的数量、库存和备注</p>
+          <h4>{isResolved && !isApproved ? '原计划变更内容' : '变更结果'}</h4>
+          <p>{isResolved && !isApproved ? '原建议的变更数量、库存和备注（未执行）' : '每项变更的数量、库存和备注'}</p>
         </div>
         {operations.map((item, index) => {
           const action = item.action || 'consume';
@@ -160,9 +156,19 @@ export function AiInventoryOperationEditor({
       <div className="ai-recipe-editor ai-confirmation-editor ai-inventory-operation-editor">
         {isResolved ? (
           <AiDraftResolvedSummary
-            status={resolvedStatus(status ?? '')}
-            title="库存变更结果"
-            summary="已按确认内容完成变更；这里保留结果供你核对。"
+            status={resolved}
+            title={resolveDraftStatusCopy(status, {
+              approved: '库存变更结果',
+              rejected: '库存变更未执行',
+              expired: '库存变更建议已过期',
+              cancelled: '库存变更建议已取消',
+            })}
+            summary={resolveDraftStatusCopy(status, {
+              approved: '已按确认内容完成变更；这里保留结果供你核对。',
+              rejected: '本次库存变更已拒绝，家庭库存未被修改。',
+              expired: '本次库存变更建议已过期，家庭库存未被修改。',
+              cancelled: '本次库存变更建议已取消，家庭库存未被修改。',
+            })}
             className="ai-inventory-operation-resolved-summary"
           >
             <dl className="ai-draft-summary-items">

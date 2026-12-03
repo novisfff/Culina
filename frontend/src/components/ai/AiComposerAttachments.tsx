@@ -5,6 +5,7 @@ type Props = {
   attachments: AiComposerAttachment[];
   disabled?: boolean;
   onRemove: (clientAttachmentId: string) => void;
+  onRetry?: (clientAttachmentId: string) => void;
 };
 
 function attachmentStatusLabel(attachment: AiComposerAttachment) {
@@ -13,7 +14,7 @@ function attachmentStatusLabel(attachment: AiComposerAttachment) {
   return '已添加';
 }
 
-export function AiComposerAttachments({ attachments, disabled = false, onRemove }: Props) {
+export function AiComposerAttachments({ attachments, disabled = false, onRemove, onRetry }: Props) {
   if (attachments.length === 0) return null;
 
   return (
@@ -28,14 +29,26 @@ export function AiComposerAttachments({ attachments, disabled = false, onRemove 
             ariaHidden
           />
           <span className="ai-composer-attachment-status">{attachmentStatusLabel(attachment)}</span>
+          {attachment.status === 'failed' && onRetry ? (
+            <button
+              type="button"
+              className="ai-composer-attachment-retry"
+              aria-label={`重试上传 ${attachment.fileName}`}
+              disabled={disabled}
+              onClick={() => onRetry(attachment.clientAttachmentId)}
+            >
+              重试
+            </button>
+          ) : null}
           <button
             type="button"
+            className="ai-composer-attachment-remove"
             aria-label={`移除 ${attachment.fileName}`}
             title="移除图片"
             disabled={disabled}
             onClick={() => onRemove(attachment.clientAttachmentId)}
           >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18" />
               <line x1="6" y1="6" x2="18" y2="18" />
             </svg>

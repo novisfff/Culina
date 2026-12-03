@@ -440,102 +440,21 @@ function UnitComboboxInput({
   ariaLabel: string;
   onChange: (value: string) => void;
 }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const closeTimerRef = useRef<number | null>(null);
-  const options = useMemo(() => unitPresetOptions(''), []);
-  const normalizedQuery = normalizeSearchText(query);
-  const normalizedValue = normalizeSearchText(value);
-  const visibleOptions = options.filter((option) => {
-    if (!normalizedQuery) return true;
-    return normalizeSearchText(`${option.label} ${option.value}`).includes(normalizedQuery);
-  });
-  const exactMatch = options.some((option) => normalizeSearchText(option.value) === normalizedValue);
-  const customValue = value.trim();
-  const showCustom = customValue && !exactMatch;
-  const openMenu = () => {
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-    setQuery('');
-    setIsOpen(true);
-  };
-  const closeMenuSoon = () => {
-    closeTimerRef.current = window.setTimeout(() => setIsOpen(false), 120);
-  };
-  const selectValue = (nextValue: string) => {
-    onChange(nextValue);
-    setQuery('');
-    setIsOpen(false);
-  };
-
-  useEffect(() => () => {
-    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
-  }, []);
+  const options = useMemo(() => unitPresetOptions(value), [value]);
 
   return (
-    <div className={`ai-ingredient-unit-combobox${isOpen ? ' is-open' : ''}`}>
-      <input
-        type="text"
-        value={value}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        role="combobox"
-        aria-expanded={isOpen}
-        onFocus={openMenu}
-        onBlur={closeMenuSoon}
-        onChange={(event) => {
-          if (closeTimerRef.current) {
-            window.clearTimeout(closeTimerRef.current);
-            closeTimerRef.current = null;
-          }
-          setQuery(event.target.value);
-          onChange(event.target.value);
-          setIsOpen(true);
-        }}
-      />
-      <span className="ai-ingredient-unit-chevron" aria-hidden="true" />
-      {!disabled && isOpen && (
-        <div className="ai-resource-menu ai-combobox-menu ai-ingredient-unit-menu" role="listbox" onMouseDown={(event) => event.preventDefault()}>
-          {visibleOptions.map((option) => {
-            const selected = option.value === value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                className={selected ? 'is-selected' : ''}
-                role="option"
-                aria-selected={selected}
-                onClick={() => selectValue(option.value)}
-              >
-                <span className="ai-combobox-option-mark" aria-hidden="true" />
-                <span>
-                  <strong>{option.label}</strong>
-                </span>
-              </button>
-            );
-          })}
-          {showCustom && (
-            <button
-              type="button"
-              className="ai-combobox-custom-option"
-              role="option"
-              aria-selected="false"
-              onClick={() => selectValue(customValue)}
-            >
-              <span className="ai-combobox-option-mark is-custom" aria-hidden="true">＋</span>
-              <span>
-                <strong>使用自定义：{customValue}</strong>
-              </span>
-            </button>
-          )}
-          {visibleOptions.length === 0 && !showCustom && (
-            <p className="ai-resource-menu-state">没有匹配项</p>
-          )}
-        </div>
-      )}
-    </div>
+    <ComboboxField
+      ariaLabel={ariaLabel}
+      placeholder="单位"
+      value={value}
+      options={options}
+      disabled={disabled}
+      allowCustom
+      className="ai-ingredient-unit-combobox"
+      menuClassName="ai-resource-menu ai-combobox-menu ai-ingredient-unit-menu"
+      customOptionClassName="ai-combobox-custom-option"
+      onChange={(nextValue) => onChange(String(nextValue))}
+    />
   );
 }
 
