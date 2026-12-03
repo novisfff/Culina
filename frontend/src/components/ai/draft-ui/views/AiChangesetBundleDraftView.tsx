@@ -27,6 +27,7 @@ import {
   canApplyLatestConflictState,
   draftTypeDisplayLabel,
   dryRunStatusMeta,
+  toggleBundleItemSelectionWithDependencies,
 } from './changesetApprovalModel';
 
 export type AiChangesetBundleDraftViewProps = {
@@ -216,12 +217,7 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
 
   const toggleItemSelected = (draftId: string, selected: boolean) => {
     if (readonly) return;
-    props.onBundleChange({
-      ...bundle,
-      items: bundle.items.map((item) => (
-        item.draftId === draftId ? { ...item, selected } : item
-      )),
-    });
+    props.onBundleChange(toggleBundleItemSelectionWithDependencies(bundle, draftId, selected));
   };
 
   const updateItemPayload = (draftId: string, nextPayload: Record<string, unknown>) => {
@@ -244,11 +240,14 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
   return (
     <div className="ai-changeset-bundle-view">
       <AiDraftSummaryCard
-        title="组合方案单概览"
+        title={bundle.bundleKind === 'generic_ref_dag' ? '跨模块联动方案概览' : '组合方案单概览'}
         tone={summaryTone}
         items={[
           { label: '勾选执行', value: `${selectedCount} / ${bundle.items.length} 组` },
-          { label: '提交方式', value: '单事务整包提交' },
+          {
+            label: '提交方式',
+            value: bundle.bundleKind === 'generic_ref_dag' ? '单事务按依赖序提交' : '单事务整包提交',
+          },
           {
             label: '校验状态',
             value: warningOrErrorCount > 0 ? `${warningOrErrorCount} 组需留意` : '全部校验通过',
@@ -351,6 +350,21 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
                   </div>
                 )}
               >
+                {(item.tempRefKey || (item.dependsOnRefs && item.dependsOnRefs.length > 0)) ? (
+                  <div className="ai-changeset-item-refs" aria-label="依赖关系">
+                    {item.tempRefKey ? (
+                      <StatusBadge tone="plan" size="compact">
+                        {`产出 #${item.tempRefKey}`}
+                      </StatusBadge>
+                    ) : null}
+                    {(item.dependsOnRefs ?? []).map((refKey) => (
+                      <StatusBadge key={refKey} tone="neutral" size="compact">
+                        {`依赖 #${refKey}`}
+                      </StatusBadge>
+                    ))}
+                  </div>
+                ) : null}
+
                 {itemConflicts.length > 0 ? (
                   <div className="ai-changeset-item-diagnostics tone-danger" role="alert">
                     {itemConflicts.map((conflict, idx) => (

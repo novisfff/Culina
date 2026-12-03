@@ -26,6 +26,9 @@ allowed_tools:
 - workspace.read_artifact
 - inventory.create_intake_draft
 - inventory.create_operation_draft
+- changeset.update_item
+- changeset.remove_item
+- changeset.submit
 script_files: []
 output_types:
 - inventory_summary

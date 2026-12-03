@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.config import get_settings
 from app.core.deps import bearer_scheme, get_current_auth, require_owner
 from app.core.security import AccessTokenInvalid, decode_access_token
 from app.core.utils import utcnow
@@ -58,6 +59,7 @@ from app.schemas.ai import (
     AIRunSteerResponse,
     AIStatusResponse,
     AIRunEventDTO,
+    AIRunTraceOtelResponse,
     AIRunTraceResponse,
     AIRunTraceTreeResponse,
     GenerateRecipeDraftRequest,
@@ -85,6 +87,7 @@ from app.ai.workflows.conversation_access import (
 )
 from app.ai.workflows.conversations import find_active_conversation_run
 from app.ai.workflows.orchestrator.profiles import ORCHESTRATOR_PROFILE_REGISTRY, OrchestratorProfile, profile_with_skill_route_hints
+from app.ai.observability.otel import OTEL_GENAI_SCHEMA_URL, serialize_otel_genai_spans
 from app.ai.observability.serializers import serialize_ai_run_llm_exchange, serialize_ai_run_trace_span
 from app.services.ai_client_projection import (
     project_ai_chat_response,
@@ -1096,6 +1099,48 @@ def get_ai_run_trace_tree(
             roots.append(node)
     trace_id = spans[0].trace_id if spans else ""
     return {"runId": run.id, "traceId": trace_id, "status": run.status, "tree": roots}
+
+
+@router.get("/api/ai/runs/{run_id}/trace/otel", response_model=AIRunTraceOtelResponse)
+def get_ai_run_trace_otel(
+    run_id: str,
+    auth: tuple = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict:
+    user, membership = auth
+    try:
+        run = require_ai_run_access(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            run_id=run_id,
+            capability="view",
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    spans = list(
+        db.scalars(
+            select(AIRunTraceSpan)
+            .where(AIRunTraceSpan.run_id == run_id, AIRunTraceSpan.family_id == membership.family_id)
+            .order_by(AIRunTraceSpan.started_at.asc(), AIRunTraceSpan.id.asc())
+        )
+    )
+    settings = get_settings()
+    service_name = str(getattr(settings, "ai_otel_service_name", "culina-ai") or "culina-ai").strip()
+    capture_content = bool(getattr(settings, "ai_otel_capture_content", False))
+    trace_id = spans[0].trace_id if spans else ""
+    return {
+        "runId": run.id,
+        "traceId": trace_id,
+        "status": run.status,
+        "schemaUrl": OTEL_GENAI_SCHEMA_URL,
+        "serviceName": service_name,
+        "spans": serialize_otel_genai_spans(
+            spans,
+            service_name=service_name,
+            capture_content=capture_content,
+        ),
+    }
 
 
 @router.get("/api/ai/runs/{run_id}/llm-exchanges", response_model=AIRunLLMExchangeResponse)

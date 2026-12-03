@@ -13,6 +13,11 @@ import { AiMobilePage } from '../../AiMobilePage';
 import { AiWorkspace } from '../../AiWorkspace';
 import { ResultCard } from '../../AiResultCards';
 import { AiChangesetBundleDraftView } from './AiChangesetBundleDraftView';
+import {
+  deselectConflictingItems,
+  toggleBundleItemSelectionWithDependencies,
+  validateChangesetBundleForSubmit,
+} from './changesetApprovalModel';
 
 function makeChangesetBundle(overrides: Partial<AiChangesetBundle> = {}): AiChangesetBundle {
   return {
@@ -737,5 +742,165 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     expect(updatedBtn.getAttribute('aria-disabled')).toBe('true');
     expect(rendered.container.textContent).toContain('该操作已超过 1 小时可撤销窗口');
     rendered.unmount();
+  });
+
+  it('renders generic_ref_dag ref badges and cascades upstream/downstream checkbox selection', () => {
+    const dagBundle: AiChangesetBundle = {
+      schemaVersion: 'changeset_bundle.v1',
+      changesetId: 'ai_changeset-dag-1',
+      changesetVersion: 4,
+      bundleKind: 'generic_ref_dag',
+      summary: '创建白味噌食材、味噌汤菜谱并排入晚餐与待买清单。',
+      items: [
+        {
+          draftId: 'draft-ing-1',
+          draftVersion: 1,
+          seq: 1,
+          draftType: 'ingredient_profile',
+          previewSummary: '创建食材 · 白味噌',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'ing_miso',
+          dependsOnRefs: [],
+          payload: {
+            draftType: 'ingredient_profile',
+            schemaVersion: 'ingredient_profile.v1',
+            action: 'create',
+            payload: {
+              name: '白味噌',
+              category: '调味',
+              default_unit: 'g',
+              default_storage: '冷藏',
+              default_expiry_mode: 'none',
+            },
+          },
+        },
+        {
+          draftId: 'draft-recipe-1',
+          draftVersion: 1,
+          seq: 2,
+          draftType: 'recipe',
+          previewSummary: '创建菜谱 · 味噌汤',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'recipe_miso',
+          dependsOnRefs: ['ing_miso'],
+          payload: {
+            draftType: 'recipe',
+            schemaVersion: 'recipe.v1',
+            title: '味噌汤',
+            servings: 2,
+            prep_minutes: 15,
+            difficulty: 'easy',
+            ingredient_items: [{ ingredient_id: '$ref:ing_miso', ingredient_name: '白味噌', quantity: 30, unit: 'g', note: '' }],
+            steps: [],
+            tips: '',
+            scene_tags: ['汤羹'],
+          },
+        },
+        {
+          draftId: 'draft-plan-1',
+          draftVersion: 1,
+          seq: 3,
+          draftType: 'meal_plan',
+          previewSummary: '下周 1 餐晚餐计划',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['recipe_miso'],
+          payload: {
+            draftType: 'meal_plan',
+            schemaVersion: 'meal_plan.v1',
+            items: [{ date: '2026-07-20', mealType: 'dinner', title: '味噌汤', foodId: '$ref:recipe_miso', recipeId: '$ref:recipe_miso' }],
+          },
+        },
+        {
+          draftId: 'draft-shop-1',
+          draftVersion: 1,
+          seq: 4,
+          draftType: 'shopping_list',
+          previewSummary: '待买清单 1 项',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['ing_miso'],
+          payload: {
+            draftType: 'shopping_list',
+            schemaVersion: 'shopping_list.v1',
+            items: [{ title: '白味噌', ingredient_id: '$ref:ing_miso', quantity: 200, unit: 'g' }],
+          },
+        },
+      ],
+    };
+
+    let latestBundle = dagBundle;
+    const onBundleChange = vi.fn((next: AiChangesetBundle) => {
+      latestBundle = next;
+    });
+
+    const el = mount(
+      <AiChangesetBundleDraftView
+        bundle={dagBundle}
+        readonly={false}
+        status="pending"
+        foodOptions={[]}
+        foodCategoryOptions={[]}
+        ingredientOptions={[]}
+        ingredients={[]}
+        onBundleChange={onBundleChange}
+        onLoadResourceOptions={vi.fn(async () => [])}
+      />,
+    );
+
+    expect(el.textContent).toContain('跨模块联动方案概览');
+    expect(el.textContent).toContain('单事务按依赖序提交');
+    expect(el.textContent).toContain('产出 #ing_miso');
+    expect(el.textContent).toContain('依赖 #ing_miso');
+    expect(el.textContent).toContain('产出 #recipe_miso');
+    expect(el.textContent).toContain('依赖 #recipe_miso');
+
+    // Unchecking upstream `ing_miso` cascades to uncheck recipe_miso, meal_plan, and shopping_list!
+    const checkboxes = Array.from(el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(checkboxes).toHaveLength(4);
+    act(() => {
+      checkboxes[0].click();
+    });
+    expect(onBundleChange).toHaveBeenCalledTimes(1);
+    expect(latestBundle.items.map((item) => [item.draftId, item.selected])).toEqual([
+      ['draft-ing-1', false],
+      ['draft-recipe-1', false],
+      ['draft-plan-1', false],
+      ['draft-shop-1', false],
+    ]);
+
+    // Checking downstream `meal_plan` cascades to re-check `recipe_miso` and `ing_miso`,
+    // while leaving unrelated sibling `shopping_list` unchecked!
+    const rechecked = toggleBundleItemSelectionWithDependencies(latestBundle, 'draft-plan-1', true);
+    expect(rechecked.items.map((item) => [item.draftId, item.selected])).toEqual([
+      ['draft-ing-1', true],
+      ['draft-recipe-1', true],
+      ['draft-plan-1', true],
+      ['draft-shop-1', false],
+    ]);
+
+    // Conflict deselection on `recipe_miso` cascades to `meal_plan` while keeping `ing_miso` & `shopping_list`.
+    const afterConflictDeselect = deselectConflictingItems(dagBundle, new Set(['draft-recipe-1']));
+    expect(afterConflictDeselect.items.map((item) => [item.draftId, item.selected])).toEqual([
+      ['draft-ing-1', true],
+      ['draft-recipe-1', false],
+      ['draft-plan-1', false],
+      ['draft-shop-1', true],
+    ]);
+
+    // Client-side validation catches manually broken dependency selection.
+    const invalidSelection: AiChangesetBundle = {
+      ...dagBundle,
+      items: dagBundle.items.map((item) => (item.draftId === 'draft-ing-1' ? { ...item, selected: false } : item)),
+    };
+    expect(validateChangesetBundleForSubmit(invalidSelection, () => '')).toContain('#ing_miso');
   });
 });

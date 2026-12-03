@@ -8,6 +8,8 @@ from typing import Any
 from app.ai.runtime.prompt_cache import canonical_json
 from app.ai.runtime.types import ToolCallHandler
 from app.ai.tools.base import ToolDefinition
+from app.services.ai_contracts.drafts import try_compile_strict_json_schema
+from app.services.ai_operations.changeset_dag import ALLOWED_DAG_BUNDLE_DRAFT_TYPES
 
 
 def model_tool_name(name: str) -> str:
@@ -154,14 +156,23 @@ def chat_tool_definition_to_model_tool(
                 " Put optional intentEvidence only at arguments.intentEvidence, as a sibling of "
                 "arguments.draft; never nest it inside arguments.draft or arguments.draft.payload."
             )
-        if any(dt in {"meal_plan", "shopping_list"} for dt in (definition.draft_types or ())):
+        if any(dt in ALLOWED_DAG_BUNDLE_DRAFT_TYPES for dt in (definition.draft_types or ())):
             model_properties["stageInChangeset"] = {
                 "type": "boolean",
                 "description": "Set true to stage this draft into the active composite Changeset instead of requesting standalone approval.",
             }
+            model_properties["tempRefKey"] = {
+                "type": ["string", "null"],
+                "description": "Optional temporary output reference key (e.g. 'ing_1', 'recipe_1') for downstream `$ref:<key>` DAG dependencies.",
+            }
+            model_properties["dependsOnRefs"] = {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional list of upstream tempRefKey values this draft depends on inside the composite Changeset.",
+            }
             description += (
-                " Set arguments.stageInChangeset=true when assembling a multi-draft composite Changeset "
-                "before calling changeset.submit."
+                " Set arguments.stageInChangeset=true (with optional tempRefKey / dependsOnRefs and `$ref:<key>` foreign keys) "
+                "when assembling a multi-draft composite Changeset before calling changeset.submit."
             )
         description += " Use arguments.continuation only for a declared typed Skill handoff after user approval."
         parameters = {
@@ -170,7 +181,12 @@ def chat_tool_definition_to_model_tool(
             "properties": model_properties,
             "required": ["draft"],
         }
-    effective_strict = bool(strict and is_strict_tool_schema_compatible(parameters))
+    effective_strict = False
+    if strict:
+        compiled = try_compile_strict_json_schema(parameters)
+        if compiled is not None and is_strict_tool_schema_compatible(compiled):
+            parameters = compiled
+            effective_strict = True
     function_payload: dict[str, Any] = {
         "name": model_tool_name(definition.name),
         "description": description,

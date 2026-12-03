@@ -1,0 +1,352 @@
+"""Pydantic v2 Draft Schema SSOT base, compact JSON Schema exporter, and Strict Mode compiler.
+
+AST boundary: MUST NEVER import `app.ai.*`.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Sequence
+
+from pydantic import BaseModel, ConfigDict
+
+# Keywords disallowed by OpenAI Structured Outputs / Strict Tool Calling.
+OPENAI_STRICT_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "minLength",
+        "maxLength",
+        "pattern",
+        "format",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "minProperties",
+        "maxProperties",
+        "patternProperties",
+        "propertyNames",
+        "dependentRequired",
+        "unevaluatedProperties",
+        "oneOf",
+        "not",
+        "default",
+        "title",
+    }
+)
+
+
+class DraftContractModel(BaseModel):
+    """Canonical base class for all Culina AI Draft schema models."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+
+
+def _inline_refs(node: Any, defs: dict[str, Any], *, seen: frozenset[str] = frozenset()) -> Any:
+    if isinstance(node, list):
+        return [_inline_refs(item, defs, seen=seen) for item in node]
+    if not isinstance(node, dict):
+        return node
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/"):
+        def_name = ref[len("#/$defs/") :]
+        if def_name in defs and def_name not in seen:
+            resolved = _inline_refs(copy.deepcopy(defs[def_name]), defs, seen=seen | {def_name})
+            extras = {
+                k: _inline_refs(v, defs, seen=seen)
+                for k, v in node.items()
+                if k != "$ref"
+            }
+            if isinstance(resolved, dict) and extras:
+                return {**resolved, **extras}
+            return resolved
+    return {
+        key: _inline_refs(value, defs, seen=seen)
+        for key, value in node.items()
+        if key != "$defs"
+    }
+
+
+def _compact_pydantic_node(node: Any) -> Any:
+    """Convert Pydantic v2 JSON Schema into compact JSON Schema matching Culina tool conventions."""
+    if isinstance(node, list):
+        return [_compact_pydantic_node(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+
+    cleaned: dict[str, Any] = {}
+    for key, value in node.items():
+        if key in {"title", "$defs", "default"}:
+            continue
+        if key == "const":
+            cleaned["enum"] = [value]
+            continue
+        if key == "required" and isinstance(value, list) and not value:
+            continue
+        if key == "properties" and isinstance(value, dict):
+            cleaned[key] = {
+                prop_name: _compact_pydantic_node(prop_schema)
+                for prop_name, prop_schema in value.items()
+            }
+        else:
+            cleaned[key] = _compact_pydantic_node(value)
+
+    # Collapse Pydantic `anyOf` unions into compact JSON Schema `type: [...]` wherever lossless.
+    any_of = cleaned.get("anyOf")
+    if isinstance(any_of, list) and any_of:
+        null_branches = [
+            b for b in any_of if isinstance(b, dict) and b.get("type") == "null" and set(b) == {"type"}
+        ]
+        non_null = [
+            b for b in any_of if not (isinstance(b, dict) and b.get("type") == "null" and set(b) == {"type"})
+        ]
+        has_null = len(null_branches) > 0
+
+        if len(non_null) == 1 and isinstance(non_null[0], dict):
+            primary = copy.deepcopy(non_null[0])
+            primary_type = primary.get("type")
+            if isinstance(primary_type, str):
+                primary["type"] = [primary_type, "null"] if has_null else primary_type
+            elif isinstance(primary_type, list):
+                if has_null and "null" not in primary_type:
+                    primary["type"] = [*primary_type, "null"]
+            if has_null and isinstance(primary.get("enum"), list) and None not in primary["enum"]:
+                primary["enum"] = [*primary["enum"], None]
+            for extra_key, extra_val in cleaned.items():
+                if extra_key != "anyOf" and extra_key not in primary:
+                    primary[extra_key] = extra_val
+            cleaned = primary
+        elif all(
+            isinstance(b, dict)
+            and isinstance(b.get("type"), str)
+            and set(b) == {"type"}
+            for b in non_null
+        ):
+            types = [b["type"] for b in non_null]
+            if has_null and "null" not in types:
+                types.append("null")
+            merged = {k: v for k, v in cleaned.items() if k != "anyOf"}
+            merged["type"] = types
+            cleaned = merged
+
+    # Free-form dict[str, Any] produces `{"type": "object", "additionalProperties": true}` (no properties).
+    # Compact to `{"type": "object"}` (preserving nullability and description) matching existing contracts.
+    schema_type = cleaned.get("type")
+    is_object_only = schema_type == "object" or (isinstance(schema_type, list) and "object" in schema_type)
+    if (
+        is_object_only
+        and "properties" not in cleaned
+        and cleaned.get("additionalProperties") is True
+    ):
+        cleaned.pop("additionalProperties", None)
+
+    if cleaned.get("type") == "array" and cleaned.get("items") == {}:
+        cleaned.pop("items", None)
+
+    return cleaned
+
+
+def export_draft_json_schema(
+    model_cls: type[BaseModel],
+    *,
+    description: str | None = None,
+    required_override: Sequence[str] | None = None,
+    exclude_properties: Sequence[str] = (),
+    shallow_array_properties: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Export a self-contained, `$defs`-free JSON Schema dict from a Pydantic v2 draft model."""
+    raw = model_cls.model_json_schema(by_alias=True)
+    defs = raw.get("$defs") if isinstance(raw.get("$defs"), dict) else {}
+    inlined = _inline_refs(raw, defs)
+    schema = _compact_pydantic_node(inlined)
+    if not isinstance(schema, dict):
+        raise ValueError(f"Expected object JSON Schema from {model_cls.__name__}")
+
+    if description is not None:
+        schema["description"] = description
+    schema.setdefault("type", "object")
+    schema["additionalProperties"] = False
+
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        for name in exclude_properties:
+            props.pop(name, None)
+        for name in shallow_array_properties:
+            if name in props:
+                props[name] = {"type": "array"}
+
+    if required_override is not None:
+        schema["required"] = list(required_override)
+    elif isinstance(props, dict):
+        existing_req = [req for req in (schema.get("required") or []) if req in props]
+        if existing_req:
+            schema["required"] = existing_req
+        else:
+            schema.pop("required", None)
+    return schema
+
+
+def _make_nullable(schema: dict[str, Any]) -> dict[str, Any]:
+    updated = copy.deepcopy(schema)
+    schema_type = updated.get("type")
+    if isinstance(schema_type, str):
+        if schema_type != "null":
+            updated["type"] = [schema_type, "null"]
+    elif isinstance(schema_type, list):
+        if "null" not in schema_type:
+            updated["type"] = [*schema_type, "null"]
+    elif "anyOf" in updated and isinstance(updated["anyOf"], list):
+        if not any(isinstance(b, dict) and b.get("type") == "null" for b in updated["anyOf"]):
+            updated["anyOf"] = [*updated["anyOf"], {"type": "null"}]
+    if isinstance(updated.get("enum"), list) and None not in updated["enum"]:
+        updated["enum"] = [*updated["enum"], None]
+    return updated
+
+
+def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
+    """Losslessly compile a closed JSON Schema into OpenAI Strict Mode format.
+
+    Returns `None` (fail-closed) whenever the schema contains any open/free-form
+    object (`type: "object"` without explicit `properties`, or `additionalProperties != False`),
+    an untyped array (`type: "array"` without `items`), or unsupported combinators (`oneOf`/`not`),
+    so callers NEVER silently amputate free-form fields into empty closed objects.
+    """
+    if not isinstance(schema, dict):
+        return None
+    if "oneOf" in schema or "not" in schema:
+        return None
+
+    compiled: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in OPENAI_STRICT_UNSUPPORTED_KEYWORDS:
+            continue
+        if key in {"$defs", "definitions"}:
+            if not isinstance(value, dict):
+                return None
+            compiled_defs: dict[str, Any] = {}
+            for def_name, def_schema in value.items():
+                strict_def = try_compile_strict_json_schema(def_schema)
+                if strict_def is None:
+                    return None
+                compiled_defs[def_name] = strict_def
+            compiled[key] = compiled_defs
+            continue
+        if key in {"anyOf", "allOf"}:
+            if not isinstance(value, list):
+                return None
+            compiled_branches: list[dict[str, Any]] = []
+            for branch in value:
+                strict_branch = try_compile_strict_json_schema(branch)
+                if strict_branch is None:
+                    return None
+                compiled_branches.append(strict_branch)
+            compiled[key] = compiled_branches
+            continue
+        if key in {"properties", "items", "required", "additionalProperties"}:
+            continue
+        compiled[key] = copy.deepcopy(value)
+
+    schema_type = compiled.get("type")
+    is_object = (
+        schema_type == "object"
+        or (isinstance(schema_type, list) and "object" in schema_type)
+        or "properties" in schema
+    )
+    is_array = schema_type == "array" or (isinstance(schema_type, list) and "array" in schema_type)
+
+    if is_object:
+        raw_props = schema.get("properties")
+        if not isinstance(raw_props, dict):
+            # Open dict (`{"type": "object"}`) cannot be represented losslessly in Strict Mode.
+            return None
+        if schema.get("additionalProperties") not in {False, None}:
+            return None
+        raw_required = set(schema.get("required") or []) if isinstance(schema.get("required"), list) else set()
+        strict_props: dict[str, Any] = {}
+        for prop_name, prop_schema in raw_props.items():
+            prop_compiled = try_compile_strict_json_schema(prop_schema)
+            if prop_compiled is None:
+                return None
+            if prop_name not in raw_required:
+                prop_compiled = _make_nullable(prop_compiled)
+            strict_props[prop_name] = prop_compiled
+        compiled["additionalProperties"] = False
+        compiled["properties"] = strict_props
+        compiled["required"] = list(strict_props.keys())
+        if "type" not in compiled:
+            compiled["type"] = "object"
+    if is_array or "items" in schema:
+        raw_items = schema.get("items")
+        if not isinstance(raw_items, dict):
+            return None
+        strict_items = try_compile_strict_json_schema(raw_items)
+        if strict_items is None:
+            return None
+        compiled["items"] = strict_items
+        if "type" not in compiled:
+            compiled["type"] = "array"
+
+    return compiled
+
+
+def to_strict_json_schema(schema: Any) -> dict[str, Any]:
+    """Compile a closed JSON Schema into OpenAI Strict Mode format, raising ValueError if open."""
+    compiled = try_compile_strict_json_schema(schema)
+    if compiled is None:
+        raise ValueError("Schema contains open/untyped objects or arrays and cannot be compiled losslessly to OpenAI Strict Mode")
+    return compiled
+
+
+def _schema_allows_null(schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return False
+    schema_type = schema.get("type")
+    if schema_type == "null":
+        return True
+    if isinstance(schema_type, list) and "null" in schema_type:
+        return True
+    any_of = schema.get("anyOf")
+    if isinstance(any_of, list) and any(_schema_allows_null(b) for b in any_of):
+        return True
+    return False
+
+
+def strip_strict_mode_nulls(value: Any, schema: Any) -> Any:
+    """Strip `None` entries emitted by OpenAI Strict Mode for optional non-nullable schema fields.
+
+    - Required fields receiving `None` are preserved untouched (so validators still reject them).
+    - Explicitly nullable fields (`type: [..., "null"]`) preserve `None` untouched.
+    - Optional non-nullable fields receiving `None` are omitted so downstream validators and
+      normalizers see the exact same shape as non-strict tool calls.
+    """
+    if not isinstance(schema, dict):
+        return value
+    if isinstance(value, dict):
+        props = schema.get("properties")
+        if not isinstance(props, dict):
+            return value
+        required = set(schema.get("required") or []) if isinstance(schema.get("required"), list) else set()
+        cleaned: dict[str, Any] = {}
+        for key, item_val in value.items():
+            prop_schema = props.get(key)
+            if (
+                item_val is None
+                and prop_schema is not None
+                and key not in required
+                and not _schema_allows_null(prop_schema)
+            ):
+                continue
+            cleaned[key] = strip_strict_mode_nulls(item_val, prop_schema) if prop_schema is not None else item_val
+        return cleaned
+    if isinstance(value, list):
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            return [strip_strict_mode_nulls(item, item_schema) for item in value]
+        return value
+    return value

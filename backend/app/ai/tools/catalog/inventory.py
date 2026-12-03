@@ -302,13 +302,17 @@ def _is_tracked_inventory_item(item: InventoryItem) -> bool:
     if item.target_type == InventoryTargetType.FOOD.value:
         return (
             item.food is not None
+            and item.food.family_id == item.family_id
             and item.food.archived_at is None
             and is_food_stock_managed(item.food)
         )
     if item.target_type == InventoryTargetType.INGREDIENT.value:
-        return item.ingredient_id is not None and (
-            item.ingredient is None
-            or (item.ingredient.archived_at is None and tracks_quantity(item.ingredient))
+        return (
+            item.ingredient_id is not None
+            and item.ingredient is not None
+            and item.ingredient.family_id == item.family_id
+            and item.ingredient.archived_at is None
+            and tracks_quantity(item.ingredient)
         )
     return False
 

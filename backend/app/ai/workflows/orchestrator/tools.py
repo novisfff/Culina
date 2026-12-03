@@ -13,6 +13,7 @@ from app.ai.workflows.orchestrator.draft_capture import (
     capture_draft_output,
     enforce_single_draft_per_call,
     prepare_tool_payload,
+    should_stage_in_changeset,
 )
 from app.ai.workflows.orchestrator.human_input import raise_human_input_request, repeated_human_input_output
 from app.ai.workflows.orchestrator.progress import preview_tool_call_progress
@@ -252,6 +253,8 @@ class OrchestratorToolGateway:
                 tool_name=name,
                 tool_payload=prepared_payload.payload,
                 stage_in_changeset=prepared_payload.stage_in_changeset,
+                temp_ref_key=prepared_payload.temp_ref_key,
+                depends_on_refs=prepared_payload.depends_on_refs,
             )
         if name == "human.request_input" and self.state.human_input_requested_this_call:
             output = repeated_human_input_output()
@@ -268,13 +271,93 @@ class OrchestratorToolGateway:
             if execution_definition.side_effect == "draft"
             else 0
         )
+        raw_draft_for_staging = (
+            prepared_payload.payload.get("draft")
+            if execution_definition.side_effect == "draft" and isinstance(prepared_payload.payload.get("draft"), dict)
+            else None
+        )
+        deferred_ref_staging = False
+        if (
+            raw_draft_for_staging is not None
+            and not prepared_payload.continuation
+            and self.context.db is not None
+            and self.context.run_id
+            and self.context.conversation_id
+        ):
+            from app.services.ai_operations.changeset_dag import has_payload_refs
+
+            if has_payload_refs(raw_draft_for_staging):
+                candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                    name,
+                    raw_draft_for_staging,
+                    self.state.active_skill_keys,
+                )
+                deferred_ref_staging = should_stage_in_changeset(
+                    state=self.state,
+                    draft_type=candidate_draft_type,
+                    stage_in_changeset=prepared_payload.stage_in_changeset,
+                    temp_ref_key=prepared_payload.temp_ref_key,
+                    depends_on_refs=prepared_payload.depends_on_refs,
+                    draft_payload=raw_draft_for_staging,
+                )
         try:
             self._advance_text_segment()
-            output = self.state.current_scoped_executor.call(
-                name,
-                prepared_payload.payload,
-                progress_event_id=progress_event_id,
-            )
+            if deferred_ref_staging and raw_draft_for_staging is not None:
+                import copy
+                from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
+                from app.services.ai_contracts.drafts import validate_draft_envelope
+
+                allowed_side_effects = self.state.current_scoped_executor.allowed_side_effects
+                if allowed_side_effects is not None and "draft" not in allowed_side_effects:
+                    raise PermissionError(f"当前 Skill 不允许调用 draft 类型工具 {name}")
+                candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                    name,
+                    raw_draft_for_staging,
+                    self.state.active_skill_keys,
+                )
+                validate_draft_envelope(candidate_draft_type, raw_draft_for_staging)
+                staged_copy = copy.deepcopy(raw_draft_for_staging)
+                if candidate_draft_type in {"recipe", "food_profile", "ingredient_profile"}:
+                    if candidate_draft_type == "ingredient_profile" and isinstance(staged_copy.get("operations"), list):
+                        for op_entry in staged_copy["operations"]:
+                            if isinstance(op_entry, dict) and isinstance(op_entry.get("payload"), dict) and op_entry["payload"].get("media_ids"):
+                                op_entry["payload"]["media_ids"] = validate_current_attachment_ids(
+                                    self.context.db,
+                                    family_id=self.context.family_id,
+                                    requested_media_ids=op_entry["payload"].get("media_ids") or [],
+                                    current_attachments=self.context.current_message_attachments,
+                                )
+                    else:
+                        target_block = (
+                            staged_copy.get("payload")
+                            if isinstance(staged_copy.get("payload"), dict) and staged_copy.get("action") in {"create", "update"}
+                            else staged_copy
+                        )
+                        if isinstance(target_block, dict) and target_block.get("media_ids"):
+                            target_block["media_ids"] = validate_current_attachment_ids(
+                                self.context.db,
+                                family_id=self.context.family_id,
+                                requested_media_ids=target_block.get("media_ids") or [],
+                                current_attachments=self.context.current_message_attachments,
+                            )
+                output = {"draft": staged_copy, "itemCount": 1}
+                self.state.current_scoped_executor.results.append(
+                    ToolResult(
+                        name=name,
+                        input=dict(prepared_payload.payload),
+                        permission=execution_definition.permission,
+                        side_effect="draft",
+                        output=output,
+                        status="completed",
+                        duration_ms=0,
+                    )
+                )
+            else:
+                output = self.state.current_scoped_executor.call(
+                    name,
+                    prepared_payload.payload,
+                    progress_event_id=progress_event_id,
+                )
         except Exception as exc:
             if execution_definition.side_effect == "draft":
                 record_draft_validation(
@@ -322,6 +405,8 @@ class OrchestratorToolGateway:
             tool_call_id=tool_call_id,
             definition=runtime_definition,
             stage_in_changeset=prepared_payload.stage_in_changeset,
+            temp_ref_key=prepared_payload.temp_ref_key,
+            depends_on_refs=prepared_payload.depends_on_refs,
         )
         return output
 
@@ -413,6 +498,8 @@ class OrchestratorToolGateway:
         tool_call_id: str | None = None,
         definition: ToolDefinition | None = None,
         stage_in_changeset: bool = False,
+        temp_ref_key: str | None = None,
+        depends_on_refs: list[str] | None = None,
     ) -> dict[str, Any]:
         self._capture_tool_contract_metadata(name, side_effect, output, definition=definition)
         if side_effect == "read":
@@ -480,6 +567,8 @@ class OrchestratorToolGateway:
                     )
             return output
         if name == "changeset.submit" and isinstance(output, dict) and output.get("submitted") is True:
+            from app.services.ai_operations.changeset_dag import approval_type_for_bundle_kind
+
             self.state.changeset_submitted_this_call = True
             self.state.active_changeset_id = str(output.get("changesetId") or "") or self.state.active_changeset_id
             self.state.submitted_changeset_approval_id = str(output.get("approvalId") or "") or None
@@ -488,7 +577,7 @@ class OrchestratorToolGateway:
                 draft={
                     "changesetId": str(output.get("changesetId") or ""),
                     "approvalId": str(output.get("approvalId") or ""),
-                    "draftType": "changeset.plan_and_shopping",
+                    "draftType": approval_type_for_bundle_kind(output.get("bundleKind")),
                 },
             )
         if side_effect != "draft":
@@ -511,6 +600,8 @@ class OrchestratorToolGateway:
             run_id=self.context.run_id,
             message_id=self.context.assistant_message_id or None,
             stage_in_changeset=stage_in_changeset,
+            temp_ref_key=temp_ref_key,
+            depends_on_refs=depends_on_refs,
         )
         if routed_result:
             return {**output, **routed_result}

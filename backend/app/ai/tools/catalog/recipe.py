@@ -12,7 +12,6 @@ from app.ai.draft_contracts import (
     select_recipe_cook_generation_version,
 )
 from app.ai.errors import ToolExecutionError
-from app.ai.kitchen.recipe_drafts import RECIPE_DRAFT_JSON_SCHEMA
 from app.ai.skills.registry import build_workspace_skill_registry
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
@@ -25,6 +24,11 @@ from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
 from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
 from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.services.ai_contracts.drafts import (
+    RecipeCreateDraftModel,
+    RecipeToolDraftModel,
+    export_draft_json_schema,
+)
 from app.services.clock import today_for_family
 from app.services.ingredient_units import UnitConversionError
 from app.services.inventory_usage import (
@@ -37,38 +41,17 @@ from app.services.inventory_usage import (
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_recipe
 
-RECIPE_CREATE_DRAFT_SCHEMA = {
-    **RECIPE_DRAFT_JSON_SCHEMA,
-    "required": ["title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"],
-    "properties": {
-        **RECIPE_DRAFT_JSON_SCHEMA["properties"],
-        "media_ids": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
-        "draftType": {"type": "string", "enum": ["recipe"]},
-        "schemaVersion": {"type": "string", "enum": ["recipe.v1", "recipe_operation.v1"]},
-    },
-    "description": "新增菜谱草稿必须填写 title、servings、prep_minutes、difficulty、ingredient_items、steps；信息不足时先调用 human.request_input。",
-}
-RECIPE_TOOL_DRAFT_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": [],
-    "description": (
+RECIPE_CREATE_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
+    RecipeCreateDraftModel,
+    description="新增菜谱草稿必须填写 title、servings、prep_minutes、difficulty、ingredient_items、steps；信息不足时先调用 human.request_input。",
+)
+RECIPE_TOOL_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
+    RecipeToolDraftModel,
+    description=(
         "菜谱草稿：新增(recipe.v1)填 title/servings/prep_minutes/difficulty/ingredient_items/steps；"
         "操作式(recipe_operation.v1)填 action(create/update/delete)+targetId/expectedRowVersion+payload；不可提交空对象。"
     ),
-    "properties": {
-        **RECIPE_CREATE_DRAFT_SCHEMA["properties"],
-        "action": {"type": "string", "enum": ["create", "update", "delete"]},
-        "targetId": {"type": ["string", "null"]},
-        "expectedRowVersion": {"type": ["integer", "null"], "minimum": 1},
-        "before": {"type": ["object", "null"]},
-        "payload": {
-            "type": "object",
-            "additionalProperties": True,
-            "description": "create/update 同顶层菜谱字段；delete 可填 reason。",
-        },
-    },
-}
+)
 
 RECIPE_ITEM_OUTPUT = {
     "type": "object",

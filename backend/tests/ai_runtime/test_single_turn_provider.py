@@ -1109,7 +1109,7 @@ def test_chat_multi_round_missing_tool_call_ids_are_unique_and_cross_protocol_ra
 def test_strict_tools_gates_per_tool_schema_compatibility_and_cache_key_matches_binding_option() -> None:
     from app.ai.runtime.tooling import is_strict_tool_schema_compatible
 
-    non_strict_tool = ToolDefinition(
+    compilable_optional_tool = ToolDefinition(
         name="skill.inject",
         display_name="注入技能",
         description="按需注入技能",
@@ -1127,8 +1127,27 @@ def test_strict_tools_gates_per_tool_schema_compatibility_and_cache_key_matches_
         side_effect="control",
         handler=lambda _ctx, _args: {},
     )
+    open_dict_tool = ToolDefinition(
+        name="changeset.update_item",
+        display_name="更新暂存项",
+        description="更新自由结构载荷",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "itemDraftId": {"type": "string"},
+                "payload": {"type": "object"},
+            },
+            "required": ["itemDraftId"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "object"},
+        permission="ai:control",
+        side_effect="control",
+        handler=lambda _ctx, _args: {},
+    )
     assert is_strict_tool_schema_compatible(_sample_tool().input_schema) is True
-    assert is_strict_tool_schema_compatible(non_strict_tool.input_schema) is False
+    assert is_strict_tool_schema_compatible(compilable_optional_tool.input_schema) is False
+    assert is_strict_tool_schema_compatible(open_dict_tool.input_schema) is False
 
     transport = _ScriptedTransport(
         [
@@ -1147,12 +1166,17 @@ def test_strict_tools_gates_per_tool_schema_compatibility_and_cache_key_matches_
     provider.generate_with_tools(
         system="sys",
         user="hi",
-        tools=lambda: [_sample_tool(), non_strict_tool],
+        tools=lambda: [_sample_tool(), compilable_optional_tool, open_dict_tool],
         tool_handler=lambda _n, _a: {},
     )
     sent_tools = {item["function"]["name"]: item["function"] for item in transport.calls[0]["json"]["tools"]}
     assert sent_tools["inventory_read_available_items"]["strict"] is True
-    assert "strict" not in sent_tools["skill_inject"]
+    # PR-H2-03: closed optional fields compile losslessly to strict=True (widened to nullable + required).
+    assert sent_tools["skill_inject"]["strict"] is True
+    assert sent_tools["skill_inject"]["parameters"]["properties"]["reason"]["type"] == ["string", "null"]
+    assert set(sent_tools["skill_inject"]["parameters"]["required"]) == {"skills", "reason"}
+    # Truly open-dict tools fail closed to strict=False rather than amputating `payload`.
+    assert "strict" not in sent_tools["changeset_update_item"]
 
 
 def test_execution_lease_lost_propagates_and_dispatch_guard_covers_retries_and_complete_turn() -> None:

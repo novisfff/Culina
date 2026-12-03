@@ -60,6 +60,15 @@ from app.services.ai_auto_execution.policy_types import (
 from app.services.ai_contracts.access import require_ai_conversation_access
 from app.services.ai_contracts.draft_contracts import CHANGESET_BUNDLE_V1
 from app.services.ai_contracts.errors import AIConflictError, ChangesetCommitConflictError
+from app.services.ai_operations.changeset_dag import (
+    BUNDLE_KIND_GENERIC_REF_DAG,
+    extract_resolved_ref_entry,
+    has_payload_refs,
+    is_create_producer_draft,
+    is_ref_token,
+    substitute_payload_refs,
+    validate_and_sort_changeset_dag,
+)
 from app.services.ai_operations.commit_coordinator import (
     DraftCommitCoordinator,
     derive_draft_payload_hash,
@@ -318,27 +327,58 @@ def _prelock_changeset_domain_rows_m1_order(
     shopping_create_titles: set[str] = set()
 
     def _collect_item_refs(draft_type: str, record: dict[str, Any]) -> None:
-        ing_id = str(record.get("ingredientId") or record.get("ingredient_id") or "").strip()
-        if ing_id:
+        ing_id = str(
+            record.get("ingredientId")
+            or record.get("ingredient_id")
+            or record.get("linked_ingredient_id")
+            or ""
+        ).strip()
+        if ing_id and not is_ref_token(ing_id):
             ingredient_ids.add(ing_id)
         food_id = str(record.get("foodId") or record.get("food_id") or "").strip()
-        if food_id:
+        if food_id and not is_ref_token(food_id):
             food_ids.add(food_id)
         if draft_type == "shopping_list":
             title = str(record.get("title") or record.get("display_label") or "").strip()
             if title and not ing_id and not food_id:
                 shopping_create_titles.add(title)
+        elif draft_type == "inventory_intake":
+            shop_id = str(record.get("shoppingItemId") or "").strip()
+            if shop_id and not is_ref_token(shop_id):
+                shopping_item_ids.add(shop_id)
+            target_kind = str(record.get("targetKind") or "").strip()
+            target_id = str(record.get("targetId") or "").strip()
+            if target_id and not is_ref_token(target_id):
+                if target_kind in {"exact_ingredient", "presence_ingredient"}:
+                    ingredient_ids.add(target_id)
+                elif target_kind == "food":
+                    food_ids.add(target_id)
 
     for draft, payload in selected_entries:
         if not isinstance(payload, dict):
             continue
+        top_target_id = str(payload.get("targetId") or payload.get("target_id") or "").strip()
+        if top_target_id and not is_ref_token(top_target_id):
+            if draft.draft_type == "ingredient_profile":
+                ingredient_ids.add(top_target_id)
+            elif draft.draft_type == "food_profile":
+                food_ids.add(top_target_id)
+        if draft.draft_type == "food_profile":
+            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+            _collect_item_refs(draft.draft_type, inner)
+        elif draft.draft_type == "recipe":
+            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+            ing_items = inner.get("ingredient_items") if isinstance(inner.get("ingredient_items"), list) else []
+            for entry in ing_items:
+                if isinstance(entry, dict):
+                    _collect_item_refs(draft.draft_type, entry)
         operations = payload.get("operations")
         if isinstance(operations, list):
             for op in operations:
                 if not isinstance(op, dict):
                     continue
                 target_id = str(op.get("targetId") or op.get("target_id") or "").strip()
-                if target_id:
+                if target_id and not is_ref_token(target_id):
                     if draft.draft_type == "meal_plan":
                         food_plan_item_ids.add(target_id)
                     elif draft.draft_type == "shopping_list":
@@ -631,13 +671,18 @@ def _build_combined_result_projection_and_card(
         cache_scopes=normalized_scopes,
     )
     count = len(merged_entities)
+    is_generic_dag = changeset.bundle_kind == BUNDLE_KIND_GENERIC_REF_DAG
     card_data: dict[str, Any] = {
         **serialize_ai_operation_result_projection(projection),
         "actionSummary": explanation,
         "entityCount": count,
         "entityCountLabel": "已撤销" if reverted else f"{count} 项",
-        "workspaceLabel": "计划与待买",
-        "workspaceHint": "可前往餐食计划与购物清单查看最新结果",
+        "workspaceLabel": "厨房工作台" if is_generic_dag else "计划与待买",
+        "workspaceHint": (
+            "已完成跨模块联动写入，可前往对应页面查看最新结果"
+            if is_generic_dag
+            else "可前往餐食计划与购物清单查看最新结果"
+        ),
         "approvalId": approval.id,
         "operationId": primary_op.id,
         "draftId": primary_draft.id,
@@ -757,6 +802,8 @@ def _normalize_submitted_bundle(
                 "draftVersion": int(draft.version),
                 "seq": int(draft.changeset_seq or 0),
                 "draftType": draft.draft_type,
+                "tempRefKey": draft.temp_ref_key,
+                "dependsOnRefs": list(draft.depends_on_refs or []),
                 "selected": selected,
                 "payload": payload,
             }
@@ -1038,7 +1085,38 @@ def apply_changeset_approval_decision(
     if not selected_entries:
         raise ValueError("请至少勾选一项要执行的方案内容。")
 
-    # Step 5.5: Pre-lock ALL referenced domain rows in strict M1 global order
+    # Step 5.2: Validate Generic `$ref` DAG edges & compute deterministic Kahn topological order.
+    selected_payloads_by_id = {draft.id: edited_payload for draft, edited_payload in selected_entries}
+    dag_result = validate_and_sort_changeset_dag(
+        drafts,
+        selected_draft_ids=set(selected_payloads_by_id.keys()),
+        payload_overrides=selected_payloads_by_id,
+        strict_missing_refs=True,
+    )
+    if not dag_result.ok:
+        raise ChangesetCommitConflictError(
+            "组合方案单存在未满足的前置依赖或循环依赖，未写入任何数据。",
+            changeset_id=changeset.id,
+            changeset_version=int(changeset.version),
+            conflicts=dag_result.conflicts,
+        )
+    selected_entries = [(draft, selected_payloads_by_id[draft.id]) for draft in dag_result.ordered_drafts]
+    has_dag_features = (
+        changeset.bundle_kind == BUNDLE_KIND_GENERIC_REF_DAG
+        or any(
+            bool(d.temp_ref_key)
+            or bool(d.depends_on_refs)
+            or has_payload_refs(p)
+            for d, p in selected_entries
+        )
+    )
+    deferred_producers = {
+        d.temp_ref_key: d.draft_type
+        for d, p in selected_entries
+        if d.temp_ref_key and is_create_producer_draft(d.draft_type, p)
+    }
+
+    # Step 5.5: Pre-lock ALL referenced concrete domain rows in strict M1 global order
     # (Ingredient -> Food -> ShoppingListItem -> FoodPlanItem, id ASC) BEFORE Step 6's
     # locked second Dry-Run so concurrent writes cannot sneak in between Dry-Run and
     # commit, and cross-table AB-BA deadlocks are prevented.
@@ -1095,6 +1173,8 @@ def apply_changeset_approval_decision(
             payload=edited_payload,
             phase="approval",
             locked=True,
+            allow_deferred_refs=has_dag_features,
+            deferred_producers=deferred_producers,
         )
         errors = [d for d in dry_run.diagnostics if d.get("severity") == "error"]
         if errors:
@@ -1136,9 +1216,10 @@ def apply_changeset_approval_decision(
             conflicts=pre_conflicts,
         )
 
-    # Step 7: Single Outer Savepoint Atomic Execution across ALL selected drafts.
+    # Step 7: Single Outer Savepoint Atomic Execution across ALL selected drafts in Kahn topological order.
     committed_pairs: list[tuple[AITaskDraft, AIOperation, DraftCommitResult]] = []
     public_artifacts: list[dict[str, Any]] = []
+    resolved_refs: dict[str, dict[str, Any]] = {}
     commit_key_digest = hashlib.sha256(
         f"{approval.id}\0{changeset.id}\0{int(changeset.version)}".encode("utf-8")
     ).hexdigest()[:40]
@@ -1177,6 +1258,50 @@ def apply_changeset_approval_decision(
             db.flush()
 
             for draft, normalized_payload in validated_entries:
+                effective_payload = normalized_payload
+                if has_payload_refs(effective_payload):
+                    try:
+                        substituted = substitute_payload_refs(
+                            draft.draft_type,
+                            effective_payload,
+                            resolved_refs,
+                        )
+                    except ValueError as exc:
+                        raise _AtomicChangesetRollback(
+                            draft=draft,
+                            payload=effective_payload,
+                            error_code="ref_resolution_failed",
+                            error_message=str(exc),
+                            message="组合方案单引用解析失败，已整包回滚且未写入任何数据。",
+                        ) from None
+                    post_sub_dry_run = run_draft_dry_run(
+                        db,
+                        family_id=family_id,
+                        user_id=resolved_user_id,
+                        conversation_id=conversation_id,
+                        draft_type=draft.draft_type,
+                        payload=substituted,
+                        phase="proposal",
+                        locked=True,
+                        allow_deferred_refs=False,
+                    )
+                    if post_sub_dry_run.status == "error":
+                        first_err = next(
+                            (d for d in post_sub_dry_run.diagnostics if d.get("severity") == "error"),
+                            {},
+                        )
+                        raise _AtomicChangesetRollback(
+                            draft=draft,
+                            payload=substituted,
+                            error_code=str(first_err.get("code") or "dry_run_error"),
+                            error_message=str(first_err.get("message") or "引用解析后的草稿校验失败"),
+                            message="组合方案单联动校验失败，已整包回滚且未写入任何数据。",
+                        )
+                    effective_payload = post_sub_dry_run.normalized_payload
+                    draft.payload = jsonable_encoder(effective_payload)
+                    draft.payload_hash = derive_draft_payload_hash(effective_payload)
+                    db.flush()
+
                 request = DraftCommitRequest(
                     family_id=family_id,
                     actor_user_id=user_id,
@@ -1184,7 +1309,7 @@ def apply_changeset_approval_decision(
                     run_id=run.id if run is not None else None,
                     draft_id=draft.id,
                     draft_version=int(draft.version),
-                    committed_payload=normalized_payload,
+                    committed_payload=effective_payload,
                     execution_mode="manual_approval",
                     authorization_source="approval_request",
                     authorization_snapshot={
@@ -1200,22 +1325,50 @@ def apply_changeset_approval_decision(
                     policy_reason_codes=(),
                     committed_at=now,
                 )
-                commit_res = DraftCommitCoordinator.commit_locked(
-                    db,
-                    request=request,
-                    locked_run=run,
-                    locked_draft=draft,
-                    persist_message_result=False,
-                )
+                try:
+                    commit_res = DraftCommitCoordinator.commit_locked(
+                        db,
+                        request=request,
+                        locked_run=run,
+                        locked_draft=draft,
+                        persist_message_result=False,
+                    )
+                except (ValueError, AIConflictError) as exc:
+                    raise _AtomicChangesetRollback(
+                        draft=draft,
+                        payload=effective_payload,
+                        error_code=str(getattr(exc, "code", "") or "draft_commit_domain_conflict"),
+                        error_message=str(exc) or "组合方案执行失败",
+                        message="组合方案执行时检测到冲突或校验失败，已整包回滚且未写入任何数据。",
+                    ) from None
                 operation = db.get(AIOperation, commit_res.operation_id)
                 if operation is None or not is_operation_completed(operation.status):
                     raise _AtomicChangesetRollback(
                         draft=draft,
-                        payload=normalized_payload,
+                        payload=effective_payload,
                         error_code=operation.error_code if operation is not None else None,
                         error_message=operation.error_message if operation is not None else None,
                         message="组合方案执行时检测到状态冲突，已整包回滚且未写入任何数据。",
                     )
+                if draft.temp_ref_key:
+                    try:
+                        ref_entry = extract_resolved_ref_entry(
+                            db,
+                            family_id=family_id,
+                            draft=draft,
+                            operation=operation,
+                            entity_ids=commit_res.receipt.entity_ids,
+                        )
+                    except ValueError as exc:
+                        raise _AtomicChangesetRollback(
+                            draft=draft,
+                            payload=effective_payload,
+                            error_code="ref_resolution_failed",
+                            error_message=str(exc),
+                            message="组合方案单前置实体产出解析失败，已整包回滚且未写入任何数据。",
+                        ) from None
+                    if ref_entry is not None:
+                        resolved_refs[draft.temp_ref_key] = ref_entry
                 committed_pairs.append((draft, operation, commit_res))
                 public_artifacts.extend(commit_res.public_artifacts)
 

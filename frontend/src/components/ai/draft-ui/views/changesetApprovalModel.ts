@@ -64,6 +64,23 @@ function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem
   const diagnostics = rawDiagnostics
     .map(normalizeDiagnostic)
     .filter((item): item is AiChangesetDiagnostic => item !== null);
+  const rawTempRefKey = raw.tempRefKey ?? raw.temp_ref_key;
+  const tempRefKey = typeof rawTempRefKey === 'string' && rawTempRefKey.trim()
+    ? rawTempRefKey.trim()
+    : null;
+  const rawDepends = Array.isArray(raw.dependsOnRefs)
+    ? raw.dependsOnRefs
+    : Array.isArray(raw.depends_on_refs)
+      ? raw.depends_on_refs
+      : [];
+  const dependsOnRefs = Array.from(
+    new Set(
+      rawDepends
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  );
   return {
     draftId,
     draftVersion: typeof raw.draftVersion === 'number' ? raw.draftVersion : typeof raw.draft_version === 'number' ? raw.draft_version : 1,
@@ -73,6 +90,8 @@ function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem
     selected: raw.selected !== false,
     dryRunStatus: asText(raw.dryRunStatus) || asText(raw.dry_run_status) || 'valid',
     diagnostics,
+    tempRefKey,
+    dependsOnRefs,
     payload,
   };
 }
@@ -152,14 +171,83 @@ export function summarizeChangesetBundle(bundle: AiChangesetBundle): string {
   return `已选 ${selectedItems.length}/${total} 组${typesText}`;
 }
 
+function collectTransitiveDownstreamDraftIds(
+  items: readonly AiChangesetBundleItem[],
+  seedDraftIds: ReadonlySet<string>,
+): Set<string> {
+  const result = new Set<string>(seedDraftIds);
+  const itemsById = new Map(items.map((item) => [item.draftId, item]));
+  const queue = Array.from(seedDraftIds);
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const current = itemsById.get(currentId);
+    const producedKey = current?.tempRefKey?.trim();
+    if (!producedKey) continue;
+    for (const candidate of items) {
+      if (result.has(candidate.draftId)) continue;
+      if ((candidate.dependsOnRefs ?? []).includes(producedKey)) {
+        result.add(candidate.draftId);
+        queue.push(candidate.draftId);
+      }
+    }
+  }
+  return result;
+}
+
+function collectTransitiveUpstreamDraftIds(
+  items: readonly AiChangesetBundleItem[],
+  seedDraftId: string,
+): Set<string> {
+  const result = new Set<string>([seedDraftId]);
+  const itemsById = new Map(items.map((item) => [item.draftId, item]));
+  const producerByRefKey = new Map<string, AiChangesetBundleItem>();
+  for (const item of items) {
+    const key = item.tempRefKey?.trim();
+    if (key && !producerByRefKey.has(key)) {
+      producerByRefKey.set(key, item);
+    }
+  }
+  const queue = [seedDraftId];
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const current = itemsById.get(currentId);
+    if (!current) continue;
+    for (const depKey of current.dependsOnRefs ?? []) {
+      const producer = producerByRefKey.get(depKey);
+      if (producer && !result.has(producer.draftId)) {
+        result.add(producer.draftId);
+        queue.push(producer.draftId);
+      }
+    }
+  }
+  return result;
+}
+
+export function toggleBundleItemSelectionWithDependencies(
+  bundle: AiChangesetBundle,
+  draftId: string,
+  selected: boolean,
+): AiChangesetBundle {
+  const affectedIds = selected
+    ? collectTransitiveUpstreamDraftIds(bundle.items, draftId)
+    : collectTransitiveDownstreamDraftIds(bundle.items, new Set([draftId]));
+  return {
+    ...bundle,
+    items: bundle.items.map((item) => (
+      affectedIds.has(item.draftId) ? { ...item, selected } : item
+    )),
+  };
+}
+
 export function deselectConflictingItems(
   bundle: AiChangesetBundle,
   conflictDraftIds: ReadonlySet<string>,
 ): AiChangesetBundle {
+  const cascadedIds = collectTransitiveDownstreamDraftIds(bundle.items, conflictDraftIds);
   return {
     ...bundle,
     items: bundle.items.map((item) => (
-      conflictDraftIds.has(item.draftId)
+      cascadedIds.has(item.draftId)
         ? { ...item, selected: false }
         : item
     )),
@@ -280,7 +368,20 @@ export function validateChangesetBundleForSubmit(
   if (selectedItems.length === 0) {
     return '请至少勾选一项要执行的方案内容';
   }
+  const producerByRefKey = new Map<string, AiChangesetBundleItem>();
+  for (const item of bundle.items) {
+    const key = item.tempRefKey?.trim();
+    if (key && !producerByRefKey.has(key)) {
+      producerByRefKey.set(key, item);
+    }
+  }
   for (const item of selectedItems) {
+    for (const depKey of item.dependsOnRefs ?? []) {
+      const producer = producerByRefKey.get(depKey);
+      if (producer && !producer.selected) {
+        return `${draftTypeDisplayLabel(item.draftType)}依赖未勾选的前置项「#${depKey}」，请先勾选前置项或取消当前项`;
+      }
+    }
     const childError = validateChildDraft(item.draftType, item.payload);
     if (childError) {
       return `${draftTypeDisplayLabel(item.draftType)}：${childError}`;
@@ -306,6 +407,8 @@ export function buildChangesetSubmitValues(bundle: AiChangesetBundle): { changes
         selected: item.selected,
         ...(item.dryRunStatus ? { dryRunStatus: item.dryRunStatus } : {}),
         ...(item.diagnostics ? { diagnostics: item.diagnostics } : {}),
+        ...(item.tempRefKey ? { tempRefKey: item.tempRefKey } : {}),
+        ...(item.dependsOnRefs && item.dependsOnRefs.length > 0 ? { dependsOnRefs: item.dependsOnRefs } : {}),
         payload: item.payload,
       })),
     },
