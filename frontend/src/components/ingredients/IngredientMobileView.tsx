@@ -121,6 +121,11 @@ type IngredientMobileViewProps = {
   mobileShoppingCards: ShoppingCardViewModel[];
   mobileShoppingGroups: ShoppingCardGroupViewModel[];
   completedShoppingCards?: ShoppingCardViewModel[];
+  doneShoppingTotalCount?: number;
+  hasMoreDoneShopping?: boolean;
+  isLoadingMoreDoneShopping?: boolean;
+  loadMoreDoneShoppingError?: string | null;
+  onLoadMoreDoneShopping?: () => void | Promise<void>;
   showCompletedShopping?: boolean;
   onToggleCompletedShopping?: () => void;
   onRestoreShopping?: (item: ShoppingListItem) => Promise<void> | void;
@@ -985,7 +990,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
             <span>可以从低库存食材一键加入采购清单，或手动添加。</span>
           </div>
         )}
-        {(props.completedShoppingCards?.length ?? 0) > 0 && props.onToggleCompletedShopping ? (
+        {((props.completedShoppingCards?.length ?? 0) > 0 || (props.doneShoppingTotalCount ?? 0) > 0) && props.onToggleCompletedShopping ? (
           <div className="mobile-ingredient-shopping-history">
             <button
               type="button"
@@ -993,12 +998,14 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
               aria-expanded={Boolean(props.showCompletedShopping)}
               onClick={props.onToggleCompletedShopping}
             >
-              <span>已购买记录（{props.completedShoppingCards!.length} 项）</span>
+              <span>
+                已购买记录（{Math.max(props.completedShoppingCards?.length ?? 0, props.doneShoppingTotalCount ?? 0)} 项）
+              </span>
               <span>{props.showCompletedShopping ? '收起' : '展开'}</span>
             </button>
             {props.showCompletedShopping ? (
               <div className="mobile-ingredient-shopping-history-list">
-                {props.completedShoppingCards!.map((card) => (
+                {(props.completedShoppingCards ?? []).map((card) => (
                   <article key={card.shoppingItem.id} className="mobile-ingredient-shopping-history-row">
                     <div className="mobile-ingredient-shopping-history-copy">
                       <strong>{card.title}</strong>
@@ -1015,6 +1022,37 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                     ) : null}
                   </article>
                 ))}
+                {(props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping || props.loadMoreDoneShoppingError) ? (
+                  <div className="paged-list-status">
+                    {props.loadMoreDoneShoppingError ? (
+                      <p className="paged-list-error" role="alert">
+                        {props.loadMoreDoneShoppingError}
+                      </p>
+                    ) : null}
+                    {props.onLoadMoreDoneShopping ? (
+                      <button
+                        className="paged-list-load-more"
+                        type="button"
+                        aria-disabled={props.isLoadingMoreDoneShopping ? true : undefined}
+                        aria-busy={props.isLoadingMoreDoneShopping ? true : undefined}
+                        onClick={() => {
+                          if (!props.isLoadingMoreDoneShopping) {
+                            void props.onLoadMoreDoneShopping?.();
+                          }
+                        }}
+                      >
+                        {props.isLoadingMoreDoneShopping
+                          ? '正在加载更多已完成采购…'
+                          : props.loadMoreDoneShoppingError
+                            ? '重试加载更多'
+                            : '加载更多已完成采购'}
+                      </button>
+                    ) : null}
+                    <span className="sr-only" role="status" aria-live="polite">
+                      {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : ''}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

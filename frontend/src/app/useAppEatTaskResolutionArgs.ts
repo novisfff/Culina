@@ -10,10 +10,12 @@ type Args = {
   foods: ResolutionArgs['foods'];
   planDetail: ResolutionArgs['planDetail'];
   mealLogs: ResolutionArgs['mealLogs'];
+  mealLogDetail?: ResolutionArgs['mealLogDetail'];
   recipesQuery: QueryState;
   foodsQuery: QueryState;
   planDetailQuery: QueryState;
   mealLogsQuery: QueryState;
+  mealLogDetailQuery?: QueryState;
   mealLogsFetching: boolean;
 };
 
@@ -30,5 +32,7 @@ export function useAppEatTaskResolutionArgs(args: Args): ResolutionArgs {
     mealLogs: args.mealLogs,
     mealLogsStatus: querySettleStatus(args.mealLogsQuery),
     mealLogsFetching: args.mealLogsFetching,
+    mealLogDetail: args.mealLogDetail,
+    mealLogDetailStatus: args.mealLogDetailQuery ? querySettleStatus(args.mealLogDetailQuery) : 'idle',
   };
 }

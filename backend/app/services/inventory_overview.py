@@ -17,7 +17,7 @@ from app.services.food_inventory import (
 from app.services.food_stock_quantity import format_food_stock_quantity
 from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.services.ingredient_inventory_state import state_is_physically_present
-from app.services.inventory_usage import remaining_quantity, tracks_quantity
+from app.services.inventory_usage import inventory_has_remaining_clause, remaining_quantity, tracks_quantity
 from app.services.serializers import serialize_media
 
 InventoryOverviewScope = Literal["all", "ingredient", "food"]
@@ -101,6 +101,7 @@ def _ingredient_rows(
                 InventoryItem.family_id == family_id,
                 InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
                 InventoryItem.ingredient_id.is_not(None),
+                inventory_has_remaining_clause(),
             )
             .options(selectinload(InventoryItem.ingredient))
             .order_by(InventoryItem.updated_at.desc(), InventoryItem.id)
@@ -263,6 +264,7 @@ def _food_rows(
                     InventoryItem.family_id == family_id,
                     InventoryItem.target_type == InventoryTargetType.FOOD.value,
                     InventoryItem.food_id.in_(food_ids),
+                    inventory_has_remaining_clause(),
                 )
                 .order_by(InventoryItem.updated_at.desc(), InventoryItem.id)
             )
@@ -274,6 +276,27 @@ def _food_rows(
     for item in food_batches:
         if item.food_id is not None:
             batches_by_food_id.setdefault(item.food_id, []).append(item)
+
+    empty_candidate_food_ids = [
+        food.id
+        for food in foods
+        if is_food_stock_managed(food) and food.id not in batches_by_food_id
+    ]
+    foods_with_historical_batches = (
+        set(
+            db.scalars(
+                select(InventoryItem.food_id)
+                .where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                    InventoryItem.food_id.in_(empty_candidate_food_ids),
+                )
+                .distinct()
+            )
+        )
+        if empty_candidate_food_ids
+        else set()
+    )
 
     media_map = get_food_media_map(
         db,
@@ -340,7 +363,7 @@ def _food_rows(
         # Pending / empty ready-like food row (zero active batches).
         storage_location = food_canonical_storage(food) or "常温"
         unit = food_canonical_unit(food) or "份"
-        empty_quantity = 0.0 if batches else None
+        empty_quantity = 0.0 if (batches or food.id in foods_with_historical_batches) else None
         row = {
             "id": f"food:{food.id}",
             "source_type": "food",

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.deps import get_current_auth
 from app.core.enums import ActivityAction, ActivityHighlightKind
@@ -160,21 +161,92 @@ def _raise_meal_log_reference_error(exc: MealLogReferenceError) -> None:
 
 
 @router.get("/api/meal-logs", response_model=list[MealLogOut])
-def list_meal_logs(auth: tuple = Depends(get_current_auth), db: Session = Depends(get_db)) -> list[dict]:
+def list_meal_logs(
+    response: Response,
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=100_000),
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> list[dict]:
     _, membership = auth
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="date_from 不能晚于 date_to",
+        )
+    conditions = [MealLog.family_id == membership.family_id]
+    if date_from is not None:
+        conditions.append(MealLog.date >= date_from)
+    if date_to is not None:
+        conditions.append(MealLog.date <= date_to)
+
+    total = int(db.scalar(select(func.count(MealLog.id)).where(*conditions)) or 0)
+    if offset >= total:
+        response.headers["X-Total-Count"] = str(total)
+        response.headers["X-Has-More"] = "false"
+        return []
     logs = list(
         db.scalars(
             select(MealLog)
-            .where(MealLog.family_id == membership.family_id)
+            .where(*conditions)
             .options(
                 selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
             )
-            .order_by(MealLog.date.desc(), MealLog.created_at.desc())
+            .order_by(MealLog.date.desc(), MealLog.created_at.desc(), MealLog.id.desc())
+            .offset(offset)
+            .limit(limit)
         )
     )
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="meal_log", entity_ids=[item.id for item in logs]))
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Has-More"] = "true" if (offset + len(logs)) < total else "false"
+    if not logs:
+        return []
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=membership.family_id,
+            entity_type="meal_log",
+            entity_ids=[item.id for item in logs],
+        )
+    )
     food_media_map = _load_meal_food_media_map(db, family_id=membership.family_id, logs=logs)
     return [serialize_meal_log(item, media_map, food_media_map=food_media_map) for item in logs]
+
+
+@router.get("/api/meal-logs/{meal_log_id}", response_model=MealLogOut)
+def get_meal_log(
+    meal_log_id: str,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    _, membership = auth
+    meal_log = db.scalar(
+        select(MealLog)
+        .where(
+            MealLog.family_id == membership.family_id,
+            MealLog.id == meal_log_id,
+        )
+        .options(
+            selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
+        )
+    )
+    if meal_log is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="餐食记录不存在或不属于当前家庭",
+        )
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=membership.family_id,
+            entity_type="meal_log",
+            entity_ids=[meal_log.id],
+        )
+    )
+    food_media_map = _load_meal_food_media_map(db, family_id=membership.family_id, logs=[meal_log])
+    return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
 
 
 @router.post("/api/meal-logs", response_model=MealLogOut, status_code=status.HTTP_201_CREATED)

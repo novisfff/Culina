@@ -48,6 +48,9 @@ export type ResolveEatTaskInput = {
   mealLogsStatus: QuerySettleStatus;
   /** True while mealLogs are refetching after invalidation (stale data may still be present). */
   mealLogsFetching?: boolean;
+  /** Authoritative single-meal fallback for older (>50th) records outside page 1. */
+  mealLogDetail?: MealLog | null;
+  mealLogDetailStatus?: QuerySettleStatus;
 };
 
 /** Monday–Sunday week range containing the given plan date (YYYY-MM-DD). */
@@ -240,17 +243,29 @@ function resolveMealDetail(
   task: Extract<EatTask, { kind: 'meal-detail' }>,
   input: ResolveEatTaskInput,
 ): ResolvedEatTask {
-  if (!isSettled(input.mealLogsStatus)) {
-    return loading('正在加载这餐记录');
-  }
   const mealLog = input.mealLogs.find((item) => item.id === task.mealLogId);
   if (mealLog) {
     return { kind: 'meal', mealLog };
+  }
+  if (input.mealLogDetail && input.mealLogDetail.id === task.mealLogId) {
+    return { kind: 'meal', mealLog: input.mealLogDetail };
+  }
+  if (!isSettled(input.mealLogsStatus)) {
+    return loading('正在加载这餐记录');
   }
   // After cook completion, invalidate marks mealLogs stale while disabled queries may still
   // report success with an older list. Prefer loading over a false not-found.
   if (input.mealLogsFetching) {
     return loading('正在加载这餐记录');
+  }
+  if (input.mealLogDetailStatus === 'pending') {
+    return loading('正在加载这餐记录');
+  }
+  if (input.mealLogDetailStatus === 'error') {
+    return loadError('这餐记录加载失败');
+  }
+  if (input.mealLogDetailStatus === 'success') {
+    return { kind: 'meal-not-found', mealLogId: task.mealLogId };
   }
   if (isFailedWithoutData(input.mealLogsStatus, input.mealLogs.length > 0)) {
     return loadError('这餐记录加载失败');

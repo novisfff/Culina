@@ -639,4 +639,181 @@ describe('MealLogWorkspace photo-first timeline', () => {
     const appSource = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8');
     expect(appSource).toMatch(/<AppMealLogWorkspaceRoute[\s\S]*foods=\{foods\}/);
   });
+
+  it('renders load-more meal history control on desktop and mobile with total count and retry', async () => {
+    const user = userEvent.setup();
+    const onLoadMoreMeals = vi.fn();
+    const desktopView = render(
+      createElement(MealLogWorkspace, {
+        isPhoneViewport: false,
+        foodPlanItems: [],
+        members: [member],
+        recentMeals: [mealLog()],
+        totalMealCount: 120,
+        hasMoreMeals: true,
+        onLoadMoreMeals,
+        foods: [food('food-1', '番茄炒蛋')],
+        isUpdatingMeal: false,
+        updateMealLog: vi.fn(async () => undefined),
+        onBackHome: vi.fn(),
+        onBackToEat: vi.fn(),
+      }),
+    );
+
+    expect(screen.getByText('共 120 顿')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '加载更多历史餐食' }));
+    expect(onLoadMoreMeals).toHaveBeenCalledTimes(1);
+    desktopView.unmount();
+
+    const mobileRetry = vi.fn();
+    render(
+      createElement(MealLogWorkspace, {
+        isPhoneViewport: true,
+        foodPlanItems: [],
+        members: [member],
+        recentMeals: [mealLog()],
+        totalMealCount: 120,
+        hasMoreMeals: true,
+        loadMoreMealsError: '加载失败，请重试',
+        onLoadMoreMeals: mobileRetry,
+        foods: [food('food-1', '番茄炒蛋')],
+        isUpdatingMeal: false,
+        updateMealLog: vi.fn(async () => undefined),
+        onBackHome: vi.fn(),
+        onBackToEat: vi.fn(),
+      }),
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('加载失败，请重试');
+    await user.click(screen.getByRole('button', { name: '重试加载更多' }));
+    expect(mobileRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('pins an open page-2 meal modal across background page-1 refreshes and preserves load-more button focus state', async () => {
+    const user = userEvent.setup();
+    const page1Meal = mealLog({
+      id: 'meal-1',
+      date: '2026-07-15',
+      food_entries: [
+        { id: 'entry-1', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: null },
+      ],
+      row_version: 2,
+    });
+    const page2Meal = mealLog({
+      id: 'meal-55',
+      date: '2026-05-01',
+      food_entries: [
+        { id: 'entry-55', food_id: 'food-55', food_name: '老火靓汤', servings: 1, note: '煲足三小时', rating: null },
+      ],
+      row_version: 7,
+    });
+    const onLoadMoreMeals = vi.fn();
+    const updateMealComposition = vi.fn(async (_id: string, _payload: UpdateMealCompositionPayload) => ({
+      ...page2Meal,
+      notes: '已保存整餐新备注',
+      food_entries: [
+        { id: 'entry-55', food_id: 'food-55', food_name: '老火靓汤', servings: 1, note: '已保存新备注', rating: null },
+      ],
+      row_version: 8,
+      updated_at: '2026-07-16T12:00:00.000Z',
+    }));
+    const commonProps = {
+      isPhoneViewport: false,
+      foodPlanItems: [],
+      members: [member],
+      foods: [food('food-1', '番茄炒蛋'), food('food-55', '老火靓汤')],
+      isUpdatingMeal: false,
+      updateMealLog: vi.fn(async () => undefined),
+      updateMealComposition,
+      onBackHome: vi.fn(),
+      onBackToEat: vi.fn(),
+      hasMoreMeals: true,
+      isLoadingMoreMeals: false,
+      onLoadMoreMeals,
+    };
+
+    const view = render(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        recentMeals: [page1Meal, page2Meal],
+      }),
+    );
+
+    // Focus stays on the exact same load-more button DOM node across idle -> loading -> error transitions.
+    const loadMoreBtn = screen.getByRole('button', { name: '加载更多历史餐食' });
+    loadMoreBtn.focus();
+    expect(document.activeElement).toBe(loadMoreBtn);
+
+    view.rerender(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        isLoadingMoreMeals: true,
+        recentMeals: [page1Meal, page2Meal],
+      }),
+    );
+    expect(document.activeElement).toBe(loadMoreBtn);
+    expect(loadMoreBtn).toHaveAttribute('aria-disabled', 'true');
+    expect(loadMoreBtn).toHaveAttribute('aria-busy', 'true');
+    await user.click(loadMoreBtn);
+    expect(onLoadMoreMeals).not.toHaveBeenCalled();
+
+    view.rerender(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        isLoadingMoreMeals: false,
+        loadMoreMealsError: '网络波动',
+        recentMeals: [page1Meal, page2Meal],
+      }),
+    );
+    expect(document.activeElement).toBe(loadMoreBtn);
+    expect(loadMoreBtn).toHaveTextContent('重试加载更多');
+    expect(screen.getByRole('alert')).toHaveTextContent('网络波动');
+
+    // Open older page-2 meal -> enter composition editor.
+    await user.click(screen.getByRole('button', { name: /老火靓汤/ }));
+    await user.click(screen.getByRole('button', { name: '调整组合' }));
+    expect(screen.getByDisplayValue('煲足三小时')).toBeVisible();
+
+    // Background page-1 refetch drops page-2 meals from recentMeals; modal must stay pinned to meal-55!
+    view.rerender(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        recentMeals: [page1Meal],
+      }),
+    );
+    expect(screen.getByDisplayValue('煲足三小时')).toBeVisible();
+    const saveButton = document.querySelector<HTMLButtonElement>('.workspace-overlay-footer button.ui-form-actions-primary');
+    expect(saveButton).not.toBeNull();
+    await user.click(saveButton!);
+    expect(updateMealComposition).toHaveBeenCalledWith(
+      'meal-55',
+      expect.objectContaining({ expected_row_version: 7 }),
+    );
+    expect(updateMealComposition).not.toHaveBeenCalledWith('meal-1', expect.anything());
+
+    // Even if recentMeals still carries stale row_version=7 for meal-55, pinned row_version=8 must win.
+    view.rerender(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        recentMeals: [page1Meal, page2Meal],
+      }),
+    );
+    expect(screen.getByText('已保存整餐新备注')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '调整组合' }));
+    expect(screen.getByDisplayValue('已保存新备注')).toBeVisible();
+    view.unmount();
+
+    // Filtered empty state clarifies loaded scope when more history remains.
+    render(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        recentMeals: [page1Meal],
+        isLoadingMoreMeals: false,
+      }),
+    );
+    const search = screen.getByRole('searchbox', { name: '搜索食物或备注' });
+    await user.type(search, '不存在的菜');
+    expect(screen.getByText('当前已加载的记录中没有符合条件的条目')).toBeVisible();
+    expect(screen.getByRole('button', { name: '加载更多历史餐食' })).toBeVisible();
+  });
 });
