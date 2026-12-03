@@ -535,21 +535,44 @@ def finalize_run_cancellation(db: Session, *, run: AIAgentRun) -> None:
                 cs_draft.updated_by = request.requested_by if request is not None else run.created_by
         if cs_approvals:
             from fastapi.encoders import jsonable_encoder
-            from app.services.ai_operations.messages import sync_message_approval_parts
             from app.services.serializers import serialize_ai_approval_request
 
-            approvals_by_message: dict[str, list[dict[str, Any]]] = {}
+            timeline = AITimelineService(db)
+            actor_id = request.requested_by if request is not None else run.created_by
             for cs_approval in cs_approvals:
-                if cs_approval.message_id:
-                    approvals_by_message.setdefault(cs_approval.message_id, []).append(
-                        jsonable_encoder(serialize_ai_approval_request(cs_approval))
+                if not cs_approval.message_id:
+                    continue
+                message = db.scalar(
+                    select(AIMessage).where(
+                        AIMessage.id == cs_approval.message_id,
+                        AIMessage.family_id == run.family_id,
                     )
-            for message_id, serialized_approvals in approvals_by_message.items():
-                sync_message_approval_parts(
-                    db,
-                    family_id=run.family_id,
-                    message_id=message_id,
-                    serialized_approvals=serialized_approvals,
+                )
+                if message is None:
+                    continue
+                part_id = next(
+                    (
+                        str(part.get("id") or "")
+                        for part in (message.parts or [])
+                        if isinstance(part, dict)
+                        and part.get("type") == "approval_request"
+                        and isinstance(part.get("approval"), dict)
+                        and str(part["approval"].get("id") or "") == cs_approval.id
+                    ),
+                    f"approval-part-{cs_approval.id}",
+                )
+                timeline.upsert_part(
+                    family_id=message.family_id,
+                    conversation_id=message.conversation_id,
+                    message_id=message.id,
+                    run_id=message.run_id,
+                    part={
+                        "id": part_id,
+                        "type": "approval_request",
+                        "approval": jsonable_encoder(serialize_ai_approval_request(cs_approval)),
+                    },
+                    created_by=actor_id,
+                    allow_after_terminal=True,
                 )
 
     drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)

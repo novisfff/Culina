@@ -105,6 +105,7 @@ def project_message_part(part: dict[str, Any], capabilities: DraftContractCapabi
             RECIPE_COOK_V2, capabilities
         ):
             return upgrade_message_part(str(projected.get("id") or "card-part"))
+        projected["card"] = _project_result_card_for_viewer(card, capabilities)
     return projected
 
 
@@ -195,7 +196,7 @@ def project_ai_chat_response(payload: dict[str, Any], capabilities: DraftContrac
     ]
     if "result_cards" in next_included and isinstance(next_included.get("result_cards"), list):
         next_included["result_cards"] = [
-            copy.deepcopy(card)
+            _project_result_card_for_viewer(copy.deepcopy(card), capabilities)
             for card in next_included["result_cards"]
             if isinstance(card, dict)
             and (
@@ -368,6 +369,26 @@ def _collect_contract_schemas(value: Any, *, limit: int | None = None) -> set[st
 
     visit(value)
     return found
+
+
+def _project_result_card_for_viewer(
+    card: dict[str, Any],
+    capabilities: DraftContractCapabilities,
+) -> dict[str, Any]:
+    if capabilities.supports_changeset_bundle_v1:
+        return card
+    data = card.get("data")
+    if isinstance(data, dict) and (data.get("changeset_id") or data.get("changesetId")):
+        projected_card = copy.deepcopy(card)
+        projected_data = projected_card.get("data")
+        if isinstance(projected_data, dict):
+            # Legacy clients don't know about POST /api/ai/changesets/{id}/revert;
+            # never expose a clickable single-op revert button on a composite card.
+            if projected_data.get("revert_availability") == "available":
+                projected_data["revert_availability"] = "unsupported"
+                projected_data["revertible_until"] = None
+        return projected_card
+    return card
 
 
 def _strip_v2_commands(value: Any) -> Any:

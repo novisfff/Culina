@@ -1576,3 +1576,356 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         projected_part = projected["timeline_events"][0]["payload"]["part"]
         self.assertEqual(projected_part["type"], "error_recovery")
         self.assertIn("组合方案单", projected_part["text"])
+
+        # Legacy client must NOT get a clickable single-op revert button on a changeset result card.
+        raw_card = {
+            "id": "operation-result:cs-1",
+            "type": "operation_result",
+            "title": "组合方案执行结果",
+            "data": {
+                "changeset_id": "cs-1",
+                "operation_id": "op-1",
+                "revert_availability": "available",
+                "revertible_until": "2099-01-01T00:00:00Z",
+            },
+        }
+        projected_with_card = project_ai_chat_response(
+            {
+                "conversation_id": "conv-1",
+                "message": {
+                    "id": "m-1",
+                    "parts": [{"id": "p-1", "type": "result_card", "card": raw_card}],
+                },
+                "included": {"drafts": [], "approvals": [], "result_cards": [raw_card]},
+                "events": [],
+            },
+            legacy_caps,
+        )
+        self.assertEqual(
+            projected_with_card["message"]["parts"][0]["card"]["data"]["revert_availability"],
+            "unsupported",
+        )
+        self.assertIsNone(
+            projected_with_card["message"]["parts"][0]["card"]["data"]["revertible_until"]
+        )
+        self.assertEqual(
+            projected_with_card["included"]["result_cards"][0]["data"]["revert_availability"],
+            "unsupported",
+        )
+
+    def test_finalize_run_cancellation_cancels_pending_changeset_approval_without_type_error(self) -> None:
+        """Regression for R2 P1 #1: finalize_run_cancellation syncs cancelled changeset approval part cleanly."""
+        from app.services.ai_operations.run_cancellation import finalize_run_cancellation
+
+        provider = _ScriptedCompositeChangesetProvider(use_auto_package=False)
+        with patch_ai_workspace_provider(provider):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "message": "帮我排五天晚餐并列待买清单",
+                    "client_run_id": "agent_run-h2-02-r2-cancel-finalize",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        run_id = data["run"]["id"]
+        approval_id = data["included"]["approvals"][0]["id"]
+        changeset_id = data["included"]["approvals"][0]["changeset_id"]
+
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            assert run is not None
+            run.status = "running"
+            db.flush()
+            finalize_run_cancellation(db, run=run)
+            db.commit()
+
+            cs = db.get(AIRunChangeset, changeset_id)
+            ap = db.get(AIApprovalRequest, approval_id)
+            assert cs is not None and ap is not None
+            self.assertEqual(cs.status, "cancelled")
+            self.assertEqual(ap.status, "cancelled")
+            msg = db.get(AIMessage, ap.message_id) if ap.message_id else None
+            assert msg is not None
+            approval_parts = [
+                p for p in (msg.parts or [])
+                if isinstance(p, dict) and p.get("type") == "approval_request"
+            ]
+            self.assertTrue(approval_parts)
+            self.assertEqual(approval_parts[0]["approval"]["status"], "cancelled")
+
+    def test_single_operation_revert_blocks_changeset_child_operation(self) -> None:
+        """Regression for R2 P1 #2: single-op revert endpoint MUST reject child operations of a Changeset."""
+        with patch_ai_workspace_provider(_ScriptedCompositeChangesetProvider(use_auto_package=False)):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "message": "帮我排五天晚餐并列待买清单",
+                    "client_run_id": "agent_run-h2-02-r2-single-op-block",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        approval = data["included"]["approvals"][0]
+        commit_resp = self.client.post(
+            f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": approval["changeset_version"],
+                "values": approval["initial_values"],
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(commit_resp.status_code, 200, commit_resp.text)
+        child_op_id = commit_resp.json()["operation"]["id"]
+
+        blocked_resp = self.client.post(
+            f"/api/ai/operations/{child_op_id}/revert",
+            json={"client_request_id": "single-child-revert-blocked-1"},
+        )
+        self.assertEqual(blocked_resp.status_code, 409, blocked_resp.text)
+        self.assertEqual(blocked_resp.json()["detail"]["code"], "operation_not_revertible")
+        self.assertIn("组合方案", blocked_resp.json()["detail"]["message"])
+        # Business rows remain untouched!
+        with self.SessionLocal() as db:
+            self.assertEqual(db.query(FoodPlanItem).count(), 5)
+            self.assertEqual(db.query(ShoppingListItem).count(), 1)
+
+    def test_run_recovery_reconstructs_approval_interrupt_checkpoint_for_pending_changeset(self) -> None:
+        """Regression for R2 P1 #4: crashing after changeset.submit commit before checkpoint still recovers."""
+        from app.services.ai_operations.run_recovery import _project_recovery
+
+        with patch_ai_workspace_provider(_ScriptedCompositeChangesetProvider(use_auto_package=False)):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "message": "帮我排五天晚餐并列待买清单",
+                    "client_run_id": "agent_run-h2-02-r2-recovery-ckpt",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        run_id = data["run"]["id"]
+        approval = data["included"]["approvals"][0]
+
+        # Simulate crash between changeset.submit commit and workspace_runner checkpoint write.
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            assert run is not None
+            run.status = "running"
+            run.execution_state = {}
+            db.flush()
+            _project_recovery(db, run, provider_started=True)
+            db.commit()
+
+            recovered = db.get(AIAgentRun, run_id)
+            assert recovered is not None
+            self.assertEqual(recovered.status, "waiting_approval")
+            self.assertEqual((recovered.execution_state or {}).get("nextNode"), "approval_interrupt")
+            wf_state = (recovered.execution_state or {}).get("workflowState") or {}
+            self.assertEqual(wf_state.get("run_id"), run_id)
+            self.assertEqual(wf_state.get("pending_approval_id"), approval["id"])
+
+    def test_permanent_changeset_revert_conflict_persists_blocked_state_across_reload(self) -> None:
+        """Regression for R2 P2 #8: permanent revert conflict persists revert_blocked_code & blocked result card."""
+        with patch_ai_workspace_provider(_ScriptedCompositeChangesetProvider(use_auto_package=False)):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "message": "帮我排五天晚餐并列待买清单",
+                    "client_run_id": "agent_run-h2-02-r2-perm-block",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        data = resp.json()
+        approval = data["included"]["approvals"][0]
+        commit_resp = self.client.post(
+            f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": approval["changeset_version"],
+                "values": approval["initial_values"],
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(commit_resp.status_code, 200, commit_resp.text)
+
+        # Mutate one of the created FoodPlanItems so meal_plan revert hits revert_target_changed.
+        with self.SessionLocal() as db:
+            plan_item = db.scalar(select(FoodPlanItem).limit(1))
+            assert plan_item is not None
+            plan_item.row_version = int(plan_item.row_version) + 1
+            db.commit()
+
+        revert_resp = self.client.post(
+            f"/api/ai/changesets/{approval['changeset_id']}/revert",
+            json={"clientRequestId": "rev-perm-block-1"},
+        )
+        self.assertEqual(revert_resp.status_code, 409, revert_resp.text)
+        self.assertEqual(revert_resp.json()["detail"]["code"], "revert_target_changed")
+
+        # Verify permanent block persisted on ops AND combined result card!
+        with self.SessionLocal() as db:
+            cs = db.get(AIRunChangeset, approval["changeset_id"])
+            assert cs is not None
+            self.assertEqual(cs.status, "committed")
+            ops = list(db.scalars(select(AIOperation).where(AIOperation.approval_request_id == approval["id"])))
+            self.assertTrue(ops)
+            self.assertTrue(all(op.revert_blocked_code == "revert_target_changed" for op in ops))
+            msg = db.get(AIMessage, cs.message_id) if cs.message_id else None
+            assert msg is not None
+            result_parts = [
+                p for p in (msg.parts or [])
+                if isinstance(p, dict) and p.get("type") == "result_card"
+            ]
+            self.assertTrue(result_parts)
+            self.assertEqual(result_parts[-1]["card"]["data"]["revert_availability"], "blocked")
+            self.assertEqual(result_parts[-1]["card"]["data"]["revert_blocked_code"], "revert_target_changed")
+
+    def test_non_streaming_changeset_rejection_completes_run_and_strict_selected_boolean_validation(self) -> None:
+        """Regression for R2 P2 #4 & #5: non-string selected boolean + non-stream reject completes run."""
+        import copy
+
+        with patch_ai_workspace_provider(_ScriptedCompositeChangesetProvider(use_auto_package=False)):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "message": "帮我排五天晚餐并列待买清单",
+                    "client_run_id": "agent_run-h2-02-r2-reject-strict",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        data = resp.json()
+        approval = data["included"]["approvals"][0]
+        conv_id = data["conversation_id"]
+        run_id = data["run"]["id"]
+
+        # Malformed string "false" for selected must be rejected (NOT coerced to True!).
+        bad_values = copy.deepcopy(approval["initial_values"])
+        bad_values["changeset"]["items"][0]["selected"] = "false"
+        bad_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": approval["changeset_version"],
+                "values": bad_values,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(bad_resp.status_code, 409, bad_resp.text)
+
+        # Non-streaming rejection completes the run cleanly!
+        reject_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "rejected",
+                "draft_version": 1,
+                "changeset_version": approval["changeset_version"],
+                "values": {},
+                "comment": "换个菜单",
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(reject_resp.status_code, 200, reject_resp.text)
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            assert run is not None
+            self.assertEqual(run.status, "completed")
+
+    def test_stage_shopping_update_without_expected_row_version_auto_binds_and_submit_defers_on_steer(self) -> None:
+        """Regression for R2 P2: proposal phase auto-binds row_version & changeset.submit defers on queued steer."""
+        from app.ai.tools.base import ToolContext
+        from app.ai.tools.catalog.changeset import changeset_submit
+        from app.models.domain import AIConversation
+
+        with self.SessionLocal() as db:
+            shop_item = ShoppingListItem(
+                id="shop-autobind-1",
+                family_id=self.family.id,
+                title="青菜",
+                quantity=2,
+                unit="把",
+                done=False,
+                row_version=3,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            conv = AIConversation(
+                id="conv-autobind-1",
+                family_id=self.family.id,
+                owner_user_id=self.user.id,
+                mode="recommendation",
+                prompt="",
+                response="",
+                title="自动绑定测试",
+                created_by=self.user.id,
+            )
+            run = AIAgentRun(
+                id="run-autobind-1",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_assistant",
+                feature_key="ai_chat",
+                intent="shopping_list",
+                status="running",
+                model="test",
+                created_by=self.user.id,
+            )
+            db.add_all([shop_item, conv, run])
+            db.flush()
+            shop_item.row_version = 3
+            db.flush()
+
+            staged = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                message_id=None,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-auto-1",
+                            "action": "update",
+                            "targetId": "shop-autobind-1",
+                            "payload": {"title": "青菜", "quantity": 4, "unit": "把"},
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(staged["dryRunStatus"], "valid")
+            draft_row = db.get(AITaskDraft, staged["itemDraftId"])
+            assert draft_row is not None
+            self.assertEqual(draft_row.payload["operations"][0]["expectedRowVersion"], 3)
+
+            # Enqueue a mid-run steer and verify changeset.submit defers cleanly instead of dropping it!
+            enqueue_run_steer(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                run_id=run.id,
+                content="把青菜改成 5 把",
+                client_message_id="steer-defer-1",
+            )
+            submit_out = changeset_submit(
+                ToolContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id=conv.id,
+                    run_id=run.id,
+                ),
+                {"title": "测试提交"},
+            )
+            self.assertFalse(submit_out["submitted"])
+            self.assertEqual(submit_out["reason"], "pending_steer")

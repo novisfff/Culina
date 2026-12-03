@@ -91,7 +91,7 @@ from app.services.ai_operations.status import (
     normalize_operation_status,
 )
 from app.services.ai_revert.coordinator import AIRevertCoordinator
-from app.services.ai_revert.errors import ai_revert_error
+from app.services.ai_revert.errors import AIRevertError, ai_revert_error
 from app.services.ai_timeline import AITimelineService
 from app.services.serializers import (
     serialize_ai_approval_request,
@@ -107,10 +107,43 @@ ResolveUserId = Callable[[str], str | None]
 class _AtomicChangesetRollback(Exception):
     """Internal control-flow signal to cleanly roll back the outer changeset savepoint."""
 
-    def __init__(self, *, conflicts: list[dict[str, Any]], message: str) -> None:
+    def __init__(
+        self,
+        *,
+        draft: AITaskDraft,
+        payload: dict[str, Any],
+        error_code: str | None,
+        error_message: str | None,
+        message: str,
+    ) -> None:
         super().__init__(message)
-        self.conflicts = conflicts
+        self.draft = draft
+        self.payload = payload
+        self.error_code = error_code
+        self.error_message = error_message
         self.message = message
+
+
+def _has_overlapping_revert_targets(operations: list[AIOperation]) -> bool:
+    """Return True if two child operations in the same changeset mutated the exact same row."""
+    seen_targets: set[tuple[str, str]] = set()
+    for op in operations:
+        ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
+        items = ctx.get("items") if isinstance(ctx.get("items"), list) else []
+        op_targets: set[tuple[str, str]] = set()
+        for rec in items:
+            if not isinstance(rec, dict):
+                continue
+            sid = rec.get("shopping_item_id")
+            if isinstance(sid, str) and sid:
+                op_targets.add(("shopping_list_item", sid))
+            pid = rec.get("food_plan_item_id")
+            if isinstance(pid, str) and pid:
+                op_targets.add(("food_plan_item", pid))
+        if seen_targets & op_targets:
+            return True
+        seen_targets |= op_targets
+    return False
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -516,6 +549,7 @@ def _build_combined_result_projection_and_card(
     committed_pairs: list[tuple[AITaskDraft, AIOperation, DraftCommitResult]],
     server_now: datetime,
     reverted: bool = False,
+    revert_blocked_code: str | None = None,
 ) -> tuple[AIOperationResultProjection, dict[str, Any]]:
     now = _as_utc(server_now)
     primary_draft, primary_op, _ = committed_pairs[0]
@@ -523,7 +557,7 @@ def _build_combined_result_projection_and_card(
     merged_scopes: list[AICacheScope] = []
     child_operations: list[dict[str, Any]] = []
     revertible_deadlines: list[datetime] = []
-    all_revertible = True
+    all_revertible = not _has_overlapping_revert_targets([op for _, op, _ in committed_pairs])
 
     for draft, op, commit_res in committed_pairs:
         for entity in commit_res.projection.entities:
@@ -531,9 +565,13 @@ def _build_combined_result_projection_and_card(
         for scope in commit_res.projection.cache_scopes:
             if scope not in merged_scopes:
                 merged_scopes.append(scope)
-        op_revert_avail = "reverted" if reverted else commit_res.projection.revert_availability
-        if not reverted:
-            if op_revert_avail != "available" or op.revertible_until is None:
+        op_revert_avail = (
+            "reverted"
+            if reverted
+            else ("blocked" if revert_blocked_code else commit_res.projection.revert_availability)
+        )
+        if not reverted and not revert_blocked_code:
+            if op_revert_avail != "available" or op.revertible_until is None or op.revert_blocked_code:
                 all_revertible = False
             else:
                 revertible_deadlines.append(_as_utc(op.revertible_until))
@@ -560,6 +598,12 @@ def _build_combined_result_projection_and_card(
         result_status = "reverted"
         operation_status = "reverted"
         explanation = "已撤销组合方案单的全部操作。"
+    elif revert_blocked_code:
+        bundle_revert_availability = "blocked"
+        bundle_revertible_until = None
+        result_status = "completed"
+        operation_status = "completed"
+        explanation = f"已按你的确认执行组合方案（共 {len(committed_pairs)} 组变更）。"
     else:
         bundle_revertible_until = min(revertible_deadlines) if (all_revertible and revertible_deadlines) else None
         if all_revertible and bundle_revertible_until is not None and now <= bundle_revertible_until:
@@ -581,7 +625,7 @@ def _build_combined_result_projection_and_card(
         execution_explanation=explanation,
         revert_availability=bundle_revert_availability,  # type: ignore[arg-type]
         revertible_until=bundle_revertible_until,
-        revert_blocked_code=None,
+        revert_blocked_code=revert_blocked_code,
         server_now=now,
         entities=tuple(merged_entities if not reverted else ()),
         cache_scopes=normalized_scopes,
@@ -656,6 +700,17 @@ def _normalize_submitted_bundle(
     if not isinstance(raw_bundle, dict):
         raise ValueError("组合方案单提交内容格式无效。")
 
+    raw_schema = raw_bundle.get("schemaVersion") if "schemaVersion" in raw_bundle else raw_bundle.get("schema_version")
+    if raw_schema is not None and str(raw_schema).strip() != CHANGESET_BUNDLE_V1:
+        raise ValueError("组合方案单协议版本不匹配。")
+    raw_cs_id = raw_bundle.get("changesetId") if "changesetId" in raw_bundle else raw_bundle.get("changeset_id")
+    if raw_cs_id is not None and str(raw_cs_id).strip() != changeset.id:
+        raise ValueError("组合方案单标识与当前审批单不一致。")
+    raw_cs_ver = raw_bundle.get("changesetVersion") if "changesetVersion" in raw_bundle else raw_bundle.get("changeset_version")
+    if raw_cs_ver is not None:
+        if isinstance(raw_cs_ver, bool) or not isinstance(raw_cs_ver, int) or raw_cs_ver != int(changeset.version):
+            raise AIConflictError("组合方案单已更新，请刷新后重新确认")
+
     raw_items = raw_bundle.get("items")
     if not isinstance(raw_items, list) or not raw_items:
         raise ValueError("组合方案单至少需要包含一项待确认草稿。")
@@ -682,7 +737,10 @@ def _normalize_submitted_bundle(
             if isinstance(raw_draft_version, bool) or not isinstance(raw_draft_version, int) or raw_draft_version != int(draft.version):
                 raise AIConflictError("部分子草稿版本已更新，请刷新后重新确认。")
 
-        selected = bool(entry.get("selected", True))
+        raw_selected = entry.get("selected", True)
+        if not isinstance(raw_selected, bool):
+            raise ValueError(f"子草稿 {draft_id} 的勾选状态必须是布尔值。")
+        selected = raw_selected
         payload = entry.get("payload")
         if payload is None:
             payload = copy.deepcopy(draft.payload)
@@ -984,11 +1042,16 @@ def apply_changeset_approval_decision(
     # (Ingredient -> Food -> ShoppingListItem -> FoodPlanItem, id ASC) BEFORE Step 6's
     # locked second Dry-Run so concurrent writes cannot sneak in between Dry-Run and
     # commit, and cross-table AB-BA deadlocks are prevented.
-    _prelock_changeset_domain_rows_m1_order(
-        db,
-        family_id=family_id,
-        selected_entries=selected_entries,
-    )
+    try:
+        _prelock_changeset_domain_rows_m1_order(
+            db,
+            family_id=family_id,
+            selected_entries=selected_entries,
+        )
+    except OperationalError as exc:
+        if is_database_lock_conflict(exc):
+            raise AIConflictError("组合方案单涉及的业务数据正在被其他操作更新，请稍后刷新或重试") from exc
+        raise
 
     # Step 6: Locked Second Dry-Run across ALL selected drafts BEFORE mutating state.
     resolved_user_id = resolve_user_id(conversation_id) or user_id
@@ -1146,15 +1209,11 @@ def apply_changeset_approval_decision(
                 )
                 operation = db.get(AIOperation, commit_res.operation_id)
                 if operation is None or not is_operation_completed(operation.status):
-                    conflict_entry = _build_runtime_conflict_entry(
-                        db,
-                        family_id=family_id,
+                    raise _AtomicChangesetRollback(
                         draft=draft,
                         payload=normalized_payload,
-                        operation=operation,
-                    )
-                    raise _AtomicChangesetRollback(
-                        conflicts=[conflict_entry],
+                        error_code=operation.error_code if operation is not None else None,
+                        error_message=operation.error_message if operation is not None else None,
                         message="组合方案执行时检测到状态冲突，已整包回滚且未写入任何数据。",
                     )
                 committed_pairs.append((draft, operation, commit_res))
@@ -1182,16 +1241,25 @@ def apply_changeset_approval_decision(
                 )
             db.flush()
     except _AtomicChangesetRollback as rollback_signal:
-        # Savepoint rolled back cleanly; refresh ORM rows so caller sees untouched pending state.
+        # Savepoint rolled back cleanly; refresh ORM rows FIRST so currentValue reads
+        # true post-rollback DB state (never uncommitted mutations from earlier child drafts!).
         db.expire(approval)
         db.expire(changeset)
         for d in drafts:
             db.expire(d)
+        conflict_entry = _build_runtime_conflict_entry(
+            db,
+            family_id=family_id,
+            draft=rollback_signal.draft,
+            payload=rollback_signal.payload,
+            error_code=rollback_signal.error_code,
+            error_message=rollback_signal.error_message,
+        )
         raise ChangesetCommitConflictError(
             rollback_signal.message,
             changeset_id=changeset.id,
             changeset_version=int(changeset.version),
-            conflicts=rollback_signal.conflicts,
+            conflicts=[conflict_entry],
         ) from None
 
     # Step 8: Sync timeline approval part & publish ONE combined operation_result card.
@@ -1237,15 +1305,16 @@ def _build_runtime_conflict_entry(
     family_id: str,
     draft: AITaskDraft,
     payload: dict[str, Any],
-    operation: AIOperation | None,
+    error_code: str | None = None,
+    error_message: str | None = None,
 ) -> dict[str, Any]:
     target_id: str | None = None
     operation_id: str | None = None
     expected_rv: int | None = None
     operations = payload.get("operations")
     failed_op_id = (
-        extract_failed_operation_id(operation.error_message)
-        if operation is not None and isinstance(operation.error_message, str)
+        extract_failed_operation_id(error_message)
+        if isinstance(error_message, str)
         else None
     )
     if isinstance(operations, list):
@@ -1288,12 +1357,8 @@ def _build_runtime_conflict_entry(
         "draftId": draft.id,
         "draftType": draft.draft_type,
         "seq": int(draft.changeset_seq or 0),
-        "code": str(operation.error_code if operation is not None and operation.error_code else "draft_commit_domain_conflict"),
-        "message": str(
-            operation.error_message
-            if operation is not None and operation.error_message
-            else "目标状态已变化，整包事务已回滚"
-        ),
+        "code": str(error_code or "draft_commit_domain_conflict"),
+        "message": str(error_message or "目标状态已变化，整包事务已回滚"),
         "recoveryHint": "请取消勾选冲突项，或应用最新状态后再确认提交。",
     }
     if operation_id:
@@ -1336,66 +1401,76 @@ def revert_changeset(
 
     # Step 2: Strict §3.6 global lock order:
     # AIAgentRun -> AIConversation -> AIRunChangeset -> AITaskDraft (id ASC) -> AIOperation (id ASC) -> Membership -> Domain
-    if discovered.run_id:
-        lock_run_for_transition(db, family_id=family_id, run_id=discovered.run_id)
     try:
-        require_ai_conversation_access(
+        if discovered.run_id:
+            lock_run_for_transition(db, family_id=family_id, run_id=discovered.run_id)
+        try:
+            require_ai_conversation_access(
+                db,
+                family_id=family_id,
+                user_id=actor_user_id,
+                conversation_id=discovered.conversation_id,
+                capability="view",
+                for_update=True,
+            )
+        except LookupError:
+            raise ai_revert_error("operation_not_revertible", status_code=404, message="未找到该组合方案单") from None
+
+        changeset = db.scalar(
+            select(AIRunChangeset)
+            .where(
+                AIRunChangeset.id == changeset_id,
+                AIRunChangeset.family_id == family_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if changeset is None:
+            raise ai_revert_error("operation_not_revertible", status_code=404, message="未找到该组合方案单")
+
+        drafts = StagingChangesetService.load_changeset_drafts(
             db,
             family_id=family_id,
-            user_id=actor_user_id,
-            conversation_id=discovered.conversation_id,
-            capability="view",
+            changeset_id=changeset.id,
+            include_cancelled=True,
             for_update=True,
         )
-    except LookupError:
-        raise ai_revert_error("operation_not_revertible", status_code=404, message="未找到该组合方案单") from None
-
-    changeset = db.scalar(
-        select(AIRunChangeset)
-        .where(
-            AIRunChangeset.id == changeset_id,
-            AIRunChangeset.family_id == family_id,
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if changeset is None:
-        raise ai_revert_error("operation_not_revertible", status_code=404, message="未找到该组合方案单")
-
-    drafts = StagingChangesetService.load_changeset_drafts(
-        db,
-        family_id=family_id,
-        changeset_id=changeset.id,
-        include_cancelled=True,
-        for_update=True,
-    )
-    draft_ids = sorted(d.id for d in drafts)
-    operations = (
-        list(
-            db.scalars(
-                select(AIOperation)
-                .where(
-                    AIOperation.family_id == family_id,
-                    AIOperation.draft_id.in_(draft_ids),
+        draft_ids = sorted(d.id for d in drafts)
+        operations = (
+            list(
+                db.scalars(
+                    select(AIOperation)
+                    .where(
+                        AIOperation.family_id == family_id,
+                        AIOperation.draft_id.in_(draft_ids),
+                    )
+                    .order_by(AIOperation.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
-                .order_by(AIOperation.id.asc())
-                .with_for_update()
-                .execution_options(populate_existing=True)
             )
+            if draft_ids
+            else []
         )
-        if draft_ids
-        else []
-    )
-    membership = db.scalar(
-        select(Membership)
-        .where(
-            Membership.family_id == family_id,
-            Membership.user_id == actor_user_id,
-            Membership.status == MembershipStatus.ACTIVE,
+        membership = db.scalar(
+            select(Membership)
+            .where(
+                Membership.family_id == family_id,
+                Membership.user_id == actor_user_id,
+                Membership.status == MembershipStatus.ACTIVE,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    except OperationalError as exc:
+        if is_database_lock_conflict(exc):
+            raise AIRevertError(
+                "revert_lock_conflict",
+                "组合方案单正在处理中，请稍后重试",
+                status_code=409,
+                permanent_block=False,
+            ) from exc
+        raise
     if membership is None:
         raise ai_revert_error("revert_forbidden")
 
@@ -1488,6 +1563,12 @@ def revert_changeset(
         raise ai_revert_error("operation_not_revertible", status_code=409, message="该组合方案单当前不可撤销")
 
     # All-or-nothing pre-check before touching any business table.
+    if _has_overlapping_revert_targets(operations):
+        raise ai_revert_error(
+            "operation_not_revertible",
+            status_code=409,
+            message="该组合方案单包含同一对象的多次变更，暂不支持一键撤销",
+        )
     for op in operations:
         if not is_operation_completed(op.status) or op.revert_blocked_code:
             raise ai_revert_error("operation_not_revertible", status_code=409, message="组合方案单中包含不可撤销的子操作")
@@ -1499,11 +1580,21 @@ def revert_changeset(
     # Pre-lock ALL referenced domain rows in strict M1 global order
     # (Ingredient -> Food -> ShoppingListItem -> FoodPlanItem, id ASC) BEFORE
     # running child revert adapters in reverse sequence order to prevent AB-BA deadlocks.
-    _prelock_revert_domain_rows_m1_order(
-        db,
-        family_id=family_id,
-        operations=operations,
-    )
+    try:
+        _prelock_revert_domain_rows_m1_order(
+            db,
+            family_id=family_id,
+            operations=operations,
+        )
+    except OperationalError as exc:
+        if is_database_lock_conflict(exc):
+            raise AIRevertError(
+                "revert_lock_conflict",
+                "组合方案单正在处理中，请稍后重试",
+                status_code=409,
+                permanent_block=False,
+            ) from exc
+        raise
 
     ops_with_drafts = [
         (draft_by_id[op.draft_id], op)
@@ -1517,44 +1608,101 @@ def revert_changeset(
     reverted_op_ids: list[str] = []
     committed_pairs_for_card: list[tuple[AITaskDraft, AIOperation, DraftCommitResult]] = []
 
-    with db.begin_nested():
-        for draft, op in ops_with_drafts:
-            child_req_id = _operation_revert_request_id(
-                client_request_id,
-                operation_id=op.id,
-                primary_operation_id=primary_op_id,
-            )
-            revert_res = AIRevertCoordinator.revert(
-                db,
-                family_id=family_id,
-                actor_user_id=actor_user_id,
-                actor_role=actor_role,
-                operation_id=op.id,
-                client_request_id=child_req_id,
-                now=now_utc,
-                persist_message_result=False,
-            )
-            reverted_op_ids.append(op.id)
-            for scope in revert_res.cache_scopes:
-                if scope not in merged_scopes_list:
-                    merged_scopes_list.append(scope)
-            committed_pairs_for_card.append(
-                (
-                    draft,
-                    op,
-                    DraftCommitResult(
-                        operation_id=op.id,
-                        receipt=DraftCommitCoordinator._receipt_from_operation(op),
-                        projection=revert_res.projection,
-                        result_part={},
-                        internal_artifacts=(),
-                        public_artifacts=(),
-                    ),
+    try:
+        with db.begin_nested():
+            for draft, op in ops_with_drafts:
+                child_req_id = _operation_revert_request_id(
+                    client_request_id,
+                    operation_id=op.id,
+                    primary_operation_id=primary_op_id,
                 )
+                revert_res = AIRevertCoordinator.revert(
+                    db,
+                    family_id=family_id,
+                    actor_user_id=actor_user_id,
+                    actor_role=actor_role,
+                    operation_id=op.id,
+                    client_request_id=child_req_id,
+                    now=now_utc,
+                    persist_message_result=False,
+                    allow_changeset_child=True,
+                )
+                reverted_op_ids.append(op.id)
+                for scope in revert_res.cache_scopes:
+                    if scope not in merged_scopes_list:
+                        merged_scopes_list.append(scope)
+                committed_pairs_for_card.append(
+                    (
+                        draft,
+                        op,
+                        DraftCommitResult(
+                            operation_id=op.id,
+                            receipt=DraftCommitCoordinator._receipt_from_operation(op),
+                            projection=revert_res.projection,
+                            result_part={},
+                            internal_artifacts=(),
+                            public_artifacts=(),
+                        ),
+                    )
+                )
+            changeset.status = "reverted"
+            changeset.updated_by = actor_user_id
+            db.flush()
+    except AIRevertError as exc:
+        if exc.permanent_block:
+            # Outer savepoint rolled back all partial child reverts cleanly.
+            # Persist permanent block markers across the bundle + combined result card
+            # so reloading the page does not re-enable a broken revert button.
+            db.expire(changeset)
+            for op in operations:
+                db.expire(op)
+            for draft in drafts:
+                db.expire(draft)
+            for op in operations:
+                if not op.revert_blocked_code:
+                    op.revert_blocked_code = exc.code
+            db.flush()
+            approval_for_block = (
+                db.get(AIApprovalRequest, changeset.approval_request_id)
+                if changeset.approval_request_id
+                else None
             )
-        changeset.status = "reverted"
-        changeset.updated_by = actor_user_id
-        db.flush()
+            if approval_for_block is not None and ops_with_drafts:
+                blocked_pairs = [
+                    (
+                        draft,
+                        op,
+                        DraftCommitCoordinator._replay_result(
+                            db,
+                            operation=op,
+                            draft=draft,
+                            persist_message_result=False,
+                        ),
+                    )
+                    for draft, op in sorted(ops_with_drafts, key=lambda pair: (pair[0].changeset_seq or 0, pair[0].id))
+                ]
+                _, blocked_card = _build_combined_result_projection_and_card(
+                    changeset=changeset,
+                    approval=approval_for_block,
+                    committed_pairs=blocked_pairs,
+                    server_now=now_utc,
+                    reverted=False,
+                    revert_blocked_code=exc.code,
+                )
+                _upsert_combined_result_part(
+                    db,
+                    changeset=changeset,
+                    card=blocked_card,
+                    user_id=actor_user_id,
+                )
+                db.flush()
+            raise AIRevertError(
+                exc.code,
+                exc.message,
+                status_code=exc.status_code,
+                permanent_block=True,
+            ) from None
+        raise
 
     approval = (
         db.get(AIApprovalRequest, changeset.approval_request_id)

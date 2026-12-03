@@ -166,12 +166,35 @@ export function deselectConflictingItems(
   };
 }
 
+function normalizeBeforePayloadPatch(raw: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...raw };
+  if (typeof raw.plan_date === 'string' && !('date' in next)) {
+    next.date = raw.plan_date;
+  }
+  if (typeof raw.meal_type === 'string' && !('mealType' in next)) {
+    next.mealType = raw.meal_type;
+  }
+  if (typeof raw.food_name === 'string' && !('title' in next)) {
+    next.title = raw.food_name;
+  }
+  return next;
+}
+
+function conflictHasApplicableLatestValue(entry: AiChangesetCommitConflictItem): boolean {
+  return typeof entry.currentRowVersion === 'number'
+    || typeof entry.currentValue?.row_version === 'number'
+    || Boolean(entry.currentValue?.payload);
+}
+
 function patchPayloadWithConflict(
   payload: Record<string, unknown>,
   conflict: AiChangesetCommitConflictItem,
 ): Record<string, unknown> {
   const nextVersion = conflict.currentRowVersion ?? conflict.currentValue?.row_version;
   const nextPayload: Record<string, unknown> = JSON.parse(JSON.stringify(payload)) as Record<string, unknown>;
+  const beforePatch = conflict.currentValue?.payload
+    ? normalizeBeforePayloadPatch(conflict.currentValue.payload)
+    : null;
   if (Array.isArray(nextPayload.operations)) {
     nextPayload.operations = nextPayload.operations.map((entry) => {
       if (!isRecord(entry)) return entry;
@@ -187,8 +210,8 @@ function patchPayloadWithConflict(
           updated.expected_row_version = nextVersion;
         }
       }
-      if (conflict.currentValue?.payload) {
-        updated.before = { ...(isRecord(updated.before) ? updated.before : {}), ...conflict.currentValue.payload };
+      if (beforePatch) {
+        updated.before = { ...(isRecord(updated.before) ? updated.before : {}), ...beforePatch };
       }
       return updated;
     });
@@ -202,19 +225,15 @@ function patchPayloadWithConflict(
       }
     }
   }
-  if (conflict.currentValue?.payload && isRecord(nextPayload.before)) {
-    nextPayload.before = { ...nextPayload.before, ...conflict.currentValue.payload };
+  if (beforePatch && isRecord(nextPayload.before)) {
+    nextPayload.before = { ...nextPayload.before, ...beforePatch };
   }
   return nextPayload;
 }
 
 export function canApplyLatestConflictState(conflict: AiChangesetCommitConflict | null): boolean {
   if (!conflict) return false;
-  return conflict.conflicts.some(
-    (entry) => typeof entry.currentRowVersion === 'number'
-      || typeof entry.currentValue?.row_version === 'number'
-      || Boolean(entry.currentValue?.payload),
-  );
+  return conflict.conflicts.some(conflictHasApplicableLatestValue);
 }
 
 export function applyLatestConflictState(
@@ -232,14 +251,21 @@ export function applyLatestConflictState(
     items: bundle.items.map((item) => {
       const itemConflicts = conflictsByDraftId.get(item.draftId);
       if (!itemConflicts || itemConflicts.length === 0) return item;
+      const applicable = itemConflicts.filter(conflictHasApplicableLatestValue);
+      if (applicable.length === 0) return item;
       let patchedPayload = item.payload;
-      for (const entry of itemConflicts) {
+      for (const entry of applicable) {
         patchedPayload = patchPayloadWithConflict(patchedPayload, entry);
       }
+      const allResolved = applicable.length === itemConflicts.length;
+      const resolvedCodes = new Set(applicable.map((entry) => entry.code));
+      const remainingDiagnostics = allResolved
+        ? (item.diagnostics ?? []).filter((diag) => diag.severity !== 'error')
+        : (item.diagnostics ?? []).filter((diag) => diag.severity !== 'error' || !resolvedCodes.has(diag.code));
       return {
         ...item,
-        dryRunStatus: 'valid',
-        diagnostics: (item.diagnostics ?? []).filter((diag) => diag.severity !== 'error'),
+        dryRunStatus: allResolved ? 'valid' : item.dryRunStatus,
+        diagnostics: remainingDiagnostics,
         payload: patchedPayload,
       };
     }),

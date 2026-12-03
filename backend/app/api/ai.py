@@ -1654,7 +1654,10 @@ def revert_ai_changeset(
             client_request_id=payload.client_request_id,
         )
     except AIRevertError as exc:
-        db.rollback()
+        if exc.permanent_block:
+            commit_session(db)
+        else:
+            db.rollback()
         raise HTTPException(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},

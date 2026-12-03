@@ -498,9 +498,9 @@ function OperationResultCardContent({
             >
               {revertLabel}
             </button>
-            <div className={`ai-operation-result-revert-note tone-${viewModel.tone}`}>
+            <div className={`ai-operation-result-revert-note tone-${revert.isPermanentConflict ? 'danger' : viewModel.tone}`}>
               <span>{displayedStatus}</span>
-              {viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
+              {!revert.isPermanentConflict && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
             </div>
           </div>
           {destinationText && (

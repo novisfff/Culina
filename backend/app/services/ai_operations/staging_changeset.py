@@ -197,7 +197,7 @@ def _dry_run_meal_plan(
                 FoodPlanItem.id == target_id,
             )
             if locked:
-                stmt = stmt.execution_options(populate_existing=True)
+                stmt = stmt.with_for_update().execution_options(populate_existing=True)
             plan_item = db.scalar(stmt)
             if plan_item is None:
                 diagnostics.append(
@@ -286,7 +286,14 @@ def _check_meal_plan_create_item(
     recipe_id = str(item.get("recipeId") or item.get("recipe_id") or "").strip()
     title = str(item.get("title") or "").strip()
     if food_id:
-        food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
+        food_stmt = select(Food).where(
+            Food.family_id == family_id,
+            Food.id == food_id,
+            Food.archived_at.is_(None),
+        )
+        if locked:
+            food_stmt = food_stmt.with_for_update().execution_options(populate_existing=True)
+        food = db.scalar(food_stmt)
         if food is None:
             diagnostics.append(
                 _diagnostic(
@@ -300,7 +307,14 @@ def _check_meal_plan_create_item(
             )
             return
     if recipe_id:
-        recipe = db.scalar(select(Recipe).where(Recipe.family_id == family_id, Recipe.id == recipe_id))
+        recipe_stmt = select(Recipe).where(
+            Recipe.family_id == family_id,
+            Recipe.id == recipe_id,
+            Recipe.archived_at.is_(None),
+        )
+        if locked:
+            recipe_stmt = recipe_stmt.execution_options(populate_existing=True)
+        recipe = db.scalar(recipe_stmt)
         if recipe is None:
             diagnostics.append(
                 _diagnostic(
@@ -328,7 +342,7 @@ def _check_meal_plan_create_item(
         FoodPlanItem.status == "planned",
     )
     if locked:
-        stmt = stmt.execution_options(populate_existing=True)
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     duplicate = db.scalar(stmt)
     if duplicate is not None:
         meal_label = _MEAL_TYPE_LABELS.get(raw_meal, raw_meal)
@@ -403,7 +417,7 @@ def _dry_run_shopping_list(
                 ShoppingListItem.id == target_id,
             )
             if locked:
-                stmt = stmt.execution_options(populate_existing=True)
+                stmt = stmt.with_for_update().execution_options(populate_existing=True)
             item_row = db.scalar(stmt)
             if item_row is None:
                 diagnostics.append(
@@ -476,9 +490,14 @@ def _check_shopping_create_item(
     food_id = str(item.get("food_id") or item.get("foodId") or "").strip()
     title = str(item.get("title") or item.get("display_label") or "").strip()
     if ingredient_id:
-        ing = db.scalar(
-            select(Ingredient).where(Ingredient.family_id == family_id, Ingredient.id == ingredient_id)
+        ing_stmt = select(Ingredient).where(
+            Ingredient.family_id == family_id,
+            Ingredient.id == ingredient_id,
+            Ingredient.archived_at.is_(None),
         )
+        if locked:
+            ing_stmt = ing_stmt.with_for_update().execution_options(populate_existing=True)
+        ing = db.scalar(ing_stmt)
         if ing is None:
             diagnostics.append(
                 _diagnostic(
@@ -497,7 +516,7 @@ def _check_shopping_create_item(
             ShoppingListItem.done.is_(False),
         )
         if locked:
-            stmt = stmt.execution_options(populate_existing=True)
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         existing = db.scalar(stmt)
         if existing is not None:
             diagnostics.append(
@@ -513,7 +532,14 @@ def _check_shopping_create_item(
                 )
             )
     elif food_id:
-        food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
+        food_stmt = select(Food).where(
+            Food.family_id == family_id,
+            Food.id == food_id,
+            Food.archived_at.is_(None),
+        )
+        if locked:
+            food_stmt = food_stmt.with_for_update().execution_options(populate_existing=True)
+        food = db.scalar(food_stmt)
         if food is None:
             diagnostics.append(
                 _diagnostic(
@@ -532,7 +558,7 @@ def _check_shopping_create_item(
             ShoppingListItem.done.is_(False),
         )
         if locked:
-            stmt = stmt.execution_options(populate_existing=True)
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         existing = db.scalar(stmt)
         if existing is not None:
             diagnostics.append(
@@ -557,7 +583,7 @@ def run_draft_dry_run(
     conversation_id: str,
     draft_type: str,
     payload: dict[str, Any],
-    phase: str = "draft",
+    phase: str = "proposal",
     locked: bool = False,
 ) -> DryRunResult:
     try:
@@ -808,7 +834,7 @@ class StagingChangesetService:
             conversation_id=conversation_id,
             draft_type=draft_type,
             payload=payload,
-            phase="draft",
+            phase="proposal",
             locked=False,
         )
         resolved_payload = dry_run.normalized_payload
@@ -917,7 +943,7 @@ class StagingChangesetService:
             conversation_id=target.conversation_id,
             draft_type=target.draft_type,
             payload=next_payload,
-            phase="draft",
+            phase="proposal",
             locked=False,
         )
         target.payload = jsonable_encoder(dry_run.normalized_payload)
@@ -1089,7 +1115,7 @@ class StagingChangesetService:
                 conversation_id=conversation_id,
                 draft_type=draft.draft_type,
                 payload=dict(draft.payload or {}),
-                phase="draft",
+                phase="approval",
                 locked=True,
             )
             draft.payload = jsonable_encoder(dry_run.normalized_payload)

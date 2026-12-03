@@ -51,6 +51,62 @@ class ApprovalOutcome(str, Enum):
     APPROVED_AND_CONTINUE = "approved_and_continue"
 
 
+def build_approval_outcome_tape_content(
+    serialized: dict[str, Any],
+    *,
+    decision_override: str | None = None,
+    draft_type_override: str | None = None,
+    approval_id_override: str | None = None,
+) -> dict[str, Any]:
+    approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+    draft_payload = serialized.get("draft") if isinstance(serialized.get("draft"), dict) else {}
+    changeset_payload = serialized.get("changeset") if isinstance(serialized.get("changeset"), dict) else None
+    recorded_decision = str(
+        decision_override or approval_payload.get("decision") or approval_payload.get("status") or "approved"
+    )
+    recorded_draft_type = str(
+        draft_type_override or draft_payload.get("draft_type") or draft_payload.get("draftType") or ""
+    )
+    tape_content: dict[str, Any] = {
+        "approvalId": str(approval_payload.get("id") or approval_id_override or ""),
+        "decision": recorded_decision,
+        "draftType": recorded_draft_type,
+    }
+    if changeset_payload is not None:
+        cs_items = changeset_payload.get("items") if isinstance(changeset_payload.get("items"), list) else []
+        child_types: list[str] = []
+        for item in cs_items:
+            if not isinstance(item, dict):
+                continue
+            item_type = str(item.get("draft_type") or item.get("draftType") or "")
+            if not item_type:
+                continue
+            # On approval, only report actually executed / selected child draft types.
+            if recorded_decision != "rejected":
+                status_val = str(item.get("status") or "")
+                selected_flag = item.get("selected_for_commit", item.get("selected", True))
+                if status_val == "cancelled" or selected_flag is False:
+                    continue
+            child_types.append(item_type)
+        tape_content["changesetId"] = str(
+            changeset_payload.get("id") or approval_payload.get("changeset_id") or ""
+        )
+        tape_content["draftTypes"] = child_types
+        types_label = "、".join(dict.fromkeys(child_types)) or recorded_draft_type or "组合方案"
+        tape_content["text"] = (
+            f"用户拒绝了组合方案单（{types_label}）确认请求。"
+            if recorded_decision == "rejected"
+            else f"用户已确认并执行组合方案单（{types_label}）。"
+        )
+    else:
+        tape_content["text"] = (
+            f"用户拒绝了 {recorded_draft_type or '草稿'} 确认请求。"
+            if recorded_decision == "rejected"
+            else f"用户已确认并执行 {recorded_draft_type or '草稿'}。"
+        )
+    return tape_content
+
+
 class ApprovalResumeHandler:
     def __init__(self, runner: WorkspaceGraphRunner) -> None:
         self.runner = runner
@@ -192,10 +248,6 @@ class ApprovalResumeHandler:
         run: AIAgentRun | None,
         serialized: dict[str, Any],
     ) -> None:
-        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
-        draft_payload = serialized.get("draft") if isinstance(serialized.get("draft"), dict) else {}
-        recorded_decision = str(approval_payload.get("decision") or approval_payload.get("status") or "approved")
-        recorded_draft_type = str(draft_payload.get("draft_type") or draft_payload.get("draftType") or "")
         append_tape_entry(
             self.runner.db,
             family_id=state["family_id"],
@@ -204,16 +256,7 @@ class ApprovalResumeHandler:
             step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
             entry_type="approval_outcome",
             role="user",
-            content_json={
-                "approvalId": str(approval_payload.get("id") or ""),
-                "decision": recorded_decision,
-                "draftType": recorded_draft_type,
-                "text": (
-                    f"用户拒绝了 {recorded_draft_type or '草稿'} 确认请求。"
-                    if recorded_decision == "rejected"
-                    else f"用户已确认并执行 {recorded_draft_type or '草稿'}。"
-                ),
-            },
+            content_json=build_approval_outcome_tape_content(serialized),
         )
 
     def resume_recorded_decision(
@@ -504,7 +547,6 @@ class ApprovalResumeHandler:
             )
         if conversation is not None:
             conversation.last_run_status = "running"
-        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
         append_tape_entry(
             self.runner.db,
             family_id=state["family_id"],
@@ -513,12 +555,11 @@ class ApprovalResumeHandler:
             step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
             entry_type="approval_outcome",
             role="user",
-            content_json={
-                "approvalId": str(approval_payload.get("id") or ""),
-                "decision": "rejected",
-                "draftType": decision_draft_type,
-                "text": f"用户拒绝了 {decision_draft_type or '草稿'} 确认请求。",
-            },
+            content_json=build_approval_outcome_tape_content(
+                serialized,
+                decision_override="rejected",
+                draft_type_override=decision_draft_type,
+            ),
         )
         self.runner.db.flush()
         resume_artifact = self._consume_resume_artifact(state=state, serialized=serialized)
@@ -589,26 +630,6 @@ class ApprovalResumeHandler:
             )
         if conversation is not None:
             conversation.last_run_status = "running"
-        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
-        changeset_payload = serialized.get("changeset") if isinstance(serialized.get("changeset"), dict) else None
-        tape_content: dict[str, Any] = {
-            "approvalId": str(approval_payload.get("id") or ""),
-            "decision": "approved",
-            "draftType": decision_draft_type,
-        }
-        if changeset_payload is not None:
-            cs_items = changeset_payload.get("items") if isinstance(changeset_payload.get("items"), list) else []
-            child_types = [
-                str(item.get("draft_type") or item.get("draftType") or "")
-                for item in cs_items
-                if isinstance(item, dict) and str(item.get("draft_type") or item.get("draftType") or "")
-            ]
-            tape_content["changesetId"] = str(changeset_payload.get("id") or approval_payload.get("changeset_id") or "")
-            tape_content["draftTypes"] = child_types
-            types_label = "、".join(dict.fromkeys(child_types)) or decision_draft_type or "组合方案"
-            tape_content["text"] = f"用户已确认并执行组合方案单（{types_label}）。"
-        else:
-            tape_content["text"] = f"用户已确认并执行 {decision_draft_type or '草稿'}。"
         append_tape_entry(
             self.runner.db,
             family_id=state["family_id"],
@@ -617,7 +638,11 @@ class ApprovalResumeHandler:
             step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
             entry_type="approval_outcome",
             role="user",
-            content_json=tape_content,
+            content_json=build_approval_outcome_tape_content(
+                serialized,
+                decision_override="approved",
+                draft_type_override=decision_draft_type,
+            ),
         )
         self.runner.db.flush()
         if not self.runner._commit_stream_checkpoint(state, run_status="running"):

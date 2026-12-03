@@ -52,6 +52,24 @@ def changeset_remove_item(ctx: ToolContext, payload: dict[str, Any]) -> dict[str
 def changeset_submit(ctx: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     if ctx.db is None or not ctx.run_id or not ctx.conversation_id:
         raise ValueError("changeset.submit 需要活跃会话与运行上下文。")
+    from sqlalchemy import select
+    from app.models.domain import AIRunSteerMessage
+
+    pending_steer_id = ctx.db.scalar(
+        select(AIRunSteerMessage.id)
+        .where(
+            AIRunSteerMessage.family_id == ctx.family_id,
+            AIRunSteerMessage.run_id == ctx.run_id,
+            AIRunSteerMessage.status == "queued",
+        )
+        .limit(1)
+    )
+    if pending_steer_id is not None:
+        return {
+            "submitted": False,
+            "reason": "pending_steer",
+            "message": "检测到用户刚发送了新的补充指令，请先读取下一轮注入的补充指令并更新变更篮后再提交。",
+        }
     title = str(payload.get("title") or "").strip() or None
     summary = str(payload.get("summary") or "").strip() or None
     changeset, approval, drafts = StagingChangesetService.submit_changeset_for_approval(

@@ -83,6 +83,7 @@ class AIRevertCoordinator:
         client_request_id: str,
         now: datetime,
         persist_message_result: bool = True,
+        allow_changeset_child: bool = False,
     ) -> AIRevertResponse:
         del actor_role  # The locked Membership row is the authorization authority.
         # Discover draft_id without locks first so row locks are always acquired
@@ -132,6 +133,12 @@ class AIRevertCoordinator:
         )
         if draft is None or operation.draft_id != draft.id:
             raise ai_revert_error("operation_not_revertible")
+        if draft.changeset_id is not None and not allow_changeset_child:
+            raise ai_revert_error(
+                "operation_not_revertible",
+                status_code=409,
+                message="组合方案单的子操作需通过组合方案撤销接口整包撤销",
+            )
 
         # A locking miss on MySQL takes a gap lock. Two concurrent misses can
         # then deadlock while claiming the same unique request ID. The unique

@@ -1228,12 +1228,15 @@ class WorkspaceHarnessRunner:
         approval = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
         draft = serialized.get("draft") if isinstance(serialized.get("draft"), dict) else {}
         operation = serialized.get("operation") if isinstance(serialized.get("operation"), dict) else None
+        is_changeset_approval = bool(
+            approval.get("changeset_id") or approval.get("changesetId") or isinstance(serialized.get("changeset"), dict)
+        )
         next_status = COMPLETED
         if approval.get("status") == PENDING:
             next_status = WAITING_APPROVAL
         elif operation is not None and not is_operation_completed(operation.get("status")):
             next_status = FAILED
-        elif decision == "rejected" or self._approval_requires_orchestrator_resume(serialized):
+        elif (decision == "rejected" and not is_changeset_approval) or self._approval_requires_orchestrator_resume(serialized):
             next_status = RUNNING
         run_id = str(approval.get("run_id") or "")
         if run_id:
@@ -1264,35 +1267,10 @@ class WorkspaceHarnessRunner:
                         )
                     )
                     if not unmatched_calls:
-                        changeset_payload = serialized.get("changeset") if isinstance(serialized.get("changeset"), dict) else None
-                        draft_type_str = str(draft.get("draft_type") or draft.get("draftType") or "")
-                        recorded_decision_str = str(approval.get("decision") or approval.get("status") or decision)
-                        tape_content: dict[str, Any] = {
-                            "approvalId": str(approval.get("id") or approval_id),
-                            "decision": recorded_decision_str,
-                            "draftType": draft_type_str,
-                        }
-                        if changeset_payload is not None:
-                            cs_items = changeset_payload.get("items") if isinstance(changeset_payload.get("items"), list) else []
-                            child_types = [
-                                str(item.get("draft_type") or item.get("draftType") or "")
-                                for item in cs_items
-                                if isinstance(item, dict) and str(item.get("draft_type") or item.get("draftType") or "")
-                            ]
-                            tape_content["changesetId"] = str(changeset_payload.get("id") or approval.get("changeset_id") or "")
-                            tape_content["draftTypes"] = child_types
-                            types_label = "、".join(dict.fromkeys(child_types)) or draft_type_str or "组合方案"
-                            tape_content["text"] = (
-                                f"用户拒绝了组合方案单（{types_label}）确认请求。"
-                                if recorded_decision_str == "rejected"
-                                else f"用户已确认并执行组合方案单（{types_label}）。"
-                            )
-                        else:
-                            tape_content["text"] = (
-                                f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
-                                if recorded_decision_str == "rejected"
-                                else f"用户已确认并执行 {draft_type_str or '草稿'}。"
-                            )
+                        from app.ai.workflows.runner_support.approval_resume_handler import (
+                            build_approval_outcome_tape_content,
+                        )
+
                         append_tape_entry(
                             self.db,
                             family_id=family_id,
@@ -1301,7 +1279,11 @@ class WorkspaceHarnessRunner:
                             step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
                             entry_type="approval_outcome",
                             role="user",
-                            content_json=tape_content,
+                            content_json=build_approval_outcome_tape_content(
+                                serialized,
+                                decision_override=str(approval.get("decision") or approval.get("status") or decision),
+                                approval_id_override=approval_id,
+                            ),
                         )
                 if next_status in {COMPLETED, FAILED}:
                     exec_state = dict(run.execution_state or {})

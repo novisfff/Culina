@@ -68,6 +68,22 @@ def _project_recovery(db: Session, run: AIAgentRun, *, provider_started: bool) -
     )))
     if pending_approval:
         status = "waiting_approval"
+        exec_state = dict(run.execution_state or {})
+        workflow_state = exec_state.get("workflowState") if isinstance(exec_state.get("workflowState"), dict) else {}
+        if not workflow_state or str(workflow_state.get("run_id") or "") != run.id or not exec_state.get("nextNode"):
+            exec_state["workflowState"] = {
+                **workflow_state,
+                "family_id": run.family_id,
+                "user_id": run.created_by or "",
+                "conversation_id": run.conversation_id or "",
+                "run_id": run.id,
+                "message_id": message.id if message is not None else "",
+                "assistant_message_id": message.id if message is not None else "",
+                "pending_approval_id": pending_approval,
+                "status": "waiting_approval",
+            }
+            exec_state["nextNode"] = "approval_interrupt"
+            run.execution_state = exec_state
     elif pending_input:
         status = "waiting_input"
     elif had_claim and old_status in WAITING:
