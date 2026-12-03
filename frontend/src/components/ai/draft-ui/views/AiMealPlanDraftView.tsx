@@ -128,11 +128,22 @@ export function AiMealPlanDraftView(props: {
   const items = asDraftArray(props.draft.items);
   const hasOperations = operations.length > 0;
   const summaryItems = mealPlanSummaryItems(items, operations);
+  const mergeRecordPatch = (base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> => {
+    const next: Record<string, unknown> = { ...base };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) {
+        delete next[k];
+      } else {
+        next[k] = v;
+      }
+    }
+    return next;
+  };
   const updateDraftItem = (key: string, index: number, patch: Record<string, unknown>) => {
     const currentItems = asDraftArray(props.draft[key]);
     props.onDraftChange({
       ...props.draft,
-      [key]: currentItems.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)),
+      [key]: currentItems.map((item, itemIndex) => (itemIndex === index ? mergeRecordPatch(item, patch) : item)),
     });
   };
   const addDraftItem = (key: string, item: Record<string, unknown>) => {
@@ -147,7 +158,9 @@ export function AiMealPlanDraftView(props: {
     props.onDraftChange({
       ...props.draft,
       operations: operations.map((operation, operationIndex) => (
-        operationIndex === index ? { ...operation, payload: { ...recordFrom(operation.payload), ...patch } } : operation
+        operationIndex === index
+          ? { ...operation, payload: mergeRecordPatch(recordFrom(operation.payload), patch) }
+          : operation
       )),
     });
   };
@@ -234,7 +247,7 @@ export function AiMealPlanDraftView(props: {
           disabled={props.readonly}
           selectedOption={selectedFood}
           loadOptions={props.onLoadResourceOptions}
-          onSelect={(option) => patchItem({ foodId: option.id, food_id: option.id, title: option.label })}
+          onSelect={(option) => patchItem({ foodId: option.id, food_id: undefined, recipeId: undefined, recipe_id: undefined, title: option.label })}
         />
         {renderMissingIngredients(item, (nextItems) => patchItem({
           missingIngredientItems: nextItems,

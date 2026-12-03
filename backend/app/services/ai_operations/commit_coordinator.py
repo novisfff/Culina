@@ -702,6 +702,7 @@ class DraftCommitCoordinator:
                         operation=operation,
                         draft=draft,
                         receipt=receipt,
+                        persist_message_result=persist_message_result,
                     )
                 db.flush()
             if recipe_cook_effect:
@@ -711,6 +712,7 @@ class DraftCommitCoordinator:
                     operation=operation,
                     draft=draft,
                     receipt=receipt,
+                    persist_message_result=persist_message_result,
                 )
                 db.flush()
 
@@ -960,6 +962,7 @@ class DraftCommitCoordinator:
         operation: AIOperation,
         draft: AITaskDraft,
         receipt: DraftExecutionReceipt,
+        persist_message_result: bool = True,
     ) -> None:
         del cls
         draft_operation_registry.after_success(
@@ -970,6 +973,7 @@ class DraftCommitCoordinator:
                 user_id=request.actor_user_id,
                 message_id=draft.message_id,
                 business_entity=receipt.business_entity,
+                persist_message_result=persist_message_result,
             )
         )
         highlight = classify_approval_highlight(

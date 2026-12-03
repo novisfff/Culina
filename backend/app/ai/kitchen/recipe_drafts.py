@@ -8,6 +8,7 @@ from typing import Any
 from app.ai.kitchen.context import AgentContext
 from app.core.enums import Difficulty, MediaEntityType
 from app.models.domain import Ingredient
+from app.services.ai_contracts.drafts import RecipeBaseDraftModel, export_draft_json_schema
 from app.services.ingredient_units import get_supported_units, serialize_unit_conversions
 
 STEP_ICONS = {"pan", "tomato", "bowl", "timer", "tip", "plate"}
@@ -26,59 +27,7 @@ TIME_TERMS = ("分钟", "秒", "小时", "刻钟")
 STATE_TERMS = ("熟", "变色", "透明", "收汁", "软", "香", "沸", "冒泡", "凝固", "断生", "金黄", "浓稠")
 QUALITY_MIN_STEP_COUNT = 3
 QUALITY_MAX_STEP_COUNT = 8
-RECIPE_DRAFT_JSON_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps", "tips", "scene_tags"],
-    "properties": {
-        "title": {"type": "string"},
-        "servings": {"type": "integer", "minimum": 1, "maximum": 12},
-        "prep_minutes": {"type": "integer", "minimum": 5, "maximum": 240},
-        "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
-        "ingredient_items": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 12,
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["ingredient_id", "ingredient_name", "note"],
-                "properties": {
-                    "ingredient_id": {"type": "string", "minLength": 1},
-                    "ingredient_name": {"type": "string"},
-                    "quantity": {"type": ["number", "null"], "exclusiveMinimum": 0},
-                    "unit": {"type": ["string", "null"]},
-                    "note": {"type": "string"},
-                },
-            },
-        },
-        "steps": {
-            "type": "array",
-            "minItems": QUALITY_MIN_STEP_COUNT,
-            "maxItems": QUALITY_MAX_STEP_COUNT,
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["title", "text", "icon", "summary", "estimated_minutes", "tip", "key_points"],
-                "properties": {
-                    "title": {"type": "string"},
-                    "text": {"type": "string"},
-                    "icon": {"type": "string", "enum": ["pan", "tomato", "bowl", "timer", "tip", "plate"]},
-                    "summary": {"type": "string"},
-                    "estimated_minutes": {"type": ["integer", "null"], "minimum": 1, "maximum": 60},
-                    "tip": {"type": "string"},
-                    "key_points": {"type": "array", "maxItems": 3, "items": {"type": "string"}},
-                },
-            },
-        },
-        "tips": {"type": "string"},
-        "scene_tags": {
-            "type": "array",
-            "maxItems": 6,
-            "items": {"type": "string", "minLength": 1, "pattern": r"^[^,，、/；;\n]+$"},
-        },
-    },
-}
+RECIPE_DRAFT_JSON_SCHEMA: dict[str, Any] = export_draft_json_schema(RecipeBaseDraftModel)
 
 
 @dataclass(slots=True)

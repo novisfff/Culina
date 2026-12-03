@@ -686,10 +686,29 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
 
         record["impact"] = _item_impact(action=action, source_kind=source_kind, target_kind=target_kind)
 
+        _DEFERRED_HYDRATABLE_FIELDS = frozenset(
+            {
+                "expectedShoppingItemRowVersion",
+                "expectedIngredientRowVersion",
+                "expectedFoodRowVersion",
+                "expectedStateRowVersion",
+                "stateId",
+                "before",
+            }
+        )
+
         if is_approval:
             for field in ITEM_IMMUTABLE_FIELDS:
                 if field in raw_item:
-                    record[field] = raw_item.get(field)
+                    raw_val = raw_item.get(field)
+                    if (
+                        field in _DEFERRED_HYDRATABLE_FIELDS
+                        and (raw_val is None or (field == "before" and not raw_val))
+                        and record.get(field) is not None
+                        and record.get(field) != {}
+                    ):
+                        continue
+                    record[field] = raw_val
             # re-apply editable values after restoring immutables
             record["action"] = action
             record["enteredQuantity"] = _decimal_text(
@@ -745,9 +764,13 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
                 )
             if record.get("expiryDate") and date.fromisoformat(str(record["expiryDate"])) < intake_date:
                 raise ValueError("保质期不能早于入库日期")
-            record["storageLocation"] = str(raw_item.get("storageLocation") or "").strip() or None
-            if target_kind in {"exact_ingredient", "presence_ingredient"} and not record["storageLocation"]:
-                raise ValueError("存放位置不能为空")
+            explicit_storage = str(raw_item.get("storageLocation") or "").strip() or None
+            if target_kind == "food":
+                record["storageLocation"] = explicit_storage or record.get("storageLocation")
+            else:
+                record["storageLocation"] = explicit_storage
+                if target_kind in {"exact_ingredient", "presence_ingredient"} and not record["storageLocation"]:
+                    raise ValueError("存放位置不能为空")
             record["notes"] = str(raw_item.get("notes") or "").strip()
             record["impact"] = _item_impact(
                 action=action,
@@ -785,12 +808,27 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
     )
 
 
+def _immutable_values_equivalent(field: str, original_val: Any, submitted_val: Any) -> bool:
+    if original_val == submitted_val:
+        return True
+    if field in {"clientRequestId", "intakeDateSource", "lineId", "sourceLineId", "sourceText"}:
+        if original_val is None and submitted_val == "":
+            return True
+    if field == "ignoredItems":
+        if original_val is None and submitted_val == []:
+            return True
+    if field == "before":
+        if original_val is None and submitted_val == {}:
+            return True
+    return False
+
+
 def validate_inventory_intake_approval_value(original: Any, submitted: Any) -> None:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         raise ValueError("入库草稿格式不正确")
 
     for field in TOP_LEVEL_IMMUTABLE_FIELDS:
-        if original.get(field) != submitted.get(field):
+        if not _immutable_values_equivalent(field, original.get(field), submitted.get(field)):
             if field == "ignoredItems":
                 raise ValueError("确认阶段不能修改已忽略项，忽略项只读")
             raise ValueError("确认阶段不能修改来源身份或幂等标识")
@@ -816,7 +854,7 @@ def validate_inventory_intake_approval_value(original: Any, submitted: Any) -> N
         if original_item is None:
             raise ValueError("确认阶段不能添加或删除入库行")
         for field in ITEM_IMMUTABLE_FIELDS:
-            if item.get(field) != original_item.get(field):
+            if not _immutable_values_equivalent(field, original_item.get(field), item.get(field)):
                 raise ValueError("确认阶段不能修改来源身份、目标或版本边界")
 
         action = str(item.get("action") or "")

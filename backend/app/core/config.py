@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     ai_trace_retention_days: int = 7
     ai_trace_max_request_bytes: int = 1024 * 1024
     ai_trace_max_response_bytes: int = 1024 * 1024
+    ai_otel_enabled: bool = False
+    ai_otel_service_name: str = "culina-ai"
+    ai_otel_exporter_endpoint: str = ""
+    ai_otel_capture_content: bool = False
     model_usage_mode: str = "simple"
     family_model_credential_active_key_id: str = ""
     family_model_credential_keys_json: SecretStr = SecretStr("")

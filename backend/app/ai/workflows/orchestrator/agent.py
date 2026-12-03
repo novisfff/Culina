@@ -215,10 +215,20 @@ class WorkspaceOrchestratorAgent:
             for bundle in initial_bundles:
                 context.emit_progress("skill", f"{bundle.key}.start", f"调用「{bundle.display_name}」技能", status="completed")
 
-        def finish_orchestrator_span(result: SkillResult) -> SkillResult:
+        def finish_orchestrator_span(
+            result: SkillResult,
+            *,
+            span_error_code: str | None = None,
+            exception_type: str | None = None,
+        ) -> SkillResult:
             result.streamed_text_part_id = state.part_id if state.streamed_text else None
             if orchestrator_span is not None:
                 span_status = "waiting" if result.status in {"waiting_approval", "waiting_input"} else result.status
+                resolved_error_code = (
+                    (span_error_code or "orchestrator_failed")
+                    if result.status == "failed"
+                    else None
+                )
                 orchestrator_span.finish(
                     status=span_status,
                     output_summary={
@@ -232,8 +242,9 @@ class WorkspaceOrchestratorAgent:
                         "budget": state.budget_config.to_state(),
                         "budgetUsage": self.result_assembler.budget_usage(state),
                     },
-                    error_code=result.error if result.status == "failed" else None,
+                    error_code=resolved_error_code,
                     error_message=result.error if result.status == "failed" else None,
+                    exception_type=exception_type if result.status == "failed" else None,
                 )
             return result
 
@@ -709,14 +720,39 @@ class WorkspaceOrchestratorAgent:
                         changeset_id=pending_cs.id,
                     )
                     if staged_drafts:
-                        cs, approval, _ = StagingChangesetService.submit_changeset_for_approval(
-                            context.db,
-                            family_id=context.family_id,
-                            user_id=context.user_id,
-                            conversation_id=context.conversation_id,
-                            run_id=context.run_id,
-                            message_id=context.assistant_message_id or None,
-                        )
+                        try:
+                            cs, approval, _ = StagingChangesetService.submit_changeset_for_approval(
+                                context.db,
+                                family_id=context.family_id,
+                                user_id=context.user_id,
+                                conversation_id=context.conversation_id,
+                                run_id=context.run_id,
+                                message_id=context.assistant_message_id or None,
+                            )
+                        except ValueError as exc:
+                            logger.warning(
+                                "AutoPackageCheck skipped incomplete changeset run_id=%s changeset_id=%s error=%s",
+                                context.run_id,
+                                pending_cs.id,
+                                exc,
+                            )
+                            if context.tracer is not None:
+                                context.tracer.record_event(
+                                    "changeset_auto_package",
+                                    "auto_package_incomplete",
+                                    status="warning",
+                                    parent_span_id=orchestrator_span.span_id if orchestrator_span is not None else None,
+                                    error_code="changeset_auto_package_incomplete",
+                                    error_message=str(exc),
+                                )
+                            result = self.result_assembler.completed_result(provider_result, context, state)
+                            notice = f"暂存的组合方案单尚未提交确认（{exc}），未写入任何数据；请继续补充缺失项或重新说明需求。"
+                            if not (result.text or "").strip():
+                                result.text = notice
+                            elif notice not in result.text:
+                                result.text = f"{result.text.rstrip()}\n\n{notice}"
+                            log_turn_completed(result)
+                            return finish_orchestrator_span(result)
                         state.changeset_submitted_this_call = True
                         state.active_changeset_id = cs.id
                         state.submitted_changeset_approval_id = approval.id
@@ -806,8 +842,18 @@ class WorkspaceOrchestratorAgent:
                 context_summary=self.result_assembler.orchestrator_context_summary(state),
                 tool_calls=context.tool_executor.records(),
             )
+            raw_code = getattr(exc, "code", None)
+            safe_error_code = (
+                str(raw_code).strip()
+                if isinstance(raw_code, str) and raw_code.strip() and " " not in raw_code.strip()
+                else "orchestrator_failed"
+            )
             log_turn_completed(result)
-            return finish_orchestrator_span(result)
+            return finish_orchestrator_span(
+                result,
+                span_error_code=safe_error_code,
+                exception_type=type(exc).__name__,
+            )
         finally:
             context.tool_executor = root_tool_executor
         return SkillResult(

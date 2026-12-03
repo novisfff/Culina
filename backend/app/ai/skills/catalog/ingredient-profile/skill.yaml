@@ -12,6 +12,9 @@ allowed_tools:
 - human.request_input
 - workspace.read_artifact
 - ingredient_profile.create_draft
+- changeset.update_item
+- changeset.remove_item
+- changeset.submit
 script_files: []
 output_types: []
 draft_types:

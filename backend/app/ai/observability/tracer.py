@@ -100,6 +100,7 @@ class TraceSpanContext:
             self.tracer._finish_buffered_span(self.span, **update)
         else:
             self.tracer._safe_update(self.span, buffered=False, **update)
+            self.tracer._emit_otel_span(self.span)
             if self._is_critical:
                 self.tracer._on_critical_span_finished()
 
@@ -133,6 +134,7 @@ class AIRunTracer:
         durable_writes: bool = False,
         batch_size: int | None = None,
         buffered: bool | None = None,
+        otel_exporter: Any | None = None,
     ) -> None:
         settings = get_settings()
         self.enabled = bool(getattr(settings, "ai_trace_enabled", True))
@@ -153,6 +155,9 @@ class AIRunTracer:
             int(batch_size if batch_size is not None else getattr(settings, "ai_trace_batch_size", 8) or 8),
         )
         self._explicit_buffered = buffered
+        self._otel_exporter = otel_exporter
+        self._otel_enabled_at_init = bool(getattr(settings, "ai_otel_enabled", False))
+        self._otel_lock = Lock()
         self._flush_lock = Lock()
         self._buffer_lock = Lock()
         self._ready_buffered_spans: list[AIRunTraceSpan] = []
@@ -294,8 +299,31 @@ class AIRunTracer:
                 ]
             return len(batch)
 
+    def _emit_otel_span(self, span: AIRunTraceSpan) -> None:
+        try:
+            exporter = self._otel_exporter
+            if exporter is None:
+                if not self._otel_enabled_at_init and not bool(getattr(get_settings(), "ai_otel_enabled", False)):
+                    return
+                with self._otel_lock:
+                    exporter = self._otel_exporter
+                    if exporter is None:
+                        from app.ai.observability.otel import OtelGenAIExporter
+
+                        exporter = OtelGenAIExporter()
+                        self._otel_exporter = exporter
+            exporter.export_span(span)
+        except Exception:
+            logger.warning(
+                "AI tracer OTel emission failed (fail-open) run_id=%s span_id=%s",
+                self.run_id,
+                getattr(span, "span_id", None),
+                exc_info=True,
+            )
+
     def _finish_buffered_span(self, span: AIRunTraceSpan, **values: Any) -> None:
         self._safe_update(span, buffered=True, **values)
+        self._emit_otel_span(span)
         should_flush = False
         with self._buffer_lock:
             self._ready_buffered_spans.append(span)
@@ -320,6 +348,7 @@ class AIRunTracer:
             durable_writes=self.durable_writes,
             batch_size=self.batch_size,
             buffered=self._explicit_buffered,
+            otel_exporter=self._otel_exporter,
         )
 
     def error_code_for_exception(self, exc: BaseException) -> str:

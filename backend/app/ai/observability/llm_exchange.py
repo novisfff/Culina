@@ -115,6 +115,7 @@ class LLMExchangeHandle:
                 ended_at=utcnow(),
                 duration_ms=int((perf_counter() - self.started_perf) * 1000),
             )
+            self.recorder._emit_otel_exchange(self.exchange)
         except Exception:
             logger.exception(
                 "AI LLM exchange finish failed run_id=%s trace_id=%s exchange_id=%s",
@@ -169,6 +170,27 @@ class LLMExchangeRecorder:
         self.binding = binding
         del durable_writes
         self.durable_writes = True
+        self._otel_exporter: Any | None = None
+        self._otel_enabled_at_init = bool(getattr(settings, "ai_otel_enabled", False))
+
+    def _emit_otel_exchange(self, exchange: AIRunLLMExchange) -> None:
+        try:
+            exporter = self._otel_exporter
+            if exporter is None:
+                if not self._otel_enabled_at_init and not bool(getattr(get_settings(), "ai_otel_enabled", False)):
+                    return
+                from app.ai.observability.otel import OtelGenAIExporter
+
+                exporter = OtelGenAIExporter()
+                self._otel_exporter = exporter
+            exporter.export_exchange(exchange)
+        except Exception:
+            logger.warning(
+                "AI LLM exchange OTel emission failed (fail-open) run_id=%s exchange_id=%s",
+                self.run_id,
+                getattr(exchange, "id", None),
+                exc_info=True,
+            )
 
     def start_exchange(
         self,

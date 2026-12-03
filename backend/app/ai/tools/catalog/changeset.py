@@ -6,7 +6,8 @@ from typing import Any
 
 from app.ai.tools.base import ToolContext, ToolDefinition
 from app.ai.tools.registry import ToolRegistry
-from app.services.ai_operations.staging_changeset import StagingChangesetService
+from app.services.ai_operations.changeset_dag import ALLOWED_DAG_BUNDLE_DRAFT_TYPES
+from app.services.ai_operations.staging_changeset import StagingChangesetService, _UNSET
 
 
 def changeset_update_item(ctx: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
@@ -18,8 +19,46 @@ def changeset_update_item(ctx: ToolContext, payload: dict[str, Any]) -> dict[str
     draft_type = str(payload.get("draftType") or payload.get("draft_type") or "").strip() or None
     item_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else None
     selected = payload.get("selected") if isinstance(payload.get("selected"), bool) else None
-    if item_payload is None and selected is None:
-        raise ValueError("changeset.update_item 至少需要提供 payload 或 selected。")
+    has_temp_ref = "tempRefKey" in payload or "temp_ref_key" in payload
+    temp_ref_key = (
+        payload.get("tempRefKey") if "tempRefKey" in payload else payload.get("temp_ref_key")
+    ) if has_temp_ref else _UNSET
+    depends_on_refs = (
+        payload.get("dependsOnRefs")
+        if "dependsOnRefs" in payload
+        else (payload.get("depends_on_refs") if "depends_on_refs" in payload else None)
+    )
+    if item_payload is None and selected is None and not has_temp_ref and depends_on_refs is None:
+        raise ValueError("changeset.update_item 至少需要提供 payload、selected、tempRefKey 或 dependsOnRefs。")
+    if item_payload is not None:
+        import copy
+        from app.ai.workflows.runner_support.attachments import validate_draft_media_attachments
+
+        active_cs = StagingChangesetService.find_active_staging_changeset(
+            ctx.db,
+            family_id=ctx.family_id,
+            run_id=ctx.run_id,
+        )
+        if active_cs is None:
+            raise LookupError("当前运行没有活跃的暂存变更篮。")
+        staged_drafts = StagingChangesetService.load_changeset_drafts(
+            ctx.db,
+            family_id=ctx.family_id,
+            changeset_id=active_cs.id,
+        )
+        target_draft = StagingChangesetService._resolve_staged_target(
+            staged_drafts,
+            item_draft_id=item_draft_id,
+            seq=seq,
+            draft_type=draft_type,
+        )
+        item_payload = validate_draft_media_attachments(
+            ctx.db,
+            family_id=ctx.family_id,
+            draft_type=target_draft.draft_type,
+            payload=copy.deepcopy(item_payload),
+            current_attachments=ctx.current_message_attachments,
+        )
     return StagingChangesetService.update_staged_item(
         ctx.db,
         family_id=ctx.family_id,
@@ -30,6 +69,8 @@ def changeset_update_item(ctx: ToolContext, payload: dict[str, Any]) -> dict[str
         draft_type=draft_type,
         payload=item_payload,
         selected_for_commit=selected,
+        temp_ref_key=temp_ref_key,
+        depends_on_refs=depends_on_refs,
     )
 
 
@@ -115,7 +156,7 @@ def register_changeset_tools(registry: ToolRegistry) -> None:
                     "seq": {"type": "integer", "minimum": 1, "description": "暂存草稿序号（从 1 开始）"},
                     "draftType": {
                         "type": "string",
-                        "enum": ["meal_plan", "shopping_list"],
+                        "enum": sorted(ALLOWED_DAG_BUNDLE_DRAFT_TYPES),
                         "description": "当变更篮中同类型草稿唯一时，可按草稿类型定位",
                     },
                     "payload": {
@@ -123,6 +164,12 @@ def register_changeset_tools(registry: ToolRegistry) -> None:
                         "description": "更新后的完整草稿 payload（与对应 create_draft 结构一致）",
                     },
                     "selected": {"type": "boolean", "description": "是否默认勾选提交"},
+                    "tempRefKey": {"type": ["string", "null"], "description": "可选：更新该项的临时产出引用键"},
+                    "dependsOnRefs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选：更新该项依赖的前置引用键列表",
+                    },
                 },
             },
             output_schema={

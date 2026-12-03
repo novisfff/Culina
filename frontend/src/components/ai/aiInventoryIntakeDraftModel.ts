@@ -416,8 +416,12 @@ export function validateInventoryIntakeDraftForSubmit(draft: Record<string, unkn
       return `「${title}」的处理方式无法使用，请重新选择`;
     }
 
+    const isDeferredRef = (value: string | null | undefined) => (
+      typeof value === 'string' && value.trim().startsWith('$ref:')
+    );
+
     if (item.sourceKind === 'shopping_item') {
-      if (!item.shoppingItemId || item.expectedShoppingItemRowVersion === null) {
+      if (!item.shoppingItemId || (!isDeferredRef(item.shoppingItemId) && item.expectedShoppingItemRowVersion === null)) {
         return `「${title}」缺少采购信息，请重新生成库存建议`;
       }
     }
@@ -425,17 +429,20 @@ export function validateInventoryIntakeDraftForSubmit(draft: Record<string, unkn
       if (!item.targetKind || item.targetKind === 'none' || !item.targetId) {
         return `「${title}」缺少库存对象，请重新生成库存建议`;
       }
+      const targetIsDeferredRef = isDeferredRef(item.targetId);
       if (
-        (item.targetKind === 'exact_ingredient' || item.targetKind === 'presence_ingredient')
+        !targetIsDeferredRef
+        && (item.targetKind === 'exact_ingredient' || item.targetKind === 'presence_ingredient')
         && item.expectedIngredientRowVersion === null
       ) {
         return `「${title}」的食材信息已更新，请重新生成库存建议`;
       }
-      if (item.targetKind === 'food' && item.expectedFoodRowVersion === null) {
+      if (!targetIsDeferredRef && item.targetKind === 'food' && item.expectedFoodRowVersion === null) {
         return `「${title}」的食物信息已更新，请重新生成库存建议`;
       }
       if (
-        item.targetKind === 'presence_ingredient'
+        !targetIsDeferredRef
+        && item.targetKind === 'presence_ingredient'
         && item.stateId
         && item.expectedStateRowVersion === null
       ) {

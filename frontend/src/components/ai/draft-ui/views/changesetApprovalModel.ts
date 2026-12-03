@@ -13,6 +13,48 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+const REF_TOKEN_PREFIX = '$ref:';
+
+export function isRefToken(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().startsWith(REF_TOKEN_PREFIX);
+}
+
+export function extractPayloadRefKeys(payload: unknown): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const walk = (node: unknown) => {
+    if (typeof node === 'string') {
+      const trimmed = node.trim();
+      if (trimmed.startsWith(REF_TOKEN_PREFIX)) {
+        const body = trimmed.slice(REF_TOKEN_PREFIX.length);
+        const key = body.split('.')[0]?.trim();
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          keys.push(key);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const entry of node) walk(entry);
+      return;
+    }
+    if (isRecord(node)) {
+      for (const val of Object.values(node)) walk(val);
+    }
+  };
+  walk(payload);
+  return keys;
+}
+
+export function effectiveItemDependsOnRefs(item: AiChangesetBundleItem): string[] {
+  const payloadRefs = extractPayloadRefKeys(item.payload);
+  const explicit = item.explicitDependsOnRefs !== undefined
+    ? item.explicitDependsOnRefs
+    : (item.dependsOnRefs ?? []);
+  return Array.from(new Set([...explicit, ...payloadRefs].map((key) => key.trim()).filter(Boolean)));
+}
+
 export function isChangesetApproval(approval: AiApprovalRequest): boolean {
   if (approval.changeset_id) return true;
   if (approval.approval_type.startsWith('changeset.')) return true;
@@ -64,6 +106,41 @@ function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem
   const diagnostics = rawDiagnostics
     .map(normalizeDiagnostic)
     .filter((item): item is AiChangesetDiagnostic => item !== null);
+  const rawTempRefKey = raw.tempRefKey ?? raw.temp_ref_key;
+  const tempRefKey = typeof rawTempRefKey === 'string' && rawTempRefKey.trim()
+    ? rawTempRefKey.trim()
+    : null;
+  const rawDepends = Array.isArray(raw.dependsOnRefs)
+    ? raw.dependsOnRefs
+    : Array.isArray(raw.depends_on_refs)
+      ? raw.depends_on_refs
+      : [];
+  const dependsOnRefs = Array.from(
+    new Set(
+      rawDepends
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  );
+  const payloadRefKeys = extractPayloadRefKeys(payload);
+  const rawExplicit = Array.isArray(raw.explicitDependsOnRefs)
+    ? raw.explicitDependsOnRefs
+    : Array.isArray(raw.explicit_depends_on_refs)
+      ? raw.explicit_depends_on_refs
+      : null;
+  const payloadRefSet = new Set(payloadRefKeys);
+  const explicitDependsOnRefs = rawExplicit !== null
+    ? Array.from(
+        new Set(
+          rawExplicit
+            .filter((entry): entry is string => typeof entry === 'string')
+            .map((entry) => entry.trim())
+            .filter(Boolean),
+        ),
+      )
+    : dependsOnRefs.filter((key) => !payloadRefSet.has(key));
+  const effectiveDepends = Array.from(new Set([...explicitDependsOnRefs, ...payloadRefKeys]));
   return {
     draftId,
     draftVersion: typeof raw.draftVersion === 'number' ? raw.draftVersion : typeof raw.draft_version === 'number' ? raw.draft_version : 1,
@@ -73,6 +150,9 @@ function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem
     selected: raw.selected !== false,
     dryRunStatus: asText(raw.dryRunStatus) || asText(raw.dry_run_status) || 'valid',
     diagnostics,
+    tempRefKey,
+    dependsOnRefs: effectiveDepends,
+    explicitDependsOnRefs,
     payload,
   };
 }
@@ -152,14 +232,111 @@ export function summarizeChangesetBundle(bundle: AiChangesetBundle): string {
   return `已选 ${selectedItems.length}/${total} 组${typesText}`;
 }
 
+function collectTransitiveDownstreamDraftIds(
+  items: readonly AiChangesetBundleItem[],
+  seedDraftIds: ReadonlySet<string>,
+): Set<string> {
+  const result = new Set<string>(seedDraftIds);
+  const itemsById = new Map(items.map((item) => [item.draftId, item]));
+  const queue = Array.from(seedDraftIds);
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const current = itemsById.get(currentId);
+    const producedKey = current?.tempRefKey?.trim();
+    if (!producedKey) continue;
+    for (const candidate of items) {
+      if (result.has(candidate.draftId)) continue;
+      if (effectiveItemDependsOnRefs(candidate).includes(producedKey)) {
+        result.add(candidate.draftId);
+        queue.push(candidate.draftId);
+      }
+    }
+  }
+  return result;
+}
+
+function collectTransitiveUpstreamDraftIds(
+  items: readonly AiChangesetBundleItem[],
+  seedDraftId: string,
+): Set<string> {
+  const result = new Set<string>([seedDraftId]);
+  const itemsById = new Map(items.map((item) => [item.draftId, item]));
+  const producerByRefKey = new Map<string, AiChangesetBundleItem>();
+  for (const item of items) {
+    const key = item.tempRefKey?.trim();
+    if (key && !producerByRefKey.has(key)) {
+      producerByRefKey.set(key, item);
+    }
+  }
+  const queue = [seedDraftId];
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const current = itemsById.get(currentId);
+    if (!current) continue;
+    for (const depKey of effectiveItemDependsOnRefs(current)) {
+      const producer = producerByRefKey.get(depKey);
+      if (producer && !result.has(producer.draftId)) {
+        result.add(producer.draftId);
+        queue.push(producer.draftId);
+      }
+    }
+  }
+  return result;
+}
+
+export function updateBundleItemPayload(
+  bundle: AiChangesetBundle,
+  draftId: string,
+  nextPayload: Record<string, unknown>,
+): AiChangesetBundle {
+  return {
+    ...bundle,
+    items: bundle.items.map((item) => {
+      if (item.draftId !== draftId) return item;
+      const baseExplicit = item.explicitDependsOnRefs !== undefined
+        ? item.explicitDependsOnRefs
+        : (() => {
+            const oldPayloadRefs = new Set(extractPayloadRefKeys(item.payload));
+            return (item.dependsOnRefs ?? []).filter((key) => !oldPayloadRefs.has(key));
+          })();
+      const updatedItem: AiChangesetBundleItem = {
+        ...item,
+        payload: nextPayload,
+        explicitDependsOnRefs: baseExplicit,
+      };
+      return {
+        ...updatedItem,
+        dependsOnRefs: effectiveItemDependsOnRefs(updatedItem),
+      };
+    }),
+  };
+}
+
+export function toggleBundleItemSelectionWithDependencies(
+  bundle: AiChangesetBundle,
+  draftId: string,
+  selected: boolean,
+): AiChangesetBundle {
+  const affectedIds = selected
+    ? collectTransitiveUpstreamDraftIds(bundle.items, draftId)
+    : collectTransitiveDownstreamDraftIds(bundle.items, new Set([draftId]));
+  return {
+    ...bundle,
+    items: bundle.items.map((item) => (
+      affectedIds.has(item.draftId) ? { ...item, selected } : item
+    )),
+  };
+}
+
 export function deselectConflictingItems(
   bundle: AiChangesetBundle,
   conflictDraftIds: ReadonlySet<string>,
 ): AiChangesetBundle {
+  const cascadedIds = collectTransitiveDownstreamDraftIds(bundle.items, conflictDraftIds);
   return {
     ...bundle,
     items: bundle.items.map((item) => (
-      conflictDraftIds.has(item.draftId)
+      cascadedIds.has(item.draftId)
         ? { ...item, selected: false }
         : item
     )),
@@ -280,7 +457,20 @@ export function validateChangesetBundleForSubmit(
   if (selectedItems.length === 0) {
     return '请至少勾选一项要执行的方案内容';
   }
+  const producerByRefKey = new Map<string, AiChangesetBundleItem>();
+  for (const item of bundle.items) {
+    const key = item.tempRefKey?.trim();
+    if (key && !producerByRefKey.has(key)) {
+      producerByRefKey.set(key, item);
+    }
+  }
   for (const item of selectedItems) {
+    for (const depKey of effectiveItemDependsOnRefs(item)) {
+      const producer = producerByRefKey.get(depKey);
+      if (producer && !producer.selected) {
+        return `${draftTypeDisplayLabel(item.draftType)}依赖未勾选的前置项「#${depKey}」，请先勾选前置项或取消当前项`;
+      }
+    }
     const childError = validateChildDraft(item.draftType, item.payload);
     if (childError) {
       return `${draftTypeDisplayLabel(item.draftType)}：${childError}`;
@@ -306,6 +496,8 @@ export function buildChangesetSubmitValues(bundle: AiChangesetBundle): { changes
         selected: item.selected,
         ...(item.dryRunStatus ? { dryRunStatus: item.dryRunStatus } : {}),
         ...(item.diagnostics ? { diagnostics: item.diagnostics } : {}),
+        ...(item.tempRefKey ? { tempRefKey: item.tempRefKey } : {}),
+        ...(item.dependsOnRefs && item.dependsOnRefs.length > 0 ? { dependsOnRefs: item.dependsOnRefs } : {}),
         payload: item.payload,
       })),
     },
