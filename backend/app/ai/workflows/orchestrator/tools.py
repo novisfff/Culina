@@ -436,18 +436,21 @@ class OrchestratorToolGateway:
         if name == "plan.update" and isinstance(output, dict) and isinstance(output.get("plan"), dict):
             self.state.plan_state = dict(output["plan"])
             if self.context.stream_writer is not None:
+                part_data: dict[str, Any] = {
+                    "message_id": self.state.message_id,
+                    "conversation_id": self.context.conversation_id,
+                    "run_id": self.context.run_id,
+                    "part": plan_progress_message_part(
+                        run_id=self.context.run_id,
+                        plan=self.state.plan_state,
+                    ),
+                }
+                if self.context.run_id and tool_call_id:
+                    part_data["event_id"] = f"plan-update:{self.context.run_id}:{tool_call_id}"
                 self.context.stream_writer(
                     {
                         "event": "message_part",
-                        "data": {
-                            "message_id": self.state.message_id,
-                            "conversation_id": self.context.conversation_id,
-                            "run_id": self.context.run_id,
-                            "part": plan_progress_message_part(
-                                run_id=self.context.run_id,
-                                plan=self.state.plan_state,
-                            ),
-                        },
+                        "data": part_data,
                     }
                 )
         if name == "human.request_input":

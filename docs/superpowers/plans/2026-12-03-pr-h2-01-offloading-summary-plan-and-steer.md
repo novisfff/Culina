@@ -1,9 +1,9 @@
 # PR-H2-01 实施计划：一级大结果卸载、跨轮增量摘要、可核实任务进度与运行中改口队列
 
-> **对应规格**：`docs/superpowers/specs/2026-12-02-culina-agent-harness-v2-design.md`（§3.1、§3.3、§4.1、§5.3、§6.3、§6.4、§8.2、§11）  
-> **前置基线**：`origin/main @ 413308cb`（Alembic Head `n7c8d9e0f1a2`，Wave 1 全量合入）  
-> **工作分支**：`feature/pr-h2-01-offloading-summary-plan-and-steer`  
-> **变更范围**：纯后端（Schema/Migration + Harness Tape/Engine + Context/Timeline/Summary + Tools + Steer API + 回归测试）
+> **对应规格**：`docs/superpowers/specs/2026-12-02-culina-agent-harness-v2-design.md`（§3.1、§3.3、§4.1、§5.3、§6.3、§6.4、§8.2、§11）
+> **前置基线**：`origin/main @ 413308cb`（Alembic Head `n7c8d9e0f1a2`，Wave 1 全量合入）
+> **工作分支**：`feature/pr-h2-01-offloading-summary-plan-and-steer`
+> **变更范围**：后端主体（Schema/Migration + Harness Tape/Engine + Context/Timeline/Summary + Tools + Steer API + 回归测试）+ 前端 `plan_progress` 跨端契约与最小渲染对齐
 
 ---
 

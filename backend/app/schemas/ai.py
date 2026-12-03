@@ -728,7 +728,7 @@ class AIRunSteerDTO(BaseModel):
 
 
 class AIRunSteerResponse(BaseModel):
-    outcome: Literal["queued", "already_queued", "already_consumed"]
+    outcome: Literal["queued", "already_queued", "already_consumed", "already_dropped"]
     steer: AIRunSteerDTO
     run: AIRunDTO
 

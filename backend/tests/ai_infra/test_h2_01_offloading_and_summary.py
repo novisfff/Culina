@@ -329,7 +329,7 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
                     ),
                     {"seq": 2},
                 )
-            # 4. Supports bounded maxChars truncation cleanly.
+            # 4. Supports bounded maxChars truncation AND offset/nextOffset pagination cleanly.
             truncated_read = workspace_read_tape_entry(
                 ToolContext(
                     db=db,
@@ -343,6 +343,49 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
             self.assertTrue(truncated_read["truncated"])
             self.assertIsNone(truncated_read["output"])
             self.assertEqual(len(truncated_read["outputExcerpt"]), 300)
+            self.assertEqual(truncated_read["offset"], 0)
+            self.assertEqual(truncated_read["nextOffset"], 300)
+
+            page2_read = workspace_read_tape_entry(
+                ToolContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-offload-e2e",
+                    run_id="run-offload-e2e",
+                ),
+                {"seq": 2, "offset": 300, "maxChars": 300},
+            )
+            self.assertEqual(page2_read["offset"], 300)
+            self.assertEqual(len(page2_read["outputExcerpt"]), 300)
+            self.assertNotEqual(truncated_read["outputExcerpt"], page2_read["outputExcerpt"])
+
+            # 5. Refuses non-offloadable tool_result rows (`is_offloadable=False`)!
+            non_offload_entry = append_tape_entry(
+                db,
+                family_id=self.family.id,
+                run_id="run-offload-e2e",
+                conversation_id="conv-offload-e2e",
+                step_index=7,
+                entry_type="tool_result",
+                role="tool",
+                tool_call_id="call_draft_non_offload",
+                tool_name="shopping_list.create_draft",
+                content_json={"output": {"draft": {"secret": "internal"}}},
+                is_offloadable=False,
+            )
+            db.commit()
+            with self.assertRaises(ValueError):
+                workspace_read_tape_entry(
+                    ToolContext(
+                        db=db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conv-offload-e2e",
+                        run_id="run-offload-e2e",
+                    ),
+                    {"seq": int(non_offload_entry.seq)},
+                )
 
     def test_cross_turn_summary_compaction_replaces_limit12_and_enforces_audience_isolation(self) -> None:
         with self.SessionLocal() as db:
@@ -422,6 +465,10 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
             assert summary is not None
             self.assertEqual(len(fast_provider.calls), 1)
             self.assertEqual(len(primary_provider.calls), 0)
+            self.assertIsNotNone(fast_provider.calls[0].usage_attribution)
+            assert fast_provider.calls[0].usage_attribution is not None
+            self.assertEqual(fast_provider.calls[0].usage_attribution.family_id, self.family.id)
+            self.assertIsNone(fast_provider.calls[0].usage_attribution.actor_user_id)
             self.assertEqual(summary["audienceVisibility"], "private")
             self.assertEqual(summary["model"], "fast-summary-model")
             # Stopped right before message #7 (pending_msg at timeline_position=7) -> compacted 6 messages!
@@ -483,3 +530,90 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
             assert updated_conv is not None
             self.assertEqual(updated_conv.visibility, AIConversationVisibility.FAMILY)
             self.assertIsNone(updated_conv.compacted_summary_json)
+
+    def test_summary_compaction_cas_aborts_when_concurrent_writer_advances_baseline(self) -> None:
+        with self.SessionLocal() as db:
+            conv = AIConversation(
+                id="conv-summary-cas",
+                family_id=self.family.id,
+                owner_user_id=self.user.id,
+                visibility=AIConversationVisibility.PRIVATE,
+                mode=AiMode.RECOMMENDATION,
+                prompt="并发压缩测试",
+                response="",
+                created_by=self.user.id,
+            )
+            db.add(conv)
+            db.flush()
+            timeline = AITimelineService(db)
+            for idx in range(1, 10):
+                timeline.create_message(
+                    family_id=self.family.id,
+                    conversation_id=conv.id,
+                    role="user",
+                    content=f"消息 {idx}",
+                    status="completed",
+                    created_by=self.user.id,
+                )
+                timeline.create_message(
+                    family_id=self.family.id,
+                    conversation_id=conv.id,
+                    role="assistant",
+                    content=f"回复 {idx}",
+                    status="completed",
+                    created_by=self.user.id,
+                )
+            db.commit()
+
+        session_local = self.SessionLocal
+
+        class _ConcurrentAdvancingProvider(_ScriptedSingleTurn):
+            def stream_turn(self, request: SingleTurnRequest):
+                # Simulate another compactor committing while this LLM call is in-flight.
+                with session_local() as other_db:
+                    other_conv = other_db.get(AIConversation, "conv-summary-cas")
+                    assert other_conv is not None
+                    other_conv.compacted_summary_json = {
+                        "version": 1,
+                        "audienceVisibility": "private",
+                        "summaryText": "并发写入的新摘要",
+                        "lastCompactedTimelinePosition": 6,
+                        "compactedMessageCount": 6,
+                        "estimatedTokens": 20,
+                        "model": "other-worker",
+                        "updatedAt": "2026-12-03T12:00:00+00:00",
+                    }
+                    other_db.commit()
+                return super().stream_turn(request)
+
+        fast_provider = _ConcurrentAdvancingProvider(
+            [_text_turn("旧基线生成的摘要", model_name="fast-stale")],
+            model_name="fast-stale",
+        )
+        factory = FixedChatProviderFactory(_ScriptedSingleTurn([], model_name="primary"), fast_provider=fast_provider)
+
+        with self.SessionLocal() as db:
+            result = maybe_compact_conversation_history(
+                db,
+                family_id=self.family.id,
+                conversation_id="conv-summary-cas",
+                provider_factory=factory,
+                release_db_before_llm=True,
+            )
+            db.commit()
+            self.assertIsNone(result)
+            conv_after = db.get(AIConversation, "conv-summary-cas")
+            assert conv_after is not None
+            self.assertEqual(conv_after.compacted_summary_json["summaryText"], "并发写入的新摘要")
+
+        # Verify summarize_tool_result parses real kitchen.read_planning_snapshot contract
+        real_snap_summary = summarize_tool_result(
+            "kitchen.read_planning_snapshot",
+            {
+                "inventory": {"availableCount": 9, "expiringCount": 2, "lowStockCount": 1},
+                "pendingShopping": {"pendingCount": 4, "items": []},
+            },
+        )
+        self.assertIn("可用库存 9 条", real_snap_summary)
+        self.assertIn("临期项 2 条", real_snap_summary)
+        self.assertIn("待买项 4 条", real_snap_summary)

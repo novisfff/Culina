@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.runtime.single_turn import SingleTurnModelProvider, SingleTurnRequest
+from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.core.utils import utcnow
 from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
 from app.services.ai_operations.status import (
@@ -31,6 +32,7 @@ from app.services.ai_operations.status import (
     DRAFT_PENDING_RETRY,
     draft_status_values,
 )
+from app.services.model_usage.types import UsageAttribution
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +137,7 @@ def _generate_fast_llm_summary(
     *,
     previous_summary: str,
     messages: Sequence[dict[str, Any]],
+    usage_attribution: UsageAttribution | None = None,
 ) -> tuple[str, str] | None:
     transcript_lines = []
     for msg in messages:
@@ -170,6 +173,7 @@ def _generate_fast_llm_summary(
                     tools=[],
                     temperature=0.0,
                     stream=False,
+                    usage_attribution=usage_attribution,
                 )
             ):
                 if event.kind == "turn_completed" and event.result is not None:
@@ -197,13 +201,16 @@ def maybe_compact_conversation_history(
     allow_primary_fallback: bool = False,
     retain_recent_messages: int = SUMMARY_RETAIN_RECENT_MESSAGES,
     min_compact_batch: int = SUMMARY_MIN_COMPACT_BATCH,
+    release_db_before_llm: bool = False,
 ) -> dict[str, Any] | None:
     """Incrementally compact older closed messages into `AIConversation.compacted_summary_json`.
 
     Never compacts messages belonging to the recent verbatim window or messages
-    holding pending drafts/approvals. Preserves strict audience isolation by
-    recording `audienceVisibility` and re-checking visibility under row lock
-    before persisting.
+    holding pending drafts/approvals. Preserves strict audience isolation and
+    concurrency safety by recording `audienceVisibility`, releasing read
+    transactions before any optional `llm:fast` call when requested, and
+    verifying both visibility and baseline summary state under row lock before
+    persisting.
     """
     conversation = db.scalar(
         select(AIConversation).where(
@@ -218,7 +225,8 @@ def maybe_compact_conversation_history(
         return None
 
     existing = validated_conversation_summary(conversation)
-    last_pos = int(existing["lastCompactedTimelinePosition"]) if existing else 0
+    prev_last_pos = int(existing["lastCompactedTimelinePosition"]) if existing else 0
+    prev_updated_at = str(existing["updatedAt"]) if existing else ""
     prev_summary_text = str(existing["summaryText"]) if existing else ""
     prev_count = int(existing["compactedMessageCount"]) if existing else 0
 
@@ -270,7 +278,7 @@ def maybe_compact_conversation_history(
     eligible_prefix: list[AIMessage] = []
     for msg in older_window:
         pos = int(msg.timeline_position or 0)
-        if pos <= last_pos:
+        if pos <= prev_last_pos:
             continue
         if msg.id in blocked_message_ids or str(msg.status or "") not in {"completed", "failed", "cancelled"}:
             # Stop at the first non-closed/pending message so `lastCompactedTimelinePosition`
@@ -290,6 +298,8 @@ def maybe_compact_conversation_history(
         }
         for msg in eligible_prefix
     ]
+    new_last_pos = int(message_records[-1]["timeline_position"] or 0)
+    compacted_batch_len = len(message_records)
 
     summary_provider: Any | None = None
     if provider_factory is not None:
@@ -302,13 +312,26 @@ def maybe_compact_conversation_history(
         except Exception:
             logger.debug("Skipping fast LLM summary resolution; using deterministic fallback", exc_info=True)
 
+    # Phase 2: Release DB read transaction before any optional outbound LLM call
+    # so no connection or read snapshot is held across network I/O.
+    if release_db_before_llm and db.in_transaction():
+        db.rollback()
+
     summary_text = ""
     summary_model = "deterministic_fallback"
     if summary_provider is not None:
+        usage_attr = UsageAttribution(
+            family_id=family_id,
+            attribution_kind=ModelUsageAttributionKind.SYSTEM,
+            actor_user_id=None,
+            operation_source=ModelUsageOperationSource.BACKGROUND_INDEX,
+            logical_operation_id=f"conv_summary:{conversation_id}:{new_last_pos}",
+        )
         llm_out = _generate_fast_llm_summary(
             summary_provider,
             previous_summary=prev_summary_text,
             messages=message_records,
+            usage_attribution=usage_attr,
         )
         if llm_out is not None:
             summary_text, summary_model = llm_out
@@ -323,6 +346,7 @@ def maybe_compact_conversation_history(
     if not summary_text:
         return None
 
+    # Phase 3: Short write transaction with CAS baseline & visibility guard under row lock.
     locked_conv = db.scalar(
         select(AIConversation)
         .where(
@@ -336,13 +360,21 @@ def maybe_compact_conversation_history(
         # Visibility changed concurrently (e.g. PRIVATE -> FAMILY): abort write.
         return None
 
-    new_last_pos = int(eligible_prefix[-1].timeline_position or 0)
+    current_summary = validated_conversation_summary(locked_conv)
+    current_last_pos = int(current_summary["lastCompactedTimelinePosition"]) if current_summary else 0
+    current_updated_at = str(current_summary["updatedAt"]) if current_summary else ""
+    if current_last_pos != prev_last_pos or current_updated_at != prev_updated_at:
+        # Another compactor or visibility toggle updated/cleared the baseline while summarizing.
+        return None
+    if new_last_pos <= current_last_pos:
+        return None
+
     payload = {
         "version": SUMMARY_SCHEMA_VERSION,
         "audienceVisibility": initial_visibility,
         "summaryText": summary_text,
         "lastCompactedTimelinePosition": new_last_pos,
-        "compactedMessageCount": prev_count + len(eligible_prefix),
+        "compactedMessageCount": prev_count + compacted_batch_len,
         "estimatedTokens": max(1, (len(summary_text) + 3) // 4),
         "model": summary_model,
         "updatedAt": utcnow().isoformat(),

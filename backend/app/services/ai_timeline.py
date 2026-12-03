@@ -87,7 +87,11 @@ class AITimelineService:
         created_by: str | None = None,
         event_id: str | None = None,
     ) -> TimelineMutation:
-        conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
+        conversation = self._lock_conversation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+        )
         existing = self._existing_event(
             event_id=event_id,
             family_id=family_id,
@@ -274,7 +278,12 @@ class AITimelineService:
         if modes != 1:
             raise ValueError("provide exactly one metadata, patch, or updater")
 
-        conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
+        conversation = self._lock_conversation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+        )
         existing = self._existing_event(
             event_id=event_id,
             family_id=family_id,
@@ -423,7 +432,12 @@ class AITimelineService:
         created_by: str | None = None,
         event_id: str | None = None,
     ) -> TimelineMutation:
-        conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
+        conversation = self._lock_conversation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+        )
         existing = self._existing_event(event_id=event_id, family_id=family_id, conversation_id=conversation_id)
         if existing is not None:
             return self._mutation_from_row(existing)
@@ -467,7 +481,12 @@ class AITimelineService:
         created_by: str | None = None,
         event_id: str | None = None,
     ) -> TimelineMutation:
-        conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
+        conversation = self._lock_conversation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+        )
         existing = self._existing_event(event_id=event_id, family_id=family_id, conversation_id=conversation_id)
         if existing is not None:
             return self._mutation_from_row(existing)
@@ -627,7 +646,12 @@ class AITimelineService:
         event_id: str | None,
         allow_after_terminal: bool,
     ) -> TimelineMutation:
-        conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
+        conversation = self._lock_conversation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+        )
         existing = self._existing_event(
             event_id=event_id,
             family_id=family_id,
@@ -714,7 +738,12 @@ class AITimelineService:
         upsert: bool = False,
         allow_after_terminal: bool = False,
     ) -> TimelineMutation:
-        conversation = self._lock_conversation(family_id=family_id, conversation_id=conversation_id)
+        conversation = self._lock_conversation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+        )
         existing = self._existing_event(event_id=event_id, family_id=family_id, conversation_id=conversation_id)
         if existing is not None:
             return self._mutation_from_row(existing)
@@ -778,7 +807,36 @@ class AITimelineService:
         )
         return TimelineMutation(event=self._event_value(event), message=message)
 
-    def _lock_conversation(self, *, family_id: str, conversation_id: str) -> AIConversation:
+    def _lock_conversation(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        run_id: str | None = None,
+        message_id: str | None = None,
+    ) -> AIConversation:
+        effective_run_id = run_id
+        if not effective_run_id and message_id:
+            effective_run_id = self.db.scalar(
+                select(AIMessage.run_id).where(
+                    AIMessage.id == message_id,
+                    AIMessage.family_id == family_id,
+                    AIMessage.conversation_id == conversation_id,
+                )
+            )
+        if effective_run_id:
+            # Acquire S-lock on AIAgentRun BEFORE X-lock on AIConversation so
+            # inserting `ai_conversation_events(run_id=...)` obeys the global
+            # lock order (Run -> Conversation) and cannot deadlock on InnoDB
+            # FK checks with concurrent Run-first writers such as steer enqueue.
+            self.db.scalar(
+                select(AIAgentRun.id)
+                .where(
+                    AIAgentRun.id == effective_run_id,
+                    AIAgentRun.family_id == family_id,
+                )
+                .with_for_update(read=True)
+            )
         conversation = self.db.scalar(
             select(AIConversation)
             .where(

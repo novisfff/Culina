@@ -15,6 +15,16 @@ def _list_len(container: Any, *keys: str) -> int | None:
     return None
 
 
+def _count_or_list_len(container: Any, *, count_keys: tuple[str, ...], list_keys: tuple[str, ...]) -> int | None:
+    if not isinstance(container, dict):
+        return None
+    for key in count_keys:
+        value = container.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return _list_len(container, *list_keys)
+
+
 def verifiable_tool_progress_message(
     *,
     tool_name: str,
@@ -35,10 +45,26 @@ def verifiable_tool_progress_message(
 
     if tool_name == "kitchen.read_planning_snapshot":
         inv = output.get("inventory") if isinstance(output.get("inventory"), dict) else {}
-        shopping = output.get("shopping") if isinstance(output.get("shopping"), dict) else {}
-        avail = _list_len(inv, "availableItems", "items")
-        expiring = _list_len(inv, "expiringSoon", "expiringItems")
-        open_shop = _list_len(shopping, "openItems", "items")
+        shopping = (
+            output.get("pendingShopping")
+            if isinstance(output.get("pendingShopping"), dict)
+            else (output.get("shopping") if isinstance(output.get("shopping"), dict) else {})
+        )
+        avail = _count_or_list_len(
+            inv,
+            count_keys=("availableCount",),
+            list_keys=("availableHighlights", "availableItems", "items"),
+        )
+        expiring = _count_or_list_len(
+            inv,
+            count_keys=("expiringCount",),
+            list_keys=("expiringItems", "expiringSoon"),
+        )
+        open_shop = _count_or_list_len(
+            shopping,
+            count_keys=("pendingCount", "openCount"),
+            list_keys=("items", "openItems"),
+        )
         facts: list[str] = []
         if avail is not None:
             facts.append(f"可用库存 {avail} 项")
@@ -60,26 +86,36 @@ def verifiable_tool_progress_message(
             return f"已读取临期库存 {count} 项"
 
     if tool_name == "recipe.batch_preview_cook":
-        results = output.get("results")
-        if isinstance(results, list):
+        items = output.get("items") if isinstance(output.get("items"), list) else output.get("results")
+        if isinstance(items, list):
             shortage_recipes = sum(
                 1
-                for item in results
+                for item in items
                 if isinstance(item, dict)
-                and isinstance(item.get("shortages"), list)
-                and len(item["shortages"]) > 0
+                and (
+                    (isinstance(item.get("shortageCount"), int) and item["shortageCount"] > 0)
+                    or (isinstance(item.get("shortages"), list) and len(item["shortages"]) > 0)
+                )
             )
-            return f"已核对 {len(results)} 道菜谱，{shortage_recipes} 道存在缺料"
+            return f"已核对 {len(items)} 道菜谱，{shortage_recipes} 道存在缺料"
 
     if tool_name in {"ingredient.batch_resolve", "food.batch_resolve"}:
         results = output.get("results")
         if isinstance(results, list):
-            matched = sum(
-                1
-                for item in results
-                if isinstance(item, dict)
-                and (bool(item.get("matched")) or bool(item.get("exactMatch")) or bool(item.get("candidates")))
-            )
+            if isinstance(output.get("exactCount"), int) and not isinstance(output.get("exactCount"), bool):
+                matched = int(output["exactCount"])
+            else:
+                matched = sum(
+                    1
+                    for item in results
+                    if isinstance(item, dict)
+                    and (
+                        item.get("status") == "exact"
+                        or bool(item.get("matched"))
+                        or bool(item.get("exactMatch"))
+                        or bool(item.get("candidates"))
+                    )
+                )
             return f"已解析 {len(results)} 个名称（匹配 {matched} 项）"
 
     if tool_name == "meal_plan.read_existing":

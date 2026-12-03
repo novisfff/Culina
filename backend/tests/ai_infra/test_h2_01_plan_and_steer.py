@@ -251,11 +251,11 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 side_effect="read",
                 status="completed",
                 output={
-                    "inventory": {"availableItems": [{"id": "1"}, {"id": "2"}], "expiringSoon": [{"id": "1"}]},
-                    "shopping": {"openItems": [{"id": "s1"}]},
+                    "inventory": {"availableCount": 5, "expiringCount": 2, "availableHighlights": [{"id": "1"}]},
+                    "pendingShopping": {"pendingCount": 3, "items": [{"id": "s1"}]},
                 },
             ),
-            "已读取家庭规划快照（可用库存 2 项、临期 1 项、待买 1 项）",
+            "已读取家庭规划快照（可用库存 5 项、临期 2 项、待买 3 项）",
         )
         self.assertEqual(
             verifiable_tool_progress_message(
@@ -263,10 +263,57 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 display_name="批量试算菜谱",
                 side_effect="read",
                 status="completed",
-                output={"results": [{"recipeId": "r1", "shortages": [{"name": "葱"}]}, {"recipeId": "r2", "shortages": []}]},
+                output={
+                    "items": [
+                        {"recipeId": "r1", "shortageCount": 2, "shortages": [{"name": "葱"}]},
+                        {"recipeId": "r2", "shortageCount": 0, "shortages": []},
+                    ],
+                    "count": 2,
+                    "totalShortageCount": 2,
+                },
             ),
             "已核对 2 道菜谱，1 道存在缺料",
         )
+        self.assertEqual(
+            verifiable_tool_progress_message(
+                tool_name="ingredient.batch_resolve",
+                display_name="批量解析食材",
+                side_effect="read",
+                status="completed",
+                output={
+                    "results": [
+                        {"name": "番茄", "status": "exact", "candidates": [{"id": "i1"}]},
+                        {"name": "未知料", "status": "missing", "candidates": []},
+                    ],
+                    "exactCount": 1,
+                },
+            ),
+            "已解析 2 个名称（匹配 1 项）",
+        )
+        # Verify plan_update deduplicates colliding step IDs (e.g. duplicate `step-2`)
+        from app.ai.tools.base import ToolContext
+        from app.ai.tools.catalog.intent import plan_update
+
+        with self.SessionLocal() as db:
+            deduped = plan_update(
+                ToolContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-dedup",
+                    run_id="run-dedup",
+                ),
+                {
+                    "title": "去重测试",
+                    "steps": [
+                        {"id": "step-2", "label": "第一步", "status": "completed"},
+                        {"id": "step-2", "label": "第二步", "status": "in_progress"},
+                        {"id": "step-2", "label": "第三步", "status": "pending"},
+                    ],
+                },
+            )
+            step_ids = [s["id"] for s in deduped["plan"]["steps"]]
+            self.assertEqual(len(step_ids), len(set(step_ids)))
 
         provider = _ScriptedSingleTurn(
             [
@@ -400,6 +447,32 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
         self.assertEqual(r2.status_code, 200, r2.text)
         self.assertEqual(r2.json()["outcome"], "already_queued")
         self.assertEqual(r2.json()["steer"]["id"], d1["steer"]["id"])
+
+        # 2b. Reusing same client_message_id with DIFFERENT content -> 409 Conflict!
+        r_diff = self.client.post(
+            "/api/ai/runs/run-steer-api/steer",
+            json={"content": "改口成别的菜", "client_message_id": "steer-cm-1"},
+        )
+        self.assertEqual(r_diff.status_code, 409)
+
+        # 2c. Reusing a steer client_message_id on normal /api/ai/chat -> 409 Conflict!
+        r_chat_hijack = self.client.post(
+            "/api/ai/chat",
+            json={"message": "复用 steer id", "client_message_id": "steer-cm-1"},
+        )
+        self.assertEqual(r_chat_hijack.status_code, 409)
+
+        # 2d. build_planner_conversation(..., exclude_steer_run_id=...) excludes current run's steer messages!
+        from app.ai.workflows.timeline import build_planner_conversation
+
+        with self.SessionLocal() as db:
+            filtered = build_planner_conversation(
+                db,
+                family_id=self.family.id,
+                conversation_id="conv-steer-api",
+                exclude_steer_run_id="run-steer-api",
+            )
+            self.assertFalse(any("把周三改成两人份" in str(m.get("content") or "") for m in filtered))
 
         # 3. Reusing same client_message_id on another run -> 409 Conflict
         r_dup = self.client.post(
@@ -551,3 +624,23 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
             refreshed_extra = db.get(AIRunSteerMessage, "steer-leftover")
             assert refreshed_extra is not None
             self.assertEqual(refreshed_extra.status, "dropped")
+            # Tx B marked steerClosed=True when finishing without pending steers
+            finished_run = db.get(AIAgentRun, "run-steer-api")
+            assert finished_run is not None
+            self.assertTrue(bool((finished_run.execution_state or {}).get("steerClosed")))
+
+        # Replay of dropped steer returns 200 already_dropped (NOT already_queued!)
+        r_dropped = self.client.post(
+            "/api/ai/runs/run-steer-api/steer",
+            json={"content": "未消费的遗留", "client_message_id": "steer-cm-drop"},
+        )
+        self.assertEqual(r_dropped.status_code, 200, r_dropped.text)
+        self.assertEqual(r_dropped.json()["outcome"], "already_dropped")
+
+        # Late steer after Tx B set steerClosed=True is rejected even while run.status is still running!
+        r_closed = self.client.post(
+            "/api/ai/runs/run-steer-api/steer",
+            json={"content": "收尾后改口", "client_message_id": "steer-cm-after-close"},
+        )
+        self.assertEqual(r_closed.status_code, 409)
+        self.assertEqual(r_closed.json()["detail"]["code"], "run_not_steerable")

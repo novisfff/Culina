@@ -85,9 +85,6 @@ def downgrade() -> None:
     tables = set(inspector.get_table_names())
 
     if "ai_run_steer_messages" in tables:
-        existing_indexes = {idx.get("name") for idx in inspector.get_indexes("ai_run_steer_messages")}
-        if "ix_ai_run_steer_messages_run_status_created" in existing_indexes:
-            op.drop_index("ix_ai_run_steer_messages_run_status_created", table_name="ai_run_steer_messages")
         op.drop_table("ai_run_steer_messages")
 
     inspector = sa.inspect(bind)

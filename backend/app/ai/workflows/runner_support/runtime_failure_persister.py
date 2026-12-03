@@ -221,6 +221,11 @@ class RuntimeFailurePersister:
             allow_after_terminal=True,
         )
         if next_status in TERMINAL_RUN_STATUSES:
+            drop_unconsumed_steers_for_run(
+                self.db,
+                family_id=run.family_id,
+                run_id=run_id,
+            )
             self.timeline.terminal(
                 family_id=run.family_id,
                 conversation_id=conversation_id,

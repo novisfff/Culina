@@ -43,10 +43,19 @@ def _replay_response(
     existing: AIRunSteerMessage,
     run: AIAgentRun,
     requested_run_id: str,
+    user_id: str,
+    normalized_content: str,
 ) -> dict[str, Any]:
     if existing.run_id != requested_run_id:
         raise AIConflictError("client_message_id 已被其他运行任务使用")
-    outcome = "already_consumed" if existing.status == "consumed" else "already_queued"
+    if existing.user_id != user_id or str(existing.content or "").strip() != normalized_content:
+        raise AIConflictError("client_message_id 已被不同内容的补充指令占用")
+    if existing.status == "consumed":
+        outcome = "already_consumed"
+    elif existing.status == "dropped":
+        outcome = "already_dropped"
+    else:
+        outcome = "already_queued"
     return {
         "outcome": outcome,
         "steer": serialize_ai_run_steer_message(existing),
@@ -66,7 +75,7 @@ def enqueue_run_steer(
 ) -> dict[str, Any]:
     """Queue one idempotent mid-run steer instruction for a currently running AI run.
 
-    Lock order (§3.6): `AIAgentRun` FOR UPDATE -> `AIConversation` (via `AITimelineService`).
+    Lock order (§3.6): `AIAgentRun` FOR UPDATE -> `AIConversation` FOR UPDATE.
     """
     normalized_content = str(content or "").strip()
     normalized_client_msg_id = str(client_message_id or "").strip()
@@ -90,27 +99,38 @@ def enqueue_run_steer(
     if not run.conversation_id:
         raise LookupError("运行任务不存在")
 
-    # 2. Enforce conversation visibility & contribute permission.
+    # 2. Enforce conversation visibility & contribute permission via locking current read.
     require_ai_conversation_access(
         db,
         family_id=family_id,
         user_id=user_id,
         conversation_id=run.conversation_id,
         capability="contribute",
+        for_update=True,
     )
 
-    # 3. Idempotent replay check on `(family_id, client_message_id)`.
+    # 3. Idempotent replay check on `(family_id, client_message_id)` with locking current read.
     existing = db.scalar(
-        select(AIRunSteerMessage).where(
+        select(AIRunSteerMessage)
+        .where(
             AIRunSteerMessage.family_id == family_id,
             AIRunSteerMessage.client_message_id == normalized_client_msg_id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if existing is not None:
-        return _replay_response(existing=existing, run=run, requested_run_id=run_id)
+        return _replay_response(
+            existing=existing,
+            run=run,
+            requested_run_id=run_id,
+            user_id=user_id,
+            normalized_content=normalized_content,
+        )
 
-    # 4. Only actively running (non-cancelling) runs accept new steers.
-    if run.status != RUNNING or cancellation_wins(db, run=run, lock_request=False):
+    # 4. Only actively running, non-cancelling, non-closing runs accept new steers.
+    steer_closed = bool((run.execution_state or {}).get("steerClosed"))
+    if run.status != RUNNING or steer_closed or cancellation_wins(db, run=run, lock_request=True):
         return {
             "outcome": "run_not_steerable",
             "run_status": run.status,
@@ -120,10 +140,13 @@ def enqueue_run_steer(
 
     # Ensure `client_message_id` does not collide with an unrelated chat message.
     existing_msg = db.scalar(
-        select(AIMessage).where(
+        select(AIMessage)
+        .where(
             AIMessage.family_id == family_id,
             AIMessage.client_message_id == normalized_client_msg_id,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if existing_msg is not None:
         raise AIConflictError("client_message_id 已被其他消息使用")
@@ -158,13 +181,22 @@ def enqueue_run_steer(
             db.flush()
     except IntegrityError:
         concurrent = db.scalar(
-            select(AIRunSteerMessage).where(
+            select(AIRunSteerMessage)
+            .where(
                 AIRunSteerMessage.family_id == family_id,
                 AIRunSteerMessage.client_message_id == normalized_client_msg_id,
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if concurrent is not None:
-            return _replay_response(existing=concurrent, run=run, requested_run_id=run_id)
+            return _replay_response(
+                existing=concurrent,
+                run=run,
+                requested_run_id=run_id,
+                user_id=user_id,
+                normalized_content=normalized_content,
+            )
         raise AIConflictError("client_message_id 已被占用") from None
 
     return {

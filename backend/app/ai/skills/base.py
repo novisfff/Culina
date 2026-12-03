@@ -113,6 +113,7 @@ class SkillContext:
     previous_results: list["SkillResult"] = field(default_factory=list)
     current_run_artifacts: list[dict[str, Any]] = field(default_factory=list)
     conversation_summary: dict[str, Any] | None = None
+    plan_state: dict[str, Any] | None = None
     stream_writer: Callable[[dict[str, Any]], None] | None = None
     progressive_draft_publisher: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     cancel_check: Callable[[], bool] | None = None

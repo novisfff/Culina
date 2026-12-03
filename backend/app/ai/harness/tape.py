@@ -39,8 +39,11 @@ OFFLOAD_WATERMARK_BATCH = 4
 OFFLOAD_FORCE_TOKEN_WATERMARK = 2500
 
 _SUMMARY_LIST_LABELS: tuple[tuple[str, str], ...] = (
+    ("availableHighlights", "可用库存"),
     ("availableItems", "可用库存"),
+    ("expiringItems", "临期项"),
     ("expiringSoon", "临期项"),
+    ("lowStockItems", "低库存"),
     ("lowStock", "低库存"),
     ("openShoppingItems", "待买项"),
     ("recentMeals", "近期餐食"),
@@ -56,6 +59,13 @@ _SUMMARY_LIST_LABELS: tuple[tuple[str, str], ...] = (
     ("candidates", "候选项"),
     ("results", "结果"),
     ("entries", "记录"),
+)
+
+_SUMMARY_NESTED_COUNT_LABELS: tuple[tuple[str, str], ...] = (
+    ("availableCount", "可用库存"),
+    ("expiringCount", "临期项"),
+    ("lowStockCount", "低库存"),
+    ("pendingCount", "待买项"),
 )
 
 
@@ -80,10 +90,15 @@ def summarize_tool_result(tool_name: str | None, output: Any) -> str:
         if isinstance(val, list) and cn_label not in seen_labels:
             parts.append(f"{cn_label} {len(val)} 条")
             seen_labels.add(cn_label)
-    for nested_key in ("inventory", "shopping", "mealPlans", "meals", "snapshot"):
+    for nested_key in ("inventory", "pendingShopping", "shopping", "mealPlans", "meals", "snapshot"):
         nested = output.get(nested_key)
         if not isinstance(nested, dict):
             continue
+        for count_key, cn_label in _SUMMARY_NESTED_COUNT_LABELS:
+            cval = nested.get(count_key)
+            if isinstance(cval, int) and not isinstance(cval, bool) and cn_label not in seen_labels:
+                parts.append(f"{cn_label} {cval} 条")
+                seen_labels.add(cn_label)
         for key, cn_label in _SUMMARY_LIST_LABELS:
             val = nested.get(key)
             if isinstance(val, list) and cn_label not in seen_labels:

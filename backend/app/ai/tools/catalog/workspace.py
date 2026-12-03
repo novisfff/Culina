@@ -116,6 +116,7 @@ WORKSPACE_READ_TAPE_ENTRY_INPUT = {
     "required": ["seq"],
     "properties": {
         "seq": {"type": "integer", "minimum": 1},
+        "offset": {"type": ["integer", "null"], "minimum": 0},
         "maxChars": {"type": ["integer", "null"], "minimum": 200, "maximum": 32000},
     },
 }
@@ -130,6 +131,8 @@ WORKSPACE_READ_TAPE_ENTRY_OUTPUT = {
         "summary": {"type": ["string", "null"]},
         "output": {},
         "outputExcerpt": {"type": ["string", "null"]},
+        "offset": {"type": "integer"},
+        "nextOffset": {"type": ["integer", "null"]},
         "truncated": {"type": "boolean"},
         "totalChars": {"type": "integer"},
     },
@@ -140,6 +143,12 @@ def workspace_read_tape_entry(context: ToolContext, payload: dict[str, Any]) -> 
     raw_seq = payload.get("seq")
     if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or raw_seq < 1:
         raise ValueError("tape seq 必须是大于 0 的整数")
+    raw_offset = payload.get("offset")
+    offset = 0
+    if raw_offset is not None:
+        if isinstance(raw_offset, bool) or not isinstance(raw_offset, int) or raw_offset < 0:
+            raise ValueError("offset 必须是大于等于 0 的整数")
+        offset = raw_offset
     raw_max_chars = payload.get("maxChars")
     max_chars = 16000
     if raw_max_chars is not None:
@@ -158,22 +167,29 @@ def workspace_read_tape_entry(context: ToolContext, payload: dict[str, Any]) -> 
     )
     if entry is None:
         raise ValueError(f"当前运行任务中不存在序号为 {raw_seq} 的执行记录")
-    if entry.entry_type != "tool_result":
-        raise ValueError("仅允许回读只读工具结果记录")
+    if context.conversation_id and entry.conversation_id and entry.conversation_id != context.conversation_id:
+        raise ValueError("执行记录不属于当前会话")
+    if entry.entry_type != "tool_result" or not bool(entry.is_offloadable):
+        raise ValueError("仅允许回读可卸载的只读工具结果记录")
 
     content = entry.content_json if isinstance(entry.content_json, dict) else {}
     output = content.get("output")
     serialized = json.dumps(output, ensure_ascii=False, default=str)
     total_chars = len(serialized)
-    if total_chars > max_chars:
+    if offset > 0 or total_chars > max_chars:
+        excerpt = serialized[offset : offset + max_chars]
+        end_pos = offset + len(excerpt)
+        truncated = end_pos < total_chars
         return {
             "tapeSeq": int(entry.seq),
             "stepIndex": int(entry.step_index),
             "tool": entry.tool_name,
             "summary": entry.summary_text,
             "output": None,
-            "outputExcerpt": serialized[:max_chars],
-            "truncated": True,
+            "outputExcerpt": excerpt,
+            "offset": offset,
+            "nextOffset": end_pos if truncated else None,
+            "truncated": truncated,
             "totalChars": total_chars,
         }
     return {
@@ -182,6 +198,8 @@ def workspace_read_tape_entry(context: ToolContext, payload: dict[str, Any]) -> 
         "tool": entry.tool_name,
         "summary": entry.summary_text,
         "output": output,
+        "offset": 0,
+        "nextOffset": None,
         "truncated": False,
         "totalChars": total_chars,
     }

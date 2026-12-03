@@ -278,7 +278,10 @@ def update_ai_conversation_visibility(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     active = find_active_conversation_run(db, family_id=membership.family_id, conversation_id=conversation.id)
-    if active is not None and active.status in {"pending", "running", "cancelling"}:
+    if (
+        conversation.last_run_status in {"pending", "running", "cancelling"}
+        or (active is not None and active.status in {"pending", "running", "cancelling"})
+    ):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="会话正在生成回复，请先等待完成或取消当前任务")
     if conversation.visibility != payload.visibility:
         conversation.visibility = payload.visibility
@@ -314,7 +317,10 @@ def delete_ai_conversation(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     active = find_active_conversation_run(db, family_id=membership.family_id, conversation_id=conversation.id)
-    if active is not None and active.status in {"pending", "running", "cancelling"}:
+    if (
+        conversation.last_run_status in {"pending", "running", "cancelling"}
+        or (active is not None and active.status in {"pending", "running", "cancelling"})
+    ):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="会话正在生成回复，请先等待完成或取消当前任务")
 
     purge_ai_conversation_user_data(

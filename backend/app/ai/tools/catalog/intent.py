@@ -178,7 +178,10 @@ def plan_update(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]
             continue
         step_id = str(raw.get("id") or f"step-{index}").strip()[:64]
         if not step_id or step_id in seen_ids:
-            step_id = f"step-{index}"
+            suffix = index
+            while f"step-{suffix}" in seen_ids:
+                suffix += 1
+            step_id = f"step-{suffix}"
         seen_ids.add(step_id)
         label = str(raw.get("label") or "").strip()[:160]
         if not label:

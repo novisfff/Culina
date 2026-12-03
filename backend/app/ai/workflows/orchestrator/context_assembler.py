@@ -324,6 +324,8 @@ class ContextAssembler:
         }
         if capability_policy.exposes_draft_contract(has_draft_capability=bool(allowed_draft_types)):
             runtime_ctx["allowedDraftTypes"] = allowed_draft_types
+        if isinstance(context.plan_state, dict) and context.plan_state.get("steps"):
+            runtime_ctx["planState"] = dict(context.plan_state)
         return runtime_ctx
 
     def assemble_messages(

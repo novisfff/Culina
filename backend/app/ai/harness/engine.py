@@ -149,6 +149,7 @@ class AgentLoopEngine:
         on_after_tx_c: Callable[[int, list[ToolDispatchResult]], None] | None = None,
         on_parallel_chunk_done: Callable[[list[ToolDispatchResult]], None] | None = None,
         on_steer_consumed: Callable[[int, list[dict[str, Any]]], None] | None = None,
+        offloading_enabled: bool = True,
     ) -> None:
         if lease.family_id != family_id or lease.run_id != run_id:
             raise ValueError(
@@ -183,6 +184,7 @@ class AgentLoopEngine:
         self.on_after_tx_c = on_after_tx_c
         self.on_parallel_chunk_done = on_parallel_chunk_done
         self.on_steer_consumed = on_steer_consumed
+        self.offloading_enabled = bool(offloading_enabled)
 
     def run(self) -> AgentLoopResult:
         is_responses = self.provider.capabilities.protocol == "openai_responses"
@@ -669,10 +671,16 @@ class AgentLoopEngine:
                     if last_entry.entry_type == "assistant_turn":
                         raw_calls = last_entry.content_json.get("toolCalls")
                         last_text = str(last_entry.content_json.get("text") or "").strip()
+                        step_reached = max(current_step, int(last_entry.step_index))
+                        can_continue_for_steer = (
+                            not bool(execution_state.get("steerClosed"))
+                            and step_reached < self.hard_step_limit
+                            and has_queued_steers(db, family_id=self.family_id, run_id=self.run_id)
+                        )
                         if (
                             (not isinstance(raw_calls, list) or not raw_calls)
                             and last_text
-                            and not has_queued_steers(db, family_id=self.family_id, run_id=self.run_id)
+                            and not can_continue_for_steer
                         ):
                             # Combine all persisted assistant_turn text segments for full parity.
                             all_text = "".join(
@@ -755,6 +763,7 @@ class AgentLoopEngine:
                 execution_state["currentStepIndex"] = next_step
                 execution_state.pop("pendingApproval", None)
                 execution_state.pop("pendingHumanInput", None)
+                execution_state.pop("steerClosed", None)
                 run.execution_state = execution_state
 
                 # Atomically claim any queued mid-run steer instructions into Tape (Spec §4.1 & §6.4).
@@ -803,14 +812,17 @@ class AgentLoopEngine:
                 )
                 tape_snapshots = load_run_tape_snapshots(db, family_id=self.family_id, run_id=self.run_id)
                 prev_offload_step = int(execution_state.get("offloadedThroughStep") or 0)
-                next_offload_step = compute_offload_watermark(
-                    tape_snapshots,
-                    current_step_index=next_step,
-                    previous_offload_through_step=prev_offload_step,
-                )
-                if next_offload_step != prev_offload_step:
-                    execution_state["offloadedThroughStep"] = next_offload_step
-                    run.execution_state = execution_state
+                if self.offloading_enabled:
+                    next_offload_step = compute_offload_watermark(
+                        tape_snapshots,
+                        current_step_index=next_step,
+                        previous_offload_through_step=prev_offload_step,
+                    )
+                    if next_offload_step != prev_offload_step:
+                        execution_state["offloadedThroughStep"] = next_offload_step
+                        run.execution_state = execution_state
+                else:
+                    next_offload_step = 0
                 tape_messages = project_tape_to_messages(
                     tape_snapshots,
                     offload_through_step=next_offload_step,
@@ -931,12 +943,15 @@ class AgentLoopEngine:
                 fresh_state["nextSyntheticCallSeq"] = next_synthetic_seq
                 if terminal_error_code:
                     fresh_state["terminalErrorCode"] = terminal_error_code
-                run.execution_state = fresh_state
                 pending_steer = (
                     not resolved_calls
                     and not terminal_error_code
+                    and step_index < self.hard_step_limit
                     and has_queued_steers(db, family_id=self.family_id, run_id=self.run_id)
                 )
+                if not resolved_calls and not pending_steer:
+                    fresh_state["steerClosed"] = True
+                run.execution_state = fresh_state
                 db.commit()
                 return False, fresh_state, pending_steer
             finally:

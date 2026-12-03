@@ -1982,27 +1982,38 @@ class WorkspaceHarnessRunner:
         conversation_id = str(state.get("conversation_id") or "")
         if not family_id or not conversation_id:
             return
+        db_bind = self.db.get_bind()
+        compact_db = Session(
+            bind=db_bind,
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+            future=True,
+        )
         try:
             compacted = maybe_compact_conversation_history(
-                self.db,
+                compact_db,
                 family_id=family_id,
                 conversation_id=conversation_id,
                 provider_factory=getattr(self.service, "provider_factory", None),
                 allow_primary_fallback=False,
+                release_db_before_llm=True,
             )
             if compacted is not None:
-                self.db.commit()
-            elif self.db.in_transaction():
-                self.db.rollback()
+                compact_db.commit()
+            elif compact_db.in_transaction():
+                compact_db.rollback()
         except Exception:
-            if self.db.in_transaction():
-                self.db.rollback()
+            if compact_db.in_transaction():
+                compact_db.rollback()
             logger.warning(
                 "Cross-turn conversation summary compaction skipped after finalize conversation_id=%s family_id=%s",
                 conversation_id,
                 family_id,
                 exc_info=True,
             )
+        finally:
+            compact_db.close()
 
     def _route_after_orchestrator(self, state: WorkspaceRunState) -> str:
         if state.get("status") == RUNNING:
@@ -2272,6 +2283,7 @@ class WorkspaceHarnessRunner:
             part = {**part, "id": create_id("ai_part")}
         run_id = str(data.get("run_id") or state["run_id"])
         message_id = self._live_message_id(state, data)
+        event_id = str(data.get("event_id") or "").strip() or None
         return self.timeline_service.upsert_part(
             family_id=state["family_id"],
             conversation_id=state["conversation_id"],
@@ -2279,6 +2291,7 @@ class WorkspaceHarnessRunner:
             message_id=message_id,
             part=jsonable_encoder(part),
             created_by=state.get("user_id"),
+            event_id=event_id,
         )
 
     def _commit_visible_event(

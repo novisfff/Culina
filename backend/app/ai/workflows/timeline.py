@@ -47,6 +47,7 @@ def build_planner_conversation(
     pending_user_message: str | None = None,
     recent_window: int = DEFAULT_RECENT_VERBATIM_WINDOW,
     compacted_through_position: int | None = None,
+    exclude_steer_run_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Load the active verbatim window after the compacted summary boundary plus all pending drafts/approvals."""
     if compacted_through_position is None:
@@ -62,6 +63,7 @@ def build_planner_conversation(
         cutoff_position = max(0, int(compacted_through_position))
 
     window_size = max(1, int(recent_window))
+    effective_limit = max(window_size, 40) if cutoff_position > 0 else window_size
     query = select(AIMessage).where(
         AIMessage.family_id == family_id,
         AIMessage.conversation_id == conversation_id,
@@ -69,13 +71,13 @@ def build_planner_conversation(
     if cutoff_position > 0:
         query = query.where(AIMessage.timeline_position > cutoff_position)
 
-    # Load uncompacted tail bounded by `recent_window` (replaces legacy hard `limit=12`).
+    # Load uncompacted tail bounded by `effective_limit` (replaces legacy hard `limit=12`).
     recent = list(
         db.scalars(
             query.order_by(
                 AIMessage.timeline_position.desc(),
                 AIMessage.id.desc(),
-            ).limit(window_size)
+            ).limit(effective_limit)
         )
     )
     pending_draft_statuses = (
@@ -140,6 +142,15 @@ def build_planner_conversation(
             item.id,
         ),
     )
+    if exclude_steer_run_id:
+        ordered_messages = [
+            msg
+            for msg in ordered_messages
+            if not (
+                bool((msg.message_metadata or {}).get("steer"))
+                and str((msg.message_metadata or {}).get("steerRunId") or "") == exclude_steer_run_id
+            )
+        ]
     latest_message = ordered_messages[-1] if ordered_messages else None
 
     timeline: list[dict[str, Any]] = []

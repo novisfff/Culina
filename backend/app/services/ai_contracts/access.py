@@ -36,7 +36,7 @@ def require_ai_conversation_access(
         AIConversation.owner_user_id.is_not(None),
     )
     if for_update:
-        query = query.with_for_update()
+        query = query.with_for_update().execution_options(populate_existing=True)
     conversation = db.scalar(query)
     if conversation is None:
         raise LookupError("会话不存在")
