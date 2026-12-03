@@ -1,7 +1,8 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
-import { scopeFamilyQueryKey, useFamilyIdScope } from '../api/useFamilyScopedQueryKey';
+import { keepPreviousDataForFamily, queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 
 type WeekRange = { start: string; end: string };
 export function useFoodPlanQueries(args: {
@@ -15,11 +16,15 @@ export function useFoodPlanQueries(args: {
   familyId?: string | null;
 }) {
   const familyScope = useFamilyIdScope(args.familyId);
+  const keepFamilyPreviousData = useMemo(
+    () => keepPreviousDataForFamily(familyScope),
+    [familyScope],
+  );
   const foodPlanQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodPlan(args.weekRange.start, args.weekRange.end)),
     queryFn: () => api.getFoodPlan(args.weekRange.start, args.weekRange.end),
     enabled: args.isAuthenticated && args.enabled,
-    placeholderData: keepPreviousData,
+    placeholderData: keepFamilyPreviousData,
   });
   const foodPlanDetailQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodPlanDetail(args.planDetailId ?? '')),

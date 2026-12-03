@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
-import { scopeFamilyQueryKey, useFamilyIdScope } from '../api/useFamilyScopedQueryKey';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 
 export function useHomeQueries({
   isAuthenticated,

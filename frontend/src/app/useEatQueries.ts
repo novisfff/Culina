@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
-import { scopeFamilyQueryKey, useFamilyIdScope } from '../api/useFamilyScopedQueryKey';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 import { isApiError, readPaginationMeta, type PaginationMeta } from '../api/request';
 import type { MealLog } from '../api/types';
 

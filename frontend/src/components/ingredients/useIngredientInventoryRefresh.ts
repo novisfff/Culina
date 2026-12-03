@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
-import { scopeFamilyQueryKey, useFamilyIdScope } from '../../api/useFamilyScopedQueryKey';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import { invalidateAfterInventoryChanged } from '../../api/cacheInvalidation';
 import { invalidateAfterInventoryOperation } from '../../api/cacheInvalidation';
 import type { Recipe } from '../../api/types';

@@ -2,8 +2,8 @@ import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { invalidateAfterInventoryChanged, invalidateAfterInventoryOperation } from '../../api/cacheInvalidation';
-import { queryKeys } from '../../api/queryKeys';
-import { scopeFamilyQueryKey, useFamilyIdScope } from '../../api/useFamilyScopedQueryKey';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 
 export function useInventoryRefreshSources() {
   const queryClient = useQueryClient();

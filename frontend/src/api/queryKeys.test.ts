@@ -1,6 +1,12 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import { isQueryKeyFromOtherFamily, queryKeys, scopeFamilyQueryKey } from './queryKeys';
+import {
+  extractQueryKeyFamilyId,
+  isQueryKeyFromOtherFamily,
+  keepPreviousDataForFamily,
+  queryKeys,
+  scopeFamilyQueryKey,
+} from './queryKeys';
 
 describe('queryKeys', () => {
   it('normalizes search-oriented keys', () => {
@@ -178,5 +184,24 @@ describe('queryKeys', () => {
     expect(queryClient.getQueryState(familyAFoods)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(familyBFoods)?.isInvalidated).toBe(true);
     queryClient.clear();
+  });
+
+  it('keeps previous placeholder data only within the same family scope', () => {
+    const familyAQuery = { queryKey: scopeFamilyQueryKey('family-a', queryKeys.foodPlan('2026-06-01', '2026-06-07')) };
+    const unscopedQuery = { queryKey: queryKeys.foodPlan('2026-06-01', '2026-06-07') };
+    const activityFamilyAQuery = { queryKey: queryKeys.activityLogList({ family_id: 'family-a' }) };
+    const payload = [{ id: 'plan-a' }];
+
+    expect(extractQueryKeyFamilyId(familyAQuery.queryKey)).toBe('family-a');
+    expect(extractQueryKeyFamilyId(activityFamilyAQuery.queryKey)).toBe('family-a');
+    expect(extractQueryKeyFamilyId(unscopedQuery.queryKey)).toBeNull();
+
+    expect(keepPreviousDataForFamily('family-a')(payload, familyAQuery)).toBe(payload);
+    expect(keepPreviousDataForFamily('family-a')(payload, activityFamilyAQuery)).toBe(payload);
+    expect(keepPreviousDataForFamily('family-b')(payload, familyAQuery)).toBeUndefined();
+    expect(keepPreviousDataForFamily('family-b')(payload, activityFamilyAQuery)).toBeUndefined();
+    expect(keepPreviousDataForFamily(null)(payload, familyAQuery)).toBeUndefined();
+    expect(keepPreviousDataForFamily('family-b')(payload, unscopedQuery)).toBeUndefined();
+    expect(keepPreviousDataForFamily(null)(payload, unscopedQuery)).toBe(payload);
   });
 });

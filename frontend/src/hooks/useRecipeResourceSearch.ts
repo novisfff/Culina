@@ -1,8 +1,8 @@
-import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
-import { scopeFamilyQueryKey, useFamilyIdScope } from '../api/useFamilyScopedQueryKey';
+import { keepPreviousDataForFamily, queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 import type { Recipe } from '../api/types';
 import { useDebouncedSearchValue, useSearchCompositionState } from './useDebouncedValue';
 
@@ -29,6 +29,10 @@ export function useRecipeResourceSearch(
   const searchComposition = useSearchCompositionState();
   const searchValue = useDebouncedSearchValue(query, { isComposing: searchComposition.isComposing });
   const familyScope = useFamilyIdScope();
+  const keepFamilyPreviousData = useMemo(
+    () => keepPreviousDataForFamily(familyScope),
+    [familyScope],
+  );
   const isFetchingNextPageRef = useRef(false);
   const recipeQuery = useInfiniteQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.recipePickerSearch(searchValue)),
@@ -38,7 +42,7 @@ export function useRecipeResourceSearch(
       lastPage.length === pageSize ? allPages.length * pageSize : undefined
     ),
     enabled: enabled && !searchComposition.isComposing,
-    placeholderData: keepPreviousData,
+    placeholderData: keepFamilyPreviousData,
   });
   const [appliedSearch, setAppliedSearch] = useState<AppliedRecipeSearchState>({
     query: '',

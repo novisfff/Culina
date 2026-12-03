@@ -181,6 +181,7 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
         ? `${authScope.userId ?? ''}:${authScope.familyId ?? ''}`
         : null;
   const lastScopeKeyRef = useRef(effectiveScopeKey);
+  const scopeGenerationRef = useRef(0);
   const [immediate, setImmediate] = useState<MealRecordResult | null>(null);
   const [dismissedOperationIds, setDismissedOperationIds] = useState<string[]>([]);
   const [blockedOperations, setBlockedOperations] = useState<Record<string, MealRecordRevertBlockedReason>>({});
@@ -196,6 +197,7 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
       return;
     }
     lastScopeKeyRef.current = effectiveScopeKey;
+    scopeGenerationRef.current += 1;
     immediateOperationIdRef.current = null;
     isRatingRef.current = false;
     setImmediate(null);
@@ -275,11 +277,13 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
   const revert = useCallback(async () => {
     if (!result || isReverting) return;
     const operationId = result.operationId;
+    const requestGeneration = scopeGenerationRef.current;
     setIsReverting(true);
     setRevertError(null);
     try {
       // Non-optimistic: keep the result/timeline until server 200.
       await args.revertOperation(operationId);
+      if (scopeGenerationRef.current !== requestGeneration) return;
       setImmediate(null);
       immediateOperationIdRef.current = null;
       setDismissedOperationIds((current) =>
@@ -287,6 +291,7 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
       );
       setRevertError(null);
     } catch (reason) {
+      if (scopeGenerationRef.current !== requestGeneration) return;
       if (isApiError(reason) && reason.status === 409) {
         const blockedReason = blockedReasonFromConflict(reason);
         setBlockedOperations((current) => ({
@@ -301,7 +306,9 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
       }
       setRevertError(messageFromReason(reason, '撤销失败，请重试'));
     } finally {
-      setIsReverting(false);
+      if (scopeGenerationRef.current === requestGeneration) {
+        setIsReverting(false);
+      }
     }
   }, [args, isReverting, result]);
 
@@ -334,6 +341,7 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
         return false;
       }
 
+      const requestGeneration = scopeGenerationRef.current;
       isRatingRef.current = true;
       setIsRating(true);
       setRateError(null);
@@ -345,6 +353,9 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
             rating,
           })),
         });
+        if (scopeGenerationRef.current !== requestGeneration) {
+          return false;
+        }
         const versionAdvanced = updated.row_version !== result.rowVersion;
         if (versionAdvanced) {
           setBlockedOperations((current) => ({
@@ -385,11 +396,16 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
         });
         return true;
       } catch (reason) {
+        if (scopeGenerationRef.current !== requestGeneration) {
+          return false;
+        }
         setRateError(messageFromReason(reason, '评分失败，请重试'));
         return false;
       } finally {
-        isRatingRef.current = false;
-        setIsRating(false);
+        if (scopeGenerationRef.current === requestGeneration) {
+          isRatingRef.current = false;
+          setIsRating(false);
+        }
       }
     },
     [args, result],

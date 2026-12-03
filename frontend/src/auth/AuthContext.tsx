@@ -187,3 +187,8 @@ export function useOptionalAuthScope(): { userId: string | null; familyId: strin
 export function useOptionalAuthFamilyId(): string | null {
   return useOptionalAuthScope().familyId;
 }
+
+export function useFamilyIdScope(explicitFamilyId?: string | null): string | null {
+  const authFamilyId = useOptionalAuthFamilyId();
+  return explicitFamilyId ?? authFamilyId ?? null;
+}
