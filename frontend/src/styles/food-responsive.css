@@ -105,12 +105,12 @@
     border: 0;
     border-radius: var(--radius-pill);
     background: transparent;
-    color: var(--text);
+    color: #18110d;
   }
 
   .mobile-food-top-actions svg {
-    width: 20px;
-    height: 20px;
+    width: 26px;
+    height: 26px;
     stroke-width: 2;
   }
 
