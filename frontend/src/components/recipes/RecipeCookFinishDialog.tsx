@@ -69,10 +69,8 @@ type RecipeCookFinishDialogProps = {
 };
 
 const COOK_FINISH_STEPS: Array<{ id: CookFinishStepId; label: string; description: string }> = [
-  { id: 'inventory', label: '库存核对', description: '确认份量和库存扣减' },
-  { id: 'meal', label: '这餐的信息', description: '选择日期和餐次' },
-  { id: 'feedback', label: '本次反馈', description: '留下评分、调整和结果' },
-  { id: 'summary', label: '确认完成', description: '复核本次记录内容' },
+  { id: 'confirm', label: '库存核对', description: '确认份量、扣减与餐次记录' },
+  { id: 'feedback', label: '本次反馈', description: '选填满意度、调整和结果' },
 ];
 
 function addUniqueStep(items: CookFinishStepId[], stepId: CookFinishStepId) {
@@ -81,6 +79,18 @@ function addUniqueStep(items: CookFinishStepId[], stepId: CookFinishStepId) {
 
 function removeStep(items: CookFinishStepId[], stepId: CookFinishStepId) {
   return items.filter((item) => item !== stepId);
+}
+
+function getServingsValidationError(rawServings: string): string | null {
+  const trimmed = rawServings.trim();
+  if (!trimmed) {
+    return '请填写本次份量（大于 0）';
+  }
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return '本次份量需大于 0';
+  }
+  return null;
 }
 
 function PreviewItemsList(props: { items: CookRecipePreviewItem[] }) {
@@ -142,9 +152,10 @@ function StepPanel(props: { title: string; description: string; children: ReactN
 }
 
 export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
-  const [activeStepId, setActiveStepId] = useState<CookFinishStepId>('inventory');
+  const [activeStepId, setActiveStepId] = useState<CookFinishStepId>('confirm');
   const [completedStepIds, setCompletedStepIds] = useState<CookFinishStepId[]>([]);
   const [skippedStepIds, setSkippedStepIds] = useState<CookFinishStepId[]>([]);
+  const [servingsTouched, setServingsTouched] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const successRevertibleUntil = props.success?.revertibleUntil ?? null;
@@ -166,13 +177,26 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
 
   const activeStepIndex = COOK_FINISH_STEPS.findIndex((step) => step.id === activeStepId);
   const activeStep = COOK_FINISH_STEPS[activeStepIndex] ?? COOK_FINISH_STEPS[0];
-  const isSummaryStep = activeStep.id === 'summary';
+  const isFeedbackStep = activeStep.id === 'feedback';
   const previewItems = props.cookPreview?.preview_items ?? [];
   const shortages = props.cookPreview?.shortages ?? [];
   const hasInventoryAttention = shortages.length > 0 || Boolean(props.cookPreviewError);
   const hasFeedback = Boolean(props.session.rating || props.session.adjustments.trim() || props.session.resultNote.trim());
   const isCooking = Boolean(props.isCooking);
   const success = props.success ?? null;
+  const target = props.target ?? { kind: 'new' as const };
+  const candidates = props.candidates ?? [];
+  const servingsError = getServingsValidationError(props.session.servings);
+  const showServingsError = Boolean(servingsError);
+  const mealTypeLabel = MEAL_TYPE_OPTIONS.find((item) => item.value === props.session.mealType)?.label ?? '晚餐';
+  const matchedCandidate = target.kind === 'existing'
+    ? candidates.find((candidate) => candidate.meal_log_id === target.meal_log_id) ?? null
+    : null;
+  const mealRecordHeadline = target.kind === 'existing' ? '将合并至已有餐食记录' : '将新建 1 条餐食记录';
+  const mealRecordDetail = matchedCandidate?.foods?.length
+    ? `${formatDate(props.session.date)} · ${mealTypeLabel}（含 ${matchedCandidate.foods.slice(0, 2).map((food) => food.name).join('、')}）`
+    : `${formatDate(props.session.date)} · ${mealTypeLabel}`;
+  const isSubmitBlocked = Boolean(props.submitDisabled || servingsError);
 
   function closeIfAllowed() {
     if (success) {
@@ -189,72 +213,71 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
     setSkippedStepIds((current) => removeStep(current, stepId));
   }
 
-  function markSkipped(stepId: CookFinishStepId) {
-    setSkippedStepIds((current) => addUniqueStep(current, stepId));
-    setCompletedStepIds((current) => removeStep(current, stepId));
-  }
-
-  function goNext() {
-    markCompleted(activeStep.id);
-    const nextStep = COOK_FINISH_STEPS[Math.min(activeStepIndex + 1, COOK_FINISH_STEPS.length - 1)];
-    setActiveStepId(nextStep.id);
-  }
-
-  function skipCurrentStep() {
-    if (activeStep.id !== 'feedback') return;
-    markSkipped(activeStep.id);
-    props.onUpdateSession({ rating: '', adjustments: '', resultNote: '' });
-    const nextStep = COOK_FINISH_STEPS[Math.min(activeStepIndex + 1, COOK_FINISH_STEPS.length - 1)];
-    setActiveStepId(nextStep.id);
+  function goToFeedbackStep() {
+    setServingsTouched(true);
+    if (servingsError) return;
+    markCompleted('confirm');
+    setActiveStepId('feedback');
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    if (!isSummaryStep) {
+    setServingsTouched(true);
+    if (servingsError) {
       event.preventDefault();
-      goNext();
+      setActiveStepId('confirm');
       return;
     }
-    markCompleted('summary');
+    markCompleted('confirm');
+    if (isFeedbackStep && !hasFeedback) {
+      setSkippedStepIds((current) => addUniqueStep(current, 'feedback'));
+    } else if (isFeedbackStep) {
+      markCompleted('feedback');
+    }
     props.onSubmit(event);
   }
 
-  function renderInventoryStep() {
+  function renderSummaryStrip() {
+    const stockSummaryTitle = props.isCookPreviewLoading
+      ? '正在核对库存…'
+      : props.cookPreviewError
+        ? '库存预览失败'
+        : !props.cookPreview
+          ? '等待库存核对'
+          : previewItems.length > 0
+            ? `将扣减 ${previewItems.length} 项库存`
+            : '没有可扣减库存';
+    const stockSummaryDetail = props.isCookPreviewLoading
+      ? '核对完成后即可确认'
+      : props.cookPreviewError
+        ? '暂无法计算扣减'
+        : !props.cookPreview
+          ? '稍候自动更新'
+          : shortages.length > 0
+            ? `${shortages.length} 项食材不足，会保留提醒`
+            : '库存充足';
+
     return (
-      <StepPanel
-        title="确认库存扣减"
-        description="确认本次份量后，系统会扣减现有库存；缺少的食材会保留提醒，不影响完成烹饪。"
-      >
-        <label className="recipe-cook-finish-field">
-          <span>本次份量</span>
-          <input
-            className="text-input"
-            type="number"
-            min="1"
-            step="0.5"
-            value={props.session.servings}
-            onChange={(event) => props.onUpdateSession({ servings: event.target.value })}
-          />
-        </label>
-        <div className="recipe-cook-finish-preview">
-          {props.isCookPreviewLoading ? (
-            <p className="subtle">正在计算扣减预览…</p>
-          ) : props.cookPreviewError ? (
-            <article className="alert-card warning">
-              <h3>暂时无法预览</h3>
-              <p>{props.cookPreviewError}</p>
-            </article>
-          ) : (
-            <>
-              <PreviewItemsList items={previewItems} />
-              <ShortageList shortages={shortages} />
-            </>
-          )}
-        </div>
-      </StepPanel>
+      <div className="recipe-cook-finish-summary-grid">
+        <article>
+          <span>库存扣减</span>
+          <strong>{stockSummaryTitle}</strong>
+          <small>{stockSummaryDetail}</small>
+        </article>
+        <article>
+          <span>餐食记录</span>
+          <strong>{mealRecordHeadline}</strong>
+          <small>{mealRecordDetail}</small>
+        </article>
+        <article>
+          <span>本次反馈</span>
+          <strong>{hasFeedback ? '已填写反馈' : '选填（可直接完成）'}</strong>
+          <small>{props.session.rating ? `${props.session.rating} 分` : '不评分'}</small>
+        </article>
+      </div>
     );
   }
 
-  function renderMealStep() {
+  function renderConfirmStep() {
     const draftFoods: MealComposerFood[] = [
       {
         kind: 'existing',
@@ -264,37 +287,67 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
         cover: props.recipeCover ?? null,
       },
     ];
-    const candidates = props.candidates ?? [];
     const candidateMode = props.candidateMode ?? 'none';
     const selectedCandidateId = props.selectedCandidateId ?? null;
-    const target = props.target ?? { kind: 'new' as const };
 
     return (
       <StepPanel
-        title="填写这餐的信息"
-        description="日期和餐次会用于本次做菜记录；完成后会自动记入用餐记录。"
+        title="确认库存扣减与这餐记录"
+        description="核对份量、日期和餐次后即可直接完成；缺少的食材会保留提醒，不影响完成烹饪。"
       >
-        <div className="form-grid compact-grid">
-          <label>
-            <span>日期</span>
-            <input className="text-input" type="date" value={props.session.date} onChange={(event) => props.onUpdateSession({ date: event.target.value })} />
+        <div className="form-grid compact-grid recipe-cook-finish-meta-grid">
+          <label className="recipe-cook-finish-field">
+            <span>本次份量</span>
+            <input
+              className={showServingsError ? 'text-input is-invalid' : 'text-input'}
+              type="number"
+              min="0.5"
+              step="0.5"
+              aria-invalid={showServingsError}
+              aria-describedby={showServingsError ? 'recipe-cook-servings-error' : undefined}
+              value={props.session.servings}
+              disabled={isCooking}
+              onBlur={() => setServingsTouched(true)}
+              onChange={(event) => {
+                setServingsTouched(true);
+                props.onUpdateSession({ servings: event.target.value });
+              }}
+            />
+            {showServingsError ? (
+              <small id="recipe-cook-servings-error" className="recipe-cook-finish-field-error" role="alert">
+                {servingsError}
+              </small>
+            ) : null}
           </label>
-          <label>
+          <label className="recipe-cook-finish-field">
+            <span>日期</span>
+            <input
+              className="text-input"
+              type="date"
+              value={props.session.date}
+              disabled={isCooking}
+              onChange={(event) => props.onUpdateSession({ date: event.target.value })}
+            />
+          </label>
+          <label className="recipe-cook-finish-field">
             <span>餐次</span>
             <DropdownSelect
               ariaLabel="选择餐次"
               placeholder="选择餐次"
               value={props.session.mealType}
               options={MEAL_TYPE_OPTIONS}
+              disabled={isCooking}
               onChange={(mealType) => props.onUpdateSession({ mealType: mealType as MealType })}
             />
           </label>
         </div>
+
         {props.targetNeedsReconfirm ? (
           <p className="subtle recipe-cook-finish-reconfirm" role="status">
             日期或餐次已变更，请重新确认要记入的目标餐。
           </p>
         ) : null}
+
         <MealCandidateSelector
           mode={candidateMode}
           mealType={props.session.mealType}
@@ -308,6 +361,24 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
             props.onTargetChange?.(nextTarget, nextSelectedId ?? null);
           }}
         />
+
+        {renderSummaryStrip()}
+
+        <div className="recipe-cook-finish-preview">
+          {props.isCookPreviewLoading ? (
+            <p className="subtle">正在计算扣减预览…</p>
+          ) : props.cookPreviewError ? (
+            <article className="alert-card warning">
+              <h3>暂时无法预览</h3>
+              <p>{props.cookPreviewError}</p>
+            </article>
+          ) : (
+            <>
+              <PreviewItemsList items={previewItems} />
+              <ShortageList shortages={shortages} compact />
+            </>
+          )}
+        </div>
         <p className="subtle recipe-cook-finish-auto-record">完成后会自动记入用餐记录</p>
       </StepPanel>
     );
@@ -316,8 +387,8 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   function renderFeedbackStep() {
     return (
       <StepPanel
-        title="补充这次做菜反馈"
-        description="评分和备注都不是必填；跳过后只记录完成，不留下本次反馈。"
+        title="补充这次做菜反馈（选填）"
+        description="评分和备注都不是必填；留空也能直接确认完成。"
       >
         <div className="recipe-cook-finish-field">
           <span>满意度</span>
@@ -330,54 +401,32 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
         </div>
         <label className="recipe-cook-finish-field">
           <span>做法调整 / 变体</span>
-          <textarea className="text-input" rows={3} value={props.session.adjustments} placeholder="例如：少放一勺油、番茄多炒 2 分钟出汁" onChange={(event) => props.onUpdateSession({ adjustments: event.target.value })} />
+          <textarea
+            className="text-input"
+            rows={3}
+            value={props.session.adjustments}
+            disabled={isCooking}
+            placeholder="例如：少放一勺油、番茄多炒 2 分钟出汁"
+            onChange={(event) => props.onUpdateSession({ adjustments: event.target.value })}
+          />
         </label>
         <label className="recipe-cook-finish-field">
           <span>本次结果</span>
-          <textarea className="text-input" rows={3} value={props.session.resultNote} placeholder="例如：孩子很喜欢，下次可以再少一点盐" onChange={(event) => props.onUpdateSession({ resultNote: event.target.value })} />
+          <textarea
+            className="text-input"
+            rows={3}
+            value={props.session.resultNote}
+            disabled={isCooking}
+            placeholder="例如：孩子很喜欢，下次可以再少一点盐"
+            onChange={(event) => props.onUpdateSession({ resultNote: event.target.value })}
+          />
         </label>
+        {renderSummaryStrip()}
       </StepPanel>
     );
-  }
-
-  function renderSummaryStep() {
-    return (
-      <StepPanel
-        title="最后确认记录内容"
-        description="确认后会记录这次烹饪，扣减可用库存；缺少的食材会留作后续提醒。"
-      >
-        <div className="recipe-cook-finish-summary-grid">
-          <article>
-            <span>库存扣减</span>
-            <strong>{previewItems.length > 0 ? `将扣减 ${previewItems.length} 项库存` : '没有可扣减库存'}</strong>
-            <small>{shortages.length > 0 ? `${shortages.length} 项食材不足，会保留提醒` : '库存充足'}</small>
-          </article>
-          <article>
-            <span>餐食记录</span>
-            <strong>将生成 1 条餐食记录</strong>
-            <small>{formatDate(props.session.date)} · {MEAL_TYPE_OPTIONS.find((item) => item.value === props.session.mealType)?.label ?? '晚餐'}</small>
-          </article>
-          <article>
-            <span>本次反馈</span>
-            <strong>{hasFeedback ? '本次反馈：已填写' : '本次反馈：未填写'}</strong>
-            <small>{props.session.rating ? `${props.session.rating} 分` : '不评分'}</small>
-          </article>
-        </div>
-        <PreviewItemsList items={previewItems} />
-        <ShortageList shortages={shortages} compact />
-      </StepPanel>
-    );
-  }
-
-  function renderActiveStep() {
-    if (activeStep.id === 'inventory') return renderInventoryStep();
-    if (activeStep.id === 'meal') return renderMealStep();
-    if (activeStep.id === 'feedback') return renderFeedbackStep();
-    return renderSummaryStep();
   }
 
   const cookFinishFormId = 'recipe-cook-finish-form';
-  const canSkip = activeStep.id === 'feedback';
 
   if (success) {
     const deadlineMs = success.revertibleUntil ? Date.parse(success.revertibleUntil) : Number.NaN;
@@ -456,7 +505,7 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
     >
       <WorkspaceModal
         title={`完成烹饪：${props.recipeTitle}`}
-        description="按步骤核对本次记录内容；暂时跳过的步骤可以稍后补充，确认前也能切回修改。"
+        description="核对库存与餐次后即可确认完成，也可以选填本次做法反馈。"
         eyebrow="完成确认"
         busy={isCooking}
         onClose={closeIfAllowed}
@@ -465,26 +514,28 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
         footerActions={
           <FormActions
             className="recipe-cook-finish-actions"
-            primaryLabel={isSummaryStep ? '确认完成' : '下一步'}
-            primaryType={isSummaryStep ? 'submit' : 'button'}
-            primaryForm={isSummaryStep ? cookFinishFormId : undefined}
-            primaryDisabled={isSummaryStep ? props.submitDisabled : false}
-            isSubmitting={Boolean(isSummaryStep && isCooking)}
-            onPrimary={isSummaryStep ? undefined : goNext}
+            primaryLabel="确认完成"
+            primaryType="submit"
+            primaryForm={cookFinishFormId}
+            primaryDisabled={isSubmitBlocked}
+            isSubmitting={isCooking}
           >
-            <ActionButton tone="tertiary" type="button" onClick={closeIfAllowed} disabled={isCooking}>稍后处理</ActionButton>
-            <ActionButton tone="secondary" type="button" onClick={() => setActiveStepId(COOK_FINISH_STEPS[Math.max(activeStepIndex - 1, 0)].id)} disabled={activeStepIndex <= 0 || isCooking}>
-              上一步
+            <ActionButton tone="tertiary" type="button" onClick={closeIfAllowed} disabled={isCooking}>
+              稍后处理
             </ActionButton>
-            {!isSummaryStep && canSkip ? (
-              <ActionButton tone="secondary" type="button" onClick={skipCurrentStep} disabled={isCooking}>
-                跳过此步
+            {isFeedbackStep ? (
+              <ActionButton tone="secondary" type="button" onClick={() => setActiveStepId('confirm')} disabled={isCooking}>
+                返回核对
               </ActionButton>
-            ) : null}
+            ) : (
+              <ActionButton tone="secondary" type="button" onClick={goToFeedbackStep} disabled={isCooking || Boolean(servingsError)}>
+                补充反馈
+              </ActionButton>
+            )}
           </FormActions>
         }
       >
-        <form id={cookFinishFormId} className="recipe-cook-finish-form" onSubmit={handleSubmit}>
+        <form id={cookFinishFormId} className="recipe-cook-finish-form" noValidate onSubmit={handleSubmit}>
           <div className="recipe-cook-finish-steps" role="tablist" aria-label="完成烹饪步骤">
             {COOK_FINISH_STEPS.map((step, index) => {
               const status = getCookFinishStepStatus({
@@ -502,7 +553,13 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
                   role="tab"
                   aria-selected={isActive}
                   disabled={isCooking}
-                  onClick={() => setActiveStepId(step.id)}
+                  onClick={() => {
+                    if (step.id === 'feedback' && servingsError) {
+                      setServingsTouched(true);
+                      return;
+                    }
+                    setActiveStepId(step.id);
+                  }}
                 >
                   <span>{index + 1}</span>
                   <strong>{step.label}</strong>
@@ -512,9 +569,9 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
             })}
           </div>
 
-          <div className="recipe-cook-finish-active-step" aria-live="polite">
+          <div className="recipe-cook-finish-active-step">
             <p className="recipe-cook-finish-active-meta">{activeStep.label} · {activeStep.description}</p>
-            {renderActiveStep()}
+            {isFeedbackStep ? renderFeedbackStep() : renderConfirmStep()}
           </div>
 
           {props.statusMessage ? (

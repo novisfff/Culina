@@ -61,12 +61,24 @@ function renderDialog(options: {
     revertibleUntil?: string | null;
     canRevert?: boolean;
   } | null;
+  session?: Partial<RecipeCookSessionState>;
+  mealCandidates?: Array<{
+    meal_log_id: string;
+    date: string;
+    meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack';
+    foods: Array<{ food_id?: string | null; name: string; quantity?: number; unit?: string }>;
+    notes?: string;
+    created_at?: string;
+  }>;
+  mealTarget?: { kind: 'new' } | { kind: 'existing'; meal_log_id: string; expected_row_version: number };
   onRevertCook?: () => Promise<void> | void;
 } = {}) {
   const onClose = vi.fn();
   const onFinishAndReturn = vi.fn();
   const onViewMeal = vi.fn();
   const onUpdateSession = vi.fn();
+  const onSubmit = vi.fn();
+  const onSelectMealTarget = vi.fn();
   const view = attachRoot();
   act(() => {
     root?.render(
@@ -75,23 +87,26 @@ function renderDialog(options: {
         cookPreview={{ recipe_id: 'r1', preview_items: [], shortages: [] }}
         cookPreviewError={null}
         isCookPreviewLoading={false}
-        session={buildSession()}
+        session={{ ...buildSession(), ...options.session }}
         isCooking={options.isCooking}
         isRevertingCook={options.isRevertingCook}
         revertError={options.revertError}
         submitDisabled={false}
         statusMessage={options.statusMessage}
         success={options.success}
+        candidates={options.mealCandidates as any}
+        target={options.mealTarget}
+        onTargetChange={onSelectMealTarget}
         onUpdateSession={onUpdateSession}
         onClose={onClose}
-        onSubmit={vi.fn()}
+        onSubmit={onSubmit}
         onFinishAndReturn={onFinishAndReturn}
         onViewMeal={onViewMeal}
         onRevertCook={options.onRevertCook}
       />,
     );
   });
-  return { onClose, onFinishAndReturn, onUpdateSession, onViewMeal, view };
+  return { onClose, onFinishAndReturn, onSelectMealTarget, onSubmit, onUpdateSession, onViewMeal, view };
 }
 
 describe('RecipeCookFinishDialog', () => {
@@ -115,26 +130,59 @@ describe('RecipeCookFinishDialog', () => {
     const laterButton = findButton(view, '稍后处理');
 
     expect(laterButton?.disabled).toBe(true);
+    expect(view.querySelector('.recipe-cook-finish-modal')?.getAttribute('data-workspace-overlay-busy')).toBe('true');
 
     act(() => view.querySelector<HTMLDivElement>('.workspace-overlay-backdrop')?.click());
     act(() => view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.click());
     act(() => laterButton?.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
 
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('has no MealLog opt-out in the finish dialog', () => {
+  it('uses a streamlined 2-step flow with truthful meal record copy and no MealLog opt-out', () => {
     const { view } = renderDialog();
 
     expect(view.querySelector('input[type="checkbox"]')).toBeNull();
     expect(view.textContent).not.toMatch(/同步生成餐食记录/);
-
-    // Navigate to meal step and summary via next buttons.
-    act(() => findButton(view, '下一步')?.click());
+    expect(view.querySelectorAll('.recipe-cook-finish-step')).toHaveLength(2);
     expect(view.textContent).toContain('完成后会自动记入用餐记录');
-    act(() => findButton(view, '下一步')?.click());
-    act(() => findButton(view, '下一步')?.click());
-    expect(view.textContent).toContain('将生成 1 条餐食记录');
+    expect(view.textContent).toContain('将新建 1 条餐食记录');
+    expect(findButton(view, '确认完成')).toBeDefined();
+    expect(findButton(view, '补充反馈')).toBeDefined();
+  });
+
+  it('displays merge copy truthfully when merging into an existing meal log candidate', () => {
+    const { view } = renderDialog({
+      mealCandidates: [
+        {
+          meal_log_id: 'meal-existing-1',
+          date: '2026-07-07',
+          meal_type: 'dinner',
+          foods: [{ food_id: 'food-rice', name: '白米饭', quantity: 1, unit: '碗' }],
+          notes: '',
+          created_at: '2026-07-07T18:00:00Z',
+        },
+      ],
+      mealTarget: { kind: 'existing', meal_log_id: 'meal-existing-1', expected_row_version: 1 },
+    });
+
+    expect(view.textContent).toContain('将合并至已有餐食记录');
+    expect(view.textContent).toContain('白米饭');
+    expect(view.textContent).not.toContain('将新建 1 条餐食记录');
+  });
+
+  it('shows inline alert validation and blocks submit when servings is empty or non-positive', () => {
+    const { onSubmit, view } = renderDialog({ session: { servings: '0' } });
+
+    act(() => {
+      findButton(view, '确认完成')?.click();
+    });
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(view.querySelector('[role="alert"]')?.textContent).toContain('本次份量需大于 0');
   });
 
   it('renders success actions for exact meal navigation', () => {
@@ -220,8 +268,7 @@ describe('RecipeCookFinishDialog', () => {
   it('uses the shared sliding star rating for optional satisfaction feedback', () => {
     const { onUpdateSession, view } = renderDialog();
 
-    act(() => findButton(view, '下一步')?.click());
-    act(() => findButton(view, '下一步')?.click());
+    act(() => findButton(view, '补充反馈')?.click());
 
     const ratingSlider = view.querySelector<HTMLElement>('[role="slider"][aria-label="满意度"]');
     expect(ratingSlider).not.toBeNull();

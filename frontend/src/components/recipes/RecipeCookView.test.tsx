@@ -166,8 +166,74 @@ describe('RecipeCookView desktop status placement', () => {
     expect(sidePanel?.querySelectorAll('.recipe-cook-status-mobile')).toHaveLength(2);
 
     await userEvent.click(within(header!).getByRole('button', { name: '去采购' }));
-    await userEvent.click(within(header!).getByRole('button', { name: '重新开始' }));
     expect(openShoppingDialog).toHaveBeenCalledWith(props.activeCookCard);
+
+    await userEvent.click(within(header!).getByRole('button', { name: '重新开始' }));
+    expect(resetActiveCookSession).not.toHaveBeenCalled();
+
+    const confirmDialog = view.getByRole('dialog');
+    expect(within(confirmDialog).getByText('重新开始这次烹饪？')).toBeInTheDocument();
+    const cancelButtons = within(confirmDialog).getAllByRole('button', { name: '继续当前进度' });
+    await userEvent.click(cancelButtons[cancelButtons.length - 1]!);
+    expect(resetActiveCookSession).not.toHaveBeenCalled();
+
+    await userEvent.click(within(header!).getByRole('button', { name: '重新开始' }));
+    await userEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '重新开始' }));
     expect(resetActiveCookSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses a single exit button, avoids nested main landmarks, and exposes 3 mobile tabs including all steps', async () => {
+    const recipe = {
+      ...makeRecipe(),
+      steps: [
+        { id: 'step-1', title: '炒鸡蛋', text: '鸡蛋炒至七分熟。', key_points: ['大火快炒'] },
+        { id: 'step-2', title: '炒番茄', text: '番茄炒出汁。', key_points: [] },
+      ],
+    };
+    const exitCookMode = vi.fn();
+    const view = render(
+      <RecipeCookView
+        {...makeProps({
+          activeCookCard: makeCard(recipe),
+          cookSteps: recipe.steps,
+          currentCookStep: recipe.steps[0]!,
+          exitCookMode,
+        })}
+      />,
+    );
+
+    expect(view.container.querySelector('main')).toBeNull();
+    expect(view.container.querySelector('section.recipe-cook-page')).not.toBeNull();
+    expect(view.container.querySelectorAll('.recipe-cook-header .recipe-cook-exit-btn')).toHaveLength(1);
+    expect(view.getAllByRole('button', { name: /退出烹饪/ })).toHaveLength(1);
+
+    const mobileTabs = view.container.querySelectorAll('.recipe-cook-mobile-tab');
+    expect(mobileTabs).toHaveLength(3);
+    expect(mobileTabs[2]?.textContent).toContain('全部步骤 (2)');
+
+    await userEvent.click(mobileTabs[2]!);
+    expect(view.container.querySelector('.recipe-cook-step-overview-list')).not.toBeNull();
+  });
+
+  it('renders accessible numeric custom timer steppers and quick picks instead of a 120-button wheel', async () => {
+    const setCookTimerPicker = vi.fn();
+    const view = render(
+      <RecipeCookView
+        {...makeProps({
+          isCookTimerCustomOpen: true,
+          cookTimerPicker: { minutes: 3, seconds: 20 },
+          setCookTimerPicker,
+        })}
+      />,
+    );
+
+    expect(view.container.querySelector('.recipe-cook-time-picker-wheel')).toBeNull();
+    expect(view.getByLabelText('分钟')).toHaveValue(3);
+    expect(view.getByLabelText('秒')).toHaveValue(20);
+    expect(view.getByRole('button', { name: '增加 1 分钟' })).toBeInTheDocument();
+    expect(view.getByRole('button', { name: '增加 10 秒' })).toBeInTheDocument();
+
+    await userEvent.click(view.getByRole('button', { name: '8 分' }));
+    expect(setCookTimerPicker).toHaveBeenCalledWith({ minutes: 8, seconds: 0 });
   });
 });

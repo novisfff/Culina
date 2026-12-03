@@ -40,8 +40,8 @@ type RecipeCookViewProps = {
   isCookTimerCustomOpen: boolean;
   cookTimerJustStarted: boolean;
   cookTimerPicker: CookTimerPickerState;
-  cookTimerMinuteWheelRef: Ref<HTMLDivElement>;
-  cookTimerSecondWheelRef: Ref<HTMLDivElement>;
+  cookTimerMinuteWheelRef?: Ref<HTMLDivElement>;
+  cookTimerSecondWheelRef?: Ref<HTMLDivElement>;
   setCookTimerPicker: Dispatch<SetStateAction<CookTimerPickerState>>;
   setIsCookTimerCustomOpen: Dispatch<SetStateAction<boolean>>;
   exitCookMode: (target?: RecipeCookExitTarget) => void;
@@ -91,14 +91,11 @@ export function RecipeCookView({
   isCookTimerCustomOpen,
   cookTimerJustStarted,
   cookTimerPicker,
-  cookTimerMinuteWheelRef,
-  cookTimerSecondWheelRef,
   setCookTimerPicker,
   setIsCookTimerCustomOpen,
   exitCookMode,
-  cookBackLabel = '返回详情',
+  cookBackLabel = '退出烹饪',
   cookBackTarget = 'detail',
-  cookExitTarget = 'library',
   jumpToCookStep,
   moveCookStep,
   completeCurrentCookStepAndContinue,
@@ -129,6 +126,7 @@ export function RecipeCookView({
   const [deletingTimerId, setDeletingTimerId] = useState<string | null>(null);
   const [activeMobileTab, setActiveMobileTab] = useState<'step' | 'ingredients'>('step');
   const [pendingExitTarget, setPendingExitTarget] = useState<RecipeCookExitTarget | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   useLayoutEffect(() => {
     const page = cookPageRef.current;
@@ -226,12 +224,22 @@ export function RecipeCookView({
     return '暂停计时并退出烹饪？';
   }
 
+  function updatePickerMinutes(nextMinutes: number) {
+    const clamped = Math.max(0, Math.min(59, Math.floor(Number.isFinite(nextMinutes) ? nextMinutes : 0)));
+    setCookTimerPicker((current) => ({ ...current, minutes: clamped }));
+  }
+
+  function updatePickerSeconds(nextSeconds: number) {
+    const clamped = Math.max(0, Math.min(59, Math.floor(Number.isFinite(nextSeconds) ? nextSeconds : 0)));
+    setCookTimerPicker((current) => ({ ...current, seconds: clamped }));
+  }
+
   return (
-    <main ref={cookPageRef} className={`recipe-cook-page mobile-tab-${activeMobileTab}`}>
+    <section ref={cookPageRef} className={`recipe-cook-page mobile-tab-${activeMobileTab}`} aria-label={`正在烹饪：${activeCookCard.recipe.title}`}>
       <header className="recipe-cook-header">
-        <button className="workspace-back-link" type="button" onClick={() => requestCookExit(cookBackTarget)}>
+        <button className="workspace-back-link recipe-cook-exit-btn" type="button" onClick={() => requestCookExit(cookBackTarget)}>
           <span aria-hidden="true">‹</span>
-          {cookBackLabel}
+          <span>{cookBackLabel}</span>
         </button>
         <div className="recipe-cook-header-title">
           <h2>{activeCookCard.recipe.title}</h2>
@@ -260,7 +268,7 @@ export function RecipeCookView({
                   <strong>已恢复进度</strong>
                   <small>步骤、用料和计时已保存</small>
                 </div>
-                    <button type="button" onClick={resetActiveCookSession}>重新开始</button>
+                <button type="button" onClick={() => setConfirmingReset(true)}>重新开始</button>
               </div>
             ) : null}
           </div>
@@ -271,9 +279,6 @@ export function RecipeCookView({
           </div>
           <span>步骤 {cookSession.currentStepIndex + 1} / {cookSteps.length} ({cookProgressPercent}%)</span>
         </div>
-        <ActionButton tone="secondary" type="button" onClick={() => requestCookExit(cookExitTarget)}>
-          退出烹饪
-        </ActionButton>
       </header>
 
       <div className="recipe-cook-mobile-nav" role="tablist" aria-label="做菜视图切换">
@@ -287,16 +292,28 @@ export function RecipeCookView({
           步骤详情{stepTabSuffix}
         </button>
         <button
-          className={`recipe-cook-mobile-tab ${activeMobileTab === 'ingredients' ? 'active' : ''}`}
+          className={`recipe-cook-mobile-tab ${activeMobileTab === 'ingredients' && activeSidebarTab === 'ingredients' ? 'active' : ''}`}
           type="button"
           role="tab"
-          aria-selected={activeMobileTab === 'ingredients'}
+          aria-selected={activeMobileTab === 'ingredients' && activeSidebarTab === 'ingredients'}
           onClick={() => {
             setActiveSidebarTab('ingredients');
             setActiveMobileTab('ingredients');
           }}
         >
-          食材清单
+          用料 ({cookSession.checkedIngredientIds.length}/{activeCookCard.recipe.ingredient_items.length})
+        </button>
+        <button
+          className={`recipe-cook-mobile-tab ${activeMobileTab === 'ingredients' && activeSidebarTab === 'steps' ? 'active' : ''}`}
+          type="button"
+          role="tab"
+          aria-selected={activeMobileTab === 'ingredients' && activeSidebarTab === 'steps'}
+          onClick={() => {
+            setActiveSidebarTab('steps');
+            setActiveMobileTab('ingredients');
+          }}
+        >
+          全部步骤 ({cookSteps.length})
         </button>
       </div>
 
@@ -463,36 +480,83 @@ export function RecipeCookView({
               <div className="recipe-cook-time-picker-shell">
                 <div className="recipe-cook-time-picker" aria-label="自定义计时时长">
                   <div className="recipe-cook-time-picker-column">
-                    <span>分钟</span>
-                    <div className="recipe-cook-time-picker-wheel" ref={cookTimerMinuteWheelRef}>
-                      {Array.from({ length: 60 }, (_, minute) => (
-                        <button
-                          key={minute}
-                          className={cookTimerPicker.minutes === minute ? 'selected' : ''}
-                          type="button"
-                          onClick={() => setCookTimerPicker((current) => ({ ...current, minutes: minute }))}
-                        >
-                          {String(minute).padStart(2, '0')}
-                        </button>
-                      ))}
+                    <label htmlFor="recipe-cook-custom-minutes">分钟</label>
+                    <div className="recipe-cook-time-stepper">
+                      <button
+                        type="button"
+                        aria-label="减少 1 分钟"
+                        disabled={cookTimerPicker.minutes <= 0}
+                        onClick={() => updatePickerMinutes(cookTimerPicker.minutes - 1)}
+                      >
+                        −
+                      </button>
+                      <input
+                        id="recipe-cook-custom-minutes"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={59}
+                        value={cookTimerPicker.minutes}
+                        onChange={(event) => updatePickerMinutes(Number(event.target.value))}
+                      />
+                      <button
+                        type="button"
+                        aria-label="增加 1 分钟"
+                        disabled={cookTimerPicker.minutes >= 59}
+                        onClick={() => updatePickerMinutes(cookTimerPicker.minutes + 1)}
+                      >
+                        +
+                      </button>
                     </div>
                   </div>
-                  <div className="recipe-cook-time-picker-separator">:</div>
+                  <div className="recipe-cook-time-picker-separator" aria-hidden="true">:</div>
                   <div className="recipe-cook-time-picker-column">
-                    <span>秒</span>
-                    <div className="recipe-cook-time-picker-wheel" ref={cookTimerSecondWheelRef}>
-                      {Array.from({ length: 60 }, (_, second) => (
-                        <button
-                          key={second}
-                          className={cookTimerPicker.seconds === second ? 'selected' : ''}
-                          type="button"
-                          onClick={() => setCookTimerPicker((current) => ({ ...current, seconds: second }))}
-                        >
-                          {String(second).padStart(2, '0')}
-                        </button>
-                      ))}
+                    <label htmlFor="recipe-cook-custom-seconds">秒</label>
+                    <div className="recipe-cook-time-stepper">
+                      <button
+                        type="button"
+                        aria-label="减少 10 秒"
+                        disabled={cookTimerPicker.seconds <= 0}
+                        onClick={() => updatePickerSeconds(Math.max(0, cookTimerPicker.seconds - 10))}
+                      >
+                        −
+                      </button>
+                      <input
+                        id="recipe-cook-custom-seconds"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={59}
+                        value={cookTimerPicker.seconds}
+                        onChange={(event) => updatePickerSeconds(Number(event.target.value))}
+                      />
+                      <button
+                        type="button"
+                        aria-label="增加 10 秒"
+                        disabled={cookTimerPicker.seconds >= 59}
+                        onClick={() => updatePickerSeconds(Math.min(59, cookTimerPicker.seconds + 10))}
+                      >
+                        +
+                      </button>
                     </div>
                   </div>
+                </div>
+                <div className="recipe-cook-time-quick-picks" aria-label="常用自定义时长">
+                  {[
+                    { label: '1 分', minutes: 1, seconds: 0 },
+                    { label: '3 分', minutes: 3, seconds: 0 },
+                    { label: '8 分', minutes: 8, seconds: 0 },
+                    { label: '15 分', minutes: 15, seconds: 0 },
+                  ].map((option) => (
+                    <button
+                      key={option.label}
+                      type="button"
+                      className={cookTimerPicker.minutes === option.minutes && cookTimerPicker.seconds === option.seconds ? 'selected' : ''}
+                      onClick={() => setCookTimerPicker({ minutes: option.minutes, seconds: option.seconds })}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
                 </div>
                 <div className="recipe-cook-time-picker-preview">
                   <span>已选择</span>
@@ -635,7 +699,7 @@ export function RecipeCookView({
                   <strong>已恢复上次进度</strong>
                   <small>步骤、用料和计时均已保存</small>
                 </div>
-                <button type="button" onClick={resetActiveCookSession}>重新开始</button>
+                <button type="button" onClick={() => setConfirmingReset(true)}>重新开始</button>
               </div>
             </section>
           ) : null}
@@ -692,6 +756,21 @@ export function RecipeCookView({
       />
 
       <ConfirmDialog
+        open={confirmingReset}
+        title="重新开始这次烹饪？"
+        description="将清空当前步骤进度、已勾选食材和计时器，并从第 1 步重新开始。"
+        confirmLabel="重新开始"
+        cancelLabel="继续当前进度"
+        tone="danger"
+        onCancel={() => setConfirmingReset(false)}
+        onClose={() => setConfirmingReset(false)}
+        onConfirm={() => {
+          setConfirmingReset(false);
+          resetActiveCookSession();
+        }}
+      />
+
+      <ConfirmDialog
         open={Boolean(deletingTimerId)}
         title="确认删除正在运行的计时器？"
         description="计时器正在运行，删除后将无法恢复已记录的时间。"
@@ -707,6 +786,6 @@ export function RecipeCookView({
           setDeletingTimerId(null);
         }}
       />
-    </main>
+    </section>
   );
 }

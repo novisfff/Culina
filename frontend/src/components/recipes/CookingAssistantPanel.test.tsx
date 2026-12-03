@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { Recipe } from '../../api/types';
+import { CookingAssistantPanel } from './CookingAssistantPanel';
+import type { RecipeCookSessionState } from './RecipeWorkspaceModel';
+import type { RecipeCardViewModel } from './workspaceModel';
+
+vi.mock('../ai/AiVoiceInputButton', () => ({
+  AiVoiceInputButton: () => <button type="button" aria-label="语音输入">mic</button>,
+}));
+
+vi.mock('../../hooks/useVoicePlayback', () => ({
+  useVoicePlayback: () => ({
+    isSupported: false,
+    isPlaying: false,
+    isLoading: false,
+    error: null,
+    beginStream: vi.fn(),
+    appendStreamChunk: vi.fn(),
+    finishStream: vi.fn(),
+    speak: vi.fn(),
+    stop: vi.fn(),
+  }),
+}));
+
+const clearMessagesSpy = vi.fn();
+
+vi.mock('./useCookingAssistantStream', () => ({
+  useCookingAssistantStream: (args: { initialMessages: unknown[] }) => ({
+    messages: args.initialMessages,
+    isSending: false,
+    cancellationPhase: 'idle',
+    sendMessage: vi.fn(),
+    stopSending: vi.fn(),
+    clearMessages: clearMessagesSpy,
+  }),
+}));
+
+function makeRecipe(): Recipe {
+  return {
+    id: 'recipe-1',
+    family_id: 'family-1',
+    title: '番茄炒蛋',
+    servings: 2,
+    prep_minutes: 15,
+    difficulty: 'easy',
+    ingredient_items: [],
+    steps: [{ id: 'step-1', title: '炒鸡蛋', text: '炒至蓬松。', key_points: [] }],
+    tips: '',
+    images: [],
+    cook_logs: [],
+    row_version: 1,
+    created_at: '2026-07-01T00:00:00.000Z',
+    updated_at: '2026-07-01T00:00:00.000Z',
+  };
+}
+
+function makeCard(): RecipeCardViewModel {
+  const recipe = makeRecipe();
+  return {
+    recipe,
+    availability: 'ready',
+    availabilityLabel: '食材已备齐',
+    availabilityDetail: '',
+    availabilityScore: 1,
+    shortages: [],
+    ingredientAvailability: [],
+    ingredientPreview: [],
+    hiddenIngredientCount: 0,
+    linkedFood: null,
+    mealUsageCount: 0,
+    lastUsedAt: null,
+    searchText: recipe.title,
+    updatedAt: recipe.updated_at,
+  };
+}
+
+function makeSession(): RecipeCookSessionState {
+  return {
+    currentStepIndex: 0,
+    checkedIngredientIds: [],
+    completedStepIds: [],
+    timers: [],
+    activeTimerId: 'timer-1',
+    servings: '2',
+    date: '2026-07-14',
+    mealType: 'dinner',
+    planItemId: null,
+    adjustments: '',
+    resultNote: '',
+    rating: '',
+    aiAssistantMessages: [
+      { id: 'msg-1', role: 'user', text: '火候多大合适？' },
+      { id: 'msg-2', role: 'assistant', text: '中大火快炒 30 秒即可。' },
+    ],
+  };
+}
+
+describe('CookingAssistantPanel', () => {
+  it('marks collapsed panel inert, provides accessible composer labels, avoids live region on message history, and uses ConfirmDialog to clear', async () => {
+    const onMessagesChange = vi.fn();
+    const card = makeCard();
+    const view = render(
+      <CookingAssistantPanel
+        activeCookCard={card}
+        cookSession={makeSession()}
+        cookSteps={card.recipe.steps}
+        currentCookStep={card.recipe.steps[0]!}
+        cookPreview={null}
+        timers={[]}
+        activeTimerId="timer-1"
+        activeMobileTab="step"
+        actions={{
+          goNextStep: vi.fn(),
+          goPreviousStep: vi.fn(),
+          jumpToStep: vi.fn(),
+          switchTab: vi.fn(),
+          startTimer: vi.fn(),
+          pauseTimer: vi.fn(),
+          resetTimer: vi.fn(),
+          addTimerSeconds: vi.fn(),
+          setTimer: vi.fn(),
+          resetCookSession: vi.fn(),
+          deleteTimer: vi.fn(),
+          finishCooking: vi.fn(),
+          openShoppingDialog: vi.fn(),
+        }}
+        onMessagesChange={onMessagesChange}
+      />,
+    );
+
+    const panel = view.container.querySelector<HTMLElement>('.recipe-cook-ai-panel');
+    expect(panel?.hasAttribute('inert')).toBe(true);
+    expect(view.container.querySelector('.recipe-cook-ai-messages')?.getAttribute('aria-live')).toBeNull();
+    expect(view.container.querySelector('.recipe-cook-ai-voice-pending')).toBeNull();
+
+    // Open panel
+    await userEvent.click(screen.getByRole('button', { name: /小灶/ }));
+    expect(panel?.hasAttribute('inert')).toBe(false);
+    expect(screen.getByLabelText('向小灶提问')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发送给小灶' })).toBeInTheDocument();
+
+    // Clear uses shared ConfirmDialog portaled outside the transformed assistant shell
+    await userEvent.click(screen.getByRole('button', { name: '清除小灶对话记录' }));
+    const confirmDialog = screen.getByRole('dialog');
+    expect(view.container.querySelector('.recipe-cook-ai-assistant')?.contains(confirmDialog)).toBe(false);
+    expect(within(confirmDialog).getByText('清除小灶对话？')).toBeInTheDocument();
+    await userEvent.click(within(confirmDialog).getByRole('button', { name: '清除' }));
+    expect(clearMessagesSpy).toHaveBeenCalledTimes(1);
+  });
+});

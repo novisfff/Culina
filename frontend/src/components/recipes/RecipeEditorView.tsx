@@ -3,7 +3,7 @@ import type { Difficulty, Ingredient, MediaAsset } from '../../api/types/recipe'
 import { resolveAssetUrl } from '../../lib/assets';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { useIngredientResourceSearch } from '../../hooks/useIngredientResourceSearch';
-import { ActionButton, DropdownSelect, ImageComposer, QuantityUnitField, SearchableResourceSelect, WorkspaceSubpageShell } from '../ui-kit';
+import { ActionButton, DropdownSelect, ImageComposer, QuantityUnitField, SearchableResourceSelect, StateBlock, WorkspaceSubpageShell } from '../ui-kit';
 import {
   MAX_STEP_KEY_POINTS,
   RECIPE_STEP_ICON_OPTIONS,
@@ -300,7 +300,12 @@ export function RecipeEditorView({
           )}
 
           <form className={isRecipeAiApplied ? 'recipe-editor-workbench ai-applied' : 'recipe-editor-workbench'} onSubmit={onSubmit}>
-            <main className="recipe-editor-main-column">
+            <div className="recipe-editor-main-column">
+              {recipeDraftError ? (
+                <div className="recipe-editor-error-banner" role="alert">
+                  <StateBlock status="error" title={`无法保存${entityLabel}`} description={recipeDraftError} />
+                </div>
+              ) : null}
               <section className="recipe-editor-card">
                 <div className="recipe-editor-card-head">
                   <span className="recipe-editor-section-index">1</span>
@@ -337,7 +342,7 @@ export function RecipeEditorView({
                   </label>
                   <label className="recipe-editor-tips-field">
                     <span>技巧 / 说明（选填）</span>
-                    <textarea className="text-input" rows={3} value={form.tips} onChange={(event) => setForm({ ...form, tips: event.target.value })} />
+                    <textarea className="text-input" rows={3} maxLength={200} value={form.tips} onChange={(event) => setForm({ ...form, tips: event.target.value })} />
                     <small>{form.tips.length}/200</small>
                   </label>
                 </div>
@@ -358,7 +363,7 @@ export function RecipeEditorView({
                     const usesPresenceOnlyQuantity = isPresenceOnlyRecipeIngredient(item, selectedIngredient ?? undefined);
                     return (
                       <div key={item.id} className="recipe-editor-ingredient-row">
-                        <span className="recipe-editor-drag-handle">::</span>
+                        <span className="recipe-editor-row-index" aria-hidden="true">{index + 1}</span>
 
                         <div className="recipe-editor-ingredient-main">
                           <div className="recipe-editor-ingredient-col-left">
@@ -536,7 +541,7 @@ export function RecipeEditorView({
                             <div className="recipe-editor-keypoint-list">
                               {keyPointRows.map((point, pointIndex) => (
                                 <div key={`${step.id}-keypoint-${pointIndex}`} className="recipe-editor-keypoint-row">
-                                  <span className="recipe-editor-drag-handle">::</span>
+                                  <span className="recipe-editor-row-index" aria-hidden="true">{pointIndex + 1}</span>
                                   <input
                                     className="text-input"
                                     value={point}
@@ -597,7 +602,7 @@ export function RecipeEditorView({
                   clearLabel="清空图片"
                 />
               </section>
-            </main>
+            </div>
 
             <aside className="recipe-editor-side-column">
               {showAiDraftAction && (
@@ -607,7 +612,6 @@ export function RecipeEditorView({
                     <h3>AI 补充{entityLabel}</h3>
                     <p className="subtle">AI 会根据已填写内容补充完整{entityLabel}，保存前仍可继续编辑。</p>
                   </div>
-                  {recipeDraftError ? <p className="form-error">{recipeDraftError}</p> : null}
                   <ActionButton
                     tone="secondary"
                     type="button"
@@ -643,18 +647,13 @@ export function RecipeEditorView({
                   <ActionButton tone="primary" type="submit" disabled={submitDisabled}>
                     {isCreatingRecipe || isUpdatingRecipe ? '保存中…' : (submitLabel ?? `保存${entityLabel}`)}
                   </ActionButton>
-                  {isEditing && (
-                    <ActionButton tone="secondary" type="button" onClick={onBack}>
-                      {previewLabel ?? `预览${entityLabel}`}
-                    </ActionButton>
-                  )}
                   {showDeleteAction && isEditing && selectedRecipeId && (
                     <ActionButton tone="tertiary" type="button" onClick={() => void onDelete()} disabled={isDeletingRecipe}>
                       {isDeletingRecipe ? '删除中…' : (deleteLabel ?? `删除${entityLabel}`)}
                     </ActionButton>
                   )}
-                  <ActionButton tone="secondary" type="button" onClick={() => onBack()}>
-                    取消
+                  <ActionButton tone="secondary" type="button" onClick={() => onBack()} disabled={isCreatingRecipe || isUpdatingRecipe}>
+                    {previewLabel ?? '取消'}
                   </ActionButton>
                 </div>
               </section>

@@ -29,11 +29,11 @@ const PANEL_CLOSE_ANIMATION_MS = 280;
 const MOBILE_SHEET_DISMISS_MS = 180;
 
 function isFloatingViewport() {
-  return typeof window !== 'undefined' && window.matchMedia(FLOATING_MIN_WIDTH_QUERY).matches;
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(FLOATING_MIN_WIDTH_QUERY).matches;
 }
 
 function isMobileSheetViewport() {
-  return typeof window !== 'undefined' && window.matchMedia(MOBILE_SHEET_QUERY).matches;
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(MOBILE_SHEET_QUERY).matches;
 }
 
 function clampFloatingPosition(x: number, y: number, width: number, height: number) {
