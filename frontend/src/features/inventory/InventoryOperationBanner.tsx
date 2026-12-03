@@ -117,16 +117,25 @@ export function operationTypeEyebrow(operationType: InventoryOperationResult['op
 export function InventoryOperationBanner(props: InventoryOperationBannerProps) {
   const nowFn = props.now ?? Date.now;
   const [nowMs, setNowMs] = useState(() => nowFn());
+  const operation = props.operation;
+  const shouldTick = Boolean(operation && isOperationStillRevertible(operation, nowMs));
 
   useEffect(() => {
-    setNowMs(nowFn());
+    const current = nowFn();
+    setNowMs(current);
+    if (!operation || !isOperationStillRevertible(operation, current)) {
+      return undefined;
+    }
     const timer = window.setInterval(() => {
-      setNowMs(nowFn());
+      const next = nowFn();
+      setNowMs(next);
+      if (!isOperationStillRevertible(operation, next)) {
+        window.clearInterval(timer);
+      }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [nowFn, props.operation?.operation_id, props.operation?.revertible_until, props.operation?.status]);
+  }, [nowFn, operation?.operation_id, operation?.revertible_until, operation?.status, operation?.can_revert]);
 
-  const operation = props.operation;
   const remainingMs = useMemo(() => {
     if (!operation) return 0;
     const until = Date.parse(operation.revertible_until);
@@ -138,7 +147,7 @@ export function InventoryOperationBanner(props: InventoryOperationBannerProps) {
     return null;
   }
 
-  const canRevert = isOperationStillRevertible(operation, nowMs);
+  const canRevert = shouldTick && isOperationStillRevertible(operation, nowMs);
   const title = operation.summary.title || operationTypeLabel(operation.operation_type);
   const statusCopy =
     operation.status === 'reverted'

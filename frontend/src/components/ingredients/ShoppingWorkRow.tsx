@@ -7,6 +7,9 @@ export type ShoppingWorkRowProps = {
   card: ShoppingCardViewModel;
   onComplete: () => void;
   onDetail?: () => void;
+  onEdit?: () => void;
+  onMarkPurchasedOnly?: () => void;
+  onDelete?: () => void;
   isBusy?: boolean;
 };
 
@@ -57,7 +60,7 @@ export function ShoppingWorkRow(props: ShoppingWorkRowProps) {
           </div>
           {footerNote ? (
             <div className="shopping-work-row-inline-note">
-              <span className="shopping-work-row-inline-note-icon" aria-hidden="true">💡</span>
+              <span className="shopping-work-row-inline-note-dot" aria-hidden="true" />
               <span className="shopping-work-row-inline-note-text">{footerNote}</span>
             </div>
           ) : null}
@@ -66,13 +69,28 @@ export function ShoppingWorkRow(props: ShoppingWorkRowProps) {
           <ActionButton tone="primary" type="button" className="shopping-work-row-primary-action" onClick={props.onComplete} disabled={props.isBusy}>
             已购买并加入库存
           </ActionButton>
-          {props.onDetail ? (
-            <ActionButton tone="secondary" size="compact" type="button" className="shopping-work-row-detail-action" onClick={props.onDetail} disabled={props.isBusy}>
-              查看详情
-            </ActionButton>
-          ) : (
-            <div className="shopping-work-row-action-note">{card.linkedFood ? '买回后补充成品库存' : '买回后按当前名称加入库存'}</div>
-          )}
+          <div className="shopping-work-row-secondary-actions">
+            {props.onMarkPurchasedOnly ? (
+              <ActionButton tone="tertiary" size="compact" type="button" className="shopping-work-row-secondary-action" onClick={props.onMarkPurchasedOnly} disabled={props.isBusy}>
+                只标记已买
+              </ActionButton>
+            ) : null}
+            {props.onEdit ? (
+              <ActionButton tone="tertiary" size="compact" type="button" className="shopping-work-row-secondary-action" onClick={props.onEdit} disabled={props.isBusy}>
+                编辑
+              </ActionButton>
+            ) : null}
+            {props.onDetail ? (
+              <ActionButton tone="secondary" size="compact" type="button" className="shopping-work-row-detail-action" onClick={props.onDetail} disabled={props.isBusy}>
+                查看详情
+              </ActionButton>
+            ) : null}
+            {props.onDelete ? (
+              <ActionButton tone="tertiary" size="compact" type="button" className="shopping-work-row-delete-action" onClick={props.onDelete} disabled={props.isBusy}>
+                删除
+              </ActionButton>
+            ) : null}
+          </div>
         </div>
       </div>
     </article>

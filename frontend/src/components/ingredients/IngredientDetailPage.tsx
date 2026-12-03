@@ -26,6 +26,9 @@ type IngredientDetailPageProps = {
   openConsumeOverlay: (ingredientId: string) => void;
   openShoppingOverlay: (options?: { ingredient?: Ingredient; reason?: string }) => void;
   openEditView: (ingredient: Ingredient) => void;
+  onHandleAlert?: (ingredientId: string) => void;
+  onUpdatePresenceAvailability?: (availability: 'sufficient' | 'low' | 'absent') => Promise<void>;
+  isUpdatingPresence?: boolean;
   onArchiveIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
   onRestoreIngredient?: (ingredient: Ingredient) => Promise<unknown> | void;
   isArchivingIngredient?: boolean;
@@ -38,15 +41,6 @@ export function IngredientDetailPage(props: IngredientDetailPageProps) {
   return (
     <IngredientWorkspaceFrame
       noticeToast={props.noticeToast}
-      mobileQuickBar={{
-        onCreate: props.onOpenCreateView,
-        onInventory: () => props.openInventoryOverlay(props.selectedIngredient.ingredient.id),
-        onShopping: () =>
-          props.openShoppingOverlay({
-            ingredient: props.selectedIngredient.ingredient,
-            reason: '库存偏低，准备补货',
-          }),
-      }}
       overlays={props.overlays}
     >
       <IngredientDetailView
@@ -60,6 +54,9 @@ export function IngredientDetailPage(props: IngredientDetailPageProps) {
         openConsumeOverlay={props.openConsumeOverlay}
         openShoppingOverlay={props.openShoppingOverlay}
         openEditView={props.openEditView}
+        onHandleAlert={props.onHandleAlert}
+        onUpdatePresenceAvailability={props.onUpdatePresenceAvailability}
+        isUpdatingPresence={props.isUpdatingPresence}
         onArchiveIngredient={props.onArchiveIngredient}
         onRestoreIngredient={props.onRestoreIngredient}
         isArchivingIngredient={props.isArchivingIngredient}

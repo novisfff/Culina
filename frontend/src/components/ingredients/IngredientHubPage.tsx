@@ -1,13 +1,15 @@
-import type {
-  CSSProperties,
-  ComponentType,
-  CompositionEventHandler,
-  Dispatch,
-  ReactNode,
-  RefObject,
-  SetStateAction,
+import {
+  useState,
+  type CSSProperties,
+  type ComponentType,
+  type CompositionEventHandler,
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
 } from 'react';
 import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import { ConfirmDialog } from '../ui-kit';
 import type { OverlayLayerProps } from './IngredientWorkspaceOverlayTypes';
 import { IngredientHubView } from './IngredientHubView';
 import { IngredientMobileView } from './IngredientMobileView';
@@ -77,6 +79,9 @@ type ShoppingWorkRowComponent = ComponentType<{
   card: ShoppingCardViewModel;
   onComplete: () => void;
   onDetail?: () => void;
+  onEdit?: () => void;
+  onMarkPurchasedOnly?: () => void;
+  onDelete?: () => void;
   isBusy?: boolean;
 }>;
 type ShoppingHistoryRowComponent = ComponentType<{
@@ -97,6 +102,7 @@ type IngredientCatalogCardComponent = ComponentType<{
 }>;
 
 export type IngredientHubPageProps = {
+  isPhoneViewport?: boolean;
   noticeToast: ReactNode;
   overlays: OverlayLayerProps;
   workspaceMetrics: Array<{ label: string; value: string; detail?: string }>;
@@ -109,6 +115,7 @@ export type IngredientHubPageProps = {
   pendingShoppingCount: number;
   summariesCount: number;
   catalogSearch: string;
+  appliedCatalogSearch?: string;
   setCatalogSearch: (value: string) => void;
   mobileIngredientFilter: MobileIngredientFilter;
   setMobileIngredientFilter: (value: MobileIngredientFilter) => void;
@@ -122,6 +129,17 @@ export type IngredientHubPageProps = {
   visibleActionNeededItems?: ActionNeededCatalogItem[];
   foodsReadError?: boolean;
   onRetryFoodsRead?: () => void;
+  ingredientsReadError?: boolean;
+  inventoryReadError?: boolean;
+  shoppingReadError?: boolean;
+  onRetryWorkspaceRead?: () => void;
+  catalogSearchError?: boolean;
+  onRetryCatalogSearch?: () => void;
+  inventorySearchError?: boolean;
+  onRetryInventorySearch?: () => void;
+  inventoryOverviewError?: boolean;
+  onRetryInventoryOverview?: () => void;
+  onShoppingActionError?: (title: string, reason: unknown) => void;
   mobilePrioritySummaries?: IngredientSummaryViewModel[];
   mobileFoodStockItems: InventoryOverviewItem[];
   mobileStorageCards: InventoryStorageOverviewViewModel[];
@@ -182,11 +200,6 @@ export type IngredientHubPageProps = {
   openInventoryPanel: (focus?: InventoryQuickFilter) => void;
   toggleCatalogCard: (ingredientId: string) => void;
   catalogMeasureRef: RefObject<HTMLDivElement>;
-  ScrollableChipRail: ComponentType<{
-    ariaLabel: string;
-    railClassName: string;
-    children: ReactNode;
-  }>;
   IngredientCatalogCard: IngredientCatalogCardComponent;
   inventorySearch: string;
   isInventorySearchFetching?: boolean;
@@ -238,8 +251,46 @@ export type IngredientHubPageProps = {
 };
 
 export function IngredientHubPage(props: IngredientHubPageProps) {
-  const activePanelContent =
-    props.activePanel === 'catalog' ? (
+  const [pendingDeleteShoppingCard, setPendingDeleteShoppingCard] = useState<ShoppingCardViewModel | null>(null);
+
+  async function handleRestoreShopping(item: ShoppingListItem) {
+    try {
+      await props.onUpdateShoppingItem({
+        itemId: item.id,
+        payload: { done: false, expected_row_version: item.row_version },
+      });
+    } catch (reason) {
+      props.onShoppingActionError?.('重新加入采购清单失败', reason);
+    }
+  }
+
+  async function handleMarkShoppingPurchasedOnly(item: ShoppingListItem) {
+    try {
+      await props.onUpdateShoppingItem({
+        itemId: item.id,
+        payload: { done: true, expected_row_version: item.row_version },
+      });
+    } catch (reason) {
+      props.onShoppingActionError?.('标记已购买失败', reason);
+      throw reason;
+    }
+  }
+
+  async function confirmDeleteDesktopShopping() {
+    if (!pendingDeleteShoppingCard) return;
+    const card = pendingDeleteShoppingCard;
+    try {
+      await props.onDeleteShoppingItem(card.shoppingItem.id, card.shoppingItem.row_version);
+      setPendingDeleteShoppingCard(null);
+    } catch (reason) {
+      setPendingDeleteShoppingCard(null);
+      props.onShoppingActionError?.('删除待买内容失败', reason);
+    }
+  }
+
+  const activePanelContent = props.isPhoneViewport
+    ? null
+    : props.activePanel === 'catalog' ? (
       <IngredientCatalogPanel
         summariesCount={props.summariesCount}
         allAlertsCount={props.allAlertsCount}
@@ -297,17 +348,28 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         visibleActionNeededItems={props.visibleActionNeededItems}
         foodsReadError={props.foodsReadError}
         onRetryFoodsRead={props.onRetryFoodsRead}
+        ingredientsReadError={props.ingredientsReadError}
+        inventoryReadError={props.inventoryReadError}
+        onRetryWorkspaceRead={props.onRetryWorkspaceRead}
+        catalogSearchError={props.catalogSearchError}
+        onRetryCatalogSearch={props.onRetryCatalogSearch}
         onOpenFoodPriorityExpiry={props.openDestroyExpiredOverlay}
         onOpenFoodPriorityShopping={props.openFoodShopping}
         catalogMeasureRef={props.catalogMeasureRef}
-        ScrollableChipRail={props.ScrollableChipRail}
         IngredientWorkspaceIcon={({ name }) => props.renderIcon(name as IngredientWorkspaceIconName)}
         IngredientCatalogCard={props.IngredientCatalogCard}
       />
     ) : props.activePanel === 'inventory' ? (
       <IngredientInventoryPanel
-              operationBanner={props.operationBanner}
+        operationBanner={props.operationBanner}
         summariesCount={props.summariesCount}
+        ingredientsReadError={props.ingredientsReadError}
+        inventoryReadError={props.inventoryReadError}
+        onRetryWorkspaceRead={props.onRetryWorkspaceRead}
+        inventorySearchError={props.inventorySearchError}
+        onRetryInventorySearch={props.onRetryInventorySearch}
+        inventoryOverviewError={props.inventoryOverviewError}
+        onRetryInventoryOverview={props.onRetryInventoryOverview}
         inventorySearch={props.inventorySearch}
         isInventorySearchFetching={props.isInventorySearchFetching}
         onInventorySearchCompositionStart={props.onInventorySearchCompositionStart}
@@ -345,7 +407,9 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
       />
     ) : (
       <IngredientShoppingPanel
-              operationBanner={props.operationBanner}
+        operationBanner={props.operationBanner}
+        shoppingReadError={props.shoppingReadError}
+        onRetryWorkspaceRead={props.onRetryWorkspaceRead}
         shoppingOverview={props.shoppingOverview}
         shoppingFocus={props.shoppingFocus}
         shoppingSearch={props.shoppingSearch}
@@ -361,15 +425,13 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         onShoppingSearchChange={props.setShoppingSearch}
         onShoppingFocusChange={props.setShoppingFocus}
         onOpenShoppingOverlay={() => props.openShoppingOverlay()}
+        onEditShopping={(item) => props.openShoppingOverlay({ shoppingItem: item })}
+        onMarkShoppingPurchasedOnly={(item) => void handleMarkShoppingPurchasedOnly(item).catch(() => undefined)}
+        onDeleteShopping={(card) => setPendingDeleteShoppingCard(card)}
         onOpenInventoryFromShopping={props.openInventoryFromShopping}
         onOpenDetailView={(summary) => props.openDetailView(summary.ingredient.id)}
         onToggleCompletedShopping={() => props.setShowCompletedShopping((current) => !current)}
-        onRestoreShopping={(item) =>
-          void props.onUpdateShoppingItem({
-            itemId: item.id,
-            payload: { done: false, expected_row_version: item.row_version },
-          })
-        }
+        onRestoreShopping={(item) => void handleRestoreShopping(item)}
         IngredientWorkspaceIcon={({ name }) => props.renderIcon(name as IngredientWorkspaceIconName)}
         ShoppingWorkRow={props.ShoppingWorkRow}
         ShoppingHistoryRow={props.ShoppingHistoryRow}
@@ -379,71 +441,84 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
   return (
     <IngredientWorkspaceFrame
       noticeToast={props.noticeToast}
-      mobileQuickBar={{
-        onCreate: props.openCreateView,
-        onInventory: () => props.openInventoryOverlay(),
-        onShopping: () => props.openShoppingOverlay(),
-      }}
       overlays={props.overlays}
     >
       <IngredientHubView
+        isPhoneViewport={props.isPhoneViewport}
         mobileView={
-          <>
-            <IngredientMobileView
-              allAlertsCount={props.allAlertsCount}
-              stockedIngredientCount={props.stockedIngredientCount}
-              pendingShoppingCount={props.pendingShoppingCount}
-              summariesCount={props.summariesCount}
-              catalogSearch={props.catalogSearch}
-              setCatalogSearch={props.setCatalogSearch}
-              mobileIngredientFilter={props.mobileIngredientFilter}
-              setMobileIngredientFilter={props.setMobileIngredientFilter}
-              mobileInventoryEntryFilter={props.mobileInventoryEntryFilter}
-              setMobileInventoryEntryFilter={props.setMobileInventoryEntryFilter}
-              mobileStorageFocus={props.mobileStorageFocus}
-              setMobileStorageFocus={props.setMobileStorageFocus}
-              mobilePriorityRows={props.mobilePriorityRows}
-              foodsReadError={props.foodsReadError}
-              onRetryFoodsRead={props.onRetryFoodsRead}
-              mobilePrioritySummaries={props.mobilePrioritySummaries}
-              mobileFoodStockItems={props.mobileFoodStockItems}
-              mobileStorageCards={props.mobileStorageCards}
-              mobileCatalogSummaries={props.mobileCatalogSummaries}
-              mobileCatalogResetKey={props.mobileCatalogResetKey}
-              mobileShoppingCards={props.mobileShoppingCards}
-              mobileShoppingGroups={props.mobileShoppingGroups}
-              mobileHasCatalogFilters={props.mobileHasCatalogFilters}
-              notificationCenter={props.notificationCenter}
-              openDetailView={props.openDetailView}
-              openInventoryOverlay={props.openInventoryOverlay}
-              openConsumeOverlay={props.openConsumeOverlay}
-              openShoppingOverlay={props.openShoppingOverlay}
-              openDestroyExpiredOverlay={props.openDestroyExpiredOverlay}
-              openCreateView={props.openCreateView}
-              openInventoryFromShopping={props.openInventoryFromShopping}
-              openShoppingIntake={props.openShoppingIntake}
-              openReconciliation={props.openReconciliation}
-              openFoodStockMeal={props.openFoodStockMeal}
-              openFoodStockEditor={props.openFoodStockEditor}
-              openFoodShopping={props.openFoodShopping}
-              onDeleteShoppingItem={props.onDeleteShoppingItem}
-              buildPriorityStatus={props.buildPriorityStatus}
-              buildCatalogStatus={props.buildCatalogStatus}
-              buildInventorySummaryLine={props.buildInventorySummaryLine}
-              buildShoppingReason={props.buildShoppingReason}
-              countDisposableExpiredItems={props.countDisposableExpiredItems}
-              renderStorageIllustration={(storage) => <props.renderStorageIllustration storage={storage} />}
-              renderIcon={(name) => props.renderIcon(name as IngredientWorkspaceIconName)}
-              isUpdatingShopping={props.isUpdatingShopping}
-              isCreatingInventory={props.isCreatingInventory}
-              isCatalogSearchFetching={props.isCatalogSearchFetching}
-              onCatalogSearchCompositionStart={props.onCatalogSearchCompositionStart}
-              onCatalogSearchCompositionEnd={props.onCatalogSearchCompositionEnd}
-              showArchived={props.showArchived}
-              onToggleShowArchived={props.onToggleShowArchived}
-            />
-            {props.mobileDetailPopover}
-          </>
+          props.isPhoneViewport ? (
+            <>
+              <IngredientMobileView
+                allAlertsCount={props.allAlertsCount}
+                stockedIngredientCount={props.stockedIngredientCount}
+                pendingShoppingCount={props.pendingShoppingCount}
+                summariesCount={props.summariesCount}
+                catalogSearch={props.catalogSearch}
+                appliedCatalogSearch={props.appliedCatalogSearch}
+                setCatalogSearch={props.setCatalogSearch}
+                mobileIngredientFilter={props.mobileIngredientFilter}
+                setMobileIngredientFilter={props.setMobileIngredientFilter}
+                mobileInventoryEntryFilter={props.mobileInventoryEntryFilter}
+                setMobileInventoryEntryFilter={props.setMobileInventoryEntryFilter}
+                mobileStorageFocus={props.mobileStorageFocus}
+                setMobileStorageFocus={props.setMobileStorageFocus}
+                mobilePriorityRows={props.mobilePriorityRows}
+                foodsReadError={props.foodsReadError}
+                onRetryFoodsRead={props.onRetryFoodsRead}
+                ingredientsReadError={props.ingredientsReadError}
+                inventoryReadError={props.inventoryReadError}
+                shoppingReadError={props.shoppingReadError}
+                onRetryWorkspaceRead={props.onRetryWorkspaceRead}
+                catalogSearchError={props.catalogSearchError}
+                onRetryCatalogSearch={props.onRetryCatalogSearch}
+                inventoryOverviewError={props.inventoryOverviewError}
+                onRetryInventoryOverview={props.onRetryInventoryOverview}
+                mobilePrioritySummaries={props.mobilePrioritySummaries}
+                mobileFoodStockItems={props.mobileFoodStockItems}
+                mobileStorageCards={props.mobileStorageCards}
+                mobileCatalogSummaries={props.mobileCatalogSummaries}
+                mobileCatalogResetKey={props.mobileCatalogResetKey}
+                mobileShoppingCards={props.mobileShoppingCards}
+                mobileShoppingGroups={props.mobileShoppingGroups}
+                completedShoppingCards={props.completedShoppingCards}
+                showCompletedShopping={props.showCompletedShopping}
+                onToggleCompletedShopping={() => props.setShowCompletedShopping((current) => !current)}
+                onRestoreShopping={handleRestoreShopping}
+                onMarkShoppingPurchasedOnly={handleMarkShoppingPurchasedOnly}
+                mobileHasCatalogFilters={props.mobileHasCatalogFilters}
+                notificationCenter={props.notificationCenter}
+                openDetailView={props.openDetailView}
+                openInventoryOverlay={props.openInventoryOverlay}
+                openConsumeOverlay={props.openConsumeOverlay}
+                openShoppingOverlay={props.openShoppingOverlay}
+                openDestroyExpiredOverlay={props.openDestroyExpiredOverlay}
+                openCreateView={props.openCreateView}
+                openInventoryFromShopping={props.openInventoryFromShopping}
+                openShoppingIntake={props.openShoppingIntake}
+                openReconciliation={props.openReconciliation}
+                openFoodStockMeal={props.openFoodStockMeal}
+                openFoodStockEditor={props.openFoodStockEditor}
+                openFoodShopping={props.openFoodShopping}
+                onDeleteShoppingItem={props.onDeleteShoppingItem}
+                onShoppingActionError={props.onShoppingActionError}
+                buildPriorityStatus={props.buildPriorityStatus}
+                buildCatalogStatus={props.buildCatalogStatus}
+                buildInventorySummaryLine={props.buildInventorySummaryLine}
+                buildShoppingReason={props.buildShoppingReason}
+                countDisposableExpiredItems={props.countDisposableExpiredItems}
+                renderStorageIllustration={(storage) => <props.renderStorageIllustration storage={storage} />}
+                renderIcon={(name) => props.renderIcon(name as IngredientWorkspaceIconName)}
+                isUpdatingShopping={props.isUpdatingShopping}
+                isCreatingInventory={props.isCreatingInventory}
+                isCatalogSearchFetching={props.isCatalogSearchFetching}
+                onCatalogSearchCompositionStart={props.onCatalogSearchCompositionStart}
+                onCatalogSearchCompositionEnd={props.onCatalogSearchCompositionEnd}
+                showArchived={props.showArchived}
+                onToggleShowArchived={props.onToggleShowArchived}
+              />
+              {props.mobileDetailPopover}
+            </>
+          ) : null
         }
         workspaceMetrics={props.workspaceMetrics}
         desktopActions={props.desktopActions}
@@ -451,6 +526,24 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         activePanel={props.activePanel}
         onPanelChange={props.openWorkspacePanel}
         activePanelContent={activePanelContent}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteShoppingCard)}
+        title="确认删除待买内容"
+        description={
+          pendingDeleteShoppingCard
+            ? `删除后将从采购清单移除“${pendingDeleteShoppingCard.title}”，不会改动已有库存。`
+            : ''
+        }
+        confirmLabel="确认删除"
+        cancelLabel="保留"
+        closeLabel="关闭"
+        tone="danger"
+        isSubmitting={Boolean(props.isUpdatingShopping)}
+        rootClassName="ingredient-workspace-overlay-root"
+        onConfirm={() => void confirmDeleteDesktopShopping()}
+        onCancel={() => setPendingDeleteShoppingCard(null)}
       />
     </IngredientWorkspaceFrame>
   );

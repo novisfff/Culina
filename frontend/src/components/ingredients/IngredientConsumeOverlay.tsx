@@ -1,6 +1,6 @@
 import type { CSSProperties, FormEvent } from 'react';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton, Badge, FormActions, QuantityUnitField, WorkspaceModal } from '../ui-kit';
+import { ActionButton, Badge, FormActions, OperationLoadingOverlay, QuantityUnitField, WorkspaceModal } from '../ui-kit';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import type { IngredientSummaryViewModel } from './workspaceModel';
 import type { ConsumeQuickPreset } from './consumeQuickHelpers';
@@ -34,6 +34,7 @@ type IngredientConsumeOverlayProps = {
   updateConsumeQuantityInput: (value: string) => void;
   submitConsume: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   isConsumingInventory?: boolean;
+  errorMessage?: string | null;
 };
 
 export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
@@ -52,6 +53,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
       closeAriaLabel="关闭"
       className="consume-quick-modal"
       onClose={props.closeOverlay}
+      busy={Boolean(props.isConsumingInventory)}
       footerInfo={
         <div className="consume-quick-footer-summary">
           <span>本次将记录用量</span>
@@ -82,8 +84,26 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
         />
       }
     >
-      <form id={consumeFormId} className="consume-quick-form" onSubmit={(event) => void props.submitConsume(event)}>
+      <form
+        id={consumeFormId}
+        className={[
+          'consume-quick-form',
+          'ui-operation-loading-host',
+          props.isConsumingInventory ? 'is-busy' : '',
+        ].filter(Boolean).join(' ')}
+        aria-busy={Boolean(props.isConsumingInventory)}
+        onSubmit={(event) => void props.submitConsume(event)}
+      >
+        <OperationLoadingOverlay
+          active={Boolean(props.isConsumingInventory)}
+          title="正在记录用量"
+        />
         <div className="consume-quick-scroll">
+          {props.errorMessage ? (
+            <div className="ingredient-overlay-inline-error" role="alert">
+              {props.errorMessage}
+            </div>
+          ) : null}
           <section className="ingredients-restock-identity-card ingredients-consume-identity-card">
             <div className="ingredients-restock-identity-media">
               <MediaWithPlaceholder

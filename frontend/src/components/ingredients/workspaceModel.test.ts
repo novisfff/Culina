@@ -1334,6 +1334,22 @@ describe('ingredient workspace model', () => {
       totalBatches: refrigeratedGroup?.totalBatches,
       alertCount: refrigeratedGroup?.alertCount,
     });
+
+    const customSummaries = buildIngredientSummaries({
+      ingredients: [
+        {
+          ...ingredients[0],
+          id: 'ingredient-custom-storage',
+          name: '橄榄油',
+          default_storage: '阴凉柜',
+        },
+      ],
+      inventoryItems: [],
+      recipes,
+      referenceDate: '2026-03-20',
+    });
+    const customOverview = buildInventoryStorageOverview(customSummaries);
+    expect(customOverview.find((item) => item.key === '阴凉柜')?.ingredientCount).toBe(1);
   });
 
   it('builds expiry badge copy for overdue, today and upcoming inventory', () => {

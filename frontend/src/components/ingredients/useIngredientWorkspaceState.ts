@@ -116,7 +116,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
       : 'all'
   );
   const [inventoryQuickFilter, setInventoryQuickFilter] = useState<InventoryQuickFilter>('all');
-  const [inventoryStorageFocus, setInventoryStorageFocus] = useState<InventoryStorageFocus>('冷藏');
+  const [inventoryStorageFocus, setInventoryStorageFocus] = useState<InventoryStorageFocus>('all');
   const [inventorySortMode, setInventorySortMode] = useState<InventorySortMode>('default');
   const [shoppingSearch, setShoppingSearch] = useState('');
   const [shoppingFocus, setShoppingFocus] = useState<ShoppingCardFocus>('all');
@@ -209,7 +209,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
       setInventoryQuickFilter('all');
       setInventoryEntryFilter('all');
       setInventorySourceFilter('all');
-      setInventoryStorageFocus('冷藏');
+      setInventoryStorageFocus('all');
     }
     if (panel === 'catalog') {
       setCatalogStatusFilter('all');
@@ -223,7 +223,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
     setInventoryQuickFilter(filter);
     setInventoryEntryFilter('all');
     setInventorySourceFilter('all');
-    setInventoryStorageFocus('冷藏');
+    setInventoryStorageFocus('all');
     setActivePanel('inventory');
     setWorkspaceView('hub');
   }
