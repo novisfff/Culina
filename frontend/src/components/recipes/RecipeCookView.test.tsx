@@ -163,7 +163,9 @@ describe('RecipeCookView desktop status placement', () => {
     expect(within(header!).getByText('缺少 1 项食材')).toBeInTheDocument();
     expect(within(header!).getByText('已恢复进度')).toBeInTheDocument();
     expect(sidePanel?.querySelector('.recipe-cook-status-desktop')).toBeNull();
-    expect(sidePanel?.querySelectorAll('.recipe-cook-status-mobile')).toHaveLength(2);
+    expect(sidePanel?.querySelectorAll('.recipe-cook-status-mobile')).toHaveLength(0);
+    expect(view.container.querySelector('.recipe-cook-mobile-nav')).toBeNull();
+    expect(view.container.querySelectorAll('.recipe-cook-step-actions')).toHaveLength(1);
 
     await userEvent.click(within(header!).getByRole('button', { name: '去采购' }));
     expect(openShoppingDialog).toHaveBeenCalledWith(props.activeCookCard);
@@ -182,7 +184,7 @@ describe('RecipeCookView desktop status placement', () => {
     expect(resetActiveCookSession).toHaveBeenCalledTimes(1);
   });
 
-  it('uses a single exit button, avoids nested main landmarks, and exposes 3 mobile tabs including all steps', async () => {
+  it('mounts only mobile status cards, 3 mobile tabs, and a single step-action bar on phone viewports', async () => {
     const recipe = {
       ...makeRecipe(),
       steps: [
@@ -191,21 +193,39 @@ describe('RecipeCookView desktop status placement', () => {
       ],
     };
     const exitCookMode = vi.fn();
-    const view = render(
-      <RecipeCookView
-        {...makeProps({
-          activeCookCard: makeCard(recipe),
-          cookSteps: recipe.steps,
-          currentCookStep: recipe.steps[0]!,
-          exitCookMode,
-        })}
-      />,
-    );
+    const openShoppingDialog = vi.fn();
+    const resetActiveCookSession = vi.fn();
+    const props = makeProps({
+      isPhoneViewport: true,
+      activeCookCard: makeCard(recipe),
+      cookSteps: recipe.steps,
+      currentCookStep: recipe.steps[0]!,
+      exitCookMode,
+      wasCookSessionRestored: true,
+      cookPreview: {
+        recipe_id: 'recipe-1',
+        preview_items: [],
+        shortages: [{
+          ingredient_id: 'ingredient-pepper',
+          ingredient_name: '青椒',
+          required_quantity: 1,
+          available_quantity: 0,
+          missing_quantity: 1,
+          unit: '个',
+        }],
+      },
+      openShoppingDialog,
+      resetActiveCookSession,
+    });
+    const view = render(<RecipeCookView {...props} />);
 
     expect(view.container.querySelector('main')).toBeNull();
     expect(view.container.querySelector('section.recipe-cook-page')).not.toBeNull();
     expect(view.container.querySelectorAll('.recipe-cook-header .recipe-cook-exit-btn')).toHaveLength(1);
     expect(view.getAllByRole('button', { name: /退出烹饪/ })).toHaveLength(1);
+    expect(view.container.querySelector('.recipe-cook-header-status')).toBeNull();
+    expect(view.container.querySelectorAll('.recipe-cook-status-mobile')).toHaveLength(2);
+    expect(view.container.querySelectorAll('.recipe-cook-step-actions')).toHaveLength(1);
 
     const mobileTabs = view.container.querySelectorAll('.recipe-cook-mobile-tab');
     expect(mobileTabs).toHaveLength(3);
@@ -213,6 +233,9 @@ describe('RecipeCookView desktop status placement', () => {
 
     await userEvent.click(mobileTabs[2]!);
     expect(view.container.querySelector('.recipe-cook-step-overview-list')).not.toBeNull();
+
+    await userEvent.click(view.getByRole('button', { name: '去采购' }));
+    expect(openShoppingDialog).toHaveBeenCalledWith(props.activeCookCard);
   });
 
   it('renders accessible numeric custom timer steppers and quick picks instead of a 120-button wheel', async () => {

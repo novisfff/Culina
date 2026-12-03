@@ -636,8 +636,8 @@ describe('MealLogWorkspace photo-first timeline', () => {
   });
 
   it('wires foods prop through App history mount for cover fallback', () => {
-    const appSource = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8');
-    expect(appSource).toMatch(/<AppMealLogWorkspaceRoute[\s\S]*foods=\{foods\}/);
+    const compositionSource = readFileSync(resolve(__dirname, '../../app/AppWorkspaceRouteComposition.tsx'), 'utf8');
+    expect(compositionSource).toMatch(/<AppMealLogWorkspaceRoute[\s\S]*foods=\{queries\.foods\}/);
   });
 
   it('renders load-more meal history control on desktop and mobile with total count and retry', async () => {

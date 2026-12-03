@@ -61,6 +61,7 @@ export function EatCookTaskBody(props: {
   onResumePromptChange?: (open: boolean) => void;
   /** Authenticated user+family scope for v3 cook session persistence. */
   sessionScope?: { userId: string; familyId: string } | null;
+  isPhoneViewport?: boolean;
 }) {
   const cards = useMemo(
     () => buildRecipeCards(props.recipes, props.ingredients, props.inventoryItems, props.mealLogs, props.foods, props.inventoryStates ?? []),
@@ -185,6 +186,7 @@ export function EatCookTaskBody(props: {
         onCompleted={() => props.onCompleted()}
         onClose={props.onClose}
         cook={{
+          isPhoneViewport: props.isPhoneViewport,
           activeCookCard: cookState.activeCookCard,
           cookSession: cookState.cookSession,
           cookSteps: cookState.cookSteps,

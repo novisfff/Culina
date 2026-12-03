@@ -92,28 +92,18 @@ function App() {
     taskKind: navigation.state.eat.task?.kind,
     familyView: navigation.state.family.view,
   });
+  const workspaceQueries = useAppWorkspaceQueries({
+    navigationState: navigation.state,
+    isAuthenticated: workspaceQueriesAuthenticated,
+    isOwner: membership?.role === 'Owner',
+    foodPlanWeekRange,
+  });
   const {
-    familyQuery,
-    membersQuery,
-    ingredientsQuery,
-    inventoryQuery,
-    inventoryStatesQuery,
-    shoppingQuery,
     inventoryOperationsQuery,
-    recipesQuery,
     foodPlanQuery,
-    foodPlanDetailQuery,
-    foodScenesQuery,
     foodRecommendationsQuery,
-    foodsQuery,
-    mealLogsQuery,
-    needsMealLogDetailFallback,
-    mealLogDetailQuery,
-    mealLogDetail,
-    mealInsightsQuery,
     activityLogsQuery,
     activityHighlightsQuery,
-    aiConversationsQuery,
     activeMealRecordOperations,
     isShellBootLoading,
     isBootLoading: isWorkspaceBootLoading,
@@ -124,33 +114,15 @@ function App() {
     inventoryItems,
     inventoryStates,
     shoppingItems,
-    doneShoppingTotalCount,
-    hasMoreDoneShopping,
-    isLoadingMoreDoneShopping,
-    loadMoreDoneShoppingError,
-    loadMoreDoneShopping,
     inventoryOperations,
     recipes,
     foodPlanItems,
     foodPlanDetail,
-    foodScenes,
     foods,
     foodRecommendations,
     mealLogs,
-    mealLogsTotalCount,
-    hasMoreMealLogs,
-    isLoadingMoreMealLogs,
-    loadMoreMealLogsError,
-    loadMoreMealLogs,
-    mealInsights,
-    aiConversations,
     family,
-  } = useAppWorkspaceQueries({
-    navigationState: navigation.state,
-    isAuthenticated: workspaceQueriesAuthenticated,
-    isOwner: membership?.role === 'Owner',
-    foodPlanWeekRange,
-  });
+  } = workspaceQueries;
   const appNotifications = useAppNotifications({
     background: aiImageJobMonitor,
   });
@@ -265,52 +237,27 @@ function App() {
     }
   }, [sessionBootKey, authLoading, isWorkspaceBootLoading]);
 
+  const mutations = useAppMutations();
   const {
-    createIngredientMutation,
-    updateIngredientMutation,
-    transitionIngredientTrackingModeMutation,
-    archiveIngredientMutation,
-    restoreIngredientMutation,
-    createInventoryMutation,
-    upsertInventoryStateMutation,
     snoozeStateExpiryAlertMutation,
     correctStateExpiryDateMutation,
     setInventoryStateAbsentMutation,
-    consumeInventoryMutation,
     disposeExpiredInventoryMutation,
     snoozeInventoryExpiryAlertsMutation,
     correctInventoryExpiryDateMutation,
     createShoppingMutation,
-    updateShoppingMutation,
-    deleteShoppingMutation,
     submitShoppingIntakeMutation,
     submitInventoryReconciliationMutation,
     revertInventoryOperationMutation,
-    createRecipeMutation,
-    updateRecipeMutation,
-    deleteRecipeMutation,
-    archiveRecipeMutation,
-    restoreRecipeMutation,
     cookRecipeMutation,
-    previewCookRecipeMutation,
-    revertRecipeCookLogMutation,
     createFoodPlanItemMutation,
     updateFoodPlanItemMutation,
     deleteFoodPlanItemMutation,
-    createFoodSceneMutation,
-    updateFoodSceneMutation,
-    deleteFoodSceneMutation,
-    createFoodMutation,
-    updateFoodMutation,
-    toggleFavoriteMutation,
-    archiveFoodMutation,
-    restoreFoodMutation,
     updateMealMutation,
     recordMealMutation,
-    updateMealCompositionMutation,
     revertMealRecordMutation,
     completeFoodPlanItemMutation,
-  } = useAppMutations();
+  } = mutations;
 
   const mealRecordResultState = useMealRecordResultState({
     activeOperations: activeMealRecordOperations,
@@ -407,46 +354,7 @@ function App() {
 
   const openShoppingIntake = (args?: { selectedItemId?: string }) => shoppingIntakeState.openShoppingIntake(args?.selectedItemId);
 
-  const {
-    overlayMode: familyOverlayMode,
-    setOverlayMode: setFamilyOverlayMode,
-    inviteForm,
-    setInviteForm,
-    profileForm,
-    setProfileForm,
-    memberEditForm,
-    setMemberEditForm,
-    passwordForm,
-    setPasswordForm,
-    familyForm,
-    setFamilyForm,
-    inviteFormError,
-    passwordFormError,
-    familyFormError,
-    profileFormError,
-    memberEditFormError,
-    memberLifecycleError,
-    resetPasswordResult,
-    openMemberEdit,
-    submitInvite,
-    submitProfile,
-    submitMemberEdit,
-    disableMember,
-    enableMember,
-    removeMember,
-    transferOwnership,
-    resetMemberPassword,
-    submitPassword,
-    submitFamily,
-    isCreatingMember,
-    isUpdatingProfile,
-    isUpdatingMember,
-    isMutatingMemberLifecycle,
-    isUpdatingPassword,
-    isUpdatingFamily,
-    profileImageControls,
-    familyImageControls,
-  } = useFamilySettingsState({
+  const familySettings = useFamilySettingsState({
     user,
     membership,
     family,
@@ -454,6 +362,10 @@ function App() {
     isOwner: membership?.role === 'Owner',
     showNotice,
   });
+  const {
+    setOverlayMode: setFamilyOverlayMode,
+    memberEditForm,
+  } = familySettings;
 
   const {
     openIngredientsCatalog,
@@ -486,40 +398,7 @@ function App() {
     setSelectedRecipePlanDate(foodPlanDetail.plan_date);
   }, [foodPlanDetail, navigation.state.eat.task]);
 
-  const {
-    homePlanDetailItem,
-    homePlanDetailFood,
-    homePlanAddFood,
-    homePlanAddFoodOptions,
-    currentUser,
-    isOwner,
-    inventoryAlerts,
-    recentMeals,
-    editingMember,
-    headerName,
-    sidebarFamilyName,
-    sidebarLocation,
-    sidebarMotto,
-    sidebarMemberLabel,
-    sidebarActivityLabel,
-    sidebarUserMeta,
-    sidebarUserNote,
-    today,
-    homeEligibleInventoryActionGroups,
-    homeInventoryActionGroups,
-    dashboardStats,
-    dashboardRecommendationItems,
-    desktopRecommendations,
-    mobileRecommendations,
-    dashboardPlanDays,
-    selectedDashboardPlanDay,
-    selectedDashboardPlanDateLabel,
-    homeHighlightsViewModel,
-    homeRequiredActions,
-    hasMoreHomeActions,
-    homeRecommendationsState,
-    homeWeekPlanState,
-  } = useAppHomeViewModel({
+  const homeViewModel = useAppHomeViewModel({
     isHomeActive: navigation.state.primaryTab === 'home',
     user,
     membershipRole: membership?.role,
@@ -566,6 +445,29 @@ function App() {
     inventoryReadState: homeInventoryReadState,
     businessDateKey: homeBusinessDateKey,
   });
+  const {
+    homePlanDetailItem,
+    homePlanDetailFood,
+    homePlanAddFood,
+    homePlanAddFoodOptions,
+    currentUser,
+    isOwner,
+    editingMember,
+    headerName,
+    sidebarFamilyName,
+    sidebarLocation,
+    sidebarMotto,
+    sidebarMemberLabel,
+    sidebarActivityLabel,
+    sidebarUserMeta,
+    sidebarUserNote,
+    today,
+    homeEligibleInventoryActionGroups,
+    homeInventoryActionGroups,
+    dashboardPlanDays,
+    selectedDashboardPlanDay,
+    selectedDashboardPlanDateLabel,
+  } = homeViewModel;
 
   const familyActivityQuery = {
     data: activityLogsQuery.data,
@@ -577,13 +479,7 @@ function App() {
     },
   };
 
-  const {
-    currentUserRecentLogs,
-    familyOwnerMember,
-    familyHeroImageUrl,
-    familyStatCards,
-    activityPhase: familyActivityPhase,
-  } = useAppFamilyViewModel({
+  const familyViewModel = useAppFamilyViewModel({
     activityQuery: familyActivityQuery,
     user,
     membership,
@@ -852,11 +748,10 @@ function App() {
   }
   const isInitialWorkspaceLoading = !hasBooted && isWorkspaceBootLoading;
 
-  const routeContext = { navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members, foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, needsMealLogDetailFallback, mealLogDetailQuery, mealLogDetail, mealLogsFetching: mealLogsQuery.isFetching, mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation, updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation, updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport, mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations, dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions, foodRecommendations, homeRecommendationsState, homeWeekPlanState, homeHighlightsViewModel, selectedDashboardPlanDay, selectedPlanSummary, homeBusinessDateKey, recordMeal: (payload: any) => recordMealMutation.mutateAsync(payload), loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation, startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog, openHomePlanAddEmptyDialog, openHomePlanDetail, handleOpenActionGroup, openIngredientsCatalog, openIngredientShopping, openFoodShopping: openHomeFoodShoppingDialog, openIngredientCreate, openIngredientPriority, openShoppingIntake, openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, retryHomeRecommendations, retryHomeFoodPlan, openReconciliation, foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen, user, membership, family, familyQuery, familyQueryError: familyQuery.error, currentUser, familyHeroImageUrl, familyStatCards, currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner, editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm, isCreatingMember, isUpdatingProfile, isUpdatingMember, isMutatingMemberLifecycle, isUpdatingPassword, isUpdatingFamily, inviteFormError, passwordFormError, familyFormError, profileFormError, memberEditFormError, memberLifecycleError, resetPasswordResult, profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation, sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode, setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit, submitInvite, submitProfile, submitMemberEdit, disableMember, enableMember, removeMember, transferOwnership, resetMemberPassword, submitPassword, submitFamily, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect };
-  Object.assign(routeContext, { handleLogout, showNotice, ingredientsQuery, inventoryQuery, inventoryStatesQuery, shoppingQuery, inventoryStates, shoppingItems, doneShoppingTotalCount, hasMoreDoneShopping, isLoadingMoreDoneShopping, loadMoreDoneShoppingError, loadMoreDoneShopping, recentMeals, mealLogsTotalCount, hasMoreMealLogs, isLoadingMoreMealLogs, loadMoreMealLogsError, loadMoreMealLogs, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery, dashboardPlanDays, previewCookRecipeMutation, revertRecipeCookLogMutation, businessDateKey, updateShoppingMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation, openOperationHistory, recentBannerOperation, handleRevertInventoryOperation, ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation, updateIngredientMutation, transitionIngredientTrackingModeMutation, archiveIngredientMutation, restoreIngredientMutation, archiveFoodMutation, restoreFoodMutation, archiveRecipeMutation, restoreRecipeMutation, createInventoryMutation, upsertInventoryStateMutation, snoozeStateExpiryAlertMutation, correctStateExpiryDateMutation, setInventoryStateAbsentMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation });
   return (
     <AppShell
       activeTab={navigation.state.primaryTab}
+      isPhoneViewport={isPhoneViewport}
       sidebarCollapsed={sidebarCollapsed}
       familyName={sidebarFamilyName}
       familyMotto={sidebarMotto}
@@ -885,8 +780,6 @@ function App() {
       {authRecoveryError && (
         <AuthRecoveryNotice error={authRecoveryError} busy={isAuthRecovering} onRetry={() => void retrySession()} />
       )}
-      {/* routes={{...}} is owned by AppWorkspaceRouteComposition. */}
-      {/* <AppMealLogWorkspaceRoute foods={foods} /> and upsertInventoryState={(ingredientId, payload) are wired in the route composition. */}
       {isInitialWorkspaceLoading ? (
         <PageLoadingState
           title="家庭厨房"
@@ -926,10 +819,80 @@ function App() {
           )}
         >
           <AppWorkspaceRouteComposition
-            context={routeContext}
-            inventoryRevertPending={revertInventoryOperationMutation.isPending}
-            homeInventoryReadState={homeInventoryReadState}
-            onRetryHomeInventory={() => void retryHomeInventory()}
+            navigation={navigation}
+            shell={{
+              isPhoneViewport,
+              mobileNotificationCenter,
+              resolveDashboardAssetUrl,
+              showNotice,
+              openGlobalSearch: () => setGlobalSearchOpen(true),
+              handleLogout,
+            }}
+            session={{
+              user,
+              membership,
+              currentUser,
+              isOwner,
+            }}
+            queries={workspaceQueries}
+            mutations={mutations}
+            mealRecord={{
+              resultState: mealRecordResultState,
+              loadMealCandidates,
+            }}
+            home={{
+              viewModel: homeViewModel,
+              selectedPlanSummary,
+              homeBusinessDateKey,
+              homeInventoryReadState,
+              onRetryHomeInventory: () => void retryHomeInventory(),
+              showNextDesktopRecommendations,
+              showNextMobileRecommendation,
+              startRecommendedRecipe,
+              setSelectedDashboardPlanDate,
+              openHomePlanAddDialog,
+              openHomePlanAddEmptyDialog,
+              openHomePlanDetail,
+              handleOpenActionGroup,
+              openIngredientsCatalog,
+              openIngredientShopping,
+              openFoodShopping: openHomeFoodShoppingDialog,
+              openIngredientCreate,
+              openIngredientPriority,
+              openShoppingIntake,
+              openFamilyActivity,
+              openFoodPlanWeek,
+              retryHomeHighlights,
+              retryHomeRecommendations,
+              retryHomeFoodPlan,
+              openReconciliation,
+              foodPlanWeekNavigation,
+            }}
+            eat={{
+              foodPlanWeekRange,
+              foodPlanNavigationRequest,
+              foodPlanWeekNavigation,
+              startRecipeCook,
+              startCookWithFood,
+              cookResumePromptOpen,
+              setCookResumePromptOpen,
+            }}
+            ingredients={{
+              ingredientNavigationRequest,
+              consumeIngredientNavigationRequest,
+              recentBannerOperation,
+              inventoryRevertPending: revertInventoryOperationMutation.isPending,
+              openShoppingIntake,
+              openReconciliation,
+              openOperationHistory,
+              handleRevertInventoryOperation,
+            }}
+            family={{
+              viewModel: familyViewModel,
+              editingMember,
+              familyActivityQuery,
+              settings: familySettings,
+            }}
           />
         </Suspense>
       )}

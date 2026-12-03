@@ -106,6 +106,7 @@ export function buildEatTaskBodies(args: {
   onViewMealLog?: (mealLogId: string) => void;
   onCookResumePromptChange?: (open: boolean) => void;
   sessionScope?: { userId: string; familyId: string } | null;
+  isPhoneViewport?: boolean;
 }): {
   foodTaskContent?: ReactNode;
   recipeTaskContent?: ReactNode;
@@ -253,6 +254,7 @@ export function buildEatTaskBodies(args: {
           onViewMealLog={args.onViewMealLog}
           onResumePromptChange={args.onCookResumePromptChange}
           sessionScope={args.sessionScope ?? null}
+          isPhoneViewport={args.isPhoneViewport}
         />
       ),
     };
