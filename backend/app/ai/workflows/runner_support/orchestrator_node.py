@@ -10,11 +10,11 @@ from app.ai.skills import SkillContext, SkillResult
 from app.ai.workflows.orchestrator import WorkspaceOrchestratorAgent
 from app.ai.workflows.runner_support.orchestrator_context import OrchestratorContextBuilder
 from app.ai.workflows.runner_support.orchestrator_next_state import OrchestratorNextStateResolver
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.models.domain import AIApprovalRequest, AIConversation
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 
 class OrchestratorNode:

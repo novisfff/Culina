@@ -34,7 +34,7 @@ from app.services.ai_operations.run_cancellation import (
 )
 from app.services.media import active_media_asset_condition
 
-logger = logging.getLogger("app.ai.workflows.runner")
+logger = logging.getLogger("app.ai.harness.workspace_runner")
 
 
 @dataclass
@@ -417,7 +417,7 @@ class UserMessagePreparer:
             feature_key="ai_workspace_chat",
             intent="",
             input_summary=message_summary[:255],
-            context_summary={"graph": {"runtime": "langgraph", "threadId": conversation_id}},
+            context_summary={"harness": {"runtime": "agent_loop", "threadId": conversation_id}},
             output_summary="",
             status="running",
             model=model,

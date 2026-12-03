@@ -115,9 +115,9 @@ class AIApplicationService:
         attachments: list[dict[str, Any]] | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> dict[str, Any]:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
-        return WorkspaceGraphRunner(self).invoke_user_message(
+        return WorkspaceHarnessRunner(self).invoke_user_message(
             family_id=family_id,
             user_id=user_id,
             message=message,
@@ -146,9 +146,9 @@ class AIApplicationService:
         discard_history_on_terminal: bool = False,
         emit_timeline_prelude: bool = False,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
-        return WorkspaceGraphRunner(self).stream_user_message(
+        return WorkspaceHarnessRunner(self).stream_user_message(
             family_id=family_id,
             user_id=user_id,
             message=message,
@@ -579,9 +579,9 @@ class AIApplicationService:
             run_id=run_id,
         )
         if draft_resolution is not None:
-            from app.ai.workflows.runner import WorkspaceGraphRunner
+            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
-            return WorkspaceGraphRunner(self)._chat_response(
+            return WorkspaceHarnessRunner(self)._chat_response(
                 draft_resolution.conversation_id,
                 draft_resolution.run_id,
             )
@@ -644,7 +644,7 @@ class AIApplicationService:
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
         viewer_capabilities: DraftContractCapabilities | None = None,
     ) -> dict[str, Any]:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
         self._require_conversation(
             family_id=family_id,
@@ -660,7 +660,7 @@ class AIApplicationService:
                 approval_id=approval_id,
                 capabilities=viewer_capabilities,
             )
-        return WorkspaceGraphRunner(self).apply_approval_decision_fast(
+        return WorkspaceHarnessRunner(self).apply_approval_decision_fast(
             family_id=family_id,
             user_id=user_id,
             conversation_id=conversation_id,
@@ -686,7 +686,7 @@ class AIApplicationService:
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
         viewer_capabilities: DraftContractCapabilities | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
         self._require_conversation(
             family_id=family_id,
@@ -702,7 +702,7 @@ class AIApplicationService:
                 approval_id=approval_id,
                 capabilities=viewer_capabilities,
             )
-        return WorkspaceGraphRunner(self).stream_resume_approval(
+        return WorkspaceHarnessRunner(self).stream_resume_approval(
             family_id=family_id,
             user_id=user_id,
             conversation_id=conversation_id,
@@ -725,7 +725,7 @@ class AIApplicationService:
         text: str | None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> dict[str, Any]:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
         self._require_conversation(
             family_id=family_id,
@@ -733,7 +733,7 @@ class AIApplicationService:
             conversation_id=conversation_id,
             capability="contribute",
         )
-        return WorkspaceGraphRunner(self).resume_human_input(
+        return WorkspaceHarnessRunner(self).resume_human_input(
             family_id=family_id,
             user_id=user_id,
             conversation_id=conversation_id,
@@ -754,7 +754,7 @@ class AIApplicationService:
         text: str | None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
         self._require_conversation(
             family_id=family_id,
@@ -762,7 +762,7 @@ class AIApplicationService:
             conversation_id=conversation_id,
             capability="contribute",
         )
-        return WorkspaceGraphRunner(self).stream_resume_human_input(
+        return WorkspaceHarnessRunner(self).stream_resume_human_input(
             family_id=family_id,
             user_id=user_id,
             conversation_id=conversation_id,

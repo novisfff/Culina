@@ -25,7 +25,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 self.assertEqual(run.conversation_id, data["conversation_id"])
 
         def test_workspace_graph_persists_all_drafts_from_single_skill_result(self) -> None:
-            from app.ai.workflows.runner import WorkspaceGraphRunner
+            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
             with self.SessionLocal() as db:
                 service = AIApplicationService(db, provider=FakeChatProvider())
@@ -173,7 +173,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 assert assistant_message is not None
                 observed_at = datetime(2026, 6, 16, 1, 46, 15)
 
-                WorkspaceGraphRunner(service).assistant_result_persister.persist(
+                WorkspaceHarnessRunner(service).assistant_result_persister.persist(
                     {
                         "family_id": self.family.id,
                         "user_id": self.user.id,

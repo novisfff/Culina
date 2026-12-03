@@ -139,18 +139,30 @@ def test_stale_worker_cannot_append_visible_timeline(db):
     assert db.get(AIMessage, message_id).content == ''
 
 
-def test_stale_checkpoint_writer_is_fenced(db):
-    from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
-    from app.models.domain import AIRunExecutionLease, AIGraphWrite
+def test_stale_suspended_state_writer_is_fenced(db):
+    from app.ai.harness.workspace_state import persist_suspended_run_state
+    from app.models.domain import AIAgentRun, AIRunExecutionLease
     lease = claim(db)
     db.commit()
-    saver = SQLAlchemyCheckpointSaver(db)
-    saver.execution_lease = lease
-    db.get(AIRunExecutionLease, lease.run_id).fencing_token += 1
-    db.commit()
-    with pytest.raises(api().ExecutionLeaseLost):
-        saver.put_writes({'configurable': {'thread_id': 'conversation-service', 'checkpoint_id': 'old'}}, [('status', 'completed')], 'old-task')
-    assert db.scalar(select(AIGraphWrite)) is None
+    fence = api().ExecutionFence(db, lease)
+    fence.install()
+    try:
+        db.get(AIRunExecutionLease, lease.run_id).fencing_token += 1
+        db.commit()
+        with pytest.raises(api().ExecutionLeaseLost):
+            persist_suspended_run_state(
+                db,
+                family_id="family-service",
+                run_id=lease.run_id,
+                state={"status": "completed"},
+                next_node="approval_interrupt",
+            )
+        db.rollback()
+    finally:
+        fence.remove()
+    run = db.get(AIAgentRun, lease.run_id)
+    assert run is not None
+    assert "workflowState" not in (run.execution_state or {})
 
 
 def test_provider_guard_is_per_invocation_including_nested_dispatch(db):
@@ -256,28 +268,34 @@ def test_invalid_lease_timing_is_rejected(settings):
         Settings(_env_file=None, **settings)
 
 
-def test_shared_sqlite_checkpoint_read_cannot_rollback_worker_transaction(db):
+def test_shared_sqlite_suspended_state_read_cannot_rollback_worker_transaction(db):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
-    from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
+    from app.ai.harness.workspace_state import load_suspended_run_state
     from app.models.domain import Family
     lease = claim(db)
     db.commit()
-    saver = SQLAlchemyCheckpointSaver(db)
     started, finished = Event(), Event()
     fence = api().ExecutionFence(db, lease)
     fence.install()
 
-    def read_checkpoint():
+    def read_state():
         started.set()
-        saver.get_tuple({'configurable': {'thread_id': 'conversation-service'}})
+        with api().shared_sqlite_lock(db):
+            with Session(db.get_bind()) as read_db:
+                load_suspended_run_state(
+                    read_db,
+                    family_id="family-service",
+                    conversation_id="conversation-service",
+                    run_id=lease.run_id,
+                )
         finished.set()
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
             db.get(Family, 'family-service').name = 'must-survive-checkpoint-read'
             db.flush()
-            future = pool.submit(read_checkpoint)
+            future = pool.submit(read_state)
             assert started.wait(timeout=2)
             assert not finished.wait(timeout=0.05)
             db.commit()

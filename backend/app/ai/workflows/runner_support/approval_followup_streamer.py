@@ -23,7 +23,7 @@ from app.ai.workflows.runner_support.message_parts import (
     result_cards_from_parts,
     text_message_part,
 )
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.utils import utcnow
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
@@ -36,7 +36,7 @@ from app.services.ai_operations.run_cancellation import (
 )
 from app.services.ai_timeline import AITimelineService
 
-logger = logging.getLogger("app.ai.workflows.runner")
+logger = logging.getLogger("app.ai.harness.workspace_runner")
 
 
 def _elapsed_ms(started_at: float) -> int:

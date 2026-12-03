@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.ai.errors import ApprovalRequired
-from app.ai.workflows.checkpoint import _SQLITE_CHECKPOINT_LOCK
-from app.ai.workflows.runner import WorkspaceGraphRunner
+from app.services.ai_contracts.locks import SHARED_SQLITE_WRITE_LOCK as _SQLITE_CHECKPOINT_LOCK
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 from app.ai.workflows.runner_support.stream_bridge import consume_stream_graph_worker
 from app.models.domain import AIConversationEvent
 from app.services.ai_timeline import AITimelineService
@@ -1270,7 +1270,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 captured.update(kwargs)
                 kwargs["event_queue"].put(kwargs["stream_done_marker"])
 
-            with patch("app.ai.workflows.runner.consume_stream_graph_worker", side_effect=fake_worker):
+            with patch("app.ai.harness.workspace_runner.consume_stream_graph_worker", side_effect=fake_worker):
                 stream = runner._stream_graph_events(
                     lambda _runner: iter(()),
                     handle_update=lambda _runner, _update: iter(()),
@@ -1610,16 +1610,22 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
 
             response_event = _response_event(body)
             approval = response_event["included"]["approvals"][0]
-            # This fixture intentionally exercises the legacy compatibility
-            # path. New drafts use typed ``continuation``; only rows created by
-            # an older deployment may still carry ``afterApproval``.
+            # Attach typed workflow continuation so approving the meal_plan draft
+            # resumes into shopping_list draft creation.
             with self.SessionLocal() as db:
                 draft = db.get(AITaskDraft, approval["draft_id"])
                 self.assertIsNotNone(draft)
                 assert draft is not None
                 draft.ai_metadata = {
-                    "afterApproval": {
-                        "instruction": "根据这次确认结果继续生成购物清单草稿。",
+                    "continuation": {
+                        "version": 1,
+                        "workflowId": "wf-meal-plan-to-shopping",
+                        "stepKey": "meal-plan-approved",
+                        "reasonCode": "post_approval_followup",
+                        "nextSkillKey": "meal_plan",
+                        "resumeSkillKey": "shopping_list",
+                        "stateSchema": "meal_plan_shopping.v1",
+                        "state": {"goal": "根据这次确认结果继续生成购物清单草稿。"},
                     },
                 }
                 db.commit()
@@ -1755,16 +1761,21 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
 
             response_event = _response_event(body)
             approval = response_event["included"]["approvals"][0]
-            # Preserve the old persisted metadata contract for this early
-            # commit/resume race test; current model-generated drafts must not
-            # write this field anymore.
+            # Attach typed continuation so approval resume enters the follow-up turn.
             with self.SessionLocal() as db:
                 draft = db.get(AITaskDraft, approval["draft_id"])
                 self.assertIsNotNone(draft)
                 assert draft is not None
                 draft.ai_metadata = {
-                    "afterApproval": {
-                        "instruction": "确认后继续处理图片生成任务。",
+                    "continuation": {
+                        "version": 1,
+                        "workflowId": "wf-recipe-image-followup",
+                        "stepKey": "recipe-approved",
+                        "reasonCode": "post_approval_followup",
+                        "nextSkillKey": "recipe_draft",
+                        "resumeSkillKey": "recipe_draft",
+                        "stateSchema": "recipe_followup.v1",
+                        "state": {"goal": "确认后继续处理图片生成任务。"},
                     },
                 }
                 db.commit()
@@ -2008,17 +2019,21 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 initial = response.json()
                 approval = initial["included"]["approvals"][0]
-                # This fixture intentionally exercises the legacy compatibility
-                # continuation. Current generated drafts use typed
-                # ``continuation``; a persisted ``afterApproval`` record is
-                # still supported for drafts created by older deployments.
+                # Attach typed continuation so approval resume runs the follow-up turn.
                 with self.SessionLocal() as db:
                     draft = db.get(AITaskDraft, approval["draft_id"])
                     self.assertIsNotNone(draft)
                     assert draft is not None
                     draft.ai_metadata = {
-                        "afterApproval": {
-                            "instruction": "确认后继续处理，随后给出简短总结。",
+                        "continuation": {
+                            "version": 1,
+                            "workflowId": "wf-food-failure-followup",
+                            "stepKey": "food-approved",
+                            "reasonCode": "post_approval_followup",
+                            "nextSkillKey": "food_profile",
+                            "resumeSkillKey": "food_profile",
+                            "stateSchema": "food_followup.v1",
+                            "state": {"goal": "确认后继续处理，随后给出简短总结。"},
                         },
                     }
                     db.commit()
@@ -2071,8 +2086,15 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                     self.assertIsNotNone(draft)
                     assert draft is not None
                     draft.ai_metadata = {
-                        "afterApproval": {
-                            "instruction": "确认后继续处理，随后给出简短总结。",
+                        "continuation": {
+                            "version": 1,
+                            "workflowId": "wf-food-exception-followup",
+                            "stepKey": "food-approved",
+                            "reasonCode": "post_approval_followup",
+                            "nextSkillKey": "food_profile",
+                            "resumeSkillKey": "food_profile",
+                            "stateSchema": "food_followup.v1",
+                            "state": {"goal": "确认后继续处理，随后给出简短总结。"},
                         },
                     }
                     db.commit()
@@ -2270,7 +2292,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 self.assertNotIn("activeRunId", conversation.context or {})
 
         def test_finalize_terminal_run_persists_fallback_text_and_terminal_event(self) -> None:
-            from app.ai.workflows.runner import WorkspaceGraphRunner
+            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
             with self.SessionLocal() as db:
                 conversation = AIConversation(
@@ -2357,7 +2379,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 self.assertEqual(message.snapshot_sequence, events[-1].sequence)
 
         def test_ai_workspace_finalize_does_not_overwrite_cancelled_run(self) -> None:
-            from app.ai.workflows.runner import WorkspaceGraphRunner
+            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
             with self.SessionLocal() as db:
                 conversation = AIConversation(

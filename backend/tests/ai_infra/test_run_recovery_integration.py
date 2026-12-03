@@ -4,7 +4,7 @@ from threading import Event
 
 from sqlalchemy import select
 
-from app.ai.workflows.runner import WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 from app.ai.workspace_service import AIApplicationService
 from app.core.utils import utcnow
 from app.models.domain import AIAgentRun, AIMessage, AIRunExecutionLease

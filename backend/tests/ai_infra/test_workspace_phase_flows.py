@@ -144,12 +144,13 @@ class SourceOwnedFoodPlanContinuationProvider(BaseChatProvider):
 class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
         def _latest_checkpoint_state(self, conversation_id: str) -> dict:
             with self.SessionLocal() as db:
-                checkpoint = SQLAlchemyCheckpointSaver(db).get_tuple(
-                    {"configurable": {"thread_id": conversation_id}}
+                snapshot = load_suspended_run_state(
+                    db,
+                    family_id=self.family.id,
+                    conversation_id=conversation_id,
                 )
-            self.assertIsNotNone(checkpoint)
-            assert checkpoint is not None
-            return checkpoint.checkpoint["channel_values"]
+            self.assertTrue(snapshot.values)
+            return snapshot.values
 
         def _cancel_run_if_waiting(self, chat_response: dict) -> None:
             """Release same-conversation lock after a draft/approval pause."""
@@ -735,7 +736,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                     if isinstance(part, dict) and part.get("type") == "result_card"
                 ]
                 self.assertEqual(card_types, ["operation_result"])
-                from app.ai.workflows.runner import WorkspaceGraphRunner
+                from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
                 response_after_second_skill = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))._chat_response(
                     data["conversation_id"], data["run"]["id"]

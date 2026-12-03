@@ -3,20 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from langgraph.config import get_stream_writer
 from sqlalchemy import select
 
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
 from app.ai.workflows.runner_support.attachments import provider_images_for_attachments
-from app.ai.workflows.state import WorkspaceGraphState
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.utils import create_id
 from app.models.domain import AIConversation, AIRunTraceSpan
 from app.services.media import read_media_object_for_ai
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 
 @dataclass
@@ -75,7 +74,7 @@ class OrchestratorContextBuilder:
         conversation = runner.db.get(AIConversation, state["conversation_id"])
         conversation_context = dict(conversation.context or {}) if conversation is not None else {}
         task_state = conversation_context.get("taskState") if isinstance(conversation_context.get("taskState"), dict) else {}
-        stream_writer = runner._persistent_progress_writer(get_stream_writer(), state)
+        stream_writer = runner._persistent_progress_writer(runner._optional_stream_writer(), state)
         tool_executor = ToolExecutor(
             build_workspace_tool_registry(),
             ToolContext(

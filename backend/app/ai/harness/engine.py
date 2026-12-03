@@ -144,6 +144,7 @@ class AgentLoopEngine:
         on_after_tx_a: Callable[[int], None] | None = None,
         on_after_tx_b: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_after_tx_c: Callable[[int, list[ToolDispatchResult]], None] | None = None,
+        on_parallel_chunk_done: Callable[[list[ToolDispatchResult]], None] | None = None,
     ) -> None:
         if lease.family_id != family_id or lease.run_id != run_id:
             raise ValueError(
@@ -176,6 +177,7 @@ class AgentLoopEngine:
         self.on_after_tx_a = on_after_tx_a
         self.on_after_tx_b = on_after_tx_b
         self.on_after_tx_c = on_after_tx_c
+        self.on_parallel_chunk_done = on_parallel_chunk_done
 
     def run(self) -> AgentLoopResult:
         is_responses = self.provider.capabilities.protocol == "openai_responses"
@@ -488,10 +490,14 @@ class AgentLoopEngine:
         """Return `(waiting_status, payload)` if run is still paused without a matching user outcome."""
         last_waiting_approval_seq = -1
         last_waiting_approval_payload: dict[str, Any] = {}
+        last_waiting_approval_id = ""
         last_approval_outcome_seq = -1
+        resolved_approval_ids: set[str] = set()
         last_waiting_input_seq = -1
         last_waiting_input_payload: dict[str, Any] = {}
+        last_waiting_input_id = ""
         last_input_outcome_seq = -1
+        resolved_input_ids: set[str] = set()
 
         for entry in entries:
             if entry.entry_type == "tool_result":
@@ -500,21 +506,47 @@ class AgentLoopEngine:
                 if st == "waiting_approval":
                     last_waiting_approval_seq = entry.seq
                     last_waiting_approval_payload = dict(out.get("draft") or out)
+                    approval_obj = out.get("approval") if isinstance(out.get("approval"), dict) else {}
+                    last_waiting_approval_id = str(
+                        approval_obj.get("id")
+                        or out.get("approvalId")
+                        or out.get("approval_id")
+                        or last_waiting_approval_payload.get("approvalId")
+                        or last_waiting_approval_payload.get("approval_id")
+                        or ""
+                    ).strip()
                 elif st == "waiting_input":
                     last_waiting_input_seq = entry.seq
                     last_waiting_input_payload = dict(out.get("request") or out)
+                    last_waiting_input_id = str(
+                        last_waiting_input_payload.get("id")
+                        or out.get("requestId")
+                        or ""
+                    ).strip()
             elif entry.entry_type == "approval_outcome":
                 last_approval_outcome_seq = entry.seq
+                resolved_id = str(entry.content_json.get("approvalId") or "").strip()
+                if resolved_id:
+                    resolved_approval_ids.add(resolved_id)
             elif entry.entry_type == "human_input_outcome":
                 last_input_outcome_seq = entry.seq
+                resolved_req_id = str(entry.content_json.get("requestId") or "").strip()
+                if resolved_req_id:
+                    resolved_input_ids.add(resolved_req_id)
 
-        if last_waiting_approval_seq > last_approval_outcome_seq:
+        approval_pending = last_waiting_approval_seq > last_approval_outcome_seq and (
+            not last_waiting_approval_id or last_waiting_approval_id not in resolved_approval_ids
+        )
+        if approval_pending:
             return "waiting_approval", last_waiting_approval_payload
-        if last_waiting_input_seq > last_input_outcome_seq:
+        input_pending = last_waiting_input_seq > last_input_outcome_seq and (
+            not last_waiting_input_id or last_waiting_input_id not in resolved_input_ids
+        )
+        if input_pending:
             return "waiting_input", last_waiting_input_payload
-        if execution_state.get("pendingApproval") and last_approval_outcome_seq < 0:
+        if execution_state.get("pendingApproval") and last_approval_outcome_seq < 0 and not resolved_approval_ids:
             return "waiting_approval", {}
-        if execution_state.get("pendingHumanInput") and last_input_outcome_seq < 0:
+        if execution_state.get("pendingHumanInput") and last_input_outcome_seq < 0 and not resolved_input_ids:
             return "waiting_input", {}
         return None, None
 
@@ -937,6 +969,7 @@ class AgentLoopEngine:
         dispatcher = BoundedToolDispatcher(
             serial_handler=self.tool_handler,
             parallel_read_handler=self.parallel_read_handler,
+            on_parallel_chunk_done=self.on_parallel_chunk_done,
             db_bind=db_bind,
             global_max_concurrency=self.global_read_concurrency,
             per_run_max_concurrency=self.per_run_read_concurrency,

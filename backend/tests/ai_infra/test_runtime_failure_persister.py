@@ -5,7 +5,7 @@ from queue import Queue
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 
-from app.ai.workflows.runner import WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 from app.ai.workflows.runner_support.runtime_failure_persister import RuntimeFailurePersister
 from app.ai.workflows.runner_support.stream_bridge import handle_stream_worker_exception
 from app.ai.errors import AIConflictError, AutoExecutionBlockRequired

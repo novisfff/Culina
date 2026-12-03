@@ -9,6 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.errors import AIConflictError
+from app.ai.harness.workspace_state import (
+    find_suspended_run_id_for_conversation,
+    snapshot_from_run,
+)
 from app.ai.workflows.conversations import require_conversation
 from app.ai.workflows.runner_support.approval_resume import approval_resume_payload_hash
 from app.ai.workflows.runner_support.human_input_resume_claim import (
@@ -18,14 +22,14 @@ from app.ai.workflows.runner_support.human_input_resume_claim import (
     current_stream_resume_claim,
 )
 from app.ai.workflows.runner_support.run_status import WAITING_APPROVAL
-from app.models.domain import AIApprovalRequest
+from app.models.domain import AIApprovalRequest, AIConversation
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
     finalize_run_cancellation,
     lock_run_for_transition,
 )
 
-logger = logging.getLogger("app.ai.workflows.runner")
+logger = logging.getLogger("app.ai.harness.workspace_runner")
 
 
 @dataclass
@@ -42,13 +46,9 @@ class ApprovalResumePreparer:
         self,
         *,
         db: Session,
-        graph: Any,
-        config_for_conversation: Callable[[str], dict[str, Any]],
         build_resume_payload: Callable[..., dict[str, Any]],
     ) -> None:
         self.db = db
-        self.graph = graph
-        self.config_for_conversation = config_for_conversation
         self.build_resume_payload = build_resume_payload
 
     def prepare(
@@ -71,8 +71,7 @@ class ApprovalResumePreparer:
             conversation_id=conversation_id,
             capability="contribute",
         )
-        config = self.config_for_conversation(conversation_id)
-        snapshot = self.graph.get_state(config)
+        config = {"configurable": {"thread_id": conversation_id}}
         pending = self.db.scalar(
             select(AIApprovalRequest).where(
                 AIApprovalRequest.id == approval_id,
@@ -83,16 +82,24 @@ class ApprovalResumePreparer:
         if pending is None:
             if not stream:
                 logger.warning(
-                    "AI graph approval resume missing approval family_id=%s user_id=%s conversation_id=%s approval_id=%s",
+                    "AI harness approval resume missing approval family_id=%s user_id=%s conversation_id=%s approval_id=%s",
                     family_id,
                     user_id,
                     conversation_id,
                     approval_id,
                 )
             raise LookupError("确认请求不存在")
-        if not snapshot.values or not snapshot.next:
+        run_id = str(pending.run_id or "").strip() or (
+            find_suspended_run_id_for_conversation(
+                self.db,
+                family_id=family_id,
+                conversation_id=conversation_id,
+            )
+            or ""
+        )
+        if not run_id:
             logger.warning(
-                "AI graph approval %sresume missing checkpoint family_id=%s user_id=%s conversation_id=%s approval_id=%s",
+                "AI harness approval %sresume missing execution_state family_id=%s user_id=%s conversation_id=%s approval_id=%s",
                 "stream " if stream else "",
                 family_id,
                 user_id,
@@ -100,14 +107,23 @@ class ApprovalResumePreparer:
                 approval_id,
             )
             raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")
-        run_id = pending.run_id or str((snapshot.values or {}).get("run_id") or "")
-        if not run_id:
-            raise AIConflictError("确认请求关联的运行状态已变化，请刷新后重试")
         run = lock_run_for_transition(
             self.db,
             family_id=family_id,
             run_id=run_id,
         )
+        if run.status == "running":
+            refreshed_conversation = self.db.scalar(
+                select(AIConversation)
+                .where(
+                    AIConversation.id == conversation_id,
+                    AIConversation.family_id == family_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if refreshed_conversation is not None:
+                conversation = refreshed_conversation
         fast_decisions = (
             conversation.context.get("fastApprovalDecisions")
             if isinstance(conversation.context, dict)
@@ -123,7 +139,7 @@ class ApprovalResumePreparer:
         if cancellation_wins(self.db, run=run, lock_request=False):
             finalize_run_cancellation(self.db, run=run)
             raise AIConflictError("运行任务已取消，不能继续提交确认")
-        snapshot = self.graph.get_state(config)
+        snapshot = snapshot_from_run(run)
         checkpoint_run_id = str((snapshot.values or {}).get("run_id") or "")
         if not snapshot.values or not snapshot.next or checkpoint_run_id != run.id:
             raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")

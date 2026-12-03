@@ -11,9 +11,6 @@ python-multipart==0.0.32
 httpx==0.28.1
 httpcore==1.0.9
 websockets==16.0
-langgraph==1.2.4
-langgraph-sdk==0.4.6
-langchain-openai==1.2.1
 minio==7.2.10
 Pillow==13.0.0
 av==18.0.0

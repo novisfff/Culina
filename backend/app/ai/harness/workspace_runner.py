@@ -1,69 +1,75 @@
+"""Native `WorkspaceHarnessRunner` backed by Tape & `AIAgentRun.execution_state` (PR-H1-06).
+
+Runs the explicit transactional workflow state machine:
+  initialize -> orchestrator -> (approval_interrupt | human_input_interrupt | orchestrator | finalize)
+
+All durable suspended run state lives in `AIAgentRun.execution_state` alongside
+`ai_run_tape_entries`, with strict allowlist-only AI ORM model access
+(`AI_HARNESS_ALLOWED_ORM_MODELS`).
+"""
+
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from functools import wraps
+from contextvars import ContextVar
 import logging
 from queue import Queue
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from fastapi.encoders import jsonable_encoder
-from langgraph.errors import GraphInterrupt
-from langgraph.config import get_stream_writer
-from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, interrupt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.ai.errors import AIExecutionCancelled
+from app.ai.errors import AIConflictError, AIExecutionCancelled
+from app.ai.harness.tape import (
+    append_tape_entry,
+    find_unmatched_assistant_tool_calls,
+    load_run_tape_snapshots,
+)
 from app.ai.harness.worker_pool import get_ai_run_worker_pool
-from app.ai.runtime.execution_guard import GuardedChatProvider
-from app.services.ai_operations.execution_scope import RunExecutionScope
-from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+from app.ai.harness.workspace_state import (
+    WorkspaceRunState,
+    clear_suspended_run_state,
+    load_suspended_run_state,
+    persist_suspended_run_state,
+)
 from app.ai.observability.tracer import AIRunTracer
+from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.skills import SkillResult, build_workspace_skill_registry
-from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
-from app.ai.workflows.conversations import (
-    require_conversation,
-)
-from app.ai.workflows.runner_support.assistant_result_persister import AssistantResultPersister
-from app.ai.workflows.runner_support.approval_resume_handler import ApprovalResumeHandler
-from app.ai.workflows.runner_support.approval_resume_preparer import ApprovalResumePreparer
-from app.ai.workflows.runner_support.approval_resume import (
-    approval_resume_draft_id,
-    approval_resume_artifact,
-    approval_resume_payload_from_metadata,
-    continuation_artifact,
-    continuation_from_metadata,
-)
-from app.ai.workflows.runner_support.approval_followup_streamer import ApprovalFollowupStreamer
-from app.ai.workflows.runner_support.delta_coalescer import TextDeltaCoalescer
-from app.ai.workflows.runner_support.human_input_resume_handler import HumanInputResumeHandler
-from app.ai.workflows.runner_support.human_input_resume_preparer import HumanInputResumePreparer
-from app.ai.workflows.runner_support.graph_state_builder import GraphStateBuilder
-from app.ai.workflows.runner_support.graph_run_initializer import GraphRunInitializer
-from app.ai.workflows.runner_support.attachments import (
-    normalize_chat_attachments,
-)
-from app.ai.workflows.runner_support.message_preparation import message_summary
-from app.ai.workflows.runner_support.orchestrator_node import OrchestratorNode
-from app.ai.workflows.runner_support.progressive_draft_publisher import ProgressiveDraftPublisher
-from app.ai.workflows.runner_support.runtime_failure_persister import RuntimeFailurePersister
-from app.ai.workflows.runner_support.runner_runtime_context import RunnerRuntimeContext
-from app.ai.workflows.runner_support.stream_bridge import consume_stream_graph_worker, enqueue_stream_event
-from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer
+from app.ai.workflows.conversations import require_conversation
 from app.ai.workflows.orchestrator.profiles import (
     ORCHESTRATOR_PROFILE_REGISTRY,
     OrchestratorProfile,
     profile_with_skill_route_hints,
     validate_orchestrator_profile_registry,
 )
-from app.ai.workflows.runner_support.run_summary import (
-    record_approval_outcome_summary,
+from app.ai.workflows.orchestrator.signatures import tool_signature
+from app.ai.workflows.runner_support.approval_followup_streamer import ApprovalFollowupStreamer
+from app.ai.workflows.runner_support.approval_resume import (
+    approval_resume_draft_id,
+    continuation_artifact,
+    continuation_from_metadata,
 )
+from app.ai.workflows.runner_support.approval_resume_handler import ApprovalResumeHandler
+from app.ai.workflows.runner_support.approval_resume_preparer import ApprovalResumePreparer
+from app.ai.workflows.runner_support.assistant_result_persister import AssistantResultPersister
+from app.ai.workflows.runner_support.attachments import normalize_chat_attachments
+from app.ai.workflows.runner_support.delta_coalescer import TextDeltaCoalescer
+from app.ai.workflows.runner_support.graph_run_initializer import GraphRunInitializer
+from app.ai.workflows.runner_support.graph_state_builder import GraphStateBuilder
+from app.ai.workflows.runner_support.human_input_resume_handler import HumanInputResumeHandler
+from app.ai.workflows.runner_support.human_input_resume_preparer import HumanInputResumePreparer
+from app.ai.workflows.runner_support.message_preparation import message_summary
+from app.ai.workflows.runner_support.orchestrator_node import OrchestratorNode
+from app.ai.workflows.runner_support.progressive_draft_publisher import ProgressiveDraftPublisher
 from app.ai.workflows.runner_support.run_finalizer import RunFinalizer
+from app.ai.workflows.runner_support.human_input_resume_claim import (
+    clear_stream_resume_claim,
+    current_stream_resume_claim,
+)
 from app.ai.workflows.runner_support.run_status import (
     CANCELLED,
     CANCELLING,
@@ -71,11 +77,15 @@ from app.ai.workflows.runner_support.run_status import (
     FAILED,
     PENDING,
     RUNNING,
+    TERMINAL_RUN_STATUSES,
     WAITING_APPROVAL,
     WAITING_INPUT,
 )
-from app.ai.workflows.orchestrator.signatures import tool_signature
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.workflows.runner_support.run_summary import record_approval_outcome_summary
+from app.ai.workflows.runner_support.runner_runtime_context import RunnerRuntimeContext
+from app.ai.workflows.runner_support.runtime_failure_persister import RuntimeFailurePersister
+from app.ai.workflows.runner_support.stream_bridge import consume_stream_graph_worker, enqueue_stream_event
+from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer
 from app.core.utils import create_id, utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -84,9 +94,13 @@ from app.models.domain import (
     AIConversationEvent,
     AIMessage,
     AIRunEvent,
+    AIRunExecutionLease,
     AIRunTraceSpan,
     AITaskDraft,
 )
+from app.services.ai_operations.conversation_cleanup import purge_ai_conversation_user_data
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+from app.services.ai_operations.execution_scope import RunExecutionScope
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
     finalize_run_cancellation,
@@ -94,10 +108,9 @@ from app.services.ai_operations.run_cancellation import (
     is_run_cancellation_signaled,
     lock_run_for_transition,
 )
-from app.services.ai_operations.conversation_cleanup import purge_ai_conversation_user_data
 from app.services.ai_operations.status import is_operation_completed
-from app.services.ai_timeline import AITimelineService, TimelineMutation
 from app.services.ai_revert.registry import ai_revert_adapter_registry
+from app.services.ai_timeline import AITimelineService, TimelineMutation
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.serializers import (
     serialize_ai_approval_request,
@@ -113,33 +126,30 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 MAX_AGENT_ROUNDS = 30
 _STREAM_DONE = object()
-
-# Each graph node finishes its database transaction before LangGraph writes its
-# independent checkpoint. Domain commits remain atomic; network dispatch finishes
-# the preceding phase so heartbeat/checkpoint sessions never wait on our own fence.
+_ACTIVE_STREAM_WRITER: ContextVar[Any | None] = ContextVar("_ai_harness_active_stream_writer", default=None)
 
 
 def _elapsed_ms(started_at: float) -> int:
     return int((perf_counter() - started_at) * 1000)
 
-class WorkspaceGraphRunner:
+
+class WorkspaceHarnessRunner:
+    """Native transactional workflow runner driving `WorkspaceOrchestratorAgent` + `AgentLoopEngine`."""
+
     def __init__(self, service: AIApplicationService) -> None:
         self.service = service
         self.db = service.db
-        self._execution = None
+        self._execution: RunExecutionScope | None = None
         self.provider = service.provider
         self.timeline_service = AITimelineService(self.db)
         self.skill_registry = build_workspace_skill_registry()
         validate_orchestrator_profile_registry(ORCHESTRATOR_PROFILE_REGISTRY, self.skill_registry)
-        self.checkpointer = SQLAlchemyCheckpointSaver(self.db)
-        self.graph = self._build_graph()
         self.graph_state_builder = GraphStateBuilder()
         self.runtime_context = RunnerRuntimeContext(
             db=self.db,
             provider=self.provider,
             service=self.service,
             skill_registry=self.skill_registry,
-            checkpointer=self.checkpointer,
             json_record=self._json_record,
             cancel_requested=self._cancel_requested,
             commit_stream_checkpoint=self._commit_stream_checkpoint,
@@ -160,14 +170,10 @@ class WorkspaceGraphRunner:
         )
         self.approval_resume_preparer = ApprovalResumePreparer(
             db=self.db,
-            graph=self.graph,
-            config_for_conversation=self._config,
             build_resume_payload=self.graph_state_builder.build_approval_resume_payload,
         )
         self.human_input_resume_preparer = HumanInputResumePreparer(
             db=self.db,
-            graph=self.graph,
-            config_for_conversation=self._config,
             build_resume_payload=self.graph_state_builder.build_human_input_resume_payload,
         )
         self._active_delta_coalescers: list[TextDeltaCoalescer] = []
@@ -215,6 +221,340 @@ class WorkspaceGraphRunner:
             subject=subject,
         )
 
+    def _run_transactional_node(
+        self,
+        node_fn: Callable[[WorkspaceRunState], dict[str, Any]],
+        state: WorkspaceRunState,
+    ) -> dict[str, Any]:
+        if self._execution is None:
+            return node_fn(state)
+        try:
+            self._execution.fence.check()
+            result = node_fn(state)
+            self.db.commit()
+            return result
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def _iter_state_machine(
+        self,
+        *,
+        initial_state: WorkspaceRunState,
+        start_node: str,
+        resume_payload: dict[str, Any] | None = None,
+    ) -> Iterator[tuple[str, Any]]:
+        """Execute the explicit workspace workflow state machine yielding `("updates", ...)` chunks."""
+        state: dict[str, Any] = dict(initial_state)
+        current_node = start_node
+        pending_resume = resume_payload
+        direct_sink = self._direct_stream_sink
+
+        def _sink_writer(payload: Any) -> None:
+            if direct_sink is None:
+                return
+            event, data = self._custom_stream_event(payload)
+            if event:
+                direct_sink(event, data)
+
+        token = _ACTIVE_STREAM_WRITER.set(_sink_writer if direct_sink is not None else None)
+        try:
+            while True:
+                if current_node == "initialize":
+                    patch = self._run_transactional_node(self._initialize, state)  # type: ignore[arg-type]
+                    state = {**state, **patch}
+                    yield ("updates", {"initialize": patch})
+                    current_node = "orchestrator"
+                    continue
+
+                if current_node == "orchestrator":
+                    def _run_orchestrator(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                        step_patch = self._orchestrator_step(cur_state)
+                        merged = {**cur_state, **step_patch}
+                        routed_next = self._route_after_orchestrator(merged)  # type: ignore[arg-type]
+                        if routed_next in {"approval_interrupt", "human_input_interrupt"}:
+                            locked_run = lock_run_for_transition(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                            )
+                            if cancellation_wins(self.db, run=locked_run, lock_request=False):
+                                finalize_run_cancellation(self.db, run=locked_run)
+                                step_patch = {**step_patch, "status": CANCELLED}
+                            elif locked_run.status not in TERMINAL_RUN_STATUSES:
+                                persist_suspended_run_state(
+                                    self.db,
+                                    family_id=str(cur_state["family_id"]),
+                                    run_id=str(cur_state["run_id"]),
+                                    state=merged,
+                                    next_node=routed_next,
+                                )
+                        return step_patch
+
+                    patch = self._run_transactional_node(_run_orchestrator, state)  # type: ignore[arg-type]
+                    state = {**state, **patch}
+                    yield ("updates", {"orchestrator": patch})
+                    current_node = self._route_after_orchestrator(state)  # type: ignore[arg-type]
+                    continue
+
+                if current_node == "approval_interrupt":
+                    pending, has_recorded = self._peek_approval_interrupt_target(state)  # type: ignore[arg-type]
+                    if pending is None:
+                        if has_recorded:
+                            recorded_resume_payload = pending_resume
+                            pending_resume = None
+
+                            def _run_recorded(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                                # Enforce global lock order: Lease (fence) -> Run -> Conversation.
+                                lock_run_for_transition(
+                                    self.db,
+                                    family_id=str(cur_state["family_id"]),
+                                    run_id=str(cur_state["run_id"]),
+                                )
+                                pending_approval_id = str(cur_state.get("pending_approval_id") or "")
+                                recorded_decision = self._pop_fast_approval_decision(cur_state, pending_approval_id)
+                                if recorded_decision is None:
+                                    raise LookupError("确认请求不存在")
+                                tracer = self._tracer_for_state(cur_state)
+                                tracer.record_event(
+                                    "approval_resume",
+                                    "recorded_approval_decision",
+                                    payload={
+                                        "pendingApprovalId": pending_approval_id,
+                                        "decision": recorded_decision.get("decision"),
+                                    },
+                                )
+                                return self._resume_recorded_approval_decision(
+                                    cur_state,
+                                    recorded_decision,
+                                    list(cur_state.get("run_artifacts") or []),
+                                    resume=recorded_resume_payload,
+                                )
+
+                            patch = self._run_transactional_node(_run_recorded, state)  # type: ignore[arg-type]
+                            state = {**state, **patch}
+                            yield ("updates", {"approval_interrupt": patch})
+                            current_node = self._route_after_orchestrator(state)  # type: ignore[arg-type]
+                            continue
+                        raise LookupError("确认请求不存在")
+
+                    if pending_resume is None:
+                        def _pause_approval(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                            locked_run = lock_run_for_transition(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                            )
+                            if cancellation_wins(self.db, run=locked_run, lock_request=False):
+                                finalize_run_cancellation(self.db, run=locked_run)
+                                return {"status": CANCELLED}
+                            if locked_run.status in TERMINAL_RUN_STATUSES:
+                                return {"status": locked_run.status}
+                            tracer = self._tracer_for_state(cur_state)
+                            tracer.record_event(
+                                "approval_wait",
+                                pending.approval_type,
+                                status="waiting",
+                                payload={
+                                    "approvalId": pending.id,
+                                    "draftId": pending.draft_id,
+                                    "approvalType": pending.approval_type,
+                                },
+                            )
+                            persist_suspended_run_state(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                                state=dict(cur_state),
+                                next_node="approval_interrupt",
+                            )
+                            return {"__interrupt__": (self._approval_interrupt_payload(pending),)}
+
+                        interrupt_update = self._run_transactional_node(_pause_approval, state)  # type: ignore[arg-type]
+                        yield ("updates", interrupt_update)
+                        return
+
+                    payload_to_apply = pending_resume
+                    pending_resume = None
+
+                    def _apply_approval(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                        tracer = self._tracer_for_state(cur_state)
+                        tracer.record_event(
+                            "approval_resume",
+                            pending.approval_type,
+                            payload={
+                                "approvalId": pending.id,
+                                "resumeKeys": sorted(payload_to_apply.keys())
+                                if isinstance(payload_to_apply, dict)
+                                else [],
+                            },
+                        )
+                        return self._resume_pending_approval(
+                            cur_state,
+                            pending,
+                            payload_to_apply,
+                            list(cur_state.get("run_artifacts") or []),
+                        )
+
+                    patch = self._run_transactional_node(_apply_approval, state)  # type: ignore[arg-type]
+                    state = {**state, **patch}
+                    yield ("updates", {"approval_interrupt": patch})
+                    current_node = self._route_after_orchestrator(state)  # type: ignore[arg-type]
+                    continue
+
+                if current_node == "human_input_interrupt":
+                    pending_input = (
+                        state.get("pending_human_input")
+                        if isinstance(state.get("pending_human_input"), dict)
+                        else {}
+                    )
+                    if not pending_input or not pending_input.get("id"):
+                        raise LookupError("用户补充信息请求不存在或已结束")
+
+                    if pending_resume is None:
+                        def _pause_human_input(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                            locked_run = lock_run_for_transition(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                            )
+                            if cancellation_wins(self.db, run=locked_run, lock_request=False):
+                                finalize_run_cancellation(self.db, run=locked_run)
+                                return {"status": CANCELLED}
+                            if locked_run.status in TERMINAL_RUN_STATUSES:
+                                return {"status": locked_run.status}
+                            tracer = self._tracer_for_state(cur_state)
+                            tracer.record_event(
+                                "human_input_wait",
+                                str(pending_input.get("id") or "human_input"),
+                                status="waiting",
+                                payload={
+                                    "requestId": pending_input.get("id"),
+                                    "question": pending_input.get("question"),
+                                },
+                            )
+                            persist_suspended_run_state(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                                state=dict(cur_state),
+                                next_node="human_input_interrupt",
+                            )
+                            return {"__interrupt__": (self._human_input_interrupt_payload(cur_state, pending_input),)}
+
+                        interrupt_update = self._run_transactional_node(_pause_human_input, state)  # type: ignore[arg-type]
+                        yield ("updates", interrupt_update)
+                        return
+
+                    payload_to_apply = pending_resume
+                    pending_resume = None
+
+                    def _apply_human_input(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                        tracer = self._tracer_for_state(cur_state)
+                        tracer.record_event(
+                            "human_input_resume",
+                            str(pending_input.get("id") or "human_input"),
+                            payload={
+                                "requestId": pending_input.get("id"),
+                                "resumeKeys": sorted(payload_to_apply.keys())
+                                if isinstance(payload_to_apply, dict)
+                                else [],
+                            },
+                        )
+                        return self._resume_pending_human_input(
+                            cur_state,
+                            pending_input,
+                            payload_to_apply,
+                            list(cur_state.get("run_artifacts") or []),
+                        )
+
+                    patch = self._run_transactional_node(_apply_human_input, state)  # type: ignore[arg-type]
+                    state = {**state, **patch}
+                    yield ("updates", {"human_input_interrupt": patch})
+                    current_node = self._route_after_orchestrator(state)  # type: ignore[arg-type]
+                    continue
+
+                if current_node == "finalize":
+                    def _run_finalize(cur_state: WorkspaceRunState) -> dict[str, Any]:
+                        final_patch = self._finalize(cur_state)
+                        if final_patch.get("status") == CANCELLED:
+                            clear_suspended_run_state(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                                clear_workflow_state=True,
+                            )
+                        else:
+                            merged_final = {**cur_state, **final_patch}
+                            persist_suspended_run_state(
+                                self.db,
+                                family_id=str(cur_state["family_id"]),
+                                run_id=str(cur_state["run_id"]),
+                                state=merged_final,
+                                next_node=None,
+                            )
+                        return final_patch
+
+                    patch = self._run_transactional_node(_run_finalize, state)  # type: ignore[arg-type]
+                    state = {**state, **patch}
+                    yield ("updates", {"finalize": patch})
+                    return
+
+                raise RuntimeError(f"Unsupported workflow node: {current_node}")
+        finally:
+            _ACTIVE_STREAM_WRITER.reset(token)
+
+    def _run_state_machine_sync(
+        self,
+        *,
+        initial_state: WorkspaceRunState,
+        start_node: str,
+        resume_payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        final_state: dict[str, Any] = dict(initial_state)
+        for _mode, update in self._iter_state_machine(
+            initial_state=initial_state,
+            start_node=start_node,
+            resume_payload=resume_payload,
+        ):
+            if isinstance(update, dict):
+                for key, value in update.items():
+                    if key != "__interrupt__" and isinstance(value, dict):
+                        final_state = {**final_state, **value}
+        return final_state
+
+    def _peek_approval_interrupt_target(
+        self,
+        state: WorkspaceRunState,
+    ) -> tuple[AIApprovalRequest | None, bool]:
+        """Read-only probe for pending approval or recorded fast decision (no mutations outside tx)."""
+        pending_approval_id = str(state.get("pending_approval_id") or "")
+        pending = None
+        if pending_approval_id:
+            pending = self.db.scalar(
+                select(AIApprovalRequest).where(
+                    AIApprovalRequest.id == pending_approval_id,
+                    AIApprovalRequest.family_id == state["family_id"],
+                    AIApprovalRequest.conversation_id == state["conversation_id"],
+                    AIApprovalRequest.run_id == state["run_id"],
+                    AIApprovalRequest.status == PENDING,
+                )
+            )
+        if pending is None:
+            pending = self.db.scalar(
+                select(AIApprovalRequest)
+                .where(
+                    AIApprovalRequest.family_id == state["family_id"],
+                    AIApprovalRequest.conversation_id == state["conversation_id"],
+                    AIApprovalRequest.run_id == state["run_id"],
+                    AIApprovalRequest.status == PENDING,
+                )
+                .order_by(AIApprovalRequest.created_at.asc(), AIApprovalRequest.id.asc())
+            )
+        if pending is not None:
+            return pending, False
+        return None, self._has_fast_approval_decision(state, pending_approval_id)
+
     def invoke_user_message(
         self,
         *,
@@ -249,7 +589,7 @@ class WorkspaceGraphRunner:
             attachments=normalized_attachments,
         )
         logger.info(
-            "AI graph prepare completed family_id=%s user_id=%s conversation_id=%s run_id=%s existing=%s attachment_count=%s prepare_ms=%s",
+            "AI harness prepare completed family_id=%s user_id=%s conversation_id=%s run_id=%s existing=%s attachment_count=%s prepare_ms=%s",
             family_id,
             user_id,
             prepared["conversation_id"],
@@ -263,45 +603,35 @@ class WorkspaceGraphRunner:
         with self._execution_scope(family_id=family_id, run_id=str(prepared["run_id"])):
             self._bind_provider_for_run(family_id=family_id, run_id=str(prepared["run_id"]))
             conversation_id = prepared["conversation_id"]
-            config = self._config(conversation_id)
             orchestrator_profile, initial_skill_keys = self._orchestrator_profile_for_run(
                 quick_task=quick_task,
                 subject=prepared["subject"],
             )
-            logger.info(
-                "AI graph invoke started family_id=%s user_id=%s conversation_id=%s client_run_id=%s quick_task=%s message_length=%s",
-                family_id,
-                user_id,
-                conversation_id,
-                client_run_id,
-                quick_task,
-                len(prompt),
+            initial_state = self.graph_state_builder.build_initial_state(
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                prompt=prompt,
+                attachments=prepared["attachments"],
+                client_message_id=client_message_id,
+                client_run_id=client_run_id,
+                quick_task=quick_task,
+                subject=prepared["subject"],
+                orchestrator_profile=orchestrator_profile,
+                initial_skill_keys=initial_skill_keys,
+                run_id=prepared["run_id"],
+                user_message_id=prepared["user_message_id"],
+                assistant_message_id=prepared["assistant_message_id"],
+                generation_contracts=contracts,
             )
             try:
-                output = self.graph.invoke(
-                    self.graph_state_builder.build_initial_state(
-                        family_id=family_id,
-                        user_id=user_id,
-                        conversation_id=conversation_id,
-                        prompt=prompt,
-                        attachments=prepared["attachments"],
-                        client_message_id=client_message_id,
-                        client_run_id=client_run_id,
-                        quick_task=quick_task,
-                        subject=prepared["subject"],
-                        orchestrator_profile=orchestrator_profile,
-                        initial_skill_keys=initial_skill_keys,
-                        run_id=prepared["run_id"],
-                        user_message_id=prepared["user_message_id"],
-                        assistant_message_id=prepared["assistant_message_id"],
-                        generation_contracts=contracts,
-                    ),
-                    config=config,
-                    durability="sync",
+                output = self._run_state_machine_sync(
+                    initial_state=initial_state,
+                    start_node="initialize",
                 )
             except Exception as exc:
                 logger.exception(
-                    "AI graph invoke failed family_id=%s user_id=%s conversation_id=%s run_id=%s",
+                    "AI harness invoke failed family_id=%s user_id=%s conversation_id=%s run_id=%s",
                     family_id,
                     user_id,
                     conversation_id,
@@ -315,17 +645,7 @@ class WorkspaceGraphRunner:
                     error=exc,
                 )
                 return self._chat_response(conversation_id, prepared["run_id"])
-            run_id = str(output.get("run_id") or "")
-            if not run_id:
-                state = self.graph.get_state(config)
-                run_id = str(state.values.get("run_id") or "")
-            logger.info(
-                "AI graph invoke completed family_id=%s user_id=%s conversation_id=%s run_id=%s",
-                family_id,
-                user_id,
-                conversation_id,
-                run_id,
-            )
+            run_id = str(output.get("run_id") or prepared["run_id"])
             return self._chat_response(conversation_id, run_id)
 
     def stream_user_message(
@@ -350,7 +670,6 @@ class WorkspaceGraphRunner:
             raise ValueError("消息不能为空")
         contracts = frozenset(generation_contracts or ())
         message_summary_text = message_summary(prompt, len(normalized_attachments))
-        prepare_started_at = perf_counter()
         prepared = self._prepare_user_message(
             family_id=family_id,
             user_id=user_id,
@@ -363,16 +682,6 @@ class WorkspaceGraphRunner:
             subject=subject,
             attachments=normalized_attachments,
         )
-        logger.info(
-            "AI graph prepare completed family_id=%s user_id=%s conversation_id=%s run_id=%s existing=%s attachment_count=%s prepare_ms=%s",
-            family_id,
-            user_id,
-            prepared["conversation_id"],
-            prepared["run_id"],
-            prepared["existing"],
-            len(prepared.get("attachments") or []),
-            _elapsed_ms(prepare_started_at),
-        )
         if prepared["existing"]:
             response = self._chat_response(prepared["conversation_id"], prepared["run_id"])
             if discard_history_on_terminal:
@@ -383,14 +692,7 @@ class WorkspaceGraphRunner:
                     expected_run_id=prepared["run_id"],
                 )
                 self.db.commit()
-            return iter(
-                [
-                    (
-                        "response",
-                        response,
-                    )
-                ]
-            )
+            return iter([("response", response)])
         return self._stream_prepared_user_message(
             family_id=family_id,
             user_id=user_id,
@@ -421,7 +723,6 @@ class WorkspaceGraphRunner:
         emit_timeline_prelude: bool = False,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         conversation_id = str(prepared["conversation_id"])
-        config = self._config(conversation_id)
         run_id = str(prepared["run_id"])
         contracts = frozenset(generation_contracts or ())
         orchestrator_profile, initial_skill_keys = self._orchestrator_profile_for_run(
@@ -429,109 +730,78 @@ class WorkspaceGraphRunner:
             subject=prepared["subject"],
         )
         seen_event_ids: set[str] = set()
-        logger.info(
-            "AI graph stream started family_id=%s user_id=%s conversation_id=%s client_run_id=%s quick_task=%s message_length=%s",
-            family_id,
-            user_id,
-            conversation_id,
-            client_run_id,
-            quick_task,
-            len(prompt),
-        )
-        try:
-            # Publish the canonical message-created events before any streamed
-            # part/delta.  The client timeline reducer must always have a
-            # durable message anchor before applying a visible mutation;
-            # creating a client-only assistant placeholder here would make
-            # reconnects and refreshes invent a second message identity.
-            def before_graph(runner: WorkspaceGraphRunner) -> Iterator[tuple[str, dict[str, Any]]]:
-                if not emit_timeline_prelude:
-                    return
-                message_ids = {
-                    str(prepared.get("user_message_id") or ""),
-                    str(prepared.get("assistant_message_id") or ""),
-                }
-                if not message_ids:
-                    return
-                created_events = list(
-                    runner.db.scalars(
-                        select(AIConversationEvent)
-                        .where(
-                            AIConversationEvent.family_id == family_id,
-                            AIConversationEvent.conversation_id == conversation_id,
-                            AIConversationEvent.message_id.in_(message_ids),
-                            AIConversationEvent.event_type == "message.created",
-                        )
-                        .order_by(AIConversationEvent.sequence.asc())
+
+        def before_graph(runner: WorkspaceHarnessRunner) -> Iterator[tuple[str, dict[str, Any]]]:
+            if not emit_timeline_prelude:
+                return
+            message_ids = {
+                str(prepared.get("user_message_id") or ""),
+                str(prepared.get("assistant_message_id") or ""),
+            }
+            if not message_ids:
+                return
+            created_events = list(
+                runner.db.scalars(
+                    select(AIConversationEvent)
+                    .where(
+                        AIConversationEvent.family_id == family_id,
+                        AIConversationEvent.conversation_id == conversation_id,
+                        AIConversationEvent.message_id.in_(message_ids),
+                        AIConversationEvent.event_type == "message.created",
                     )
+                    .order_by(AIConversationEvent.sequence.asc())
                 )
-                for event in created_events:
-                    yield ("timeline", runner.timeline_service._event_value(event).to_dict())
+            )
+            for event in created_events:
+                yield ("timeline", runner.timeline_service._event_value(event).to_dict())
 
-            def graph_stream(runner: WorkspaceGraphRunner) -> Iterator[Any]:
-                return runner.graph.stream(
-                    runner.graph_state_builder.build_initial_state(
-                        family_id=family_id,
-                        user_id=user_id,
-                        conversation_id=conversation_id,
-                        prompt=prompt,
-                        attachments=attachments,
-                        client_message_id=client_message_id,
-                        client_run_id=client_run_id,
-                        quick_task=quick_task,
-                        subject=prepared["subject"],
-                        orchestrator_profile=orchestrator_profile,
-                        initial_skill_keys=initial_skill_keys,
-                        run_id=run_id,
-                        user_message_id=prepared["user_message_id"],
-                        assistant_message_id=prepared["assistant_message_id"],
-                        generation_contracts=contracts,
-                    ),
-                    config=config,
-                    stream_mode=["updates", "custom"],
-                    durability="sync",
-                )
-
-            def log_completed(final_run_id: str) -> None:
-                logger.info(
-                    "AI graph stream completed family_id=%s user_id=%s conversation_id=%s run_id=%s",
-                    family_id,
-                    user_id,
-                    conversation_id,
-                    final_run_id,
-                )
-
-            yield from self._stream_graph_with_response(
-                graph_stream,
+        def graph_stream(runner: WorkspaceHarnessRunner) -> Iterator[Any]:
+            initial_state = runner.graph_state_builder.build_initial_state(
                 family_id=family_id,
                 user_id=user_id,
                 conversation_id=conversation_id,
-                config=config,
+                prompt=prompt,
+                attachments=attachments,
+                client_message_id=client_message_id,
+                client_run_id=client_run_id,
+                quick_task=quick_task,
+                subject=prepared["subject"],
+                orchestrator_profile=orchestrator_profile,
+                initial_skill_keys=initial_skill_keys,
                 run_id=run_id,
-                flow="user_message",
-                seen_event_ids=seen_event_ids,
-                on_completed=log_completed,
-                before_graph=before_graph,
-                discard_history_on_terminal=discard_history_on_terminal,
+                user_message_id=prepared["user_message_id"],
+                assistant_message_id=prepared["assistant_message_id"],
+                generation_contracts=contracts,
             )
-        except GeneratorExit:
-            raise
-        except Exception:
-            raise
+            return runner._iter_state_machine(
+                initial_state=initial_state,
+                start_node="initialize",
+            )
+
+        yield from self._stream_graph_with_response(
+            graph_stream,
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            flow="user_message",
+            seen_event_ids=seen_event_ids,
+            before_graph=before_graph,
+            discard_history_on_terminal=discard_history_on_terminal,
+        )
 
     def _stream_graph_with_response(
         self,
-        graph_stream: Callable[["WorkspaceGraphRunner"], Iterator[Any]],
+        graph_stream: Callable[["WorkspaceHarnessRunner"], Iterator[Any]],
         *,
         family_id: str,
         user_id: str,
         conversation_id: str,
-        config: dict[str, Any],
         run_id: str,
         flow: str,
         seen_event_ids: set[str],
-        before_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
-        handle_update_extra: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
+        before_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
+        handle_update_extra: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
         require_run_id: bool = False,
         on_completed: Callable[[str], None] | None = None,
         discard_history_on_terminal: bool = False,
@@ -539,7 +809,7 @@ class WorkspaceGraphRunner:
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         current_run_id = run_id
 
-        def handle_update(runner: WorkspaceGraphRunner, update: Any) -> Iterator[tuple[str, dict[str, Any]]]:
+        def handle_update(runner: WorkspaceHarnessRunner, update: Any) -> Iterator[tuple[str, dict[str, Any]]]:
             nonlocal current_run_id
             if not current_run_id:
                 current_run_id = runner._run_id_from_update(update) or current_run_id
@@ -548,13 +818,10 @@ class WorkspaceGraphRunner:
             if current_run_id:
                 yield from runner._new_progress_events(current_run_id, seen_event_ids)
 
-        def after_graph(runner: WorkspaceGraphRunner) -> Iterator[tuple[str, dict[str, Any]]]:
+        def after_graph(runner: WorkspaceHarnessRunner) -> Iterator[tuple[str, dict[str, Any]]]:
             nonlocal current_run_id
-            if not current_run_id:
-                state = runner.graph.get_state(config)
-                current_run_id = str(state.values.get("run_id") or "")
             if not current_run_id and require_run_id:
-                raise RuntimeError("LangGraph 恢复后没有运行记录")
+                raise RuntimeError("AI harness 恢复后没有运行记录")
             if current_run_id:
                 yield from runner._new_progress_events(current_run_id, seen_event_ids)
             if on_completed is not None:
@@ -569,7 +836,7 @@ class WorkspaceGraphRunner:
                 )
             yield ("response", response)
 
-        def on_worker_exception(runner: WorkspaceGraphRunner, exc: BaseException) -> bool:
+        def on_worker_exception(runner: WorkspaceHarnessRunner, exc: BaseException) -> bool:
             if isinstance(exc, ExecutionLeaseLost):
                 return False
             if runner._execution is not None:
@@ -583,11 +850,6 @@ class WorkspaceGraphRunner:
                     user_id=user_id,
                     error=exc,
                 )
-            # A handled failure has already been converted into a durable
-            # success response by the stream bridge. Keep that conversation
-            # available until the response is emitted; purging it here would
-            # make the bridge unable to build the final snapshot. Unhandled
-            # failures retain the original transient-history cleanup.
             if discard_history_on_terminal and current_run_id and not handled:
                 purge_ai_conversation_user_data(
                     runner.db,
@@ -617,15 +879,15 @@ class WorkspaceGraphRunner:
         )
 
     @staticmethod
-    def _resume_command(
+    def _merge_resumed_state(
+        snapshot_values: dict[str, Any],
         *,
-        resume_payload: dict[str, Any],
-        generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
-    ) -> Command:
-        return Command(
-            update={"generation_contracts": sorted(frozenset(generation_contracts or ()))},
-            resume=resume_payload,
-        )
+        generation_contracts: frozenset[str] | set[str] | list[str] | None,
+    ) -> WorkspaceRunState:
+        return {
+            **snapshot_values,  # type: ignore[misc]
+            "generation_contracts": sorted(frozenset(generation_contracts or ())),
+        }
 
     def _resume_graph_stream(
         self,
@@ -633,25 +895,35 @@ class WorkspaceGraphRunner:
         family_id: str,
         user_id: str,
         conversation_id: str,
-        config: dict[str, Any],
         resume_payload: dict[str, Any],
         run_id: str,
         flow: str,
         seen_event_ids: set[str],
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
-        before_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
-        handle_update_extra: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
+        before_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
+        handle_update_extra: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
         require_run_id: bool = False,
         on_completed: Callable[[str], None] | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
-        contracts = frozenset(generation_contracts or ())
+        contracts = sorted(frozenset(generation_contracts or ()))
 
-        def graph_stream(runner: WorkspaceGraphRunner) -> Iterator[Any]:
-            return runner.graph.stream(
-                runner._resume_command(resume_payload=resume_payload, generation_contracts=contracts),
-                config=config,
-                stream_mode=["updates", "custom"],
-                durability="sync",
+        def graph_stream(runner: WorkspaceHarnessRunner) -> Iterator[Any]:
+            snapshot = load_suspended_run_state(
+                runner.db,
+                family_id=family_id,
+                conversation_id=conversation_id,
+                run_id=run_id,
+            )
+            if not snapshot.values or not snapshot.next:
+                raise RuntimeError("AI harness 恢复缺少挂起状态")
+            resumed_state = WorkspaceHarnessRunner._merge_resumed_state(
+                snapshot.values,
+                generation_contracts=contracts,
+            )
+            return runner._iter_state_machine(
+                initial_state=resumed_state,
+                start_node=snapshot.next[0],
+                resume_payload=resume_payload,
             )
 
         yield from self._stream_graph_with_response(
@@ -659,7 +931,6 @@ class WorkspaceGraphRunner:
             family_id=family_id,
             user_id=user_id,
             conversation_id=conversation_id,
-            config=config,
             run_id=run_id,
             flow=flow,
             resume_token=resume_payload.get("_resumeClaimToken"),
@@ -702,7 +973,6 @@ class WorkspaceGraphRunner:
         scope = RunExecutionScope(self.db, family_id=family_id, run_id=run_id, resume_token=resume_token)
         scope.start()
         self._execution = scope
-        self.checkpointer.execution_lease = scope.lease
         failed = True
         try:
             yield scope
@@ -712,24 +982,6 @@ class WorkspaceGraphRunner:
                 scope.close(failed=failed)
             finally:
                 self._execution = None
-
-    def _transactional_node(self, node):
-        @wraps(node)
-        def execute(state):
-            if self._execution is None:
-                return node(state)
-            try:
-                self._execution.fence.check()
-                result = node(state)
-                self.db.commit()
-                return result
-            except GraphInterrupt:
-                self.db.commit()
-                raise
-            except BaseException:
-                self.db.rollback()
-                raise
-        return execute
 
     def _llm_tier_for_run(
         self,
@@ -744,8 +996,6 @@ class WorkspaceGraphRunner:
         return "fast" if profile.key == "recipe_cook_page" else "primary"
 
     def _bind_provider_for_run(self, *, family_id: str, run_id: str) -> None:
-        """Resolve the provider from the run's durable family revision."""
-
         run = self.db.scalar(
             select(AIAgentRun).where(
                 AIAgentRun.id == run_id,
@@ -755,9 +1005,6 @@ class WorkspaceGraphRunner:
         if run is None:
             raise FamilyModelSettingsError("family_model_run_not_found")
         if run.config_revision_id is None:
-            # Only the explicit fixed test factory can produce a run without a
-            # family revision. New production runs receive one before graph
-            # execution in UserMessagePreparer.
             selection = self.service.provider_factory.for_active_family(
                 self.db,
                 family_id=family_id,
@@ -779,17 +1026,20 @@ class WorkspaceGraphRunner:
             subject=run_input.get("subject") if isinstance(run_input.get("subject"), dict) else None,
         )
         selected_provider = selection.provider_for_tier(tier)  # type: ignore[arg-type]
-        # Poll only user cancellation here. The dispatch guard mutates the
-        # lease/commits a transaction and must never run on every network chunk.
+
         def check_stream_cancelled() -> None:
             if self._cancel_requested_throttled(run_id):
                 raise AIExecutionCancelled("AI run was cancelled")
             self.flush_pending_stream_deltas(only_if_due=True)
 
         self.provider = (
-            GuardedChatProvider(selected_provider, self._execution.before_dispatch,
-                                cancel_check=check_stream_cancelled)
-            if self._execution is not None else selected_provider
+            GuardedChatProvider(
+                selected_provider,
+                self._execution.before_dispatch,
+                cancel_check=check_stream_cancelled,
+            )
+            if self._execution is not None
+            else selected_provider
         )
         self.approval_followup_streamer.provider = self.provider
         self.runtime_failure_persister.provider = self.provider
@@ -858,7 +1108,7 @@ class WorkspaceGraphRunner:
     def _keep_running_after_disconnect(self, run_id: str | None) -> None:
         if not run_id:
             return
-        logger.info("AI graph stream subscriber disconnected; keeping run active run_id=%s", run_id)
+        logger.info("AI harness stream subscriber disconnected; keeping run active run_id=%s", run_id)
 
     def resume_approval(
         self,
@@ -884,50 +1134,41 @@ class WorkspaceGraphRunner:
             comment=comment,
             stream=False,
         )
-        with self._execution_scope(family_id=family_id, run_id=prepared.run_id, resume_token=prepared.resume_payload.get("_resumeClaimToken")):
+        contracts = sorted(frozenset(generation_contracts or ()))
+        with self._execution_scope(
+            family_id=family_id,
+            run_id=prepared.run_id,
+            resume_token=prepared.resume_payload.get("_resumeClaimToken"),
+        ):
             self._bind_provider_for_run(family_id=family_id, run_id=prepared.run_id)
-            logger.info(
-                "AI graph approval resume started family_id=%s user_id=%s conversation_id=%s approval_id=%s decision=%s draft_version=%s has_snapshot=%s next=%s",
-                family_id,
-                user_id,
-                conversation_id,
-                approval_id,
-                decision,
-                draft_version,
-                bool(prepared.snapshot.values),
-                list(prepared.snapshot.next or []),
+            snapshot = load_suspended_run_state(
+                self.db,
+                family_id=family_id,
+                conversation_id=conversation_id,
+                run_id=prepared.run_id,
             )
-
-            output = self.graph.invoke(
-                self._resume_command(
-                    resume_payload=prepared.resume_payload,
-                    generation_contracts=frozenset(generation_contracts or ()),
-                ),
-                config=prepared.config,
-                durability="sync",
+            if not snapshot.values or not snapshot.next:
+                raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")
+            resumed_state = WorkspaceHarnessRunner._merge_resumed_state(
+                snapshot.values,
+                generation_contracts=contracts,
+            )
+            output = self._run_state_machine_sync(
+                initial_state=resumed_state,
+                start_node=snapshot.next[0],
+                resume_payload=prepared.resume_payload,
             )
             result = output.get("last_decision")
             if not isinstance(result, dict):
-                state = self.graph.get_state(prepared.config)
-                result = state.values.get("last_decision")
-            if not isinstance(result, dict):
-                logger.error(
-                    "AI graph approval resume missing result family_id=%s user_id=%s conversation_id=%s approval_id=%s",
-                    family_id,
-                    user_id,
-                    conversation_id,
-                    approval_id,
+                latest = load_suspended_run_state(
+                    self.db,
+                    family_id=family_id,
+                    conversation_id=conversation_id,
+                    run_id=prepared.run_id,
                 )
-                raise RuntimeError("LangGraph 恢复后没有生成确认结果")
-            logger.info(
-                "AI graph approval resume completed family_id=%s user_id=%s conversation_id=%s approval_id=%s decision=%s operation_status=%s",
-                family_id,
-                user_id,
-                conversation_id,
-                approval_id,
-                decision,
-                (result.get("operation") or {}).get("status") if isinstance(result.get("operation"), dict) else None,
-            )
+                result = latest.values.get("last_decision")
+            if not isinstance(result, dict):
+                raise RuntimeError("AI harness 恢复后没有生成确认结果")
             return result
 
     def apply_approval_decision_fast(
@@ -950,10 +1191,23 @@ class WorkspaceGraphRunner:
             conversation_id=conversation_id,
             capability="contribute",
         )
-        # generation_contracts is request-scoped for resume continuations; the fast
-        # decision path does not re-enter the graph, so the value is accepted for API
-        # uniformity and reserved for resume/continuation callers.
         _ = frozenset(generation_contracts or ())
+        pending_approval = self.db.scalar(
+            select(AIApprovalRequest).where(
+                AIApprovalRequest.id == approval_id,
+                AIApprovalRequest.family_id == family_id,
+                AIApprovalRequest.conversation_id == conversation_id,
+            )
+        )
+        locked_run: AIAgentRun | None = None
+        if pending_approval is not None and pending_approval.run_id:
+            locked_run = lock_run_for_transition(
+                self.db,
+                family_id=family_id,
+                run_id=str(pending_approval.run_id),
+            )
+            if current_stream_resume_claim(locked_run) is not None:
+                raise AIConflictError("这次确认任务正在处理中，请稍后刷新")
         result = self.service._apply_approval_decision(
             family_id=family_id,
             user_id=user_id,
@@ -977,10 +1231,14 @@ class WorkspaceGraphRunner:
             next_status = RUNNING
         run_id = str(approval.get("run_id") or "")
         if run_id:
-            run = lock_run_for_transition(
-                self.db,
-                family_id=family_id,
-                run_id=run_id,
+            run = (
+                locked_run
+                if locked_run is not None and locked_run.id == run_id
+                else lock_run_for_transition(
+                    self.db,
+                    family_id=family_id,
+                    run_id=run_id,
+                )
             )
             if serialized.get("suppress_continuation") or cancellation_wins(
                 self.db,
@@ -991,12 +1249,54 @@ class WorkspaceGraphRunner:
                 next_status = CANCELLED
             else:
                 run.status = next_status
+                if approval.get("status") != PENDING:
+                    _, unmatched_calls = find_unmatched_assistant_tool_calls(
+                        load_run_tape_snapshots(
+                            self.db,
+                            family_id=family_id,
+                            run_id=run_id,
+                        )
+                    )
+                    if not unmatched_calls:
+                        draft_type_str = str(draft.get("draft_type") or draft.get("draftType") or "")
+                        recorded_decision_str = str(approval.get("decision") or approval.get("status") or decision)
+                        append_tape_entry(
+                            self.db,
+                            family_id=family_id,
+                            run_id=run_id,
+                            conversation_id=conversation_id,
+                            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
+                            entry_type="approval_outcome",
+                            role="user",
+                            content_json={
+                                "approvalId": str(approval.get("id") or approval_id),
+                                "decision": recorded_decision_str,
+                                "draftType": draft_type_str,
+                                "text": (
+                                    f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
+                                    if recorded_decision_str == "rejected"
+                                    else f"用户已确认并执行 {draft_type_str or '草稿'}。"
+                                ),
+                            },
+                        )
+                if next_status in {COMPLETED, FAILED}:
+                    exec_state = dict(run.execution_state or {})
+                    exec_state.pop("nextNode", None)
+                    run.execution_state = exec_state
             run.context_summary = record_approval_outcome_summary(
                 dict(run.context_summary or {}),
                 approval_status=str(approval.get("status") or decision),
                 draft_type=str(draft.get("draft_type") or ""),
             )
-        conversation = self.db.get(AIConversation, conversation_id)
+        conversation = self.db.scalar(
+            select(AIConversation)
+            .where(
+                AIConversation.id == conversation_id,
+                AIConversation.family_id == family_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if conversation is not None:
             conversation.last_run_status = next_status
             context = dict(conversation.context or {})
@@ -1006,9 +1306,6 @@ class WorkspaceGraphRunner:
         message_id = str(approval.get("message_id") or "")
         message = self.db.get(AIMessage, message_id) if message_id else None
         if message is not None and next_status not in {CANCELLED}:
-            # Approval decisions are visible mutations too.  Keep the
-            # canonical assistant snapshot and event log in lock-step instead
-            # of changing ``AIMessage.status`` behind the timeline's back.
             if next_status in {COMPLETED, FAILED}:
                 self.timeline_service.terminal(
                     family_id=message.family_id,
@@ -1050,24 +1347,32 @@ class WorkspaceGraphRunner:
             text=text,
             stream=False,
         )
-        with self._execution_scope(family_id=family_id, run_id=prepared.run_id, resume_token=prepared.resume_payload.get("_resumeClaimToken")):
+        contracts = sorted(frozenset(generation_contracts or ()))
+        with self._execution_scope(
+            family_id=family_id,
+            run_id=prepared.run_id,
+            resume_token=prepared.resume_payload.get("_resumeClaimToken"),
+        ):
             self._bind_provider_for_run(family_id=family_id, run_id=prepared.run_id)
-            output = self.graph.invoke(
-                self._resume_command(
-                    resume_payload=prepared.resume_payload,
-                    generation_contracts=frozenset(generation_contracts or ()),
-                ),
-                config=prepared.config,
-                durability="sync",
+            snapshot = load_suspended_run_state(
+                self.db,
+                family_id=family_id,
+                conversation_id=conversation_id,
+                run_id=prepared.run_id,
             )
-            run_id = str(output.get("run_id") or "")
-            if not run_id:
-                state = self.graph.get_state(prepared.config)
-                run_id = str(state.values.get("run_id") or "")
-            if not run_id:
-                raise RuntimeError("LangGraph 恢复后没有运行记录")
+            if not snapshot.values or not snapshot.next:
+                raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")
+            resumed_state = WorkspaceHarnessRunner._merge_resumed_state(
+                snapshot.values,
+                generation_contracts=contracts,
+            )
+            output = self._run_state_machine_sync(
+                initial_state=resumed_state,
+                start_node=snapshot.next[0],
+                resume_payload=prepared.resume_payload,
+            )
+            run_id = str(output.get("run_id") or prepared.run_id)
             return self._chat_response(conversation_id, run_id)
-
 
     def stream_resume_human_input(
         self,
@@ -1091,21 +1396,10 @@ class WorkspaceGraphRunner:
         )
         run_id = prepared.run_id
         contracts = frozenset(generation_contracts or ())
-        logger.info(
-            "AI graph human input stream resume started family_id=%s user_id=%s conversation_id=%s request_id=%s run_id=%s has_snapshot=%s next=%s",
-            family_id,
-            user_id,
-            conversation_id,
-            request_id,
-            run_id,
-            bool(prepared.snapshot.values),
-            list(prepared.snapshot.next or []),
-        )
-
         seen_event_ids: set[str] = set()
         emitted_human_input_part_ids: set[str] = set()
 
-        def emit_human_input_response_part(runner: WorkspaceGraphRunner) -> Iterator[tuple[str, dict[str, Any]]]:
+        def emit_human_input_response_part(runner: WorkspaceHarnessRunner) -> Iterator[tuple[str, dict[str, Any]]]:
             for data in runner._human_input_response_message_parts(
                 family_id=family_id,
                 conversation_id=conversation_id,
@@ -1119,43 +1413,21 @@ class WorkspaceGraphRunner:
                 emitted_human_input_part_ids.add(part_id)
                 yield ("message_part", data)
 
-        try:
-            def log_completed(final_run_id: str) -> None:
-                logger.info(
-                    "AI graph human input stream resume completed family_id=%s user_id=%s conversation_id=%s request_id=%s run_id=%s",
-                    family_id,
-                    user_id,
-                    conversation_id,
-                    request_id,
-                    final_run_id,
-                )
+        def handle_update_extra(runner: WorkspaceHarnessRunner) -> Iterator[tuple[str, dict[str, Any]]]:
+            yield from emit_human_input_response_part(runner)
 
-            def handle_update_extra(runner: WorkspaceGraphRunner) -> Iterator[tuple[str, dict[str, Any]]]:
-                # The resume node persists the completed human-input part while
-                # producing its update.  Emit it after that update, before any
-                # subsequent model/tool deltas, so the live timeline matches
-                # the durable message order.
-                yield from emit_human_input_response_part(runner)
-
-            yield from self._resume_graph_stream(
-                family_id=family_id,
-                user_id=user_id,
-                conversation_id=conversation_id,
-                config=prepared.config,
-                resume_payload=prepared.resume_payload,
-                run_id=run_id,
-                flow="human_input_resume",
-                seen_event_ids=seen_event_ids,
-                generation_contracts=contracts,
-                handle_update_extra=handle_update_extra,
-                require_run_id=True,
-                on_completed=log_completed,
-            )
-        except GeneratorExit:
-            raise
-        except Exception:
-            raise
-
+        yield from self._resume_graph_stream(
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            resume_payload=prepared.resume_payload,
+            run_id=run_id,
+            flow="human_input_resume",
+            seen_event_ids=seen_event_ids,
+            generation_contracts=contracts,
+            handle_update_extra=handle_update_extra,
+            require_run_id=True,
+        )
 
     def stream_resume_approval(
         self,
@@ -1183,23 +1455,10 @@ class WorkspaceGraphRunner:
         )
         run_id = prepared.run_id
         contracts = frozenset(generation_contracts or ())
-        logger.info(
-            "AI graph approval stream resume started family_id=%s user_id=%s conversation_id=%s approval_id=%s decision=%s draft_version=%s run_id=%s has_snapshot=%s next=%s",
-            family_id,
-            user_id,
-            conversation_id,
-            approval_id,
-            decision,
-            draft_version,
-            run_id,
-            bool(prepared.snapshot.values),
-            list(prepared.snapshot.next or []),
-        )
-
         seen_event_ids: set[str] = set()
         emitted_result_part_ids: set[str] = set()
 
-        def emit_approval_result_parts(runner: WorkspaceGraphRunner) -> Iterator[tuple[str, dict[str, Any]]]:
+        def emit_approval_result_parts(runner: WorkspaceHarnessRunner) -> Iterator[tuple[str, dict[str, Any]]]:
             for data in runner._approval_decision_message_parts(
                 family_id=family_id,
                 conversation_id=conversation_id,
@@ -1212,41 +1471,18 @@ class WorkspaceGraphRunner:
                 emitted_result_part_ids.add(part_id)
                 yield ("message_part", data)
 
-        try:
-            def before_graph(runner: WorkspaceGraphRunner) -> Iterator[tuple[str, dict[str, Any]]]:
-                yield from emit_approval_result_parts(runner)
-
-            def handle_update_extra(runner: WorkspaceGraphRunner) -> Iterator[tuple[str, dict[str, Any]]]:
-                yield from emit_approval_result_parts(runner)
-
-            def log_completed(final_run_id: str) -> None:
-                logger.info(
-                    "AI graph approval stream resume completed family_id=%s user_id=%s conversation_id=%s approval_id=%s run_id=%s",
-                    family_id,
-                    user_id,
-                    conversation_id,
-                    approval_id,
-                    final_run_id,
-                )
-
-            yield from self._resume_graph_stream(
-                family_id=family_id,
-                user_id=user_id,
-                conversation_id=conversation_id,
-                config=prepared.config,
-                resume_payload=prepared.resume_payload,
-                run_id=run_id,
-                flow="approval_resume",
-                seen_event_ids=seen_event_ids,
-                generation_contracts=contracts,
-                before_graph=before_graph,
-                handle_update_extra=handle_update_extra,
-                on_completed=log_completed,
-            )
-        except GeneratorExit:
-            raise
-        except Exception:
-            raise
+        yield from self._resume_graph_stream(
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            resume_payload=prepared.resume_payload,
+            run_id=run_id,
+            flow="approval_resume",
+            seen_event_ids=seen_event_ids,
+            generation_contracts=contracts,
+            before_graph=emit_approval_result_parts,
+            handle_update_extra=emit_approval_result_parts,
+        )
 
     def _approval_decision_message_parts(
         self,
@@ -1279,7 +1515,7 @@ class WorkspaceGraphRunner:
                         {
                             "message_id": message.id,
                             "conversation_id": conversation_id,
-                            "run_id": approval.run_id,
+                            "run_id": approval.run_id or message.run_id,
                             "part": jsonable_encoder(part),
                         }
                     )
@@ -1295,7 +1531,7 @@ class WorkspaceGraphRunner:
                 {
                     "message_id": message.id,
                     "conversation_id": conversation_id,
-                    "run_id": approval.run_id,
+                    "run_id": approval.run_id or message.run_id,
                     "part": jsonable_encoder(part),
                 }
             )
@@ -1326,8 +1562,8 @@ class WorkspaceGraphRunner:
         for part in message.parts or []:
             if not isinstance(part, dict) or part.get("type") != "human_input_request":
                 continue
-            request = part.get("request") if isinstance(part.get("request"), dict) else {}
-            if str(request.get("id") or "") != request_id:
+            request_data = part.get("request") if isinstance(part.get("request"), dict) else {}
+            if str(request_data.get("id") or "") != request_id:
                 continue
             if str(part.get("status") or "pending").lower() == "pending":
                 continue
@@ -1341,130 +1577,13 @@ class WorkspaceGraphRunner:
             )
         return events
 
-    def delete_thread(self, conversation_id: str) -> None:
-        self.checkpointer.delete_thread(conversation_id)
-
-    def _build_graph(self):
-        graph = StateGraph(WorkspaceGraphState)
-        graph.add_node("initialize", self._transactional_node(self._initialize))
-        graph.add_node("orchestrator", self._transactional_node(self._orchestrator_step))
-        graph.add_node("approval_interrupt", self._transactional_node(self._approval_interrupt_step))
-        graph.add_node("human_input_interrupt", self._transactional_node(self._human_input_interrupt_step))
-        graph.add_node("finalize", self._transactional_node(self._finalize))
-        graph.add_edge(START, "initialize")
-        graph.add_edge("initialize", "orchestrator")
-        graph.add_conditional_edges(
-            "orchestrator",
-            self._route_after_orchestrator,
-            {
-                "orchestrator": "orchestrator",
-                "approval_interrupt": "approval_interrupt",
-                "human_input_interrupt": "human_input_interrupt",
-                "finalize": "finalize",
-            },
-        )
-        graph.add_conditional_edges(
-            "approval_interrupt",
-            self._route_after_orchestrator,
-            {
-                "orchestrator": "orchestrator",
-                "approval_interrupt": "approval_interrupt",
-                "human_input_interrupt": "human_input_interrupt",
-                "finalize": "finalize",
-            },
-        )
-        graph.add_conditional_edges(
-            "human_input_interrupt",
-            self._route_after_orchestrator,
-            {
-                "orchestrator": "orchestrator",
-                "approval_interrupt": "approval_interrupt",
-                "human_input_interrupt": "human_input_interrupt",
-                "finalize": "finalize",
-            },
-        )
-        graph.add_edge("finalize", END)
-        return graph.compile(checkpointer=self.checkpointer)
-
-    def _initialize(self, state: WorkspaceGraphState) -> dict[str, Any]:
+    def _initialize(self, state: WorkspaceRunState) -> dict[str, Any]:
         return self.graph_run_initializer.initialize(state)
 
-    def _orchestrator_step(self, state: WorkspaceGraphState) -> dict[str, Any]:
+    def _orchestrator_step(self, state: WorkspaceRunState) -> dict[str, Any]:
         return self.orchestrator_node.run(state)
 
-    def _approval_interrupt_step(self, state: WorkspaceGraphState) -> dict[str, Any]:
-        tracer = self._tracer_for_state(state)
-        pending_approval_id = str(state.get("pending_approval_id") or "")
-        pending = None
-        if pending_approval_id:
-            pending = self.db.scalar(
-                select(AIApprovalRequest).where(
-                    AIApprovalRequest.id == pending_approval_id,
-                    AIApprovalRequest.family_id == state["family_id"],
-                    AIApprovalRequest.conversation_id == state["conversation_id"],
-                    AIApprovalRequest.run_id == state["run_id"],
-                    AIApprovalRequest.status == PENDING,
-                )
-            )
-        if pending is None:
-            pending = self.db.scalar(
-                select(AIApprovalRequest)
-                .where(
-                    AIApprovalRequest.family_id == state["family_id"],
-                    AIApprovalRequest.conversation_id == state["conversation_id"],
-                    AIApprovalRequest.run_id == state["run_id"],
-                    AIApprovalRequest.status == PENDING,
-                )
-                .order_by(AIApprovalRequest.created_at.asc(), AIApprovalRequest.id.asc())
-            )
-        if pending is None:
-            recorded_decision = self._pop_fast_approval_decision(state, pending_approval_id)
-            if recorded_decision is not None:
-                tracer.record_event(
-                    "approval_resume",
-                    "recorded_approval_decision",
-                    payload={"pendingApprovalId": pending_approval_id, "decision": recorded_decision.get("decision")},
-                )
-                return self._resume_recorded_approval_decision(
-                    state,
-                    recorded_decision,
-                    list(state.get("run_artifacts") or []),
-                )
-            raise LookupError("确认请求不存在")
-        tracer.record_event(
-            "approval_wait",
-            pending.approval_type,
-            status="waiting",
-            payload={"approvalId": pending.id, "draftId": pending.draft_id, "approvalType": pending.approval_type},
-        )
-        resume = interrupt(self._approval_interrupt_payload(pending))
-        tracer.record_event(
-            "approval_resume",
-            pending.approval_type,
-            payload={"approvalId": pending.id, "resumeKeys": sorted(resume.keys()) if isinstance(resume, dict) else []},
-        )
-        return self._resume_pending_approval(state, pending, resume, list(state.get("run_artifacts") or []))
-
-    def _human_input_interrupt_step(self, state: WorkspaceGraphState) -> dict[str, Any]:
-        tracer = self._tracer_for_state(state)
-        pending = state.get("pending_human_input") if isinstance(state.get("pending_human_input"), dict) else {}
-        if not pending or not pending.get("id"):
-            raise LookupError("用户补充信息请求不存在或已结束")
-        tracer.record_event(
-            "human_input_wait",
-            str(pending.get("id") or "human_input"),
-            status="waiting",
-            payload={"requestId": pending.get("id"), "question": pending.get("question")},
-        )
-        resume = interrupt(self._human_input_interrupt_payload(state, pending))
-        tracer.record_event(
-            "human_input_resume",
-            str(pending.get("id") or "human_input"),
-            payload={"requestId": pending.get("id"), "resumeKeys": sorted(resume.keys()) if isinstance(resume, dict) else []},
-        )
-        return self._resume_pending_human_input(state, pending, resume, list(state.get("run_artifacts") or []))
-
-    def _tracer_for_state(self, state: WorkspaceGraphState) -> AIRunTracer:
+    def _tracer_for_state(self, state: WorkspaceRunState) -> AIRunTracer:
         trace_id = self.db.scalar(
             select(AIRunTraceSpan.trace_id)
             .where(AIRunTraceSpan.run_id == state["run_id"], AIRunTraceSpan.family_id == state["family_id"])
@@ -1482,7 +1601,7 @@ class WorkspaceGraphRunner:
 
     def _resume_pending_human_input(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: dict[str, Any],
         resume: Any,
         run_artifacts: list[dict[str, Any]],
@@ -1496,7 +1615,7 @@ class WorkspaceGraphRunner:
 
     def _resume_pending_approval(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: AIApprovalRequest,
         resume: Any,
         run_artifacts: list[dict[str, Any]],
@@ -1510,34 +1629,24 @@ class WorkspaceGraphRunner:
 
     def _resume_recorded_approval_decision(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         serialized: dict[str, Any],
         run_artifacts: list[dict[str, Any]],
+        *,
+        resume: Any = None,
     ) -> dict[str, Any]:
         return self.approval_resume_handler.resume_recorded_decision(
             state=state,
             serialized=serialized,
             run_artifacts=run_artifacts,
+            resume=resume,
         )
-
-    def _approval_resume_payload_from_decision(self, decision_result: dict[str, Any]) -> dict[str, Any] | None:
-        draft_id = approval_resume_draft_id(decision_result)
-        if not draft_id:
-            return None
-        draft = self.db.get(AITaskDraft, draft_id)
-        if draft is None:
-            return None
-        metadata = draft.ai_metadata if isinstance(draft.ai_metadata, dict) else {}
-        return approval_resume_payload_from_metadata(metadata)
 
     def _approval_has_continuation(self, decision_result: dict[str, Any]) -> bool:
         draft_id = approval_resume_draft_id(decision_result)
         draft = self.db.get(AITaskDraft, draft_id) if draft_id else None
         metadata = draft.ai_metadata if draft is not None and isinstance(draft.ai_metadata, dict) else {}
-        return (
-            continuation_from_metadata(metadata) is not None
-            or approval_resume_payload_from_metadata(metadata) is not None
-        )
+        return continuation_from_metadata(metadata) is not None
 
     def _approval_requires_orchestrator_resume(
         self,
@@ -1545,12 +1654,6 @@ class WorkspaceGraphRunner:
         *,
         run: AIAgentRun | None = None,
     ) -> bool:
-        """Whether approval completion still needs a model/tool turn.
-
-        A terminal write can use the lightweight natural-language follow-up,
-        but multi-skill/product-loop approvals must return to the orchestrator
-        so downstream drafts and tools are still produced.
-        """
         if self._approval_has_continuation(decision_result):
             return True
         if run is None:
@@ -1565,16 +1668,28 @@ class WorkspaceGraphRunner:
             routing = summary.get("routing") if isinstance(summary.get("routing"), dict) else {}
             routed_skills = routing.get("skills") if isinstance(routing.get("skills"), list) else []
             orchestrator_summary = summary.get("orchestrator") if isinstance(summary.get("orchestrator"), dict) else {}
-            injected_skills = orchestrator_summary.get("injectedSkills") if isinstance(orchestrator_summary.get("injectedSkills"), list) else []
+            injected_skills = (
+                orchestrator_summary.get("injectedSkills")
+                if isinstance(orchestrator_summary.get("injectedSkills"), list)
+                else []
+            )
             if len({str(key) for key in [*routed_skills, *injected_skills] if str(key)}) > 1:
                 return True
         draft = decision_result.get("draft") if isinstance(decision_result.get("draft"), dict) else {}
         return str(draft.get("draft_type") or draft.get("draftType") or "") in {"meal_plan", "shopping_list"}
 
-    def _pop_fast_approval_decision(self, state: WorkspaceGraphState, approval_id: str) -> dict[str, Any] | None:
+    def _pop_fast_approval_decision(self, state: WorkspaceRunState, approval_id: str) -> dict[str, Any] | None:
         if not approval_id:
             return None
-        conversation = self.db.get(AIConversation, state["conversation_id"])
+        conversation = self.db.scalar(
+            select(AIConversation)
+            .where(
+                AIConversation.id == state["conversation_id"],
+                AIConversation.family_id == state["family_id"],
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if conversation is None:
             return None
         context = dict(conversation.context or {})
@@ -1592,7 +1707,7 @@ class WorkspaceGraphRunner:
         self.db.flush()
         return recorded
 
-    def _has_fast_approval_decision(self, state: WorkspaceGraphState, approval_id: str) -> bool:
+    def _has_fast_approval_decision(self, state: WorkspaceRunState, approval_id: str) -> bool:
         if not approval_id:
             return False
         conversation = self.db.get(AIConversation, state["conversation_id"])
@@ -1602,38 +1717,30 @@ class WorkspaceGraphRunner:
         fast_decisions = context.get("fastApprovalDecisions") if isinstance(context.get("fastApprovalDecisions"), dict) else {}
         return isinstance(fast_decisions.get(approval_id), dict)
 
-    def _consume_resume_after_approval(
+    def _consume_continuation_artifact(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         decision_result: dict[str, Any],
     ) -> dict[str, Any] | None:
         draft_id = approval_resume_draft_id(decision_result)
         draft = self.db.get(AITaskDraft, draft_id) if draft_id else None
         metadata = draft.ai_metadata if draft is not None and isinstance(draft.ai_metadata, dict) else {}
         continuation = continuation_from_metadata(metadata)
-        approval = decision_result.get("approval") if isinstance(decision_result.get("approval"), dict) else {}
-        if continuation is not None:
-            operation = decision_result.get("operation") if isinstance(decision_result.get("operation"), dict) else {}
-            entity_ids = operation.get("business_entity_ids")
-            return continuation_artifact(
-                run_id=state["run_id"],
-                approval_id=str(approval.get("id") or ""),
-                continuation=continuation,
-                decision_status=str(approval.get("decision") or approval.get("status") or ""),
-                business_entity_ids=(
-                    [str(item) for item in entity_ids if str(item).strip()]
-                    if isinstance(entity_ids, list)
-                    else []
-                ),
-            )
-        resume_payload = self._approval_resume_payload_from_decision(decision_result)
-        if resume_payload is None:
+        if continuation is None:
             return None
-        return approval_resume_artifact(
+        approval = decision_result.get("approval") if isinstance(decision_result.get("approval"), dict) else {}
+        operation = decision_result.get("operation") if isinstance(decision_result.get("operation"), dict) else {}
+        entity_ids = operation.get("business_entity_ids")
+        return continuation_artifact(
             run_id=state["run_id"],
             approval_id=str(approval.get("id") or ""),
-            fallback_resume_id=create_id("resume"),
-            resume_payload=resume_payload,
+            continuation=continuation,
+            decision_status=str(approval.get("decision") or approval.get("status") or ""),
+            business_entity_ids=(
+                [str(item) for item in entity_ids if str(item).strip()]
+                if isinstance(entity_ids, list)
+                else []
+            ),
         )
 
     def _tool_call_artifacts(self, result: SkillResult) -> list[dict[str, Any]]:
@@ -1666,15 +1773,15 @@ class WorkspaceGraphRunner:
 
     def _stream_graph_events(
         self,
-        graph_stream: Callable[["WorkspaceGraphRunner"], Iterator[Any]],
+        graph_stream: Callable[["WorkspaceHarnessRunner"], Iterator[Any]],
         *,
-        handle_update: Callable[["WorkspaceGraphRunner", Any], Iterator[tuple[str, dict[str, Any]]]],
+        handle_update: Callable[["WorkspaceHarnessRunner", Any], Iterator[tuple[str, dict[str, Any]]]],
         seen_event_ids: set[str],
         on_disconnect: Callable[[], None],
-        before_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
-        after_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
-        on_worker_exception: Callable[["WorkspaceGraphRunner", BaseException], bool | None] | None = None,
-        runner_factory: Callable[[], "WorkspaceGraphRunner"] | None = None,
+        before_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
+        after_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None = None,
+        on_worker_exception: Callable[["WorkspaceHarnessRunner", BaseException], bool | None] | None = None,
+        runner_factory: Callable[[], "WorkspaceHarnessRunner"] | None = None,
         perf_context: dict[str, Any] | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         event_queue: Queue[Any] = Queue()
@@ -1688,8 +1795,6 @@ class WorkspaceGraphRunner:
             and not (bind_dialect == "sqlite" and isinstance(bind_pool, StaticPool))
             and callable(getattr(self.db, "close", None))
         ):
-            # Preparation has already committed; release the request-thread
-            # pooled connection before blocking on the stream worker.
             self.db.close()
 
         def is_disconnected() -> bool:
@@ -1712,8 +1817,6 @@ class WorkspaceGraphRunner:
             ctx_user_id = context.get("user_id")
             if not (ctx_family_id and ctx_conversation_id and ctx_run_id and db_bind is not None):
                 return
-            from app.models.domain import AIRunExecutionLease
-
             cleanup_db = Session(
                 bind=db_bind,
                 autoflush=False,
@@ -1723,24 +1826,73 @@ class WorkspaceGraphRunner:
             )
             try:
                 lease_row = cleanup_db.scalar(
-                    select(AIRunExecutionLease).where(
+                    select(AIRunExecutionLease)
+                    .where(
                         AIRunExecutionLease.run_id == ctx_run_id,
                         AIRunExecutionLease.family_id == ctx_family_id,
                     )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
-                # Only clean up if no worker ever claimed a lease for this run.
                 if lease_row is not None and lease_row.worker_id is not None:
+                    cleanup_db.rollback()
                     return
-                temp_runner = WorkspaceGraphRunner(cleanup_db, self.service)
+                locked_run = cleanup_db.scalar(
+                    select(AIAgentRun)
+                    .where(
+                        AIAgentRun.id == ctx_run_id,
+                        AIAgentRun.family_id == ctx_family_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if locked_run is None:
+                    cleanup_db.rollback()
+                    return
+                expected_token = str(context.get("resume_token") or "").strip()
+                active_claim = current_stream_resume_claim(locked_run)
+                active_token = (
+                    str(active_claim.get("token") or "").strip()
+                    if isinstance(active_claim, dict)
+                    else ""
+                )
+                should_clear_claim = active_claim is not None and (
+                    (bool(expected_token) and active_token == expected_token)
+                    or (not expected_token and not active_token)
+                )
+                if active_claim is not None and not should_clear_claim:
+                    cleanup_db.rollback()
+                    return
+                if locked_run.status in {WAITING_APPROVAL, WAITING_INPUT, *TERMINAL_RUN_STATUSES} or (
+                    context.get("flow") == "approval_resume"
+                    and locked_run.status == RUNNING
+                    and bool((locked_run.execution_state or {}).get("nextNode"))
+                ):
+                    if should_clear_claim:
+                        clear_stream_resume_claim(locked_run)
+                        cleanup_db.commit()
+                    else:
+                        cleanup_db.rollback()
+                    return
+                if should_clear_claim:
+                    clear_stream_resume_claim(locked_run)
+                    cleanup_db.commit()
+                else:
+                    cleanup_db.rollback()
+                from app.ai.workspace_service import AIApplicationService
+
+                temp_service = AIApplicationService(
+                    cleanup_db,
+                    provider_factory=getattr(self.service, "provider_factory", None),
+                )
+                temp_runner = WorkspaceHarnessRunner(temp_service)
                 temp_runner.runtime_failure_persister.mark_failed(
                     run_id=ctx_run_id,
                     conversation_id=ctx_conversation_id,
                     family_id=ctx_family_id,
-                    user_id=ctx_user_id,
+                    user_id=ctx_user_id or "",
                     error=exc,
-                    clear_resume_claim=True,
                 )
-                cleanup_db.commit()
             except Exception:
                 cleanup_db.rollback()
                 logger.warning(
@@ -1755,10 +1907,6 @@ class WorkspaceGraphRunner:
             worker_future = get_ai_run_worker_pool().submit(
                 consume_stream_graph_worker,
                 db_bind=db_bind,
-                # A worker must rebuild its provider from the persisted run
-                # snapshot. Passing a request-thread provider here would turn
-                # it into a fixed test provider and silently bypass that
-                # boundary after a family publishes a new revision.
                 provider_factory=getattr(
                     getattr(self, "service", None),
                     "provider_factory",
@@ -1798,8 +1946,6 @@ class WorkspaceGraphRunner:
                     raise item
                 yield item
         except GeneratorExit:
-            # Client disconnect only detaches this SSE subscriber; the graph run
-            # keeps executing so later polling/reconnect can observe final state.
             disconnected = True
             on_disconnect()
             raise
@@ -1811,15 +1957,24 @@ class WorkspaceGraphRunner:
                     pass
 
     def _optional_stream_writer(self):
-        try:
-            return get_stream_writer()
-        except Exception:
+        active = _ACTIVE_STREAM_WRITER.get()
+        if active is not None:
+            return active
+        direct_sink = getattr(self, "_direct_stream_sink", None)
+        if direct_sink is None:
             return None
 
-    def _finalize(self, state: WorkspaceGraphState) -> dict[str, Any]:
+        def _sink_writer(payload: Any) -> None:
+            event, data = self._custom_stream_event(payload)
+            if event:
+                direct_sink(event, data)
+
+        return _sink_writer
+
+    def _finalize(self, state: WorkspaceRunState) -> dict[str, Any]:
         return self.run_finalizer.finalize(state)
 
-    def _route_after_orchestrator(self, state: WorkspaceGraphState) -> str:
+    def _route_after_orchestrator(self, state: WorkspaceRunState) -> str:
         if state.get("status") == RUNNING:
             if int(state.get("agent_rounds") or 0) >= MAX_AGENT_ROUNDS:
                 return "finalize"
@@ -1841,7 +1996,7 @@ class WorkspaceGraphRunner:
             "approval": jsonable_encoder(serialize_ai_approval_request(approval)),
         }
 
-    def _human_input_interrupt_payload(self, state: WorkspaceGraphState, request: dict[str, Any]) -> dict[str, Any]:
+    def _human_input_interrupt_payload(self, state: WorkspaceRunState, request: dict[str, Any]) -> dict[str, Any]:
         return {
             "type": "human_input_required",
             "conversationId": state["conversation_id"],
@@ -1853,7 +2008,7 @@ class WorkspaceGraphRunner:
     def _chat_response(self, conversation_id: str, run_id: str) -> dict[str, Any]:
         run = self.db.get(AIAgentRun, run_id)
         if run is None or run.conversation_id != conversation_id:
-            raise RuntimeError("LangGraph 没有创建运行记录")
+            raise RuntimeError("AI harness 没有创建运行记录")
         assistant_messages = list(
             self.db.scalars(
                 select(AIMessage)
@@ -1868,7 +2023,7 @@ class WorkspaceGraphRunner:
             )
         )
         if len(assistant_messages) != 1:
-            raise RuntimeError("LangGraph 的 canonical 助手消息数量不一致")
+            raise RuntimeError("AI harness 的 canonical 助手消息数量不一致")
         message = assistant_messages[0]
         events = list(
             self.db.scalars(
@@ -1935,7 +2090,7 @@ class WorkspaceGraphRunner:
             seen_event_ids.add(event.id)
             yield ("progress", serialize_ai_run_event(event))
 
-    def _persistent_progress_writer(self, writer: Any, state: WorkspaceGraphState) -> Any:
+    def _persistent_progress_writer(self, writer: Any, state: WorkspaceRunState) -> Any:
         def emit(event: str, payload: dict[str, Any]) -> None:
             direct_sink = self._direct_stream_sink
             if direct_sink is not None:
@@ -1985,8 +2140,6 @@ class WorkspaceGraphRunner:
                 elif not coalescer.has_pending:
                     close_coalescer()
                 return
-            # Order barrier: flush buffered text deltas before persisting or
-            # emitting any non-delta event so timeline sequence stays strict.
             flush_coalescer()
             if event_name == "message_part":
                 persisted = self._persist_message_part(state, data)
@@ -2046,12 +2199,15 @@ class WorkspaceGraphRunner:
             part = {**part, "activity": serialized_event}
             emit(
                 "message_part",
-                self._stream_payload({
-                    "message_id": message_id,
-                    "conversation_id": state["conversation_id"],
-                    "run_id": event.run_id,
-                    "part": part,
-                }, persisted),
+                self._stream_payload(
+                    {
+                        "message_id": message_id,
+                        "conversation_id": state["conversation_id"],
+                        "run_id": event.run_id,
+                        "part": part,
+                    },
+                    persisted,
+                ),
             )
             emit("progress", serialized_event)
 
@@ -2061,7 +2217,7 @@ class WorkspaceGraphRunner:
         write.close = close_coalescer  # type: ignore[attr-defined]
         return write
 
-    def _persist_message_delta(self, state: WorkspaceGraphState, data: dict[str, Any]) -> TimelineMutation:
+    def _persist_message_delta(self, state: WorkspaceRunState, data: dict[str, Any]) -> TimelineMutation:
         delta = str(data.get("delta") or "")
         if not delta:
             raise RuntimeError("AI 流事件缺少可见文字增量")
@@ -2078,7 +2234,7 @@ class WorkspaceGraphRunner:
             created_by=state.get("user_id"),
         )
 
-    def _persist_message_part(self, state: WorkspaceGraphState, data: dict[str, Any]) -> TimelineMutation:
+    def _persist_message_part(self, state: WorkspaceRunState, data: dict[str, Any]) -> TimelineMutation:
         part = data.get("part") if isinstance(data.get("part"), dict) else {}
         if not part:
             raise RuntimeError("AI 流事件缺少可见消息 part")
@@ -2097,16 +2253,14 @@ class WorkspaceGraphRunner:
 
     def _commit_visible_event(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         mutation: TimelineMutation,
         *,
         run_status: str,
     ) -> None:
         if self._commit_stream_checkpoint(state, run_status=run_status):
             return
-        raise RuntimeError(
-            f"AI timeline event {mutation.event_id} failed to commit before publication"
-        )
+        raise RuntimeError(f"AI timeline event {mutation.event_id} failed to commit before publication")
 
     @staticmethod
     def _stream_payload(data: dict[str, Any], mutation: TimelineMutation) -> dict[str, Any]:
@@ -2124,27 +2278,29 @@ class WorkspaceGraphRunner:
             payload["part_id"] = event.part_id
         return payload
 
-    def _live_message_id(self, state: WorkspaceGraphState, data: dict[str, Any]) -> str:
+    def _live_message_id(self, state: WorkspaceRunState, data: dict[str, Any]) -> str:
         message_id = str(data.get("message_id") or state.get("assistant_message_id") or "").strip()
         if not message_id:
             raise RuntimeError("AI 流事件缺少 canonical assistant_message_id")
         return message_id
 
-    def _commit_stream_checkpoint(self, state: WorkspaceGraphState, *, run_status: str) -> bool:
+    def _commit_stream_checkpoint(self, state: WorkspaceRunState, *, run_status: str) -> bool:
         try:
             self.db.commit()
             return True
+        except ExecutionLeaseLost:
+            self.db.rollback()
+            raise
         except Exception:
             self.db.rollback()
             logger.exception(
-                "AI graph failed to persist stream checkpoint run_id=%s conversation_id=%s family_id=%s status=%s",
+                "AI harness failed to persist stream checkpoint run_id=%s conversation_id=%s family_id=%s status=%s",
                 state.get("run_id"),
                 state.get("conversation_id"),
                 state.get("family_id"),
                 run_status,
             )
             return False
-
 
     def _run_id_from_update(self, update: Any) -> str:
         if not isinstance(update, dict):
@@ -2170,6 +2326,3 @@ class WorkspaceGraphRunner:
         if not isinstance(data, dict):
             return "", {}
         return event, data
-
-    def _config(self, conversation_id: str) -> dict[str, Any]:
-        return {"configurable": {"thread_id": conversation_id}}

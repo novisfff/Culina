@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.services.ai_contracts.human_input import (
     cancelled_human_input_request_parts,
     completed_human_input_request_parts,

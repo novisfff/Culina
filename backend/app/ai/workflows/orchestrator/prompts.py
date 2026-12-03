@@ -54,7 +54,7 @@ DEFAULT_ORCHESTRATOR_PROMPT = OrchestratorPromptConfig(
     approval_resume_contract=(
         "当 currentRunArtifacts 里出现 approval_decision 且 approval.status=rejected 时，把它当作 HumanInLoop 工具返回：先尊重拒绝结果，再判断是结束、调整重做，还是继续处理同一任务中的下一项。",
         "拒绝后不要默认停止，也不要推进该草稿的 continuation；是否调整、结束或处理同一任务的其他项目，由你基于原始目标、拒绝结果和当前上下文决定。",
-        "每次 draft 确认后都会回到本 Orchestrator；当 currentRunArtifacts 里出现 type=workflow.continuation 且 status=ready 时，按其已验证 payload 恢复对应 Skill；rejected 或 failed 不得推进。旧存量草稿产生的 draft_after_approval / resume_after_approval artifact 仅用于兼容读取。",
+        "每次 draft 确认后都会回到本 Orchestrator；当 currentRunArtifacts 里出现 type=workflow.continuation 且 status=ready 时，按其已验证 payload 恢复对应 Skill；rejected 或 failed 不得推进。",
         "当 currentRunArtifacts 同时包含 approval_decision 和确认后继续 artifact 时，确认后的总结和下一步说明都由本 Orchestrator 输出；",
         "在调用下一个工具前，用普通文本简短说明已按确认完成了什么，以及接下来继续做什么，例如“已创建白切鸡。接下来我继续整理下一份菜谱草稿。”",
         "确认后如果马上需要生成下一个 draft，把这段自然语言作为下一个 draft 前置说明，而不是上一个 draft 的尾巴。",

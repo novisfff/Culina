@@ -11,7 +11,7 @@ from app.ai.workflows.orchestrator.profiles import (
     OrchestratorCapabilityPolicy,
     profile_state_value,
 )
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.core.utils import utcnow
 
 
@@ -49,41 +49,6 @@ def approval_resume_payload_hash(
 def approval_resume_draft_id(decision_result: dict[str, Any]) -> str:
     draft_record = decision_result.get("draft") if isinstance(decision_result.get("draft"), dict) else {}
     return str(draft_record.get("id") or "")
-
-
-def approval_resume_payload_from_metadata(metadata: dict[str, Any]) -> dict[str, Any] | None:
-    after_approval = metadata.get("afterApproval")
-    if not isinstance(after_approval, dict):
-        return None
-    # ``afterApproval`` is a legacy compatibility field.  An explicit false
-    # value means the historical draft is terminal and must not re-enter the
-    # model loop after its business operation is committed.
-    if after_approval.get("continue") is False:
-        return None
-    resume_payload = dict(after_approval)
-    resume_payload.pop("continue", None)
-    resume_payload.setdefault(
-        "instruction",
-        "根据这次确认结果继续对话；如果当前任务已经完成，给出简短总结。",
-    )
-    return resume_payload
-
-
-def approval_resume_artifact(
-    *,
-    run_id: str,
-    approval_id: str,
-    fallback_resume_id: str,
-    resume_payload: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "id": f"draft_after_approval:{run_id}:{approval_id or fallback_resume_id}",
-        "type": "draft_after_approval",
-        "kind": "task_resume",
-        "version": 1,
-        "status": "pending",
-        "payload": resume_payload,
-    }
 
 
 def continuation_artifact(

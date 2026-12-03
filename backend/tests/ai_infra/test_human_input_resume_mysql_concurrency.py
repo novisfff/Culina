@@ -56,36 +56,13 @@ def _mysql_url() -> str:
     return value
 
 
-class _SnapshotGraph:
-    def __init__(self, *, next_node: str = "human_input_interrupt") -> None:
-        self.next_node = next_node
-
-    def get_state(self, config: dict[str, Any]) -> Any:
-        del config
-        return SimpleNamespace(
-            values={
-                "run_id": RUN_ID,
-                "family_id": FAMILY_ID,
-                "user_id": USER_ID,
-                "conversation_id": CONVERSATION_ID,
-                "pending_human_input": PENDING_INPUT,
-            },
-            next=(self.next_node,),
-        )
-
-
 @dataclass(frozen=True, slots=True)
 class _MysqlResumeContext:
     SessionLocal: sessionmaker[Session]
-    graph: _SnapshotGraph
 
     def prepare(self, db: Session, *, stream: bool = True) -> Any:
         preparer = HumanInputResumePreparer(
             db=db,
-            graph=self.graph,
-            config_for_conversation=lambda conversation_id: {
-                "configurable": {"thread_id": conversation_id},
-            },
             build_resume_payload=self._build_resume_payload,
         )
         return preparer.prepare(
@@ -174,6 +151,16 @@ def mysql_resume_context() -> Iterator[_MysqlResumeContext]:
             input={},
             output={},
             tool_calls=[],
+            execution_state={
+                "workflowState": {
+                    "run_id": RUN_ID,
+                    "family_id": FAMILY_ID,
+                    "user_id": USER_ID,
+                    "conversation_id": CONVERSATION_ID,
+                    "pending_human_input": PENDING_INPUT,
+                },
+                "nextNode": "human_input_interrupt",
+            },
             created_by=USER_ID,
         )
         message = AIMessage(
@@ -204,7 +191,7 @@ def mysql_resume_context() -> Iterator[_MysqlResumeContext]:
         db.flush()
         run.message_id = message.id
         db.commit()
-    context = _MysqlResumeContext(SessionLocal=SessionLocal, graph=_SnapshotGraph())
+    context = _MysqlResumeContext(SessionLocal=SessionLocal)
     try:
         yield context
     finally:
@@ -219,10 +206,6 @@ def _short_lock_timeout(db: Session) -> None:
 def _prepare_approval_resume(db: Session) -> Any:
     preparer = ApprovalResumePreparer(
         db=db,
-        graph=_SnapshotGraph(next_node="approval_interrupt"),
-        config_for_conversation=lambda conversation_id: {
-            "configurable": {"thread_id": conversation_id},
-        },
         build_resume_payload=lambda **kwargs: {
             "approvalId": kwargs["approval_id"],
             "decision": kwargs["decision"],
@@ -252,6 +235,10 @@ def _make_pending_approval(db: Session) -> None:
     assert run is not None
     assert conversation is not None
     run.status = "waiting_approval"
+    run.execution_state = {
+        **(run.execution_state or {}),
+        "nextNode": "approval_interrupt",
+    }
     conversation.last_run_status = "waiting_approval"
     draft = AITaskDraft(
         id="draft-approval-mysql",

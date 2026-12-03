@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.workflows.runner_support.run_status import CANCELLED, RUNNING
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.models.domain import AIAgentRun, AIMessage, AIRunTraceSpan
 
 
