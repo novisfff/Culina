@@ -765,7 +765,7 @@ describe('useRecipeCookState scoped v3', () => {
     );
   });
 
-  it('rotates completionRequestId and requires target reconfirm after 409 recipe_cook_reverted', async () => {
+  it('rotates completionRequestId and allows immediate re-submit when zero candidates exist after 409 recipe_cook_reverted', async () => {
     const recipe = makeRecipe();
     const card = makeCard(recipe);
     const saved = buildDefaultCookSessionV3(recipe, {
@@ -784,14 +784,23 @@ describe('useRecipeCookState scoped v3', () => {
       savedAt: new Date().toISOString(),
     });
 
-    const cookRecipe = vi.fn(async () => {
-      throw new ApiError({
-        status: 409,
-        detail: '该做菜记录已被撤销',
-        path: `/api/recipes/${recipe.id}/cook`,
-        payload: { detail: { code: 'recipe_cook_reverted', message: '该做菜记录已被撤销' } },
+    const cookRecipe = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 409,
+          detail: '该做菜记录已被撤销',
+          path: `/api/recipes/${recipe.id}/cook`,
+          payload: { detail: { code: 'recipe_cook_reverted', message: '该做菜记录已被撤销' } },
+        }),
+      )
+      .mockResolvedValueOnce({
+        recipe_id: recipe.id,
+        consumed_items: [],
+        shortages: [],
+        meal_log_id: 'meal-retry-2',
+        cook_log_id: 'cook-retry-2',
       });
-    });
 
     const { result } = renderHook(
       () =>
@@ -831,7 +840,22 @@ describe('useRecipeCookState scoped v3', () => {
     expect(nextReqId).toBeTruthy();
     expect(nextReqId).not.toBe('stale-reverted-req-1');
     expect(result.current.cookSession?.resultNote).toBe('保留我的备注');
-    expect(result.current.cookTargetNeedsReconfirm).toBe(true);
+    // Zero candidate meals must NOT lock out submit button!
+    expect(result.current.cookTargetNeedsReconfirm).toBe(false);
+    expect(result.current.cookSubmitDisabled).toBe(false);
+
+    // Second submit succeeds cleanly with the rotated completionRequestId.
+    await act(async () => {
+      await result.current.submitCookRecipe({ preventDefault() {} } as never);
+    });
+    expect(cookRecipe).toHaveBeenLastCalledWith(
+      recipe.id,
+      expect.objectContaining({
+        completion_request_id: nextReqId,
+        result_note: '保留我的备注',
+      }),
+    );
+    expect(result.current.cookCompletionResult?.cookLogId).toBe('cook-retry-2');
   });
 
 });

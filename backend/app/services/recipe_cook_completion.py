@@ -275,6 +275,7 @@ def load_completion_replay_if_present(
     if for_share:
         stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
     claim = db.scalar(stmt)
+    already_refreshed = for_share
     if claim is None and not for_share and _is_mysql_session(db):
         # Under MySQL REPEATABLE READ, a stale transaction read view can miss a
         # claim committed after the snapshot opened; probe committed PK without
@@ -299,9 +300,10 @@ def load_completion_replay_if_present(
             )
             if claim is None:
                 return None
+            already_refreshed = True
     if claim is None:
         return None
-    if not for_share:
+    if not already_refreshed:
         # Refresh existing PK via FOR SHARE current read (no gap lock) so MySQL
         # REPEATABLE READ observes any concurrent revert or deletion of this claim.
         refreshed = db.scalar(
@@ -1056,6 +1058,11 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
     if replay is not None:
         return replay
 
+    # Clear read-only snapshot on root transactions before locking Recipe so even
+    # single-connection MySQL pools observe committed claims after Recipe lock.
+    if not db.in_nested_transaction() and db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+
     recipe = lock_recipe_for_completion(db, hashed_command)
     replay = load_completion_replay_if_present(
         db,
@@ -1111,6 +1118,20 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
         locked=locked,
     )
     if shortages and not command.allow_partial_inventory_deduction:
+        # Under MySQL REPEATABLE READ with a saturated connection pool (where the
+        # spare-connection probe could not run), verify via FOR SHARE current read
+        # before returning shortage so an already-committed duplicate request ID
+        # always replays the winner instead of falsely reporting insufficient stock.
+        if _is_mysql_session(db):
+            late_replay = load_completion_replay_if_present(
+                db,
+                family_id=command.family_id,
+                completion_request_id=command.completion_request_id,
+                request_hash=request_hash,
+                for_share=True,
+            )
+            if late_replay is not None:
+                return late_replay
         return blocked_shortage_response(recipe.id, shortages)
 
     try:

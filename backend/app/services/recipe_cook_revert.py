@@ -359,8 +359,10 @@ def revert_recipe_cook_log(
     if not db.in_nested_transaction():
         if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
             db.rollback()
+            db.expunge_all()
             fresh_snapshot_after_food_lock = True
         elif not db.in_transaction():
+            db.expunge_all()
             fresh_snapshot_after_food_lock = True
 
     # Phase 2: Acquire write locks strictly in canonical global order.
@@ -701,8 +703,14 @@ def revert_recipe_cook_log(
                 status_code=409,
             ) from exc
         except InventoryConflictError as exc:
+            if exc.code == "operation_expired":
+                mapped_code = RECIPE_COOK_EXPIRED_CODE
+            elif exc.code == "operation_not_revertible":
+                mapped_code = RECIPE_COOK_NOT_REVERTIBLE_CODE
+            else:
+                mapped_code = RECIPE_COOK_INVENTORY_CHANGED_CODE
             raise RecipeCookRevertError(
-                exc.code or RECIPE_COOK_INVENTORY_CHANGED_CODE,
+                mapped_code,
                 exc.message or "关联库存已变化，无法撤销本次做菜记录",
                 status_code=409,
             ) from exc

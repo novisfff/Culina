@@ -1989,12 +1989,16 @@
   align-items: center;
 }
 
+.recipe-detail-revert-button {
+  min-height: var(--control-height);
+}
+
 .recipe-detail-revertible-list {
   display: grid;
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line-soft);
 }
 
 .recipe-detail-revert-error {

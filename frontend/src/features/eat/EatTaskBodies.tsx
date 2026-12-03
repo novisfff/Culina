@@ -218,6 +218,7 @@ export function buildEatTaskBodies(args: {
           inventoryItems={args.inventoryItems}
           inventoryStates={args.inventoryStates}
           mealLogs={args.mealLogs}
+          foodPlanItems={args.foodPlanItems}
           isCookingRecipe={args.isCookingRecipe}
           isRevertingCookLog={args.isRevertingCookLog}
           isCreatingShopping={args.isCreatingShopping}

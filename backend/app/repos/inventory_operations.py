@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
@@ -216,9 +216,19 @@ def _is_mysql_session(db: Session) -> bool:
 
 def _session_uncommitted_line_ids(db: Session, operation_id: str) -> list[str]:
     ids: list[str] = []
-    for obj in (*db.new, *db.identity_map.values()):
-        if isinstance(obj, InventoryOperationLine) and obj.operation_id == operation_id and obj.id:
-            ids.append(str(obj.id))
+    seen: set[int] = set()
+    for obj in (*db.new, *db.dirty):
+        if not isinstance(obj, InventoryOperationLine) or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        state = sa_inspect(obj)
+        # Never touch expired attributes: triggering an unlocked lazy SELECT on
+        # MySQL REPEATABLE READ would open an MVCC Read View before parent locks.
+        if state.expired:
+            continue
+        obj_dict = state.dict
+        if obj_dict.get("operation_id") == operation_id and obj_dict.get("id"):
+            ids.append(str(obj_dict["id"]))
     return ids
 
 

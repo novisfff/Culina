@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type {
   Food,
+  FoodPlanItem,
   Ingredient,
   InventoryItem,
   Recipe,
@@ -34,6 +35,7 @@ export function EatCookTaskBody(props: {
   inventoryItems: InventoryItem[];
   inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
+  foodPlanItems?: FoodPlanItem[];
   isCookingRecipe?: boolean;
   isRevertingCookLog?: boolean;
   isCreatingShopping?: boolean;
@@ -104,6 +106,7 @@ export function EatCookTaskBody(props: {
     },
     sessionScope: props.sessionScope ?? null,
     launchContext: props.launchContext,
+    foodPlanItems: props.foodPlanItems,
     foodId: props.food.id,
     ownershipVerified: true,
     onViewMealLog: props.onViewMealLog,

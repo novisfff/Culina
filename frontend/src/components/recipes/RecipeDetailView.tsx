@@ -39,6 +39,8 @@ const PERMANENT_REVERT_BLOCK_CODES = new Set([
   'recipe_cook_not_revertible',
   'recipe_cook_revert_forbidden',
   'recipe_cook_log_not_found',
+  'recipe_cook_inventory_changed',
+  'recipe_cook_target_changed',
 ]);
 
 function extractDetailApiErrorCode(reason: unknown): string | null {
@@ -315,35 +317,44 @@ export function RecipeDetailView({
                           {canRevertRecentCook ? (
                             <ActionButton
                               tone="secondary"
+                              className="recipe-detail-revert-button"
                               type="button"
+                              aria-label={`撤销 ${formatDateTime(selectedRecentCookLog.created_at)} 的本次做菜`}
                               disabled={Boolean(isRevertingCookLog || revertingCookLogId)}
                               onClick={() => {
                                 void handleRevertCookLog(selectedRecentCookLog.id);
                               }}
                             >
-                              {isRevertingCookLog || revertingCookLogId === selectedRecentCookLog.id ? '正在撤销…' : '撤销本次做菜'}
+                              {revertingCookLogId === selectedRecentCookLog.id ? '正在撤销…' : '撤销本次做菜'}
                             </ActionButton>
                           ) : null}
                         </div>
                         {otherRevertibleCookLogs.length > 0 ? (
                           <div className="recipe-detail-revertible-list" aria-label="其他可撤销的做菜记录">
-                            {otherRevertibleCookLogs.map((log) => (
-                              <div key={log.id} className="recipe-detail-note-footer">
-                                <span>
-                                  {formatDate(log.cook_date)} · {MEAL_TYPE_LABELS[log.meal_type]} · {log.servings} 人份
-                                </span>
-                                <ActionButton
-                                  tone="secondary"
-                                  type="button"
-                                  disabled={Boolean(isRevertingCookLog || revertingCookLogId)}
-                                  onClick={() => {
-                                    void handleRevertCookLog(log.id);
-                                  }}
-                                >
-                                  {isRevertingCookLog || revertingCookLogId === log.id ? '正在撤销…' : '撤销该次做菜'}
-                                </ActionButton>
-                              </div>
-                            ))}
+                            {otherRevertibleCookLogs.map((log) => {
+                              const timestampLabel = formatDateTime(log.created_at);
+                              const noteSnippet = log.adjustments || log.result_note;
+                              return (
+                                <div key={log.id} className="recipe-detail-note-footer">
+                                  <span>
+                                    {timestampLabel} · {MEAL_TYPE_LABELS[log.meal_type]} · {log.servings} 人份
+                                    {noteSnippet ? ` · ${noteSnippet}` : ''}
+                                  </span>
+                                  <ActionButton
+                                    tone="secondary"
+                                    className="recipe-detail-revert-button"
+                                    type="button"
+                                    aria-label={`撤销 ${timestampLabel} ${MEAL_TYPE_LABELS[log.meal_type]}的做菜记录`}
+                                    disabled={Boolean(isRevertingCookLog || revertingCookLogId)}
+                                    onClick={() => {
+                                      void handleRevertCookLog(log.id);
+                                    }}
+                                  >
+                                    {revertingCookLogId === log.id ? '正在撤销…' : '撤销该次做菜'}
+                                  </ActionButton>
+                                </div>
+                              );
+                            })}
                           </div>
                         ) : null}
                       </>
@@ -351,14 +362,14 @@ export function RecipeDetailView({
                       <p>做完一次后，这里会留下本次调整和满意度。</p>
                     )}
                     {revertNotice ? (
-                      <p className="recipe-detail-revert-notice" role="status" aria-live="polite">
+                      <div className="recipe-detail-revert-notice" role="status" aria-live="polite">
                         {revertNotice}
-                      </p>
+                      </div>
                     ) : null}
                     {revertError ? (
-                      <p className="recipe-detail-revert-error" role="alert">
+                      <div className="recipe-detail-revert-error" role="alert">
                         {revertError}
-                      </p>
+                      </div>
                     ) : null}
                   </article>
                 </div>

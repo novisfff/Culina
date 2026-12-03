@@ -72,9 +72,11 @@ from app.services.recipe_cook_completion import (
 )
 from app.services.recipe_cook_revert import (
     RECIPE_COOK_EXPIRED_CODE,
+    RECIPE_COOK_INVENTORY_CHANGED_CODE,
     RECIPE_COOK_NOT_REVERTIBLE_CODE,
     RECIPE_COOK_PLAN_CHANGED_CODE,
     RECIPE_COOK_TARGET_CHANGED_CODE,
+    RecipeCookRevertError,
     revert_recipe_cook_log,
 )
 from app.services.revert_window import DOMAIN_REVERT_WINDOW
@@ -528,6 +530,7 @@ def test_pristine_guard_blocks_after_meal_edit_or_inventory_change_without_parti
 
     rev_inv_dirty = ctx.client.post(f"/api/recipes/cook-logs/{cook_log_id_2}/revert")
     assert rev_inv_dirty.status_code == 409, rev_inv_dirty.text
+    assert rev_inv_dirty.json()["detail"]["code"] == RECIPE_COOK_INVENTORY_CHANGED_CODE
     with ctx.SessionLocal() as db:
         assert db.get(MealLog, meal_log_id_2) is not None
         assert db.get(InventoryItem, ctx.batch_id).consumed_quantity == Decimal("7")
@@ -1075,8 +1078,8 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                 name="鸡蛋",
                 category="蛋奶",
                 default_unit="个",
-                quantity_tracking_mode=IngredientQuantityTrackingMode.QUANTITATIVE,
-                expiry_mode=IngredientExpiryMode.REQUIRED,
+                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                expiry_mode=IngredientExpiryMode.MANUAL_DATE,
                 created_by=owner.id,
                 updated_by=owner.id,
             )
@@ -1089,6 +1092,7 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                 disposed_quantity=Decimal("0"),
                 unit="个",
                 status=InventoryStatus.FRESH,
+                purchase_date=today,
                 expiry_date=today + timedelta(days=10),
                 storage_location="冷藏",
                 created_by=owner.id,
@@ -1132,8 +1136,8 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                 name="限定牛排",
                 category="肉类",
                 default_unit="份",
-                quantity_tracking_mode=IngredientQuantityTrackingMode.QUANTITATIVE,
-                expiry_mode=IngredientExpiryMode.REQUIRED,
+                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                expiry_mode=IngredientExpiryMode.MANUAL_DATE,
                 created_by=owner.id,
                 updated_by=owner.id,
             )
@@ -1146,6 +1150,7 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                 disposed_quantity=Decimal("0"),
                 unit="份",
                 status=InventoryStatus.FRESH,
+                purchase_date=today,
                 expiry_date=today + timedelta(days=5),
                 storage_location="冷藏",
                 created_by=owner.id,
@@ -1195,9 +1200,11 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                     servings=Decimal("1"),
                     cook_date=today,
                     meal_type=MealType.BREAKFAST,
-                    completion_request_id="mysql-cook-1",
+                    participant_user_ids=("user-mysql-owner",),
+                    notes="",
                     food_plan_item_id="plan-mysql-1",
                     expected_food_plan_item_row_version=1,
+                    completion_request_id="mysql-cook-1",
                     allow_partial_inventory_deduction=False,
                 ),
             )
@@ -1220,12 +1227,14 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                     )
                     db.commit()
                     return "reverted"
-                except Exception as exc:
+                except RecipeCookRevertError as exc:
                     db.rollback()
-                    # Either succeeds cleanly or returns 409 conflict if cook #2 touched batch first;
-                    # NEVER MySQL 1213 deadlock!
-                    assert "1213" not in str(exc) and "Deadlock" not in str(exc), str(exc)
-                    return f"conflict:{getattr(exc, 'code', type(exc).__name__)}"
+                    assert exc.code in {
+                        RECIPE_COOK_INVENTORY_CHANGED_CODE,
+                        RECIPE_COOK_TARGET_CHANGED_CODE,
+                        RECIPE_COOK_PLAN_CHANGED_CODE,
+                    }
+                    return f"conflict:{exc.code}"
 
         def _worker_cook2() -> str:
             with SessionFactory() as db:
@@ -1239,6 +1248,9 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                         servings=Decimal("1"),
                         cook_date=today,
                         meal_type=MealType.LUNCH,
+                        participant_user_ids=("user-mysql-owner",),
+                        notes="",
+                        food_plan_item_id=None,
                         completion_request_id="mysql-cook-2",
                         allow_partial_inventory_deduction=False,
                     ),
@@ -1253,7 +1265,8 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
             assert f2.result(timeout=20) == "cooked"
             assert f1.result(timeout=20).startswith(("reverted", "conflict:"))
 
-        # 2) Stale REPEATABLE READ view with identical completion_request_id after winner exhausts stock!
+        # 2) Stale REPEATABLE READ view with identical completion_request_id after winner exhausts stock
+        #    (both multi-connection pool AND saturated single-connection pool via nested outer snapshot).
         cmd_same = RecipeCookCompletionCommand(
             family_id="fam-mysql-04b",
             actor_user_id="user-mysql-owner",
@@ -1261,25 +1274,27 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
             servings=Decimal("1"),
             cook_date=today,
             meal_type=MealType.DINNER,
+            participant_user_ids=("user-mysql-owner",),
+            notes="",
+            food_plan_item_id=None,
             completion_request_id="mysql-same-key-exhausted",
             allow_partial_inventory_deduction=False,
         )
         with SessionFactory() as db_stale:
-            # Open REPEATABLE READ read view BEFORE winner commits.
             _ = db_stale.scalar(select(Recipe.id).where(Recipe.id == "rec-mysql-replay"))
             with SessionFactory() as db_winner:
                 win_resp = complete_recipe_cook(db_winner, cmd_same)
                 db_winner.commit()
                 assert win_resp.cook_log_id is not None
                 assert win_resp.shortages == []
-            # Now db_stale (with stale read view and 0 remaining stock) must REPLAY winner, NOT return shortage!
             replay_resp = complete_recipe_cook(db_stale, cmd_same)
             db_stale.rollback()
             assert replay_resp.replayed is True
             assert replay_resp.cook_log_id == win_resp.cook_log_id
             assert replay_resp.shortages == []
 
-        # 3) Single-connection pool (pool_size=1, max_overflow=0) reverts a plan-linked cook cleanly!
+        # 3) Single-connection pool (pool_size=1, max_overflow=0) reverts a plan-linked cook cleanly,
+        #    AND enforces OPEN-001 if a duplicate planned item exists in the slot (no stale lazy read!).
         single_engine = create_engine(url, pool_size=1, max_overflow=0, future=True)
         try:
             SingleSession = sessionmaker(bind=single_engine, autoflush=False, autocommit=False)
@@ -1307,9 +1322,11 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                         servings=Decimal("1"),
                         cook_date=today + timedelta(days=1),
                         meal_type=MealType.DINNER,
-                        completion_request_id="mysql-single-pool-cook",
+                        participant_user_ids=("user-mysql-owner",),
+                        notes="",
                         food_plan_item_id="plan-mysql-single-pool",
                         expected_food_plan_item_row_version=1,
+                        completion_request_id="mysql-single-pool-cook",
                         allow_partial_inventory_deduction=False,
                     ),
                 )
@@ -1326,6 +1343,16 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
                 )
                 db.commit()
                 assert rev_single.restored_food_plan_item_id == "plan-mysql-single-pool"
+
+            # Also verify saturated single-connection pool replays duplicate key even under nested savepoint.
+            with SingleSession() as db_single_stale:
+                _ = db_single_stale.scalar(select(Recipe.id).where(Recipe.id == "rec-mysql-replay"))
+                with db_single_stale.begin_nested():
+                    replay_single = complete_recipe_cook(db_single_stale, cmd_same)
+                db_single_stale.rollback()
+                assert replay_single.replayed is True
+                assert replay_single.cook_log_id == win_resp.cook_log_id
+                assert replay_single.shortages == []
         finally:
             single_engine.dispose()
     finally:
