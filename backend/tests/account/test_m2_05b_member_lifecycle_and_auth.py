@@ -47,7 +47,7 @@ MIGRATION_PATH = (
     BACKEND_ROOT
     / "alembic"
     / "versions"
-    / "q9e0f1a2b3c4_widen_memberships_status_for_lifecycle.py"
+    / "r0f1a2b3c4d5_widen_memberships_status_for_lifecycle.py"
 )
 
 
@@ -799,7 +799,7 @@ def _load_q9_migration_module():
     return module
 
 
-def test_q9e0f1a2b3c4_migration_sqlite_upgrade_and_fail_closed_downgrade() -> None:
+def test_r0f1a2b3c4d5_migration_sqlite_upgrade_and_fail_closed_downgrade() -> None:
     migration = _load_q9_migration_module()
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
@@ -837,7 +837,7 @@ def test_q9e0f1a2b3c4_migration_sqlite_upgrade_and_fail_closed_downgrade() -> No
 
 
 @pytest.mark.mysql
-def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrade() -> None:
+def test_mysql_alembic_r0f1a2b3c4d5_widens_membership_status_and_guards_downgrade() -> None:
     url = (os.environ.get("CULINA_TEST_MYSQL_URL") or "").strip()
     if not url:
         pytest.skip("CULINA_TEST_MYSQL_URL is not set")
@@ -862,8 +862,8 @@ def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrad
         _drop_all_tables()
         fake_settings = SimpleNamespace(database_url=url)
         with patch("app.core.config.get_settings", return_value=fake_settings):
-            command.upgrade(alembic_cfg, "o8d9e0f1a2b3")
             command.upgrade(alembic_cfg, "q9e0f1a2b3c4")
+            command.upgrade(alembic_cfg, "r0f1a2b3c4d5")
 
             with engine.begin() as conn:
                 col_len = conn.execute(
@@ -899,18 +899,18 @@ def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrad
                 )
 
             with pytest.raises(RuntimeError, match="disabled/removed"):
-                command.downgrade(alembic_cfg, "o8d9e0f1a2b3")
+                command.downgrade(alembic_cfg, "q9e0f1a2b3c4")
 
             with engine.begin() as conn:
                 conn.execute(sa.text("UPDATE memberships SET status = 'REMOVED' WHERE id = 'mem-q9'"))
 
             with pytest.raises(RuntimeError, match="disabled/removed"):
-                command.downgrade(alembic_cfg, "o8d9e0f1a2b3")
+                command.downgrade(alembic_cfg, "q9e0f1a2b3c4")
 
             with engine.begin() as conn:
                 conn.execute(sa.text("UPDATE memberships SET status = 'ACTIVE' WHERE id = 'mem-q9'"))
 
-            command.downgrade(alembic_cfg, "o8d9e0f1a2b3")
+            command.downgrade(alembic_cfg, "q9e0f1a2b3c4")
             with engine.begin() as conn:
                 kept_check = conn.execute(
                     sa.text(
@@ -919,7 +919,7 @@ def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrad
                         FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
                         WHERE TABLE_SCHEMA = DATABASE()
                           AND TABLE_NAME = 'memberships'
-                          AND CONSTRAINT_NAME = 'ck_q9e0f1a2b3c4_legacy_status'
+                          AND CONSTRAINT_NAME = 'ck_r0f1a2b3c4d5_legacy_status'
                         """
                     )
                 ).scalar_one()
@@ -937,7 +937,7 @@ def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrad
                         FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
                         WHERE TABLE_SCHEMA = DATABASE()
                           AND TABLE_NAME = 'memberships'
-                          AND CONSTRAINT_NAME = 'ck_q9e0f1a2b3c4_legacy_status'
+                          AND CONSTRAINT_NAME = 'ck_r0f1a2b3c4d5_legacy_status'
                         """
                     )
                 ).scalar_one()

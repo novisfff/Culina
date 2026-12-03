@@ -1,7 +1,7 @@
 """Widen memberships.status column to VARCHAR(32) for disabled/removed lifecycle states (PR-M2-05B).
 
-Revision ID: q9e0f1a2b3c4
-Revises: o8d9e0f1a2b3
+Revision ID: r0f1a2b3c4d5
+Revises: q9e0f1a2b3c4
 """
 
 from __future__ import annotations
@@ -10,14 +10,14 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "q9e0f1a2b3c4"
-down_revision = "o8d9e0f1a2b3"
+revision = "r0f1a2b3c4d5"
+down_revision = "q9e0f1a2b3c4"
 branch_labels = None
 depends_on = None
 
 MEMBERSHIP_STATUS_OLD_LENGTH = 7
 MEMBERSHIP_STATUS_NEW_LENGTH = 32
-LEGACY_STATUS_CHECK_NAME = "ck_q9e0f1a2b3c4_legacy_status"
+LEGACY_STATUS_CHECK_NAME = "ck_r0f1a2b3c4d5_legacy_status"
 
 
 def _table_exists(bind: sa.Connection, table_name: str) -> bool:
@@ -95,7 +95,7 @@ def downgrade() -> None:
     ).scalar_one()
     if int(unsafe_count or 0) > 0:
         raise RuntimeError(
-            "Cannot downgrade q9e0f1a2b3c4: memberships contains disabled/removed or >7-char status values."
+            "Cannot downgrade r0f1a2b3c4d5: memberships contains disabled/removed or >7-char status values."
         )
     current_length = _column_length(bind, "memberships", "status")
     if bind.dialect.name == "sqlite":
