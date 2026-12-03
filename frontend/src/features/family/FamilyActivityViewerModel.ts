@@ -55,8 +55,11 @@ export const FAMILY_ACTIVITY_DATE_PRESETS: Array<{ value: FamilyActivityDatePres
 export const FAMILY_ACTIVITY_ACTION_LABELS: Record<string, string> = {
   create: '新增',
   update: '更新',
+  delete: '删除',
+  archive: '归档',
   invite: '邀请',
   switch: '切换',
+  revert: '撤销',
 };
 
 export const FAMILY_ACTIVITY_ENTITY_LABELS: Record<string, string> = {

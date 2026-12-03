@@ -169,8 +169,11 @@ export function EatRecipeTaskBody(props: {
   inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   isUpdatingRecipe?: boolean;
+  isArchivingRecipe?: boolean;
   isRevertingCookLog?: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
+  archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  restoreRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../../api/types/recipe').RevertRecipeCookLogResponse>;
   onClose: () => void;
   onCook: (foodId: string, recipeId: string) => void;
@@ -263,6 +266,22 @@ export function EatRecipeTaskBody(props: {
           onShopping={() => undefined}
           onEdit={() => props.onEdit(props.recipeId)}
           onDelete={async () => undefined}
+          isArchivingRecipe={props.isArchivingRecipe}
+          onArchive={
+            props.archiveRecipe
+              ? async () => {
+                  await props.archiveRecipe?.(selectedCard.recipe.id, selectedCard.recipe.row_version);
+                  props.onClose();
+                }
+              : undefined
+          }
+          onRestore={
+            props.restoreRecipe
+              ? async () => {
+                  await props.restoreRecipe?.(selectedCard.recipe.id, selectedCard.recipe.row_version);
+                }
+              : undefined
+          }
           isRevertingCookLog={props.isRevertingCookLog}
           onRevertCookLog={props.revertRecipeCookLog}
         />

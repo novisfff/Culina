@@ -310,6 +310,8 @@ def create_plan_items(
         food = locked.foods_by_id.get(spec.food_id)
         if food is None:
             raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物")
+        if food.archived_at is not None:
+            raise FoodPlanConflict("food_archived", f"食物“{food.name}”已归档，请先恢复后再加入菜单计划")
         meal_type = _meal_type_enum(spec.meal_type)
         slot_key = (spec.plan_date, meal_type, food.id)
         if slot_key in seen_slots:
@@ -580,7 +582,7 @@ def delete_plan_item(
         db,
         family_id=family_id,
         actor_id=user_id,
-        action=ActivityAction.UPDATE,
+        action=ActivityAction.DELETE,
         entity_type="FoodPlanItem",
         entity_id=deleted_item_id,
         summary=summary_text,

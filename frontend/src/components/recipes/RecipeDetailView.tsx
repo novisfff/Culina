@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActionButton, Badge, WorkspaceSubpageShell } from '../ui-kit';
+import { ActionButton, Badge, ConfirmDialog, WorkspaceSubpageShell } from '../ui-kit';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { formatDate, formatDateTime, MEAL_TYPE_LABELS } from '../../lib/ui';
 import { isApiError } from '../../api/request';
@@ -17,6 +17,7 @@ type RecipeDetailViewProps = {
   selectedRecipePlanItems: Array<{ id: string }>;
   isCreatingShopping?: boolean;
   isDeletingRecipe?: boolean;
+  isArchivingRecipe?: boolean;
   isRevertingCookLog?: boolean;
   compactHeader?: boolean;
   showPlanAction?: boolean;
@@ -31,6 +32,8 @@ type RecipeDetailViewProps = {
   onShopping: (card: RecipeCardViewModel) => void;
   onEdit: (card: RecipeCardViewModel) => void;
   onDelete: () => Promise<void> | void;
+  onArchive?: () => Promise<unknown> | void;
+  onRestore?: () => Promise<unknown> | void;
   onRevertCookLog?: (cookLogId: string) => Promise<unknown> | void;
 };
 
@@ -69,6 +72,7 @@ export function RecipeDetailView({
   selectedRecipePlanItems,
   isCreatingShopping,
   isDeletingRecipe,
+  isArchivingRecipe,
   isRevertingCookLog,
   compactHeader = false,
   showPlanAction = false,
@@ -83,6 +87,8 @@ export function RecipeDetailView({
   onShopping,
   onEdit,
   onDelete,
+  onArchive,
+  onRestore,
   onRevertCookLog,
 }: RecipeDetailViewProps) {
   const [revertError, setRevertError] = useState<string | null>(null);
@@ -90,13 +96,21 @@ export function RecipeDetailView({
   const [revertingCookLogId, setRevertingCookLogId] = useState<string | null>(null);
   const [blockedCookLogIds, setBlockedCookLogIds] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [isArchivePending, setIsArchivePending] = useState(false);
 
+  const isArchived = Boolean(selectedCard.recipe.archived_at);
+  const isArchiveBusy = Boolean(isArchivingRecipe || isArchivePending);
   const allCookLogs = selectedCard.recipe.cook_logs ?? [];
   const hasAnyServerRevertible = allCookLogs.some((log) => Boolean(log.can_revert && log.revertible_until));
 
   useEffect(() => {
     setRevertError(null);
     setRevertNotice(null);
+    setConfirmArchiveOpen(false);
+    setArchiveError(null);
+    setIsArchivePending(false);
   }, [selectedCard.recipe.id]);
 
   useEffect(() => {
@@ -141,6 +155,46 @@ export function RecipeDetailView({
       setRevertingCookLogId(null);
     }
   }
+  async function handleConfirmArchiveRecipe() {
+    if (!onArchive || isArchiveBusy) return;
+    setArchiveError(null);
+    setIsArchivePending(true);
+    try {
+      await onArchive();
+      setConfirmArchiveOpen(false);
+    } catch (reason) {
+      const message =
+        isApiError(reason) && reason.detail
+          ? reason.detail
+          : reason instanceof Error && reason.message
+            ? reason.message
+            : '归档菜谱失败，请先完成或移除关联计划后重试';
+      setArchiveError(message);
+      setConfirmArchiveOpen(false);
+    } finally {
+      setIsArchivePending(false);
+    }
+  }
+
+  async function handleRestoreRecipe() {
+    if (!onRestore || isArchiveBusy) return;
+    setArchiveError(null);
+    setIsArchivePending(true);
+    try {
+      await onRestore();
+    } catch (reason) {
+      const message =
+        isApiError(reason) && reason.detail
+          ? reason.detail
+          : reason instanceof Error && reason.message
+            ? reason.message
+            : '恢复菜谱失败，请刷新后重试';
+      setArchiveError(message);
+    } finally {
+      setIsArchivePending(false);
+    }
+  }
+
   return (
         <WorkspaceSubpageShell className="recipe-detail-subpage">
           {!compactHeader && (
@@ -150,7 +204,7 @@ export function RecipeDetailView({
                 {backLabel}
               </button>
               <Badge className={`recipe-availability-badge tone-${selectedCard.availability}`}>
-                {selectedCard.availabilityLabel}
+                {isArchived ? '已归档' : selectedCard.availabilityLabel}
               </Badge>
             </div>
           )}
@@ -193,29 +247,71 @@ export function RecipeDetailView({
                   </span>
                 </div>
                 <div className="recipe-detail-actions">
-                  <ActionButton tone="primary" type="button" onClick={() => onCook(selectedCard)}>
-                    <RecipeUiIcon name="play" />
-                    开始做
-                  </ActionButton>
-                  {showPlanAction && (
-                    <ActionButton tone="secondary" type="button" onClick={() => onPlan(selectedCard)}>
-                      <RecipeUiIcon name="calendar" />
-                      加入餐食计划
-                    </ActionButton>
-                  )}
-                  {showShoppingAction && (
-                    <ActionButton tone="secondary" type="button" onClick={() => onShopping(selectedCard)} disabled={isCreatingShopping}>
-                      <RecipeUiIcon name="basket" />
-                      加入采购清单
-                    </ActionButton>
-                  )}
-                  {showEditAction && (
-                    <ActionButton tone="secondary" type="button" onClick={() => onEdit(selectedCard)}>
-                      <RecipeUiIcon name="edit" />
-                      编辑
-                    </ActionButton>
+                  {isArchived ? (
+                    <>
+                      <Badge>已归档</Badge>
+                      {onRestore ? (
+                        <ActionButton
+                          tone="primary"
+                          type="button"
+                          disabled={isArchiveBusy}
+                          onClick={() => void handleRestoreRecipe()}
+                        >
+                          {isArchiveBusy ? '恢复中…' : '恢复做法'}
+                        </ActionButton>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <ActionButton tone="primary" type="button" onClick={() => onCook(selectedCard)}>
+                        <RecipeUiIcon name="play" />
+                        开始做
+                      </ActionButton>
+                      {showPlanAction && (
+                        <ActionButton tone="secondary" type="button" onClick={() => onPlan(selectedCard)}>
+                          <RecipeUiIcon name="calendar" />
+                          加入餐食计划
+                        </ActionButton>
+                      )}
+                      {showShoppingAction && (
+                        <ActionButton tone="secondary" type="button" onClick={() => onShopping(selectedCard)} disabled={isCreatingShopping}>
+                          <RecipeUiIcon name="basket" />
+                          加入采购清单
+                        </ActionButton>
+                      )}
+                      {showEditAction && (
+                        <ActionButton tone="secondary" type="button" onClick={() => onEdit(selectedCard)}>
+                          <RecipeUiIcon name="edit" />
+                          编辑
+                        </ActionButton>
+                      )}
+                      {onArchive && (
+                        <ActionButton
+                          tone="secondary"
+                          type="button"
+                          disabled={isArchiveBusy}
+                          onClick={() => setConfirmArchiveOpen(true)}
+                        >
+                          归档
+                        </ActionButton>
+                      )}
+                    </>
                   )}
                 </div>
+                {archiveError ? (
+                  <div className="recipe-detail-revert-error" role="alert">
+                    {archiveError}
+                  </div>
+                ) : null}
+                <ConfirmDialog
+                  open={confirmArchiveOpen}
+                  title={`归档「${selectedCard.recipe.title}」？`}
+                  description="归档后菜谱及对应家常菜都会从默认列表隐藏，历史做菜与用餐记录保持不变，随时可以恢复。"
+                  confirmLabel="确认归档"
+                  isSubmitting={isArchiveBusy}
+                  onCancel={() => setConfirmArchiveOpen(false)}
+                  onConfirm={() => void handleConfirmArchiveRecipe()}
+                />
               </div>
             </div>
           </section>

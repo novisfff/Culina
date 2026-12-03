@@ -1,10 +1,12 @@
+import { useEffect, useState } from 'react';
 import type { Food, MealType, Recipe, MediaAsset } from '../../api/types/food';
 import type { MealLog } from '../../api/types/meal';
+import { isApiError } from '../../api/request';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, formatDate } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import type { RecipeCardViewModel } from '../recipes/workspaceModel';
-import { ActionButton, Badge, FormActions, WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
+import { ActionButton, Badge, ConfirmDialog, FormActions, WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
 import type { FoodInventoryConfirmationView } from './FoodWorkspaceHelpers';
 import { FoodIconName, FoodUiIcon } from './FoodWorkspacePrimitives';
 
@@ -67,6 +69,9 @@ type Props = {
   onEditRecipe: (food: Food) => void;
   onQuickAdd: (food: Food, mealType: MealType) => void;
   onEdit: (food: Food) => void;
+  onArchive?: (food: Food) => Promise<unknown> | void;
+  onRestore?: (food: Food) => Promise<unknown> | void;
+  isArchiving?: boolean;
   resolveAssetUrl: (url: string) => string;
   overlayRootClassName?: string;
 };
@@ -112,11 +117,59 @@ function getFactTone(label: string, value: string): 'warning' | 'success' | 'dan
 }
 
 export function FoodDetailDrawer(props: Props) {
+  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [isArchivePending, setIsArchivePending] = useState(false);
+
+  useEffect(() => {
+    setConfirmArchiveOpen(false);
+    setArchiveError(null);
+    setIsArchivePending(false);
+  }, [props.food.id]);
+
   const linkedRecipeCard = props.relation.linkedRecipeCard;
   const coverUrl = resolveMediaUrl(props.coverAsset, 'large') ?? (props.cover ? props.resolveAssetUrl(props.cover) : undefined);
   const showRelationPanel = !props.isOutsideFood && !props.isReadyLikeFood && !props.recipe;
-  const canStartCook = props.normalizedType === 'selfMade' && Boolean(props.food.recipe_id);
-  const isBusy = Boolean(props.isQuickAdding);
+  const isArchived = Boolean(props.food.archived_at);
+  const canStartCook = !isArchived && props.normalizedType === 'selfMade' && Boolean(props.food.recipe_id);
+  const isArchiveBusy = Boolean(props.isArchiving || isArchivePending);
+  const isBusy = Boolean(props.isQuickAdding || isArchiveBusy);
+  const canArchiveFood = Boolean(props.onArchive && !isArchived);
+  const canRestoreFood = Boolean(props.onRestore && isArchived);
+
+  function extractError(reason: unknown, fallback: string): string {
+    if (isApiError(reason) && reason.detail) return reason.detail;
+    if (reason instanceof Error && reason.message.trim()) return reason.message;
+    return fallback;
+  }
+
+  async function handleConfirmArchive() {
+    if (!props.onArchive || isArchiveBusy) return;
+    setArchiveError(null);
+    setIsArchivePending(true);
+    try {
+      await props.onArchive(props.food);
+      setConfirmArchiveOpen(false);
+    } catch (reason) {
+      setArchiveError(extractError(reason, '归档食物失败，请检查库存、待买清单或菜单计划后重试。'));
+      setConfirmArchiveOpen(false);
+    } finally {
+      setIsArchivePending(false);
+    }
+  }
+
+  async function handleRestore() {
+    if (!props.onRestore || isArchiveBusy) return;
+    setArchiveError(null);
+    setIsArchivePending(true);
+    try {
+      await props.onRestore(props.food);
+    } catch (reason) {
+      setArchiveError(extractError(reason, '恢复食物失败，请刷新后重试。'));
+    } finally {
+      setIsArchivePending(false);
+    }
+  }
 
   function closeIfAllowed() {
     if (!isBusy) {
@@ -124,7 +177,28 @@ export function FoodDetailDrawer(props: Props) {
     }
   }
 
-  const footerActions = (
+  const footerActions = isArchived ? (
+    <FormActions
+      className="food-detail-actions food-detail-actions-footer"
+      primaryPlacement="before-extra"
+      primaryLabel={canRestoreFood ? '恢复食物' : '关闭'}
+      primaryDisabled={isBusy}
+      isSubmitting={isArchiveBusy}
+      onPrimary={() => {
+        if (canRestoreFood) {
+          void handleRestore();
+          return;
+        }
+        props.onClose();
+      }}
+    >
+      {props.food.recipe_id ? (
+        <ActionButton tone="secondary" type="button" onClick={() => props.onEditRecipe(props.food)} disabled={isBusy}>
+          查看关联做法
+        </ActionButton>
+      ) : null}
+    </FormActions>
+  ) : (
     <FormActions
       className="food-detail-actions food-detail-actions-footer"
       primaryPlacement="before-extra"
@@ -145,6 +219,11 @@ export function FoodDetailDrawer(props: Props) {
       <ActionButton tone="secondary" type="button" onClick={() => props.onOpenPlanDialog(props.food)} disabled={isBusy}>
         加入餐食计划
       </ActionButton>
+      {canArchiveFood ? (
+        <ActionButton tone="secondary" type="button" onClick={() => setConfirmArchiveOpen(true)} disabled={isBusy}>
+          归档
+        </ActionButton>
+      ) : null}
     </FormActions>
   );
 
@@ -196,9 +275,14 @@ export function FoodDetailDrawer(props: Props) {
                 </span>
               ) : null}
             </div>
-            <Badge>{props.food.favorite ? '已收藏' : props.getRepurchaseLabel(props.food)}</Badge>
+            <Badge>{isArchived ? '已归档' : props.food.favorite ? '已收藏' : props.getRepurchaseLabel(props.food)}</Badge>
           </div>
         </div>
+        {archiveError ? (
+          <div className="dashboard-inline-feedback" role="alert">
+            <span>{archiveError}</span>
+          </div>
+        ) : null}
 
         <section className="food-detail-section">
           <div className="food-detail-section-head">
@@ -337,11 +421,13 @@ export function FoodDetailDrawer(props: Props) {
               </div>
             )}
 
-            <div className="food-detail-recipe-actions">
-              <ActionButton tone="secondary" size="compact" type="button" onClick={() => props.onEditRecipe(props.food)} disabled={isBusy}>
-                编辑菜谱
-              </ActionButton>
-            </div>
+            {!isArchived ? (
+              <div className="food-detail-recipe-actions">
+                <ActionButton tone="secondary" size="compact" type="button" onClick={() => props.onEditRecipe(props.food)} disabled={isBusy}>
+                  编辑菜谱
+                </ActionButton>
+              </div>
+            ) : null}
           </section>
         )}
 
@@ -433,19 +519,21 @@ export function FoodDetailDrawer(props: Props) {
           </section>
         )}
 
-        <section className="food-detail-section food-detail-quick-section">
-          <div className="food-detail-section-head">
-            <h4>快速记录</h4>
-            <span>选择日期和餐次</span>
-          </div>
-          <div className="food-detail-meal-actions">
-            {props.detailMealOptions.map((item) => (
-              <button key={item.value} type="button" disabled={isBusy} onClick={() => props.onQuickAdd(props.food, item.value)}>
-                + {item.label}
-              </button>
-            ))}
-          </div>
-        </section>
+        {!isArchived ? (
+          <section className="food-detail-section food-detail-quick-section">
+            <div className="food-detail-section-head">
+              <h4>快速记录</h4>
+              <span>选择日期和餐次</span>
+            </div>
+            <div className="food-detail-meal-actions">
+              {props.detailMealOptions.map((item) => (
+                <button key={item.value} type="button" disabled={isBusy} onClick={() => props.onQuickAdd(props.food, item.value)}>
+                  + {item.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         <section className="food-detail-section">
           <div className="food-detail-section-head">
@@ -472,6 +560,19 @@ export function FoodDetailDrawer(props: Props) {
         </section>
 
       </WorkspaceDrawer>
+      <ConfirmDialog
+        open={confirmArchiveOpen}
+        title={`归档「${props.food.name}」？`}
+        description={
+          props.food.recipe_id
+            ? '归档后这道菜谱和对应家常食物将一并归档，不会出现在默认列表和推荐中，历史记录仍会保留，随时可以恢复。'
+            : '归档后不会出现在默认列表和推荐中，历史用餐记录仍会保留，随时可以恢复。'
+        }
+        confirmLabel="确认归档"
+        isSubmitting={isArchiveBusy}
+        onCancel={() => setConfirmArchiveOpen(false)}
+        onConfirm={() => void handleConfirmArchive()}
+      />
     </WorkspaceOverlayFrame>
   );
 }

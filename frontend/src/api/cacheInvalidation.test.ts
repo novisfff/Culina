@@ -4,9 +4,11 @@ import {
   invalidateAfterAiApprovalSettled,
   invalidateAfterAiOperationSettled,
   invalidateAfterAiImageJobChanged,
+  invalidateAfterFoodArchived,
   invalidateAfterFoodChanged,
   invalidateAfterFoodPlanChanged,
   invalidateAfterFoodPlanCompleted,
+  invalidateAfterIngredientArchived,
   invalidateAfterInventoryChanged,
   invalidateAfterInventoryOperation,
   invalidateAfterMealCompositionChanged,
@@ -16,6 +18,7 @@ import {
   invalidateAfterMemberChanged,
   invalidateAfterFamilyModelSettingsChanged,
   invalidateAfterFamilySearchReplacementChanged,
+  invalidateAfterRecipeArchived,
   invalidateAfterRecipeCooked,
   invalidateAfterRecipeCookReverted,
   invalidateAfterSearchIndexJobChanged,
@@ -556,5 +559,43 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.recipeDiscovery)).toBe(true);
     expect(containsKey(keys, queryKeys.recipeStats)).toBe(true);
     expect(containsKey(keys, queryKeys.aiMessages('conversation-1'))).toBe(true);
+  });
+
+  it('invalidates domain lists, search root, and activity logs after soft-archiving food, ingredient, or recipe', async () => {
+    const foodClient = fakeQueryClient();
+    await invalidateAfterFoodArchived(foodClient);
+    expect(invalidatedKeys(foodClient)).toEqual([
+      queryKeys.foods,
+      queryKeys.inventory,
+      queryKeys.inventoryOverviewRoot,
+      queryKeys.foodRecommendations,
+      queryKeys.mealInsights,
+      queryKeys.searchRoot,
+      queryKeys.activityLogs,
+    ]);
+
+    const ingredientClient = fakeQueryClient();
+    await invalidateAfterIngredientArchived(ingredientClient);
+    expect(invalidatedKeys(ingredientClient)).toEqual([
+      queryKeys.ingredients,
+      queryKeys.inventory,
+      queryKeys.inventoryStates,
+      queryKeys.inventoryOverviewRoot,
+      queryKeys.recipeDiscovery,
+      queryKeys.searchRoot,
+      queryKeys.activityLogs,
+    ]);
+
+    const recipeClient = fakeQueryClient();
+    await invalidateAfterRecipeArchived(recipeClient);
+    expect(invalidatedKeys(recipeClient)).toEqual([
+      queryKeys.recipes,
+      queryKeys.recipeDiscovery,
+      queryKeys.recipeStats,
+      queryKeys.foods,
+      queryKeys.foodRecommendations,
+      queryKeys.searchRoot,
+      queryKeys.activityLogs,
+    ]);
   });
 });

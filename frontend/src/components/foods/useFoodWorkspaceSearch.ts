@@ -5,13 +5,20 @@ import { queryKeys } from '../../api/queryKeys';
 import type { Food } from '../../api/types/food';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
 
-export function useFoodWorkspaceSearch(search: string) {
+export function useFoodWorkspaceSearch(search: string, includeArchived = false) {
   const normalizedSearch = search.trim();
   const composition = useSearchCompositionState();
   const debouncedSearch = useDebouncedSearchValue(search, { isComposing: composition.isComposing });
   const query = useQuery({
-    queryKey: queryKeys.foodSearch(debouncedSearch),
-    queryFn: () => api.getFoods({ q: debouncedSearch, limit: 100 }),
+    queryKey: includeArchived
+      ? [...queryKeys.foodSearch(debouncedSearch), 'with-archived']
+      : queryKeys.foodSearch(debouncedSearch),
+    queryFn: () =>
+      api.getFoods({
+        q: debouncedSearch,
+        limit: 100,
+        ...(includeArchived ? { include_archived: true } : {}),
+      }),
     enabled: Boolean(debouncedSearch),
     placeholderData: keepPreviousData,
   });

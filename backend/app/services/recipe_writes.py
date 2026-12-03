@@ -19,7 +19,7 @@ from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.recipe_food_sync import ensure_food_for_recipe
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
-from app.services.recipe_versions import bump_recipe_collection, require_expected_recipe_version
+from app.services.recipe_versions import RecipeConflictError, bump_recipe_collection, require_expected_recipe_version
 from app.services.search.jobs import enqueue_search_index_job
 
 
@@ -360,6 +360,12 @@ def update_recipe(
     )
     if recipe is None:
         raise RecipeNotFoundError("菜谱不存在或已被删除")
+    if recipe.archived_at is not None:
+        raise RecipeConflictError(
+            f"菜谱“{recipe.title}”已归档，请先恢复后再编辑",
+            code="recipe_archived",
+            recipe_id=recipe.id,
+        )
     resolved_expected_version = (
         expected_row_version
         if expected_row_version is not None

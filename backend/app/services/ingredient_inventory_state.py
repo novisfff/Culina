@@ -221,6 +221,11 @@ def upsert_inventory_state(
         state.expiry_reviewed_at = None
         state.expiry_reviewed_by = None
     else:
+        if ingredient.archived_at is not None:
+            raise InventoryConflictError(
+                f"食材“{ingredient.name}”已归档，请先恢复后再更新库存状态",
+                code="ingredient_archived",
+            )
         if not resolved_storage:
             resolved_storage = ingredient.default_storage or "常温"
         if resolved_purchase_date is not None and resolved_expiry_date is not None:
@@ -434,6 +439,11 @@ def _apply_presence_fields(
         state.expiry_reviewed_at = None
         state.expiry_reviewed_by = None
     else:
+        if ingredient.archived_at is not None:
+            raise InventoryConflictError(
+                f"食材“{ingredient.name}”已归档，请先恢复后再更新库存状态",
+                code="ingredient_archived",
+            )
         if not resolved_storage:
             resolved_storage = ingredient.default_storage or "常温"
         if resolved_purchase_date is not None and resolved_expiry_date is not None:

@@ -155,6 +155,7 @@ def _load_entities(
                 select(Ingredient).where(
                     Ingredient.family_id == family_id,
                     Ingredient.id.in_(ids_by_type["ingredient"]),
+                    Ingredient.archived_at.is_(None),
                 )
             )
         )
@@ -169,6 +170,7 @@ def _load_entities(
                 select(Food).where(
                     Food.family_id == family_id,
                     Food.id.in_(ids_by_type["food"]),
+                    Food.archived_at.is_(None),
                 )
             )
         )
@@ -197,6 +199,7 @@ def _load_entities(
                 .where(
                     Recipe.family_id == family_id,
                     Recipe.id.in_(ids_by_type["recipe"]),
+                    Recipe.archived_at.is_(None),
                 )
                 .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.steps), selectinload(Recipe.cook_logs))
             )

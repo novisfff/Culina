@@ -32,12 +32,15 @@ def load_recipes_for_family(
     limit: int | None = None,
     offset: int = 0,
     defer_pagination: bool = False,
+    include_archived: bool = False,
 ) -> list[Recipe]:
     statement = (
         select(Recipe)
         .where(Recipe.family_id == family_id)
         .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.steps), selectinload(Recipe.cook_logs))
     )
+    if not include_archived:
+        statement = statement.where(Recipe.archived_at.is_(None))
     if difficulty is not None:
         statement = statement.where(Recipe.difficulty == difficulty)
     if sort == "time":
@@ -309,7 +312,10 @@ def build_recipe_stats(
         statement = statement.where(MealLog.date <= date_to)
     meal_logs = list(db.scalars(statement))
     counts, last_used_at = recipe_usage_maps(meal_logs, foods)
-    recipes_by_id = {recipe.id: recipe for recipe in load_recipes_for_family(db, family_id)}
+    recipes_by_id = {
+        recipe.id: recipe
+        for recipe in load_recipes_for_family(db, family_id, include_archived=True)
+    }
 
     items = [
         {

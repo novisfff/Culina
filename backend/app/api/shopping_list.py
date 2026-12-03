@@ -74,6 +74,8 @@ def create_shopping_item(
         )
     except ShoppingTargetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except InventoryConflictError as exc:
+        raise _shopping_conflict_http(exc) from exc
     except ShoppingWriteValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     _commit_shopping_session(db)

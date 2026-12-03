@@ -3,8 +3,8 @@ import type { buildEatTaskBodies } from '../features/eat/EatTaskBodies';
 type BodyArgs = Omit<Parameters<typeof buildEatTaskBodies>[0], 'resolvedTask'>;
 
 type DataPort = Pick<BodyArgs, 'recipes' | 'foods' | 'ingredients' | 'inventoryItems' | 'inventoryStates' | 'mealLogs' | 'foodPlanItems' | 'members' | 'sessionScope'>;
-type PendingPort = Pick<BodyArgs, 'isRecordingMeal' | 'isCompletingPlan' | 'isUpdatingPlan' | 'isCookingRecipe' | 'isRevertingCookLog' | 'isCreatingShopping' | 'isSavingFood' | 'isUpdatingRecipe' | 'isUpdatingMeal'>;
-type ActionPort = Pick<BodyArgs, 'cookRecipe' | 'previewCookRecipe' | 'revertRecipeCookLog' | 'updateFoodPlanItem' | 'deleteFoodPlanItem' | 'createFoodPlanItem' | 'updateFood' | 'updateRecipe' | 'updateMealLog' | 'createShoppingItem' | 'recordMeal' | 'completeFoodPlanItem' | 'onRecordSuccess' | 'onClose' | 'onOpenLogs' | 'onNavigateRecipe' | 'onStartCook' | 'onStartCookWithFood' | 'onQuickAdd' | 'onCookCompleted' | 'onCookReverted' | 'onNotify' | 'onViewMealLog' | 'onCookResumePromptChange'>;
+type PendingPort = Pick<BodyArgs, 'isRecordingMeal' | 'isCompletingPlan' | 'isUpdatingPlan' | 'isCookingRecipe' | 'isRevertingCookLog' | 'isCreatingShopping' | 'isSavingFood' | 'isArchivingFood' | 'isUpdatingRecipe' | 'isArchivingRecipe' | 'isUpdatingMeal'>;
+type ActionPort = Pick<BodyArgs, 'cookRecipe' | 'previewCookRecipe' | 'revertRecipeCookLog' | 'updateFoodPlanItem' | 'deleteFoodPlanItem' | 'createFoodPlanItem' | 'updateFood' | 'archiveFood' | 'restoreFood' | 'updateRecipe' | 'archiveRecipe' | 'restoreRecipe' | 'updateMealLog' | 'createShoppingItem' | 'recordMeal' | 'completeFoodPlanItem' | 'onRecordSuccess' | 'onClose' | 'onOpenLogs' | 'onNavigateRecipe' | 'onStartCook' | 'onStartCookWithFood' | 'onQuickAdd' | 'onCookCompleted' | 'onCookReverted' | 'onNotify' | 'onViewMealLog' | 'onCookResumePromptChange'>;
 
 type Args = {
   data: DataPort;

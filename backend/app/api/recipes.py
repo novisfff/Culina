@@ -24,6 +24,7 @@ from app.schemas.recipes import (
     CookRecipeRequest,
     CookRecipeResponse,
     CreateRecipeRequest,
+    RecipeArchiveRequest,
     RecipeAvailabilityOut,
     RecipeDiscoveryOut,
     RecipeOut,
@@ -66,6 +67,13 @@ from app.services.recipe_writes import (
 from app.services.search.hybrid import hybrid_search
 from app.services.recipe_recommendations import build_availability_map, build_recipe_discovery, build_recipe_stats, load_recipes_for_family
 from app.services.serializers import serialize_recipe
+from app.services.soft_archive import (
+    SoftArchiveConflictError,
+    SoftArchiveNotFoundError,
+    archive_recipe as archive_recipe_record,
+    restore_recipe as restore_recipe_record,
+    soft_archive_conflict_detail,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +142,7 @@ def list_recipes(
     difficulty: Difficulty | None = Query(default=None),
     sort: str = Query(default="updated"),
     availability: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
     limit: int | None = Query(default=None, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     auth: tuple = Depends(get_current_auth),
@@ -165,6 +174,8 @@ def list_recipes(
                 .where(Recipe.family_id == membership.family_id, Recipe.id.in_(recipe_ids))
                 .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.steps), selectinload(Recipe.cook_logs))
             )
+            if not include_archived:
+                statement = statement.where(Recipe.archived_at.is_(None))
             if difficulty is not None:
                 statement = statement.where(Recipe.difficulty == difficulty)
             recipes_by_id = {recipe.id: recipe for recipe in db.scalars(statement)}
@@ -174,6 +185,7 @@ def list_recipes(
             membership.family_id,
             difficulty=difficulty,
             defer_pagination=True,
+            include_archived=include_archived,
         )
         recipes.extend(
             recipe
@@ -189,6 +201,7 @@ def list_recipes(
             limit=limit,
             offset=offset,
             defer_pagination=needs_python_pagination,
+            include_archived=include_archived,
         )
     if normalized_scene:
         recipes = [recipe for recipe in recipes if normalized_scene in (recipe.scene_tags or [])]
@@ -671,3 +684,107 @@ def revert_cook_log(
     except Exception:
         db.rollback()
         raise
+
+
+@router.post("/api/recipes/{recipe_id}/archive", response_model=RecipeOut)
+def archive_recipe(
+    recipe_id: str,
+    payload: RecipeArchiveRequest,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    try:
+        recipe = archive_recipe_record(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            recipe_id=recipe_id,
+            expected_row_version=payload.expected_row_version,
+        )
+        commit_session(db)
+    except SoftArchiveNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found") from exc
+    except RecipeConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=recipe_conflict_detail(exc),
+        ) from exc
+    except SoftArchiveConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=soft_archive_conflict_detail(exc),
+        ) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
+
+    loaded = _load_recipe(db, family_id=family_id, recipe_id=recipe.id)
+    media_map = build_media_map(
+        get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[loaded.id])
+    )
+    return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow())
+
+
+@router.post("/api/recipes/{recipe_id}/restore", response_model=RecipeOut)
+def restore_recipe(
+    recipe_id: str,
+    payload: RecipeArchiveRequest,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    try:
+        recipe = restore_recipe_record(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            recipe_id=recipe_id,
+            expected_row_version=payload.expected_row_version,
+        )
+        commit_session(db)
+    except SoftArchiveNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found") from exc
+    except RecipeConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=recipe_conflict_detail(exc),
+        ) from exc
+    except SoftArchiveConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=soft_archive_conflict_detail(exc),
+        ) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": RECIPE_STALE_CODE,
+                "message": RECIPE_STALE_MESSAGE,
+                "recovery_hint": RECIPE_STALE_RECOVERY_HINT,
+            },
+        ) from exc
+
+    loaded = _load_recipe(db, family_id=family_id, recipe_id=recipe.id)
+    media_map = build_media_map(
+        get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[loaded.id])
+    )
+    return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow())

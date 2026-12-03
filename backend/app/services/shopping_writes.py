@@ -29,7 +29,7 @@ from app.services.inventory_operation_locking import (
     LockedInventoryTargets,
     lock_inventory_targets,
 )
-from app.services.inventory_versions import require_expected_version
+from app.services.inventory_versions import InventoryConflictError, require_expected_version
 from app.services.serializers import serialize_shopping_item
 
 
@@ -445,6 +445,11 @@ def create_or_merge_shopping_item(
     )
 
     if ingredient is not None:
+        if ingredient.archived_at is not None:
+            raise InventoryConflictError(
+                f"食材“{ingredient.name}”已归档，请先恢复后再加入购物清单",
+                code="ingredient_archived",
+            )
         title = ingredient.name
         quantity_mode = ingredient.quantity_tracking_mode
         display_label = (
@@ -453,6 +458,11 @@ def create_or_merge_shopping_item(
             else None
         )
     elif food is not None:
+        if food.archived_at is not None:
+            raise InventoryConflictError(
+                f"食物“{food.name}”已归档，请先恢复后再加入购物清单",
+                code="food_archived",
+            )
         title = food.name
         quantity_mode = IngredientQuantityTrackingMode.TRACK_QUANTITY
         display_label = None
@@ -792,6 +802,32 @@ def update_shopping_item(
                 user_id=user_id,
             )
 
+    if not item.done:
+        active_ingredient = (
+            effective_locked.ingredients.get(item.ingredient_id)
+            if effective_locked is not None and item.ingredient_id is not None
+            else None
+        )
+        if active_ingredient is None and item.ingredient_id is not None:
+            active_ingredient = db.get(Ingredient, item.ingredient_id)
+        if active_ingredient is not None and active_ingredient.archived_at is not None:
+            raise InventoryConflictError(
+                f"食材“{active_ingredient.name}”已归档，请先恢复后再加入或重启购物清单",
+                code="ingredient_archived",
+            )
+        active_food = (
+            effective_locked.foods.get(item.food_id)
+            if effective_locked is not None and item.food_id is not None
+            else None
+        )
+        if active_food is None and item.food_id is not None:
+            active_food = db.get(Food, item.food_id)
+        if active_food is not None and active_food.archived_at is not None:
+            raise InventoryConflictError(
+                f"食物“{active_food.name}”已归档，请先恢复后再加入或重启购物清单",
+                code="food_archived",
+            )
+
     item.updated_by = user_id
     mutation_fields = fields_set - {"expected_row_version"}
     if mutation_fields == {"done"}:
@@ -890,6 +926,32 @@ def set_shopping_item_done(
         locked_targets=effective_locked,
         user_id=user_id,
     )
+    if not item.done:
+        active_ingredient = (
+            effective_locked.ingredients.get(item.ingredient_id)
+            if effective_locked is not None and item.ingredient_id is not None
+            else None
+        )
+        if active_ingredient is None and item.ingredient_id is not None:
+            active_ingredient = db.get(Ingredient, item.ingredient_id)
+        if active_ingredient is not None and active_ingredient.archived_at is not None:
+            raise InventoryConflictError(
+                f"食材“{active_ingredient.name}”已归档，请先恢复后再加入或重启购物清单",
+                code="ingredient_archived",
+            )
+        active_food = (
+            effective_locked.foods.get(item.food_id)
+            if effective_locked is not None and item.food_id is not None
+            else None
+        )
+        if active_food is None and item.food_id is not None:
+            active_food = db.get(Food, item.food_id)
+        if active_food is not None and active_food.archived_at is not None:
+            raise InventoryConflictError(
+                f"食物“{active_food.name}”已归档，请先恢复后再加入或重启购物清单",
+                code="food_archived",
+            )
+
     item.updated_by = user_id
     db.flush()
     default_summary = f"{item.title}已标记为{'完成' if item.done else '待办'}"
@@ -949,7 +1011,7 @@ def delete_shopping_item(
         db,
         family_id=family_id,
         actor_id=user_id,
-        action=ActivityAction.UPDATE,
+        action=ActivityAction.DELETE,
         entity_type="ShoppingListItem",
         entity_id=item.id,
         summary=summary,

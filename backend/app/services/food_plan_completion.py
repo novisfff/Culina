@@ -573,7 +573,7 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         completed_at=now,
         log_plan_activity=True,
         activity_summary=f"完成菜单计划 {food_name}",
-        highlight_summary=f"完成 {food_name} 的菜单计划",
+        highlight_summary=None,
     )
     log_activity(
         db,

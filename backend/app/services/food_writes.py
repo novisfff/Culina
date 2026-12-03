@@ -30,7 +30,7 @@ from app.services.inventory_operation_locking import (
     probe_committed_mysql_ids,
 )
 from app.services.inventory_usage import remaining_quantity
-from app.services.inventory_versions import require_expected_version
+from app.services.inventory_versions import InventoryConflictError, require_expected_version
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
 
@@ -225,13 +225,15 @@ def _lock_linked_ingredient_if_present(
     if linked_ingredient_id is None:
         return
     try:
-        lock_inventory_targets(
+        ingredient = lock_inventory_targets(
             db,
             family_id=family_id,
             ingredient_ids=[linked_ingredient_id],
-        )
-    except InventoryTargetNotFoundError as exc:
+        ).ingredients[linked_ingredient_id]
+    except (InventoryTargetNotFoundError, KeyError) as exc:
         raise FoodWriteValidationError("关联食材不存在或不属于当前家庭") from exc
+    if ingredient.archived_at is not None:
+        raise FoodWriteValidationError("关联食材已归档，请先恢复后再关联")
 
 
 def _attach_food_image_job(
@@ -469,6 +471,13 @@ def update_food(
     food = _lock_food(db, family_id=family_id, food_id=food_id)
     if requested_linked_ingredient_id is not None and locked_linked_ingredient is None:
         raise FoodWriteValidationError("关联食材不存在或不属于当前家庭")
+    if locked_linked_ingredient is not None and locked_linked_ingredient.archived_at is not None:
+        raise FoodWriteValidationError("关联食材已归档，请先恢复后再关联")
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再编辑",
+            code="food_archived",
+        )
     if expected_row_version is not None:
         require_expected_version(
             food,
@@ -571,6 +580,11 @@ def set_food_favorite(
 ) -> tuple[Food, bool]:
     """Lock, validate, toggle Food.favorite, log activity, and enqueue search re-indexing."""
     food = _lock_food(db, family_id=family_id, food_id=food_id)
+    if food.archived_at is not None:
+        raise InventoryConflictError(
+            f"食物“{food.name}”已归档，请先恢复后再操作",
+            code="food_archived",
+        )
     if expected_row_version is not None:
         require_expected_version(
             food,

@@ -164,7 +164,11 @@ def recipe_search(context: ToolContext, payload: dict[str, Any]) -> dict[str, An
             statement = (
                 select(Recipe)
                 .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.foods))
-                .where(Recipe.family_id == context.family_id, Recipe.id.in_(search_ids))
+                .where(
+                    Recipe.family_id == context.family_id,
+                    Recipe.archived_at.is_(None),
+                    Recipe.id.in_(search_ids),
+                )
             )
             if category:
                 statement = statement.where(Recipe.scene_tags.contains([category]))
@@ -176,7 +180,7 @@ def recipe_search(context: ToolContext, payload: dict[str, Any]) -> dict[str, An
     statement = (
         select(Recipe)
         .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.foods))
-        .where(Recipe.family_id == context.family_id)
+        .where(Recipe.family_id == context.family_id, Recipe.archived_at.is_(None))
     )
     if ids:
         statement = statement.where(Recipe.id.in_(ids))
@@ -294,6 +298,8 @@ def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[s
     )
     if recipe is None:
         raise ValueError("菜谱不存在或不属于当前家庭")
+    if recipe.archived_at is not None:
+        raise ValueError("菜谱已归档，请先恢复后再安排制作")
     servings = float(payload.get("servings") or recipe.servings)
     preview, shortages = build_cook_inventory_plan(
         context.db,

@@ -236,7 +236,11 @@ def test_meal_log_record_operation_revert_result_json_is_nullable(
 
 def test_meal_log_read_indexes_exist() -> None:
     meal_log_indexes = {index.name: index for index in MealLog.__table__.indexes}
-    meal_log_food_indexes = {index.name: index for index in MealLogFood.__table__.indexes}
+    meal_log_food_constraints = {
+        constraint.name: constraint
+        for constraint in MealLogFood.__table__.constraints
+        if constraint.name
+    }
 
     family_date_type_created = meal_log_indexes["ix_meal_logs_family_date_type_created"]
     assert [column.name for column in family_date_type_created.columns] == [
@@ -246,9 +250,10 @@ def test_meal_log_read_indexes_exist() -> None:
         "created_at",
     ]
 
-    log_food = meal_log_food_indexes["ix_meal_log_foods_log_food"]
-    assert [column.name for column in log_food.columns] == ["meal_log_id", "food_id"]
-    assert log_food.unique is False
+    log_food_uq = meal_log_food_constraints["uq_meal_log_foods_log_food"]
+    assert [column.name for column in log_food_uq.columns] == ["meal_log_id", "food_id"]
+    assert "ck_meal_log_foods_servings_positive" in meal_log_food_constraints
+    assert "ck_meal_log_foods_rating_range" in meal_log_food_constraints
 
 
 def test_meal_log_version_column_and_mapper_configured() -> None:

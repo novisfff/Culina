@@ -6,7 +6,7 @@ import { focusMobileInput } from '../../lib/mobileFocus';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, getFoodCoverAsset } from '../../lib/ui';
 import { usePagedList } from '../../hooks/usePagedList';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { OptionChipGroup, SearchField, StateBlock, StatusBadge, type StatusBadgeTone } from '../ui-kit';
+import { ActionButton, OptionChipGroup, SearchField, StateBlock, StatusBadge, type StatusBadgeTone } from '../ui-kit';
 import { resolveMobileSceneCoverSource } from './FoodMobileSceneModel';
 import { FoodMobileWeekPlanCard, type MobileWeekPlanDay } from './FoodMobileWeekPlanCard';
 import { describeExpiry, getDaysUntil, isFoodExpiring, type FoodCookingSummary } from './FoodWorkspaceHelpers';
@@ -85,6 +85,8 @@ export function FoodMobileView(props: {
   onOpenCreate: () => void;
   onOpenLogs?: () => void;
   onClearFoodFilters: () => void;
+  showArchived?: boolean;
+  onToggleShowArchived?: () => void;
   filterTabs: MobileFilterTab[];
 }) {
   const pager = usePagedList({
@@ -234,6 +236,17 @@ export function FoodMobileView(props: {
             className="mobile-food-chip-group"
             onChange={(nextValue) => props.filterTabs.find((item) => item.label === nextValue)?.onClick()}
           />
+          {props.onToggleShowArchived ? (
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              type="button"
+              aria-pressed={Boolean(props.showArchived)}
+              onClick={props.onToggleShowArchived}
+            >
+              {props.showArchived ? '隐藏已归档' : '查看已归档'}
+            </ActionButton>
+          ) : null}
         </div>
         {props.searchError ? (
           <StateBlock
@@ -248,6 +261,7 @@ export function FoodMobileView(props: {
         {props.mobileLibraryFoods.length > 0 ? (
           <div className="mobile-food-library-list" aria-label="食物库列表">
             {visibleFoods.map((food) => {
+              const isArchived = Boolean(food.archived_at);
               const coverAsset = getFoodCoverAsset(food, props.recipes);
               const cover = resolveMediaUrl(coverAsset, 'card');
               const usageCount = countMealUsage(food, props.mealLogs);
@@ -272,8 +286,8 @@ export function FoodMobileView(props: {
                 : (tagLabels.length > 0 ? tagLabels : food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]))
                     .map((label) => ({ label, tone: 'neutral' as const }))
               ).slice(0, expiryLabel ? 2 : 3);
-              const shoppingEligible = ['readyMade', 'instant', 'packaged'].includes(food.type)
-                || (food.type === 'selfMade' && Boolean(food.recipe_id));
+              const shoppingEligible = !isArchived && (['readyMade', 'instant', 'packaged'].includes(food.type)
+                || (food.type === 'selfMade' && Boolean(food.recipe_id)));
               return (
                 <article key={food.id} className="mobile-food-library-card">
                   <div className="mobile-food-library-top">
@@ -303,7 +317,7 @@ export function FoodMobileView(props: {
                           className={food.favorite ? 'food-favorite-chip mobile-food-favorite active' : 'food-favorite-chip mobile-food-favorite'}
                           type="button"
                           aria-label={`${food.favorite ? '取消收藏' : '收藏'}：${food.name}`}
-                          disabled={props.isUpdatingFavorite}
+                          disabled={props.isUpdatingFavorite || isArchived}
                           onClick={() => props.onToggleFavorite(food)}
                         >
                           <FoodUiIcon name={food.favorite ? 'heartFilled' : 'heart'} />
@@ -314,8 +328,11 @@ export function FoodMobileView(props: {
                           ? ['家常菜谱', usageCount > 0 ? `做过 ${usageCount} 次` : cookingSummary.availabilityDetail].join(' · ')
                           : [FOOD_TYPE_LABELS[food.type === 'packaged' ? 'readyMade' : food.type], usageCount > 0 ? `吃过 ${usageCount} 次` : '还没有用餐记录'].join(' · ')}
                       </p>
-                      {(expiryLabel || badgeItems.length > 0) ? (
+                      {(isArchived || expiryLabel || badgeItems.length > 0) ? (
                         <div className="mobile-food-badge-row">
+                          {isArchived ? (
+                            <StatusBadge tone="neutral" size="compact">已归档</StatusBadge>
+                          ) : null}
                           {expiryLabel && expiryTone ? (
                             <StatusBadge tone={expiryTone} size="compact">{expiryLabel}</StatusBadge>
                           ) : null}
@@ -327,35 +344,47 @@ export function FoodMobileView(props: {
                     </div>
                   </div>
                   <div className={`mobile-food-card-actions${shoppingEligible ? ' has-shopping-action' : ''}`}>
-                    <button
-                      className="mobile-food-primary"
-                      type="button"
-                      disabled={props.isQuickAdding}
-                      onClick={() => props.onHandleFoodCardPrimaryAction(food, props.getDefaultMealType(food))}
-                    >
-                      <FoodUiIcon name={food.type === 'selfMade' && food.recipe_id ? 'cloche' : 'bowl'} />
-                      <span>{props.getFoodCardPrimaryActionLabel(food)}</span>
-                    </button>
-                    <button
-                      className="mobile-food-plan-action"
-                      type="button"
-                      aria-label={`加入餐食计划：${food.name}`}
-                      title="加入餐食计划"
-                      onClick={() => props.onOpenPlanDialog(food)}
-                    >
-                      <FoodUiIcon name="calendar" />
-                    </button>
-                    {shoppingEligible ? (
+                    {isArchived ? (
                       <button
-                        className="mobile-food-shopping-action"
+                        className="mobile-food-primary"
                         type="button"
-                        aria-label={`加入采购清单：${food.name}`}
-                        title="加入采购清单"
-                        onClick={() => props.onOpenShopping(food)}
+                        onClick={() => props.onOpenDetail(food)}
                       >
-                        <FoodUiIcon name="clipboard" />
+                        <span>查看详情 / 恢复</span>
                       </button>
-                    ) : null}
+                    ) : (
+                      <>
+                        <button
+                          className="mobile-food-primary"
+                          type="button"
+                          disabled={props.isQuickAdding}
+                          onClick={() => props.onHandleFoodCardPrimaryAction(food, props.getDefaultMealType(food))}
+                        >
+                          <FoodUiIcon name={food.type === 'selfMade' && food.recipe_id ? 'cloche' : 'bowl'} />
+                          <span>{props.getFoodCardPrimaryActionLabel(food)}</span>
+                        </button>
+                        <button
+                          className="mobile-food-plan-action"
+                          type="button"
+                          aria-label={`加入餐食计划：${food.name}`}
+                          title="加入餐食计划"
+                          onClick={() => props.onOpenPlanDialog(food)}
+                        >
+                          <FoodUiIcon name="calendar" />
+                        </button>
+                        {shoppingEligible ? (
+                          <button
+                            className="mobile-food-shopping-action"
+                            type="button"
+                            aria-label={`加入采购清单：${food.name}`}
+                            title="加入采购清单"
+                            onClick={() => props.onOpenShopping(food)}
+                          >
+                            <FoodUiIcon name="clipboard" />
+                          </button>
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 </article>
               );

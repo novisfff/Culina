@@ -93,6 +93,7 @@ def _raise_food_plan_conflict(exc: FoodPlanConflict) -> None:
         "food_plan_food_mismatch",
         "food_plan_item_not_planned",
         "food_plan_completion_required",
+        "food_archived",
     }:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=food_plan_conflict_detail(exc)) from exc
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=food_plan_conflict_detail(exc)) from exc
@@ -303,7 +304,7 @@ def delete_food_scene(
         db,
         family_id=membership.family_id,
         actor_id=user.id,
-        action=ActivityAction.UPDATE,
+        action=ActivityAction.DELETE,
         entity_type="FoodScene",
         entity_id=scene_id,
         summary=f"删除食物场景 {title}",

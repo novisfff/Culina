@@ -16,9 +16,11 @@ type Args = {
   inventoryEntryFilter: InventoryEntryFilter;
   inventoryQuickFilter: InventoryQuickFilter;
   inventoryStorageFocus: InventoryStorageFocus;
+  includeArchived?: boolean;
 };
 
 export function useIngredientWorkspaceSearch(args: Args) {
+  const includeArchived = Boolean(args.includeArchived);
   const normalizedCatalogSearch = args.catalogSearch.trim();
   const normalizedInventorySearch = args.inventorySearch.trim();
   const inventorySearchComposition = useSearchCompositionState();
@@ -26,8 +28,15 @@ export function useIngredientWorkspaceSearch(args: Args) {
   const inventorySearchValue = useDebouncedSearchValue(args.inventorySearch, { isComposing: inventorySearchComposition.isComposing });
   const catalogSearchValue = useDebouncedSearchValue(args.catalogSearch, { isComposing: catalogSearchComposition.isComposing });
   const catalogSearchQuery = useQuery({
-    queryKey: queryKeys.ingredientSearch(catalogSearchValue),
-    queryFn: () => api.getIngredients({ q: catalogSearchValue, limit: 100 }),
+    queryKey: includeArchived
+      ? [...queryKeys.ingredientSearch(catalogSearchValue), 'with-archived']
+      : queryKeys.ingredientSearch(catalogSearchValue),
+    queryFn: () =>
+      api.getIngredients({
+        q: catalogSearchValue,
+        limit: 100,
+        ...(includeArchived ? { include_archived: true } : {}),
+      }),
     enabled: Boolean(catalogSearchValue),
     placeholderData: keepPreviousData,
   });

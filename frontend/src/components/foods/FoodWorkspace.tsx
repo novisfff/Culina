@@ -1,4 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../api/client';
+import { queryKeys } from '../../api/queryKeys';
 import type { Food, FoodPlanItem } from '../../api/types/food';
 import type { MealLog } from '../../api/types/meal';
 import {
@@ -93,6 +96,19 @@ export type { FoodWorkspaceNavigationRequest } from './FoodNavigationModel';
 export function FoodWorkspace(props: FoodWorkspaceProps) {
   const isPhoneViewport = Boolean(props.isPhoneViewport);
   const isTabletViewport = useTabletViewport(isPhoneViewport ? false : props.isTabletViewport);
+  const [showArchived, setShowArchived] = useState(false);
+  const foodsWithArchivedQuery = useQuery({
+    queryKey: queryKeys.foodsWithArchived,
+    queryFn: () => api.getFoods({ include_archived: true }),
+    enabled: showArchived,
+  });
+  const recipesWithArchivedQuery = useQuery({
+    queryKey: queryKeys.recipesWithArchived,
+    queryFn: () => api.getRecipes({ include_archived: true }),
+    enabled: showArchived,
+  });
+  const effectiveFoods = showArchived && foodsWithArchivedQuery.data ? foodsWithArchivedQuery.data : props.foods;
+  const effectiveRecipes = showArchived && recipesWithArchivedQuery.data ? recipesWithArchivedQuery.data : props.recipes;
   const {
     view,
     setView,
@@ -241,8 +257,8 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     errorMessage: foodSearchError,
     retry: retryFoodSearch,
     composition: foodSearchComposition,
-  } = useFoodWorkspaceSearch(search);
-  const searchAwareFoods = remoteSearchFoods ?? props.foods;
+  } = useFoodWorkspaceSearch(search, showArchived);
+  const searchAwareFoods = remoteSearchFoods ?? effectiveFoods;
 
   const {
     recipeCards,
@@ -252,9 +268,9 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     foodCardViewModels,
     foodCardResetKey,
   } = useFoodWorkspaceData({
-    foods: props.foods,
+    foods: effectiveFoods,
     searchAwareFoods,
-    recipes: props.recipes,
+    recipes: effectiveRecipes,
     ingredients: props.ingredients,
     inventoryItems: props.inventoryItems,
     inventoryStates: props.inventoryStates,
@@ -277,7 +293,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   });
   const suggestedMealType = useMemo(() => getSuggestedMealTypeForHour(), []);
   const currentLensCopy = FOOD_LENS_COPY[lensFilter];
-  const detailFood = detailFoodId ? props.foods.find((food) => food.id === detailFoodId) ?? null : null;
+  const detailFood = detailFoodId ? effectiveFoods.find((food) => food.id === detailFoodId) ?? null : null;
   const governanceSummary = buildFoodGovernanceSummary({
     expiringFoods,
     needsInfoFoods,
@@ -326,7 +342,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   }
 
   const mobileWorkspaceViewModel = buildFoodMobileWorkspaceViewModel({
-    foods: props.foods,
+    foods: effectiveFoods,
     filteredFoods,
     sceneCards,
     defaultScenes: MOBILE_DEFAULT_FOOD_SCENES,
@@ -681,7 +697,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       governanceIssueFilter={governanceIssueFilter}
       hasFoodFilters={hasFoodFilters}
       filteredFoods={filteredFoods}
-      totalFoods={props.foods.length}
+      totalFoods={effectiveFoods.length}
       governanceQueueLength={governanceQueue.length}
       needsInfoCount={needsInfoFoods.length}
       nextGovernanceSummary={nextGovernanceSummary}
@@ -715,6 +731,8 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       onOpenGovernanceIssue={() => openGovernanceIssue('all')}
       onOpenSceneManager={() => setIsSceneManagerOpen(true)}
       onToggleScene={(sceneName) => setSceneFilter(sceneFilter === sceneName ? 'all' : sceneName)}
+      showArchived={showArchived}
+      onToggleShowArchived={() => setShowArchived((current) => !current)}
       isUpdatingFavorite={Boolean(props.isUpdatingFavorite)}
       isQuickAdding={Boolean(props.isQuickAdding)}
     />
@@ -722,7 +740,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
 
   const discoverMobileContent = isPhoneViewport ? (
     <FoodWorkspaceDiscoverMobile
-      recipes={props.recipes}
+      recipes={effectiveRecipes}
       mealLogs={props.mealLogs}
       managementIssueCount={managementIssueCount}
       mobileScenePages={mobileScenePages}
@@ -767,6 +785,8 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
         clearFoodFilters();
         setMobileCookingFilter('all');
       }}
+      showArchived={showArchived}
+      onToggleShowArchived={() => setShowArchived((current) => !current)}
       filterTabs={mobileFilterTabs}
     />
   ) : null;
@@ -1001,13 +1021,48 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
         }}
         detail={{
           food: detailFood,
-          recipes: props.recipes,
+          recipes: effectiveRecipes,
           mealLogs: props.mealLogs,
           recipeCards,
           todayDate,
           isQuickAdding: props.isQuickAdding,
+          isArchiving: Boolean(props.isArchivingFood || props.isArchivingRecipe),
           onClose: closeDetail,
           onEdit: handleOpenEdit,
+          onArchive: (() => {
+            if (!detailFood) return undefined;
+            if (detailFood.recipe_id) {
+              const linkedRecipe = effectiveRecipes.find((item) => item.id === detailFood.recipe_id);
+              if (!linkedRecipe || !props.archiveRecipe) return undefined;
+              return async () => {
+                await props.archiveRecipe?.(linkedRecipe.id, linkedRecipe.row_version);
+                closeDetail();
+                showNotice({ tone: 'success', title: '已归档', message: `「${detailFood.name}」与关联菜谱已归档。` });
+              };
+            }
+            if (!props.archiveFood) return undefined;
+            return async (food) => {
+              await props.archiveFood?.(food.id, food.row_version);
+              closeDetail();
+              showNotice({ tone: 'success', title: '已归档', message: `「${food.name}」已归档，可随时在已归档列表中恢复。` });
+            };
+          })(),
+          onRestore: (() => {
+            if (!detailFood) return undefined;
+            if (detailFood.recipe_id) {
+              const linkedRecipe = effectiveRecipes.find((item) => item.id === detailFood.recipe_id);
+              if (!linkedRecipe || !props.restoreRecipe) return undefined;
+              return async () => {
+                await props.restoreRecipe?.(linkedRecipe.id, linkedRecipe.row_version);
+                showNotice({ tone: 'success', title: '已恢复', message: `「${detailFood.name}」与关联菜谱已恢复。` });
+              };
+            }
+            if (!props.restoreFood) return undefined;
+            return async (food) => {
+              await props.restoreFood?.(food.id, food.row_version);
+              showNotice({ tone: 'success', title: '已恢复', message: `「${food.name}」已恢复到食物库。` });
+            };
+          })(),
           onEditRecipe: handleOpenRecipeEditorDirectly,
           onOpenPlanDialog: (food) => openPlanDialog(food),
           onStartCook: () => {

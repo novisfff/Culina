@@ -4,7 +4,7 @@ import { mutationOwnership } from '../appMutationOwnership';
 describe('domain mutation contracts', () => {
   it('tracks the complete mutation surface with one owner per action', () => {
     const names = Object.keys(mutationOwnership);
-    expect(names.length).toBe(40);
+    expect(names.length).toBe(46);
     expect(new Set(names).size).toBe(names.length);
     expect(Object.values(mutationOwnership).every(Boolean)).toBe(true);
   });

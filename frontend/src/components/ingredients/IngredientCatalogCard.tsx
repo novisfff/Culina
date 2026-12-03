@@ -4,7 +4,7 @@ import { buildCatalogCardStatus, getIngredientAlertTone, countDisposableExpiredI
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { businessDateKey } from '../../lib/date';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton } from '../ui-kit';
+import { ActionButton, Badge } from '../ui-kit';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { IngredientQuickDetailPopover } from './IngredientQuickDetailPopover';
 
@@ -21,6 +21,7 @@ type IngredientCatalogCardProps = {
 
 export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
   const { summary, expanded } = props;
+  const isArchived = Boolean(summary.ingredient.archived_at);
   const cardRef = useRef<HTMLElement | null>(null);
   const hasCustomImage = Boolean(summary.ingredient.image?.url);
   const imageUrl = resolveMediaUrl(summary.ingredient.image, 'card');
@@ -79,17 +80,21 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
           <div className="ingredient-visual-body">
             <div className="ingredient-visual-title-row">
               <h3>{summary.ingredient.name}</h3>
-              <ActionButton
-                tone="tertiary"
-                size="compact"
-                type="button"
-                className="ingredient-work-card-more-icon"
-                onClick={props.onToggle}
-                aria-expanded={expanded}
-                aria-label={`${expanded ? '关闭' : '查看'} ${summary.ingredient.name} 快捷操作`}
-              >
-                <span aria-hidden="true">•••</span>
-              </ActionButton>
+              {isArchived ? (
+                <Badge>已归档</Badge>
+              ) : (
+                <ActionButton
+                  tone="tertiary"
+                  size="compact"
+                  type="button"
+                  className="ingredient-work-card-more-icon"
+                  onClick={props.onToggle}
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? '关闭' : '查看'} ${summary.ingredient.name} 快捷操作`}
+                >
+                  <span aria-hidden="true">•••</span>
+                </ActionButton>
+              )}
             </div>
             <p className="ingredient-visual-meta" title={metaLine}>
               {metaLine}
@@ -106,7 +111,17 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
         </div>
 
         <div className="ingredient-work-card-actions">
-          {canDestroyExpired ? (
+          {isArchived ? (
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              type="button"
+              className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
+              onClick={props.onDetail}
+            >
+              查看详情 / 恢复
+            </ActionButton>
+          ) : canDestroyExpired ? (
             <>
               <ActionButton
                 tone="secondary"

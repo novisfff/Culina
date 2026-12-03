@@ -174,10 +174,45 @@ def _search_document_deletion_was_completed(
     ) is not None
 
 
+def _search_entity_is_archived(
+    db: Session,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> bool:
+    model_by_type = {
+        "ingredient": Ingredient,
+        "food": Food,
+        "recipe": Recipe,
+    }
+    model = model_by_type.get(entity_type)
+    if model is None:
+        return False
+    return (
+        db.scalar(
+            select(model.id).where(
+                model.family_id == family_id,
+                model.id == entity_id,
+                model.archived_at.is_not(None),
+            )
+        )
+        is not None
+    )
+
+
 def _search_entity_still_exists(db: Session, *, job: SearchIndexJob) -> bool:
     # Canonical/profile indexing jobs are allowed to operate on a persisted
     # SearchDocument before the domain fixture is visible in this transaction.
-    # Only meal-plan refresh jobs need an entity existence check here.
+    # Only meal-plan refresh jobs need an entity existence check here, while
+    # soft-archived domain entities must never be indexed.
+    if job.entity_type in {"ingredient", "food", "recipe"}:
+        return not _search_entity_is_archived(
+            db,
+            family_id=job.family_id,
+            entity_type=job.entity_type,
+            entity_id=job.entity_id,
+        )
     if job.entity_type != "meal_plan":
         return True
     return _search_entity_exists_for_deletion(db, job=job)
@@ -193,12 +228,56 @@ def _search_entity_exists_for_deletion(db: Session, *, job: SearchIndexJob) -> b
     model = model_by_type.get(job.entity_type)
     if model is None:
         return False
-    return db.scalar(
-        select(model.id).where(
-            model.family_id == job.family_id,
-            model.id == job.entity_id,
+    stmt = select(model.id).where(
+        model.family_id == job.family_id,
+        model.id == job.entity_id,
+    )
+    if job.entity_type in {"ingredient", "food", "recipe"}:
+        stmt = stmt.where(model.archived_at.is_(None))
+    return db.scalar(stmt) is not None
+
+
+def clear_search_document_deletion_fence(
+    db: Session,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> None:
+    """Clear prior archive/deletion fence markers so a restored entity can be re-indexed."""
+    if entity_type not in SEARCH_INDEX_ENTITY_TYPES:
+        return
+    jobs = list(
+        db.scalars(
+            select(SearchIndexJob)
+            .where(
+                SearchIndexJob.family_id == family_id,
+                SearchIndexJob.search_profile_id.is_(None),
+                SearchIndexJob.entity_type == entity_type,
+                SearchIndexJob.entity_id == entity_id,
+                or_(
+                    SearchIndexJob.vector_status == SEARCH_DOCUMENT_DELETE_PENDING,
+                    and_(
+                        SearchIndexJob.status == "succeeded",
+                        SearchIndexJob.vector_status == "skipped",
+                    ),
+                ),
+            )
+            .order_by(SearchIndexJob.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-    ) is not None
+    )
+    if not jobs:
+        return
+    now = utcnow()
+    for job in jobs:
+        job.status = "succeeded"
+        job.vector_status = "superseded_by_restore"
+        job.locked_at = None
+        job.completed_at = job.completed_at or now
+        job.updated_at = now
+    db.flush()
 
 
 def _lock_latest_matching_search_index_job(
@@ -1211,6 +1290,24 @@ def _complete_search_document_deletion(
             job.locked_at = None
             job.completed_at = None
             job.updated_at = utcnow()
+            db.commit()
+            return
+        if _search_entity_exists_for_deletion(db, job=job):
+            # Entity was restored while external point deletion was in flight.
+            now = utcnow()
+            job.status = "succeeded"
+            job.vector_status = "superseded_by_restore"
+            job.locked_at = None
+            job.completed_at = now
+            job.updated_at = now
+            enqueue_search_index_job(
+                db,
+                family_id=snapshot.family_id,
+                user_id=job.user_id,
+                entity_type=snapshot.entity_type,
+                entity_id=snapshot.entity_id,
+                target_name=job.target_name,
+            )
             db.commit()
             return
         delete_search_document(
@@ -2651,6 +2748,16 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
         ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == job.family_id, Ingredient.id == job.entity_id))
         if ingredient is None:
             raise ValueError("索引对象不存在或已删除")
+        if ingredient.archived_at is not None:
+            delete_search_document(
+                db,
+                family_id=job.family_id,
+                entity_type="ingredient",
+                entity_id=job.entity_id,
+                delete_vector=True,
+                user_id=job.user_id,
+            )
+            return None
         job.target_name = ingredient.name[:255]
         return upsert_ingredient_search_document(db, ingredient)
 
@@ -2660,13 +2767,14 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
             .where(Food.family_id == job.family_id, Food.id == job.entity_id)
             .options(selectinload(Food.recipe))
         )
-        if food is None:
+        if food is None or food.archived_at is not None:
             delete_search_document(
                 db,
                 family_id=job.family_id,
                 entity_type="food",
                 entity_id=job.entity_id,
                 delete_vector=True,
+                user_id=job.user_id,
             )
             return None
         job.target_name = food.name[:255]
@@ -2682,6 +2790,16 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
         )
         if recipe is None:
             raise ValueError("索引对象不存在或已删除")
+        if recipe.archived_at is not None:
+            delete_search_document(
+                db,
+                family_id=job.family_id,
+                entity_type="recipe",
+                entity_id=job.entity_id,
+                delete_vector=True,
+                user_id=job.user_id,
+            )
+            return None
         job.target_name = recipe.title[:255]
         return upsert_recipe_search_document(db, recipe)
 

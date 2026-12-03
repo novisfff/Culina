@@ -183,6 +183,7 @@ def serialize_ingredient(ingredient: Ingredient, media_map: dict[tuple[str, str]
         "default_low_stock_threshold": _to_optional_float(ingredient.default_low_stock_threshold),
         "notes": ingredient.notes,
         "image": serialize_media(media[0]) if media else None,
+        "archived_at": _utc_datetime(getattr(ingredient, "archived_at", None)),
         "row_version": int(ingredient.row_version),
         "created_at": _utc_datetime(ingredient.created_at),
         "updated_at": _utc_datetime(ingredient.updated_at),
@@ -364,6 +365,7 @@ def serialize_recipe(
             )
             for item in recent_cook_logs
         ],
+        "archived_at": _utc_datetime(getattr(recipe, "archived_at", None)),
         "row_version": 1 if recipe.row_version is None else int(recipe.row_version),
         "created_at": _utc_datetime(recipe.created_at),
         "updated_at": _utc_datetime(recipe.updated_at),
@@ -539,6 +541,7 @@ def serialize_food(
         "unit_conversions": serialize_unit_conversions(default_unit, food.unit_conversions),
         "favorite": food.favorite,
         "recipe_id": food.recipe_id,
+        "archived_at": _utc_datetime(getattr(food, "archived_at", None)),
         "created_at": _utc_datetime(food.created_at),
         "updated_at": _utc_datetime(food.updated_at),
         "created_by": food.created_by,

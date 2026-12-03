@@ -214,6 +214,7 @@ def _execute_simple_meal_ledger(context: DraftExecuteContext) -> DraftExecutionR
         request=request,
         now=context.committed_at,
         revertible_until=context.revertible_until,
+        emit_highlight=False,
     )
     rated_food_ids = sorted(
         {

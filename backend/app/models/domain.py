@@ -129,6 +129,12 @@ class User(AuditMixin, Base):
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     avatar_seed: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=sa.false(),
+        nullable=False,
+    )
 
     credential: Mapped["UserCredential"] = relationship(back_populates="user", cascade="all, delete-orphan", uselist=False)
     memberships: Mapped[list["Membership"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -149,6 +155,10 @@ class UserCredential(Base):
 
 class Membership(AuditMixin, Base):
     __tablename__ = "memberships"
+    __table_args__ = (
+        UniqueConstraint("family_id", "user_id", name="uq_memberships_family_user"),
+        Index("ix_memberships_family_status", "family_id", "status"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("membership"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -157,6 +167,18 @@ class Membership(AuditMixin, Base):
     status: Mapped[MembershipStatus] = mapped_column(
         SqlEnum(MembershipStatus, native_enum=False),
         default=MembershipStatus.ACTIVE,
+        nullable=False,
+    )
+    food_avoidances: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=sa.DefaultClause(_EmptyJsonArrayDefault()),
+        nullable=False,
+    )
+    food_preferences: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=sa.DefaultClause(_EmptyJsonArrayDefault()),
         nullable=False,
     )
 
@@ -238,6 +260,9 @@ class SearchDocument(Base):
 
 class Ingredient(AuditMixin, Base):
     __tablename__ = "ingredients"
+    __table_args__ = (
+        Index("ix_ingredients_family_archived_at", "family_id", "archived_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("ingredient"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -259,6 +284,7 @@ class Ingredient(AuditMixin, Base):
     default_expiry_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     default_low_stock_threshold: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     family: Mapped["Family"] = relationship(back_populates="ingredients")
@@ -464,6 +490,14 @@ class InventoryOperationLine(Base):
 
 class ShoppingListItem(AuditMixin, Base):
     __tablename__ = "shopping_list_items"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_shopping_list_items_quantity_positive"),
+        CheckConstraint(
+            "NOT (ingredient_id IS NOT NULL AND food_id IS NOT NULL)",
+            name="ck_shopping_list_items_xor_target",
+        ),
+        Index("ix_shopping_list_items_family_done_updated", "family_id", "done", "updated_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("shopping"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -491,6 +525,9 @@ class ShoppingListItem(AuditMixin, Base):
 
 class Recipe(AuditMixin, Base):
     __tablename__ = "recipes"
+    __table_args__ = (
+        Index("ix_recipes_family_archived_at", "family_id", "archived_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("recipe"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -500,6 +537,7 @@ class Recipe(AuditMixin, Base):
     difficulty: Mapped[Difficulty] = mapped_column(SqlEnum(Difficulty, native_enum=False), nullable=False)
     tips: Mapped[str] = mapped_column(Text, default="", nullable=False)
     scene_tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     family: Mapped["Family"] = relationship(back_populates="recipes")
@@ -573,6 +611,9 @@ class FoodScene(AuditMixin, Base):
 
 class FoodPlanItem(AuditMixin, Base):
     __tablename__ = "food_plan_items"
+    __table_args__ = (
+        Index("ix_food_plan_items_family_date_status", "family_id", "plan_date", "status"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("food-plan"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -650,6 +691,7 @@ class Food(AuditMixin, Base):
     __table_args__ = (
         UniqueConstraint("recipe_id", name="uq_foods_recipe_id"),
         Index("ix_foods_family_linked_ingredient", "family_id", "linked_ingredient_id"),
+        Index("ix_foods_family_archived_at", "family_id", "archived_at"),
         CheckConstraint(
             "default_low_stock_threshold IS NULL OR default_low_stock_threshold >= 0",
             name="ck_foods_default_low_stock_threshold_non_negative",
@@ -688,6 +730,7 @@ class Food(AuditMixin, Base):
     )
     favorite: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recipe_id: Mapped[str | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
     family: Mapped["Family"] = relationship(back_populates="foods")
@@ -729,7 +772,12 @@ class MealLog(AuditMixin, Base):
 class MealLogFood(Base):
     __tablename__ = "meal_log_foods"
     __table_args__ = (
-        Index("ix_meal_log_foods_log_food", "meal_log_id", "food_id"),
+        UniqueConstraint("meal_log_id", "food_id", name="uq_meal_log_foods_log_food"),
+        CheckConstraint("servings > 0", name="ck_meal_log_foods_servings_positive"),
+        CheckConstraint(
+            "rating IS NULL OR (rating >= 0.5 AND rating <= 5.0)",
+            name="ck_meal_log_foods_rating_range",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("meal-food"))

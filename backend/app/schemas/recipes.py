@@ -81,11 +81,23 @@ class RecipeOut(BaseModel):
     scene_tags: list[str] = Field(default_factory=list)
     images: list[MediaAssetOut]
     cook_logs: list[RecipeCookLogOut] = Field(default_factory=list)
+    archived_at: datetime | None = None
     row_version: int = 1
     created_at: datetime
     updated_at: datetime
     created_by: str | None = None
     updated_by: str | None = None
+
+
+class RecipeArchiveRequest(BaseModel):
+    expected_row_version: int = Field(ge=1)
+
+    @field_validator("expected_row_version", mode="before")
+    @classmethod
+    def _reject_bool_row_version(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("版本号必须是大于等于 1 的整数")
+        return value
 
 
 class FoodSceneOut(BaseModel):

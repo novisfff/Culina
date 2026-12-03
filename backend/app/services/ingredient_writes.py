@@ -27,7 +27,7 @@ from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     lock_inventory_targets,
 )
-from app.services.inventory_versions import bump_ingredient_collection, require_expected_version
+from app.services.inventory_versions import InventoryConflictError, bump_ingredient_collection, require_expected_version
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
 
@@ -191,6 +191,11 @@ def update_ingredient(
     except (InventoryTargetNotFoundError, KeyError) as exc:
         raise IngredientNotFoundError("食材不存在或已被删除") from exc
 
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再编辑",
+            code="ingredient_archived",
+        )
     if expected_row_version is not None:
         require_expected_version(
             ingredient,
