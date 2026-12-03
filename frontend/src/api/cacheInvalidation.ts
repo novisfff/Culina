@@ -14,13 +14,13 @@ export async function invalidateAfterSearchIndexJobChanged(
   await invalidateMany(queryClient, [queryKeys.searchIndexJobs, queryKeys.searchRoot]);
   switch (target?.entity_type) {
     case 'food':
-      await invalidateAfterFoodChanged(queryClient);
+      await invalidateAfterFoodChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'ingredient':
-      await invalidateAfterIngredientChanged(queryClient);
+      await invalidateAfterIngredientChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'recipe':
-      await invalidateAfterRecipeChanged(queryClient);
+      await invalidateAfterRecipeChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     default:
       break;
@@ -78,12 +78,20 @@ export async function invalidateAfterFamilySearchReplacementChanged(
     queryKeys.familySearchReplacementCurrent(familyId),
     queryKeys.familyModelSettings(familyId),
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.aiStatus(familyId),
   ]);
 }
 
-export async function invalidateAfterIngredientChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [queryKeys.ingredients, queryKeys.activityLogs]);
+export async function invalidateAfterIngredientChanged(
+  queryClient: QueryClient,
+  options: { wakeSearchIndexJobs?: boolean } = {},
+) {
+  const keys: QueryKey[] = [queryKeys.ingredients, queryKeys.activityLogs];
+  if (options.wakeSearchIndexJobs !== false) {
+    keys.push(queryKeys.searchIndexJobs);
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 export async function invalidateAfterIngredientArchived(queryClient: QueryClient) {
@@ -94,6 +102,7 @@ export async function invalidateAfterIngredientArchived(queryClient: QueryClient
     queryKeys.inventoryOverviewRoot,
     queryKeys.recipeDiscovery,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -155,15 +164,22 @@ export async function invalidateAfterShoppingChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [queryKeys.shoppingList, queryKeys.activityLogs]);
 }
 
-export async function invalidateAfterRecipeChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [
+export async function invalidateAfterRecipeChanged(
+  queryClient: QueryClient,
+  options: { wakeSearchIndexJobs?: boolean } = {},
+) {
+  const keys: QueryKey[] = [
     queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.recipeStats,
     queryKeys.foods,
     queryKeys.foodRecommendations,
     queryKeys.activityLogs,
-  ]);
+  ];
+  if (options.wakeSearchIndexJobs !== false) {
+    keys.push(queryKeys.searchIndexJobs);
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 export async function invalidateAfterRecipeDeleted(queryClient: QueryClient) {
@@ -174,6 +190,7 @@ export async function invalidateAfterRecipeDeleted(queryClient: QueryClient) {
     queryKeys.foodPlanRoot,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -187,6 +204,7 @@ export async function invalidateAfterRecipeArchived(queryClient: QueryClient) {
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -248,8 +266,11 @@ export async function invalidateAfterFoodSceneChanged(queryClient: QueryClient) 
   await invalidateMany(queryClient, [queryKeys.foodScenes, queryKeys.activityLogs]);
 }
 
-export async function invalidateAfterFoodChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [
+export async function invalidateAfterFoodChanged(
+  queryClient: QueryClient,
+  options: { wakeSearchIndexJobs?: boolean } = {},
+) {
+  const keys: QueryKey[] = [
     queryKeys.foods,
     queryKeys.inventory,
     queryKeys.inventoryOverviewRoot,
@@ -257,7 +278,11 @@ export async function invalidateAfterFoodChanged(queryClient: QueryClient) {
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.activityLogs,
-  ]);
+  ];
+  if (options.wakeSearchIndexJobs !== false) {
+    keys.push(queryKeys.searchIndexJobs);
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 export async function invalidateAfterFoodArchived(queryClient: QueryClient) {
@@ -268,6 +293,7 @@ export async function invalidateAfterFoodArchived(queryClient: QueryClient) {
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -299,6 +325,9 @@ export async function invalidateAfterMealRecorded(
   ];
   if (options.createdFood || options.deductedStock) {
     keys.push(queryKeys.foods);
+  }
+  if (options.createdFood) {
+    keys.push(queryKeys.searchIndexJobs);
   }
   if (options.deductedStock) {
     keys.push(
@@ -342,6 +371,9 @@ export async function invalidateAfterMealRecordReverted(
   ];
   if (options.removedFood || options.revertedStock) {
     keys.push(queryKeys.foods);
+  }
+  if (options.removedFood) {
+    keys.push(queryKeys.searchIndexJobs);
   }
   if (options.revertedStock) {
     keys.push(
@@ -404,6 +436,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.mealInsights,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ];
@@ -467,13 +500,13 @@ export async function invalidateAfterAiImageJobChanged(
   await invalidateMany(queryClient, [queryKeys.aiImageJobs]);
   switch (target?.target_entity_type) {
     case 'food':
-      await invalidateAfterFoodChanged(queryClient);
+      await invalidateAfterFoodChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'ingredient':
-      await invalidateAfterIngredientChanged(queryClient);
+      await invalidateAfterIngredientChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'recipe':
-      await invalidateAfterRecipeChanged(queryClient);
+      await invalidateAfterRecipeChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'food_scene':
       await invalidateAfterFoodSceneChanged(queryClient);

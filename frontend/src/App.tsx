@@ -83,6 +83,25 @@ function App() {
   const [bootedSessionKey, setBootedSessionKey] = useState<string | null>(null);
   const hasBooted = sessionBootKey !== null && bootedSessionKey === sessionBootKey;
   const [homeMealEnrichmentRequest, setHomeMealEnrichmentRequest] = useState<HomeMealEnrichmentOpenRequest | null>(null);
+  const [homeDashboardOverlayNeeds, setHomeDashboardOverlayNeeds] = useState({
+    needsRecipes: false,
+    needsMealLogs: false,
+  });
+  const [homePlanOverlayNeedsRecipes, setHomePlanOverlayNeedsRecipes] = useState(false);
+  const handleHomeOverlayDataNeedsChange = useCallback(
+    (next: { needsRecipes: boolean; needsMealLogs: boolean }) => {
+      setHomeDashboardOverlayNeeds((current) =>
+        current.needsRecipes === next.needsRecipes && current.needsMealLogs === next.needsMealLogs
+          ? current
+          : next,
+      );
+    },
+    [],
+  );
+  const homeEnrichmentFallbackMealLogId =
+    homeMealEnrichmentRequest && !homeMealEnrichmentRequest.mealLog
+      ? (homeMealEnrichmentRequest.mealLogId ?? null)
+      : null;
   const [cookResumePromptOpen, setCookResumePromptOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
   const aiImageJobMonitor = useAiImageJobMonitor(workspaceQueriesAuthenticated, { onNotice: showNotice });
@@ -97,6 +116,11 @@ function App() {
     isAuthenticated: workspaceQueriesAuthenticated,
     isOwner: membership?.role === 'Owner',
     foodPlanWeekRange,
+    homeOverlayNeeds: {
+      needsRecipes: homeDashboardOverlayNeeds.needsRecipes || homePlanOverlayNeedsRecipes,
+      needsMealLogs: homeDashboardOverlayNeeds.needsMealLogs,
+      detailMealLogId: homeEnrichmentFallbackMealLogId,
+    },
   });
   const {
     inventoryOperationsQuery,
@@ -121,6 +145,7 @@ function App() {
     foods,
     foodRecommendations,
     mealLogs,
+    mealLogDetail,
     family,
   } = workspaceQueries;
   const appNotifications = useAppNotifications({
@@ -589,10 +614,16 @@ function App() {
     publishRecordResult: undefined,
   });
 
+  useEffect(() => {
+    setHomePlanOverlayNeedsRecipes(Boolean(homePlanDetailItemId || isHomePlanAddDialogOpen));
+  }, [homePlanDetailItemId, isHomePlanAddDialogOpen]);
+
   const homeMealEnrichmentMeal =
     homeMealEnrichmentRequest?.mealLog ??
     mealLogs.find((meal) => meal.id === homeMealEnrichmentRequest?.mealLogId) ??
-    null;
+    (homeEnrichmentFallbackMealLogId && mealLogDetail?.id === homeEnrichmentFallbackMealLogId
+      ? mealLogDetail
+      : null);
   async function saveHomeMealEnrichment(meal: MealLog, payload: UpdateMealLogPayload) {
     // Plan complete already creates the meal via completeFoodPlanItem; enrichment only patches it.
     await updateMealMutation.mutateAsync({ mealLogId: meal.id, payload });
@@ -867,6 +898,7 @@ function App() {
               retryHomeFoodPlan,
               openReconciliation,
               foodPlanWeekNavigation,
+              onOverlayDataNeedsChange: handleHomeOverlayDataNeedsChange,
             }}
             eat={{
               foodPlanWeekRange,

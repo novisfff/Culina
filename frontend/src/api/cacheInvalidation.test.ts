@@ -123,6 +123,7 @@ describe('cacheInvalidation', () => {
       ['food-recommendations'],
       ['meal-logs', 'insights'],
       ['activity-logs'],
+      ['search-index-jobs'],
     ]);
   });
 
@@ -206,6 +207,7 @@ describe('cacheInvalidation', () => {
       ['meal-logs', 'insights'],
       ['foods'],
       ['food-recommendations'],
+      ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -477,6 +479,7 @@ describe('cacheInvalidation', () => {
       queryKeys.familySearchReplacementCurrent('family-a'),
       queryKeys.familyModelSettings('family-a'),
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.aiStatus('family-a'),
     ]);
     expect(invalidatedKeys(queryClient)).not.toContainEqual(queryKeys.familyModelSettings('family-b'));
@@ -573,6 +576,7 @@ describe('cacheInvalidation', () => {
       queryKeys.foodRecommendations,
       queryKeys.mealInsights,
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.activityLogs,
     ]);
 
@@ -585,6 +589,7 @@ describe('cacheInvalidation', () => {
       queryKeys.inventoryOverviewRoot,
       queryKeys.recipeDiscovery,
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.activityLogs,
     ]);
 
@@ -598,7 +603,25 @@ describe('cacheInvalidation', () => {
       queryKeys.foodRecommendations,
       queryKeys.mealInsights,
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.activityLogs,
     ]);
+  });
+
+  it('wakes searchIndexJobs on meal record food creation/removal without double-invalidating on job completion', async () => {
+    const createdClient = fakeQueryClient();
+    await invalidateAfterMealRecorded(createdClient, { createdFood: true });
+    expect(containsKey(invalidatedKeys(createdClient), queryKeys.searchIndexJobs)).toBe(true);
+
+    const removedClient = fakeQueryClient();
+    await invalidateAfterMealRecordReverted(removedClient, { removedFood: true });
+    expect(containsKey(invalidatedKeys(removedClient), queryKeys.searchIndexJobs)).toBe(true);
+
+    const jobDoneClient = fakeQueryClient();
+    await invalidateAfterSearchIndexJobChanged(jobDoneClient, { entity_type: 'food', entity_id: 'food-1' });
+    const searchJobCalls = invalidatedKeys(jobDoneClient).filter(
+      (key) => JSON.stringify(key) === JSON.stringify(queryKeys.searchIndexJobs),
+    );
+    expect(searchJobCalls).toHaveLength(1);
   });
 });

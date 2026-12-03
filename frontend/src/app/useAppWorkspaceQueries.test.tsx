@@ -12,7 +12,7 @@ import {
   initialNavigationState,
   type AppNavigationState,
 } from './appNavigationModel';
-import { useAppWorkspaceQueries } from './useAppWorkspaceQueries';
+import { useAppWorkspaceQueries, type HomeOverlayQueryNeeds } from './useAppWorkspaceQueries';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,18 +33,23 @@ function navigationForPrimary(
 
 function WorkspaceQueriesHarness(props: {
   navigationState: AppNavigationState;
+  homeOverlayNeeds?: HomeOverlayQueryNeeds;
   onState: (state: WorkspaceQueries) => void;
 }) {
   const state = useAppWorkspaceQueries({
     navigationState: props.navigationState,
     isAuthenticated: true,
     foodPlanWeekRange: { start: '2026-07-06', end: '2026-07-12' },
+    homeOverlayNeeds: props.homeOverlayNeeds,
   });
   useEffect(() => props.onState(state));
   return null;
 }
 
-function renderWorkspaceQueries(navigationState: AppNavigationState) {
+function renderWorkspaceQueries(
+  navigationState: AppNavigationState,
+  homeOverlayNeeds?: HomeOverlayQueryNeeds,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -56,6 +61,7 @@ function renderWorkspaceQueries(navigationState: AppNavigationState) {
       <QueryClientProvider client={client}>
         <WorkspaceQueriesHarness
           navigationState={navigationState}
+          homeOverlayNeeds={homeOverlayNeeds}
           onState={(state) => { latest = state; }}
         />
       </QueryClientProvider>
@@ -366,14 +372,48 @@ describe('useAppWorkspaceQueries', () => {
     expect(harness.current().isBootLoading).toBe(false);
   });
 
-  it('finishes isShellBootLoading once family and members resolve even while workspace queries are pending', async () => {
+  it('renders home non-blockingly once shell queries resolve while keeping non-home workspace boot gating', async () => {
     vi.spyOn(api, 'getFoods').mockImplementation(
       () => new Promise(() => undefined) as Promise<never>,
     );
-    const harness = renderWorkspaceQueries(navigationForPrimary('home'));
+    const home = renderWorkspaceQueries(navigationForPrimary('home'));
     await flushQueries();
-    expect(harness.current().isShellBootLoading).toBe(false);
-    expect(harness.current().isBootLoading).toBe(true);
+    expect(home.current().isShellBootLoading).toBe(false);
+    expect(home.current().isBootLoading).toBe(false);
+    home.unmount();
+
+    const ingredients = renderWorkspaceQueries(navigationForPrimary('ingredients'));
+    await flushQueries();
+    expect(ingredients.current().isShellBootLoading).toBe(false);
+    expect(ingredients.current().isBootLoading).toBe(true);
+    ingredients.unmount();
+  });
+
+  it('skips recipes and mealLogs on home initial boot and fetches them on demand for home overlays', async () => {
+    const recipesSpy = vi.spyOn(api, 'getRecipes').mockResolvedValue([]);
+    const mealLogsSpy = vi.spyOn(api, 'getMealLogs').mockResolvedValue([]);
+    const mealLogDetailSpy = vi.spyOn(api, 'getMealLog').mockResolvedValue({
+      id: 'meal-99',
+    } as MealLog);
+
+    const home = renderWorkspaceQueries(navigationForPrimary('home'));
+    await flushQueries();
+    expect(recipesSpy).not.toHaveBeenCalled();
+    expect(mealLogsSpy).not.toHaveBeenCalled();
+    expect(mealLogDetailSpy).not.toHaveBeenCalled();
+    home.unmount();
+
+    const withOverlay = renderWorkspaceQueries(navigationForPrimary('home'), {
+      needsRecipes: true,
+      needsMealLogs: false,
+      detailMealLogId: 'meal-99',
+    });
+    await flushQueries();
+    expect(recipesSpy).toHaveBeenCalledTimes(1);
+    expect(mealLogsSpy).not.toHaveBeenCalled();
+    expect(mealLogDetailSpy).toHaveBeenCalledWith('meal-99');
+    expect(withOverlay.current().mealLogDetail?.id).toBe('meal-99');
+    withOverlay.unmount();
   });
 
   it('keeps home recommendations and food plan loading out of isBootLoading on home', async () => {

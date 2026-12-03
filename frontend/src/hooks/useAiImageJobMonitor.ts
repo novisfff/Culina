@@ -43,6 +43,12 @@ function isTerminalSearchIndexJob(job: SearchIndexJobResponse) {
     || job.status === 'cancelled';
 }
 
+export function hasActiveBackgroundJobs(
+  jobs: ReadonlyArray<{ status: string }> | undefined,
+): boolean {
+  return Boolean(jobs?.some((job) => job.status === 'queued' || job.status === 'running'));
+}
+
 function isModelUsageLimitCode(errorCode: string | null | undefined) {
   return errorCode === 'model_usage_budget_exceeded' || errorCode === 'model_usage_capability_limit_exceeded';
 }
@@ -195,13 +201,17 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
     queryKey: queryKeys.aiImageJobs,
     queryFn: api.getActiveAiRenderJobs,
     enabled,
-    refetchInterval: enabled ? 3000 : false,
+    refetchInterval: (query) => (enabled && hasActiveBackgroundJobs(query.state.data) ? 3000 : false),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const activeSearchIndexJobsQuery = useQuery({
     queryKey: queryKeys.searchIndexJobs,
     queryFn: api.getActiveSearchIndexJobs,
     enabled,
-    refetchInterval: enabled ? 3000 : false,
+    refetchInterval: (query) => (enabled && hasActiveBackgroundJobs(query.state.data) ? 3000 : false),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const retryJobMutation = useMutation<RetryNotificationResult, Error, string>({
     mutationFn: (notificationId: string) => {
@@ -284,9 +294,9 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
         }
         if (job.status === 'succeeded' || job.status === 'failed') {
           handledJobsRef.current.add(notificationId);
-          invalidateAfterAiImageJobChanged(queryClient, job);
           const previousStatus = previousStatusesRef.current.get(notificationId);
           if ((imageJobsInitializedRef.current && !previousStatus) || (previousStatus && previousStatus !== job.status)) {
+            void invalidateAfterAiImageJobChanged(queryClient, job);
             onNotice?.(buildImageJobNotice(job));
           }
         }
@@ -303,9 +313,9 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
         }
         if (isTerminalSearchIndexJob(job)) {
           handledJobsRef.current.add(notificationId);
-          invalidateAfterSearchIndexJobChanged(queryClient, job);
           const previousStatus = previousStatusesRef.current.get(notificationId);
           if ((searchJobsInitializedRef.current && !previousStatus) || (previousStatus && previousStatus !== job.status)) {
+            void invalidateAfterSearchIndexJobChanged(queryClient, job);
             onNotice?.(buildSearchIndexJobNotice(job));
           }
         }
