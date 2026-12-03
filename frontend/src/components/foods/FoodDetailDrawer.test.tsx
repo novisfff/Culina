@@ -133,22 +133,88 @@ function renderDrawer(options: { isQuickAdding?: boolean } = {}) {
 }
 
 describe('FoodDetailDrawer', () => {
-  it('uses the shared food overlay frame and closes when idle', () => {
+  it('uses the shared food overlay frame with a unified sticky footer and closes when idle', () => {
     const { onClose, view } = renderDrawer();
 
     expect(view.querySelector('.workspace-overlay-root.food-workspace-overlay-root')).not.toBeNull();
     expect(view.querySelector('.food-detail-drawer')).not.toBeNull();
-    expect(view.querySelector('.workspace-overlay-footer .food-detail-actions-desktop')).not.toBeNull();
-    expect(view.querySelector('.workspace-overlay-body .food-detail-actions-mobile')).not.toBeNull();
+    expect(view.querySelector('.workspace-overlay-footer .food-detail-actions-footer')).not.toBeNull();
+    expect(view.querySelector('.food-detail-actions-mobile')).toBeNull();
     expect(view.textContent).toContain('番茄炒蛋');
-    expect(view.querySelectorAll('.food-detail-actions-desktop .ui-form-actions-row > button')).toHaveLength(3);
-    expect(view.querySelectorAll('.food-detail-actions-mobile .ui-form-actions-row > button')).toHaveLength(3);
+    expect(view.querySelectorAll('.food-detail-actions-footer .ui-form-actions-row > button')).toHaveLength(3);
     expect(view.textContent).not.toContain('完整记一餐');
 
     act(() => view.querySelector<HTMLDivElement>('.workspace-overlay-backdrop')?.click());
     act(() => view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.click());
 
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses danger tone for expired foods, warning tone for empty facts, and avoids duplicate ready-made facts', () => {
+    const expiredFood: Food = {
+      ...buildFood(),
+      id: 'food-expired',
+      name: '全脂鲜奶',
+      type: 'readyMade',
+      recipe_id: null,
+      stock_quantity: 1,
+      stock_unit: '盒',
+      expiry_date: '2026-07-01',
+    };
+    const view = attachRoot();
+    act(() => {
+      root?.render(
+        <FoodDetailDrawer
+          food={expiredFood}
+          audienceText="家庭常备"
+          detailMealOptions={[{ value: 'breakfast', label: '早餐' }]}
+          expiry="已过期 2 天"
+          factRows={[
+            { label: '库存', value: '1 盒' },
+            { label: '备注', value: '   ' },
+          ]}
+          history={[]}
+          inventoryConfirmation={null}
+          isOutsideFood={false}
+          isReadyLikeFood
+          normalizedType="readyMade"
+          recipe={null}
+          relation={{
+            linkedRecipeCard: null,
+            lastMealLog: null,
+            relationFacts: [],
+            shortagePreview: [],
+            summary: '',
+            detail: '',
+          }}
+          status={{ label: '已过期', detail: '已过期 2 天', tone: 'danger' }}
+          usage={{ count: 0, last: null }}
+          getDefaultMealType={() => 'breakfast'}
+          getPrimaryFoodActionLabel={() => '记一餐'}
+          getRepurchaseLabel={() => '想再吃'}
+          getSecondaryFoodActionLabel={() => '编辑食物'}
+          getSceneTags={() => []}
+          onClose={vi.fn()}
+          onOpenPlanDialog={vi.fn()}
+          onStartCook={vi.fn()}
+          onEditRecipe={vi.fn()}
+          onQuickAdd={vi.fn()}
+          onEdit={vi.fn()}
+          resolveAssetUrl={(url) => url}
+          overlayRootClassName="food-workspace-overlay-root"
+        />,
+      );
+    });
+
+    expect(view.querySelector('.food-card-status.tone-danger')).not.toBeNull();
+    const factItems = Array.from(view.querySelectorAll<HTMLElement>('.food-fact-item'));
+    const expiryFact = factItems.find((item) => item.textContent?.includes('到期日期'));
+    expect(expiryFact?.querySelector('.food-fact-icon-wrapper.tone-danger')).not.toBeNull();
+    const emptyFact = factItems.find((item) => item.textContent?.includes('备注'));
+    expect(emptyFact?.querySelector('.food-fact-icon-wrapper.tone-warning')).not.toBeNull();
+    // Ready-made detail section should not duplicate 库存/品牌 already in 关键信息
+    const stockFactCount = factItems.filter((item) => item.querySelector('.food-fact-label')?.textContent === '库存').length;
+    expect(stockFactCount).toBe(1);
   });
 
   it('keeps the drawer open and locks detail actions while quick adding', () => {

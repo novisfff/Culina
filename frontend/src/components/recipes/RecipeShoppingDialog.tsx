@@ -229,6 +229,7 @@ export function RecipeShoppingDialog(props: RecipeShoppingDialogProps) {
                 placeholder="搜索食材库"
                 value={props.customForm.ingredientId ?? ''}
                 query={props.customForm.title}
+                listOpen={props.isIngredientPickerOpen}
                 presentation="popover"
                 loading={ingredientSearch.isSearching}
                 loadingMore={ingredientSearch.isFetchingNextPage}
@@ -243,6 +244,16 @@ export function RecipeShoppingDialog(props: RecipeShoppingDialogProps) {
                   image: <MediaWithPlaceholder src={resolveMediaUrl(ingredient.image, 'thumb')} alt="" />,
                 }))}
                 emptyText={ingredientSearch.isSearching ? '正在搜索…' : '没有匹配的食材，请先到食材库添加。'}
+                onSearchFocus={() => props.onSetIngredientPickerOpen(true)}
+                onSearchBlur={() => props.onSetIngredientPickerOpen(false)}
+                onSearchClear={() => {
+                  props.onChangeCustomForm({
+                    ...props.customForm,
+                    ingredientId: null,
+                    title: '',
+                  });
+                  props.onSetIngredientPickerOpen(true);
+                }}
                 onSearchCompositionStart={ingredientSearch.onCompositionStart}
                 onSearchCompositionEnd={ingredientSearch.onCompositionEnd}
                 onQueryChange={(nextTitle) => {

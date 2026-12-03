@@ -48,18 +48,18 @@ describe('Food legacy style cleanup', () => {
     expect(foodStyles).not.toContain('.food-quick-meal-actions .solid-button');
   });
 
-  it('keeps food detail action layout scoped to desktop footer and mobile action bar', () => {
+  it('keeps food detail action layout unified in the sticky overlay footer', () => {
     const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
     expect(foodDetailStyles).toContain('.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
-    expect(foodDetailStyles).toContain('.food-detail-actions-mobile .ui-form-actions-row');
+    expect(foodDetailStyles).not.toContain('.food-detail-actions-mobile');
     expect(foodDetailStyles).not.toContain('.food-detail-actions {\n  width: 100%;');
   });
 
   it('keeps food card primary and icon actions at the same visual height', () => {
     const foodStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-workspace.css'), 'utf8');
 
-    expect(foodStyles).toMatch(/\.food-card-actions \.food-card-primary-action\.solid-button \{[^}]*height: 36px;[^}]*min-height: 36px;[^}]*padding-block: 0;/);
+    expect(foodStyles).toMatch(/\.food-card-actions \.food-card-primary-action \{[^}]*height: 36px;[^}]*min-height: 36px;[^}]*padding-block: 0;/);
   });
 
   it('keeps the desktop food detail information dense and the quick record block compact', () => {

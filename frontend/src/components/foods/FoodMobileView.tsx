@@ -1,15 +1,22 @@
-import type { CompositionEventHandler, KeyboardEvent, ReactNode } from 'react';
-import type { Food, MealType, MediaAsset, Recipe } from '../../api/types/food';
+import type { CompositionEventHandler, ReactNode } from 'react';
+import type { Food, FoodPlanItem, MealType, MediaAsset, Recipe } from '../../api/types/food';
 import type { MealLog } from '../../api/types/meal';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, getFoodCoverAsset } from '../../lib/ui';
-import { chunkMobilePagedItems, useMobilePagedScroller } from '../../hooks/useMobilePagedScroller';
-import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { EmptyState, OptionChipGroup, SearchField, StateBlock, StatusBadge } from '../ui-kit';
 import { focusMobileInput } from '../../lib/mobileFocus';
+import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, getFoodCoverAsset } from '../../lib/ui';
+import { usePagedList } from '../../hooks/usePagedList';
+import { MediaWithPlaceholder } from '../MediaPlaceholder';
+import { OptionChipGroup, SearchField, StateBlock, StatusBadge, type StatusBadgeTone } from '../ui-kit';
 import { resolveMobileSceneCoverSource } from './FoodMobileSceneModel';
+import { FoodMobileWeekPlanCard, type MobileWeekPlanDay } from './FoodMobileWeekPlanCard';
+import { describeExpiry, getDaysUntil, isFoodExpiring, type FoodCookingSummary } from './FoodWorkspaceHelpers';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
-import type { FoodCookingSummary } from './FoodWorkspaceHelpers';
+
+function getCookingAvailabilityTone(label: string): StatusBadgeTone {
+  if (label.includes('不足') || label.includes('缺')) return 'warning';
+  if (label.includes('齐') || label.includes('直接') || label.includes('可做')) return 'success';
+  return 'neutral';
+}
 
 function focusMobileFoodSearch() {
   focusMobileInput('mobile-food-search', { containerSelector: '.mobile-food-library-filters' });
@@ -35,12 +42,6 @@ function countMealUsage(food: Food, mealLogs: MealLog[]) {
   return mealLogs.filter((log) => log.food_entries.some((entry) => entry.food_id === food.id)).length;
 }
 
-function openFoodDetailFromCard(event: KeyboardEvent<HTMLElement>, onOpenDetail: () => void) {
-  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-  event.preventDefault();
-  onOpenDetail();
-}
-
 export function FoodMobileView(props: {
   recipes: Recipe[];
   mealLogs: MealLog[];
@@ -51,11 +52,21 @@ export function FoodMobileView(props: {
   hasFoodFilters: boolean;
   search: string;
   isSearchFetching?: boolean;
+  searchError?: string | null;
+  onRetrySearch?: () => void;
   emptyTitle: string;
   isQuickAdding?: boolean;
   isUpdatingFavorite?: boolean;
   notificationCenter?: ReactNode;
   weekPage?: ReactNode;
+  foodPlanWeekRange?: { start: string; end: string };
+  foodPlanDays?: MobileWeekPlanDay[];
+  todayDate?: string;
+  canCreatePlan?: boolean;
+  getPlanItemCoverAsset?: (item: FoodPlanItem) => MediaAsset | null | undefined;
+  onOpenWeekPlan?: (date: string) => void;
+  onOpenPlanItem?: (item: FoodPlanItem) => void;
+  onCreatePlan?: (defaults?: Partial<{ planDate: string; mealType: MealType }>) => void;
   resolveFoodAssetUrl: (url: string) => string;
   getFoodCardPrimaryActionLabel: (food: Food) => string;
   getDefaultMealType: (food: Food) => MealType;
@@ -76,11 +87,13 @@ export function FoodMobileView(props: {
   onClearFoodFilters: () => void;
   filterTabs: MobileFilterTab[];
 }) {
-  const libraryPager = useMobilePagedScroller({
+  const pager = usePagedList({
     itemCount: props.mobileLibraryFoods.length,
     resetKey: props.mobileLibraryResetKey,
+    initialCount: 8,
+    pageSize: 6,
   });
-  const mobileLibraryFoodPages = chunkMobilePagedItems(props.mobileLibraryFoods, libraryPager.visiblePageCount);
+  const visibleFoods = props.mobileLibraryFoods.slice(0, pager.visibleCount);
 
   if (props.weekPage) {
     return <>{props.weekPage}</>;
@@ -127,6 +140,19 @@ export function FoodMobileView(props: {
           </button>
         </div>
       </section>
+
+      {props.foodPlanWeekRange && props.onOpenWeekPlan ? (
+        <FoodMobileWeekPlanCard
+          weekRange={props.foodPlanWeekRange}
+          days={props.foodPlanDays ?? []}
+          todayDate={props.todayDate}
+          canCreatePlan={props.canCreatePlan}
+          getPlanItemCoverAsset={props.getPlanItemCoverAsset}
+          onOpenWeekPlan={props.onOpenWeekPlan}
+          onOpenPlanItem={props.onOpenPlanItem}
+          onCreatePlan={props.onCreatePlan}
+        />
+      ) : null}
 
       <section className="mobile-food-panel">
         <div className="mobile-food-section-head">
@@ -178,7 +204,7 @@ export function FoodMobileView(props: {
           <h2>
             食物库
             {props.mobileLibraryFoods.length > 0 && (
-              <span>{libraryPager.visibleCount}/{props.mobileLibraryFoods.length}</span>
+              <span>{visibleFoods.length}/{props.mobileLibraryFoods.length}</span>
             )}
           </h2>
           <button type="button" onClick={props.hasFoodFilters ? props.onClearFoodFilters : props.onOpenCreate}>
@@ -209,102 +235,150 @@ export function FoodMobileView(props: {
             onChange={(nextValue) => props.filterTabs.find((item) => item.label === nextValue)?.onClick()}
           />
         </div>
+        {props.searchError ? (
+          <StateBlock
+            status="error"
+            title="搜索食物失败"
+            description={props.searchError}
+            actionLabel={props.onRetrySearch ? '重试搜索' : undefined}
+            onAction={props.onRetrySearch}
+            className="mobile-food-search-error"
+          />
+        ) : null}
         {props.mobileLibraryFoods.length > 0 ? (
-          <>
-            <div className="mobile-food-library-scroller" aria-label="食物库列表" onScroll={libraryPager.handleScroll}>
-              {mobileLibraryFoodPages.map((page, pageIndex) => (
-                <div className="mobile-food-library-grid" key={`food-library-page-${pageIndex}`}>
-                  {page.map((food) => {
-                    const coverAsset = getFoodCoverAsset(food, props.recipes);
-                    const cover = resolveMediaUrl(coverAsset, 'card');
-                    const usageCount = countMealUsage(food, props.mealLogs);
-                    const tagLabels = props.getFoodSceneTags(food);
-                    const cookingSummary = props.getFoodCookingSummary(food);
-                    const labels = cookingSummary
-                      ? [cookingSummary.availabilityLabel, `${cookingSummary.linkedRecipeCard?.recipe.ingredient_items.length ?? 0} 种食材`]
-                      : tagLabels.length > 0 ? tagLabels : food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]);
-                    return (
-                      <article
-                        key={food.id}
-                        className="mobile-food-library-card"
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`查看详情：${food.name}`}
-                        onClick={() => props.onOpenDetail(food)}
-                        onKeyDown={(event) => openFoodDetailFromCard(event, () => props.onOpenDetail(food))}
-                      >
-                        <div className="mobile-food-library-media">
-                          <div className="mobile-food-library-cover">
-                            <MediaWithPlaceholder
-                              src={cover}
-                              srcSet={buildMediaSrcSet(coverAsset)}
-                              sizes={buildMediaSizes('card')}
-                              alt={food.name}
-                            />
-                          </div>
+          <div className="mobile-food-library-list" aria-label="食物库列表">
+            {visibleFoods.map((food) => {
+              const coverAsset = getFoodCoverAsset(food, props.recipes);
+              const cover = resolveMediaUrl(coverAsset, 'card');
+              const usageCount = countMealUsage(food, props.mealLogs);
+              const tagLabels = props.getFoodSceneTags(food);
+              const cookingSummary = props.getFoodCookingSummary(food);
+              const expiryLabel = isFoodExpiring(food) ? describeExpiry(food) : null;
+              const expiryDays = expiryLabel ? getDaysUntil(food.expiry_date) : null;
+              const expiryTone = expiryLabel
+                ? (expiryDays != null && expiryDays <= 0 ? 'danger' as const : 'warning' as const)
+                : null;
+              const badgeItems: Array<{ label: string; tone: StatusBadgeTone }> = (cookingSummary
+                ? [
+                    {
+                      label: cookingSummary.availabilityLabel,
+                      tone: getCookingAvailabilityTone(cookingSummary.availabilityLabel),
+                    },
+                    {
+                      label: `${cookingSummary.linkedRecipeCard?.recipe.ingredient_items.length ?? 0} 种食材`,
+                      tone: 'neutral' as const,
+                    },
+                  ]
+                : (tagLabels.length > 0 ? tagLabels : food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]))
+                    .map((label) => ({ label, tone: 'neutral' as const }))
+              ).slice(0, expiryLabel ? 2 : 3);
+              const shoppingEligible = ['readyMade', 'instant', 'packaged'].includes(food.type)
+                || (food.type === 'selfMade' && Boolean(food.recipe_id));
+              return (
+                <article key={food.id} className="mobile-food-library-card">
+                  <div className="mobile-food-library-top">
+                    <div className="mobile-food-library-media">
+                      <div className={`mobile-food-library-cover${cover ? '' : ' is-empty'}`}>
+                        <MediaWithPlaceholder
+                          src={cover}
+                          srcSet={buildMediaSrcSet(coverAsset)}
+                          sizes={buildMediaSizes('card')}
+                          alt={food.name}
+                          showLabel={false}
+                        />
+                      </div>
+                    </div>
+                    <div className="mobile-food-library-body">
+                      <div className="mobile-food-library-title-row">
+                        <h3>
                           <button
-                            className={food.favorite ? 'food-favorite-chip mobile-food-favorite active' : 'food-favorite-chip mobile-food-favorite'}
                             type="button"
-                            aria-label={`${food.favorite ? '取消收藏' : '收藏'}：${food.name}`}
-                            disabled={props.isUpdatingFavorite}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              props.onToggleFavorite(food);
-                            }}
+                            className="mobile-food-card-trigger"
+                            onClick={() => props.onOpenDetail(food)}
                           >
-                            <FoodUiIcon name={food.favorite ? 'heartFilled' : 'heart'} />
+                            {food.name}
                           </button>
+                        </h3>
+                        <button
+                          className={food.favorite ? 'food-favorite-chip mobile-food-favorite active' : 'food-favorite-chip mobile-food-favorite'}
+                          type="button"
+                          aria-label={`${food.favorite ? '取消收藏' : '收藏'}：${food.name}`}
+                          disabled={props.isUpdatingFavorite}
+                          onClick={() => props.onToggleFavorite(food)}
+                        >
+                          <FoodUiIcon name={food.favorite ? 'heartFilled' : 'heart'} />
+                        </button>
+                      </div>
+                      <p>
+                        {cookingSummary
+                          ? ['家常菜谱', usageCount > 0 ? `做过 ${usageCount} 次` : cookingSummary.availabilityDetail].join(' · ')
+                          : [FOOD_TYPE_LABELS[food.type === 'packaged' ? 'readyMade' : food.type], usageCount > 0 ? `吃过 ${usageCount} 次` : '还没有用餐记录'].join(' · ')}
+                      </p>
+                      {(expiryLabel || badgeItems.length > 0) ? (
+                        <div className="mobile-food-badge-row">
+                          {expiryLabel && expiryTone ? (
+                            <StatusBadge tone={expiryTone} size="compact">{expiryLabel}</StatusBadge>
+                          ) : null}
+                          {badgeItems.map((badge) => (
+                            <StatusBadge key={badge.label} tone={badge.tone} size="compact">{badge.label}</StatusBadge>
+                          ))}
                         </div>
-                        <div className="mobile-food-library-body">
-                          <h3>{food.name}</h3>
-                          <p>{cookingSummary ? ['家常菜谱', usageCount > 0 ? '最近做过' : cookingSummary.availabilityDetail].join(' · ') : [FOOD_TYPE_LABELS[food.type === 'packaged' ? 'readyMade' : food.type], usageCount > 0 ? '最近吃过' : '还没有用餐记录'].join(' · ')}</p>
-                          <div className="mobile-food-badge-row">
-                            {labels.map((label) => (
-                              <StatusBadge key={label} size="compact">{label}</StatusBadge>
-                            ))}
-                          </div>
-                          <div className="mobile-food-card-actions">
-                            <button
-                              className="mobile-food-primary"
-                              type="button"
-                              disabled={props.isQuickAdding}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                props.onHandleFoodCardPrimaryAction(food, props.getDefaultMealType(food));
-                              }}
-                            >
-                              {props.getFoodCardPrimaryActionLabel(food)}
-                            </button>
-                            {(['readyMade', 'instant', 'packaged'].includes(food.type) || (food.type === 'selfMade' && Boolean(food.recipe_id))) ? (
-                              <button
-                                className="mobile-food-shopping-action"
-                                type="button"
-                                aria-label={`加入采购清单：${food.name}`}
-                                title="加入采购清单"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  props.onOpenShopping(food);
-                                }}
-                              >
-                                <FoodUiIcon name="clipboard" />
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              ))}
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className={`mobile-food-card-actions${shoppingEligible ? ' has-shopping-action' : ''}`}>
+                    <button
+                      className="mobile-food-primary"
+                      type="button"
+                      disabled={props.isQuickAdding}
+                      onClick={() => props.onHandleFoodCardPrimaryAction(food, props.getDefaultMealType(food))}
+                    >
+                      <FoodUiIcon name={food.type === 'selfMade' && food.recipe_id ? 'cloche' : 'bowl'} />
+                      <span>{props.getFoodCardPrimaryActionLabel(food)}</span>
+                    </button>
+                    <button
+                      className="mobile-food-plan-action"
+                      type="button"
+                      aria-label={`加入餐食计划：${food.name}`}
+                      title="加入餐食计划"
+                      onClick={() => props.onOpenPlanDialog(food)}
+                    >
+                      <FoodUiIcon name="calendar" />
+                    </button>
+                    {shoppingEligible ? (
+                      <button
+                        className="mobile-food-shopping-action"
+                        type="button"
+                        aria-label={`加入采购清单：${food.name}`}
+                        title="加入采购清单"
+                        onClick={() => props.onOpenShopping(food)}
+                      >
+                        <FoodUiIcon name="clipboard" />
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+            <div className="paged-list-status" ref={pager.sentinelRef}>
+              {pager.isLoadingMore ? (
+                <span role="status">正在加载更多食物…</span>
+              ) : pager.hasMore ? (
+                <button className="paged-list-load-more" type="button" onClick={pager.loadMore}>
+                  加载更多食物
+                </button>
+              ) : (
+                <span>已加载全部食物</span>
+              )}
             </div>
-          </>
+          </div>
         ) : (
           <StateBlock
             status="empty"
-            title={props.emptyTitle}
-            description="调整筛选条件，或先添加一份食物。"
-            actionLabel="清空筛选"
-            onAction={props.onClearFoodFilters}
+            title={props.hasFoodFilters ? props.emptyTitle : '还没有食物'}
+            description={props.hasFoodFilters ? '没有符合条件的食物，试试清空筛选后再看。' : '先添加常吃的家常菜、外卖或成品，方便安排每天三餐。'}
+            actionLabel={props.hasFoodFilters ? '清空筛选' : '新增食物'}
+            onAction={props.hasFoodFilters ? props.onClearFoodFilters : props.onOpenCreate}
             className="mobile-food-empty"
           />
         )}

@@ -1,6 +1,7 @@
 import type { FormEvent } from 'react';
 import type { Food, MealType, Recipe } from '../../api/types/food';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
+import { calendarDaysBetweenDateKeys, parseDateKey, parseDateKeyParts, todayKey } from '../../lib/date';
 import { FOOD_TYPE_LABELS, getFoodCoverAsset } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { FormActions, TouchStepperField, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
@@ -35,23 +36,18 @@ type FoodQuickMealDialogProps = {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
-function parseDateKeyUtcMs(dateKey: string) {
-  const [year = 1970, month = 1, day = 1] = dateKey.split('-').map(Number);
-  return Date.UTC(year, month - 1, day);
-}
-
 function getQuickMealDateParts(dateKey: string) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const date = new Date(year, (month || 1) - 1, day || 1);
+  const { month, day } = parseDateKeyParts(dateKey);
+  const date = parseDateKey(dateKey);
   return {
-    day: String(day || 1),
-    month: String(month || 1),
+    day: String(day),
+    month: String(month),
     weekday: new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(date),
   };
 }
 
 function getQuickMealDateLabel(dateKey: string, referenceToday: string, fallbackWeekday: string) {
-  const diffDays = Math.round((parseDateKeyUtcMs(dateKey) - parseDateKeyUtcMs(referenceToday)) / 86_400_000);
+  const diffDays = calendarDaysBetweenDateKeys(dateKey, referenceToday);
   if (diffDays === 0) return '今天';
   if (diffDays === 1) return '明天';
   if (diffDays === -1) return '昨天';
@@ -128,7 +124,7 @@ export function FoodQuickMealDialog(props: FoodQuickMealDialogProps) {
                 const parts = getQuickMealDateParts(dateKey);
                 const label = getQuickMealDateLabel(
                   dateKey,
-                  props.todayDate ?? props.dateOptions[0] ?? props.dialog.date,
+                  props.todayDate ?? todayKey(),
                   parts.weekday,
                 );
                 return (

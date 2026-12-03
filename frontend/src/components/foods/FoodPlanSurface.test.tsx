@@ -228,10 +228,47 @@ describe('FoodPlanSurface desktop sidebar presentation', () => {
     const { view } = renderSidebarPlan({ days });
 
     const item = view.querySelector<HTMLElement>('[data-date="2026-07-14"] .food-sidebar-plan-item');
+    const trigger = item?.querySelector<HTMLButtonElement>('.food-sidebar-plan-item-trigger');
     expect(item).toHaveClass('is-completed');
     expect(item?.textContent).not.toContain('已完成');
-    expect(item?.getAttribute('aria-label')).toContain('已完成');
+    expect(trigger?.getAttribute('aria-label')).toContain('已完成');
+    expect(item?.querySelector('button button')).toBeNull();
     expect(item?.querySelector('.food-sidebar-plan-item-complete-mark')).not.toBeNull();
+  });
+
+  it('expands all hidden items in tablet meal groups and offers quick snack creation', () => {
+    const fourBreakfastItems = [1, 2, 3, 4].map((index) => ({
+      ...breakfastItem,
+      id: `plan-breakfast-${index}`,
+      food_id: `food-breakfast-${index}`,
+      food_name: `早餐项目 ${index}`,
+    }));
+    const { view, props } = renderTabletPlan({
+      todayDate: '2026-07-14',
+      days: buildProps().days.map((day) =>
+        day.date === '2026-07-14' ? { ...day, items: fourBreakfastItems } : day,
+      ),
+    });
+    const dayButton = view.querySelector<HTMLButtonElement>('.food-tablet-plan-date-rail button[data-date="2026-07-14"]');
+    act(() => dayButton?.click());
+
+    expect(view.querySelectorAll('.food-tablet-plan-item')).toHaveLength(2);
+    const expandButton = Array.from(view.querySelectorAll<HTMLButtonElement>('.food-tablet-plan-more'))
+      .find((button) => button.textContent?.includes('展开另外 2 项'));
+    expect(expandButton).not.toBeUndefined();
+
+    act(() => expandButton?.click());
+    expect(view.querySelectorAll('.food-tablet-plan-item')).toHaveLength(4);
+
+    const collapseButton = Array.from(view.querySelectorAll<HTMLButtonElement>('.food-tablet-plan-more'))
+      .find((button) => button.textContent?.includes('收起部分项'));
+    act(() => collapseButton?.click());
+    expect(view.querySelectorAll('.food-tablet-plan-item')).toHaveLength(2);
+
+    const snackButton = view.querySelector<HTMLButtonElement>('.food-tablet-plan-snack-add');
+    expect(snackButton).not.toBeNull();
+    act(() => snackButton?.click());
+    expect(props.onCreatePlan).toHaveBeenCalledWith({ planDate: '2026-07-14', mealType: 'snack' });
   });
 
   it('does not reuse recipe plan classes in the desktop sidebar', () => {

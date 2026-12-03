@@ -2,7 +2,15 @@ import type { Dispatch, FormEventHandler, SetStateAction } from 'react';
 import type { FoodType, MealType, Recipe } from '../../api/types/food';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
 import { INVENTORY_STORAGE_PRESETS } from '../ingredients/ingredientWorkspaceForms';
-import { ActionButton, Badge, ImageComposer, StarRatingInput, WorkspaceSubpageHeader, WorkspaceSubpageShell } from '../ui-kit';
+import {
+  ActionButton,
+  Badge,
+  ImageComposer,
+  OptionChipGroup,
+  StarRatingInput,
+  WorkspaceSubpageHeader,
+  WorkspaceSubpageShell,
+} from '../ui-kit';
 import {
   FOOD_CREATE_TYPE_DETAILS,
   FOOD_CREATE_TYPE_OPTIONS,
@@ -77,6 +85,20 @@ function isReadyLikeType(foodType: FoodType) {
 function storageLocationForType(foodType: FoodType, currentValue: string) {
   return isReadyLikeType(foodType) ? currentValue || '常温' : '';
 }
+
+const REPURCHASE_OPTIONS: ReadonlyArray<{ value: FoodFormState['repurchase']; label: string }> = [
+  { value: 'unknown', label: '还没有选择' },
+  { value: 'yes', label: '想再吃' },
+  { value: 'no', label: '近期不想再吃' },
+];
+
+const DEFAULT_STORAGE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '', label: '未设置' },
+  ...INVENTORY_STORAGE_PRESETS.map((storage) => ({
+    value: storage,
+    label: storage,
+  })),
+];
 
 export function FoodEditorForm(props: Props) {
   const showTypeGrid = props.view === 'create' || !props.isSelfMade;
@@ -199,24 +221,13 @@ export function FoodEditorForm(props: Props) {
                         </label>
                         <div className="food-repurchase-choice-field">
                           <span>还想再吃吗</span>
-                          <div className="food-repurchase-choice-group" role="radiogroup" aria-label="还想再吃吗">
-                            {[
-                              { value: 'unknown', label: '还没有选择' },
-                              { value: 'yes', label: '想再吃' },
-                              { value: 'no', label: '近期不想再吃' },
-                            ].map((item) => (
-                              <button
-                                key={item.value}
-                                className={props.form.repurchase === item.value ? 'active' : ''}
-                                type="button"
-                                role="radio"
-                                aria-checked={props.form.repurchase === item.value}
-                                onClick={() => props.onFormChange((current) => ({ ...current, repurchase: item.value as FoodFormState['repurchase'] }))}
-                              >
-                                {item.label}
-                              </button>
-                            ))}
-                          </div>
+                          <OptionChipGroup
+                            ariaLabel="还想再吃吗"
+                            className="food-repurchase-choice-group"
+                            value={props.form.repurchase}
+                            options={REPURCHASE_OPTIONS}
+                            onChange={(repurchase) => props.onFormChange((current) => ({ ...current, repurchase }))}
+                          />
                         </div>
                       </>
                     )}
@@ -254,29 +265,13 @@ export function FoodEditorForm(props: Props) {
                         ) : null}
                         <div className="food-repurchase-choice-field food-storage-choice-field span-two">
                           <span>默认存放位置</span>
-                          <div className="food-repurchase-choice-group" role="radiogroup" aria-label="默认存放位置">
-                            <button
-                              className={!props.form.defaultStorage.trim() ? 'active' : ''}
-                              type="button"
-                              role="radio"
-                              aria-checked={!props.form.defaultStorage.trim()}
-                              onClick={() => props.onFormChange((current) => ({ ...current, defaultStorage: '' }))}
-                            >
-                              未设置
-                            </button>
-                            {INVENTORY_STORAGE_PRESETS.map((storage) => (
-                              <button
-                                key={storage}
-                                className={props.form.defaultStorage.trim() === storage ? 'active' : ''}
-                                type="button"
-                                role="radio"
-                                aria-checked={props.form.defaultStorage.trim() === storage}
-                                onClick={() => props.onFormChange((current) => ({ ...current, defaultStorage: storage }))}
-                              >
-                                {storage}
-                              </button>
-                            ))}
-                          </div>
+                          <OptionChipGroup
+                            ariaLabel="默认存放位置"
+                            className="food-repurchase-choice-group"
+                            value={props.form.defaultStorage.trim()}
+                            options={DEFAULT_STORAGE_OPTIONS}
+                            onChange={(defaultStorage) => props.onFormChange((current) => ({ ...current, defaultStorage }))}
+                          />
                         </div>
                         <div className="workspace-inline-note span-two" role="note">
                           当前库存数量与到期批次统一在库存页入库、消耗或盘点管理。
@@ -424,5 +419,5 @@ export function FoodEditorForm(props: Props) {
 
   return props.embedded
     ? <div className="food-editor-embedded">{editorContent}</div>
-    : <main className="food-workspace">{editorContent}</main>;
+    : <div className="food-workspace">{editorContent}</div>;
 }

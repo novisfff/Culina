@@ -102,6 +102,7 @@ function findButton(view: HTMLElement, text: string) {
 
 function renderDialog(options: {
   isCreatingShopping?: boolean;
+  isIngredientPickerOpen?: boolean;
   submitError?: string | null;
   customIngredientId?: string | null;
   drafts?: RecipeShoppingDraftItem[];
@@ -109,6 +110,7 @@ function renderDialog(options: {
   const onClose = vi.fn();
   const onAddCustomDraft = vi.fn();
   const onUpdateDraft = vi.fn();
+  const onSetIngredientPickerOpen = vi.fn();
   const view = attachRoot();
   act(() => {
     root?.render(
@@ -122,7 +124,7 @@ function renderDialog(options: {
           quantity: '1',
           unit: '个',
         }}
-        isIngredientPickerOpen={false}
+        isIngredientPickerOpen={options.isIngredientPickerOpen ?? false}
         isCreatingShopping={options.isCreatingShopping}
         submitError={options.submitError}
         unitOptions={['个', '份']}
@@ -133,7 +135,7 @@ function renderDialog(options: {
         onRemoveDraft={vi.fn()}
         onAddRecipeIngredient={vi.fn()}
         onChangeCustomForm={vi.fn()}
-        onSetIngredientPickerOpen={vi.fn()}
+        onSetIngredientPickerOpen={onSetIngredientPickerOpen}
         onSelectIngredientOption={vi.fn()}
         onAdjustCustomQuantity={vi.fn()}
         onAddCustomDraft={onAddCustomDraft}
@@ -141,7 +143,7 @@ function renderDialog(options: {
       />,
     );
   });
-  return { onAddCustomDraft, onClose, onUpdateDraft, view };
+  return { onAddCustomDraft, onClose, onSetIngredientPickerOpen, onUpdateDraft, view };
 }
 
 describe('RecipeShoppingDialog', () => {
@@ -240,5 +242,24 @@ describe('RecipeShoppingDialog', () => {
 
     expect(findButton(view, '确认加入')?.disabled).toBe(true);
     expect(view.textContent).toContain('已选择 0 项');
+  });
+
+  it('respects isIngredientPickerOpen so the custom ingredient list does not obscure controls when closed', () => {
+    const closed = renderDialog({ isIngredientPickerOpen: false });
+    expect(closed.view.querySelector('.recipe-shopping-custom-section [role="listbox"]')).toBeNull();
+
+    const searchInput = closed.view.querySelector<HTMLInputElement>('.recipe-shopping-custom-section input[type="search"]');
+    act(() => {
+      searchInput?.focus();
+    });
+    expect(closed.onSetIngredientPickerOpen).toHaveBeenCalledWith(true);
+
+    act(() => root?.unmount());
+    closed.view.remove();
+    root = null;
+    container = null;
+
+    const opened = renderDialog({ isIngredientPickerOpen: true });
+    expect(opened.view.querySelector('.recipe-shopping-custom-section [role="listbox"]')).not.toBeNull();
   });
 });

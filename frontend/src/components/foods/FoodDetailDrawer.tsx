@@ -5,7 +5,7 @@ import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, formatDate } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import type { RecipeCardViewModel } from '../recipes/workspaceModel';
 import { ActionButton, Badge, FormActions, WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
-import { formatFoodStockQuantity, type FoodInventoryConfirmationView } from './FoodWorkspaceHelpers';
+import type { FoodInventoryConfirmationView } from './FoodWorkspaceHelpers';
 import { FoodIconName, FoodUiIcon } from './FoodWorkspacePrimitives';
 
 type FoodFactRow = {
@@ -85,9 +85,29 @@ function getFactIcon(label: string): FoodIconName {
 }
 
 function getFactTone(label: string, value: string): 'warning' | 'success' | 'danger' | 'neutral' {
-  if (value === '待完善' || value === '未设置' || value === '还没有设置' || value === '未记录' || value === '还没有记录' || value === '未填写来源' || value === '未填写购买渠道' || value === '未填写到期日' || value === '待补充' || value === '尚未记录' || value === '未评分' || value === '还没有选择') return 'warning';
-  if (value === '已完善' || value === '库存充足' || value === '已有' || value === '正常') return 'success';
-  if (label.includes('到期') && (value.includes('天') || value.includes('已过期') || value.includes('过期'))) return 'danger';
+  const trimmed = value.trim();
+  if (
+    !trimmed
+    || trimmed.startsWith('未填写')
+    || trimmed === '待完善'
+    || trimmed === '需要完善'
+    || trimmed === '未设置'
+    || trimmed === '还没有设置'
+    || trimmed === '未记录'
+    || trimmed === '还没有记录'
+    || trimmed === '待补充'
+    || trimmed === '尚未记录'
+    || trimmed === '未评分'
+    || trimmed === '还没有选择'
+  ) {
+    return 'warning';
+  }
+  if (label.includes('到期')) {
+    if (trimmed.includes('已过期') || trimmed === '今天到期') return 'danger';
+    if (trimmed.includes('天后到期') || trimmed.includes('临期')) return 'warning';
+    return 'success';
+  }
+  if (trimmed === '已完善' || trimmed === '库存充足' || trimmed === '已有' || trimmed === '正常') return 'success';
   return 'neutral';
 }
 
@@ -104,9 +124,9 @@ export function FoodDetailDrawer(props: Props) {
     }
   }
 
-  const renderDetailActions = (className: string) => (
+  const footerActions = (
     <FormActions
-      className={`food-detail-actions ${className}`}
+      className="food-detail-actions food-detail-actions-footer"
       primaryPlacement="before-extra"
       primaryLabel={canStartCook ? '开始做' : props.getPrimaryFoodActionLabel(props.food)}
       primaryDisabled={isBusy}
@@ -128,6 +148,12 @@ export function FoodDetailDrawer(props: Props) {
     </FormActions>
   );
 
+  const outsidePlatform = props.food.purchase_source?.trim() || '';
+  const showDistinctOutsidePlatform = Boolean(
+    outsidePlatform && outsidePlatform !== (props.food.source_name?.trim() || ''),
+  );
+  const expiryToneValue = props.expiry ?? (props.food.expiry_date ? `${formatDate(props.food.expiry_date)} 到期` : '未填写到期日');
+
   return (
     <WorkspaceOverlayFrame
       rootClassName={props.overlayRootClassName}
@@ -140,7 +166,7 @@ export function FoodDetailDrawer(props: Props) {
         description={props.food.routine_note || props.food.notes || props.getSceneTags(props.food).join('、') || props.food.scene || '这份食物还没有备注。'}
         className="food-detail-drawer"
         onClose={closeIfAllowed}
-        footerActions={renderDetailActions('food-detail-actions-desktop')}
+        footerActions={footerActions}
       >
         <div className="food-detail-hero">
           <div className="food-detail-cover">
@@ -159,7 +185,7 @@ export function FoodDetailDrawer(props: Props) {
               </span>
               {props.inventoryConfirmation ? (
                 <span
-                  className={`food-detail-inventory-confirmation inventory-maintenance-chip is-confirmation is-${props.inventoryConfirmation.confirmationTone}`}
+                  className={`food-detail-inventory-confirmation is-${props.inventoryConfirmation.confirmationTone}`}
                   title={
                     props.inventoryConfirmation.lastConfirmedAt
                       ? `上次确认 ${props.inventoryConfirmation.lastConfirmedAt.slice(0, 10)}`
@@ -174,46 +200,44 @@ export function FoodDetailDrawer(props: Props) {
           </div>
         </div>
 
-        {renderDetailActions('food-detail-actions-mobile')}
-
         <section className="food-detail-section">
           <div className="food-detail-section-head">
-              <h4>关键信息</h4>
+            <h4>关键信息</h4>
             <span>{props.audienceText}</span>
           </div>
           <div className="food-fact-grid">
             {props.factRows.map((row) => (
               <div key={row.label} className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone(row.label, row.value)}`}>
-                  <FoodUiIcon name={getFactIcon(row.label)} className="fact-icon" />
+                <div className={`food-fact-icon-wrapper tone-${getFactTone(row.label, row.value)}`}>
+                  <FoodUiIcon name={getFactIcon(row.label)} className="food-fact-icon" />
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">{row.label}</span>
-                  <strong className="fact-value">{row.value}</strong>
+                <div className="food-fact-info">
+                  <span className="food-fact-label">{row.label}</span>
+                  <strong className="food-fact-value">{row.value}</strong>
                 </div>
               </div>
             ))}
-            {!props.factRows.some(row => row.label === '餐别' || row.label === '适合餐别') && (
+            {!props.factRows.some((row) => row.label === '餐别' || row.label === '适合餐别') && (
               <div className="food-fact-item">
-                <div className="fact-icon-wrapper tone-neutral">
-                  <FoodUiIcon name="bowl" className="fact-icon" />
+                <div className={`food-fact-icon-wrapper tone-${getFactTone('适合餐别', props.food.suitable_meal_types.length > 0 ? '正常' : '未设置')}`}>
+                  <FoodUiIcon name="bowl" className="food-fact-icon" />
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">适合餐别</span>
-                  <strong className="fact-value">
+                <div className="food-fact-info">
+                  <span className="food-fact-label">适合餐别</span>
+                  <strong className="food-fact-value">
                     {props.food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]).join('、') || '未设置'}
                   </strong>
                 </div>
               </div>
             )}
             <div className="food-fact-item">
-              <div className="fact-icon-wrapper tone-neutral">
-                <FoodUiIcon name="tag" className="fact-icon" />
+              <div className={`food-fact-icon-wrapper tone-${getFactTone('适合场景', props.getSceneTags(props.food).join('、') || props.food.scene || props.food.category || '未设置')}`}>
+                <FoodUiIcon name="tag" className="food-fact-icon" />
               </div>
-              <div className="fact-info">
-                <span className="fact-label">适合场景</span>
-                <strong className="fact-value">
-                    {props.getSceneTags(props.food).join('、') || props.food.scene || props.food.category || '未设置'}
+              <div className="food-fact-info">
+                <span className="food-fact-label">适合场景</span>
+                <strong className="food-fact-value">
+                  {props.getSceneTags(props.food).join('、') || props.food.scene || props.food.category || '未设置'}
                 </strong>
               </div>
             </div>
@@ -229,12 +253,12 @@ export function FoodDetailDrawer(props: Props) {
             <div className="food-fact-grid">
               {props.relation.relationFacts.map((row) => (
                 <div key={row.label} className="food-fact-item">
-                  <div className={`fact-icon-wrapper tone-${getFactTone(row.label, row.value)}`}>
-                    <FoodUiIcon name={getFactIcon(row.label)} className="fact-icon" />
+                  <div className={`food-fact-icon-wrapper tone-${getFactTone(row.label, row.value)}`}>
+                    <FoodUiIcon name={getFactIcon(row.label)} className="food-fact-icon" />
                   </div>
-                  <div className="fact-info">
-                    <span className="fact-label">{row.label}</span>
-                    <strong className="fact-value">{row.value}</strong>
+                  <div className="food-fact-info">
+                    <span className="food-fact-label">{row.label}</span>
+                    <strong className="food-fact-value">{row.value}</strong>
                   </div>
                 </div>
               ))}
@@ -328,49 +352,42 @@ export function FoodDetailDrawer(props: Props) {
               <span>{props.getRepurchaseLabel(props.food)}</span>
             </div>
             <div className="food-fact-grid">
-              <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone(props.normalizedType === 'takeout' ? '店铺' : '餐厅', props.food.source_name || '')}`}>
-                  <FoodUiIcon name={getFactIcon(props.normalizedType === 'takeout' ? '店铺' : '餐厅')} className="fact-icon" />
+              {showDistinctOutsidePlatform ? (
+                <div className="food-fact-item">
+                  <div className="food-fact-icon-wrapper tone-neutral">
+                    <FoodUiIcon name={getFactIcon('来源')} className="food-fact-icon" />
+                  </div>
+                  <div className="food-fact-info">
+                    <span className="food-fact-label">平台 / 位置</span>
+                    <strong className="food-fact-value">{outsidePlatform}</strong>
+                  </div>
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">{props.normalizedType === 'takeout' ? '店铺' : '餐厅'}</span>
-                  <strong className="fact-value">{props.food.source_name || (props.normalizedType === 'takeout' ? '未填写店铺' : '未填写餐厅')}</strong>
+              ) : null}
+              <div className="food-fact-item">
+                <div className={`food-fact-icon-wrapper tone-${getFactTone('评分', props.food.rating == null ? '未评分' : `${props.food.rating} 分`)}`}>
+                  <FoodUiIcon name={getFactIcon('评分')} className="food-fact-icon" />
+                </div>
+                <div className="food-fact-info">
+                  <span className="food-fact-label">评分</span>
+                  <strong className="food-fact-value">{props.food.rating == null ? '未评分' : `${props.food.rating} 分`}</strong>
                 </div>
               </div>
               <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('历史记录', props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录')}`}>
-                  <FoodUiIcon name={getFactIcon('历史记录')} className="fact-icon" />
+                <div className={`food-fact-icon-wrapper tone-${getFactTone('历史记录', props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录')}`}>
+                  <FoodUiIcon name={getFactIcon('历史记录')} className="food-fact-icon" />
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">历史记录</span>
-                  <strong className="fact-value">{props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录'}</strong>
-                </div>
-              </div>
-              <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('最近一次', props.relation.lastMealLog ? '正常' : '还没有记录')}`}>
-                  <FoodUiIcon name={getFactIcon('最近一次')} className="fact-icon" />
-                </div>
-                <div className="fact-info">
-                  <span className="fact-label">最近一次</span>
-                  <strong className="fact-value">{props.relation.lastMealLog ? formatDate(props.relation.lastMealLog.date) : '还没有记录'}</strong>
+                <div className="food-fact-info">
+                  <span className="food-fact-label">历史记录</span>
+                  <strong className="food-fact-value">{props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录'}</strong>
                 </div>
               </div>
               <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('价格', props.food.price == null ? '还没有记录' : `¥${props.food.price}`)}`}>
-                  <FoodUiIcon name={getFactIcon('价格')} className="fact-icon" />
+                <div className={`food-fact-icon-wrapper tone-${getFactTone('最近一次', props.relation.lastMealLog ? '正常' : '还没有记录')}`}>
+                  <FoodUiIcon name={getFactIcon('最近一次')} className="food-fact-icon" />
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">价格 / 人均</span>
-                  <strong className="fact-value">{props.food.price == null ? '还没有记录' : `¥${props.food.price}`}</strong>
-                </div>
-              </div>
-              <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('评分', props.food.rating == null ? '未评分' : `${props.food.rating} 分`)}`}>
-                  <FoodUiIcon name={getFactIcon('评分')} className="fact-icon" />
-                </div>
-                <div className="fact-info">
-                  <span className="fact-label">评分</span>
-                  <strong className="fact-value">{props.food.rating == null ? '未评分' : `${props.food.rating} 分`}</strong>
+                <div className="food-fact-info">
+                  <span className="food-fact-label">最近一次</span>
+                  <strong className="food-fact-value">{props.relation.lastMealLog ? formatDate(props.relation.lastMealLog.date) : '还没有记录'}</strong>
                 </div>
               </div>
             </div>
@@ -385,48 +402,30 @@ export function FoodDetailDrawer(props: Props) {
             </div>
             <div className="food-fact-grid">
               <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('剩余库存', formatFoodStockQuantity(props.food))}`}>
-                  <FoodUiIcon name={getFactIcon('剩余库存')} className="fact-icon" />
+                <div className={`food-fact-icon-wrapper tone-${getFactTone('到期日', expiryToneValue)}`}>
+                  <FoodUiIcon name={getFactIcon('到期日')} className="food-fact-icon" />
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">剩余库存</span>
-                  <strong className="fact-value">{formatFoodStockQuantity(props.food)}</strong>
-                </div>
-              </div>
-              <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('购买渠道', props.food.purchase_source || props.food.source_name || '')}`}>
-                  <FoodUiIcon name={getFactIcon('购买渠道')} className="fact-icon" />
-                </div>
-                <div className="fact-info">
-                  <span className="fact-label">购买渠道</span>
-                  <strong className="fact-value">{props.food.purchase_source || props.food.source_name || '未填写购买渠道'}</strong>
+                <div className="food-fact-info">
+                  <span className="food-fact-label">到期日期</span>
+                  <strong className="food-fact-value">{props.food.expiry_date ? formatDate(props.food.expiry_date) : '未填写到期日'}</strong>
                 </div>
               </div>
               <div className="food-fact-item">
-              <div className={`fact-icon-wrapper tone-${getFactTone('到期日', props.food.expiry_date ? '正常' : '未填写到期日')}`}>
-                  <FoodUiIcon name={getFactIcon('到期日')} className="fact-icon" />
+                <div className={`food-fact-icon-wrapper tone-${getFactTone('餐食记录', props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录')}`}>
+                  <FoodUiIcon name={getFactIcon('餐食记录')} className="food-fact-icon" />
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">到期日</span>
-                  <strong className="fact-value">{props.food.expiry_date ? formatDate(props.food.expiry_date) : '未填写到期日'}</strong>
-                </div>
-              </div>
-              <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('餐食记录', props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录')}`}>
-                  <FoodUiIcon name={getFactIcon('餐食记录')} className="fact-icon" />
-                </div>
-                <div className="fact-info">
-                  <span className="fact-label">餐食记录</span>
-                  <strong className="fact-value">{props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录'}</strong>
+                <div className="food-fact-info">
+                  <span className="food-fact-label">餐食记录</span>
+                  <strong className="food-fact-value">{props.usage.count > 0 ? `${props.usage.count} 次` : '还没有记录'}</strong>
                 </div>
               </div>
               <div className="food-fact-item">
-                <div className={`fact-icon-wrapper tone-${getFactTone('最近一次', props.relation.lastMealLog ? '正常' : '还没有记录')}`}>
-                  <FoodUiIcon name={getFactIcon('最近一次')} className="fact-icon" />
+                <div className={`food-fact-icon-wrapper tone-${getFactTone('最近一次', props.relation.lastMealLog ? '正常' : '还没有记录')}`}>
+                  <FoodUiIcon name={getFactIcon('最近一次')} className="food-fact-icon" />
                 </div>
-                <div className="fact-info">
-                  <span className="fact-label">最近一次</span>
-                  <strong className="fact-value">{props.relation.lastMealLog ? formatDate(props.relation.lastMealLog.date) : '还没有记录'}</strong>
+                <div className="food-fact-info">
+                  <span className="food-fact-label">最近一次</span>
+                  <strong className="food-fact-value">{props.relation.lastMealLog ? formatDate(props.relation.lastMealLog.date) : '还没有记录'}</strong>
                 </div>
               </div>
             </div>

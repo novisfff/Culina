@@ -197,6 +197,21 @@ describe('useFoodPlanState navigation', () => {
     expect(state.planForm.mealType).toBe('lunch');
   });
 
+  it('preserves explicit next-week plan dates when opening from a switched week view', () => {
+    let state = renderPlanState({
+      foodPlanWeekRange: { start: '2026-07-20', end: '2026-07-26' },
+    })!;
+
+    act(() => {
+      state.openPlanDialog(undefined, { planDate: '2026-07-25', mealType: 'dinner' });
+    });
+    state = latestPlanState!;
+
+    expect(state.isPlanDialogOpen).toBe(true);
+    expect(state.planForm.planDate).toBe('2026-07-25');
+    expect(state.planForm.mealType).toBe('dinner');
+  });
+
   it('handles week navigation without opening plan detail', () => {
     const onNavigateToWeek = vi.fn();
     let state = renderPlanState({

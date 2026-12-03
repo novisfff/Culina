@@ -162,7 +162,7 @@
     align-items: start;
   }
 
-  .eat-workspace-layout:not(:has(.eat-task-overlay)):not(:has(.eat-recipe-task-body)):not(:has(.eat-cook-task-body)):not(:has(.eat-task-body-overlay-root)) {
+  .eat-workspace-layout:not(:has(.eat-task-overlay)):not(:has(.eat-recipe-task-body)):not(:has(.eat-cook-task-body)) {
     grid-template-columns: minmax(0, 1fr);
   }
 
