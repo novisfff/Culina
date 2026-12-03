@@ -1,6 +1,6 @@
 import type { AiMessagePartType, AiResultCardType } from '../api/types';
 
-export const AI_MESSAGE_PART_TYPES = ['text', 'image', 'run_activity', 'result_card', 'draft', 'approval_request', 'human_input_request', 'error_recovery'] as const satisfies readonly AiMessagePartType[];
+export const AI_MESSAGE_PART_TYPES = ['text', 'image', 'run_activity', 'plan_progress', 'result_card', 'draft', 'approval_request', 'human_input_request', 'error_recovery'] as const satisfies readonly AiMessagePartType[];
 export const AI_RESULT_CARD_TYPES = [
   'today_recommendation',
   'recipe_draft',
@@ -21,6 +21,7 @@ export const AI_MESSAGE_PART_RENDERERS = {
   text: true,
   image: true,
   run_activity: true,
+  plan_progress: true,
   result_card: true,
   draft: true,
   approval_request: true,

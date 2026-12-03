@@ -212,7 +212,9 @@ def _recipe_cook_policy_tool_registry() -> ToolRegistry:
 
     register_fake_tool("skill.inject", side_effect="control", handler=read_handler)
     register_fake_tool("human.request_input", side_effect="control", handler=read_handler)
+    register_fake_tool("plan.update", side_effect="control", handler=read_handler)
     register_fake_tool("workspace.read_artifact", side_effect="read", handler=read_handler)
+    register_fake_tool("workspace.read_tape_entry", side_effect="read", handler=read_handler)
     register_fake_tool("family.read_context", side_effect="read", handler=read_handler)
     register_fake_tool("kitchen.read_planning_snapshot", side_effect="read", handler=read_handler)
     register_fake_tool("recipe.search", side_effect="read", handler=read_handler)
@@ -2191,7 +2193,13 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(result.status, "completed")
             self.assertEqual(
                 provider.tool_names_by_call[0],
-                ["human.request_input", "kitchen.read_planning_snapshot", "skill.inject"],
+                [
+                    "human.request_input",
+                    "kitchen.read_planning_snapshot",
+                    "plan.update",
+                    "skill.inject",
+                    "workspace.read_tape_entry",
+                ],
             )
             self.assertEqual(provider.skill_inject_enums_by_call[0], sorted(MAIN_WORKSPACE_ALLOWED_SKILL_KEYS))
             self.assertIn("inventory_analysis", provider.skill_inject_enums_by_call[0])

@@ -25,6 +25,7 @@ from app.services.ai_operations.run_blocking import (
     mark_run_auto_execution_blocked,
 )
 from app.services.ai_operations.run_cancellation import cancellation_wins, lock_run_for_transition
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 from app.services.ai_operations.status import (
     DRAFT_EXECUTION_FAILED,
     DRAFT_EXECUTED,
@@ -238,6 +239,7 @@ def _apply_retry_result_status(
 ) -> None:
     status = "completed" if succeeded else "failed"
     run.status = status
+    drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)
     message = db.scalar(
         select(AIMessage).where(
             AIMessage.id == draft.message_id,

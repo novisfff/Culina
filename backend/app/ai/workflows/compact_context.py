@@ -8,14 +8,6 @@ from app.services.ai_operations.status import normalize_operation_status
 
 MAX_PREVIEW_ITEMS = 5
 MAX_TEXT_LENGTH = 180
-COMPACT_METADATA_EXCLUDE_KEYS = {
-    "artifacts",
-    "liveStreaming",
-    "livePartIds",
-    "liveTextPartIds",
-    "progressiveDraftIds",
-    "progressiveApprovalIds",
-}
 DRAFT_TYPES = set(draft_operation_registry.keys())
 DRAFT_CONTEXT_ARTIFACT_TYPES = {
     "approval_decision",
@@ -128,31 +120,10 @@ def _compact_message(message: dict[str, Any], *, include_draft_artifacts: bool =
             for item in attachments
             if isinstance(item, dict)
         ]
-    metadata = _compact_metadata(message.get("metadata"))
-    if metadata:
-        compact["metadata"] = metadata
     artifacts = message.get("artifacts")
     if isinstance(artifacts, list):
         compact["artifacts"] = compact_artifacts(artifacts, include_draft_artifacts=include_draft_artifacts)
     return compact
-
-
-def _compact_metadata(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        return {}
-    metadata: dict[str, Any] = {}
-    for key, item in value.items():
-        if key in COMPACT_METADATA_EXCLUDE_KEYS:
-            continue
-        if isinstance(item, str):
-            metadata[key] = _truncate(item)
-        elif isinstance(item, bool | int | float) or item is None:
-            metadata[key] = item
-        elif isinstance(item, list):
-            metadata[key] = _compact_list(item)
-        elif isinstance(item, dict):
-            metadata[key] = _compact_plain_dict(item)
-    return metadata
 
 
 def _compact_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
@@ -413,8 +384,6 @@ def _payload_label(payload: dict[str, Any]) -> str:
 def _compact_plain_dict(value: dict[str, Any]) -> dict[str, Any]:
     compact: dict[str, Any] = {}
     for key, item in value.items():
-        if key in COMPACT_METADATA_EXCLUDE_KEYS:
-            continue
         if isinstance(item, str):
             compact[key] = _truncate(item)
         elif isinstance(item, bool | int | float) or item is None:

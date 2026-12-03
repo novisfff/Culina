@@ -1316,4 +1316,48 @@ describe('MessageBubble error recovery rendering', () => {
     expect(rendered.container.querySelector('.ai-approval-actions')).toBeNull();
     rendered.unmount();
   });
+
+  it('renders plan_progress parts with step statuses and completion count', async () => {
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'message-plan-progress',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '',
+          content_type: 'parts',
+          parts: [{
+            id: 'plan:run-plan-1',
+            type: 'plan_progress',
+            plan: {
+              title: '本周菜单与采购规划',
+              completedCount: 1,
+              totalCount: 2,
+              updatedAt: '2026-12-03T12:00:00Z',
+              steps: [
+                { id: 'step-1', label: '检查当前冰箱库存', status: 'completed', detail: '可用库存 12 项' },
+                { id: 'step-2', label: '生成菜单与缺料清单', status: 'in_progress', detail: null },
+              ],
+            },
+          }],
+          run_id: 'run-plan-1',
+          status: 'running',
+          metadata: {},
+          created_at: '2026-12-03T12:00:00Z',
+        }}
+        user={testUser}
+        isLatestAssistant
+        onApprovalDecision={() => undefined}
+      />,
+    );
+    await flushAsync();
+
+    expect(rendered.container.querySelector('.ai-plan-progress')).not.toBeNull();
+    expect(rendered.container.textContent).toContain('本周菜单与采购规划');
+    expect(rendered.container.textContent).toContain('已完成 1/2');
+    expect(rendered.container.textContent).toContain('检查当前冰箱库存');
+    expect(rendered.container.textContent).toContain('可用库存 12 项');
+    expect(rendered.container.textContent).toContain('生成菜单与缺料清单');
+    rendered.unmount();
+  });
 });

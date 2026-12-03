@@ -39,6 +39,7 @@ from app.ai.harness.workspace_state import (
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.skills import SkillResult, build_workspace_skill_registry
+from app.ai.workflows.conversation_summary import maybe_compact_conversation_history
 from app.ai.workflows.conversations import require_conversation
 from app.ai.workflows.orchestrator.profiles import (
     ORCHESTRATOR_PROFILE_REGISTRY,
@@ -108,6 +109,7 @@ from app.services.ai_operations.run_cancellation import (
     is_run_cancellation_signaled,
     lock_run_for_transition,
 )
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 from app.services.ai_operations.status import is_operation_completed
 from app.services.ai_revert.registry import ai_revert_adapter_registry
 from app.services.ai_timeline import AITimelineService, TimelineMutation
@@ -497,6 +499,8 @@ class WorkspaceHarnessRunner:
 
                     patch = self._run_transactional_node(_run_finalize, state)  # type: ignore[arg-type]
                     state = {**state, **patch}
+                    if patch.get("status") == COMPLETED and state.get("quick_task") != "cooking_assistant":
+                        self._maybe_compact_conversation_after_finalize(state)  # type: ignore[arg-type]
                     yield ("updates", {"finalize": patch})
                     return
 
@@ -1283,6 +1287,11 @@ class WorkspaceHarnessRunner:
                     exec_state = dict(run.execution_state or {})
                     exec_state.pop("nextNode", None)
                     run.execution_state = exec_state
+                    drop_unconsumed_steers_for_run(
+                        self.db,
+                        family_id=family_id,
+                        run_id=run_id,
+                    )
             run.context_summary = record_approval_outcome_summary(
                 dict(run.context_summary or {}),
                 approval_status=str(approval.get("status") or decision),
@@ -1974,6 +1983,44 @@ class WorkspaceHarnessRunner:
     def _finalize(self, state: WorkspaceRunState) -> dict[str, Any]:
         return self.run_finalizer.finalize(state)
 
+    def _maybe_compact_conversation_after_finalize(self, state: WorkspaceRunState) -> None:
+        family_id = str(state.get("family_id") or "")
+        conversation_id = str(state.get("conversation_id") or "")
+        if not family_id or not conversation_id:
+            return
+        db_bind = self.db.get_bind()
+        compact_db = Session(
+            bind=db_bind,
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+            future=True,
+        )
+        try:
+            compacted = maybe_compact_conversation_history(
+                compact_db,
+                family_id=family_id,
+                conversation_id=conversation_id,
+                provider_factory=getattr(self.service, "provider_factory", None),
+                allow_primary_fallback=False,
+                release_db_before_llm=True,
+            )
+            if compacted is not None:
+                compact_db.commit()
+            elif compact_db.in_transaction():
+                compact_db.rollback()
+        except Exception:
+            if compact_db.in_transaction():
+                compact_db.rollback()
+            logger.warning(
+                "Cross-turn conversation summary compaction skipped after finalize conversation_id=%s family_id=%s",
+                conversation_id,
+                family_id,
+                exc_info=True,
+            )
+        finally:
+            compact_db.close()
+
     def _route_after_orchestrator(self, state: WorkspaceRunState) -> str:
         if state.get("status") == RUNNING:
             if int(state.get("agent_rounds") or 0) >= MAX_AGENT_ROUNDS:
@@ -2242,6 +2289,7 @@ class WorkspaceHarnessRunner:
             part = {**part, "id": create_id("ai_part")}
         run_id = str(data.get("run_id") or state["run_id"])
         message_id = self._live_message_id(state, data)
+        event_id = str(data.get("event_id") or "").strip() or None
         return self.timeline_service.upsert_part(
             family_id=state["family_id"],
             conversation_id=state["conversation_id"],
@@ -2249,6 +2297,7 @@ class WorkspaceHarnessRunner:
             message_id=message_id,
             part=jsonable_encoder(part),
             created_by=state.get("user_id"),
+            event_id=event_id,
         )
 
     def _commit_visible_event(

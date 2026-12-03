@@ -13,6 +13,7 @@ from app.models.domain import (
     AIOperation,
     AIRunEvent,
     AIRunLLMExchange,
+    AIRunSteerMessage,
     AIRunTapeEntry,
     AIRunTraceSpan,
     AITaskDraft,
@@ -118,6 +119,15 @@ def purge_ai_conversation_user_data(
             event_scope,
         )
     )
+    steer_scope = AIRunSteerMessage.conversation_id == conversation_id
+    if run_ids:
+        steer_scope = or_(steer_scope, AIRunSteerMessage.run_id.in_(run_ids))
+    db.execute(
+        delete(AIRunSteerMessage).where(
+            AIRunSteerMessage.family_id == family_id,
+            steer_scope,
+        )
+    )
     tape_scope = AIRunTapeEntry.conversation_id == conversation_id
     if run_ids:
         tape_scope = or_(tape_scope, AIRunTapeEntry.run_id.in_(run_ids))
@@ -127,6 +137,7 @@ def purge_ai_conversation_user_data(
             tape_scope,
         )
     )
+    conversation.compacted_summary_json = None
     # Delete AIMessage rows BEFORE detaching ai_message MediaAssets so the lock
     # order (AIMessage -> MediaAsset) matches MediaGarbageCollector's re-attach
     # path and guarantees no asset can be re-attached to a just-deleted message.

@@ -323,6 +323,7 @@ class BoundedToolDispatcher:
             else None
         )
         is_read = item.definition is not None and item.definition.side_effect == "read"
+        has_error = isinstance(output, dict) and bool(output.get("error"))
         return ToolDispatchResult(
             call_id=item.call_id,
             name=item.name,
@@ -332,5 +333,10 @@ class BoundedToolDispatcher:
             status="failed" if is_failed else "completed",
             error_code=error_code,
             duration_ms=duration_ms,
-            is_offloadable=bool(is_read and not is_failed),
+            is_offloadable=bool(
+                is_read
+                and not is_failed
+                and not has_error
+                and item.name != "workspace.read_tape_entry"
+            ),
         )
