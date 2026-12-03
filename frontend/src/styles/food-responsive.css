@@ -23,7 +23,7 @@
     gap: 14px;
     width: min(100%, 480px);
     margin: 0 auto;
-    padding: 12px 0 0;
+    padding: 14px 0 0;
   }
 
   .mobile-food-topbar,
@@ -40,8 +40,8 @@
     position: relative;
     z-index: var(--z-mobile-topbar);
     justify-content: space-between;
-    gap: 12px;
-    padding: 0 4px;
+    gap: 14px;
+    padding: 0 10px;
   }
 
   .mobile-food-brand {
@@ -50,20 +50,20 @@
   }
 
   .mobile-food-logo {
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
     display: grid;
     place-items: center;
     flex: 0 0 auto;
-    border-radius: var(--radius-sm);
-    background: var(--brand-button-bg);
+    border-radius: 15px;
+    background: linear-gradient(180deg, #df7a39, #d66d2f);
     color: #fff;
-    box-shadow: var(--brand-button-shadow);
+    box-shadow: 0 14px 28px rgba(203, 96, 42, 0.22);
   }
 
   .mobile-food-logo svg {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
   }
 
   .mobile-food-brand strong,
@@ -90,7 +90,7 @@
 
   .mobile-food-top-actions {
     flex: 0 0 auto;
-    gap: 6px;
+    gap: 10px;
   }
 
   .mobile-food-top-actions button {
@@ -109,8 +109,8 @@
   }
 
   .mobile-food-top-actions svg {
-    width: 21px;
-    height: 21px;
+    width: 20px;
+    height: 20px;
     stroke-width: 2;
   }
 
