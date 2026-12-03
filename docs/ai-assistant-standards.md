@@ -394,7 +394,7 @@ Script 约束：
 
 ### 8.5 一小时 AI 撤销合同
 
-支持的 AI Operation 在 commit 时记录不可变 revert adapter key、版本化 revert context 和 `revertible_until = committed_at + 1 小时`。边界为 inclusive：`now == revertible_until` 仍可撤销，只有 `now > revertible_until` 才返回过期。该窗口只属于统一 AI Operation 撤销；普通页面的领域 undo 仍为 15 分钟，不得借 AI 一小时规则延长页面 undo。
+支持的 AI Operation 在 commit 时记录不可变 revert adapter key、版本化 revert context 和 `revertible_until = committed_at + 1 小时`。边界为 inclusive：`now == revertible_until` 仍可撤销，只有 `now > revertible_until` 才返回过期。普通页面的库存与餐食快速记录领域 undo 同样统一使用 `DOMAIN_REVERT_WINDOW = 1 小时`（历史已写入记录保留各自持久化的 `revertible_until`）。
 
 撤销 API 只能读取当前家庭中的 Operation，并在锁下重新读取当前有效 membership。允许原执行人或当前 Owner；请求传入或缓存的角色不构成授权，跨家庭、已离开家庭、普通 Member 撤销他人操作均拒绝。`client_request_id` 是全局幂等键：同键同 Operation 重放已保存的公开结果并返回 `replayed=true`，同键指向不同 Operation 必须冲突，不能第二次执行 adapter。
 
@@ -496,7 +496,7 @@ continuation 只恢复能力和上下文，Runtime 不得自动生成或提交�
 9. 后端和前端卡片、草稿类型契约保持一致。
 10. 库存查询不创建草稿；入库、消耗和销毁必须生成 `inventory_operation` 草稿并等待确认。
 11. 库存操作只能引用当前家庭真实食材和库存批次，消费量与销毁量分开记录。
-12. 家庭库存查询可以同时展示食材库存和成品/速食食物库存；食材库存写操作仍走 `inventory_operation`，成品/速食库存字段属于 `food_profile`，包括 `stock_quantity`、`stock_unit`、`expiry_date` 和 `storage_location`，不能把食物库存伪装成食材库存批次。
+12. 家庭库存查询和写操作统一覆盖食材 `InventoryItem(target_type='ingredient')` 与成品/速食/包装食品 `InventoryItem(target_type='food')`；入库统一走 `inventory_intake`，消耗/销毁统一走 `inventory_operation`，`food_profile` 只维护食物档案及默认配置（`default_unit`、`unit_conversions`、`default_storage`、`default_low_stock_threshold`、`linked_ingredient_id`），不能通过食物资料直接改写库存批次或把食物库存伪装成食材库存批次。
 
 推荐命令：
 

@@ -52,6 +52,8 @@ FOOD_READ_ITEM_OUTPUT = {
     **FOOD_ITEM_OUTPUT,
     "required": [
         *FOOD_ITEM_OUTPUT["required"],
+        "default_unit",
+        "default_storage",
         "stock_quantity",
         "stock_unit",
         "expiry_date",
@@ -59,6 +61,20 @@ FOOD_READ_ITEM_OUTPUT = {
     ],
     "properties": {
         **FOOD_ITEM_OUTPUT["properties"],
+        "default_unit": {"type": "string"},
+        "default_storage": {"type": "string"},
+        "linked_ingredient_id": {"type": ["string", "null"]},
+        "default_low_stock_threshold": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "unit_conversions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "unit": {"type": "string"},
+                    "ratio_to_default": {"type": "number", "exclusiveMinimum": 0},
+                },
+            },
+        },
         "stock_quantity": {"type": ["number", "null"], "minimum": 0},
         "stock_unit": {"type": ["string", "null"]},
         "expiry_date": {"type": ["string", "null"], "format": "date"},

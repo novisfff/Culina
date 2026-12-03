@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date as date_type, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.enums import (
     IngredientQuantityTrackingMode,
@@ -47,6 +47,17 @@ class InventoryItemOut(BaseModel):
     last_confirmation_source: InventoryConfirmationSource | None = None
 
 
+def _normalize_optional_client_request_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("client_request_id 不能为空")
+    if len(cleaned) > 120:
+        raise ValueError("client_request_id 不能超过 120 个字符")
+    return cleaned
+
+
 class CreateInventoryItemRequest(BaseModel):
     ingredient_id: str
     quantity: float | None = Field(default=None, gt=0)
@@ -57,12 +68,24 @@ class CreateInventoryItemRequest(BaseModel):
     storage_location: str
     notes: str = ""
     low_stock_threshold: float = Field(default=0, ge=0)
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("client_request_id")
+    @classmethod
+    def _validate_client_request_id(cls, value: str | None) -> str | None:
+        return _normalize_optional_client_request_id(value)
 
 
 class ConsumeInventoryRequest(BaseModel):
     ingredient_id: str
     quantity: float | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, min_length=1)
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("client_request_id")
+    @classmethod
+    def _validate_client_request_id(cls, value: str | None) -> str | None:
+        return _normalize_optional_client_request_id(value)
 
 
 class ConsumeInventoryResponse(BaseModel):
@@ -92,6 +115,12 @@ class DisposeExpiredInventoryRequest(BaseModel):
     ingredient_id: str | None = None
     food_id: str | None = None
     items: list[VersionedInventoryItemRef] = Field(min_length=1)
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("client_request_id")
+    @classmethod
+    def _validate_client_request_id(cls, value: str | None) -> str | None:
+        return _normalize_optional_client_request_id(value)
 
     @model_validator(mode="after")
     def validate_exclusive_target(self) -> DisposeExpiredInventoryRequest:
@@ -139,6 +168,12 @@ class SnoozeExpiryAlertsResponse(BaseModel):
 class CorrectInventoryExpiryDateRequest(BaseModel):
     expiry_date: date_type
     expected_row_version: int = Field(ge=1)
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("client_request_id")
+    @classmethod
+    def _validate_client_request_id(cls, value: str | None) -> str | None:
+        return _normalize_optional_client_request_id(value)
 
 
 class DisposeInventoryRequest(BaseModel):
@@ -147,6 +182,12 @@ class DisposeInventoryRequest(BaseModel):
     quantity: float | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, min_length=1)
     reason: str = Field(min_length=1, max_length=255)
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("client_request_id")
+    @classmethod
+    def _validate_client_request_id(cls, value: str | None) -> str | None:
+        return _normalize_optional_client_request_id(value)
 
 
 class DisposeInventoryResponse(BaseModel):

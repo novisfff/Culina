@@ -105,12 +105,18 @@ export const ingredientsApi = {
     storage_location: string;
     notes: string;
     low_stock_threshold?: number;
+    client_request_id?: string;
   }) =>
     request<InventoryItem>('/api/inventory', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  consumeInventory: (payload: { ingredient_id: string; quantity?: number | null; unit?: string | null }) =>
+  consumeInventory: (payload: {
+    ingredient_id: string;
+    quantity?: number | null;
+    unit?: string | null;
+    client_request_id?: string;
+  }) =>
     request<ConsumeInventoryResponse>('/api/inventory/consume', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -136,6 +142,7 @@ export const ingredientsApi = {
     quantity?: number;
     unit?: string;
     reason: string;
+    client_request_id?: string;
   }) =>
     request<DisposeInventoryResponse>('/api/inventory/dispose', {
       method: 'POST',

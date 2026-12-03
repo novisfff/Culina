@@ -5,13 +5,13 @@ import { submitFoodFormAction } from './useFoodFormActions';
 import { buildFormFromRecipe, defaultIngredientRows, defaultRecipeForm } from '../recipes/RecipeWorkspaceModel';
 
 describe('submitFoodFormAction', () => {
-  it('blocks an invalid ready-food stock quantity before calling the food mutation', async () => {
+  it('blocks an invalid ready-food low stock threshold before calling the food mutation', async () => {
     const showNotice = vi.fn();
     const submitFood = vi.fn();
     await submitFoodFormAction({
       event: { preventDefault: vi.fn() } as never,
       canSubmit: true,
-      form: { type: 'readyMade', stockQuantity: 'not-a-number', recipeId: '', name: '面包' } as never,
+      form: { type: 'readyMade', defaultLowStockThreshold: 'not-a-number', recipeId: '', name: '面包' } as never,
       isReadyLike: true,
       isSelfMade: false,
       recipeForm: defaultRecipeForm(),
@@ -21,7 +21,7 @@ describe('submitFoodFormAction', () => {
       setView: vi.fn(), resetFoodImage: vi.fn(), resetRecipeImage: vi.fn(), showNotice,
     });
     expect(submitFood).not.toHaveBeenCalled();
-    expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ title: '库存数量格式不对' }));
+    expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ title: '低库存提醒值格式不对' }));
   });
 
   it('preserves recipe scene_tags from buildFormFromRecipe when editing a self-made food note', async () => {
@@ -202,7 +202,7 @@ describe('submitFoodFormAction', () => {
     expect(showNotice).toHaveBeenCalledWith(expect.objectContaining({ tone: 'danger', title: '保存菜谱失败' }));
   });
 
-  it('preserves unchanged 2-decimal converted food stock quantities during notes-only edits', async () => {
+  it('preserves default_unit, unit_conversions, and low stock threshold during notes-only edits', async () => {
     const food: Food = {
       id: 'food-converted',
       family_id: 'family-1',
@@ -224,6 +224,10 @@ describe('submitFoodFormAction', () => {
       stock_quantity: 0.25,
       stock_unit: '升',
       storage_location: '冷藏',
+      default_unit: '升',
+      default_storage: '冷藏',
+      default_low_stock_threshold: 0.5,
+      unit_conversions: [{ unit: '毫升', ratio_to_default: 0.001 }],
       favorite: false,
       recipe_id: null,
       images: [],
@@ -232,8 +236,11 @@ describe('submitFoodFormAction', () => {
       updated_at: '2026-12-01T00:00:00Z',
     };
 
-    const form = { ...foodToForm(food), notes: '只改备注不缩水' };
-    expect(form.stockQuantity).toBe('0.25');
+    const form = { ...foodToForm(food), notes: '只改备注不丢失配置' };
+    expect(form.defaultUnit).toBe('升');
+    expect(form.defaultStorage).toBe('冷藏');
+    expect(form.defaultLowStockThreshold).toBe('0.5');
+    expect(form.unitConversions).toEqual([{ unit: '毫升', ratio_to_default: 0.001 }]);
 
     const submitFood = vi.fn().mockResolvedValue(undefined);
     const showNotice = vi.fn();
@@ -242,7 +249,6 @@ describe('submitFoodFormAction', () => {
       event: { preventDefault: vi.fn() } as never,
       canSubmit: true,
       form,
-      initialStockQuantity: food.stock_quantity,
       isReadyLike: true,
       isSelfMade: false,
       recipeForm: {} as never,

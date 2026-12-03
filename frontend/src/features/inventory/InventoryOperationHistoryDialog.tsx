@@ -14,7 +14,7 @@ import {
   WorkspaceOverlayFrame,
 } from '../../components/ui-kit';
 import { formatDateTime } from '../../lib/ui';
-import { isOperationStillRevertible, operationTypeLabel } from './InventoryOperationBanner';
+import { isOperationStillRevertible, operationTypeEyebrow, operationTypeLabel } from './InventoryOperationBanner';
 
 export type InventoryOperationHistoryDialogProps = {
   open: boolean;
@@ -298,7 +298,7 @@ export function InventoryOperationHistoryDialog(props: InventoryOperationHistory
                   <div className="inventory-operation-history-detail">
                     <div className="inventory-maintenance-summary-card">
                       <p className="eyebrow">
-                        {selectedSummary.operation_type === 'shopping_intake' ? '购买记录' : '快速盘点'}
+                        {operationTypeEyebrow(selectedSummary.operation_type)}
                       </p>
                       <h4>{selectedSummary.summary.title || operationTypeLabel(selectedSummary.operation_type)}</h4>
                       <p className="subtle">{selectedSummary.summary.description}</p>

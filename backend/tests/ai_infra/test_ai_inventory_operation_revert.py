@@ -40,9 +40,9 @@ from app.services.ai_revert.errors import AIRevertDependencyExists, AIRevertTarg
 from app.services.ai_revert.types import AIRevertContext
 from app.services.inventory_operations import (
     apply_inventory_quantity_operation,
+    consume_food_inventory,
     consume_ingredient_inventory,
 )
-from app.services.food_stock import apply_food_stock_consume
 from app.services.ingredient_inventory_state import upsert_inventory_state
 from app.services.clock import today_for_family
 
@@ -644,7 +644,7 @@ class AIInventoryOperationRevertTest(AIAgentInfraTestCase):
                 payload=original_payload,
                 suffix="food-dependency-original",
             )
-            apply_food_stock_consume(
+            consume_food_inventory(
                 db,
                 family_id=self.family.id,
                 user_id=self.user.id,
@@ -652,6 +652,7 @@ class AIInventoryOperationRevertTest(AIAgentInfraTestCase):
                 quantity=Decimal("1"),
                 unit="份",
                 note="餐食记录扣减",
+                today=COMMITTED_AT.date(),
             )
 
             with self.assertRaises(AIRevertDependencyExists):

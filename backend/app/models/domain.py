@@ -647,10 +647,6 @@ class Food(AuditMixin, Base):
     price: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
     repurchase: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    stock_quantity: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
-    stock_unit: Mapped[str] = mapped_column(String(32), default="", nullable=False)
-    storage_location: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     default_unit: Mapped[str] = mapped_column(String(32), default="", server_default="", nullable=False)
     default_storage: Mapped[str] = mapped_column(String(120), default="", server_default="", nullable=False)
     linked_ingredient_id: Mapped[str | None] = mapped_column(
@@ -668,16 +664,6 @@ class Food(AuditMixin, Base):
     favorite: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recipe_id: Mapped[str | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True)
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
-    inventory_last_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    inventory_last_confirmed_by: Mapped[str | None] = mapped_column(
-        String(64),
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    inventory_confirmation_source: Mapped[InventoryConfirmationSource | None] = mapped_column(
-        SqlEnum(InventoryConfirmationSource, native_enum=False),
-        nullable=True,
-    )
 
     family: Mapped["Family"] = relationship(back_populates="foods")
     recipe: Mapped["Recipe | None"] = relationship(back_populates="foods")

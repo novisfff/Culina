@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import math
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.enums import FoodType, InventoryConfirmationSource, MealType
 from app.schemas.ingredients import IngredientUnitConversion
@@ -61,6 +61,19 @@ class FoodStockChangeRequest(BaseModel):
     note: str = Field(default="", max_length=255)
     reason: str = Field(default="", max_length=255)
     expected_row_version: int = Field(ge=1)
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("client_request_id")
+    @classmethod
+    def _validate_client_request_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("client_request_id 不能为空")
+        if len(cleaned) > 120:
+            raise ValueError("client_request_id 不能超过 120 个字符")
+        return cleaned
 
 
 class FoodStockChangeOut(FoodOut):
@@ -91,6 +104,8 @@ class FoodRecommendationsOut(BaseModel):
 
 
 class CreateFoodRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     name: str
     type: FoodType
     category: str
@@ -105,10 +120,6 @@ class CreateFoodRequest(BaseModel):
     price: float | None = None
     rating: int | None = None
     repurchase: bool | None = None
-    expiry_date: date_type | None = None
-    stock_quantity: float | None = None
-    stock_unit: str = ""
-    storage_location: str = ""
     default_unit: str | None = Field(default=None, max_length=32)
     default_storage: str | None = Field(default=None, max_length=120)
     linked_ingredient_id: str | None = Field(default=None, max_length=64)
@@ -125,8 +136,6 @@ class CreateFoodRequest(BaseModel):
             raise ValueError("评分必须在 1 到 5 之间")
         if self.price is not None and self.price < 0:
             raise ValueError("价格不能为负数")
-        if self.stock_quantity is not None and self.stock_quantity < 0:
-            raise ValueError("剩余数量不能为负数")
         if self.default_low_stock_threshold is not None:
             if not math.isfinite(self.default_low_stock_threshold):
                 raise ValueError("默认低库存提醒值必须是有限数字")

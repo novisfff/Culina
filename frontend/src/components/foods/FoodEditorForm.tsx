@@ -95,7 +95,7 @@ export function FoodEditorForm(props: Props) {
         <WorkspaceSubpageHeader
           eyebrow="食物"
           title={props.view === 'create' ? '新增食物' : '编辑食物'}
-          description={props.isSelfMade ? '家常菜的名称、主图、用料和步骤都可以在这里补充。' : '补充来源、价格、评分和到期信息，方便下次继续安排。'}
+          description={props.isSelfMade ? '家常菜的名称、主图、用料和步骤都可以在这里补充。' : '补充来源、价格、评分或默认库存配置，方便下次继续安排。'}
           backLabel="返回食物库"
           onBack={props.onBack}
           meta={<Badge>{FOOD_TYPE_LABELS[props.form.type]}</Badge>}
@@ -119,7 +119,7 @@ export function FoodEditorForm(props: Props) {
                           ...props.form,
                           type: item.value,
                           category: '',
-                          storageLocation: storageLocationForType(item.value, props.form.storageLocation),
+                          defaultStorage: storageLocationForType(item.value, props.form.defaultStorage),
                         })}
                       >
                         <span className="food-type-card-icon">{detail && <FoodUiIcon name={detail.icon} />}</span>
@@ -223,33 +223,63 @@ export function FoodEditorForm(props: Props) {
                     {isReadyLikeType(props.form.type) && (
                       <>
                         <label>
-                          <span>到期日</span>
-                          <input className="text-input" type="date" value={props.form.expiryDate} onChange={(event) => props.onFormChange({ ...props.form, expiryDate: event.target.value })} />
+                          <span>默认单位</span>
+                          <input
+                            className="text-input"
+                            placeholder="例如：盒、袋、瓶、份"
+                            value={props.form.defaultUnit}
+                            onChange={(event) => props.onFormChange({ ...props.form, defaultUnit: event.target.value })}
+                          />
                         </label>
                         <label>
-                          <span>剩余数量</span>
-                          <input className="text-input" type="number" min="0" step="any" value={props.form.stockQuantity} onChange={(event) => props.onFormChange({ ...props.form, stockQuantity: event.target.value })} />
+                          <span>默认低库存提醒</span>
+                          <input
+                            className="text-input"
+                            type="number"
+                            min="0.01"
+                            step="any"
+                            placeholder="例如：2（可选）"
+                            value={props.form.defaultLowStockThreshold}
+                            onChange={(event) => props.onFormChange({ ...props.form, defaultLowStockThreshold: event.target.value })}
+                          />
                         </label>
-                        <label>
-                          <span>数量单位</span>
-                          <input className="text-input" value={props.form.stockUnit} onChange={(event) => props.onFormChange({ ...props.form, stockUnit: event.target.value })} />
-                        </label>
-                        <div className="food-repurchase-choice-field food-storage-choice-field">
-                          <span>存放位置</span>
-                          <div className="food-repurchase-choice-group" role="radiogroup" aria-label="存放位置">
+                        {props.form.unitConversions.length > 0 ? (
+                          <div className="workspace-inline-note span-two" role="note">
+                            已配置单位换算：
+                            {props.form.unitConversions
+                              .map((entry) => `1 ${entry.unit} = ${entry.ratio_to_default} ${props.form.defaultUnit.trim() || '主单位'}`)
+                              .join('、')}
+                            。修改默认单位时不可清空或与换算单位重名。
+                          </div>
+                        ) : null}
+                        <div className="food-repurchase-choice-field food-storage-choice-field span-two">
+                          <span>默认存放位置</span>
+                          <div className="food-repurchase-choice-group" role="radiogroup" aria-label="默认存放位置">
+                            <button
+                              className={!props.form.defaultStorage.trim() ? 'active' : ''}
+                              type="button"
+                              role="radio"
+                              aria-checked={!props.form.defaultStorage.trim()}
+                              onClick={() => props.onFormChange((current) => ({ ...current, defaultStorage: '' }))}
+                            >
+                              未设置
+                            </button>
                             {INVENTORY_STORAGE_PRESETS.map((storage) => (
                               <button
                                 key={storage}
-                                className={(props.form.storageLocation || '常温') === storage ? 'active' : ''}
+                                className={props.form.defaultStorage.trim() === storage ? 'active' : ''}
                                 type="button"
                                 role="radio"
-                                aria-checked={(props.form.storageLocation || '常温') === storage}
-                                onClick={() => props.onFormChange((current) => ({ ...current, storageLocation: storage }))}
+                                aria-checked={props.form.defaultStorage.trim() === storage}
+                                onClick={() => props.onFormChange((current) => ({ ...current, defaultStorage: storage }))}
                               >
                                 {storage}
                               </button>
                             ))}
                           </div>
+                        </div>
+                        <div className="workspace-inline-note span-two" role="note">
+                          当前库存数量与到期批次统一在库存页入库、消耗或盘点管理。
                         </div>
                       </>
                     )}

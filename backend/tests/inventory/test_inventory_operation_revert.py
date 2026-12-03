@@ -154,10 +154,8 @@ def revert_ctx() -> Iterator[RevertCtx]:
             name="酸奶",
             type=FoodType.READY_MADE.value,
             category="乳品",
-            stock_quantity=Decimal("2"),
-            stock_unit="盒",
-            storage_location="冷藏",
-            expiry_date=date(2026, 7, 20),
+            default_unit="盒",
+            default_storage="冷藏",
             created_by=member.id,
             updated_by=member.id,
             row_version=3,
@@ -505,7 +503,7 @@ def test_quantity_batch_failure_rolls_back_ledger_and_every_mutation(revert_ctx:
         ) is None
 
 
-def test_page_quantity_helpers_keep_fifteen_minute_windows(revert_ctx: RevertCtx) -> None:
+def test_page_quantity_helpers_use_unified_one_hour_windows(revert_ctx: RevertCtx) -> None:
     now = datetime(2026, 8, 24, 9, 0, tzinfo=timezone.utc)
     with revert_ctx.SessionLocal() as db:
         first, second = _seed_quantity_batch(
@@ -539,8 +537,8 @@ def test_page_quantity_helpers_keep_fifteen_minute_windows(revert_ctx: RevertCtx
             client_request_id="page-dispose-window",
             now=now,
         )
-        assert _as_utc(consume.revertible_until) == now + timedelta(minutes=15)
-        assert _as_utc(dispose.revertible_until) == now + timedelta(minutes=15)
+        assert _as_utc(consume.revertible_until) == now + timedelta(hours=1)
+        assert _as_utc(dispose.revertible_until) == now + timedelta(hours=1)
 
 
 def test_member_reverts_own_operation_within_window(revert_ctx: RevertCtx) -> None:
@@ -1073,15 +1071,59 @@ def test_state_create_deleted_and_state_update_restores(revert_ctx: RevertCtx) -
 
 
 def test_food_and_shopping_restore_together_and_versions_increase(revert_ctx: RevertCtx) -> None:
+    from app.core.enums import InventoryTargetType
+    from app.services.food_inventory import load_food_stock_summary
+    from app.services.inventory_versions import bump_food_collection
+
     with revert_ctx.SessionLocal() as db:
         food = db.get(Food, revert_ctx.food_id)
         shopping = db.get(ShoppingListItem, revert_ctx.shopping_id)
         assert food is not None and shopping is not None
+        init_batch = InventoryItem(
+            id="inv-food-yogurt-init",
+            family_id=revert_ctx.family_id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=food.id,
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=date(2026, 7, 10),
+            expiry_date=date(2026, 7, 20),
+            storage_location="冷藏",
+            notes="",
+            low_stock_threshold=Decimal("0"),
+            created_by=revert_ctx.member_id,
+            updated_by=revert_ctx.member_id,
+        )
+        db.add(init_batch)
+        db.flush()
+
         food_before = snapshot_food_inventory(food)
         shopping_before = snapshot_shopping_item(shopping)
-        food.stock_quantity = Decimal("5")
-        food.storage_location = "冷冻"
-        food.updated_by = revert_ctx.member_id
+        added_batch = InventoryItem(
+            id="inv-food-yogurt-added",
+            family_id=revert_ctx.family_id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=food.id,
+            quantity=Decimal("3"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=date(2026, 7, 12),
+            expiry_date=date(2026, 7, 25),
+            storage_location="冷冻",
+            notes="",
+            low_stock_threshold=Decimal("0"),
+            created_by=revert_ctx.member_id,
+            updated_by=revert_ctx.member_id,
+        )
+        db.add(added_batch)
+        bump_food_collection(food, user_id=revert_ctx.member_id)
         shopping.done = True
         shopping.quantity = Decimal("0")
         shopping.updated_by = revert_ctx.member_id
@@ -1106,11 +1148,24 @@ def test_food_and_shopping_restore_together_and_versions_increase(revert_ctx: Re
             after_snapshot=snapshot_food_inventory(food),
             before_row_version=int(food_before["row_version"]),
             after_row_version=food.row_version,
+            change_metadata={"role": "collection_version_guard"},
         )
         record_operation_line(
             db,
             operation=operation,
             sequence=2,
+            entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+            entity_id=added_batch.id,
+            change_type=InventoryOperationChangeType.CREATE,
+            before_snapshot=None,
+            after_snapshot=snapshot_inventory_item(added_batch),
+            before_row_version=None,
+            after_row_version=added_batch.row_version,
+        )
+        record_operation_line(
+            db,
+            operation=operation,
+            sequence=3,
             entity_type=InventoryOperationEntityType.SHOPPING_LIST_ITEM,
             entity_id=shopping.id,
             change_type=InventoryOperationChangeType.UPDATE,
@@ -1138,8 +1193,10 @@ def test_food_and_shopping_restore_together_and_versions_increase(revert_ctx: Re
         food = db.get(Food, revert_ctx.food_id)
         shopping = db.get(ShoppingListItem, revert_ctx.shopping_id)
         assert food is not None and shopping is not None
-        assert food.stock_quantity == Decimal("2.00")
-        assert food.storage_location == "冷藏"
+        summary = load_food_stock_summary(db, family_id=revert_ctx.family_id, food=food, today=date(2026, 7, 12))
+        assert summary.total_quantity == Decimal("2.00")
+        assert summary.primary_storage_location == "冷藏"
+        assert db.get(InventoryItem, "inv-food-yogurt-added") is None
         assert shopping.done is False
         assert shopping.quantity == Decimal("6.00")
         assert food.row_version > after_food_version

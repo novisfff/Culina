@@ -7,10 +7,12 @@ from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
     AIRevertTargetChanged,
+    ai_revert_error,
 )
 from app.services.ai_revert.types import AIRevertContext, AIRevertResult
 from app.services.meal_log_record_history import (
     RECORD_OPERATION_DEPENDENCY_EXISTS_CODE,
+    RECORD_OPERATION_EXPIRED_CODE,
     RECORD_OPERATION_TARGET_CHANGED_CODE,
     MealRecordHistoryError,
     MealRecordHistoryNotFoundError,
@@ -48,9 +50,13 @@ class SimpleMealRevertAdapter:
                 now=context.now,
                 require_pristine_target=True,
             )
-        except (MealRecordHistoryNotFoundError, MealRecordHistoryPermissionError) as exc:
+        except MealRecordHistoryPermissionError as exc:
+            raise ai_revert_error("revert_forbidden") from exc
+        except MealRecordHistoryNotFoundError as exc:
             raise AIRevertTargetChanged() from exc
         except MealRecordHistoryError as exc:
+            if exc.code in {RECORD_OPERATION_EXPIRED_CODE, "operation_expired"}:
+                raise ai_revert_error("revert_expired") from exc
             if exc.code == RECORD_OPERATION_DEPENDENCY_EXISTS_CODE:
                 raise AIRevertDependencyExists() from exc
             if exc.code == RECORD_OPERATION_TARGET_CHANGED_CODE:

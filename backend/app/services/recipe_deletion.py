@@ -60,8 +60,7 @@ def food_has_history(db: Session, *, food_id: str) -> bool:
 
 def food_has_active_inventory(db: Session, *, food_id: str, family_id: str | None = None) -> bool:
     """Return True when a food still has active (remaining > 0) InventoryItem batches."""
-    from decimal import Decimal
-    from app.services.food_inventory import is_stale_m2_backfill_batch, lock_food_inventory_batches
+    from app.services.food_inventory import lock_food_inventory_batches
     from app.services.inventory_usage import remaining_quantity
 
     resolved_family_id = family_id
@@ -74,9 +73,6 @@ def food_has_active_inventory(db: Session, *, food_id: str, family_id: str | Non
             food_ids=[food_id],
         )
         if batches:
-            food = db.get(Food, food_id)
-            if food is not None and is_stale_m2_backfill_batch(food, batches):
-                return food.stock_quantity is not None and Decimal(str(food.stock_quantity)) > 0
             return any(remaining_quantity(item) > 0 for item in batches)
     return False
 

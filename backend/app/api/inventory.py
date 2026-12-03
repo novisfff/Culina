@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -9,10 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
 from app.core.enums import InventoryTargetType
+from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, Ingredient, InventoryItem
-from app.services.food_inventory import is_food_stock_managed, is_stale_m2_backfill_batch
+from app.services.food_inventory import is_food_stock_managed
 from app.services.ingredient_inventory_state import (
     PresenceStateRequiredError,
     presence_state_required_detail,
@@ -35,18 +37,18 @@ from app.schemas.inventory_overview import InventoryOverviewOut, InventoryOvervi
 from app.services.clock import today_for_family
 from app.services.inventory_expiry_actions import (
     InventoryStaleVersionError,
-    correct_inventory_expiry_date,
+    correct_inventory_expiry_date_response,
     dispose_expired_inventory_items,
     snooze_expiry_alerts,
 )
+from app.services.inventory_operation_locking import InventoryTargetNotFoundError
 from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError, conflict_detail
 
 from app.services.inventory_overview import build_inventory_overview
 from app.services.inventory_operations import (
-    consume_ingredient_inventory,
-    create_inventory_batch,
-    dispose_inventory_quantity,
-    require_inventory_item,
+    apply_inventory_quantity_operations,
+    create_inventory_batch_with_ledger,
+    dispose_inventory_batch_with_ledger,
 )
 from app.services.search.hybrid import hybrid_search as _default_hybrid_search
 from app.services.serializers import serialize_inventory_item
@@ -126,23 +128,22 @@ def _filter_visible_inventory_items(
         if item.target_type == InventoryTargetType.FOOD.value and item.food_id:
             food_rows_by_id.setdefault(item.food_id, []).append(item)
 
-    stale_food_ids: set[str] = set()
+    hidden_food_ids: set[str] = set()
     for food_id, food_rows in food_rows_by_id.items():
         food = food_rows[0].food
         if (
             food is None
             or food.family_id != family_id
             or not is_food_stock_managed(food)
-            or is_stale_m2_backfill_batch(food, food_rows)
         ):
-            stale_food_ids.add(food_id)
+            hidden_food_ids.add(food_id)
 
     visible: list[InventoryItem] = []
     for item in items:
         if item.family_id != family_id:
             continue
         if item.target_type == InventoryTargetType.FOOD.value:
-            if not item.food_id or item.food_id in stale_food_ids:
+            if not item.food_id or item.food_id in hidden_food_ids:
                 continue
             visible.append(item)
             continue
@@ -254,6 +255,12 @@ def list_inventory(
     return [serialize_inventory_item(item) for item in matched_items]
 
 
+def _reset_readonly_transaction(db: Session) -> None:
+    """Close get_current_auth's read-only transaction so MySQL REPEATABLE READ starts fresh."""
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+
+
 @router.post("/api/inventory", response_model=InventoryItemOut, status_code=status.HTTP_201_CREATED)
 def create_inventory_item(
     payload: CreateInventoryItemRequest,
@@ -261,19 +268,15 @@ def create_inventory_item(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    ingredient = db.scalar(
-        select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
-    )
-    if ingredient is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingredient not found")
-    if not tracks_quantity(ingredient):
-        raise _presence_state_required_http()
+    user_id = user.id
+    family_id = membership.family_id
+    _reset_readonly_transaction(db)
     try:
-        item = create_inventory_batch(
+        response_payload, _ledger = create_inventory_batch_with_ledger(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            ingredient=ingredient,
+            family_id=family_id,
+            user_id=user_id,
+            ingredient_id=payload.ingredient_id,
             quantity=Decimal(str(payload.quantity)) if payload.quantity is not None else None,
             unit=payload.unit,
             status=payload.status,
@@ -282,15 +285,23 @@ def create_inventory_item(
             storage_location=payload.storage_location,
             notes=payload.notes,
             low_stock_threshold=Decimal(str(payload.low_stock_threshold)),
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingredient not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _inventory_conflict_http(exc) from exc
     except PresenceStateRequiredError as exc:
+        db.rollback()
         raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
-    db.refresh(item)
-    db.refresh(item, attribute_names=["ingredient"])
-    return serialize_inventory_item(item)
+    return response_payload
 
 
 @router.post("/api/inventory/consume", response_model=ConsumeInventoryResponse)
@@ -300,31 +311,47 @@ def consume_inventory(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    ingredient = db.scalar(
-        select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
-    )
-    if ingredient is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingredient not found")
-    if not tracks_quantity(ingredient):
-        raise _presence_state_required_http()
-
+    user_id = user.id
+    family_id = membership.family_id
+    _reset_readonly_transaction(db)
+    effective_request_id = payload.client_request_id or f"rest-consume-{uuid4().hex}"
     try:
-        result = consume_ingredient_inventory(
+        ledger = apply_inventory_quantity_operations(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            ingredient=ingredient,
-            quantity=Decimal(str(payload.quantity)) if payload.quantity is not None else None,
-            unit=payload.unit,
-            today=today_for_family(membership.family_id),
+            family_id=family_id,
+            actor_user_id=user_id,
+            operations=[
+                {
+                    "operation_type": "consume",
+                    "ingredient_id": payload.ingredient_id,
+                    "inventory_item_id": None,
+                    "quantity": Decimal(str(payload.quantity)) if payload.quantity is not None else None,
+                    "unit": payload.unit,
+                    "allow_default_unit_fallback": False,
+                    "today": today_for_family(family_id),
+                }
+            ],
+            client_request_id=effective_request_id,
+            now=utcnow(),
+            reject_reverted_replay=True,
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingredient not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _inventory_conflict_http(exc) from exc
     except PresenceStateRequiredError as exc:
+        db.rollback()
         raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
+    result_ops = ((ledger.summary_json or {}).get("result_payload") or {}).get("operations") or []
+    result = result_ops[0]
     return {
-        "ingredient_id": ingredient.id,
+        "ingredient_id": result["ingredient_id"],
         "unit": result["unit"],
         "consumed_quantity": result["quantity"],
         "affected_item_ids": result["affected_item_ids"],
@@ -338,33 +365,33 @@ def dispose_inventory(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    _reset_readonly_transaction(db)
     try:
-        # Unlocked provisional load only to discover the parent ingredient id;
-        # dispose_inventory_quantity locks Ingredient then InventoryItem.
-        item = require_inventory_item(
+        result, _ledger = dispose_inventory_batch_with_ledger(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
+            user_id=user_id,
             inventory_item_id=payload.inventory_item_id,
-            for_update=False,
-        )
-        if item.ingredient is None:
-            db.refresh(item, attribute_names=["ingredient"])
-        _reject_presence_inventory_item(item)
-        result = dispose_inventory_quantity(
-            db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            item=item,
+            expected_row_version=payload.expected_row_version,
             quantity=Decimal(str(payload.quantity)) if payload.quantity is not None else None,
             unit=payload.unit,
             reason=payload.reason,
-            expected_row_version=payload.expected_row_version,
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="库存批次不存在或不属于当前家庭") from exc
     except InventoryConflictError as exc:
+        db.rollback()
         raise _inventory_conflict_http(exc) from exc
     except PresenceStateRequiredError as exc:
+        db.rollback()
         raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
     return {
@@ -428,36 +455,33 @@ def correct_inventory_item_expiry_date(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    actor_name = _actor_display_name(user)
+    _reset_readonly_transaction(db)
     try:
-        provisional = require_inventory_item(
+        response_payload = correct_inventory_expiry_date_response(
             db,
-            family_id=membership.family_id,
-            inventory_item_id=inventory_item_id,
-            for_update=False,
-        )
-        if provisional.target_type != InventoryTargetType.FOOD.value:
-            if provisional.ingredient is None and provisional.ingredient_id is not None:
-                db.refresh(provisional, attribute_names=["ingredient"])
-            _reject_presence_inventory_item(provisional)
-        item = correct_inventory_expiry_date(
-            db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            actor_display_name=_actor_display_name(user),
+            family_id=family_id,
+            user_id=user_id,
+            actor_display_name=actor_name,
             inventory_item_id=inventory_item_id,
             expiry_date=payload.expiry_date,
             expected_row_version=payload.expected_row_version,
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
     except InventoryStaleVersionError as exc:
+        db.rollback()
         raise _inventory_conflict_http(exc) from exc
     except PresenceStateRequiredError as exc:
+        db.rollback()
         raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
-    db.refresh(item)
-    db.refresh(item, attribute_names=["ingredient", "food"])
-    return serialize_inventory_item(item)
+    return response_payload
 
 
 @router.post("/api/inventory/dispose-expired", response_model=DisposeExpiredInventoryResponse)
@@ -467,36 +491,31 @@ def dispose_expired_inventory(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    if payload.food_id is not None:
-        food = db.scalar(
-            select(Food).where(Food.family_id == membership.family_id, Food.id == payload.food_id)
-        )
-        if food is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食物不存在或不属于当前家庭")
-    else:
-        ingredient = db.scalar(
-            select(Ingredient).where(Ingredient.family_id == membership.family_id, Ingredient.id == payload.ingredient_id)
-        )
-        if ingredient is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="食材不存在或不属于当前家庭")
-        if not tracks_quantity(ingredient):
-            raise _presence_state_required_http()
+    user_id = user.id
+    family_id = membership.family_id
+    actor_name = _actor_display_name(user)
+    _reset_readonly_transaction(db)
     try:
         result = dispose_expired_inventory_items(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            actor_display_name=_actor_display_name(user),
+            family_id=family_id,
+            user_id=user_id,
+            actor_display_name=actor_name,
             ingredient_id=payload.ingredient_id,
             food_id=payload.food_id,
             item_refs=payload.items,
-            today=today_for_family(membership.family_id),
+            today=today_for_family(family_id),
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
     except InventoryStaleVersionError as exc:
+        db.rollback()
         raise _inventory_conflict_http(exc) from exc
     except PresenceStateRequiredError as exc:
+        db.rollback()
         raise _presence_state_required_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_inventory_session(db)
     return result

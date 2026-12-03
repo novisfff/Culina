@@ -104,24 +104,31 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
                     "scene": "早餐",
                     "notes": "",
                     "routine_note": "",
-                    "stock_quantity": 2,
-                    "stock_unit": "盒",
-                    "storage_location": "冷藏",
+                    "default_unit": "盒",
+                    "default_storage": "冷藏",
                     "favorite": False,
                     "media_ids": [],
                 },
             )
             self.assertEqual(create_response.status_code, 201, create_response.text)
-            food_id = create_response.json()["id"]
+            food_created = create_response.json()
+            food_id = food_created["id"]
+            restock_response = self.client.post(
+                f"/api/foods/{food_id}/stock/restock",
+                json={
+                    "quantity": 2,
+                    "unit": "盒",
+                    "storage_location": "冷藏",
+                    "expected_row_version": food_created["row_version"],
+                },
+            )
+            self.assertEqual(restock_response.status_code, 200, restock_response.text)
 
             with self.SessionLocal() as db:
                 food = db.get(Food, food_id)
                 self.assertIsNotNone(food)
                 assert food is not None
                 confirmed_at = utcnow()
-                food.inventory_last_confirmed_at = confirmed_at
-                food.inventory_last_confirmed_by = self.user.id
-                food.inventory_confirmation_source = InventoryConfirmationSource.RECONCILIATION
                 batch = db.scalar(select(InventoryItem).where(InventoryItem.food_id == food_id))
                 self.assertIsNotNone(batch)
                 assert batch is not None
@@ -154,10 +161,8 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
                     "price": 18.9,
                     "rating": 4,
                     "repurchase": True,
-                    "expiry_date": "2026-06-01",
-                    "stock_quantity": 2,
-                    "stock_unit": "盒",
-                    "storage_location": "冷冻",
+                    "default_unit": "盒",
+                    "default_storage": "冷冻",
                     "favorite": True,
                     "media_ids": [],
                 },
@@ -168,20 +173,21 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
             self.assertEqual(food["suitable_meal_types"], ["lunch", "dinner"])
             self.assertEqual(food["purchase_source"], "楼下便利店")
             self.assertEqual(food["price"], 18.9)
-            self.assertEqual(food["stock_quantity"], 2)
+            self.assertIsNone(food["stock_quantity"])
+            self.assertEqual(food["default_unit"], "盒")
+            self.assertEqual(food["default_storage"], "冷冻")
             self.assertEqual(food["storage_location"], "冷冻")
 
-            invalid_stock_response = self.client.post(
-                "/api/foods",
+            invalid_restock_response = self.client.post(
+                f"/api/foods/{food['id']}/stock/restock",
                 json={
-                    **food,
-                    "name": "库存小数过多",
-                    "stock_quantity": 2.25,
-                    "media_ids": [],
+                    "quantity": 2.25,
+                    "unit": "盒",
+                    "expected_row_version": food["row_version"],
                 },
             )
-            self.assertEqual(invalid_stock_response.status_code, 400)
-            self.assertEqual(invalid_stock_response.json()["detail"], "剩余数量最多保留 1 位小数")
+            self.assertEqual(invalid_restock_response.status_code, 400)
+            self.assertEqual(invalid_restock_response.json()["detail"], "库存数量最多保留 1 位小数")
 
             update_response = self.client.patch(
                 f"/api/foods/{food['id']}",
@@ -191,7 +197,7 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
                     "name": "冷冻牛肉饭 Pro",
                     "rating": 5,
                     "repurchase": False,
-                    "storage_location": "冷藏",
+                    "default_storage": "冷藏",
                     "media_ids": [],
                 },
             )
@@ -199,6 +205,7 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
             self.assertEqual(update_response.json()["name"], "冷冻牛肉饭 Pro")
             self.assertEqual(update_response.json()["rating"], 5)
             self.assertFalse(update_response.json()["repurchase"])
+            self.assertEqual(update_response.json()["default_storage"], "冷藏")
             self.assertEqual(update_response.json()["storage_location"], "冷藏")
             updated_food = update_response.json()
 

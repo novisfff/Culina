@@ -1341,7 +1341,7 @@ def _load_food_business_signals(
         effective_expiry = (
             stock_summary.earliest_expiry_date
             if stock_summary is not None and stock_summary.has_batches
-            else food.expiry_date
+            else None
         )
         signals[("food", food.id)] = SearchBusinessSignals(
             availability=str(availability) if availability else None,
@@ -1449,9 +1449,7 @@ def _food_inventory_available(food: Food, *, stock_summary=None) -> bool | None:
         return None
     if stock_summary is not None and stock_summary.has_batches:
         return stock_summary.usable_quantity > 0
-    if food.stock_quantity is None:
-        return None
-    return food.stock_quantity > 0
+    return None
 
 
 def _target_meal_type_from_logged_types(logged_today: set[str]) -> str:

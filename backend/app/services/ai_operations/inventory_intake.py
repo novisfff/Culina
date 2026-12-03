@@ -235,11 +235,7 @@ def _ingredient_before(ingredient: Ingredient) -> dict[str, Any]:
 
 def _food_before(food: Food, *, stock_summary: FoodStockSummary | None = None) -> dict[str, Any]:
     food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
-    qty = (
-        stock_summary.total_quantity
-        if stock_summary is not None
-        else (Decimal(str(food.stock_quantity)) if food.stock_quantity is not None else None)
-    )
+    qty = stock_summary.total_quantity if stock_summary is not None else None
     unit = stock_summary.unit if stock_summary is not None else food_canonical_unit(food)
     storage = (
         stock_summary.primary_storage_location

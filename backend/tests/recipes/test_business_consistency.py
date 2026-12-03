@@ -2,7 +2,8 @@ from datetime import date
 from decimal import Decimal
 
 from app.ai.tools.draft_validation import normalize_meal_plan_draft
-from app.models.domain import Food, FoodPlanItem, MealLog, MealLogFood, Recipe, RecipeCookLog
+from app.core.enums import InventoryStatus, InventoryTargetType
+from app.models.domain import Food, FoodPlanItem, InventoryItem, MealLog, MealLogFood, Recipe, RecipeCookLog
 from app.services.ai_operations.meal_plans import execute_meal_plan_draft
 from app.services.recipe_recommendations import recipe_recommendation_usage_maps
 
@@ -11,13 +12,16 @@ from ._support import RecipeApiTestCase
 
 class BusinessConsistencyTestCase(RecipeApiTestCase):
     def create_stock_food(self, **overrides) -> dict:
+        stock_quantity = overrides.pop("stock_quantity", 2)
+        stock_unit = overrides.pop("stock_unit", "盒")
+        expiry_date_value = overrides.pop("expiry_date", "2026-11-10")
+        storage_location = overrides.pop("storage_location", "")
         payload = {
             "name": "早餐牛奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_quantity": 2,
-            "stock_unit": "盒",
-            "expiry_date": "2026-11-10",
+            "default_unit": stock_unit,
+            "default_storage": storage_location,
             "suitable_meal_types": ["breakfast"],
             "favorite": True,
             "media_ids": [],
@@ -25,7 +29,48 @@ class BusinessConsistencyTestCase(RecipeApiTestCase):
         payload.update(overrides)
         response = self.client.post("/api/foods", json=payload)
         self.assertEqual(response.status_code, 201, response.text)
-        return response.json()
+        food = response.json()
+        if stock_quantity is not None and Decimal(str(stock_quantity)) > 0:
+            restock_resp = self.client.post(
+                f"/api/foods/{food['id']}/stock/restock",
+                json={
+                    "quantity": float(stock_quantity),
+                    "unit": stock_unit or "盒",
+                    "expiry_date": expiry_date_value,
+                    "storage_location": storage_location,
+                    "expected_row_version": food["row_version"],
+                },
+            )
+            self.assertEqual(restock_resp.status_code, 200, restock_resp.text)
+            return restock_resp.json()
+        if stock_quantity is not None and Decimal(str(stock_quantity)) == 0:
+            with self.SessionLocal() as db:
+                db.add(
+                    InventoryItem(
+                        id=f"inv-zero-{food['id']}",
+                        family_id=self.family.id,
+                        target_type=InventoryTargetType.FOOD.value,
+                        ingredient_id=None,
+                        food_id=food["id"],
+                        quantity=Decimal("1"),
+                        consumed_quantity=Decimal("1"),
+                        disposed_quantity=Decimal("0"),
+                        unit=stock_unit or "盒",
+                        entered_quantity=Decimal("1"),
+                        entered_unit=stock_unit or "盒",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=date(2026, 11, 1),
+                        expiry_date=date.fromisoformat(expiry_date_value) if expiry_date_value else None,
+                        storage_location=storage_location,
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    )
+                )
+                db.commit()
+            refreshed_list = self.client.get("/api/foods")
+            self.assertEqual(refreshed_list.status_code, 200, refreshed_list.text)
+            return next(item for item in refreshed_list.json() if item["id"] == food["id"])
+        return food
 
     def create_plan(self, food_id: str) -> dict:
         response = self.client.post(

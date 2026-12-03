@@ -2790,6 +2790,17 @@
   font-size: 0.84rem;
 }
 
+.food-editor-focus-panel .workspace-inline-note {
+  grid-column: 1 / -1;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
 .food-editor-summary .workspace-rail-actions .solid-button,
 .food-editor-summary .workspace-rail-actions .ghost-button {
   display: inline-flex;

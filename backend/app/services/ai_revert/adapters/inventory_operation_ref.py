@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 
 from app.core.enums import (
     InventoryOperationChangeType,
@@ -18,20 +17,22 @@ from app.models.domain import (
     InventoryOperation,
     InventoryOperationLine,
 )
+from app.repos.inventory_operations import get_family_operation_with_lines
 from app.services.ai_auto_execution.policy_types import AICacheScope
 from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
     AIRevertTargetChanged,
+    ai_revert_error,
 )
 from app.services.ai_revert.types import AIRevertContext, AIRevertResult
 from app.services.inventory_operation_history import (
     InventoryOperationNotFoundError,
     InventoryOperationPermissionError,
     revert_inventory_operation,
-    snapshot_food_inventory,
     snapshot_inventory_state,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.inventory_versions import InventoryConflictError
 
 
@@ -55,20 +56,9 @@ def _changed_inventory_is_dependency(context: AIRevertContext, operation: Invent
             ):
                 return True
         elif line.entity_type == InventoryOperationEntityType.FOOD:
-            if (line.change_metadata or {}).get("role") == "collection_version_guard":
-                continue
-            food = context.db.scalar(
-                select(Food).where(
-                    Food.family_id == context.family_id,
-                    Food.id == line.entity_id,
-                )
-            )
-            if food is not None and _snapshot_fields_changed(
-                snapshot_food_inventory(food),
-                after,
-                fields=_FOOD_INVENTORY_FIELDS,
-            ):
-                return True
+            # Collection guard lines protect Food.row_version via InventoryOperation revert;
+            # legacy pre-M2-03 non-guard FOOD lines are rejected directly by revert_inventory_operation.
+            continue
         elif line.entity_type == InventoryOperationEntityType.NON_TRACKED_INGREDIENT_STATE:
             state = context.db.scalar(
                 select(IngredientInventoryState).where(
@@ -84,16 +74,6 @@ def _changed_inventory_is_dependency(context: AIRevertContext, operation: Invent
                 return True
     return False
 
-
-_FOOD_INVENTORY_FIELDS = (
-    "stock_quantity",
-    "stock_unit",
-    "storage_location",
-    "expiry_date",
-    "inventory_last_confirmed_at",
-    "inventory_last_confirmed_by",
-    "inventory_confirmation_source",
-)
 
 _PRESENCE_INVENTORY_FIELDS = (
     "availability_level",
@@ -151,15 +131,63 @@ def _later_inventory_operation_is_dependency(
     if not guarded_versions:
         return False
 
-    later_lines = context.db.scalars(
-        select(InventoryOperationLine)
+    entity_types = sorted(
+        {entity_type for entity_type, _ in guarded_versions},
+        key=lambda item: item.value,
+    )
+    entity_ids = sorted({entity_id for _, entity_id in guarded_versions})
+    # Filter by entity_type + entity_id in SQL; rely on monotonic entity
+    # row_version comparison below rather than applied_at timestamps so clock
+    # skew or concurrent start times never hide a real version dependency.
+    # Probe committed IDs on MySQL so concurrently committed ledgers after our
+    # outer Read View started are never missed under REPEATABLE READ.
+    id_stmt = (
+        select(InventoryOperationLine.id)
         .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
         .where(
             InventoryOperation.family_id == context.family_id,
             InventoryOperation.id != operation.id,
             InventoryOperation.status == InventoryOperationStatus.APPLIED,
+            InventoryOperationLine.entity_type.in_(entity_types),
+            InventoryOperationLine.entity_id.in_(entity_ids),
         )
     )
+    probed_ok, probed_ids = probe_committed_mysql_ids(context.db, id_stmt)
+    if probed_ok:
+        candidate_ids = sorted(
+            {
+                *(str(line_id) for line_id in context.db.scalars(id_stmt)),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return False
+        later_lines = list(
+            context.db.scalars(
+                select(InventoryOperationLine)
+                .where(InventoryOperationLine.id.in_(candidate_ids))
+                .order_by(InventoryOperationLine.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+    else:
+        later_lines = list(
+            context.db.scalars(
+                select(InventoryOperationLine)
+                .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
+                .where(
+                    InventoryOperation.family_id == context.family_id,
+                    InventoryOperation.id != operation.id,
+                    InventoryOperation.status == InventoryOperationStatus.APPLIED,
+                    InventoryOperationLine.entity_type.in_(entity_types),
+                    InventoryOperationLine.entity_id.in_(entity_ids),
+                )
+                .order_by(InventoryOperationLine.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
     for line in later_lines:
         expected_after = guarded_versions.get((line.entity_type, line.entity_id))
         if expected_after is None or line.before_row_version is None:
@@ -185,11 +213,14 @@ class InventoryOperationRefAdapter:
         ):
             raise AIRevertAdapterVersionUnsupported()
 
-        operation = context.db.scalar(
-            select(InventoryOperation).where(
-                InventoryOperation.family_id == context.family_id,
-                InventoryOperation.id == payload["inventory_operation_id"],
-            ).options(selectinload(InventoryOperation.lines))
+        # Lock and refresh InventoryOperation on the very first read (FOR UPDATE +
+        # populate_existing=True) so MySQL REPEATABLE READ never caches a stale
+        # APPLIED status ahead of revert_inventory_operation during concurrent reverts.
+        operation = get_family_operation_with_lines(
+            context.db,
+            family_id=context.family_id,
+            operation_id=payload["inventory_operation_id"],
+            for_update=True,
         )
         if operation is None:
             raise AIRevertTargetChanged()
@@ -203,14 +234,22 @@ class InventoryOperationRefAdapter:
                 operation_id=operation.id,
                 now=context.now,
             )
-        except (InventoryOperationNotFoundError, InventoryOperationPermissionError) as exc:
+        except InventoryOperationPermissionError as exc:
+            raise ai_revert_error("revert_forbidden") from exc
+        except InventoryOperationNotFoundError as exc:
             raise AIRevertTargetChanged() from exc
         except InventoryConflictError as exc:
+            if exc.code == "operation_expired":
+                raise ai_revert_error("revert_expired") from exc
             dependency_reasons = {
                 str(conflict.get("reason") or "")
                 for conflict in exc.conflicts
                 if isinstance(conflict, dict)
             }
+            if "legacy_food_stock_retired" in dependency_reasons:
+                raise AIRevertAdapterVersionUnsupported(
+                    "该成品库存历史记录属于旧版存储格式，已无法自动撤销"
+                ) from exc
             if (
                 exc.code == "food_has_history"
                 or "consumed_or_disposed" in dependency_reasons

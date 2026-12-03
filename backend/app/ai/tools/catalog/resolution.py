@@ -136,6 +136,7 @@ def _food_candidate(
 ) -> dict[str, Any]:
     from app.services.food_inventory import food_canonical_storage, food_canonical_unit
 
+    canonical_unit = food_canonical_unit(food)
     return {
         "id": food.id,
         "name": food.name,
@@ -143,8 +144,10 @@ def _food_candidate(
         "matchType": match_type,
         "matchReason": reasons,
         "rowVersion": row_version_int(food.row_version),
+        "defaultUnit": canonical_unit,
+        "supportedUnits": get_supported_units(canonical_unit, food.unit_conversions or []),
         "foodType": food.type.value if hasattr(food.type, "value") else str(food.type),
-        "stockUnit": food_canonical_unit(food),
+        "stockUnit": canonical_unit,
         "storageLocation": food_canonical_storage(food),
     }
 

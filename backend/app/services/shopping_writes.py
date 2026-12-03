@@ -134,7 +134,7 @@ def validate_shopping_quantity_and_unit(
         except ValueError as exc:
             raise ShoppingWriteValidationError(str(exc)) from exc
         resolved_quantity = normalize_food_stock_quantity(numeric_quantity)
-        default_unit = normalize_unit_label(food.default_unit) or normalize_unit_label(food.stock_unit)
+        default_unit = normalize_unit_label(food.default_unit)
         resolved_unit = normalized_unit or default_unit or "份"
         if not resolved_unit:
             raise ShoppingWriteValidationError("采购单位不能为空")
@@ -746,7 +746,7 @@ def update_shopping_item(
                 payload.unit
                 if "unit" in fields_set and payload.unit is not None
                 else (item.unit if not target_changed else None)
-            ) or food.stock_unit or "份"
+            ) or normalize_unit_label(food.default_unit) or "份"
             item.display_label = None
         else:
             if "quantity_mode" in fields_set and payload.quantity_mode is not None:

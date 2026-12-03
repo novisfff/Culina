@@ -115,7 +115,7 @@ def seed() -> Iterator[RevertSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -134,7 +134,7 @@ def seed() -> Iterator[RevertSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -153,7 +153,7 @@ def seed() -> Iterator[RevertSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -324,24 +324,21 @@ def test_revert_append_removes_only_operation_entries(seed: RevertSeed) -> None:
     operation_id = appended["operation"]["id"]
     meal_log_id = appended["meal_log"]["id"]
 
-    with seed.SessionLocal() as db:
-        later_entry = _add_family_entry(db, meal_log_id, seed.later_food_id)
-
     response = seed.client.post(f"/api/meal-logs/record-operations/{operation_id}/revert")
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "reverted"
     assert body["replayed"] is False
     assert body["meal_log"] is not None
-    # base create=1, append=2, later family entry=3, revert bump=4
-    assert body["meal_log"]["row_version"] == 4
+    # base create=1, append=2, revert bump=3
+    assert body["meal_log"]["row_version"] == 3
 
     with seed.SessionLocal() as db:
         remaining = _load_entry_ids(db, meal_log_id)
-        assert remaining == {before_entry_id, later_entry.id}
+        assert remaining == {before_entry_id}
         meal = db.get(MealLog, meal_log_id)
         assert meal is not None
-        assert int(meal.row_version) == 4
+        assert int(meal.row_version) == 3
 
 
 def test_revert_new_empty_meal_log_deletes_meal(seed: RevertSeed) -> None:
@@ -349,22 +346,6 @@ def test_revert_new_empty_meal_log_deletes_meal(seed: RevertSeed) -> None:
     operation_id = created["operation"]["id"]
     meal_log_id = created["meal_log"]["id"]
     created_food_id = created["created_foods"][0]["id"]
-
-    with seed.SessionLocal() as db:
-        photo = MediaAsset(
-            id="meal-photo-1",
-            family_id=seed.family_id,
-            name="meal.png",
-            url="/media/meal.png",
-            file_path="meal.png",
-            source=MediaSource.UPLOAD,
-            alt="meal",
-            entity_type="meal_log",
-            entity_id=meal_log_id,
-            created_by=seed.owner_id,
-        )
-        db.add(photo)
-        db.commit()
 
     response = seed.client.post(f"/api/meal-logs/record-operations/{operation_id}/revert")
     assert response.status_code == 200, response.text
@@ -376,10 +357,6 @@ def test_revert_new_empty_meal_log_deletes_meal(seed: RevertSeed) -> None:
     with seed.SessionLocal() as db:
         assert db.get(MealLog, meal_log_id) is None
         assert db.get(Food, created_food_id) is None
-        photo = db.get(MediaAsset, "meal-photo-1")
-        assert photo is not None
-        assert photo.entity_id is None
-        assert photo.entity_type is None
         jobs = list(
             db.scalars(
                 select(SearchIndexJob).where(
@@ -391,8 +368,34 @@ def test_revert_new_empty_meal_log_deletes_meal(seed: RevertSeed) -> None:
         )
         assert len(jobs) >= 1
 
+    # Attaching a new photo after recording is a subsequent dependency and must block REST revert.
+    created_with_photo = _record_new(seed, request_id="new-with-later-photo")
+    photo_meal_id = created_with_photo["meal_log"]["id"]
+    photo_op_id = created_with_photo["operation"]["id"]
+    with seed.SessionLocal() as db:
+        photo = MediaAsset(
+            id="meal-photo-1",
+            family_id=seed.family_id,
+            name="meal.png",
+            url="/media/meal.png",
+            file_path="meal.png",
+            source=MediaSource.UPLOAD,
+            alt="meal",
+            entity_type="meal_log",
+            entity_id=photo_meal_id,
+            created_by=seed.owner_id,
+        )
+        db.add(photo)
+        db.commit()
+    blocked = seed.client.post(f"/api/meal-logs/record-operations/{photo_op_id}/revert")
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["code"] == "meal_record_dependency_exists"
+    with seed.SessionLocal() as db:
+        assert db.get(MealLog, photo_meal_id) is not None
+        assert db.get(MediaAsset, "meal-photo-1").entity_id == photo_meal_id
 
-def test_revert_new_meal_with_later_family_entry_preserves_meal(seed: RevertSeed) -> None:
+
+def test_revert_new_meal_with_later_family_entry_rejected_by_pristine_guard(seed: RevertSeed) -> None:
     created = _record_new(seed, request_id="new-with-later", with_inline=False)
     operation_id = created["operation"]["id"]
     meal_log_id = created["meal_log"]["id"]
@@ -402,17 +405,12 @@ def test_revert_new_meal_with_later_family_entry_preserves_meal(seed: RevertSeed
         later = _add_family_entry(db, meal_log_id, seed.later_food_id)
 
     response = seed.client.post(f"/api/meal-logs/record-operations/{operation_id}/revert")
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["meal_log"] is not None
-    assert body["meal_log"]["id"] == meal_log_id
-    remaining_ids = {item["id"] for item in body["meal_log"]["food_entries"]}
-    assert remaining_ids == {later.id}
-    assert original_entry_id not in remaining_ids
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "meal_record_dependency_exists"
 
     with seed.SessionLocal() as db:
         assert db.get(MealLog, meal_log_id) is not None
-        assert _load_entry_ids(db, meal_log_id) == {later.id}
+        assert _load_entry_ids(db, meal_log_id) == {original_entry_id, later.id}
 
 
 def test_original_actor_and_owner_can_revert_member_denied(seed: RevertSeed) -> None:
@@ -534,7 +532,7 @@ def test_exact_15_minute_boundary_and_expired(seed: RevertSeed) -> None:
     assert expired.json()["detail"]["code"] == "record_operation_expired"
 
 
-def test_missing_effect_ids_still_succeed(seed: RevertSeed) -> None:
+def test_modified_effect_ids_rejected_by_pristine_guard(seed: RevertSeed) -> None:
     created = _record_new(seed, request_id="missing-effects", with_inline=False)
     operation_id = created["operation"]["id"]
     meal_log_id = created["meal_log"]["id"]
@@ -558,15 +556,13 @@ def test_missing_effect_ids_still_succeed(seed: RevertSeed) -> None:
         db.commit()
 
     response = seed.client.post(f"/api/meal-logs/record-operations/{operation_id}/revert")
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["status"] == "reverted"
-    assert body["meal_log"] is not None
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "meal_record_dependency_exists"
 
     with seed.SessionLocal() as db:
         assert db.get(MealLog, meal_log_id) is not None
         remaining = _load_entry_ids(db, meal_log_id)
-        assert len(remaining) == 1
+        assert remaining == {later.id}
 
 
 def test_revert_does_not_touch_inventory_plan_or_cooklog(seed: RevertSeed) -> None:
@@ -588,13 +584,18 @@ def test_revert_does_not_touch_inventory_plan_or_cooklog(seed: RevertSeed) -> No
 
 
 def test_repeated_revert_replays_stored_result_without_mutation(seed: RevertSeed) -> None:
-    created = _record_new(seed, request_id="replay-revert", with_inline=True)
-    operation_id = created["operation"]["id"]
-    meal_log_id = created["meal_log"]["id"]
-    created_food_id = created["created_foods"][0]["id"]
-
-    with seed.SessionLocal() as db:
-        later = _add_family_entry(db, meal_log_id, seed.later_food_id)
+    base = _record_new(seed, request_id="replay-revert-base", with_inline=False)
+    base_entry_id = base["meal_log"]["food_entries"][0]["id"]
+    appended = _record_append(
+        seed,
+        request_id="replay-revert",
+        meal_log_id=base["meal_log"]["id"],
+        expected_row_version=base["meal_log"]["row_version"],
+        with_inline=True,
+    )
+    operation_id = appended["operation"]["id"]
+    meal_log_id = appended["meal_log"]["id"]
+    created_food_id = appended["created_foods"][0]["id"]
 
     first = seed.client.post(f"/api/meal-logs/record-operations/{operation_id}/revert")
     assert first.status_code == 200, first.text
@@ -653,7 +654,7 @@ def test_repeated_revert_replays_stored_result_without_mutation(seed: RevertSeed
         assert meal.notes == "家人后来改了备注"
         assert int(meal.row_version) == meal_row_version
         assert _load_entry_ids(db, meal_log_id) == later_ids
-        assert later.id in later_ids
+        assert base_entry_id in later_ids
         assert int(
             db.scalar(
                 select(func.count()).select_from(ActivityLog).where(
@@ -698,7 +699,7 @@ def test_minimal_food_deleted_when_unreferenced(seed: RevertSeed) -> None:
 def test_edited_or_referenced_food_is_retained(seed: RevertSeed) -> None:
     cases = [
         ("favorite", lambda food: setattr(food, "favorite", True)),
-        ("stocked", lambda food: setattr(food, "stock_quantity", Decimal("1"))),
+        ("default_unit", lambda food: setattr(food, "default_unit", "盒")),
         ("notes", lambda food: setattr(food, "notes", "补充了描述")),
         ("row_version", lambda food: setattr(food, "row_version", 2)),
     ]

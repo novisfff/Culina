@@ -106,7 +106,7 @@ def execute_food_profile_draft(
             food_id=target_id,
             payload=food_in,
             before_update_check=_check_row_version,
-            preserve_ready_storage_when_blank=True,
+            preserve_ready_storage_when_blank=False,
             activity_summary=lambda food: f"AI 更新食物资料 {food.name}",
         )
     except FoodNotFoundError as exc:
@@ -149,6 +149,7 @@ def execute_food_profile_draft_receipt(context: DraftExecuteContext) -> DraftExe
         context.db,
         family_id=context.family_id,
         food=food,
+        current_read=True,
     )
     return DraftExecutionReceipt(
         business_entity=serialize_food(food, media_map, stock_summary=stock_summary),

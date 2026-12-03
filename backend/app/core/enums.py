@@ -78,6 +78,10 @@ class InventoryOperationType(str, Enum):
     SHOPPING_INTAKE = "shopping_intake"
     CONSUME = "consume"
     DISPOSE = "dispose"
+    BATCH_CREATE = "batch_create"
+    RESTOCK = "restock"
+    EXPIRY_ADJUST = "expiry_adjust"
+    ADJUSTMENT = "adjustment"
 
 
 class InventoryOperationStatus(str, Enum):
