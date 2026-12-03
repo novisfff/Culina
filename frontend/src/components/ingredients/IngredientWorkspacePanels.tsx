@@ -150,6 +150,7 @@ type CatalogPanelProps = {
   foodsReadError?: boolean;
   onRetryFoodsRead?: () => void;
   ingredientsReadError?: boolean;
+  inventoryReadError?: boolean;
   onRetryWorkspaceRead?: () => void;
   catalogSearchError?: boolean;
   onRetryCatalogSearch?: () => void;
@@ -252,9 +253,9 @@ export function IngredientCatalogPanel(props: CatalogPanelProps) {
           ) : null}
         </div>
       ) : null}
-      {props.ingredientsReadError && props.summariesCount > 0 ? (
+      {(props.ingredientsReadError || props.inventoryReadError) && props.summariesCount > 0 ? (
         <div className="dashboard-inline-feedback" role="alert">
-          <span>食材库刷新失败，当前显示上次已同步的内容。</span>
+          <span>食材或库存刷新失败，当前显示上次已同步的内容。</span>
           {props.onRetryWorkspaceRead ? (
             <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryWorkspaceRead}>
               重试加载
@@ -932,14 +933,52 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
           ) : null}
         </div>
         <div className="ingredients-inventory-overview-strip">
-          {props.inventoryStorageOverview.map((item) => (
+          {(props.inventoryQuickFilter === 'food' && unifiedContext
+            ? (() => {
+                const foodItems = unifiedContext.unifiedInventoryEntryItems.filter(
+                  (entry) => entry.source_type === 'food',
+                );
+                const storages: string[] = ['冷藏', '冷冻', '常温'];
+                for (const entry of foodItems) {
+                  const location = (entry.storage_location || '').trim();
+                  if (location && !storages.includes(location)) {
+                    storages.push(location);
+                  }
+                }
+                return storages.map((storage): InventoryStorageOverviewViewModel => {
+                  const items = foodItems.filter(
+                    (entry) => (entry.storage_location || '常温').trim() === storage,
+                  );
+                  const alertCount = items.filter((entry) => entry.tone === 'danger' || entry.tone === 'warning').length;
+                  const hasDanger = items.some((entry) => entry.tone === 'danger');
+                  const hasWarning = items.some((entry) => entry.tone === 'warning');
+                  return {
+                    key: storage,
+                    label: storage,
+                    ingredientCount: items.length,
+                    totalBatches: items.filter((entry) => !isPendingFoodStockItem(entry)).length,
+                    alertCount,
+                    tone: items.length === 0 ? 'muted' : hasDanger ? 'danger' : hasWarning ? 'warning' : 'stable',
+                    statusLabel:
+                      items.length === 0
+                        ? '这里还没有成品'
+                        : alertCount > 0
+                          ? `${alertCount} 条提醒需要处理`
+                          : items.some((entry) => !isPendingFoodStockItem(entry))
+                            ? '库存正常'
+                            : '建议补充库存',
+                  };
+                });
+              })()
+            : props.inventoryStorageOverview
+          ).map((item) => (
             <props.InventoryStorageOverviewCard
               key={item.key}
               item={item}
               active={props.inventoryStorageFocus === item.key}
               onSelect={() =>
                 props.onInventoryStorageFocusChange((current) =>
-                  current === item.key ? 'all' : (item.key as InventoryStorageFocus)
+                  current === item.key ? 'all' : item.key
                 )
               }
             />
@@ -1163,6 +1202,17 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
             </div>
           </div>
         </div>
+
+        {props.shoppingReadError && props.pendingShoppingCards.length > 0 ? (
+          <div className="dashboard-inline-feedback" role="alert">
+            <span>采购清单同步失败，当前展示上次已加载的内容。</span>
+            {props.onRetryWorkspaceRead ? (
+              <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryWorkspaceRead}>
+                重试加载
+              </ActionButton>
+            ) : null}
+          </div>
+        ) : null}
 
         {props.visiblePendingShoppingCards.length > 0 ? (
           <div className="ingredients-shopping-group-stack">

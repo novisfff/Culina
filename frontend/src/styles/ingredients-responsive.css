@@ -144,11 +144,15 @@
   }
 
   .ingredients-create-basic-section .ingredients-unit-option-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
     width: 100%;
     min-width: 0;
     max-width: 100%;
-    overflow-x: auto;
-    padding-bottom: 4px;
+    overflow: visible;
+    padding-bottom: 0;
   }
 
   .ingredients-create-basic-section .ingredients-unit-option-group .ui-option-chip {
@@ -556,15 +560,16 @@
   .mobile-ingredient-card-actions button,
   .mobile-ingredient-library-actions button,
   .mobile-ingredient-shopping-card-action {
-    min-height: 42px;
+    min-height: var(--tap-min, 44px);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 7px;
+    padding-inline: 6px;
     border: 1px solid rgba(226, 205, 189, 0.88);
     border-radius: 14px;
     font: inherit;
-    font-size: 0.86rem;
+    font-size: 0.84rem;
     font-weight: 900;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -852,11 +857,30 @@
     white-space: nowrap;
   }
 
+  .mobile-ingredient-library-card .mobile-ingredient-meta-row {
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 0;
+    gap: 5px;
+  }
+
+  .mobile-ingredient-library-card .mobile-ingredient-meta-row span {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .mobile-ingredient-card-actions,
   .mobile-ingredient-library-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 7px;
+  }
+
+  .mobile-ingredient-library-actions button {
+    padding-inline: 4px;
+    font-size: 0.8rem;
   }
 
   .mobile-ingredient-card-actions .mobile-ingredient-primary.compact {
@@ -964,7 +988,7 @@
 
   .mobile-ingredient-inventory-status-filter .ui-option-chip {
     min-width: 0;
-    min-height: 42px;
+    min-height: var(--tap-min, 44px);
     justify-content: center;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1482,7 +1506,7 @@
 
   .mobile-ingredient-shopping-drawer-actions button.primary {
     grid-column: 1 / -1;
-    min-height: var(--tap-large, 48px);
+    min-height: var(--control-height-touch);
     border-color: transparent;
     border-radius: var(--radius-sm);
     background: linear-gradient(180deg, #df7838, #d96a2f);
@@ -1490,6 +1514,10 @@
     box-shadow: 0 12px 24px rgba(211, 101, 43, 0.2);
     font-size: 0.96rem;
     font-weight: 900;
+  }
+
+  .mobile-ingredient-shopping-drawer-actions button:not(.primary):last-child:nth-child(even) {
+    grid-column: 1 / -1;
   }
 
   .mobile-ingredient-shopping-drawer-actions button.danger {
@@ -1673,8 +1701,8 @@
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-header-side {
-    order: 3;
-    gap: 16px;
+    order: 2;
+    gap: 12px;
     justify-items: stretch;
   }
 
@@ -1763,6 +1791,10 @@
     color: #6c5d53;
   }
 
+  .mobile-ingredient-detail-popover-panel .ingredient-detail-primary-actions:not(:has(.ingredient-detail-consume-action)) :is(.ingredient-detail-shopping-action, .ingredient-detail-edit-action) {
+    grid-column: span 3;
+  }
+
   .mobile-ingredient-detail-popover-panel .ingredient-detail-primary-actions .solid-button,
   .mobile-ingredient-detail-popover-panel .ingredient-detail-primary-actions .ghost-button,
   .mobile-ingredient-detail-popover-panel .ingredient-detail-primary-actions .tertiary-button {
@@ -1785,6 +1817,10 @@
     display: none;
   }
 
+  .mobile-ingredient-detail-popover-panel .ingredient-detail-alert-banner {
+    order: 3;
+  }
+
   .mobile-ingredient-detail-popover-panel .ingredient-detail-alert-banner-head {
     flex-wrap: wrap;
     gap: 10px;
@@ -1796,21 +1832,27 @@
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-hero {
-    order: 2;
     display: contents;
   }
 
+  .mobile-ingredient-detail-popover-panel .ingredient-detail-cover-frame {
+    order: 1;
+  }
+
   .mobile-ingredient-detail-popover-panel .ingredient-detail-cover {
-    order: 2;
     height: auto;
     min-height: 0;
     aspect-ratio: 2 / 1;
-    border-radius: 16px;
-    box-shadow: 0 10px 24px rgba(74, 54, 40, 0.08);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-copy {
     display: contents;
+  }
+
+  .mobile-ingredient-detail-popover-panel .ingredient-detail-note-card {
+    order: 5;
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-copy > h3 {
@@ -1818,15 +1860,10 @@
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-metric-grid {
-    order: 3;
+    order: 4;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-  }
-
-  .mobile-ingredient-detail-popover-panel .ingredient-detail-metric {
-    padding: 10px 12px;
-    border-radius: var(--radius-sm);
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-mobile-decision-card {
@@ -1917,15 +1954,15 @@
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-metric {
-    min-height: 86px;
+    min-height: 68px;
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "label"
       "value";
-    gap: 8px;
-    padding: 16px 14px;
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.82);
+    gap: 6px;
+    padding: 12px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
     text-align: center;
   }
 
@@ -1935,18 +1972,18 @@
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-metric span:not(.ingredient-detail-metric-icon) {
     justify-self: center;
-    color: #9a887d;
-    font-size: 0.86rem;
-    font-weight: 900;
+    color: var(--text-faint);
+    font-size: var(--text-sm);
+    font-weight: 700;
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-metric strong {
     justify-self: center;
-    font-size: 1.1rem;
+    font-size: var(--text-base);
   }
 
   .mobile-ingredient-detail-popover-panel .ingredient-detail-grid {
-    order: 5;
+    order: 6;
     grid-template-columns: 1fr;
     gap: 12px;
   }
@@ -2157,17 +2194,5 @@
 
   #mobile-ingredient-priority .mobile-ingredient-card-actions {
     gap: var(--space-1);
-  }
-}
-
-@keyframes mobileIngredientDetailDrop {
-  from {
-    opacity: 0;
-    transform: translateY(-18px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
   }
 }

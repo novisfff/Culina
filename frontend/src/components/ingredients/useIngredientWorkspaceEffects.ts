@@ -25,6 +25,7 @@ type UseIngredientWorkspaceEffectsArgs = {
   catalogCategories: string[];
   setCatalogCategoryFilter: Dispatch<SetStateAction<'all' | string>>;
   activePanel: 'catalog' | 'inventory' | 'shopping';
+  isPhoneViewport?: boolean;
   catalogMeasureRef: RefObject<HTMLDivElement>;
   maxCatalogItems: number;
   setCatalogColumns: Dispatch<SetStateAction<number>>;
@@ -104,7 +105,7 @@ export function useIngredientWorkspaceEffects(args: UseIngredientWorkspaceEffect
   ]);
 
   useEffect(() => {
-    if (args.activePanel !== 'catalog' || args.workspaceView !== 'hub') {
+    if (args.isPhoneViewport || args.activePanel !== 'catalog' || args.workspaceView !== 'hub') {
       return;
     }
 
@@ -167,6 +168,7 @@ export function useIngredientWorkspaceEffects(args: UseIngredientWorkspaceEffect
       observer.disconnect();
     };
   }, [
+    args.isPhoneViewport,
     args.activePanel,
     args.workspaceView,
     args.maxCatalogItems,

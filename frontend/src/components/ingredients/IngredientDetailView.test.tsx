@@ -241,5 +241,123 @@ describe('IngredientDetailView', () => {
       lowChip!.click();
     });
     expect(onUpdatePresenceAvailability).toHaveBeenCalledWith('low');
+
+    // Clicking the already-selected presence availability chip should not fire a duplicate write
+    const sufficientChip = Array.from(container.querySelectorAll<HTMLButtonElement>('.ingredient-detail-presence-switcher [role="radio"]'))
+      .find((el) => el.textContent?.includes('充足'));
+    await act(async () => {
+      sufficientChip!.click();
+    });
+    expect(onUpdatePresenceAvailability).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps unconfirmed presence switcher unselected and aligns batch expiry action with actionable status', async () => {
+    const onHandleAlert = vi.fn();
+    const today = new Date();
+    const inThreeDays = new Date(today.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const nextYear = new Date(today.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const summary: IngredientSummaryViewModel = {
+      ingredient: {
+        id: 'ingredient-pepper',
+        family_id: 'family-1',
+        name: '黑胡椒',
+        category: '调味料',
+        default_unit: '瓶',
+        unit_conversions: [],
+        quantity_tracking_mode: 'not_track_quantity',
+        default_storage: '常温',
+        default_expiry_mode: 'none',
+        default_expiry_days: null,
+        default_low_stock_threshold: null,
+        notes: '',
+        image: null,
+        created_at: '2026-03-01T00:00:00Z',
+        updated_at: '2026-03-01T00:00:00Z',
+        row_version: 1,
+      },
+      inventoryItems: [
+        {
+          id: 'inv-upcoming-fresh',
+          family_id: 'family-1',
+          ingredient_id: 'ingredient-pepper',
+          ingredient_name: '黑胡椒',
+          quantity: 1,
+          remaining_quantity: 1,
+          unit: '瓶',
+          status: 'fresh',
+          purchase_date: '2026-03-01',
+          expiry_date: inThreeDays,
+          storage_location: '常温',
+          notes: '',
+          low_stock_threshold: 0,
+          created_at: '2026-03-01T00:00:00Z',
+          updated_at: '2026-03-01T00:00:00Z',
+          row_version: 1,
+        },
+        {
+          id: 'inv-snoozed-expiring',
+          family_id: 'family-1',
+          ingredient_id: 'ingredient-pepper',
+          ingredient_name: '黑胡椒',
+          quantity: 1,
+          remaining_quantity: 1,
+          unit: '瓶',
+          status: 'expiring',
+          purchase_date: '2026-03-01',
+          expiry_date: inThreeDays,
+          expiry_alert_snoozed_until: nextYear,
+          storage_location: '常温',
+          notes: '',
+          low_stock_threshold: 0,
+          created_at: '2026-03-01T00:00:00Z',
+          updated_at: '2026-03-01T00:00:00Z',
+          row_version: 1,
+        },
+      ],
+      availableInventoryItems: [],
+      inventoryState: null,
+      alerts: [],
+      quantitySummaries: [],
+      hasMultipleUnits: false,
+      primaryStorage: '常温',
+      storageLocations: ['常温'],
+      recipeReferences: [],
+      latestPurchaseDate: null,
+      latestUpdatedAt: '2026-03-01T00:00:00Z',
+      confirmationStatus: 'never_confirmed',
+      confirmationLabel: '从未确认',
+      confirmationTone: 'neutral',
+      lastConfirmedAt: null,
+    };
+
+    await act(async () => {
+      root.render(
+        <IngredientDetailView
+          activePanelBackLabel="返回食材库"
+          detailStorageLabel="常温"
+          detailMetricItems={[]}
+          selectedIngredient={summary}
+          recipes={[]}
+          goBackToWorkspace={() => undefined}
+          openInventoryOverlay={() => undefined}
+          openConsumeOverlay={() => undefined}
+          openShoppingOverlay={() => undefined}
+          openEditView={() => undefined}
+          onHandleAlert={onHandleAlert}
+          onUpdatePresenceAvailability={vi.fn(async () => undefined)}
+          renderIcon={() => null}
+          formatExpiryRuleLabel={() => '不设到期'}
+          formatLowStockRuleLabel={() => '仅记有无'}
+        />
+      );
+    });
+
+    // Unconfirmed state must not highlight 用完
+    const checkedRadios = container.querySelectorAll('.ingredient-detail-presence-switcher [role="radio"][aria-checked="true"]');
+    expect(checkedRadios.length).toBe(0);
+
+    // Only the non-snoozed upcoming batch shows 处理到期批次 (not the snoozed one)
+    const expiryBtns = container.querySelectorAll('.inventory-card-handle-expiry-btn');
+    expect(expiryBtns.length).toBe(1);
   });
 });

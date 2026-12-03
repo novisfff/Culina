@@ -276,6 +276,7 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
   }
 
   function openInventoryOverlay(ingredientId?: string, quantity = '1') {
+    const safeIngredientId = typeof ingredientId === 'string' && ingredientId ? ingredientId : undefined;
     if (args.ingredientOptions.length === 0) {
       clearInventoryActionSelection();
       args.onRequireCreate();
@@ -285,9 +286,9 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
     setEditingShoppingItemRowVersion(null);
     clearInventoryActionSelection();
     setInventoryForm(
-      buildInventoryForm(args.ingredientOptions, ingredientId, {
+      buildInventoryForm(args.ingredientOptions, safeIngredientId, {
         quantity,
-        ingredientLocked: Boolean(ingredientId),
+        ingredientLocked: Boolean(safeIngredientId),
       })
     );
     setInventoryAdvancedOpen(false);

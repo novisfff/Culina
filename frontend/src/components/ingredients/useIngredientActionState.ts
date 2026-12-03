@@ -1,16 +1,19 @@
-import type { Dispatch, FormEvent, SetStateAction } from 'react';
+import type { Dispatch, FormEvent, MutableRefObject, SetStateAction } from 'react';
 import type {
   ConsumeInventoryResponse,
   CorrectInventoryExpiryDateRequest,
+  CorrectStateExpiryDateRequest,
   DisposeExpiredInventoryRequest,
   DisposeExpiredInventoryResponse,
   Food,
   Ingredient,
   IngredientInventoryState,
   InventoryItem,
+  SetInventoryStateAbsentRequest,
   ShoppingListItem,
   SnoozeExpiryAlertsRequest,
   SnoozeExpiryAlertsResponse,
+  SnoozeStateExpiryAlertRequest,
   UpsertIngredientInventoryStateRequest,
   VersionedInventoryItemRef,
 } from '../../api/types';
@@ -76,6 +79,18 @@ type UseIngredientActionStateArgs = {
     ingredientId: string,
     payload: UpsertIngredientInventoryStateRequest,
   ) => Promise<IngredientInventoryState>;
+  snoozeStateExpiryAlert?: (
+    ingredientId: string,
+    payload: SnoozeStateExpiryAlertRequest,
+  ) => Promise<unknown>;
+  correctStateExpiryDate?: (
+    ingredientId: string,
+    payload: CorrectStateExpiryDateRequest,
+  ) => Promise<unknown>;
+  setInventoryStateAbsent?: (
+    ingredientId: string,
+    payload: SetInventoryStateAbsentRequest,
+  ) => Promise<unknown>;
   consumeInventory: (payload: {
     ingredient_id: string;
     quantity?: number | null;
@@ -117,6 +132,10 @@ type UseIngredientActionStateArgs = {
   }) => Promise<ShoppingListItem>;
   showNotice: (notice: { tone: NoticeTone; title: string; message: string }) => void;
   resolveErrorMessage: (reason: unknown, fallback: string) => string;
+  isSubmittingShopping?: boolean;
+  isCreatingInventory?: boolean;
+  isConsumingInventory?: boolean;
+  inFlightSubmissionsRef?: MutableRefObject<{ shopping: boolean; inventory: boolean; consume: boolean }>;
 };
 
 function messageOf(reason: unknown, fallback: string) {
@@ -127,8 +146,15 @@ function messageOf(reason: unknown, fallback: string) {
 }
 
 export function useIngredientActionState(args: UseIngredientActionStateArgs) {
+  const localLocks = { shopping: false, inventory: false, consume: false };
+  const getLocks = () => args.inFlightSubmissionsRef?.current ?? localLocks;
+
   async function submitShopping(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const locks = getLocks();
+    if (args.isSubmittingShopping || locks.shopping) {
+      return;
+    }
     args.setOverlayFormError?.(null);
     const resolution = resolveShoppingFormSubmission({
       form: args.shoppingForm,
@@ -144,6 +170,7 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       });
       return;
     }
+    locks.shopping = true;
     try {
       const payload = resolution.payload satisfies Parameters<typeof args.createShoppingItem>[0];
       if (args.editingShoppingItemId) {
@@ -177,11 +204,17 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
         title: args.editingShoppingItemId ? '修改待买内容失败' : '加入采购清单失败',
         message,
       });
+    } finally {
+      locks.shopping = false;
     }
   }
 
   async function submitInventory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const locks = getLocks();
+    if (args.isCreatingInventory || locks.inventory) {
+      return;
+    }
     args.setOverlayFormError?.(null);
     if (!args.inventoryForm.ingredientId) {
       const message = '先选择这次补充的食材，再保存库存。';
@@ -221,6 +254,7 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       args.showNotice({ tone: 'warning', title: '缺少到期日', message });
       return;
     }
+    locks.inventory = true;
     try {
       // Ordinary manual restock only. Shopping-origin writes must use shared shopping intake.
       // Presence ingredients use State PUT; exact ingredients keep InventoryItem POST.
@@ -261,11 +295,17 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       const message = args.resolveErrorMessage(reason, '保存库存失败');
       args.setOverlayFormError?.(message);
       args.showNotice({ tone: 'danger', title: '保存库存失败', message });
+    } finally {
+      locks.inventory = false;
     }
   }
 
   async function submitConsume(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const locks = getLocks();
+    if (args.isConsumingInventory || locks.consume) {
+      return;
+    }
     args.setOverlayFormError?.(null);
     if (!args.consumeForm.ingredientId) {
       const message = '先确认要记录哪种食材。';
@@ -320,6 +360,7 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       return;
     }
 
+    locks.consume = true;
     try {
       await args.consumeInventory({
         ingredient_id: args.consumeForm.ingredientId,
@@ -333,6 +374,8 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       const message = args.resolveErrorMessage(reason, '记录用量失败');
       args.setOverlayFormError?.(message);
       args.showNotice({ tone: 'danger', title: '记录用量失败', message });
+    } finally {
+      locks.consume = false;
     }
   }
 
@@ -465,8 +508,9 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       });
       return;
     }
+    const presenceOnly = group.targetKind === 'ingredient_inventory_state';
     if (items.length === 0) {
-      args.setInventoryActionError('请先选择要丢弃的过期库存。');
+      args.setInventoryActionError(presenceOnly ? '请先确认这份食材是否有库存。' : '请先选择要丢弃的过期库存。');
       return;
     }
 
@@ -478,9 +522,19 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       ingredientId: group.ingredientId,
       isFood,
       targetName,
-      failureTitle: '处理过期库存失败',
-      mutate: () =>
-        isFood
+      failureTitle: presenceOnly ? '更新库存状态失败' : '处理过期库存失败',
+      mutate: () => {
+        if (presenceOnly) {
+          const target = group.batches[0]?.target;
+          if (!target || target.targetKind !== 'ingredient_inventory_state' || !args.setInventoryStateAbsent) {
+            throw new Error('库存状态不可用');
+          }
+          return args.setInventoryStateAbsent(group.ingredientId, {
+            state_id: target.stateId,
+            expected_row_version: target.expectedRowVersion,
+          });
+        }
+        return isFood
           ? args.disposeExpiredInventory({
               food_id: targetId,
               items,
@@ -488,7 +542,8 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
           : args.disposeExpiredInventory({
               ingredient_id: group.ingredientId,
               items,
-            }),
+            });
+      },
     });
   }
 
@@ -513,6 +568,7 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       return;
     }
 
+    const presenceOnly = group.targetKind === 'ingredient_inventory_state';
     const isFood = getActionGroupTargetType(group) === 'food';
     const targetId = getActionGroupTargetId(group);
     const targetName = getActionGroupTargetName(group);
@@ -522,8 +578,20 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       isFood,
       targetName,
       failureTitle: snoozeArgs.action === 'retain_expired' ? '暂时保留失败' : '稍后提醒失败',
-      mutate: () =>
-        isFood
+      mutate: () => {
+        if (presenceOnly) {
+          const target = group.batches[0]?.target;
+          if (!target || target.targetKind !== 'ingredient_inventory_state' || !args.snoozeStateExpiryAlert) {
+            throw new Error('库存状态不可用');
+          }
+          return args.snoozeStateExpiryAlert(group.ingredientId, {
+            action: snoozeArgs.action,
+            state_id: target.stateId,
+            expected_row_version: target.expectedRowVersion,
+            snoozed_until: snoozeArgs.snoozedUntil,
+          });
+        }
+        return isFood
           ? args.snoozeInventoryExpiryAlerts({
               action: snoozeArgs.action,
               food_id: targetId,
@@ -535,7 +603,8 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
               ingredient_id: group.ingredientId,
               items: snoozeArgs.items,
               snoozed_until: snoozeArgs.snoozedUntil,
-            }),
+            });
+      },
     });
   }
 
@@ -554,6 +623,7 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       return;
     }
 
+    const presenceOnly = group.targetKind === 'ingredient_inventory_state';
     const isFood = getActionGroupTargetType(group) === 'food';
     const targetName = getActionGroupTargetName(group);
     await runInventoryMutation({
@@ -562,11 +632,24 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       isFood,
       targetName,
       failureTitle: '更正到期日失败',
-      mutate: () =>
-        args.correctInventoryExpiryDate(correctArgs.inventoryItemId, {
+      mutate: () => {
+        if (presenceOnly) {
+          const batch = group.batches.find((item) => item.inventoryItemId === correctArgs.inventoryItemId) ?? group.batches[0];
+          const target = batch?.target;
+          if (!target || target.targetKind !== 'ingredient_inventory_state' || !args.correctStateExpiryDate) {
+            throw new Error('库存状态不可用');
+          }
+          return args.correctStateExpiryDate(group.ingredientId, {
+            state_id: target.stateId,
+            expected_row_version: target.expectedRowVersion,
+            expiry_date: correctArgs.expiryDate,
+          });
+        }
+        return args.correctInventoryExpiryDate(correctArgs.inventoryItemId, {
           expiry_date: correctArgs.expiryDate,
           expected_row_version: correctArgs.expectedRowVersion,
-        }),
+        });
+      },
     });
   }
 

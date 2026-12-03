@@ -54,14 +54,24 @@ export function useIngredientWorkspaceSearch(args: Args) {
       setAppliedCatalogResults([]);
       return;
     }
+    if (catalogSearchValue && catalogSearchQuery.isError) {
+      setAppliedCatalogSearch(catalogSearchValue);
+      setAppliedCatalogResults([]);
+      return;
+    }
     if (catalogSearchValue && !catalogSearchQuery.isPlaceholderData && catalogSearchQuery.data) {
       setAppliedCatalogSearch(catalogSearchValue);
       setAppliedCatalogResults(catalogSearchQuery.data);
     }
-  }, [catalogSearchQuery.data, catalogSearchQuery.isPlaceholderData, catalogSearchValue, normalizedCatalogSearch]);
+  }, [catalogSearchQuery.data, catalogSearchQuery.isError, catalogSearchQuery.isPlaceholderData, catalogSearchValue, normalizedCatalogSearch]);
   useEffect(() => {
     if (!normalizedInventorySearch) {
       setAppliedInventorySearch('');
+      setAppliedInventoryResults([]);
+      return;
+    }
+    if (inventorySearchValue && inventorySearchQuery.isError) {
+      setAppliedInventorySearch(inventorySearchValue);
       setAppliedInventoryResults([]);
       return;
     }
@@ -69,7 +79,7 @@ export function useIngredientWorkspaceSearch(args: Args) {
       setAppliedInventorySearch(inventorySearchValue);
       setAppliedInventoryResults(inventorySearchQuery.data);
     }
-  }, [inventorySearchQuery.data, inventorySearchQuery.isPlaceholderData, inventorySearchValue, normalizedInventorySearch]);
+  }, [inventorySearchQuery.data, inventorySearchQuery.isError, inventorySearchQuery.isPlaceholderData, inventorySearchValue, normalizedInventorySearch]);
   const inventorySearchMatchedIngredientIds = useMemo(
     () =>
       appliedInventorySearch

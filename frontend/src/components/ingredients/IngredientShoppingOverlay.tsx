@@ -286,7 +286,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
                   {props.selectedShoppingFood
                     ? '成品买回后可以补充到库存。'
                     : props.selectedShoppingIngredient
-                      ? '默认使用食材单位，其他常用单位可以在上方切换。'
+                      ? '默认使用食材单位，支持随时切换其他常用单位。'
                       : '其他采购默认按 1 份记录，你可以根据需要修改数量和单位。'}
                 </p>
               </section>

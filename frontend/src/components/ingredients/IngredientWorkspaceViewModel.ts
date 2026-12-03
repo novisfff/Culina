@@ -87,7 +87,7 @@ export function buildIngredientInventoryViewModel(args: {
   const filteredInventorySummaries = searchFilter(sourceSummaries, args.search, args.searchMatchedIngredientIds);
   const focusedInventorySummaries = args.storageFocus === 'all'
     ? filteredInventorySummaries
-    : filteredInventorySummaries.filter((item) => item.primaryStorage === args.storageFocus);
+    : filteredInventorySummaries.filter((item) => (item.primaryStorage || '').trim() === args.storageFocus);
   const inventoryGroups = buildStorageGroups(focusedInventorySummaries).map((group) => ({
     ...group,
     items: args.sortMode === 'expiry' ? sortInventorySummariesByExpiry(group.items) : group.items,

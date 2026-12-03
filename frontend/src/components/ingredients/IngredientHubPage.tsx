@@ -115,6 +115,7 @@ export type IngredientHubPageProps = {
   pendingShoppingCount: number;
   summariesCount: number;
   catalogSearch: string;
+  appliedCatalogSearch?: string;
   setCatalogSearch: (value: string) => void;
   mobileIngredientFilter: MobileIngredientFilter;
   setMobileIngredientFilter: (value: MobileIngredientFilter) => void;
@@ -344,6 +345,7 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         foodsReadError={props.foodsReadError}
         onRetryFoodsRead={props.onRetryFoodsRead}
         ingredientsReadError={props.ingredientsReadError}
+        inventoryReadError={props.inventoryReadError}
         onRetryWorkspaceRead={props.onRetryWorkspaceRead}
         catalogSearchError={props.catalogSearchError}
         onRetryCatalogSearch={props.onRetryCatalogSearch}
@@ -448,6 +450,7 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
                 pendingShoppingCount={props.pendingShoppingCount}
                 summariesCount={props.summariesCount}
                 catalogSearch={props.catalogSearch}
+                appliedCatalogSearch={props.appliedCatalogSearch}
                 setCatalogSearch={props.setCatalogSearch}
                 mobileIngredientFilter={props.mobileIngredientFilter}
                 setMobileIngredientFilter={props.setMobileIngredientFilter}
@@ -493,6 +496,7 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
                 openFoodStockEditor={props.openFoodStockEditor}
                 openFoodShopping={props.openFoodShopping}
                 onDeleteShoppingItem={props.onDeleteShoppingItem}
+                onShoppingActionError={props.onShoppingActionError}
                 buildPriorityStatus={props.buildPriorityStatus}
                 buildCatalogStatus={props.buildCatalogStatus}
                 buildInventorySummaryLine={props.buildInventorySummaryLine}
@@ -528,6 +532,7 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         }
         confirmLabel="确认删除"
         cancelLabel="保留"
+        closeLabel="关闭"
         tone="danger"
         isSubmitting={Boolean(props.isUpdatingShopping)}
         rootClassName="ingredient-workspace-overlay-root"

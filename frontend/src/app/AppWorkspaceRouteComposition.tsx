@@ -33,7 +33,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
     ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation,
     updateIngredientMutation, transitionIngredientTrackingModeMutation, createInventoryMutation,
-    upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation,
+    upsertInventoryStateMutation, snoozeStateExpiryAlertMutation, correctStateExpiryDateMutation,
+    setInventoryStateAbsentMutation, consumeInventoryMutation, disposeExpiredInventoryMutation,
     snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation,
     mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations,
     dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions,
@@ -385,12 +386,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               onRetryFoodsRead={() => {
                 void foodsQuery?.refetch();
               }}
-              ingredientsReadError={Boolean(ingredientsQuery?.isError && ingredientsQuery?.data === undefined)}
+              ingredientsReadError={Boolean(ingredientsQuery?.isError)}
               inventoryReadError={Boolean(
-                (inventoryQuery?.isError && inventoryQuery?.data === undefined) ||
-                (inventoryStatesQuery?.isError && inventoryStatesQuery?.data === undefined),
+                inventoryQuery?.isError || inventoryStatesQuery?.isError,
               )}
-              shoppingReadError={Boolean(shoppingQuery?.isError && shoppingQuery?.data === undefined)}
+              shoppingReadError={Boolean(shoppingQuery?.isError)}
               onRetryWorkspaceRead={() => {
                 if (ingredientsQuery?.isError) void ingredientsQuery.refetch();
                 if (inventoryQuery?.isError) void inventoryQuery.refetch();
@@ -440,6 +440,15 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               upsertInventoryState={(ingredientId, payload) =>
                 upsertInventoryStateMutation.mutateAsync({ ingredientId, payload })
               }
+              snoozeStateExpiryAlert={(ingredientId, payload) =>
+                snoozeStateExpiryAlertMutation.mutateAsync({ ingredientId, payload })
+              }
+              correctStateExpiryDate={(ingredientId, payload) =>
+                correctStateExpiryDateMutation.mutateAsync({ ingredientId, payload })
+              }
+              setInventoryStateAbsent={(ingredientId, payload) =>
+                setInventoryStateAbsentMutation.mutateAsync({ ingredientId, payload })
+              }
               consumeInventory={(payload) => consumeInventoryMutation.mutateAsync(payload)}
               disposeExpiredInventory={(payload) => disposeExpiredInventoryMutation.mutateAsync(payload)}
               snoozeInventoryExpiryAlerts={(payload) => snoozeInventoryExpiryAlertsMutation.mutateAsync(payload)}
@@ -453,9 +462,20 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               }
               isCreatingIngredient={createIngredientMutation.isPending}
               isUpdatingIngredient={updateIngredientMutation.isPending}
-              isCreatingInventory={createInventoryMutation.isPending || upsertInventoryStateMutation.isPending}
+              isCreatingInventory={
+                createInventoryMutation.isPending ||
+                upsertInventoryStateMutation.isPending ||
+                setInventoryStateAbsentMutation.isPending
+              }
               isConsumingInventory={consumeInventoryMutation.isPending}
-              isDisposingExpiredInventory={disposeExpiredInventoryMutation.isPending}
+              isDisposingExpiredInventory={
+                disposeExpiredInventoryMutation.isPending ||
+                snoozeInventoryExpiryAlertsMutation.isPending ||
+                correctInventoryExpiryDateMutation.isPending ||
+                snoozeStateExpiryAlertMutation.isPending ||
+                correctStateExpiryDateMutation.isPending ||
+                setInventoryStateAbsentMutation.isPending
+              }
               isCreatingShopping={createShoppingMutation.isPending}
               isUpdatingShopping={updateShoppingMutation.isPending || deleteShoppingMutation.isPending}
             />

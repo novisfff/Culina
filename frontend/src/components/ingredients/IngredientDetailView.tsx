@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import type { Ingredient, InventoryItem, Recipe } from '../../api/types';
 import { resolveAssetUrl } from '../../lib/assets';
-import { businessDateKey } from '../../lib/date';
+import { businessDateKey, calendarDaysBetweenDateKeys } from '../../lib/date';
+import { isActionableInventoryBatch } from '../../features/inventory/inventoryActionModel';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import {
   convertQuantityToDefaultUnit,
@@ -56,20 +57,38 @@ const PRESENCE_QUICK_OPTIONS: Array<{ value: PresenceQuickAvailability; label: s
   { value: 'absent', label: '用完' },
 ];
 
-function resolvePresenceQuickValue(summary: IngredientSummaryViewModel): PresenceQuickAvailability {
+function resolvePresenceQuickValue(summary: IngredientSummaryViewModel): PresenceQuickAvailability | '' {
   const level = summary.inventoryState?.availability_level;
-  if (level === 'low') return 'low';
-  if (level === 'absent' || (!summary.inventoryState && summary.inventoryItems.length === 0)) {
-    return 'absent';
+  if (level === 'sufficient' || level === 'low' || level === 'absent') {
+    return level;
   }
-  return 'sufficient';
+  return '';
 }
 
-function inventoryBatchPresentation(item: Pick<InventoryItem, 'expiry_date' | 'status'>) {
-  if (item.expiry_date && item.expiry_date < businessDateKey()) {
-    return { tone: 'expired', label: '已过期' } as const;
+function inventoryBatchPresentation(item: InventoryItem, referenceDate: string) {
+  const remaining = getInventoryRemainingQuantity(item);
+  if (item.expiry_date) {
+    const daysLeft = calendarDaysBetweenDateKeys(item.expiry_date.slice(0, 10), referenceDate);
+    if (daysLeft < 0) {
+      return {
+        tone: 'expired',
+        label: '已过期',
+        canHandleExpiry: remaining > 0,
+      } as const;
+    }
+    if (daysLeft <= 7) {
+      return {
+        tone: 'expiring',
+        label: '临期',
+        canHandleExpiry: isActionableInventoryBatch(item, referenceDate),
+      } as const;
+    }
   }
-  return { tone: item.status, label: INVENTORY_STATUS_LABELS[item.status] };
+  return {
+    tone: item.status === 'expiring' ? 'fresh' : item.status,
+    label: item.status === 'expiring' ? INVENTORY_STATUS_LABELS.fresh : INVENTORY_STATUS_LABELS[item.status],
+    canHandleExpiry: isActionableInventoryBatch(item, referenceDate),
+  } as const;
 }
 
 export function IngredientDetailView(props: IngredientDetailViewProps) {
@@ -275,7 +294,11 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
                   disabled: Boolean(props.isUpdatingPresence),
                 }))}
                 onChange={(nextValue) => {
-                  void props.onUpdatePresenceAvailability?.(nextValue);
+                  if (!nextValue) return;
+                  if (selectedIngredient.inventoryState && nextValue === currentPresenceValue) {
+                    return;
+                  }
+                  void props.onUpdatePresenceAvailability?.(nextValue as PresenceQuickAvailability);
                 }}
               />
             </div>
@@ -283,9 +306,9 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
           <div className="stack-list">
             {totalBatchesCount > 0 ? (
               selectedIngredient.inventoryItems.map((item) => {
-                const presentation = inventoryBatchPresentation(item);
+                const presentation = inventoryBatchPresentation(item, businessDateKey());
                 const isItemAvailable = presentation.tone !== 'expired';
-                const canHandleBatchExpiry = presentation.tone === 'expired' || presentation.tone === 'expiring';
+                const canHandleBatchExpiry = presentation.canHandleExpiry;
 
                 return (
                   <article key={item.id} className={`inventory-card inventory-card-rich tone-${presentation.tone}`}>

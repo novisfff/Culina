@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { invalidateAfterFoodChanged } from '../../api/cacheInvalidation';
 import type {
   ConsumeInventoryResponse,
@@ -490,6 +490,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     catalogCategories,
     setCatalogCategoryFilter,
     activePanel,
+    isPhoneViewport,
     catalogMeasureRef,
     maxCatalogItems,
     setCatalogColumns,
@@ -503,6 +504,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     referenceDate: inventoryActionReferenceDate,
   });
 
+  const inFlightSubmissionsRef = useRef({ shopping: false, inventory: false, consume: false });
+  const isSubmittingShopping = Boolean(props.isCreatingShopping || (editingShoppingItemId && props.isUpdatingShopping));
   const {
     submitInventory,
     submitShopping,
@@ -533,6 +536,9 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setOverlayFormError,
     createInventory: props.createInventory,
     upsertInventoryState: props.upsertInventoryState,
+    snoozeStateExpiryAlert: props.snoozeStateExpiryAlert,
+    correctStateExpiryDate: props.correctStateExpiryDate,
+    setInventoryStateAbsent: props.setInventoryStateAbsent,
     consumeInventory: props.consumeInventory,
     disposeExpiredInventory: props.disposeExpiredInventory,
     snoozeInventoryExpiryAlerts: props.snoozeInventoryExpiryAlerts,
@@ -542,6 +548,10 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     updateShoppingItem: props.updateShoppingItem,
     showNotice,
     resolveErrorMessage,
+    isSubmittingShopping,
+    isCreatingInventory: props.isCreatingInventory,
+    isConsumingInventory: props.isConsumingInventory,
+    inFlightSubmissionsRef,
   });
 
   const desktopActions = (
@@ -549,9 +559,9 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
       activePanel={activePanel}
       onCreateIngredient={editorState.openCreateView}
       onReconciliation={() => props.openReconciliation?.({ scope: 'suggested' })}
-      onInventoryOverlay={openInventoryOverlay}
+      onInventoryOverlay={() => openInventoryOverlay()}
       onShoppingIntake={() => props.openShoppingIntake?.()}
-      onShoppingOverlay={openShoppingOverlay}
+      onShoppingOverlay={() => openShoppingOverlay()}
       onOperationHistory={props.openOperationHistory ? () => props.openOperationHistory?.() : undefined}
     />
   );
@@ -604,7 +614,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     correctSelectedInventoryExpiryDate,
     isCreatingInventory: props.isCreatingInventory,
     isConsumingInventory: props.isConsumingInventory,
-    isCreatingShopping: props.isCreatingShopping,
+    isCreatingShopping: Boolean(props.isCreatingShopping || (editingShoppingItemId && props.isUpdatingShopping)),
   } as const;
 
   const {
@@ -636,7 +646,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setInventoryQuickFilter(nextFilter);
     setInventoryStorageFocus('all');
     handleInventoryEntryFilterChange('all');
-    setInventorySourceFilter('all');
+    setInventorySourceFilter(nextFilter === 'food' ? 'food' : 'all');
   }
 
 
@@ -694,6 +704,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         pendingShoppingCount: pendingShopping.length,
         summariesCount: summaries.length,
         catalogSearch,
+        appliedCatalogSearch,
         setCatalogSearch,
         mobileIngredientFilter,
         setMobileIngredientFilter,
@@ -825,7 +836,12 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     const handleUpdatePresenceAvailability = async (availability: 'sufficient' | 'low' | 'absent') => {
       const targetIngredient = selectedIngredient.ingredient;
       const existingState = selectedIngredient.inventoryState ?? null;
+      const isAbsent = availability === 'absent';
       const storageLocation = existingState?.storage_location || targetIngredient.default_storage || '常温';
+      const existingExpiryDate = existingState?.expiry_date ?? null;
+      const nextPurchaseDate = isAbsent
+        ? null
+        : existingState?.purchase_date ?? (existingExpiryDate && existingExpiryDate < todayDate ? null : todayDate);
       try {
         await props.upsertInventoryState(targetIngredient.id, {
           expected_ingredient_row_version: targetIngredient.row_version ?? 1,
@@ -833,9 +849,9 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
           expected_state_row_version: existingState?.row_version ?? null,
           availability_level: availability,
           inventory_status: existingState?.inventory_status ?? resolveInventoryStatusForStorage(storageLocation),
-          purchase_date: existingState?.purchase_date ?? todayDate,
-          expiry_date: existingState?.expiry_date ?? null,
-          storage_location: storageLocation,
+          purchase_date: nextPurchaseDate,
+          expiry_date: isAbsent ? null : existingExpiryDate,
+          storage_location: isAbsent ? null : storageLocation,
           notes: existingState?.notes ?? '',
         });
         const label = availability === 'sufficient' ? '充足' : availability === 'low' ? '少量' : '用完';

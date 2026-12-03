@@ -229,9 +229,6 @@ describe('InventoryReconciliationDialog', () => {
     expect(styles).toMatch(
       /\.inventory-reconciliation-modal > \.workspace-overlay-footer \{[^}]*box-shadow: none;/,
     );
-    expect(styles).toMatch(
-      /\.inventory-reconciliation-modal \.ui-mobile-action-bar \{[^}]*position: static;[^}]*background: transparent;/,
-    );
   });
 
   it('uses the shared warm surface palette for reconciliation work areas', () => {

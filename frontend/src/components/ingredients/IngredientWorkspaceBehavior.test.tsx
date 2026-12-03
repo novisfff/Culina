@@ -260,6 +260,118 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
       expect(view.container.textContent).toContain('搜索食材失败');
     });
     expect(view.container.querySelector('.ingredients-catalog-search-input-shell .ui-search-spinner')).toBeNull();
+    // Local fallback filter must apply the typed keyword instead of showing unfiltered results
+    expect(view.container.querySelector('.ingredient-work-card')).toBeNull();
+  });
+
+  it('opens desktop quick restock picker cleanly and sends null metadata when marking presence item absent', async () => {
+    const salt = makeIngredient({
+      id: 'ing-salt',
+      name: '海盐',
+      category: '调味',
+      default_unit: '袋',
+      quantity_tracking_mode: 'not_track_quantity',
+      default_storage: '常温',
+      unit_conversions: [],
+      row_version: 2,
+    });
+    const upsertInventoryState = vi.fn().mockResolvedValue({ id: 'state-salt', row_version: 2 });
+    const setInventoryStateAbsent = vi.fn().mockResolvedValue({ id: 'state-salt', row_version: 2 });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    window.localStorage.setItem(
+      'culina-ingredient-workspace-state-v1',
+      JSON.stringify({
+        workspaceView: 'hub',
+        activePanel: 'inventory',
+        selectedIngredientId: salt.id,
+      }),
+    );
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <IngredientWorkspace
+          {...makeWorkspaceProps({
+            ingredients: [salt],
+            inventoryItems: [],
+          })}
+          inventoryStates={[
+            {
+              id: 'state-salt',
+              family_id: 'family-1',
+              ingredient_id: salt.id,
+              availability_level: 'sufficient',
+              inventory_status: 'fresh',
+              purchase_date: '2026-01-01',
+              expiry_date: '2026-01-10',
+              storage_location: '常温',
+              notes: '厨房柜子',
+              expiry_alert_snoozed_until: null,
+              expiry_reviewed_at: null,
+              expiry_reviewed_by: null,
+              last_confirmed_at: null,
+              last_confirmed_by: null,
+              last_confirmation_source: null,
+              created_at: '2026-01-01T00:00:00Z',
+              updated_at: '2026-01-01T00:00:00Z',
+              row_version: 1,
+            },
+          ]}
+          upsertInventoryState={upsertInventoryState}
+          setInventoryStateAbsent={setInventoryStateAbsent}
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1. Desktop 快速加入库存 must open ingredient picker (not broken by MouseEvent arg)
+    const quickRestockBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.trim() === '快速加入库存',
+    );
+    expect(quickRestockBtn).toBeDefined();
+    fireEvent.click(quickRestockBtn!);
+    expect(document.body.textContent).toContain('最近常补');
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    // 2. Open 海盐 detail and mark 用完 -> must clear purchase_date, expiry_date, storage_location to null
+    const catalogTab = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.ingredients-panel-subnav-row button')).find((b) =>
+      b.textContent?.includes('食材库'),
+    );
+    fireEvent.click(catalogTab!);
+    fireEvent.click(view.getByLabelText('查看 海盐 详情'));
+
+    const absentChip = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.ingredient-detail-presence-switcher [role="radio"]')).find((b) =>
+      b.textContent?.includes('用完'),
+    );
+    expect(absentChip).toBeDefined();
+    await act(async () => {
+      absentChip!.click();
+    });
+    expect(upsertInventoryState).toHaveBeenCalledWith(
+      'ing-salt',
+      expect.objectContaining({
+        availability_level: 'absent',
+        purchase_date: null,
+        expiry_date: null,
+        storage_location: null,
+      }),
+    );
+
+    // 3. Handle presence-only expiry alert -> must route to setInventoryStateAbsent, NOT disposeExpiredInventory
+    const handleAlertBtn = view.container.querySelector<HTMLButtonElement>('.ingredient-detail-alert-action');
+    expect(handleAlertBtn).not.toBeNull();
+    fireEvent.click(handleAlertBtn!);
+    const confirmAbsentStepBtn = document.body.querySelector<HTMLButtonElement>('.ui-form-actions-primary');
+    expect(confirmAbsentStepBtn?.textContent).toContain('确认没有库存');
+    fireEvent.click(confirmAbsentStepBtn!);
+    const finalConfirmBtn = document.body.querySelector<HTMLButtonElement>('.ui-form-actions-primary');
+    expect(finalConfirmBtn?.textContent).toContain('确认没有库存');
+    await act(async () => {
+      finalConfirmBtn!.click();
+    });
+    expect(setInventoryStateAbsent).toHaveBeenCalledWith('ing-salt', {
+      state_id: 'state-salt',
+      expected_row_version: 1,
+    });
   });
 
   it('renders single mobile tree with vertical inventory list and shopping delete ConfirmDialog', async () => {

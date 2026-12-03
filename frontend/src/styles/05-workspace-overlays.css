@@ -800,29 +800,6 @@
     padding-bottom: 124px;
   }
 
-  .ingredients-mobile-bar {
-    position: fixed;
-    left: 10px;
-    right: 10px;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-    z-index: 22;
-    display: grid;
-    grid-template-columns: 1.15fr 1fr 1fr;
-    gap: 8px;
-    padding: 8px;
-    border-radius: 24px;
-    border: 1px solid var(--line-soft);
-    background: rgba(255, 251, 246, 0.94);
-    backdrop-filter: blur(16px);
-    box-shadow: var(--shadow-md);
-  }
-
-  .ingredients-mobile-bar .solid-button,
-  .ingredients-mobile-bar .ghost-button {
-    padding: 10px 8px;
-    font-size: 0.92rem;
-  }
-
   .ingredient-related-row,
   .ingredients-create-footer,
   .ui-form-actions-row {
@@ -3217,7 +3194,7 @@
   position: fixed;
   right: 28px;
   top: 28px;
-  z-index: calc(var(--z-mobile-notification, 1500) - 10);
+  z-index: var(--z-notification);
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 34px;
   gap: 12px;
@@ -3361,6 +3338,11 @@
     background: rgba(255, 253, 251, 0.99);
   }
 
+  .workspace-overlay-root .workspace-modal:has(> .workspace-overlay-footer),
+  .workspace-overlay-root .workspace-drawer:has(> .workspace-overlay-footer) {
+    padding-bottom: 0;
+  }
+
   .workspace-overlay-root .workspace-modal > .workspace-overlay-head,
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-head {
     flex: 0 0 auto;
@@ -3390,6 +3372,18 @@
     background: #fffdfb;
   }
 
+  .workspace-overlay-root .workspace-modal > .workspace-overlay-footer:has(> .workspace-overlay-footer-info),
+  .workspace-overlay-root .workspace-drawer > .workspace-overlay-footer:has(> .workspace-overlay-footer-info) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .workspace-overlay-root .workspace-modal > .workspace-overlay-footer > .workspace-overlay-footer-info,
+  .workspace-overlay-root .workspace-drawer > .workspace-overlay-footer > .workspace-overlay-footer-info {
+    width: 100%;
+  }
+
   .workspace-overlay-root .workspace-modal > .workspace-overlay-footer .ui-form-actions-row,
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-footer .ui-form-actions-row {
     display: grid;
@@ -3408,8 +3402,14 @@
     margin: 0;
   }
 
+  .workspace-overlay-root .workspace-modal > .workspace-overlay-footer .ui-form-actions-row > button:only-of-type,
+  .workspace-overlay-root .workspace-drawer > .workspace-overlay-footer .ui-form-actions-row > button:only-of-type {
+    grid-column: 1 / -1;
+  }
+
   .workspace-overlay-root :is(.workspace-modal, .workspace-drawer) > .workspace-overlay-footer .ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-row > :is(.ui-form-actions-primary, button:nth-of-type(2):nth-last-of-type(1)),
   .workspace-overlay-root .workspace-modal.food-editor-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary,
+  .workspace-overlay-root .workspace-modal.ingredient-editor-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary,
   .workspace-overlay-root .workspace-modal.recipe-cook-finish-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary {
     grid-column: 1 / -1;
   }

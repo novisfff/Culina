@@ -2,7 +2,6 @@
   "version": 1,
   "allowedByRule": {
     "radius-13px": {
-      "src/styles/05-workspace-overlays.css": 1,
       "src/styles/09-ai-workspace.css": 6
     },
     "radius-17px": {
