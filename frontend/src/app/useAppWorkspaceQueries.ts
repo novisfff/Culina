@@ -11,11 +11,18 @@ import { deriveHomeInventoryReadState } from '../features/home/homeInventoryRead
 
 type WeekRange = { start: string; end: string };
 
+export type HomeOverlayQueryNeeds = {
+  needsRecipes?: boolean;
+  needsMealLogs?: boolean;
+  detailMealLogId?: string | null;
+};
+
 export function useAppWorkspaceQueries(args: {
   navigationState: AppNavigationState;
   isAuthenticated: boolean;
   isOwner?: boolean;
   foodPlanWeekRange: WeekRange;
+  homeOverlayNeeds?: HomeOverlayQueryNeeds;
 }) {
   const scope = deriveAppQueryScope(args.navigationState, { isOwner: args.isOwner });
   const primary = args.navigationState.primaryTab;
@@ -34,13 +41,16 @@ export function useAppWorkspaceQueries(args: {
     eatTask?.kind === 'recipe' || eatTask?.kind === 'recipe-target'
       ? eatTask.recipeId
       : null;
-  const detailMealLogId = eatTask?.kind === 'meal-detail' ? eatTask.mealLogId : null;
+  const eatDetailMealLogId = eatTask?.kind === 'meal-detail' ? eatTask.mealLogId : null;
+  const detailMealLogId = eatDetailMealLogId ?? args.homeOverlayNeeds?.detailMealLogId ?? null;
+  const effectiveNeedsRecipes = scope.needsRecipes || Boolean(args.homeOverlayNeeds?.needsRecipes);
+  const effectiveNeedsMealLogs = scope.needsMealLogs || Boolean(args.homeOverlayNeeds?.needsMealLogs);
   const eat = useEatQueries({
     isAuthenticated: args.isAuthenticated,
-    needsRecipes: scope.needsRecipes,
+    needsRecipes: effectiveNeedsRecipes,
     needsInsights: scope.needsRecipeInsights,
     needsFoods: scope.needsFoods,
-    needsMealLogs: scope.needsMealLogs,
+    needsMealLogs: effectiveNeedsMealLogs,
     needsMealInsights: primary === 'eat' && args.navigationState.eat.baseView === 'history',
     detailFoodId,
     detailRecipeId,
@@ -62,7 +72,19 @@ export function useAppWorkspaceQueries(args: {
   const isShellBootLoading = shell.familyQuery.isLoading || shell.membersQuery.isLoading;
   const isHomePrimary = primary === 'home';
   const isEatDiscoverPrimary = primary === 'eat' && args.navigationState.eat.baseView === 'discover';
-  const isBootLoading = isShellBootLoading || (scope.needsIngredients && ingredients.ingredientsQuery.isLoading) || (scope.needsInventory && (ingredients.inventoryQuery.isLoading || ingredients.inventoryStatesQuery.isLoading)) || (scope.needsShopping && ingredients.shoppingQuery.isLoading) || (scope.needsRecipes && eat.recipesQuery.isLoading) || (scope.needsRecipeInsights && (eat.recipeDiscoveryQuery.isLoading || eat.recipeStatsQuery.isLoading)) || (!isHomePrimary && scope.needsFoodPlan && foodPlan.foodPlanQuery.isLoading && !foodPlan.foodPlanQuery.data) || (scope.needsFoodScenes && foodPlan.foodScenesQuery.isLoading) || (!isEatDiscoverPrimary && scope.needsFoods && eat.foodsQuery.isLoading) || (!isHomePrimary && scope.needsFoodRecommendations && foodPlan.foodRecommendationsQuery.isLoading) || (scope.needsMealLogs && eat.mealLogsQuery.isLoading) || (scope.needsAiConversations && ai.aiConversationsQuery.isLoading);
+  const isBootLoading = isShellBootLoading || (!isHomePrimary && (
+    (scope.needsIngredients && ingredients.ingredientsQuery.isLoading)
+    || (scope.needsInventory && (ingredients.inventoryQuery.isLoading || ingredients.inventoryStatesQuery.isLoading))
+    || (scope.needsShopping && ingredients.shoppingQuery.isLoading)
+    || (scope.needsRecipes && eat.recipesQuery.isLoading)
+    || (scope.needsRecipeInsights && (eat.recipeDiscoveryQuery.isLoading || eat.recipeStatsQuery.isLoading))
+    || (scope.needsFoodPlan && foodPlan.foodPlanQuery.isLoading && !foodPlan.foodPlanQuery.data)
+    || (scope.needsFoodScenes && foodPlan.foodScenesQuery.isLoading)
+    || (!isEatDiscoverPrimary && scope.needsFoods && eat.foodsQuery.isLoading)
+    || (scope.needsFoodRecommendations && foodPlan.foodRecommendationsQuery.isLoading)
+    || (scope.needsMealLogs && eat.mealLogsQuery.isLoading)
+    || (scope.needsAiConversations && ai.aiConversationsQuery.isLoading)
+  ));
   return {
     homeInventoryReadState: deriveHomeInventoryReadState(
       [ingredients.ingredientsQuery, ingredients.inventoryQuery, ingredients.inventoryStatesQuery],

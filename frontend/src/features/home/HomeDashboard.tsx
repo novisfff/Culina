@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type {
   Food,
   FoodPlanItem,
@@ -146,6 +146,7 @@ export type HomeDashboardProps = {
   onFoodPlanPreviousWeek: () => void;
   onFoodPlanCurrentWeek: () => void;
   onFoodPlanNextWeek: () => void;
+  onOverlayDataNeedsChange?: (needs: { needsRecipes: boolean; needsMealLogs: boolean }) => void;
 };
 
 export function HomeDashboard(props: HomeDashboardProps) {
@@ -215,6 +216,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
     onFoodPlanPreviousWeek,
     onFoodPlanCurrentWeek,
     onFoodPlanNextWeek,
+    onOverlayDataNeedsChange,
   } = props;
 
   const [detailFood, setDetailFood] = useState<Food | null>(null);
@@ -246,6 +248,19 @@ export function HomeDashboard(props: HomeDashboardProps) {
     onRecordSuccess,
     onStartRecommendedRecipe,
   });
+
+  const needsDetailRecipes = Boolean(detailFood || quickMealDialog || quickRecord);
+  const needsDetailMealLogs = Boolean(detailFood);
+
+  useEffect(() => {
+    onOverlayDataNeedsChange?.({
+      needsRecipes: needsDetailRecipes,
+      needsMealLogs: needsDetailMealLogs,
+    });
+    return () => {
+      onOverlayDataNeedsChange?.({ needsRecipes: false, needsMealLogs: false });
+    };
+  }, [needsDetailMealLogs, needsDetailRecipes, onOverlayDataNeedsChange]);
 
   function openDetail(food: Food) {
     setDetailFood(food);

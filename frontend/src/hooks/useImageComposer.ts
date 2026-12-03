@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { queryKeys } from '../api/queryKeys';
 import type { ImageInputValue } from '../api/types';
 import {
   generateImageFromText,
@@ -42,7 +44,14 @@ export function useImageComposer(options: {
   uploadErrorMessage?: string;
   generateErrorMessage?: string;
 }) {
+  const queryClient = useContext(QueryClientContext);
   const [state, setState] = useState<ImageGenerationUiState>(IDLE_IMAGE_GENERATION_STATE);
+  const wakeAiImageJobMonitor = (pendingJob?: ImageInputValue['pendingJob']) => {
+    if (!queryClient || !pendingJob) return;
+    if (pendingJob.status === 'queued' || pendingJob.status === 'running') {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiImageJobs });
+    }
+  };
   const externalGeneratedAssetId = options.value.generatedAsset?.id ?? null;
   const externalPendingJobId = options.value.pendingJob?.job_id ?? null;
   const externalPendingJobStatus = options.value.pendingJob?.status ?? null;
@@ -81,6 +90,7 @@ export function useImageComposer(options: {
     try {
       const nextImages = await uploadReferenceAndGenerateImage(file, options.payload);
       options.onChange(nextImages);
+      wakeAiImageJobMonitor(nextImages.pendingJob);
       setState({
         isGenerating: Boolean(nextImages.pendingJob),
         errorMessage: null,
@@ -133,6 +143,7 @@ export function useImageComposer(options: {
         generatedAsset: nextImages.generatedAsset,
         pendingJob: nextImages.pendingJob,
       });
+      wakeAiImageJobMonitor(nextImages.pendingJob);
       setState({
         isGenerating: Boolean(nextImages.pendingJob),
         errorMessage: null,

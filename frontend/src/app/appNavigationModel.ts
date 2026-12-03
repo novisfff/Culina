@@ -526,11 +526,9 @@ export function deriveAppQueryScope(
         'needsIngredients',
         'needsInventory',
         'needsShopping',
-        'needsRecipes',
         'needsFoodPlan',
         'needsFoods',
         'needsFoodRecommendations',
-        'needsMealLogs',
       ]);
     case 'ingredients':
       return enable(EMPTY_QUERY_SCOPE, [

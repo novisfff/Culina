@@ -14,13 +14,13 @@ export async function invalidateAfterSearchIndexJobChanged(
   await invalidateMany(queryClient, [queryKeys.searchIndexJobs, queryKeys.searchRoot]);
   switch (target?.entity_type) {
     case 'food':
-      await invalidateAfterFoodChanged(queryClient);
+      await invalidateAfterFoodChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'ingredient':
-      await invalidateAfterIngredientChanged(queryClient);
+      await invalidateAfterIngredientChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'recipe':
-      await invalidateAfterRecipeChanged(queryClient);
+      await invalidateAfterRecipeChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     default:
       break;
@@ -85,12 +85,20 @@ export async function invalidateAfterFamilySearchReplacementChanged(
     queryKeys.familySearchReplacementCurrent(familyId),
     queryKeys.familyModelSettings(familyId),
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.aiStatus(familyId),
   ]);
 }
 
-export async function invalidateAfterIngredientChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [queryKeys.ingredients, queryKeys.activityLogs]);
+export async function invalidateAfterIngredientChanged(
+  queryClient: QueryClient,
+  options: { wakeSearchIndexJobs?: boolean } = {},
+) {
+  const keys: QueryKey[] = [queryKeys.ingredients, queryKeys.activityLogs];
+  if (options.wakeSearchIndexJobs !== false) {
+    keys.push(queryKeys.searchIndexJobs);
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 export async function invalidateAfterIngredientArchived(queryClient: QueryClient) {
@@ -101,6 +109,7 @@ export async function invalidateAfterIngredientArchived(queryClient: QueryClient
     queryKeys.inventoryOverviewRoot,
     queryKeys.recipeDiscovery,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -114,6 +123,7 @@ export async function invalidateAfterInventoryChanged(queryClient: QueryClient) 
     queryKeys.foods,
     queryKeys.foodRecommendations,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ]);
@@ -133,6 +143,7 @@ export async function invalidateAfterInventoryOperation(queryClient: QueryClient
     queryKeys.foodRecommendations,
     queryKeys.recipeDiscovery,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ]);
@@ -151,6 +162,7 @@ export async function invalidateAfterInventoryOperationReverted(queryClient: Que
     queryKeys.foodRecommendations,
     queryKeys.recipeDiscovery,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
     queryKeys.aiConversations,
@@ -162,15 +174,22 @@ export async function invalidateAfterShoppingChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [queryKeys.shoppingList, queryKeys.activityLogs]);
 }
 
-export async function invalidateAfterRecipeChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [
+export async function invalidateAfterRecipeChanged(
+  queryClient: QueryClient,
+  options: { wakeSearchIndexJobs?: boolean } = {},
+) {
+  const keys: QueryKey[] = [
     queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.recipeStats,
     queryKeys.foods,
     queryKeys.foodRecommendations,
     queryKeys.activityLogs,
-  ]);
+  ];
+  if (options.wakeSearchIndexJobs !== false) {
+    keys.push(queryKeys.searchIndexJobs);
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 export async function invalidateAfterRecipeDeleted(queryClient: QueryClient) {
@@ -181,6 +200,7 @@ export async function invalidateAfterRecipeDeleted(queryClient: QueryClient) {
     queryKeys.foodPlanRoot,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -194,6 +214,7 @@ export async function invalidateAfterRecipeArchived(queryClient: QueryClient) {
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -214,6 +235,7 @@ export async function invalidateAfterRecipeCooked(queryClient: QueryClient) {
     queryKeys.mealInsights,
     queryKeys.foodPlanRoot,
     queryKeys.shoppingList,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ]);
@@ -238,6 +260,7 @@ export async function invalidateAfterRecipeCookReverted(queryClient: QueryClient
     queryKeys.foodPlanRoot,
     queryKeys.shoppingList,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ]);
@@ -246,6 +269,7 @@ export async function invalidateAfterRecipeCookReverted(queryClient: QueryClient
 export async function invalidateAfterFoodPlanChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [
     queryKeys.foodPlanRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ]);
@@ -255,8 +279,11 @@ export async function invalidateAfterFoodSceneChanged(queryClient: QueryClient) 
   await invalidateMany(queryClient, [queryKeys.foodScenes, queryKeys.activityLogs]);
 }
 
-export async function invalidateAfterFoodChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [
+export async function invalidateAfterFoodChanged(
+  queryClient: QueryClient,
+  options: { wakeSearchIndexJobs?: boolean } = {},
+) {
+  const keys: QueryKey[] = [
     queryKeys.foods,
     queryKeys.inventory,
     queryKeys.inventoryOverviewRoot,
@@ -264,7 +291,11 @@ export async function invalidateAfterFoodChanged(queryClient: QueryClient) {
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.activityLogs,
-  ]);
+  ];
+  if (options.wakeSearchIndexJobs !== false) {
+    keys.push(queryKeys.searchIndexJobs);
+  }
+  await invalidateMany(queryClient, keys);
 }
 
 export async function invalidateAfterFoodArchived(queryClient: QueryClient) {
@@ -275,6 +306,7 @@ export async function invalidateAfterFoodArchived(queryClient: QueryClient) {
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
 }
@@ -301,6 +333,7 @@ export async function invalidateAfterMealRecorded(
     queryKeys.mealRecordOperations(true),
     queryKeys.foodPlanRoot,
     queryKeys.foodRecommendations,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ];
@@ -342,6 +375,7 @@ export async function invalidateAfterMealRecordReverted(
     queryKeys.mealRecordOperations(true),
     queryKeys.foodPlanRoot,
     queryKeys.foodRecommendations,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
     queryKeys.aiConversations,
@@ -373,6 +407,7 @@ export async function invalidateAfterFoodPlanCompleted(
     queryKeys.mealCandidatesRoot,
     queryKeys.mealInsights,
     queryKeys.foodRecommendations,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ];
@@ -397,6 +432,7 @@ export async function invalidateAfterAiApprovalSettled(
   const keys: QueryKey[] = [
     queryKeys.aiConversations,
     queryKeys.aiQualityMetrics,
+    queryKeys.aiImageJobs,
     queryKeys.inventory,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
@@ -412,6 +448,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.foods,
     queryKeys.foodRecommendations,
     queryKeys.familyMemoriesRoot,
+    queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ];
@@ -455,9 +492,14 @@ export async function invalidateAfterAiOperationSettled(
   input: AiOperationSettlementInput,
 ) {
   const scopes = new Set<AiCacheScope>(input.cacheScopes.filter(isAiCacheScope));
-  await Promise.all(
-    Array.from(scopes, (scope) => aiOperationScopeInvalidators[scope](queryClient, input.conversationId)),
+  const tasks: Array<Promise<unknown>> = Array.from(
+    scopes,
+    (scope) => aiOperationScopeInvalidators[scope](queryClient, input.conversationId),
   );
+  if (scopes.has('food') || scopes.has('recipe') || scopes.has('inventory')) {
+    tasks.push(queryClient.invalidateQueries({ queryKey: queryKeys.aiImageJobs }));
+  }
+  await Promise.all(tasks);
 }
 
 export async function invalidateAfterAiMessageSent(queryClient: QueryClient, conversationId: string) {
@@ -476,13 +518,13 @@ export async function invalidateAfterAiImageJobChanged(
   await invalidateMany(queryClient, [queryKeys.aiImageJobs]);
   switch (target?.target_entity_type) {
     case 'food':
-      await invalidateAfterFoodChanged(queryClient);
+      await invalidateAfterFoodChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'ingredient':
-      await invalidateAfterIngredientChanged(queryClient);
+      await invalidateAfterIngredientChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'recipe':
-      await invalidateAfterRecipeChanged(queryClient);
+      await invalidateAfterRecipeChanged(queryClient, { wakeSearchIndexJobs: false });
       break;
     case 'food_scene':
       await invalidateAfterFoodSceneChanged(queryClient);
