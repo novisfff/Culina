@@ -285,6 +285,7 @@ function makeRecordResult(response: RecordMealResponse): MealRecordResult {
 function renderWorkspace(options: {
   food?: Food;
   isPhoneViewport?: boolean;
+  isTabletViewport?: boolean;
   foodPlanNavigationRequest?: FoodPlanNavigationRequest | null;
   foodPlanWeekRange?: { start: string; end: string };
   navigationRequest?: {
@@ -335,6 +336,7 @@ function renderWorkspace(options: {
           foodPlanItems: [],
           foodPlanWeekRange: options.foodPlanWeekRange ?? { start: todayKey(), end: todayKey() },
           isPhoneViewport: options.isPhoneViewport ?? false,
+          isTabletViewport: options.isTabletViewport ?? false,
           navigationRequest:
             options.navigationRequest === undefined
               ? { foodId: food.id, requestId: 1, target: 'quickMeal', quickMealAction: 'eat' }
@@ -1034,44 +1036,56 @@ describe('FoodWorkspace shopping-origin restock cutover', () => {
     };
     const { view } = renderWorkspace({ food, navigationRequest: null });
     const card = view.querySelector<HTMLElement>('.food-work-card');
+    const trigger = card?.querySelector<HTMLButtonElement>('.food-work-card-trigger');
 
     expect(card?.textContent).not.toContain('从未确认');
+    expect(card?.getAttribute('role')).toBeNull();
+    expect(trigger).not.toBeNull();
 
-    act(() => card?.click());
+    act(() => trigger?.click());
 
     const confirmation = view.querySelector('.food-detail-inventory-confirmation');
     expect(confirmation?.textContent).toContain('未确认');
     expect(confirmation?.closest('.food-detail-status-row')).not.toBeNull();
   });
 
-  it('opens desktop food details from the card without a detail button', () => {
+  it('opens desktop food details from the card title trigger without nested interactive roles', () => {
     const { view, food } = renderWorkspace({ navigationRequest: null });
     const card = view.querySelector<HTMLElement>('.food-work-card');
+    const trigger = card?.querySelector<HTMLButtonElement>('.food-work-card-trigger');
 
-    act(() => card?.click());
+    expect(card?.getAttribute('role')).toBeNull();
+    expect(card?.querySelector('button button')).toBeNull();
+
+    act(() => trigger?.click());
 
     expect(view.querySelector('.food-detail-drawer')).not.toBeNull();
     expect(view.querySelector(`.food-work-card button[aria-label="查看详情：${food.name}"]`)).toBeNull();
   });
 
-  it('opens mobile food details from the card without a detail button', () => {
+  it('opens mobile food details from the card trigger and exposes mobile plan entry', () => {
     const { view, food } = renderWorkspace({ isPhoneViewport: true, navigationRequest: null });
     const card = view.querySelector<HTMLElement>('.mobile-food-library-card');
+    const trigger = card?.querySelector<HTMLButtonElement>('.mobile-food-card-trigger');
 
-    act(() => card?.click());
+    expect(card?.getAttribute('role')).toBeNull();
+    expect(card?.querySelector(`[aria-label="加入餐食计划：${food.name}"]`)).not.toBeNull();
+
+    act(() => trigger?.click());
 
     expect(view.querySelector('.food-detail-drawer')).not.toBeNull();
     expect(view.querySelector(`.mobile-food-library-card button[aria-label="查看详情：${food.name}"]`)).toBeNull();
   });
 
-  it('renders the mobile favorite control as an image overlay instead of a footer action', () => {
+  it('renders the mobile favorite control in the title row instead of occluding the photo or footer', () => {
     const { view, food } = renderWorkspace({ isPhoneViewport: true, navigationRequest: null });
     const card = view.querySelector('.mobile-food-library-card');
     const favorite = card?.querySelector(`[aria-label="取消收藏：${food.name}"]`);
 
     expect(card).not.toBeNull();
     expect(favorite).not.toBeNull();
-    expect(card?.querySelector('.mobile-food-library-media > .food-favorite-chip')).toBe(favorite);
+    expect(card?.querySelector('.mobile-food-library-title-row > .food-favorite-chip')).toBe(favorite);
+    expect(card?.querySelector('.mobile-food-library-media .food-favorite-chip')).toBeNull();
     expect(card?.querySelector('.mobile-food-card-actions .food-favorite-chip')).toBeNull();
   });
 
@@ -1080,6 +1094,51 @@ describe('FoodWorkspace shopping-origin restock cutover', () => {
     const { view } = renderWorkspace({ food, isPhoneViewport: true, navigationRequest: null });
 
     expect(view.querySelector(`[aria-label="收藏：${food.name}"]`)).not.toBeNull();
+  });
+
+  it('surfaces semantic expiry badges only for expired or soon-expiring ready-made foods on mobile cards', () => {
+    const expiredFood: Food = {
+      ...baseFood,
+      id: 'food-mobile-expired',
+      name: '过期鲜牛奶',
+      type: 'readyMade',
+      recipe_id: null,
+      stock_quantity: 1,
+      stock_unit: '盒',
+      expiry_date: dateOffset(-2),
+    };
+    const { view: expiredView } = renderWorkspace({ food: expiredFood, isPhoneViewport: true, navigationRequest: null });
+    expect(expiredView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-danger')?.textContent).toContain('已过期');
+
+    const soonFood: Food = {
+      ...baseFood,
+      id: 'food-mobile-soon',
+      name: '临期酸奶',
+      type: 'readyMade',
+      recipe_id: null,
+      stock_quantity: 2,
+      stock_unit: '盒',
+      expiry_date: dateOffset(4),
+    };
+    const { view: soonView } = renderWorkspace({ food: soonFood, isPhoneViewport: true, navigationRequest: null });
+    expect(soonView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-warning')?.textContent).toContain('4 天后到期');
+
+    const freshFood: Food = {
+      ...baseFood,
+      id: 'food-mobile-fresh',
+      name: '常温燕麦奶',
+      type: 'readyMade',
+      recipe_id: null,
+      stock_quantity: 6,
+      stock_unit: '盒',
+      expiry_date: dateOffset(30),
+      scene_tags: ['早餐', '低糖', '常备'],
+    };
+    const { view: freshView } = renderWorkspace({ food: freshFood, isPhoneViewport: true, navigationRequest: null });
+    const freshBadges = Array.from(freshView.querySelectorAll('.mobile-food-badge-row .ui-status-badge'));
+    expect(freshView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-warning')).toBeNull();
+    expect(freshView.querySelector('.mobile-food-badge-row .ui-status-badge.tone-danger')).toBeNull();
+    expect(freshBadges).toHaveLength(3);
   });
 
   it('opens a confirmation dialog before creating a desktop food shopping item', async () => {
@@ -1151,31 +1210,39 @@ describe('FoodWorkspace shopping-origin restock cutover', () => {
 });
 
 describe('FoodWorkspace discovery composition', () => {
-  it('renders the dedicated Pad landscape support surface', () => {
-    const { view } = renderWorkspace({ navigationRequest: null });
-    const tabletSurface = view.querySelector('.food-tablet-support-surface');
+  it('mounts only one viewport tree at a time across desktop, tablet, and phone', () => {
+    const desktop = renderWorkspace({ isPhoneViewport: false, isTabletViewport: false, navigationRequest: null });
+    expect(desktop.view.querySelector('.food-task-sidebar')).not.toBeNull();
+    expect(desktop.view.querySelector('.food-tablet-support-surface')).toBeNull();
+    expect(desktop.view.querySelector('.mobile-food-page')).toBeNull();
 
+    const tablet = renderWorkspace({ isPhoneViewport: false, isTabletViewport: true, navigationRequest: null });
+    const tabletSurface = tablet.view.querySelector('.food-tablet-support-surface');
     expect(tabletSurface).not.toBeNull();
+    expect(tablet.view.querySelector('.food-task-sidebar')).toBeNull();
+    expect(tablet.view.querySelector('.mobile-food-page')).toBeNull();
     expect(tabletSurface?.querySelectorAll('.food-tablet-management-metric')).toHaveLength(4);
     expect(tabletSurface?.querySelector('.food-tablet-plan-section')).not.toBeNull();
     expect(tabletSurface?.querySelector('.food-tablet-scene-scroller')).not.toBeNull();
     expect(tabletSurface?.textContent).not.toContain('摘要与下一步');
     expect(tabletSurface?.textContent).not.toContain('横向滑动查看更多');
+
+    const phone = renderWorkspace({ isPhoneViewport: true, isTabletViewport: false, navigationRequest: null });
+    expect(phone.view.querySelector('.mobile-food-page')).not.toBeNull();
+    expect(phone.view.querySelector('.food-desktop-view')).toBeNull();
+    expect(phone.view.querySelector('.food-task-sidebar')).toBeNull();
+    expect(phone.view.querySelector('.food-tablet-support-surface')).toBeNull();
   });
 
-  it('limits the new support layout to Pad landscape and keeps scene cards swipeable', () => {
+  it('keeps tablet support surface styled without orientation-only or non-canonical breakpoints', () => {
     const styles = readFileSync('src/styles/06-food-workspace.css', 'utf8');
-    const tabletBlock = styles.match(
-      /@media \(min-width: 901px\) and \(max-width: 1180px\) and \(orientation: landscape\) \{([\s\S]*?)\n\}/,
-    )?.[1] ?? '';
 
-    expect(tabletBlock).toContain('.food-task-sidebar');
-    expect(tabletBlock).toContain('display: none');
-    expect(tabletBlock).toContain('.food-tablet-support-surface');
-    expect(tabletBlock).toContain('display: grid');
-    expect(tabletBlock).toContain('.food-tablet-scene-scroller');
-    expect(tabletBlock).toContain('overflow-x: auto');
-    expect(tabletBlock).toContain('scroll-snap-type: x mandatory');
+    expect(styles).not.toContain('@media (min-width: 901px) and (max-width: 1180px)');
+    expect(styles).toContain('.food-tablet-support-surface {');
+    expect(styles).toContain('display: grid;');
+    expect(styles).toContain('.food-tablet-scene-scroller');
+    expect(styles).toContain('overflow-x: auto;');
+    expect(styles).toContain('scroll-snap-type: x mandatory;');
   });
 
   it('keeps FoodWorkspace focused on the unified discovery surface', () => {
@@ -1214,7 +1281,7 @@ describe('FoodWorkspace week navigation presentation', () => {
     expect(view.querySelector('[role="dialog"][aria-label*="菜单详情"]')).toBeNull();
   });
 
-  it('opens and closes the lightweight mobile week page', () => {
+  it('opens and closes the mobile week plan page from both navigation request and summary card without nested main', () => {
     const { view } = renderWorkspace({
       isPhoneViewport: true,
       navigationRequest: null,
@@ -1223,11 +1290,18 @@ describe('FoodWorkspace week navigation presentation', () => {
         target: 'week', planDate: '2026-07-15', requestId: 3,
       },
     });
-    expect(view.querySelector('main[aria-label="周餐食计划"]')).not.toBeNull();
+    expect(view.querySelector('main')).toBeNull();
+    expect(view.querySelector('section[aria-label="周餐食计划"]')).not.toBeNull();
     expect(view.querySelector('[role="dialog"][aria-label*="菜单详情"]')).toBeNull();
     const back = view.querySelector<HTMLButtonElement>('button[aria-label="返回食物页"]');
     if (!back) throw new Error('mobile week back button missing');
     act(() => back.click());
-    expect(view.querySelector('main[aria-label="周餐食计划"]')).toBeNull();
+    expect(view.querySelector('section[aria-label="周餐食计划"]')).toBeNull();
+
+    // Mobile discovery now exposes a direct week plan summary card entry
+    const summaryOpen = view.querySelector<HTMLButtonElement>('.mobile-food-week-open');
+    expect(summaryOpen).not.toBeNull();
+    act(() => summaryOpen?.click());
+    expect(view.querySelector('section[aria-label="周餐食计划"]')).not.toBeNull();
   });
 });

@@ -914,13 +914,13 @@
 }
 
 .ui-dropdown-select-option-copy strong {
-  font-weight: 550;
+  font-weight: 500;
   color: inherit;
   transition: font-weight 150ms ease, color 150ms ease;
 }
 
 .ui-dropdown-select-option.is-selected .ui-dropdown-select-option-copy strong {
-  font-weight: 750;
+  font-weight: 700;
 }
 
 .ui-dropdown-select-option-copy small {
@@ -1469,7 +1469,7 @@
   max-width: 48ch;
   color: var(--text-soft);
   font-size: 0.9375rem;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1.5;
 }
 
@@ -1953,15 +1953,15 @@
   display: flex;
   align-items: center;
   width: 100%;
-  border: 1px solid var(--line-normal);
-  border-radius: var(--radius-sm, 10px);
-  background: var(--surface, #ffffff);
-  transition: border-color 180ms ease, box-shadow 180ms ease;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color var(--motion-normal) ease, box-shadow var(--motion-normal) ease;
 }
 
 .ui-quantity-unit-control-group:focus-within {
-  border-color: var(--brand, #c86928);
-  box-shadow: 0 0 0 3px rgba(200, 105, 40, 0.12);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .ui-quantity-unit-number {
@@ -2302,7 +2302,7 @@
   padding: 0 12px;
   white-space: nowrap;
   font-size: 0.875rem;
-  font-weight: 760;
+  font-weight: 600;
   line-height: 1.2;
   box-shadow: 0 4px 10px rgba(74, 54, 40, 0.025);
   transition: border-color 160ms ease, background 160ms ease, color 160ms ease, box-shadow 160ms ease;
@@ -2312,6 +2312,7 @@
   border-color: rgba(210, 107, 51, 0.24);
   background: rgba(210, 107, 51, 0.1);
   color: var(--accent-strong);
+  font-weight: 700;
   box-shadow: 0 4px 12px rgba(210, 107, 51, 0.055);
 }
 

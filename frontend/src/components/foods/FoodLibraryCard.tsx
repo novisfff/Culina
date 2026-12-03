@@ -1,4 +1,4 @@
-import { memo, type KeyboardEvent, type RefObject } from 'react';
+import { memo, type RefObject } from 'react';
 import type { Food, MealType, MediaAsset, Recipe } from '../../api/types/food';
 import type { MealLog } from '../../api/types/meal';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
@@ -68,15 +68,6 @@ export function buildFoodLibraryCardViewModel(
   };
 }
 
-function openFromKeyboard(
-  event: KeyboardEvent<HTMLElement>,
-  onOpen: () => void,
-) {
-  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-  event.preventDefault();
-  onOpen();
-}
-
 export const FoodLibraryCard = memo(function FoodLibraryCard({
   model,
   actionsRef,
@@ -92,14 +83,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
   const actions = () => actionsRef.current;
 
   return (
-    <article
-      className={`food-work-card tone-${model.normalizedType}`}
-      role="button"
-      tabIndex={0}
-      aria-label={`查看详情：${food.name}`}
-      onClick={() => actions()?.onOpenDetail(food)}
-      onKeyDown={(event) => openFromKeyboard(event, () => actions()?.onOpenDetail(food))}
-    >
+    <article className={`food-work-card tone-${model.normalizedType}`}>
       <div className="food-work-card-media">
         <MediaWithPlaceholder
           src={model.cover}
@@ -113,8 +97,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
           type="button"
           aria-label={food.favorite ? '取消收藏' : '收藏食物'}
           disabled={isUpdatingFavorite}
-          onClick={(event) => {
-            event.stopPropagation();
+          onClick={() => {
             actions()?.onToggleFavorite(food);
           }}
         >
@@ -123,7 +106,17 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
       </div>
       <div className="food-work-card-body">
         <div className="food-card-title-row">
-          <div><h3>{food.name}</h3></div>
+          <div>
+            <h3>
+              <button
+                type="button"
+                className="food-work-card-trigger"
+                onClick={() => actions()?.onOpenDetail(food)}
+              >
+                {food.name}
+              </button>
+            </h3>
+          </div>
           {food.price != null && <strong className="food-price">¥{food.price}</strong>}
         </div>
         <p className="food-card-meta">
@@ -147,13 +140,12 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
         )}
         <div className={`food-card-actions${model.shoppingEligible ? ' has-shopping-action' : ''}`}>
           <ActionButton
-            tone="primary"
+            tone="secondary"
             size="compact"
             className="food-card-primary-action"
             type="button"
             disabled={isQuickAdding}
-            onClick={(event) => {
-              event.stopPropagation();
+            onClick={() => {
               actions()?.onPrimaryAction(food, model.defaultMealType);
             }}
           >
@@ -166,8 +158,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
               type="button"
               aria-label={`加入采购清单：${food.name}`}
               title="加入采购清单"
-              onClick={(event) => {
-                event.stopPropagation();
+              onClick={() => {
                 actions()?.onAddShopping(food);
               }}
             >
@@ -179,8 +170,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
             type="button"
             aria-label={`加入餐食计划：${food.name}`}
             title="加入餐食计划"
-            onClick={(event) => {
-              event.stopPropagation();
+            onClick={() => {
               actions()?.onAddPlan(food);
             }}
           >

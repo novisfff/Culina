@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
@@ -35,6 +35,19 @@ export function useFoodWorkspaceSearch(search: string) {
     [appliedResults, appliedSearch],
   );
 
+  const hasCurrentSearchError = Boolean(
+    normalizedSearch && debouncedSearch === normalizedSearch && query.isError && !query.isFetching,
+  );
+  const errorMessage = hasCurrentSearchError
+    ? (query.error instanceof Error && query.error.message.trim()
+      ? query.error.message
+      : '搜索食物暂时失败，请稍后重试。')
+    : null;
+  const retry = useCallback(() => {
+    if (!debouncedSearch) return;
+    void query.refetch();
+  }, [debouncedSearch, query]);
+
   return {
     appliedSearch,
     appliedResults,
@@ -44,7 +57,12 @@ export function useFoodWorkspaceSearch(search: string) {
       onCompositionStart: composition.onCompositionStart,
       onCompositionEnd: composition.onCompositionEnd,
     },
-    isFetching: Boolean(normalizedSearch) && !composition.isComposing
+    isFetching: Boolean(normalizedSearch)
+      && !composition.isComposing
+      && !hasCurrentSearchError
       && (appliedSearch !== normalizedSearch || query.isFetching),
+    isError: hasCurrentSearchError,
+    errorMessage,
+    retry,
   };
 }

@@ -1,142 +1,32 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type {
+  Food,
+  FoodPlanItem,
   Ingredient,
   InventoryItem,
   MealType,
   Member,
   Recipe,
-  RecipePayload,
   ShoppingListItem,
   UpdateFoodPayload,
-  } from '../../api/types/food';
-import type {
-  CookRecipeRequest,
-  CookRecipePreviewRequest,
-  CookRecipePreviewResponse,
-  CookRecipeResponse,
-  UpdateRecipePayload,
-} from '../../api/types/recipe';
-import type {
-  Food,
-  FoodPlanItem,
   UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
+import type { IngredientInventoryState } from '../../api/types/inventory';
 import type {
   CompleteFoodPlanItemPayload,
   MealLog,
   RecordMealPayload,
   RecordMealResponse,
-  RecordMealTarget,
   UpdateMealLogPayload,
 } from '../../api/types/meal';
-import type { CookLaunchContext } from '../../app/appNavigationModel';
-import { FoodDetailDrawer } from '../../components/foods/FoodDetailDrawer';
-import { FoodEditorForm } from '../../components/foods/FoodEditorForm';
-import { FoodPlanDetailModal, type FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
-import { FoodPlanDialog } from '../../components/foods/FoodPlanDialog';
-import {
-  buildFoodRelationViewModel,
-  describeExpiry,
-  getDefaultMealType,
-  getFoodAudienceText,
-  getFoodFactRows,
-  getFoodInventoryConfirmation,
-  getFoodMealHistory,
-  getFoodSceneTags,
-  getFoodStatus,
-  getMealUsage,
-  getPrimaryFoodActionLabel,
-  getRepurchaseLabel,
-  getSecondaryFoodActionLabel,
-  isOutsideFood,
-  isReadyLikeFood,
-  normalizeFoodType,
-} from '../../components/foods/FoodWorkspaceHelpers';
-import {
-  buildFoodPayloadFromForm,
-  foodToForm,
-  getFoodFormCompletionItems,
-  getFoodImagePayload,
-  type FoodFormState,
-} from '../../components/foods/FoodWorkspaceModel';
-import { MEAL_OPTIONS } from '../../components/foods/FoodWorkspaceOptions';
-import { RecipeCookFinishDialog } from '../../components/recipes/RecipeCookFinishDialog';
-import { RecipeDetailView } from '../../components/recipes/RecipeDetailView';
-import { RecipeEditorView } from '../../components/recipes/RecipeEditorView';
-import { RecipeShoppingDialog } from '../../components/recipes/RecipeShoppingDialog';
-import { RecipeTaskSurface } from '../../components/recipes/RecipeTaskSurface';
-import {
-  buildRecipeImagePayload,
-  buildRecipePayload,
-  getRecipeDraftGenerationButtonLabel,
-  resolveIngredientImageUrl,
-} from '../../components/recipes/RecipeWorkspaceModel';
-import { SHOPPING_UNIT_OPTIONS } from '../../components/recipes/RecipeWorkspaceOptions';
-import { useRecipeCookState } from '../../components/recipes/useRecipeCookState';
-import { useRecipeEditorState } from '../../components/recipes/useRecipeEditorState';
-import { useRecipeShoppingState } from '../../components/recipes/useRecipeShoppingState';
-import { buildRecipeCards, type RecipeWorkspaceView } from '../../components/recipes/workspaceModel';
-import {
-  ActionButton,
-  ConfirmDialog,
-  FormActions,
-  StateBlock,
-  WorkspaceModal,
-  WorkspaceOverlayFrame,
-} from '../../components/ui-kit';
-import { useImageComposer } from '../../hooks/useImageComposer';
-import { getMediaIds, getPendingImageJobId } from '../../lib/aiImages';
-import { resolveAssetUrl } from '../../lib/assets';
-import { getFoodCover, getFoodCoverAsset, getImagePreview, splitTags, todayKey, formatDateTime, MEAL_TYPE_LABELS } from '../../lib/ui';
-import { MealCandidateSelector } from '../meals/MealCandidateSelector';
-import { MealComposer } from '../meals/MealComposer';
-import {
-  buildRecordMealPayload,
-  canSubmitWithCandidateResolution,
-  createMealBusinessDate,
-  createMealRecordDateOptions,
-  reconcilePlannedMealFoods,
-  type MealCandidateResolution,
-  deriveCandidatePresentation,
-  type MealComposerFood,
-} from '../meals/MealComposerModel';
-import { MealEnrichmentModal } from '../meals/MealEnrichmentModal';
-import { MealQuickRecordView } from '../meals/MealQuickRecordView';
-import { useMealCandidateData } from '../meals/useMealCandidateData';
-import { useMealComposerActions } from '../meals/useMealComposerActions';
-import { useMealComposerData } from '../meals/useMealComposerData';
-import { useMealComposerState } from '../meals/useMealComposerState';
-import {
-  extractMealRecordErrorCode,
-  messageFromMealRecordReason,
-} from '../meals/mealRecordErrors';
-import { buildMealTitle, getMealTone } from '../meals/MealLogWorkspaceModel';
-import { MealLogIcon } from '../meals/MealLogIcons';
-import { MealHistorySurface } from '../meals/MealHistorySurface';
+import type {
+  CookRecipePreviewRequest,
+  CookRecipePreviewResponse,
+  CookRecipeRequest,
+  CookRecipeResponse,
+  UpdateRecipePayload,
+} from '../../api/types/recipe';
 import type { ResolvedEatTask } from './EatWorkspaceViewModel';
-
-const EAT_FOOD_EDITOR_FORM_ID = 'eat-food-editor-form';
-
-function resolveUrl(url: string) {
-  return resolveAssetUrl(url) ?? url;
-}
-
-function getFoodPlanDateParts(dateKey: string) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const date = new Date(year, (month || 1) - 1, day || 1);
-  return {
-    day: String(day || 1),
-    month: String(month || 1),
-    weekday: new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(date),
-  };
-}
-
-function resolveErrorMessage(reason: unknown, fallback: string) {
-  if (reason instanceof Error && reason.message.trim()) {
-    return reason.message;
-  }
-  return fallback;
-}
 
 import { EatFoodTaskBody } from './taskBodies/EatFoodTaskBody';
 export { EatFoodTaskBody } from './taskBodies/EatFoodTaskBody';
@@ -154,7 +44,7 @@ export function buildEatTaskBodies(args: {
   foods: Food[];
   ingredients: Ingredient[];
   inventoryItems: InventoryItem[];
-  inventoryStates?: import('../../api/types/inventory').IngredientInventoryState[];
+  inventoryStates?: IngredientInventoryState[];
   mealLogs: MealLog[];
   foodPlanItems: FoodPlanItem[];
   members: Member[];

@@ -4,13 +4,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { AppErrorBoundary } from './app/AppErrorBoundary';
 import { AuthProvider } from './auth/AuthContext';
+// Load foundation.css first so its canonical `@layer reset, tokens, primitives, ...`
+// declaration is always registered before primitives/shell/responsive stylesheets evaluate.
 const initialStyles = import.meta.env.VITE_LEGACY_GLOBAL_STYLES === '1'
   ? import('./styles.css')
-  : Promise.all([
-      import('./styles/foundation.css'),
+  : import('./styles/foundation.css').then(() => Promise.all([
       import('./styles/primitives.css'),
       import('./styles/route-shell.css'),
-    ]);
+    ]));
 
 function resetInitialScrollPosition() {
   window.requestAnimationFrame(() => {

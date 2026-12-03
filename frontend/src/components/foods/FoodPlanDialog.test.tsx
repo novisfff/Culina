@@ -77,6 +77,8 @@ function renderDialog(options: {
   selectedPlanFood?: Food | null;
   overlayRootClassName?: string;
   modalClassName?: string;
+  planDate?: string;
+  todayDate?: string;
 } = {}) {
   const onClose = vi.fn();
   const view = attachRoot();
@@ -88,8 +90,8 @@ function renderDialog(options: {
         foods={[buildFood()]}
         recipes={[]}
         planFoodSearch=""
-        planForm={{ foodId: 'food-1', planDate: '2026-07-17', mealType: 'dinner', note: '' }}
-        todayDate="2026-07-17"
+        planForm={{ foodId: 'food-1', planDate: options.planDate ?? '2026-07-17', mealType: 'dinner', note: '' }}
+        todayDate={options.todayDate ?? '2026-07-17'}
         isUpdatingPlan={options.isUpdatingPlan}
         overlayRootClassName={options.overlayRootClassName}
         modalClassName={options.modalClassName}
@@ -133,6 +135,23 @@ describe('FoodPlanDialog', () => {
     expect(dateButtons[1]?.textContent).toContain('今天');
     expect(dateButtons.filter((button) => button.classList.contains('active'))).toHaveLength(1);
     expect(dateButtons[1]).toHaveClass('active');
+  });
+
+  it('displays the target week and avoids mislabeling Monday as yesterday when planning next week', () => {
+    const { view } = renderDialog({ todayDate: '2026-12-03', planDate: '2026-12-10' });
+    const dateButtons = Array.from(view.querySelectorAll<HTMLButtonElement>('.food-plan-date-strip button'));
+
+    expect(dateButtons.map((button) => button.dataset.date)).toEqual([
+      '2026-12-07',
+      '2026-12-08',
+      '2026-12-09',
+      '2026-12-10',
+      '2026-12-11',
+      '2026-12-12',
+      '2026-12-13',
+    ]);
+    expect(dateButtons[0]?.textContent).not.toContain('昨天');
+    expect(dateButtons[3]).toHaveClass('active');
   });
 
   it('keeps exactly one date hover treatment when the pointer moves', () => {
