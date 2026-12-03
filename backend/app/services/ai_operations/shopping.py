@@ -60,19 +60,21 @@ _SHOPPING_MUTATION_OPERATION_FIELDS = {
 }
 
 
-def _shopping_safe_mode(payload: dict[str, Any]) -> str | None:
+def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) -> str | None:
     if payload.get("draftType") != "shopping_list":
         return None
+    max_add_or_restore = (
+        100
+        if in_changeset
+        else AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits["add_or_restore_items"]
+    )
     if payload.get("schemaVersion") == "shopping_list.v1":
         items = payload.get("items")
         if (
             set(payload) == _SHOPPING_TOP_FIELDS | {"items"}
             and isinstance(items, list)
             and bool(items)
-            and len(items)
-            <= AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits[
-                "add_or_restore_items"
-            ]
+            and len(items) <= max_add_or_restore
             and all(isinstance(item, dict) and set(item) == _SHOPPING_ITEM_FIELDS for item in items)
             and _shopping_create_identities_are_unique(items)
         ):
@@ -97,10 +99,7 @@ def _shopping_safe_mode(payload: dict[str, Any]) -> str | None:
             and set(operation["payload"]) == _SHOPPING_ITEM_FIELDS
             for operation in operations
         )
-        and len(operations)
-        <= AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits[
-            "add_or_restore_items"
-        ]
+        and len(operations) <= max_add_or_restore
         and _shopping_create_identities_are_unique(
             [operation["payload"] for operation in operations]
         )
@@ -126,10 +125,7 @@ def _shopping_safe_mode(payload: dict[str, Any]) -> str | None:
             and operation["payload"].get("reason") == ""
             for operation in operations
         )
-        and len(operations)
-        <= AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits[
-            "add_or_restore_items"
-        ]
+        and len(operations) <= max_add_or_restore
         and len({str(operation.get("targetId") or "") for operation in operations})
         == len(operations)
     ):
@@ -259,6 +255,7 @@ def execute_shopping_list_draft(
     payload: dict[str, Any],
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
+    in_changeset: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     if isinstance(payload.get("operations"), list):
         return _apply_shopping_item_operations(
@@ -268,6 +265,7 @@ def execute_shopping_list_draft(
             payload=payload,
             concurrency_strategy=concurrency_strategy,
             revert_capture=revert_capture,
+            in_changeset=in_changeset,
         )
     return _create_shopping_items_from_payload(
         db,
@@ -275,6 +273,7 @@ def execute_shopping_list_draft(
         user_id=user_id,
         payload=payload,
         revert_capture=revert_capture,
+        in_changeset=in_changeset,
     )
 
 
@@ -286,11 +285,12 @@ def _apply_shopping_item_operations(
     payload: dict[str, Any],
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
+    in_changeset: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     results: list[dict[str, Any]] = []
     entity_ids: list[str] = []
     operations = list(payload.get("operations") or [])
-    eligible_mode = _shopping_safe_mode(payload)
+    eligible_mode = _shopping_safe_mode(payload, in_changeset=in_changeset)
     captured_items: list[dict[str, Any]] = []
     mutation_target_ids = sorted(
         {
@@ -564,9 +564,10 @@ def _create_shopping_items_from_payload(
     user_id: str,
     payload: dict[str, Any],
     revert_capture: dict[str, Any] | None = None,
+    in_changeset: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     item_payloads = list(payload.get("items") or [])
-    eligible_mode = _shopping_safe_mode(payload)
+    eligible_mode = _shopping_safe_mode(payload, in_changeset=in_changeset)
     locked_targets = _prelock_shopping_batch(
         db,
         family_id=family_id,
@@ -659,6 +660,7 @@ def _shopping_revert_item(
 
 def execute_shopping_list_draft_receipt(context: DraftExecuteContext) -> DraftExecutionReceipt:
     revert_context: dict[str, Any] = {}
+    in_changeset = bool(context.changeset_id)
     business_entity, entity_ids = execute_shopping_list_draft(
         context.db,
         family_id=context.family_id,
@@ -666,8 +668,9 @@ def execute_shopping_list_draft_receipt(context: DraftExecuteContext) -> DraftEx
         payload=context.payload,
         concurrency_strategy=context.concurrency_strategy,
         revert_capture=revert_context,
+        in_changeset=in_changeset,
     )
-    eligible = _shopping_safe_mode(context.payload) is not None and bool(revert_context)
+    eligible = _shopping_safe_mode(context.payload, in_changeset=in_changeset) is not None and bool(revert_context)
     return DraftExecutionReceipt(
         business_entity=business_entity,
         entity_ids=tuple(sorted(entity_ids)),

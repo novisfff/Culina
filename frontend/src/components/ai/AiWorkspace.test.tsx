@@ -716,7 +716,7 @@ describe('AiWorkspace pending approval restore', () => {
     const decideSpy = vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
       approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
       draft: {
-        id: pending.draft_id,
+        id: pending.draft_id ?? 'draft-1',
         conversation_id: pending.conversation_id,
         message_id: pending.message_id,
         run_id: pending.run_id,
@@ -724,7 +724,7 @@ describe('AiWorkspace pending approval restore', () => {
         payload: pending.initial_values.recipe ?? {},
         preview_summary: '菜谱草稿',
         status: 'confirmed',
-        version: pending.draft_version,
+        version: pending.draft_version ?? 1,
         schema_version: 'recipe.v1',
         validation_errors: [],
         expires_at: null,
@@ -813,7 +813,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
       approval: approved,
       draft: {
-        id: pending.draft_id,
+        id: pending.draft_id ?? 'draft-1',
         conversation_id: pending.conversation_id,
         message_id: pending.message_id,
         run_id: runId,
@@ -821,7 +821,7 @@ describe('AiWorkspace pending approval restore', () => {
         payload: pending.initial_values.recipe ?? {},
         preview_summary: '菜谱草稿',
         status: 'confirmed',
-        version: pending.draft_version,
+        version: pending.draft_version ?? 1,
         schema_version: 'recipe.v1',
         validation_errors: [],
         expires_at: null,
@@ -962,7 +962,7 @@ describe('AiWorkspace pending approval restore', () => {
       return {
         approval: approved,
         draft: {
-          id: pending.draft_id,
+          id: pending.draft_id ?? 'draft-1',
           conversation_id: pending.conversation_id,
           message_id: pending.message_id,
           run_id: pending.run_id,
@@ -970,7 +970,7 @@ describe('AiWorkspace pending approval restore', () => {
           payload: pending.initial_values.recipe ?? {},
           preview_summary: '菜谱草稿',
           status: 'confirmed',
-          version: pending.draft_version,
+          version: pending.draft_version ?? 1,
           schema_version: 'recipe.v1',
           validation_errors: [],
           expires_at: null,
@@ -1024,7 +1024,7 @@ describe('AiWorkspace pending approval restore', () => {
       type: 'operation_result',
       title: '已收藏番茄炒蛋',
       data: {
-        draft_id: pending.draft_id,
+        draft_id: pending.draft_id ?? 'draft-1',
         operation_id: 'operation-1',
         result_status: 'completed',
         execution_mode: 'manual_approval',
@@ -1151,7 +1151,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
       approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
       draft: {
-        id: pending.draft_id,
+        id: pending.draft_id ?? 'draft-1',
         conversation_id: pending.conversation_id,
         message_id: pending.message_id,
         run_id: pending.run_id,
@@ -1159,7 +1159,7 @@ describe('AiWorkspace pending approval restore', () => {
         payload: pending.initial_values.recipe ?? {},
         preview_summary: '菜谱草稿',
         status: 'confirmed',
-        version: pending.draft_version,
+        version: pending.draft_version ?? 1,
         schema_version: 'recipe.v1',
         validation_errors: [],
         expires_at: null,
@@ -1245,7 +1245,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
       approval: approved,
       draft: {
-        id: pending.draft_id,
+        id: pending.draft_id ?? 'draft-1',
         conversation_id: pending.conversation_id,
         message_id: pending.message_id,
         run_id: pending.run_id,
@@ -1253,7 +1253,7 @@ describe('AiWorkspace pending approval restore', () => {
         payload: pending.initial_values.recipe ?? {},
         preview_summary: '菜谱草稿',
         status: 'confirmed',
-        version: pending.draft_version,
+        version: pending.draft_version ?? 1,
         schema_version: 'recipe.v1',
         validation_errors: [],
         expires_at: null,
@@ -1354,7 +1354,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
       approval: approved,
       draft: {
-        id: pending.draft_id,
+        id: pending.draft_id ?? 'draft-1',
         conversation_id: pending.conversation_id,
         message_id: pending.message_id,
         run_id: pending.run_id,
@@ -1362,7 +1362,7 @@ describe('AiWorkspace pending approval restore', () => {
         payload: pending.initial_values.recipe ?? {},
         preview_summary: '白切鸡',
         status: 'confirmed',
-        version: pending.draft_version,
+        version: pending.draft_version ?? 1,
         schema_version: 'recipe.v1',
         validation_errors: [],
         expires_at: null,
@@ -1476,7 +1476,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
       approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
       draft: {
-        id: pending.draft_id,
+        id: pending.draft_id ?? 'draft-1',
         conversation_id: pending.conversation_id,
         message_id: pending.message_id,
         run_id: pending.run_id,
@@ -1484,7 +1484,7 @@ describe('AiWorkspace pending approval restore', () => {
         payload: pending.initial_values.recipe ?? {},
         preview_summary: '菜谱草稿',
         status: 'confirmed',
-        version: pending.draft_version,
+        version: pending.draft_version ?? 1,
         schema_version: 'recipe.v1',
         validation_errors: [],
         expires_at: null,
@@ -1588,7 +1588,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
       approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
       draft: {
-        id: pending.draft_id,
+        id: pending.draft_id ?? 'draft-1',
         conversation_id: pending.conversation_id,
         message_id: pending.message_id,
         run_id: pending.run_id,
@@ -1596,7 +1596,7 @@ describe('AiWorkspace pending approval restore', () => {
         payload: pending.initial_values.recipe ?? {},
         preview_summary: '菜谱草稿',
         status: 'confirmed',
-        version: pending.draft_version,
+        version: pending.draft_version ?? 1,
         schema_version: 'recipe.v1',
         validation_errors: [],
         expires_at: null,

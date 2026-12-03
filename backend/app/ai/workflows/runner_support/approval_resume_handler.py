@@ -79,6 +79,11 @@ class ApprovalResumeHandler:
             approval_id=pending.id,
             decision=str(payload.get("decision") or ""),
             draft_version=int(payload.get("draftVersion") or 0),
+            changeset_version=(
+                int(payload["changesetVersion"])
+                if payload.get("changesetVersion") is not None
+                else None
+            ),
             values=payload.get("values") if isinstance(payload.get("values"), dict) else {},
             comment=str(payload.get("comment") or "") or None,
         )

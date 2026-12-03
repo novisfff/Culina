@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.services.ai_contracts.draft_contracts import (
     AI_DRAFT_CONTRACTS_HEADER,
+    CHANGESET_BUNDLE_V1,
     KNOWN_DRAFT_CONTRACTS,
     RECIPE_COOK_ACCEPTED_VERSIONS,
     RECIPE_COOK_GENERATED_VERSION,
@@ -20,6 +21,7 @@ from app.services.ai_contracts.draft_contracts import (
 
 __all__ = [
     "AI_DRAFT_CONTRACTS_HEADER",
+    "CHANGESET_BUNDLE_V1",
     "ClientContractUpgradeRequired",
     "DraftContractCapabilities",
     "KNOWN_DRAFT_CONTRACTS",

@@ -11,6 +11,7 @@ from app.models.domain import (
     AIConversation,
     AIMessage,
     AIOperation,
+    AIRunChangeset,
     AIRunEvent,
     AIRunLLMExchange,
     AIRunSteerMessage,
@@ -85,6 +86,14 @@ def purge_ai_conversation_user_data(
 
     if approval_ids:
         db.execute(
+            update(AIRunChangeset)
+            .where(
+                AIRunChangeset.conversation_id == conversation_id,
+                AIRunChangeset.family_id == family_id,
+            )
+            .values(approval_request_id=None)
+        )
+        db.execute(
             delete(AIOperation).where(
                 AIOperation.approval_request_id.in_(approval_ids),
                 AIOperation.family_id == family_id,
@@ -109,6 +118,15 @@ def purge_ai_conversation_user_data(
                 AITaskDraft.family_id == family_id,
             )
         )
+    changeset_scope = AIRunChangeset.conversation_id == conversation_id
+    if run_ids:
+        changeset_scope = or_(changeset_scope, AIRunChangeset.run_id.in_(run_ids))
+    db.execute(
+        delete(AIRunChangeset).where(
+            AIRunChangeset.family_id == family_id,
+            changeset_scope,
+        )
+    )
 
     event_scope = AIRunEvent.conversation_id == conversation_id
     if run_ids:

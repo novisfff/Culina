@@ -16,6 +16,41 @@ class AIConflictError(ValueError):
         self.recovery_hint = recovery_hint
 
 
+class ChangesetCommitConflictError(AIConflictError):
+    """Structured conflict raised when a composite changeset commit rolls back atomically."""
+
+    code = "changeset_commit_conflict"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        changeset_id: str,
+        changeset_version: int,
+        conflicts: list[dict],
+        recovery_hint: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            code=self.code,
+            recovery_hint=recovery_hint or "请取消勾选冲突项，或应用最新状态后再确认提交。",
+        )
+        self.message = message
+        self.changeset_id = changeset_id
+        self.changeset_version = int(changeset_version)
+        self.conflicts = list(conflicts)
+
+    def to_detail(self) -> dict:
+        return {
+            "code": self.code,
+            "message": self.message,
+            "changeset_id": self.changeset_id,
+            "changeset_version": self.changeset_version,
+            "conflicts": list(self.conflicts),
+            "recovery_hint": self.recovery_hint,
+        }
+
+
 class AIExecutionCancelled(RuntimeError):
     """The current AI run was cancelled and should stop cooperatively."""
 

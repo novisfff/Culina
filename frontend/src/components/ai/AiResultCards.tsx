@@ -364,8 +364,17 @@ function OperationResultCardContent({
       window.removeEventListener('offline', updateOnlineState);
     };
   }, []);
+  const changesetId = typeof currentCard.data.changesetId === 'string' && currentCard.data.changesetId.trim()
+    ? currentCard.data.changesetId.trim()
+    : typeof currentCard.data.changeset_id === 'string' && currentCard.data.changeset_id.trim()
+      ? currentCard.data.changeset_id.trim()
+      : null;
+  const childOperations = Array.isArray(currentCard.data.childOperations)
+    ? currentCard.data.childOperations
+    : [];
   const revert = useAiOperationRevertWithController(revertController, {
     operationId: projection?.operation_id ?? undefined,
+    changesetId,
     conversationId: conversationId ?? '',
     onResultCard: (nextCard) => {
       setCurrentCard(nextCard);
@@ -437,6 +446,16 @@ function OperationResultCardContent({
       </header>
       {shouldShowActionSummary && <p className="ai-query-reason">{actionSummary}</p>}
       {shouldShowExecutionExplanation && <p className="ai-query-reason">{executionExplanation}</p>}
+      {childOperations.length > 0 && (
+        <div className="ai-query-evidence" aria-label="组合方案包含的操作">
+          {childOperations.map((child) => (
+            <span key={child.operationId || child.draftId}>
+              {child.previewSummary || (child.draftType === 'meal_plan' ? '餐食计划' : child.draftType === 'shopping_list' ? '采购清单' : child.draftType)}
+              {typeof child.entityCount === 'number' && child.entityCount > 0 ? ` · ${child.entityCount} 项` : ''}
+            </span>
+          ))}
+        </div>
+      )}
       {entities.length > 0 && (
         <div className="ai-query-recommendation-list" aria-label="已完成内容">
           {entities.map((item) => {

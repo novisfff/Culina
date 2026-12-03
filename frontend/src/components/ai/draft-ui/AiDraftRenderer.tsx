@@ -1,4 +1,10 @@
-import type { AiApprovalRequest, AiGeneratedRecipeDraft, Ingredient } from '../../../api/types';
+import type {
+  AiApprovalRequest,
+  AiChangesetBundle,
+  AiChangesetCommitConflict,
+  AiGeneratedRecipeDraft,
+  Ingredient,
+} from '../../../api/types';
 import type { AiResourceOption, AiResourceOptionLoader } from '../AiApprovalFields';
 import { AiInventoryIntakeApproval } from '../AiInventoryIntakeApproval';
 import { AiInventoryOperationEditor } from '../AiInventoryOperationEditor';
@@ -8,6 +14,7 @@ import {
   AiIngredientTrackingTransitionApproval,
   AiMealCompositionCorrectionApproval,
 } from '../AiSpecializedApprovalEditors';
+import { AiChangesetBundleDraftView } from './views/AiChangesetBundleDraftView';
 import { AiFoodProfileDraftView } from './views/AiFoodProfileDraftView';
 import { AiGeneratedRecipeDraftView } from './views/AiGeneratedRecipeDraftView';
 import { AiIngredientProfileDraftView } from './views/AiIngredientProfileDraftView';
@@ -21,6 +28,9 @@ export type AiDraftRendererProps = {
   approval: AiApprovalRequest;
   draftType: string;
   recipeApproval: boolean;
+  changesetApproval?: boolean;
+  changesetBundle?: AiChangesetBundle | null;
+  commitConflict?: AiChangesetCommitConflict | null;
   recipe: AiGeneratedRecipeDraft;
   structuredDraft: Record<string, unknown>;
   readonly: boolean;
@@ -32,10 +42,32 @@ export type AiDraftRendererProps = {
   recipeCookRequiresRegeneration: boolean;
   onRecipeChange: (next: AiGeneratedRecipeDraft) => void;
   onStructuredDraftChange: (next: Record<string, unknown>) => void;
+  onChangesetBundleChange?: (next: AiChangesetBundle) => void;
+  onDeselectChangesetConflicts?: () => void;
+  onApplyLatestChangesetConflictState?: () => void;
   onLoadResourceOptions: AiResourceOptionLoader;
 };
 
 export function AiDraftRenderer(props: AiDraftRendererProps) {
+  if (props.changesetApproval && props.changesetBundle && props.onChangesetBundleChange) {
+    return (
+      <AiChangesetBundleDraftView
+        bundle={props.changesetBundle}
+        readonly={props.readonly}
+        status={props.approval.status}
+        commitConflict={props.commitConflict}
+        foodOptions={props.foodOptions}
+        foodCategoryOptions={props.foodCategoryOptions}
+        ingredientOptions={props.ingredientOptions}
+        ingredients={props.ingredients}
+        onBundleChange={props.onChangesetBundleChange}
+        onDeselectConflicts={props.onDeselectChangesetConflicts}
+        onApplyLatestConflictState={props.onApplyLatestChangesetConflictState}
+        onLoadResourceOptions={props.onLoadResourceOptions}
+      />
+    );
+  }
+
   if (props.recipeApproval) {
     return (
       <AiGeneratedRecipeDraftView

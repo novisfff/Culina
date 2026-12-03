@@ -49,6 +49,7 @@ from app.services.ai_operations.run_cancellation import (
     is_run_cancellation_requested,
     is_run_cancellation_signaled,
 )
+from app.services.ai_operations.staging_changeset import StagingChangesetService
 from app.services.model_usage.types import UsageAttribution
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,16 @@ class WorkspaceOrchestratorAgent:
             requires_terminal_output=requires_terminal_output,
             terminal_text_allowed=terminal_text_allowed,
             plan_state=dict(context.plan_state) if isinstance(context.plan_state, dict) else None,
+            active_changeset_id=(
+                str(context.active_changeset.get("changesetId") or "") or None
+                if isinstance(context.active_changeset, dict)
+                else None
+            ),
+            active_changeset_summary=(
+                dict(context.active_changeset)
+                if isinstance(context.active_changeset, dict)
+                else None
+            ),
         )
         if active_skill_keys:
             record_route_selection(
@@ -318,6 +329,13 @@ class WorkspaceOrchestratorAgent:
                             elif not static_sqlite:
                                 context.db.rollback()
                         return output
+                    except ApprovalRequired:
+                        if context.db.in_transaction():
+                            if context.db.new or context.db.dirty or context.db.deleted:
+                                context.db.commit()
+                            elif not static_sqlite:
+                                context.db.rollback()
+                        raise
                     except BaseException:
                         if context.db.in_transaction():
                             context.db.rollback()
@@ -658,6 +676,50 @@ class WorkspaceOrchestratorAgent:
                 )
                 log_turn_completed(result)
                 return finish_orchestrator_span(result)
+            # Spec §4.1 AutoPackageCheck: if the model finished talking without
+            # calling `changeset.submit` while a non-empty staging changeset exists,
+            # automatically package it into a unified approval request and transition
+            # to `waiting_approval`.
+            if (
+                context.db is not None
+                and context.run_id
+                and context.conversation_id
+                and not state.changeset_submitted_this_call
+            ):
+                pending_cs = StagingChangesetService.find_active_staging_changeset(
+                    context.db,
+                    family_id=context.family_id,
+                    run_id=context.run_id,
+                )
+                if pending_cs is not None:
+                    staged_drafts = StagingChangesetService.load_changeset_drafts(
+                        context.db,
+                        family_id=context.family_id,
+                        changeset_id=pending_cs.id,
+                    )
+                    if staged_drafts:
+                        cs, approval, _ = StagingChangesetService.submit_changeset_for_approval(
+                            context.db,
+                            family_id=context.family_id,
+                            user_id=context.user_id,
+                            conversation_id=context.conversation_id,
+                            run_id=context.run_id,
+                            message_id=context.assistant_message_id or None,
+                        )
+                        state.changeset_submitted_this_call = True
+                        state.active_changeset_id = cs.id
+                        state.submitted_changeset_approval_id = approval.id
+                        result = self.result_assembler.approval_result(
+                            context,
+                            state,
+                            model=provider_result.model or model_name(context),
+                            fallback_used=provider_result.fallback_used,
+                            fallback_reason_code=provider_result.fallback_reason_code,
+                        )
+                        if provider_result.text and not result.text:
+                            result.text = provider_result.text.strip()
+                        log_turn_completed(result)
+                        return finish_orchestrator_span(result)
             result = self.result_assembler.completed_result(provider_result, context, state)
             log_turn_completed(result)
             return finish_orchestrator_span(result)

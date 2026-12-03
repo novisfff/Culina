@@ -67,6 +67,7 @@ class OrchestratorNode:
                         current_run_artifacts=execution_context.current_run_artifacts,
                         conversation_summary=execution_context.conversation_summary,
                         plan_state=execution_context.plan_state,
+                        active_changeset=execution_context.active_changeset,
                         stream_writer=stream_writer,
                         progressive_draft_publisher=runner.progressive_draft_publisher.create_publisher(
                             state,

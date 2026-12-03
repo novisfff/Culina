@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AiApprovalRequest, AiGeneratedRecipeDraft, Food, Ingredient } from '../../api/types';
+import { aiChangesetCommitConflictFromError } from '../../api/aiApi';
+import type {
+  AiApprovalRequest,
+  AiChangesetBundle,
+  AiChangesetCommitConflict,
+  AiGeneratedRecipeDraft,
+  Food,
+  Ingredient,
+} from '../../api/types';
 import { resolveMediaUrl } from '../../lib/assets';
 import { parseFoodStockQuantity } from '../../lib/foodStockQuantity';
 import {
@@ -15,6 +23,16 @@ import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftRenderer } from './draft-ui/AiDraftRenderer';
 import { normalizeAiDraftTagValues } from './draft-ui/AiDraftTagInput';
 import { RECIPE_DIFFICULTY_OPTIONS as DIFFICULTY_OPTIONS, recipeDraftFromRecord } from './draft-ui/views/aiRecipeDraftViewModel';
+import {
+  applyLatestConflictState,
+  buildChangesetSubmitValues,
+  cloneChangesetBundle,
+  deselectConflictingItems,
+  getApprovalChangeset,
+  isChangesetApproval,
+  summarizeChangesetBundle,
+  validateChangesetBundleForSubmit,
+} from './draft-ui/views/changesetApprovalModel';
 
 export type { AiResourceOptionLoader } from './AiApprovalFields';
 
@@ -790,6 +808,10 @@ export function ApprovalPanel({
 }) {
   const [recipe, setRecipe] = useState<AiGeneratedRecipeDraft>(() => cloneRecipeDraft(getApprovalRecipe(approval)));
   const [structuredDraft, setStructuredDraft] = useState<Record<string, unknown>>(() => cloneDraftRecord(getApprovalDraft(approval)));
+  const [changesetBundle, setChangesetBundle] = useState<AiChangesetBundle | null>(() => (
+    isChangesetApproval(approval) ? cloneChangesetBundle(getApprovalChangeset(approval)) : null
+  ));
+  const [commitConflict, setCommitConflict] = useState<AiChangesetCommitConflict | null>(null);
   const [draftJson, setDraftJson] = useState(() => JSON.stringify(getApprovalDraft(approval), null, 2));
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -816,7 +838,10 @@ export function ApprovalPanel({
 
   useEffect(() => {
     if (approval.status !== 'pending') {
-      if (isRecipeApproval(approval)) {
+      setCommitConflict(null);
+      if (isChangesetApproval(approval)) {
+        setChangesetBundle(cloneChangesetBundle(getApprovalChangeset(approval)));
+      } else if (isRecipeApproval(approval)) {
         setRecipe(cloneRecipeDraft(getApprovalRecipe(approval)));
       } else {
         const nextDraft = cloneDraftRecord(getApprovalDraft(approval));
@@ -833,15 +858,19 @@ export function ApprovalPanel({
   const displayRejectLabel = localizeApprovalCopy(currentApproval.reject_label);
   const pendingButLocked = currentApproval.status === 'pending' && !canSubmit;
   const readonly = currentApproval.status !== 'pending' || pendingButLocked;
-  const recipeApproval = isRecipeApproval(currentApproval);
+  const changesetApproval = isChangesetApproval(currentApproval);
+  const recipeApproval = !changesetApproval && isRecipeApproval(currentApproval);
   const failureSummary = getApprovalFailureSummary(currentApproval);
   const approvalInstruction = approvalFailureCopy(displayApprovalInstruction, '请核对下面的内容后再确认。');
-  const draftType = getDraftType(currentApproval, structuredDraft);
+  const draftType = changesetApproval ? 'changeset_bundle' : getDraftType(currentApproval, structuredDraft);
   const recipeCookSchemaVersion = draftType === 'recipe_cook' ? resolveRecipeCookSchemaVersion(currentApproval, structuredDraft) : 'unknown';
   const recipeCookRequiresRegeneration = draftType === 'recipe_cook' && recipeCookSchemaVersion !== 'recipe_cook_operation.v2';
   const usesStructuredDraftEditor = ['recipe', 'recipe_cook', 'meal_plan', 'shopping_list', 'inventory_intake', 'meal_log', 'food_profile', 'ingredient_profile', 'inventory_operation'].includes(draftType);
   const inventoryOperationDraft = useMemo(() => inventoryOperationDraftFromRecord(structuredDraft), [structuredDraft]);
-  const isDestructiveConfirmation = !readonly && usesStructuredDraftEditor && draftContainsDestructiveAction(structuredDraft);
+  const isDestructiveConfirmation = !readonly && (
+    (usesStructuredDraftEditor && draftContainsDestructiveAction(structuredDraft))
+    || (changesetApproval && Boolean(changesetBundle?.items.some((item) => item.selected && draftContainsDestructiveAction(item.payload))))
+  );
   const staticFoodOptions = useMemo<AiResourceOption[]>(
     () =>
       foods.map((food) => ({
@@ -886,9 +915,37 @@ export function ApprovalPanel({
     },
     [resourceOptionLoader, staticFoodOptions, staticIngredientOptions],
   );
+  const validateChildDraftPayload = useCallback((childDraftType: string, payload: Record<string, unknown>) => {
+    if (childDraftType === 'recipe') return validateRecipeOperationDraftForSubmit(payload);
+    if (childDraftType === 'inventory_operation') return validateInventoryOperationDraftForSubmit(inventoryOperationDraftFromRecord(payload));
+    if (childDraftType === 'ingredient_profile') return validateIngredientProfileDraftForSubmit(payload);
+    if (childDraftType === 'meal_log') return validateMealLogDraftForSubmit(payload);
+    if (childDraftType === 'meal_plan') return validateMealPlanDraftForSubmit(payload);
+    if (childDraftType === 'shopping_list') return validateShoppingListDraftForSubmit(payload);
+    if (childDraftType === 'inventory_intake') return validateInventoryIntakeDraftForSubmit(payload);
+    if (childDraftType === 'food_profile') return validateFoodProfileDraftForSubmit(payload);
+    return '';
+  }, []);
+
+  const handleDeselectChangesetConflicts = useCallback(() => {
+    if (!changesetBundle || !commitConflict) return;
+    const conflictIds = new Set(commitConflict.conflicts.map((entry) => entry.draftId));
+    setChangesetBundle((current) => (current ? deselectConflictingItems(current, conflictIds) : current));
+    setCommitConflict(null);
+    setError(null);
+  }, [changesetBundle, commitConflict]);
+
+  const handleApplyLatestChangesetConflictState = useCallback(() => {
+    if (!changesetBundle || !commitConflict) return;
+    setChangesetBundle((current) => (current ? applyLatestConflictState(current, commitConflict.conflicts) : current));
+    setCommitConflict(null);
+    setError(null);
+  }, [changesetBundle, commitConflict]);
+
   const submitDecision = async (decision: 'approved' | 'rejected') => {
     if (isSubmitting) return;
     setError(null);
+    setCommitConflict(null);
     if (pendingButLocked) {
       if (submitDisabledReason) {
         setError(submitDisabledReason);
@@ -899,6 +956,13 @@ export function ApprovalPanel({
     let values: Record<string, unknown>;
     if (isRejecting) {
       values = {};
+    } else if (changesetApproval && changesetBundle) {
+      const changesetError = validateChangesetBundleForSubmit(changesetBundle, validateChildDraftPayload);
+      if (changesetError) {
+        setError(changesetError);
+        return;
+      }
+      values = buildChangesetSubmitValues(changesetBundle);
     } else if (recipeApproval) {
       const recipeError = validateRecipeDraftForSubmit(recipe);
       if (recipeError) {
@@ -1003,13 +1067,22 @@ export function ApprovalPanel({
         setIsExpanded(false);
       }, 300);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '保存确认结果失败，请重试');
+      const parsedConflict = aiChangesetCommitConflictFromError(reason);
+      if (parsedConflict) {
+        setCommitConflict(parsedConflict);
+        setError(null);
+      } else {
+        setError(reason instanceof Error ? reason.message : '保存确认结果失败，请重试');
+      }
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const briefSummary = useMemo(() => {
+    if (changesetApproval && changesetBundle) {
+      return summarizeChangesetBundle(changesetBundle);
+    }
     if (recipeApproval) {
       const servings = recipe.servings ? `${recipe.servings} 人份` : '';
       const time = recipe.prep_minutes ? `${recipe.prep_minutes} 分钟` : '';
@@ -1119,7 +1192,7 @@ export function ApprovalPanel({
       }
     }
     return '';
-  }, [recipeApproval, recipe, usesStructuredDraftEditor, draftType, structuredDraft, inventoryOperationDraft]);
+  }, [changesetApproval, changesetBundle, recipeApproval, recipe, usesStructuredDraftEditor, draftType, structuredDraft, inventoryOperationDraft]);
   const briefSummaryParts = Array.isArray(briefSummary) ? briefSummary : briefSummary ? [briefSummary] : [];
   const isIngredientProfileBrief = draftType === 'ingredient_profile' && Array.isArray(briefSummary);
   const ingredientProfileBriefPartClasses = ['part-name', 'part-action', 'part-category', 'part-unit'];
@@ -1202,11 +1275,14 @@ export function ApprovalPanel({
               </section>
             </AiDraftImpactNote>
           )}
-          {recipeApproval || usesStructuredDraftEditor ? (
+          {changesetApproval || recipeApproval || usesStructuredDraftEditor ? (
             <AiDraftRenderer
               approval={currentApproval}
               draftType={draftType}
               recipeApproval={recipeApproval}
+              changesetApproval={changesetApproval}
+              changesetBundle={changesetBundle}
+              commitConflict={commitConflict}
               recipe={recipe}
               structuredDraft={structuredDraft}
               readonly={readonly}
@@ -1218,6 +1294,12 @@ export function ApprovalPanel({
               recipeCookRequiresRegeneration={recipeCookRequiresRegeneration}
               onRecipeChange={setRecipe}
               onStructuredDraftChange={setStructuredDraft}
+              onChangesetBundleChange={(next) => {
+                setChangesetBundle(next);
+                setError(null);
+              }}
+              onDeselectChangesetConflicts={handleDeselectChangesetConflicts}
+              onApplyLatestChangesetConflictState={handleApplyLatestChangesetConflictState}
               onLoadResourceOptions={loadApprovalResourceOptions}
             />
           ) : (

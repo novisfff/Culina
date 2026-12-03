@@ -36,6 +36,8 @@ from app.schemas.ai import (
     AIApprovalDecisionRequest,
     AIApprovalDecisionResponse,
     AIApprovalRequestDTO,
+    AIChangesetRevertRequest,
+    AIChangesetRevertResponse,
     AIChatRequest,
     AIChatResponse,
     AIConversationOut,
@@ -67,7 +69,8 @@ from app.ai.draft_contracts import (
     DraftContractCapabilities,
     recipe_cook_contracts_probe,
 )
-from app.ai.errors import AIConflictError
+from app.ai.errors import AIConflictError, ChangesetCommitConflictError
+from app.services.ai_revert.errors import AIRevertError
 from app.ai.skills import build_workspace_skill_registry
 from app.ai.tools import build_workspace_tool_registry
 from app.ai.workspace_service import AIApplicationService
@@ -1395,12 +1398,16 @@ def decide_ai_approval(
             approval_id=approval_id,
             decision=payload.decision,
             draft_version=payload.draft_version,
+            changeset_version=getattr(payload, "changeset_version", None),
             values=payload.values,
             comment=payload.comment,
             generation_contracts=capabilities.values,
             viewer_capabilities=capabilities,
         )
     except ClientContractUpgradeRequired as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.to_detail()) from exc
+    except ChangesetCommitConflictError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.to_detail()) from exc
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -1563,6 +1570,7 @@ def stream_ai_approval_decision(
                 approval_id=approval_id,
                 decision=payload.decision,
                 draft_version=payload.draft_version,
+                changeset_version=getattr(payload, "changeset_version", None),
                 values=payload.values,
                 comment=payload.comment,
                 generation_contracts=capabilities.values,
@@ -1580,6 +1588,11 @@ def stream_ai_approval_decision(
                     rehydrate_media_access_ephemeral(db_bind, family_id=family_id, payload=projected_data),
                 )
         except ClientContractUpgradeRequired as exc:
+            yield encode("error", {"detail": exc.to_detail(), "status": 409})
+            return
+        except ChangesetCommitConflictError as exc:
+            if db.in_transaction():
+                db.rollback()
             yield encode("error", {"detail": exc.to_detail(), "status": 409})
             return
         except LookupError as exc:
@@ -1612,6 +1625,40 @@ def stream_ai_approval_decision(
             "Vary": AI_DRAFT_CONTRACTS_HEADER,
         },
     )
+
+
+@router.post("/api/ai/changesets/{changeset_id}/revert", response_model=AIChangesetRevertResponse)
+def revert_ai_changeset(
+    changeset_id: str,
+    payload: AIChangesetRevertRequest,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    user, membership = auth
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    try:
+        result = AIApplicationService(db).revert_changeset(
+            family_id=membership.family_id,
+            actor_user_id=user.id,
+            actor_role=membership.role,
+            changeset_id=changeset_id,
+            client_request_id=payload.client_request_id,
+        )
+    except AIRevertError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except Exception:
+        db.rollback()
+        raise
+    commit_session(db)
+    return result
 
 
 @router.post("/api/ai/recipes/draft", response_model=GenerateRecipeDraftResponse)

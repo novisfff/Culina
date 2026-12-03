@@ -326,6 +326,8 @@ class ContextAssembler:
             runtime_ctx["allowedDraftTypes"] = allowed_draft_types
         if isinstance(context.plan_state, dict) and context.plan_state.get("steps"):
             runtime_ctx["planState"] = dict(context.plan_state)
+        if isinstance(context.active_changeset, dict) and context.active_changeset.get("changesetId"):
+            runtime_ctx["activeChangeset"] = dict(context.active_changeset)
         return runtime_ctx
 
     def assemble_messages(

@@ -27,6 +27,7 @@ def execute_ai_operation_draft(
     conversation_id: str = "",
     committed_at: datetime | None = None,
     revertible_until: datetime | None = None,
+    changeset_id: str | None = None,
 ) -> DraftExecutionReceipt:
     from app.services.ai_operations.registry import draft_operation_registry
 
@@ -42,5 +43,6 @@ def execute_ai_operation_draft(
             conversation_id=conversation_id,
             committed_at=committed_at,
             revertible_until=revertible_until,
+            changeset_id=changeset_id,
         )
     )

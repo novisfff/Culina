@@ -394,7 +394,7 @@ class SkillDirectoryLoader:
         missing = []
         for tool_name in manifest.tools:
             definition = self.tool_registry.get(tool_name)
-            if definition.side_effect == "draft" or tool_name == "human.request_input":
+            if definition.side_effect in {"draft", "control"} or tool_name == "human.request_input":
                 continue
             if tool_name not in declared_policy_tools:
                 missing.append(tool_name)

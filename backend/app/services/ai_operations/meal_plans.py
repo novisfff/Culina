@@ -44,9 +44,12 @@ _SIMPLE_PLAN_ITEM_FIELDS = {
 def _simple_plan_revert_eligible(
     payload: dict[str, Any],
     business_entity: dict[str, Any],
+    *,
+    in_changeset: bool = False,
 ) -> bool:
     items = payload.get("items")
     created = business_entity.get("items")
+    max_items = 50 if in_changeset else AUTO_EXECUTION_CATALOG["meal_plan.simple_create"].limits["items"]
     if (
         set(payload) != _SIMPLE_PLAN_FIELDS
         or payload.get("schemaVersion") != "meal_plan.v1"
@@ -54,7 +57,7 @@ def _simple_plan_revert_eligible(
         or not isinstance(payload.get("source"), dict)
         or not isinstance(items, list)
         or not items
-        or len(items) > AUTO_EXECUTION_CATALOG["meal_plan.simple_create"].limits["items"]
+        or len(items) > max_items
         or not isinstance(created, list)
         or len(created) != len(items)
     ):
@@ -65,8 +68,16 @@ def _simple_plan_revert_eligible(
             not isinstance(item, dict)
             or set(item) != _SIMPLE_PLAN_ITEM_FIELDS
             or item.get("mealType") not in {member.value for member in MealType}
-            or item.get("missingIngredients") != []
-            or item.get("missingIngredientItems") != []
+            or (
+                not isinstance(item.get("missingIngredients"), list)
+                if in_changeset
+                else item.get("missingIngredients") != []
+            )
+            or (
+                not isinstance(item.get("missingIngredientItems"), list)
+                if in_changeset
+                else item.get("missingIngredientItems") != []
+            )
             or not isinstance(item.get("usedInventory"), list)
             or not isinstance(item.get("source"), dict)
             or not isinstance(persisted, dict)
@@ -310,6 +321,7 @@ def execute_meal_plan_draft_receipt(context: DraftExecuteContext) -> DraftExecut
     eligible = _simple_plan_revert_eligible(
         context.payload,
         business_entity,
+        in_changeset=bool(context.changeset_id),
     ) and bool(revert_context)
     return DraftExecutionReceipt(
         business_entity=business_entity,

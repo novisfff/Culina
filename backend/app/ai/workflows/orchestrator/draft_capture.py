@@ -15,12 +15,32 @@ from app.services.ai_auto_execution.intent_evidence import (
     validate_intent_evidence,
 )
 from app.services.ai_auto_execution.policy_types import TrustedResolutionSource
+from app.services.ai_operations.staging_changeset import (
+    ALLOWED_V1_BUNDLE_DRAFT_TYPES,
+    StagingChangesetService,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class PreparedToolPayload:
     payload: dict[str, Any]
     continuation: dict[str, Any] = field(default_factory=dict)
+    stage_in_changeset: bool = False
+
+
+def should_stage_in_changeset(
+    *,
+    state: OrchestratorRunState,
+    draft_type: str,
+    stage_in_changeset: bool = False,
+) -> bool:
+    if draft_type not in ALLOWED_V1_BUNDLE_DRAFT_TYPES:
+        return False
+    if stage_in_changeset:
+        return True
+    if state.active_changeset_id is not None:
+        return True
+    return {"meal_plan", "shopping_list"} <= set(state.active_skill_keys)
 
 
 def _reject_nested_intent_evidence(draft: dict[str, Any]) -> None:
@@ -68,9 +88,10 @@ def prepare_tool_payload(
             raise ValueError("intentEvidence must be an object")
         if isinstance(tool_payload, dict) and isinstance(input_properties, dict) and "draft" in input_properties:
             tool_payload["intentEvidence"] = payload["intentEvidence"]
+    stage_in_changeset = bool(payload.get("stageInChangeset"))
     raw_continuation = payload.get("continuation")
     if raw_continuation is None:
-        return PreparedToolPayload(payload=tool_payload)
+        return PreparedToolPayload(payload=tool_payload, stage_in_changeset=stage_in_changeset)
     if not isinstance(raw_continuation, dict):
         raise ValueError("continuation must be an object")
     if not source_skill_key or injection_manager is None or capability_policy is None:
@@ -81,7 +102,11 @@ def prepare_tool_payload(
         skill_registry=injection_manager.skill_registry,
         capability_policy=capability_policy,
     )
-    return PreparedToolPayload(payload=tool_payload, continuation=continuation)
+    return PreparedToolPayload(
+        payload=tool_payload,
+        continuation=continuation,
+        stage_in_changeset=stage_in_changeset,
+    )
 
 
 def enforce_single_draft_per_call(
@@ -90,6 +115,7 @@ def enforce_single_draft_per_call(
     injection_manager: SkillInjectionManager,
     tool_name: str,
     tool_payload: dict[str, Any],
+    stage_in_changeset: bool = False,
 ) -> None:
     if not state.draft_created_this_call:
         return
@@ -100,6 +126,12 @@ def enforce_single_draft_per_call(
             retry_draft,
             state.active_skill_keys,
         )
+        if should_stage_in_changeset(
+            state=state,
+            draft_type=retry_draft_type,
+            stage_in_changeset=stage_in_changeset,
+        ):
+            return
         retry_key = (
             retry_draft_type,
             json.dumps(retry_draft, sort_keys=True, ensure_ascii=False, default=str),
@@ -122,6 +154,12 @@ def capture_draft_output(
     family_id: str = "",
     trusted_resolution_sources: dict[str, TrustedResolutionSource] | None = None,
     tool_call_id: str | None = None,
+    db: Any | None = None,
+    user_id: str = "",
+    conversation_id: str = "",
+    run_id: str = "",
+    message_id: str | None = None,
+    stage_in_changeset: bool = False,
 ) -> dict[str, Any] | None:
     input_draft = tool_payload.get("draft") if isinstance(tool_payload.get("draft"), dict) else {}
     raw_intent_evidence = (
@@ -132,6 +170,40 @@ def capture_draft_output(
     draft = output.get("draft")
     if isinstance(draft, dict):
         draft_type = injection_manager.draft_type_from_tool_output(tool_name, draft, state.active_skill_keys)
+        if (
+            db is not None
+            and run_id
+            and conversation_id
+            and not continuation
+            and should_stage_in_changeset(
+                state=state,
+                draft_type=draft_type,
+                stage_in_changeset=stage_in_changeset,
+            )
+        ):
+            staged_receipt = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                message_id=message_id,
+                draft_type=draft_type,
+                payload=draft,
+                schema_version=str(draft.get("schemaVersion") or f"{draft_type}.v1"),
+                source_tool_call_id=tool_call_id,
+                tool_name=tool_name,
+            )
+            state.active_changeset_id = str(staged_receipt["changesetId"])
+            item_draft_id = str(staged_receipt["itemDraftId"])
+            if item_draft_id not in state.staged_draft_ids:
+                state.staged_draft_ids.append(item_draft_id)
+            state.active_changeset_summary = StagingChangesetService.summarize_active_changeset(
+                db,
+                family_id=family_id,
+                run_id=run_id,
+            )
+            return staged_receipt
         if input_draft:
             state.draft_input_keys_this_call.add(
                 (

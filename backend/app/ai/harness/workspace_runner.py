@@ -1186,6 +1186,7 @@ class WorkspaceHarnessRunner:
         draft_version: int,
         values: dict[str, Any],
         comment: str | None = None,
+        changeset_version: int | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> dict[str, Any]:
         require_conversation(
@@ -1219,6 +1220,7 @@ class WorkspaceHarnessRunner:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             comment=comment,
         )
@@ -1449,6 +1451,7 @@ class WorkspaceHarnessRunner:
         draft_version: int,
         values: dict[str, Any],
         comment: str | None = None,
+        changeset_version: int | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         prepared = self.approval_resume_preparer.prepare(
@@ -1458,6 +1461,7 @@ class WorkspaceHarnessRunner:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             comment=comment,
             stream=True,

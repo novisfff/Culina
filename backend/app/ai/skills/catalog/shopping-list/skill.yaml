@@ -24,6 +24,9 @@ allowed_tools:
 - inventory.read_low_stock_items
 - inventory.read_available_items
 - shopping.create_draft
+- changeset.update_item
+- changeset.remove_item
+- changeset.submit
 script_files: []
 output_types: []
 draft_types:
