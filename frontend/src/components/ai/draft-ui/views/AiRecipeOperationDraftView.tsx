@@ -5,6 +5,7 @@ import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AiRecipeDraftEditorFields } from './AiRecipeDraftEditorFields';
 import {
   recipeDifficultyLabel,
@@ -26,17 +27,12 @@ function actionLabel(action: string) {
 }
 
 function resolvedOperationTitle(status: string, label: string) {
-  if (status === 'approved') return `${label}菜谱已确认`;
-  if (status === 'rejected') return '这份菜谱没有保存';
-  if (status === 'expired') return '这份菜谱建议已过期';
-  return '这份菜谱建议已处理';
-}
-
-function resolvedOperationStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
+  return resolveDraftStatusCopy(status, {
+    approved: `${label}菜谱已确认`,
+    rejected: '这份菜谱没有保存',
+    expired: '这份菜谱建议已过期',
+    cancelled: '这份菜谱建议已取消',
+  });
 }
 
 function recipeCompareText(recipe: { title: string; servings: number | ''; difficulty: string }) {
@@ -89,7 +85,7 @@ export function AiRecipeOperationDraftView(props: {
     return (
       <div className="ai-recipe-editor ai-confirmation-editor ai-recipe-draft-editor">
         <AiDraftResolvedSummary
-          status={resolvedOperationStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={resolvedOperationTitle(props.status, label)}
           summary={recipe.title || '菜谱'}
           className="ai-recipe-summary-card"

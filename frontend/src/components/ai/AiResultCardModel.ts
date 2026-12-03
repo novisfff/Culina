@@ -9,7 +9,7 @@ import type {
   MealType,
 } from '../../api/types';
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
-import { MEAL_TYPE_LABELS } from '../../lib/ui';
+import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS } from '../../lib/ui';
 
 export type AiNavigableEntityType =
   | 'food'
@@ -331,14 +331,31 @@ export function inventoryExpiryText(item: AiInventoryResultItem) {
   return `到期日 ${item.expiryDate}`;
 }
 
+const RECIPE_DIFFICULTY_LABELS: Record<string, string> = {
+  easy: '简单',
+  medium: '适中',
+  hard: '较难',
+};
+
+export function localizeDifficultyLabel(value?: string | null) {
+  if (!value) return '';
+  const normalized = value.trim().toLowerCase();
+  return RECIPE_DIFFICULTY_LABELS[normalized] ?? value;
+}
+
+export function localizeFoodTypeLabel(value?: string | null) {
+  if (!value) return '';
+  return FOOD_TYPE_LABELS[value as keyof typeof FOOD_TYPE_LABELS] ?? value;
+}
+
 export function recommendationMeta(item: AiTodayRecommendationItem) {
   const values = item.entityType === 'recipe'
     ? [
         item.prepMinutes ? `${item.prepMinutes} 分钟` : '',
         item.servings ? `${item.servings} 人份` : '',
-        item.difficulty || '',
+        localizeDifficultyLabel(item.difficulty),
       ]
-    : [item.category || '', item.foodType || ''];
+    : [item.category || '', localizeFoodTypeLabel(item.foodType)];
   return values.filter(Boolean).join(' · ');
 }
 

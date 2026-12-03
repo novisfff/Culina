@@ -46,17 +46,23 @@ type UseAiThreadAutoScrollArgs = {
   resetKey: string | null;
   activeOutputKey: string | null;
   forceScrollKey?: string | null;
+  enabled?: boolean;
 };
+
+function hasScrollableOverflow(node: HTMLElement) {
+  return node.scrollHeight - node.clientHeight > BOTTOM_FOLLOW_THRESHOLD;
+}
 
 export function useAiThreadAutoScroll({
   contentKey,
   resetKey,
   activeOutputKey,
   forceScrollKey = null,
+  enabled = true,
 }: UseAiThreadAutoScrollArgs) {
   const threadScrollRef = useRef<HTMLDivElement | null>(null);
   const isPinnedToBottomRef = useRef(true);
-  const frameIdsRef = useRef<number[]>([]);
+  const frameIdRef = useRef<number | null>(null);
   const lastTouchYRef = useRef<number | null>(null);
   const [isPinnedToBottom, setIsPinnedToBottomState] = useState(true);
 
@@ -66,14 +72,14 @@ export function useAiThreadAutoScroll({
   }, []);
 
   const cancelScheduledScrolls = useCallback(() => {
-    for (const frameId of frameIdsRef.current) {
+    if (frameIdRef.current !== null) {
       if (window.cancelAnimationFrame) {
-        window.cancelAnimationFrame(frameId);
+        window.cancelAnimationFrame(frameIdRef.current);
       } else {
-        window.clearTimeout(frameId);
+        window.clearTimeout(frameIdRef.current);
       }
+      frameIdRef.current = null;
     }
-    frameIdsRef.current = [];
   }, []);
 
   const scrollToThreadBottom = useCallback(() => {
@@ -88,15 +94,18 @@ export function useAiThreadAutoScroll({
     scrollToThreadBottom();
     const requestFrame = window.requestAnimationFrame
       ?? ((callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 16));
-    const firstFrame = requestFrame(() => {
+    frameIdRef.current = requestFrame(() => {
+      frameIdRef.current = null;
       scrollToThreadBottom();
-      const secondFrame = requestFrame(scrollToThreadBottom);
-      frameIdsRef.current = [secondFrame];
     });
-    frameIdsRef.current = [firstFrame];
   }, [cancelScheduledScrolls, scrollToThreadBottom]);
 
   const resumeAutoScroll = useCallback(() => {
+    scheduleScrollToThreadBottom();
+  }, [scheduleScrollToThreadBottom]);
+
+  const scrollToBottomIfPinned = useCallback(() => {
+    if (!isPinnedToBottomRef.current) return;
     scheduleScrollToThreadBottom();
   }, [scheduleScrollToThreadBottom]);
 
@@ -108,6 +117,7 @@ export function useAiThreadAutoScroll({
   useEffect(() => cancelScheduledScrolls, [cancelScheduledScrolls]);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     const node = threadScrollRef.current;
     if (!node) return undefined;
     const handleScroll = () => {
@@ -118,7 +128,7 @@ export function useAiThreadAutoScroll({
       setIsPinnedToBottom(isNearBottom);
     };
     const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0) {
+      if (event.deltaY < 0 && hasScrollableOverflow(node)) {
         pauseAutoScroll();
       }
     };
@@ -128,7 +138,7 @@ export function useAiThreadAutoScroll({
     const handleTouchMove = (event: TouchEvent) => {
       const currentY = event.touches[0]?.clientY ?? null;
       const previousY = lastTouchYRef.current;
-      if (currentY !== null && previousY !== null && currentY > previousY + 2) {
+      if (currentY !== null && previousY !== null && currentY > previousY + 2 && hasScrollableOverflow(node)) {
         pauseAutoScroll();
       }
       lastTouchYRef.current = currentY;
@@ -151,30 +161,35 @@ export function useAiThreadAutoScroll({
       node.removeEventListener('touchend', handleTouchEnd);
       node.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, [cancelScheduledScrolls, pauseAutoScroll, resetKey, setIsPinnedToBottom]);
+  }, [cancelScheduledScrolls, enabled, pauseAutoScroll, resetKey, setIsPinnedToBottom]);
 
   useLayoutEffect(() => {
+    if (!enabled) return;
     scheduleScrollToThreadBottom();
-  }, [resetKey, scheduleScrollToThreadBottom]);
+  }, [enabled, resetKey, scheduleScrollToThreadBottom]);
 
   useLayoutEffect(() => {
-    if (!activeOutputKey || !isPinnedToBottomRef.current) return;
+    if (!enabled || !activeOutputKey || !isPinnedToBottomRef.current) return;
     scheduleScrollToThreadBottom();
-  }, [activeOutputKey, contentKey, scheduleScrollToThreadBottom]);
+  }, [activeOutputKey, contentKey, enabled, scheduleScrollToThreadBottom]);
 
   useLayoutEffect(() => {
-    if (!forceScrollKey) return;
+    if (!enabled || !forceScrollKey) return;
     scheduleScrollToThreadBottom();
-  }, [forceScrollKey, scheduleScrollToThreadBottom]);
+  }, [enabled, forceScrollKey, scheduleScrollToThreadBottom]);
 
   const isAutoScrollPaused = useMemo(
     () => Boolean(activeOutputKey && !isPinnedToBottom),
     [activeOutputKey, isPinnedToBottom],
   );
 
+  const showScrollToBottom = !isPinnedToBottom;
+
   return {
     threadScrollRef,
     isAutoScrollPaused,
+    showScrollToBottom,
     resumeAutoScroll,
+    scrollToBottomIfPinned,
   };
 }

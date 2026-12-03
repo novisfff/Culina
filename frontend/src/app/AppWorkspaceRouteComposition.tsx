@@ -684,16 +684,18 @@ function IngredientRouteComposer({
 
 function AiRouteComposer({
   navigation,
+  shell,
   session,
   queries,
   mutations,
-}: Pick<AppWorkspaceRouteCompositionProps, 'navigation' | 'session' | 'queries' | 'mutations'>) {
+}: Pick<AppWorkspaceRouteCompositionProps, 'navigation' | 'shell' | 'session' | 'queries' | 'mutations'>) {
   return (
     <AppAiWorkspaceRoute
       familyId={queries.family?.id ?? ''}
       conversations={queries.aiConversations}
       isLoading={queries.aiConversationsQuery.isLoading}
       currentUser={session.user}
+      isPhoneViewport={shell.isPhoneViewport}
       createFoodPlanItem={(payload) => mutations.createFoodPlanItemMutation.mutateAsync(payload)}
       isCreatingFoodPlanItem={mutations.createFoodPlanItemMutation.isPending}
       onBackHome={() => navigation.navigate({ workspace: 'home' })}
@@ -821,6 +823,7 @@ export function AppWorkspaceRouteComposition(props: AppWorkspaceRouteComposition
             return (
               <AiRouteComposer
                 navigation={props.navigation}
+                shell={props.shell}
                 session={props.session}
                 queries={props.queries}
                 mutations={props.mutations}

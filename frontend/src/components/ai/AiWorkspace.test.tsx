@@ -175,9 +175,13 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('restores pending approvals as an assistant message when history is missing', async () => {
+    await act(async () => {
+      await import('./entries/AiApprovalEntry');
+    });
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
     vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([approval()]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
     await flushAsync();
     expect(rendered.container.textContent).not.toContain('待处理确认');
     expect(rendered.container.textContent).toContain('AI 厨房助手');
@@ -585,7 +589,7 @@ describe('AiWorkspace pending approval restore', () => {
         .every((textarea) => textarea.placeholder === submitStatus),
     ).toBe(true);
     expect(desktopView.querySelector('.ai-thinking-cue')?.textContent).toContain('正在思考');
-    expect(rendered.container.querySelector('.ai-mobile-page .ai-thinking-cue')?.textContent).toContain('正在思考');
+    expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
     expect(desktopView.textContent).not.toContain('另一个会话正在后台回复');
     rendered.unmount();
   });
@@ -1632,9 +1636,10 @@ describe('AiWorkspace pending approval restore', () => {
       });
       return new Promise<AiChatResponse>(() => undefined);
     });
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport />);
     await flushAsync();
     const mobileView = rendered.container.querySelector('.ai-mobile-page') as HTMLElement;
+    expect(rendered.container.querySelector('.ai-desktop-view')).toBeNull();
     await act(async () => {
       mobileView.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
       await Promise.resolve();
@@ -1723,7 +1728,7 @@ describe('AiWorkspace pending approval restore', () => {
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
     expect(rendered.container.querySelectorAll('.ai-desktop-view .ai-message-assistant')).toHaveLength(1);
-    expect(rendered.container.querySelectorAll('.ai-mobile-page .ai-message-assistant')).toHaveLength(1);
+    expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
     expect(rendered.container.textContent).toContain('菜谱草稿已经生成，请确认。');
     expect(rendered.container.textContent).toContain('确认创建菜谱');
     expect(rendered.container.textContent).not.toContain('待处理确认');
@@ -2284,7 +2289,7 @@ describe('AiWorkspace pending approval restore', () => {
     expect(rendered.container.querySelector('.ai-thinking-cue')).toBeNull();
     await advanceTimers(1);
     expect(rendered.container.querySelector('.ai-desktop-view .ai-thinking-cue')?.textContent).toContain('正在思考');
-    expect(rendered.container.querySelector('.ai-mobile-page .ai-thinking-cue')?.textContent).toContain('正在思考');
+    expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
 
     await act(async () => {
       streamHandlers?.onProgress?.({
@@ -2377,7 +2382,7 @@ describe('AiWorkspace pending approval restore', () => {
     expect(rendered.container.querySelector('.ai-thinking-cue')).toBeNull();
     await advanceTimers(1);
     expect(rendered.container.querySelector('.ai-desktop-view .ai-thinking-cue')?.textContent).toContain('正在思考');
-    expect(rendered.container.querySelector('.ai-mobile-page .ai-thinking-cue')?.textContent).toContain('正在思考');
+    expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
 
     await act(async () => {
       streamHandlers?.onMessageDelta?.({
@@ -2775,6 +2780,117 @@ describe('AiWorkspace pending approval restore', () => {
     expect(invalidatedKeys).toContainEqual(queryKeys.recipes);
     expect(invalidatedKeys).toContainEqual(queryKeys.recipeDiscovery);
     expect(invalidatedKeys).toContainEqual(queryKeys.recipeStats);
+    rendered.unmount();
+  });
+
+  it('does not trigger N+1 getAiRunEvents calls for completed historical assistant messages', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+      {
+        id: 'hist-1',
+        conversation_id: 'conversation-1',
+        role: 'assistant',
+        content: '第一轮完成',
+        content_type: 'parts',
+        parts: [{ id: 'p-1', type: 'text', text: '第一轮完成' }],
+        run_id: 'run-completed-1',
+        status: 'completed',
+        metadata: {},
+        created_at: '2026-05-30T00:00:00Z',
+      },
+      {
+        id: 'hist-2',
+        conversation_id: 'conversation-1',
+        role: 'assistant',
+        content: '第二轮完成',
+        content_type: 'parts',
+        parts: [{ id: 'p-2', type: 'text', text: '第二轮完成' }],
+        run_id: 'run-completed-2',
+        status: 'completed',
+        metadata: {},
+        created_at: '2026-05-30T00:01:00Z',
+      },
+    ]);
+    const runEventsSpy = vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([]);
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+    await flushAsync();
+
+    expect(runEventsSpy).not.toHaveBeenCalled();
+    rendered.unmount();
+  });
+
+  it('restores draft text and shows danger feedback when sending a message fails', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('network failed'));
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '帮我看看今晚吃什么');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input')?.value).toBe('帮我看看今晚吃什么');
+    const feedback = rendered.container.querySelector('.ai-plan-feedback.tone-danger');
+    expect(feedback?.textContent).toContain('消息发送失败');
+    rendered.unmount();
+  });
+
+  it('does not restore draft or show send failure when stream aborts with cancel_accepted reason', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, options) => {
+      const reason = { type: 'cancel_accepted' as const, runId: 'run-cancelled-1' };
+      return new Promise((_resolve, reject) => {
+        if (options?.signal?.aborted) {
+          reject(options.signal.reason ?? reason);
+          return;
+        }
+        queueMicrotask(() => reject(reason));
+      });
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '帮我做个计划');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input')?.value).toBe('');
+    expect(rendered.container.querySelector('.ai-plan-feedback.tone-danger')).toBeNull();
+    rendered.unmount();
+  });
+
+  it('restores draft text when sending the first message in a new conversation fails immediately', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('gateway timeout'));
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '新会话首条消息');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input')?.value).toBe('新会话首条消息');
+    expect(rendered.container.querySelector('.ai-plan-feedback.tone-danger')?.textContent).toContain('消息发送失败');
     rendered.unmount();
   });
 });

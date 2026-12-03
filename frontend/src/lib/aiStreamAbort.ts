@@ -11,6 +11,20 @@ export function abortAiStream(
   controller.abort(reason);
 }
 
+export function isAiStreamAbortReason(reason: unknown): boolean {
+  if (reason instanceof DOMException && reason.name === 'AbortError') {
+    return true;
+  }
+  if (!reason || typeof reason !== 'object') {
+    return false;
+  }
+  const type = (reason as { type?: unknown }).type;
+  return type === 'cancel_accepted'
+    || type === 'component_cleanup'
+    || type === 'conversation_inaccessible'
+    || type === 'stream_replaced';
+}
+
 export function isExpectedAiStreamAbort(_error: unknown, signal: AbortSignal) {
   if (!signal.aborted || !signal.reason || typeof signal.reason !== 'object') {
     return false;

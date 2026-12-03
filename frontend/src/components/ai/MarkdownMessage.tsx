@@ -1,16 +1,30 @@
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 function CodeBlock({ className, children, ...props }: { className?: string; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const match = /language-(\w+)/.exec(className || '');
   const language = match ? match[1] : '';
   const codeString = String(children).replace(/\n$/, '');
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, []);
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(codeString);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch (err) {
       console.error('Failed to copy text: ', err);
     }
@@ -76,6 +90,50 @@ function inlineMarkdown(value: string): ReactNode[] {
   return nodes;
 }
 
+type TableAlign = 'left' | 'center' | 'right' | undefined;
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i += 1;
+    } else if (trimmed[i] === '|') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += trimmed[i];
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableSeparator(line: string): TableAlign[] | null {
+  if (!line.includes('|')) return null;
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return null;
+  const aligns: TableAlign[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) return null;
+    if (cell.startsWith(':') && cell.endsWith(':')) aligns.push('center');
+    else if (cell.endsWith(':')) aligns.push('right');
+    else if (cell.startsWith(':')) aligns.push('left');
+    else aligns.push(undefined);
+  }
+  return aligns;
+}
+
+function isTableStart(lines: string[], index: number) {
+  if (index + 1 >= lines.length) return false;
+  if (!lines[index].includes('|')) return false;
+  const headerCells = splitTableRow(lines[index]);
+  const aligns = parseTableSeparator(lines[index + 1]);
+  return Boolean(aligns && headerCells.length > 0 && aligns.length === headerCells.length);
+}
+
 function renderMarkdownBlocks(text: string): ReactNode[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
@@ -90,6 +148,46 @@ function renderMarkdownBlocks(text: string): ReactNode[] {
       while (index < lines.length && !lines[index].startsWith('```')) code.push(lines[index++]);
       if (index < lines.length) index += 1;
       blocks.push(<CodeBlock key={`code-${index}`} className={language ? `language-${language}` : undefined}>{`${code.join('\n')}\n`}</CodeBlock>);
+      continue;
+    }
+    if (isTableStart(lines, index)) {
+      const tableKey = `table-${index}`;
+      const headers = splitTableRow(lines[index]);
+      const aligns = parseTableSeparator(lines[index + 1]) ?? [];
+      index += 2;
+      const bodyRows: string[][] = [];
+      while (index < lines.length && lines[index].trim() && lines[index].includes('|')) {
+        bodyRows.push(splitTableRow(lines[index]));
+        index += 1;
+      }
+      blocks.push(
+        <div key={tableKey} className="ai-markdown-table-wrap">
+          <table className="ai-markdown-table">
+            <thead>
+              <tr>
+                {headers.map((cell, cellIndex) => (
+                  <th key={`${tableKey}-h-${cellIndex}`} style={aligns[cellIndex] ? { textAlign: aligns[cellIndex] } : undefined}>
+                    {inlineMarkdown(cell)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            {bodyRows.length > 0 ? (
+              <tbody>
+                {bodyRows.map((row, rowIndex) => (
+                  <tr key={`${tableKey}-r-${rowIndex}`}>
+                    {headers.map((_, cellIndex) => (
+                      <td key={`${tableKey}-r-${rowIndex}-c-${cellIndex}`} style={aligns[cellIndex] ? { textAlign: aligns[cellIndex] } : undefined}>
+                        {inlineMarkdown(row[cellIndex] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            ) : null}
+          </table>
+        </div>,
+      );
       continue;
     }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
@@ -120,16 +218,24 @@ function renderMarkdownBlocks(text: string): ReactNode[] {
     }
     const paragraph: string[] = [line];
     index += 1;
-    while (index < lines.length && lines[index].trim() && !/^(#{1,6})\s|^```|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^>\s?/.test(lines[index])) paragraph.push(lines[index++]);
+    while (
+      index < lines.length
+      && lines[index].trim()
+      && !isTableStart(lines, index)
+      && !/^(#{1,6})\s|^```|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^>\s?/.test(lines[index])
+    ) {
+      paragraph.push(lines[index++]);
+    }
     blocks.push(<p key={`p-${index}`}>{inlineMarkdown(paragraph.join('\n'))}</p>);
   }
   return blocks;
 }
 
 export default function MarkdownMessage({ text }: { text: string }) {
+  const blocks = useMemo(() => renderMarkdownBlocks(text), [text]);
   return (
     <div className="ai-message-markdown">
-      {renderMarkdownBlocks(text).map((node, index) => <Fragment key={index}>{node}</Fragment>)}
+      {blocks.map((node, index) => <Fragment key={index}>{node}</Fragment>)}
     </div>
   );
 }

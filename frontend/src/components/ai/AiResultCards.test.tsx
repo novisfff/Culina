@@ -570,7 +570,7 @@ describe('AI query result cards', () => {
     });
 
     expect(view.textContent).toContain('番茄鸡蛋面');
-    expect(view.textContent).toContain('20 分钟 · 2 人份 · easy');
+    expect(view.textContent).toContain('20 分钟 · 2 人份 · 简单');
     expect(view.textContent).toContain('优先消耗临期番茄。');
     expect(view.textContent).toContain('番茄 · 3个');
     const addButton = Array.from(view.querySelectorAll('button')).find((button) => button.textContent === '加入餐食计划');
@@ -988,5 +988,31 @@ describe('AI query result cards', () => {
       { id: 'inv-food-2', action: 'dispose' },
       { id: 'food:food-3', action: 'restock' },
     ]);
+  });
+
+  it('shows remaining count hint when inventory summary card truncates more than 6 items', async () => {
+    const items = Array.from({ length: 8 }, (_, index) => ({
+      id: `ing-${index + 1}`,
+      sourceType: 'ingredient' as const,
+      foodId: null,
+      ingredientId: `ing-${index + 1}`,
+      inventoryItemId: `inv-${index + 1}`,
+      name: `食材 ${index + 1}`,
+      image: null,
+      quantity: '2',
+      unit: '份',
+      quantityTrackingMode: 'track_quantity' as const,
+      status: 'fresh',
+      displayStatus: 'available' as const,
+      daysUntilExpiry: 5,
+    }));
+    const view = await renderCard({
+      id: 'inv-trunc',
+      type: 'inventory_summary',
+      title: '家庭库存',
+      data: { availableCount: 8, expiringCount: 0, lowStockCount: 0, items },
+    });
+    expect(view.querySelectorAll('.ai-query-item')).toHaveLength(6);
+    expect(view.textContent).toContain('还有 2 项库存未展开');
   });
 });

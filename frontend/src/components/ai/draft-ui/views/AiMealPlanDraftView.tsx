@@ -1,4 +1,5 @@
 import type { AiApprovalRequest } from '../../../../api/types';
+import { todayKey } from '../../../../lib/date';
 import { DatePickerField } from '../../../ui-kit';
 import {
   AiSearchableResourceSelect,
@@ -14,6 +15,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 const MEAL_TYPE_OPTIONS = [
   { value: 'breakfast', label: '早餐' },
@@ -102,17 +104,13 @@ function mealPlanSummaryItems(items: Record<string, unknown>[], operations: Reco
 }
 
 function resolvedTitle(status: AiApprovalRequest['status'], hasOperations: boolean) {
-  if (status === 'approved') return hasOperations ? '餐食计划变更已确认' : '餐食计划已确认';
-  if (status === 'rejected') return '这份餐食计划没有保存';
-  if (status === 'expired') return '这份餐食计划建议已过期';
-  return hasOperations ? '待确认餐食计划变更' : '待确认餐食计划';
-}
-
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
+  if (status === 'pending') return hasOperations ? '待确认餐食计划变更' : '待确认餐食计划';
+  return resolveDraftStatusCopy(status, {
+    approved: hasOperations ? '餐食计划变更已确认' : '餐食计划已确认',
+    rejected: '这份餐食计划没有保存',
+    expired: '这份餐食计划建议已过期',
+    cancelled: '这份餐食计划草稿已取消',
+  });
 }
 
 export function AiMealPlanDraftView(props: {
@@ -266,9 +264,14 @@ export function AiMealPlanDraftView(props: {
     return (
       <div className="ai-recipe-editor ai-confirmation-editor ai-meal-plan-draft-editor">
         <AiDraftResolvedSummary
-          status={resolvedStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={resolvedTitle(props.status, hasOperations)}
-          summary={hasOperations ? `${operations.length} 项计划变更` : `${items.length} 项餐食安排`}
+          summary={resolveDraftStatusCopy(props.status, {
+            approved: hasOperations ? `已按确认执行 ${operations.length} 项计划变更` : `已按确认保存 ${items.length} 项餐食安排`,
+            rejected: hasOperations ? `已拒绝，${operations.length} 项计划变更未执行` : `已拒绝，${items.length} 项餐食安排未保存`,
+            expired: hasOperations ? `已过期，${operations.length} 项计划变更未执行` : `已过期，${items.length} 项餐食安排未保存`,
+            cancelled: hasOperations ? `已取消，${operations.length} 项计划变更未执行` : `已取消，${items.length} 项餐食安排未保存`,
+          })}
           className="ai-meal-plan-summary-card"
         >
           <dl className="ai-draft-summary-items">
@@ -302,7 +305,7 @@ export function AiMealPlanDraftView(props: {
         title="餐食安排"
         description={hasOperations ? '按操作逐项核对将保存的计划变更。' : '每项餐食安排都需要选择食物。'}
         action={!hasOperations && !props.readonly ? (
-          <button className="ghost-button ai-draft-add-button" type="button" onClick={() => addDraftItem('items', { date: new Date().toISOString().slice(0, 10), mealType: 'dinner', title: '', foodId: '', reason: '', missingIngredients: [] })}>添加餐食安排</button>
+          <button className="ghost-button ai-draft-add-button" type="button" onClick={() => addDraftItem('items', { date: todayKey(), mealType: 'dinner', title: '', foodId: '', reason: '', missingIngredients: [] })}>添加餐食安排</button>
         ) : null}
       >
         {hasOperations ? operations.map((operation, index) => {

@@ -16,7 +16,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
-import type { AiDraftResolvedStatus } from '../types';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AiFoodProfileDraftView } from './AiFoodProfileDraftView';
 import { AiGeneratedRecipeDraftView } from './AiGeneratedRecipeDraftView';
 import { AiIngredientProfileDraftView } from './AiIngredientProfileDraftView';
@@ -49,11 +49,13 @@ export type AiChangesetBundleDraftViewProps = {
   onLoadResourceOptions: AiResourceOptionLoader;
 };
 
-function resolvedStatusFromApprovalStatus(status: string): AiDraftResolvedStatus {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'approved';
+function resolvedChangesetSummary(status: string, selectedCount: number, totalCount: number) {
+  return resolveDraftStatusCopy(status, {
+    approved: `已按确认执行 ${selectedCount} / ${totalCount} 组变更`,
+    rejected: `已拒绝，未执行任何变更（原方案共 ${totalCount} 组）`,
+    expired: `该组合方案已过期，未执行任何变更（原方案共 ${totalCount} 组）`,
+    cancelled: `该组合方案已取消，未执行任何变更（原方案共 ${totalCount} 组）`,
+  });
 }
 
 function renderChildDraftEditor(
@@ -223,29 +225,36 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
   )).length;
 
   if (readonly && status !== 'pending') {
-    const resolvedStatus = resolvedStatusFromApprovalStatus(status);
+    const resolvedStatus = normalizeDraftResolvedStatus(status);
+    const isApproved = resolvedStatus === 'approved';
     return (
-      <AiDraftResolvedSummary
-        status={resolvedStatus}
-        title="组合方案单"
-        summary={
-          resolvedStatus === 'approved'
-            ? `已按确认执行 ${selectedCount} / ${bundle.items.length} 组变更`
-            : `包含 ${bundle.items.length} 组待确认变更`
-        }
-      >
-        <ul className="ai-changeset-resolved-list">
-          {bundle.items.map((item) => (
-            <li key={item.draftId} className="ai-changeset-resolved-item">
-              <strong>{`${item.seq}. ${draftTypeDisplayLabel(item.draftType)}`}</strong>
-              <span>{item.previewSummary || '组合方案条目'}</span>
-              <StatusBadge tone={item.selected ? 'success' : 'neutral'} size="compact">
-                {item.selected ? (resolvedStatus === 'approved' ? '已执行' : '已勾选') : '已跳过'}
-              </StatusBadge>
-            </li>
-          ))}
-        </ul>
-      </AiDraftResolvedSummary>
+      <div className="ai-changeset-bundle-view">
+        <AiDraftResolvedSummary
+          status={resolvedStatus}
+          title={resolveDraftStatusCopy(status, {
+            approved: '组合方案单已执行',
+            rejected: '未执行的组合方案单',
+            expired: '已过期的组合方案单',
+            cancelled: '已取消的组合方案单',
+          })}
+          summary={resolvedChangesetSummary(status, selectedCount, bundle.items.length)}
+        >
+          <ul className="ai-changeset-resolved-list">
+            {bundle.items.map((item) => (
+              <li key={item.draftId} className="ai-changeset-resolved-item">
+                <strong>{`${item.seq}. ${draftTypeDisplayLabel(item.draftType)}`}</strong>
+                <span>{item.previewSummary || '组合方案条目'}</span>
+                <StatusBadge
+                  tone={isApproved && item.selected ? 'success' : 'neutral'}
+                  size="compact"
+                >
+                  {item.selected ? (isApproved ? '已执行' : '未执行') : '已跳过'}
+                </StatusBadge>
+              </li>
+            ))}
+          </ul>
+        </AiDraftResolvedSummary>
+      </div>
     );
   }
 

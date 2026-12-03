@@ -7,6 +7,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 type RecipeCookSchemaVersion = 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2' | 'unknown';
 
@@ -94,17 +95,12 @@ function recipeCookSummaryItems(
 }
 
 function resolvedTitle(status: string) {
-  if (status === 'approved') return '做菜安排已确认';
-  if (status === 'rejected') return '做菜安排未保存';
-  if (status === 'expired') return '做菜建议已过期';
-  return '做菜建议已处理';
-}
-
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
+  return resolveDraftStatusCopy(status, {
+    approved: '做菜安排已确认',
+    rejected: '做菜安排未保存',
+    expired: '做菜建议已过期',
+    cancelled: '做菜建议已取消',
+  });
 }
 
 export function AiRecipeCookDraftView(props: {
@@ -129,7 +125,7 @@ export function AiRecipeCookDraftView(props: {
     return (
       <div className="ai-recipe-editor ai-confirmation-editor ai-recipe-cook-draft-editor">
         <AiDraftResolvedSummary
-          status={resolvedStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={resolvedTitle(props.status)}
           summary={asText(props.draft.title) || '菜谱'}
           className="ai-recipe-cook-summary-card"

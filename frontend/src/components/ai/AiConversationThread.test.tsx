@@ -370,7 +370,8 @@ describe('MessageBubble footer and media rendering', () => {
     );
 
     expect(rendered.container.querySelector('.ai-message-footer')).not.toBeNull();
-    expect(rendered.container.querySelectorAll('.ai-message-action-btn')).toHaveLength(3);
+    expect(rendered.container.querySelectorAll('.ai-message-action-btn')).toHaveLength(1);
+    expect(rendered.container.querySelector('.ai-message-action-btn')?.getAttribute('aria-label')).toBe('复制回复');
     rendered.unmount();
   });
 
@@ -1358,6 +1359,185 @@ describe('MessageBubble error recovery rendering', () => {
     expect(rendered.container.textContent).toContain('检查当前冰箱库存');
     expect(rendered.container.textContent).toContain('可用库存 12 项');
     expect(rendered.container.textContent).toContain('生成菜单与缺料清单');
+    rendered.unmount();
+  });
+
+  it('collapses settled PlanProgressCard by default and toggles on click', async () => {
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'message-plan-done',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '',
+          content_type: 'parts',
+          parts: [{
+            id: 'plan:run-plan-done',
+            type: 'plan_progress',
+            plan: {
+              title: '本周规划',
+              completedCount: 2,
+              totalCount: 2,
+              updatedAt: '2026-12-03T12:00:00Z',
+              steps: [
+                { id: 'step-1', label: '核对库存', status: 'completed', detail: null },
+                { id: 'step-2', label: '生成菜单', status: 'completed', detail: null },
+              ],
+            },
+          }],
+          run_id: 'run-plan-done',
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-12-03T12:00:00Z',
+        }}
+        user={testUser}
+        onApprovalDecision={() => undefined}
+      />,
+    );
+    await flushAsync();
+
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-plan-progress-toggle');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(rendered.container.querySelector('.ai-plan-progress-list')).toBeNull();
+
+    await act(async () => {
+      toggle?.click();
+    });
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(rendered.container.querySelector('.ai-plan-progress-list')?.textContent).toContain('核对库存');
+    rendered.unmount();
+  });
+
+  it('keeps fenced code blocks with blank lines intact and renders GFM tables inside scroll wrapper', async () => {
+    await import('./MarkdownMessage');
+    const markdownText = [
+      '```python',
+      'def cook():',
+      '',
+      '    return "done"',
+      '```',
+      '',
+      '| 食材 | 数量 |',
+      '| --- | ---: |',
+      '| 番茄 | 2 个 |',
+      '| 鸡蛋 | 3 个 |',
+    ].join('\n');
+
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'message-md-code-table',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: markdownText,
+          content_type: 'parts',
+          parts: [{ id: 'part-md-1', type: 'text', text: markdownText }],
+          run_id: 'run-md-1',
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-12-03T12:00:00Z',
+        }}
+        user={testUser}
+        onApprovalDecision={() => undefined}
+      />,
+    );
+    await flushAsync();
+    await flushAsync();
+
+    const codeBlocks = rendered.container.querySelectorAll('.ai-code-block-container');
+    expect(codeBlocks).toHaveLength(1);
+    expect(codeBlocks[0]?.textContent).toContain('def cook():');
+    expect(codeBlocks[0]?.textContent).toContain('return "done"');
+
+    const tableWrap = rendered.container.querySelector('.ai-markdown-table-wrap');
+    expect(tableWrap).not.toBeNull();
+    const headers = Array.from(tableWrap?.querySelectorAll('th') ?? []).map((th) => th.textContent);
+    const cells = Array.from(tableWrap?.querySelectorAll('td') ?? []).map((td) => td.textContent);
+    expect(headers).toEqual(['食材', '数量']);
+    expect(cells).toEqual(['番茄', '2 个', '鸡蛋', '3 个']);
+    rendered.unmount();
+  });
+
+  it('merges adjacent image parts into a single AiMessageImageGrid', async () => {
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'message-multi-img',
+          conversation_id: 'conversation-1',
+          role: 'user',
+          content: '上传两张图',
+          content_type: 'parts',
+          parts: [
+            { id: 'img-1', type: 'image', image: { media_id: 'm1', asset: { id: 'm1', name: 'img1.jpg', source: 'upload', url: '/img1.jpg', alt: '图一', created_at: '2026-12-03T12:00:00Z' }, alt: '图一' } },
+            { id: 'img-2', type: 'image', image: { media_id: 'm2', asset: { id: 'm2', name: 'img2.jpg', source: 'upload', url: '/img2.jpg', alt: '图二', created_at: '2026-12-03T12:00:00Z' }, alt: '图二' } },
+          ],
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-12-03T12:00:00Z',
+        }}
+        user={testUser}
+        onApprovalDecision={() => undefined}
+      />,
+    );
+    await flushAsync();
+
+    expect(rendered.container.querySelectorAll('.ai-message-image-grid')).toHaveLength(1);
+    expect(rendered.container.querySelectorAll('.ai-message-image-grid img')).toHaveLength(2);
+    rendered.unmount();
+  });
+
+  it('preserves multiple consecutive skill entries when adjacent run_activity parts are grouped', async () => {
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'message-multi-skill',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '已综合整理计划与购物清单。',
+          content_type: 'parts',
+          parts: [
+            {
+              id: 'act-1',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-skill-1',
+                run_id: 'run-multi',
+                type: 'skill',
+                internal_code: 'meal_plan',
+                user_message: '餐食计划',
+                status: 'completed',
+                created_at: '2026-12-03T12:00:00Z',
+              },
+            },
+            {
+              id: 'act-2',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-skill-2',
+                run_id: 'run-multi',
+                type: 'skill',
+                internal_code: 'shopping_list',
+                user_message: '购物清单',
+                status: 'completed',
+                created_at: '2026-12-03T12:00:01Z',
+              },
+            },
+            { id: 'txt-1', type: 'text', text: '已综合整理计划与购物清单。' },
+          ],
+          run_id: 'run-multi',
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-12-03T12:00:02Z',
+        }}
+        user={testUser}
+        onApprovalDecision={() => undefined}
+      />,
+    );
+    await flushAsync();
+
+    const rows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-row')).map((row) => row.textContent);
+    expect(rows.some((text) => text?.includes('餐食计划'))).toBe(true);
+    expect(rows.some((text) => text?.includes('购物清单'))).toBe(true);
     rendered.unmount();
   });
 });
