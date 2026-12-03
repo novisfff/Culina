@@ -44,8 +44,57 @@
   margin-top: var(--space-2);
 }
 
-.model-usage-ledger .model-usage-period-input-wrapper input {
-  height: var(--control-height);
+.model-usage-period-field {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.model-usage-period-label {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.model-usage-period-control {
+  display: grid;
+  grid-template-columns: var(--tap-min) minmax(132px, 1fr) var(--tap-min);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.model-usage-period-step {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--tap-min);
+  min-height: var(--control-height);
+  padding: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-lg);
+  line-height: 1;
+  transition:
+    background var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease;
+}
+
+.model-usage-period-step:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--surface-warm);
+  color: var(--accent-strong);
+}
+
+.model-usage-period-step:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.model-usage-period-select .ui-dropdown-select-trigger {
+  min-height: var(--control-height);
+  border-radius: var(--radius-sm);
 }
 
 .model-usage-ledger .model-usage-summary {
@@ -123,6 +172,19 @@
   color: var(--text-faint);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+.model-usage-summary-pricing-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.model-usage-summary-price-link {
+  color: var(--accent-strong);
+  font-weight: 600;
 }
 
 .model-usage-disclosure > summary {
@@ -204,6 +266,60 @@
   font-size: var(--text-sm);
   line-height: 1.5;
 }
+
+.model-usage-trend-point-group {
+  cursor: pointer;
+}
+
+.model-usage-trend-point-group:focus-visible {
+  outline: none;
+}
+
+.model-usage-trend-hit {
+  fill: transparent;
+}
+
+.model-usage-trend-point-subtle {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  transition: fill var(--motion-fast) ease;
+}
+
+.model-usage-trend-point-group:hover .model-usage-trend-point-subtle,
+.model-usage-trend-point-group:focus-visible .model-usage-trend-point-subtle {
+  fill: var(--accent);
+}
+
+.model-usage-trend-point-group:focus-visible .model-usage-trend-point {
+  stroke: var(--accent-strong);
+  stroke-width: 3;
+}
+
+.model-usage-trend-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  font-size: var(--text-sm);
+}
+
+.model-usage-trend-readout > span {
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.model-usage-trend-readout > strong {
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .model-usage-daily-details { border-top: 1px solid var(--line-soft); }
 .model-usage-daily-scroll { max-height: 240px; overflow-y: auto; }
 .model-usage-daily-scroll table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
@@ -277,9 +393,6 @@
 .model-usage-ledger .model-usage-breakdown-table { border: 0; border-radius: 0; }
 .model-usage-ledger .model-usage-breakdown-table td.is-numeric,
 .model-usage-ledger .model-usage-breakdown-cost { color: var(--text); }
-.model-usage-ledger .model-usage-table-status { border: 0; background: transparent; padding-inline: 0; }
-.model-usage-ledger .model-usage-table-status.is-info,
-.model-usage-ledger .model-usage-table-status.is-warning { color: var(--text-soft); }
 
 /* A narrow desktop workspace (sidebar open) needs the same chart reflow as a tablet. */
 @container model-usage-host (max-width: 820px) {
@@ -309,7 +422,8 @@
   .model-usage-ledger .model-usage-header-controls { width: 100%; justify-content: space-between; }
   .model-usage-ledger .model-usage-page-actions > button,
   .model-usage-ledger .model-usage-scope-toggle button,
-  .model-usage-ledger .model-usage-period-input-wrapper input { min-height: var(--control-height-touch); }
+  .model-usage-period-step,
+  .model-usage-period-select .ui-dropdown-select-trigger { min-height: var(--control-height-touch); }
 }
 
 @media (max-width: 767px) {
@@ -320,13 +434,16 @@
   .model-usage-ledger .model-usage-mobile-title-row h1 { font-size: var(--text-xl); }
   .model-usage-ledger .model-usage-mobile-controls {
     display: grid;
-    grid-template-columns: minmax(0, .8fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     align-items: end;
     gap: var(--space-3);
   }
-  .model-usage-ledger .model-usage-mobile-controls > label:only-child { grid-column: 1 / -1; }
-  .model-usage-ledger .model-usage-mobile-controls > label > span { display: none; }
-  .model-usage-ledger .model-usage-period-input-wrapper input { height: var(--control-height-touch); font-size: var(--text-meta); }
+  .model-usage-ledger .model-usage-mobile-controls .model-usage-period-label { display: none; }
+  .model-usage-ledger .model-usage-period-step,
+  .model-usage-ledger .model-usage-period-select .ui-dropdown-select-trigger {
+    min-height: var(--control-height-touch);
+    font-size: var(--text-meta);
+  }
   .model-usage-ledger .model-usage-page-actions > button { min-height: var(--control-height-touch); }
   .model-usage-ledger .model-usage-summary,
   .model-usage-ledger .model-usage-summary-family,
@@ -347,7 +464,7 @@
   .model-usage-ledger .model-usage-trend-chart-wrapper { overflow: hidden; }
   .model-usage-ledger .model-usage-trend-label,
   .model-usage-ledger .model-usage-trend-axis-label,
-  .model-usage-ledger .model-usage-trend-val-badge { font-size: var(--text-2xl); }
+  .model-usage-ledger .model-usage-trend-val-badge { font-size: var(--text-lg); }
   .model-usage-ledger .model-usage-capability-distribution { grid-template-columns: minmax(0, 1fr); }
   .model-usage-ledger .model-usage-distribution-empty { min-height: 144px; padding: var(--space-3); }
   .model-usage-ledger .model-usage-meter-groups { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
@@ -358,18 +475,23 @@
   .model-usage-ledger .model-usage-group-label { display: none; }
   .model-usage-ledger .model-usage-breakdown-table tbody tr {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
-    padding: var(--space-5) 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    padding: var(--space-4) 0;
   }
-  .model-usage-ledger .model-usage-breakdown-table tbody td { min-width: 0; overflow-wrap: anywhere; }
+  .model-usage-ledger .model-usage-breakdown-table tbody th,
+  .model-usage-ledger .model-usage-breakdown-table tbody td {
+    min-width: 0;
+    justify-self: stretch;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
   .model-usage-ledger .model-usage-breakdown-table tbody td:not(.is-numeric) { font-size: var(--text-sm); }
   .model-usage-ledger .model-usage-breakdown-table tbody td.is-numeric { color: var(--text); }
-  .model-usage-ledger .model-usage-breakdown-table tbody tr td:last-child { justify-self: end; text-align: right; }
-  .model-usage-ledger .model-usage-breakdown-table--provider_model tbody tr,
-  .model-usage-ledger .model-usage-breakdown-table--meter tbody tr { grid-template-columns: minmax(0, 1fr); }
-  .model-usage-ledger .model-usage-breakdown-table--provider_model tbody tr td,
-  .model-usage-ledger .model-usage-breakdown-table--meter tbody tr td { justify-self: stretch; text-align: left; }
-  .model-usage-ledger .model-usage-breakdown-table--provider_model tbody td::before,
-  .model-usage-ledger .model-usage-breakdown-table--meter tbody td::before { display: inline; content: attr(data-label) '：'; color: var(--text-soft); }
+  .model-usage-ledger .model-usage-breakdown-table tbody td::before {
+    display: inline;
+    content: attr(data-label) '：';
+    color: var(--text-soft);
+    font-weight: 500;
+  }
 }

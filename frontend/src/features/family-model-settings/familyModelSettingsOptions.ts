@@ -43,6 +43,19 @@ export const FAMILY_MODEL_METER_LABELS: Partial<Record<ModelUsageMeter, string>>
   input_tokens: '输入 Token',
 };
 
+export const FAMILY_MODEL_VARIANT_LABELS: Record<string, string> = {
+  primary: '主用',
+  fallback: '备用',
+  text: '文字生成',
+  reference: '参考图',
+  search: '搜索',
+  default: '默认',
+};
+
+export function familyModelVariantLabel(variantKey: string): string {
+  return FAMILY_MODEL_VARIANT_LABELS[variantKey] ?? variantKey;
+}
+
 export function familyModelCapabilityLabel(capability: FamilyModelCapability): string {
   return FAMILY_MODEL_CAPABILITY_OPTIONS[capability].label;
 }

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import type { ModelUsageBreakdownItem } from '../../api/types/modelUsage';
 import { formatModelUsageCny } from './modelUsageModel';
 import {
@@ -20,6 +20,7 @@ export interface ModelUsageTrendProps {
 
 export function ModelUsageTrend(props: ModelUsageTrendProps) {
   const chartId = useId();
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const points = buildModelUsageTrendPoints(props.items, props.window);
   if (props.isLoading) {
     return <div className="model-usage-trend-empty" role="status">正在加载每日趋势。</div>;
@@ -37,8 +38,8 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
     ? `最近 30 天中有 ${paidDayCount} 天产生了费用。最高单日费用出现在 ${monthDayLabel(highest.date)}，为 ${highestCost}。`
     : recordedDayCount ? '有用量记录不代表产生费用，实际用量可在下方查看。' : '有已计入费用的记录后，将在这里显示每日变化。';
   const chartWidth = 640;
-  const chartHeight = 200;
-  const padding = { top: 32, right: 28, bottom: 32, left: 60 };
+  const chartHeight = 208;
+  const padding = { top: 32, right: 28, bottom: 36, left: 60 };
   const plotHeight = chartHeight - padding.top - padding.bottom;
   const step = (chartWidth - padding.left - padding.right) / Math.max(1, points.length - 1);
   const plotted = points.map((point, index) => ({
@@ -46,6 +47,8 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
     x: padding.left + step * index,
     y: padding.top + plotHeight - Number(point.amount * BigInt(plotHeight * 1000) / maximum) / 1000,
   }));
+  const activePoint = plotted.find((point) => point.date === selectedDate)
+    ?? (hasCost ? plotted.find((point) => point.date === highest?.date) ?? null : null);
   const line = plotted.map((point) => `${point.x},${point.y}`).join(' ');
   const area = plotted.length
     ? `M ${plotted[0]!.x} ${padding.top + plotHeight} L ${line.replace(/,/g, ' ')} L ${plotted.at(-1)!.x} ${padding.top + plotHeight} Z`
@@ -53,6 +56,12 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
 
   return (
     <div className="model-usage-trend">
+      {activePoint ? (
+        <div className="model-usage-trend-readout" role="status" aria-live="polite">
+          <span>单日查看 · {monthDayLabel(activePoint.date)}</span>
+          <strong>{formatModelUsageCny(modelUsageScaledIntegerToDecimal(activePoint.amount))}</strong>
+        </div>
+      ) : null}
       <div className="model-usage-trend-chart-wrapper">
         <svg className="model-usage-trend-chart" role="img" aria-labelledby={`${chartId}-title`} aria-describedby={`${chartId}-desc`} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
           <title id={`${chartId}-title`}>最近 30 天每日模型费用趋势</title>
@@ -68,13 +77,40 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
           })}
           {hasCost ? <><path className="model-usage-trend-area" d={area} /><polyline className="model-usage-trend-line" points={line} /></> : null}
           {plotted.map((point, index) => {
-            const isPeak = hasCost && point.date === highest?.date;
+            const pointCost = formatModelUsageCny(modelUsageScaledIntegerToDecimal(point.amount));
+            const isActive = hasCost && activePoint?.date === point.date;
             const showDate = index === 0 || index === plotted.length - 1 || (index % 6 === 0 && index < plotted.length - 3);
             return (
               <g key={point.date}>
-                <title>{monthDayLabel(point.date)}：{formatModelUsageCny(modelUsageScaledIntegerToDecimal(point.amount))}</title>
-                {isPeak ? <><circle className="model-usage-trend-point" cx={point.x} cy={point.y} r="4" /><text className="model-usage-trend-val-badge" x={point.x} y={point.y - 12} textAnchor={index > plotted.length - 5 ? 'end' : index < 4 ? 'start' : 'middle'}>{highestCost}</text></> : null}
-                {showDate ? <text className="model-usage-trend-label" x={point.x} y={chartHeight - 8} textAnchor="middle">{monthDayLabel(point.date).replace(' 月 ', '/').replace(' 日', '')}</text> : null}
+                <title>{monthDayLabel(point.date)}：{pointCost}</title>
+                {hasCost ? (
+                  <g
+                    className={`model-usage-trend-point-group ${isActive ? 'is-active' : ''}`}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`${monthDayLabel(point.date)} 费用 ${pointCost}`}
+                    aria-pressed={isActive}
+                    onClick={() => setSelectedDate(point.date)}
+                    onFocus={() => setSelectedDate(point.date)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedDate(point.date);
+                      }
+                    }}
+                  >
+                    <circle className="model-usage-trend-hit" cx={point.x} cy={point.y} r="10" />
+                    {isActive ? (
+                      <>
+                        <circle className="model-usage-trend-point" cx={point.x} cy={point.y} r="4.5" />
+                        <text className="model-usage-trend-val-badge" x={point.x} y={point.y - 12} textAnchor={index > plotted.length - 5 ? 'end' : index < 4 ? 'start' : 'middle'}>{pointCost}</text>
+                      </>
+                    ) : point.amount > 0n ? (
+                      <circle className="model-usage-trend-point-subtle" cx={point.x} cy={point.y} r="2.5" />
+                    ) : null}
+                  </g>
+                ) : null}
+                {showDate ? <text className="model-usage-trend-label" x={point.x} y={chartHeight - 10} textAnchor="middle">{monthDayLabel(point.date).replace(' 月 ', '/').replace(' 日', '')}</text> : null}
               </g>
             );
           })}

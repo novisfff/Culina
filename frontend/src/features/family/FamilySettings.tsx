@@ -26,7 +26,7 @@ import {
 } from './FamilySettingsModals';
 import { FamilyMobileView } from './FamilyMobileView';
 import { FamilyActivityMobilePage, FamilyActivityModal } from './FamilyActivityViewer';
-import type { FamilyActivityQueryState } from './FamilyActivityViewerModel';
+import { familyActivityIconName, type FamilyActivityQueryState } from './FamilyActivityViewerModel';
 
 export type FamilyOverlayMode =
   | 'invite'
@@ -55,6 +55,7 @@ export type FamilySettingsProps = {
   showModelUsageEntry?: boolean;
   isLoading?: boolean;
   errorMessage?: string | null;
+  onRetryFamily?: () => void;
   familyHeroImageUrl?: string;
   familyStatCards: FamilyStatCard[];
   currentUserRecentLogs: number | null;
@@ -76,6 +77,8 @@ export type FamilySettingsProps = {
   isMutatingMemberLifecycle?: boolean;
   isUpdatingPassword: boolean;
   isUpdatingFamily: boolean;
+  inviteFormError?: string | null;
+  passwordFormError?: string | null;
   familyFormError?: string | null;
   profileFormError?: string | null;
   memberEditFormError?: string | null;
@@ -144,7 +147,7 @@ function FamilyActivityPreview(props: {
         {props.activityPhase === 'ready' && logs.slice(0, 4).map((log, index) => (
           <article key={log.id} className="family-activity-item">
             <span className={`family-activity-icon tone-${index % 4}`}>
-              <DashboardIcon name={index % 3 === 0 ? 'edit' : index % 3 === 1 ? 'leaf' : 'cart'} />
+              <DashboardIcon name={familyActivityIconName(log)} />
             </span>
             <div>
               <strong>{log.actor_name ?? '家庭成员'} {log.summary}</strong>
@@ -180,7 +183,13 @@ export function FamilySettings(props: FamilySettingsProps) {
   if (props.errorMessage) {
     return (
       <main className="family-workspace">
-        <StateBlock status="error" title="家庭信息加载失败" description={props.errorMessage} />
+        <StateBlock
+          status="error"
+          title="家庭信息加载失败"
+          description={props.errorMessage}
+          actionLabel={props.onRetryFamily ? '重新加载' : undefined}
+          onAction={props.onRetryFamily}
+        />
       </main>
     );
   }
@@ -197,6 +206,7 @@ export function FamilySettings(props: FamilySettingsProps) {
     return (
       <main className="family-workspace">
         <FamilyActivityMobilePage
+          familyId={props.family.id}
           members={props.members}
           previewQuery={props.activityQuery}
           onBack={() => props.onOverlayChange(null)}
@@ -207,32 +217,33 @@ export function FamilySettings(props: FamilySettingsProps) {
 
   return (
     <main className="family-workspace">
-      <FamilyMobileView
-        familyName={props.family?.name}
-        familyMotto={props.family?.motto}
-        familyLocation={props.family?.location}
-        familyHeroImageUrl={props.familyHeroImageUrl}
-        members={props.members}
-        currentUser={props.currentUser}
-        membership={props.membership}
-        isOwner={props.isOwner}
-        showModelUsageEntry={showModelUsageEntry}
-        familyStatCards={props.familyStatCards}
-        familyOwnerMember={props.familyOwnerMember}
-        activityLogs={previewLogs}
-        activityPhase={activityPhase}
-        hasRefreshError={activityPhase === 'ready' && props.activityQuery.isError}
-        onActivityRetry={() => props.activityQuery.refetch()}
-        notificationCenter={props.notificationCenter}
-        resolveAssetUrl={props.resolveAssetUrl}
-        onOverlayChange={props.onOverlayChange}
-        onNavigate={props.onNavigate}
-        onActivityViewerOpen={() => props.onOverlayChange('activity')}
-        onMemberEdit={props.onMemberEdit}
-        onLogout={props.onLogout}
-      />
-
-      <div className="family-desktop-view">
+      {props.isPhoneViewport ? (
+        <FamilyMobileView
+          familyName={props.family?.name}
+          familyMotto={props.family?.motto}
+          familyLocation={props.family?.location}
+          familyHeroImageUrl={props.familyHeroImageUrl}
+          members={props.members}
+          currentUser={props.currentUser}
+          membership={props.membership}
+          isOwner={props.isOwner}
+          showModelUsageEntry={showModelUsageEntry}
+          familyStatCards={props.familyStatCards}
+          familyOwnerMember={props.familyOwnerMember}
+          activityLogs={previewLogs}
+          activityPhase={activityPhase}
+          hasRefreshError={activityPhase === 'ready' && props.activityQuery.isError}
+          onActivityRetry={() => props.activityQuery.refetch()}
+          notificationCenter={props.notificationCenter}
+          resolveAssetUrl={props.resolveAssetUrl}
+          onOverlayChange={props.onOverlayChange}
+          onNavigate={props.onNavigate}
+          onActivityViewerOpen={() => props.onOverlayChange('activity')}
+          onMemberEdit={props.onMemberEdit}
+          onLogout={props.onLogout}
+        />
+      ) : (
+        <div className="family-desktop-view">
         <section className="card family-hero">
           <div className="family-hero-head">
             <div className="family-hero-copy">
@@ -469,27 +480,15 @@ export function FamilySettings(props: FamilySettingsProps) {
             </div>
             {props.isOwner ? (
               <div className="family-invite-list">
-                <article className="family-invite-option tone-link">
-                  <span>
-                    <DashboardIcon name="link" />
-                  </span>
-                  <div>
-                    <strong>创建登录账号</strong>
-                    <p>填写成员信息和初始密码，创建后即可登录</p>
-                  </div>
-                  <button className="solid-button button-compact" type="button" onClick={() => props.onOverlayChange('invite')}>
-                    创建账号
-                  </button>
-                </article>
                 <article className="family-invite-option tone-account">
                   <span>
                     <DashboardIcon name="user-plus" />
                   </span>
                   <div>
                     <strong>创建家庭成员账号</strong>
-                    <p>适合老人、小孩或不方便自行注册的家庭成员</p>
+                    <p>填写成员信息和初始密码，创建后即可登录，也适合老人或小孩快速加入。</p>
                   </div>
-                  <button className="solid-button button-compact" type="button" onClick={() => props.onOverlayChange('invite')}>
+                  <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('invite')}>
                     创建成员账号
                   </button>
                 </article>
@@ -542,11 +541,13 @@ export function FamilySettings(props: FamilySettingsProps) {
           </section>
         </div>
       </div>
+      )}
 
       {props.overlayMode === 'invite' && (
         <InviteMemberModal
           form={props.inviteForm}
           isSubmitting={props.isCreatingMember}
+          validationError={props.inviteFormError}
           onChange={props.onInviteFormChange}
           onSubmit={props.onInviteSubmit}
           onClose={closeOverlay}
@@ -593,6 +594,7 @@ export function FamilySettings(props: FamilySettingsProps) {
         <PasswordChangeModal
           form={props.passwordForm}
           isSubmitting={props.isUpdatingPassword}
+          validationError={props.passwordFormError}
           onChange={props.onPasswordFormChange}
           onSubmit={props.onPasswordSubmit}
           onClose={closeOverlay}
@@ -615,6 +617,7 @@ export function FamilySettings(props: FamilySettingsProps) {
 
       {props.overlayMode === 'activity' && !props.isPhoneViewport && (
         <FamilyActivityModal
+          familyId={props.family.id}
           members={props.members}
           previewQuery={props.activityQuery}
           onClose={() => props.onOverlayChange(null)}

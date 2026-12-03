@@ -154,12 +154,12 @@ export function ForcePasswordChangeModal(props: {
             />
           </label>
           {formError ? (
-            <p id={formErrorId} className="family-lifecycle-inline-error span-two" role="alert">
+            <p id={formErrorId} className="image-composer-error family-lifecycle-inline-error span-two" role="alert">
               {formError}
             </p>
           ) : null}
           {logoutError ? (
-            <p className="family-lifecycle-inline-error span-two" role="alert">
+            <p className="image-composer-error family-lifecycle-inline-error span-two" role="alert">
               {logoutError}
             </p>
           ) : null}

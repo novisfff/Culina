@@ -5,6 +5,7 @@ import { DashboardIcon, ShellIcon } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { Avatar, StatusBadge } from '../../components/ui-kit';
 import { formatDateTime } from '../../lib/ui';
+import { familyActivityIconName } from './FamilyActivityViewerModel';
 import type { FamilyOverlayMode, FamilyStatCard } from './FamilySettings';
 
 export function FamilyMobileView(props: {
@@ -46,9 +47,6 @@ export function FamilyMobileView(props: {
         </div>
         <div className="mobile-family-top-actions">
           {props.notificationCenter}
-          <button type="button" aria-label="编辑个人信息" onClick={() => props.onOverlayChange('profile')}>
-            <DashboardIcon name="more" />
-          </button>
         </div>
       </div>
 
@@ -165,10 +163,6 @@ export function FamilyMobileView(props: {
         <section className="mobile-family-panel mobile-family-me-card">
           <div className="mobile-family-section-head">
             <h2>我的账号</h2>
-            <button type="button" onClick={() => props.onOverlayChange('profile')}>
-              编辑
-              <DashboardIcon name="edit" />
-            </button>
           </div>
           <div className="mobile-family-me-row">
             <Avatar
@@ -271,7 +265,7 @@ export function FamilyMobileView(props: {
             {props.activityLogs.slice(0, 4).map((log, index) => (
               <article key={log.id} className="mobile-family-activity-item">
                 <span className={`tone-${index % 4}`}>
-                  <DashboardIcon name={index % 3 === 0 ? 'edit' : index % 3 === 1 ? 'leaf' : 'cart'} />
+                  <DashboardIcon name={familyActivityIconName(log)} />
                 </span>
                 <div>
                   <strong>{log.actor_name ?? '家庭成员'} {log.summary}</strong>
@@ -322,11 +316,11 @@ export function FamilyMobileView(props: {
               <small>添加食材、更新采购、记录餐食和查看菜谱</small>
             </button>
             {props.familyOwnerMember && (
-              <button type="button" onClick={() => props.onOverlayChange('profile')}>
+              <article className="mobile-family-info-card">
                 <span><DashboardIcon name="shield" /></span>
                 <strong>主理人管理家庭信息</strong>
                 <small>{props.familyOwnerMember.display_name} · {props.familyOwnerMember.username}</small>
-              </button>
+              </article>
             )}
           </div>
         )}

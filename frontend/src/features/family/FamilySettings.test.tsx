@@ -649,3 +649,92 @@ describe('FamilySettings member lifecycle and dietary context', () => {
     expect(view.querySelector('.member-lifecycle-card')).toBeNull();
   });
 });
+
+describe('FamilySettings PR-FE-08 regressions', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'getActivityLogs').mockResolvedValue([]);
+  });
+
+  it('mounts only the active viewport tree (single-tree rendering)', () => {
+    const view = renderSettings({ overlayMode: null, isPhoneViewport: false });
+    expect(view.querySelector('.family-desktop-view')).not.toBeNull();
+    expect(view.querySelector('.mobile-family-page')).toBeNull();
+
+    rerenderSettings({ overlayMode: null, isPhoneViewport: true });
+    expect(view.querySelector('.mobile-family-page')).not.toBeNull();
+    expect(view.querySelector('.family-desktop-view')).toBeNull();
+  });
+
+  it('provides a retry action on error and keeps non-owner info card non-interactive on mobile', () => {
+    const onRetryFamily = vi.fn();
+    const view = renderSettings({
+      family: null,
+      overlayMode: null,
+      errorMessage: '网络超时，无法加载家庭数据',
+      onRetryFamily,
+    });
+
+    act(() => buttonByText(view, '重新加载').click());
+    expect(onRetryFamily).toHaveBeenCalledTimes(1);
+
+    const onOverlayChange = vi.fn();
+    const ownerMember = {
+      id: 'owner-1',
+      username: 'mama',
+      display_name: '妈妈',
+      avatar_seed: '妈妈',
+      role: 'Owner' as const,
+      status: 'active' as const,
+    };
+    rerenderSettings({
+      family,
+      members: [ownerMember],
+      familyOwnerMember: ownerMember,
+      isOwner: false,
+      isPhoneViewport: true,
+      overlayMode: null,
+      errorMessage: null,
+      onOverlayChange,
+    });
+    const infoCard = view.querySelector('article.mobile-family-info-card');
+    expect(infoCard).not.toBeNull();
+    expect(infoCard?.textContent).toContain('主理人管理家庭信息');
+    expect(infoCard?.querySelector('button')).toBeNull();
+    expect(onOverlayChange).not.toHaveBeenCalled();
+  });
+
+  it('shows inline validation alerts on invite and password modals plus forced logout notice', () => {
+    const view = renderSettings({
+      overlayMode: 'invite',
+      inviteFormError: '请填写用户名、显示名称和初始密码。',
+    });
+    expect(view.querySelector('#family-invite-form-error[role="alert"]')?.textContent)
+      .toContain('请填写用户名、显示名称和初始密码。');
+
+    rerenderSettings({
+      overlayMode: 'password',
+      passwordFormError: '两次输入的新密码不一致。',
+    });
+    expect(view.textContent).toContain('修改密码成功后将退出当前登录，需要重新登录。');
+    expect(view.querySelector('#family-password-form-error[role="alert"]')?.textContent)
+      .toContain('两次输入的新密码不一致。');
+  });
+
+  it('uses tab roles, DatePickerField, and non-nested section in FamilyActivityViewer', () => {
+    const view = renderSettings({
+      overlayMode: 'activity',
+      isPhoneViewport: true,
+    });
+    const mobilePage = view.querySelector('.family-activity-mobile-page');
+    expect(mobilePage?.tagName).toBe('SECTION');
+    const tabs = Array.from(view.querySelectorAll('[role="tablist"] [role="tab"]'));
+    expect(tabs.length).toBeGreaterThanOrEqual(4);
+    expect(tabs.some((tab) => tab.getAttribute('aria-selected') === 'true')).toBe(true);
+
+    const customTab = tabs.find((tab) => tab.textContent?.trim() === '自定义') as HTMLButtonElement;
+    act(() => customTab.click());
+    expect(view.querySelector('input[type="date"]')).toBeNull();
+    expect(view.querySelector('button[aria-label^="开始日期"]')).not.toBeNull();
+    expect(view.querySelector('button[aria-label^="结束日期"]')).not.toBeNull();
+  });
+});

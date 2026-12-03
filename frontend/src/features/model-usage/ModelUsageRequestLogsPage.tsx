@@ -54,7 +54,7 @@ export function ModelUsageRequestLogsPage(props: Props) {
         <StateBlock
           status="empty"
           title="已关闭模型用量记录"
-          description="当前服务已关闭模型用量记录，如需查看明细请在部署配置中将 MODEL_USAGE_MODE 设为 simple。"
+          description="当前服务已关闭模型用量记录，如需查看明细请联系管理员在服务端开启用量统计。"
           actionLabel="返回"
           onAction={() => props.onBack({ period: props.initialPeriod ?? currentModelUsagePeriod(), scope: logs.scope })}
         />
@@ -159,7 +159,11 @@ export function ModelUsageRequestLogsPage(props: Props) {
       {requestQuery.isError ? <StateBlock status="error" title={logs.page ? '请求记录刷新失败' : '请求记录加载失败'}
         description={logs.page ? '保留上次加载的结果，可重新加载。' : '筛选条件已保留，请重新加载或返回用量总览。'}
         actionLabel="重新加载" onAction={() => { void requestQuery.refetch(); }} /> : null}
-      {requestQuery.isLoading && !logs.page ? <p role="status">正在加载请求记录。</p> : logs.page ? <ModelUsageRequestLogs page={logs.page} /> : null}
+      {requestQuery.isLoading && !logs.page ? (
+        <p role="status">正在加载请求记录。</p>
+      ) : logs.page ? (
+        <ModelUsageRequestLogs page={logs.page} onResetFilters={logs.actions.resetFilters} />
+      ) : null}
       {logs.page ? (
         <nav className="model-usage-request-pagination" aria-label="请求记录分页">
           <button type="button" disabled={requestQuery.isFetching || filters.page === 0} onClick={() => logs.actions.setPage(filters.page - 1)}>上一页</button>

@@ -1,2 +1,2 @@
-/* Family profile base styles are loaded with the shell; this entry owns only
- * the route marker so lazy navigation remains compatible with the loader. */
+/* Family workspace and settings modal styles are owned by the lazy family route entry. */
+@import '../../styles/02-family-settings.css' layer(domain);

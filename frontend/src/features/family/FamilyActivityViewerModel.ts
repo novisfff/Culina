@@ -1,4 +1,5 @@
 import type { ActivityLog, ActivityLogQuery, Member } from '../../api/types/shell';
+import type { DashboardIconName } from '../../app/shellIcons';
 import { addDateKeyDays, getWeekRange, todayKey, toDateKey } from '../../lib/date';
 
 export type FamilyActivityDatePreset = 'all' | 'today' | 'week' | 'month' | 'custom';
@@ -81,6 +82,15 @@ export function familyActivityActionLabel(action: string) {
 
 export function familyActivityEntityLabel(entityType: string) {
   return FAMILY_ACTIVITY_ENTITY_LABELS[entityType] ?? entityType;
+}
+
+export function familyActivityIconName(log: Pick<ActivityLog, 'entity_type' | 'action'>): DashboardIconName {
+  if (log.entity_type === 'ShoppingListItem') return 'cart';
+  if (log.entity_type === 'Ingredient' || log.entity_type === 'InventoryItem') return 'leaf';
+  if (log.entity_type === 'FoodPlanItem') return 'calendar';
+  if (log.action === 'invite') return 'user-plus';
+  if (log.action === 'create') return 'plus';
+  return 'edit';
 }
 
 export function resolveFamilyActivityDateRange(

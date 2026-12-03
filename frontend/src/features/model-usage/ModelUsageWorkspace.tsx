@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ModelUsageMode, ModelUsageScope, UserRole } from '../../api/types/modelUsage';
 import { StateBlock } from '../../components/ui-kit';
 import { ModelUsageDesktopView } from './ModelUsageDesktopView';
@@ -16,9 +16,29 @@ export interface ModelUsageWorkspaceProps {
   isPhoneViewport: boolean;
   onBack: () => void;
   onOpenRequestLogs?: (context: ModelUsageNavigationContext) => void;
+  onOpenPriceSettings?: () => void;
+}
+
+function useOnlineStatus(): boolean {
+  const [isOnline, setIsOnline] = useState(
+    () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+  return isOnline;
 }
 
 export function ModelUsageWorkspace(props: ModelUsageWorkspaceProps) {
+  const isOnline = useOnlineStatus();
   const isDisabled = props.usageMode === 'off';
   const queries = useModelUsageQueries({
     familyId: props.familyId,
@@ -76,10 +96,11 @@ export function ModelUsageWorkspace(props: ModelUsageWorkspaceProps) {
       groupBy={queries.groupBy}
       trendWindow={queries.trendWindow}
       isBreakdownLoading={queries.activeBreakdownQuery.isLoading}
-      isOffline={typeof navigator !== 'undefined' && navigator.onLine === false}
+      isOffline={!isOnline}
       actions={actions}
       onBack={props.onBack}
       onOpenRequestLogs={() => props.onOpenRequestLogs?.({ period: queries.period, scope: queries.scope })}
+      onOpenPriceSettings={props.onOpenPriceSettings}
     />
   );
 }

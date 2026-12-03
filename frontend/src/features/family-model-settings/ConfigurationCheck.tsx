@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { FAMILY_MODEL_REQUIRED_METERS, validateMoneyInput } from './familyModelSettingsModel';
-import { FAMILY_MODEL_CAPABILITY_OPTIONS, profileSupportsCapability } from './familyModelSettingsOptions';
+import {
+  FAMILY_MODEL_CAPABILITY_OPTIONS,
+  familyModelVariantLabel,
+  profileSupportsCapability,
+} from './familyModelSettingsOptions';
+import type { FamilyModelSettingsSection } from './useFamilyModelSettingsState';
 import type { FamilyModelSettingsSurfaceProps } from './familyModelSettingsViewTypes';
 
 type ConfigurationCheckProps = Pick<FamilyModelSettingsSurfaceProps,
@@ -11,7 +16,94 @@ type ConfigurationCheckProps = Pick<FamilyModelSettingsSurfaceProps,
   | 'busyAction'
   | 'errorMessage'
   | 'onValidate'
->;
+> & {
+  onSelectSection?: FamilyModelSettingsSurfaceProps['onSelectSection'];
+};
+
+type DescribedValidationIssue = {
+  key: string;
+  message: string;
+  section: FamilyModelSettingsSection;
+  sectionLabel: string;
+};
+
+function describeValidationIssue(
+  issue: { code: string; field?: string | null },
+  bindings: ConfigurationCheckProps['draft']['bindings'],
+  index: number,
+): DescribedValidationIssue {
+  const field = issue.field ?? '';
+  const bindingMatch = /^bindings\.(\d+)/.exec(field);
+  const binding = bindingMatch ? bindings[Number(bindingMatch[1])] : undefined;
+  const bindingPrefix = binding
+    ? `${FAMILY_MODEL_CAPABILITY_OPTIONS[binding.capability].label}（${familyModelVariantLabel(binding.variant_key)}）：`
+    : '';
+  const isSearchBinding = binding?.capability === 'embedding' || binding?.capability === 'rerank';
+
+  let section: FamilyModelSettingsSection = isSearchBinding ? 'search' : 'capabilities';
+  let sectionLabel = isSearchBinding ? '智能搜索' : '功能设置';
+
+  if (field.startsWith('price_rates') || field.startsWith('price_draft') || issue.code.includes('price')) {
+    section = 'prices';
+    sectionLabel = '模型价格';
+  } else if (issue.code.startsWith('family_search_') || field.includes('search')) {
+    section = 'search';
+    sectionLabel = '智能搜索';
+  } else if (
+    issue.code.includes('provider_credential')
+    || issue.code.includes('provider_not_found')
+    || issue.code.includes('provider_inactive')
+  ) {
+    section = 'providers';
+    sectionLabel = '模型服务';
+  }
+
+  let detail = '该项配置需要完善后才能生效。';
+  switch (issue.code) {
+    case 'family_model_provider_required':
+      detail = '尚未选择可用的模型服务。';
+      break;
+    case 'family_model_provider_not_found':
+    case 'family_model_provider_inactive':
+      detail = '所选模型服务不存在或已停用，请重新选择。';
+      break;
+    case 'family_model_provider_credential_missing':
+      detail = '模型服务尚未配置 API 密钥。';
+      break;
+    case 'family_model_provider_capability_unsupported':
+      detail = '所选模型服务不支持当前功能类型。';
+      break;
+    case 'family_model_requested_model_required':
+      detail = '尚未填写模型名称。';
+      break;
+    case 'family_model_llm_fallback_requires_primary':
+      detail = '启用备用对话模型前，请先配置并启用主用对话模型。';
+      break;
+    case 'family_model_price_incomplete':
+      detail = '价格信息不完整或格式有误，请检查单价、币种与汇率。';
+      break;
+    case 'family_search_initial_confirmation_required':
+      detail = '智能搜索模型尚未确认开启，请前往智能搜索确认建立索引。';
+      break;
+    case 'family_search_profile_required':
+      detail = '智能搜索尚未完成配置，请前往智能搜索设置并确认索引。';
+      break;
+    default:
+      if (field.startsWith('price_')) {
+        detail = '价格配置格式有误，请检查单价、币种与汇率。';
+      } else if (bindingPrefix) {
+        detail = '配置项格式或依赖不完整，请核对服务与模型参数。';
+      }
+      break;
+  }
+
+  return {
+    key: `${issue.code}:${field}:${index}`,
+    message: `${bindingPrefix}${detail}`,
+    section,
+    sectionLabel,
+  };
+}
 
 type BindingPriceStatus = {
   label: string;
@@ -83,7 +175,7 @@ function priceStatusForBinding(
 }
 
 export function ConfigurationCheck(props: ConfigurationCheckProps) {
-  const busy = props.busyAction !== null;
+  const busy = props.busyAction !== null && props.busyAction !== 'autosave';
   const availableProfiles = useMemo(
     () => props.settings.provider_profiles.filter((profile) => (
       !profile.archived && profile.status === 'active' && profile.credential.configured
@@ -164,6 +256,27 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
             <dd>{pricedBindings.length} 个模型</dd>
           </div>
         </dl>
+        {!isValid && validationErrors.length > 0 ? (
+          <ul className="family-model-settings-validation-issues" aria-label="需要完善的配置项">
+            {validationErrors.map((issue, index) => {
+              const described = describeValidationIssue(issue, props.draft.bindings, index);
+              return (
+                <li key={described.key} className="family-model-settings-validation-issue">
+                  <span>{described.message}</span>
+                  {props.onSelectSection ? (
+                    <button
+                      type="button"
+                      className="tertiary-button button-compact"
+                      onClick={() => props.onSelectSection?.(described.section)}
+                    >
+                      前往修改
+                    </button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </section>
 
       <div className="family-model-settings-review-groups">
@@ -211,11 +324,12 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
                 );
               const priceStatus = priceStatusForBinding(binding, props.draft.price_rates);
               const capabilityLabel = FAMILY_MODEL_CAPABILITY_OPTIONS[binding.capability].label;
+              const variantLabel = familyModelVariantLabel(binding.variant_key);
               return (
                 <article
                   className={binding.enabled ? 'is-enabled' : 'is-disabled'}
                   key={`${binding.capability}:${binding.variant_key}`}
-                  aria-label={`${capabilityLabel} ${binding.variant_key}`}
+                  aria-label={`${capabilityLabel} ${variantLabel}`}
                 >
                   <div className="family-model-settings-review-model-name">
                     <span className={`family-model-settings-review-model-indicator ${bindingReady ? 'is-ready' : binding.enabled ? 'is-warning' : 'is-muted'}`} aria-hidden="true">
@@ -223,7 +337,7 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
                     </span>
                     <div>
                       <strong>{capabilityLabel}</strong>
-                      <span>{binding.variant_key}</span>
+                      <span>{variantLabel}</span>
                     </div>
                   </div>
                   <p className="family-model-settings-review-model-service">{binding.enabled

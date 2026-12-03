@@ -26,4 +26,5 @@ export type ModelUsageWorkspaceViewProps = {
   actions: ModelUsageWorkspaceActions;
   onBack: () => void;
   onOpenRequestLogs: () => void;
+  onOpenPriceSettings?: () => void;
 };

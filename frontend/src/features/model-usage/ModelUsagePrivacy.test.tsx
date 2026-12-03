@@ -222,4 +222,36 @@ describe('ModelUsage privacy boundaries', () => {
     expect(rendered.container.textContent).not.toContain('private-request');
     expect(rendered.container.textContent).not.toContain('¥8.88');
   });
+
+  it('displays human-readable member and model attribution in Owner family records', () => {
+    const onClearFilters = vi.fn();
+    const page: ModelUsageFamilyRequestLogPage = {
+      ...personalPage,
+      scope: 'family',
+      items: [{
+        ...personalPage.items[0],
+        capability: 'llm',
+        provider: 'OpenAI',
+        requested_model: 'gpt-4o',
+        billing_model: 'gpt-4o-mini',
+        subject_label: '林妈妈',
+        provider_request_id: 'req_hidden_999',
+        cost_cny: '0.12',
+        measurement_status: 'exact',
+      }],
+    };
+    const { rerender, container } = render(<ModelUsageRequestLogs page={page} />);
+    expect(screen.getByText('林妈妈')).toBeVisible();
+    expect(screen.getByText('OpenAI · gpt-4o-mini')).toBeVisible();
+    expect(container.textContent).not.toContain('req_hidden_999');
+
+    rerender(
+      <ModelUsageRequestLogs
+        page={{ ...page, items: [] }}
+        onResetFilters={onClearFilters}
+      />,
+    );
+    screen.getByRole('button', { name: '重置筛选条件' }).click();
+    expect(onClearFilters).toHaveBeenCalledTimes(1);
+  });
 });

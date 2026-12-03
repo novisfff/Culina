@@ -94,6 +94,8 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
   const [busyAction, setBusyAction] = useState<FamilyModelSettingsBusyAction | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const pending = useRef(false);
+  const pendingActionRef = useRef<FamilyModelSettingsBusyAction | null>(null);
+  const pendingPromiseRef = useRef<Promise<unknown> | null>(null);
   const { keyFor, clearKey } = useInputIdempotencyKeys();
 
   const idempotentRequest = useCallback(async <T,>(
@@ -119,23 +121,37 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
     operation: () => Promise<T>,
     options: RunOptions = {},
   ): Promise<T> => {
-    if (pending.current) throw new Error('操作正在进行，请稍候。');
+    if (pending.current) {
+      if (pendingActionRef.current === 'autosave' && action !== 'autosave' && pendingPromiseRef.current) {
+        await pendingPromiseRef.current.catch(() => undefined);
+      }
+      if (pending.current) {
+        throw new Error('操作正在进行，请稍候。');
+      }
+    }
     pending.current = true;
+    pendingActionRef.current = action;
     setBusyAction(action);
     setErrorMessage(null);
     args.onBusy?.(action);
-    try {
-      return await operation();
-    } catch (reason) {
-      if (options.reportError !== false) {
-        setErrorMessage(safeFamilyModelSettingsError(reason));
+    const execution = (async () => {
+      try {
+        return await operation();
+      } catch (reason) {
+        if (options.reportError !== false) {
+          setErrorMessage(safeFamilyModelSettingsError(reason));
+        }
+        throw reason;
+      } finally {
+        pending.current = false;
+        pendingActionRef.current = null;
+        pendingPromiseRef.current = null;
+        setBusyAction(null);
+        args.onSettled?.();
       }
-      throw reason;
-    } finally {
-      pending.current = false;
-      setBusyAction(null);
-      args.onSettled?.();
-    }
+    })();
+    pendingPromiseRef.current = execution;
+    return execution;
   }, [args]);
 
   const invalidateSettings = useCallback(async () => {

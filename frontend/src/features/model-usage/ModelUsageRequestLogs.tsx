@@ -4,7 +4,7 @@ import type {
   ModelUsagePersonalRequestLog,
   ModelUsageRequestLogPage,
 } from '../../api/types/modelUsage';
-import { StatusBadge } from '../../components/ui-kit';
+import { StateBlock, StatusBadge } from '../../components/ui-kit';
 import { MODEL_USAGE_CAPABILITY_OPTIONS, MODEL_USAGE_METER_OPTIONS } from './modelUsageOptions';
 import { formatModelUsageCny, formatModelUsageQuantity } from './modelUsageModel';
 
@@ -12,6 +12,14 @@ const compactMeterLabels: Partial<Record<ModelUsageMeter, string>> = {
   input_tokens: '↑ 输入', output_tokens: '↓ 输出', cached_input_tokens: '缓存',
   uncached_input_tokens: '未缓存', embedding_tokens: 'Token',
 };
+
+const INTERNAL_IDENTIFIER_PATTERN = /^(mus_|family-model-profile|usr_|fam_|req_)/i;
+
+function readableDiagnosticText(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed || INTERNAL_IDENTIFIER_PATTERN.test(trimmed)) return null;
+  return trimmed;
+}
 
 function dateTime(value: string): string {
   const date = new Date(value);
@@ -24,11 +32,22 @@ function dateTime(value: string): string {
 function RequestLogEntry(props: { item: ModelUsagePersonalRequestLog; familyItem?: ModelUsageFamilyRequestLog }) {
   const { item, familyItem } = props;
   const pricingKnown = item.pricing_status === 'priced';
+  const subjectLabel = familyItem ? readableDiagnosticText(familyItem.subject_label) : null;
+  const providerLabel = familyItem ? readableDiagnosticText(familyItem.provider) : null;
+  const modelLabel = familyItem && providerLabel
+    ? readableDiagnosticText(familyItem.billing_model || familyItem.requested_model)
+    : null;
+  const modelMeta = [providerLabel, modelLabel].filter(Boolean).join(' · ');
+
   return (
     <article className={`model-usage-request-record ${familyItem ? 'is-family' : 'is-personal'}`} role="listitem">
       <time className="model-usage-request-record-time" dateTime={item.occurred_at}>{dateTime(item.occurred_at)}</time>
       <div className="model-usage-request-record-identity">
-        <strong>{MODEL_USAGE_CAPABILITY_OPTIONS[item.capability].label}</strong>
+        <div className="model-usage-request-record-identity-head">
+          <strong>{MODEL_USAGE_CAPABILITY_OPTIONS[item.capability].label}</strong>
+          {subjectLabel ? <span className="model-usage-request-record-subject">{subjectLabel}</span> : null}
+        </div>
+        {modelMeta ? <small className="model-usage-request-record-model">{modelMeta}</small> : null}
       </div>
       {item.meters.length ? (
         <dl className="model-usage-request-record-meters">
@@ -55,7 +74,10 @@ function RequestLogEntry(props: { item: ModelUsagePersonalRequestLog; familyItem
   );
 }
 
-export function ModelUsageRequestLogs(props: { page: ModelUsageRequestLogPage | null }) {
+export function ModelUsageRequestLogs(props: {
+  page: ModelUsageRequestLogPage | null;
+  onResetFilters?: () => void;
+}) {
   const page = props.page;
   const items = page?.items ?? [];
   return (
@@ -68,11 +90,19 @@ export function ModelUsageRequestLogs(props: { page: ModelUsageRequestLogPage | 
         <span>本页 {items.length} 条</span>
       </div>
       {!page || items.length === 0 ? (
-        <p className="model-usage-request-empty">没有符合当前条件的请求记录。</p>
+        <div className="model-usage-request-empty">
+          <StateBlock
+            status="empty"
+            title="没有符合当前条件的请求记录"
+            description="可以调整日期范围或筛选条件，或重置筛选查看全部记录。"
+            actionLabel={props.onResetFilters ? '重置筛选条件' : undefined}
+            onAction={props.onResetFilters}
+          />
+        </div>
       ) : (
         <>
         <div className="model-usage-request-columns" aria-hidden="true">
-          <span>请求时间</span><span>功能</span><span>用量 / Tokens</span>{page.scope === 'family' ? <span>费用</span> : null}<span>状态</span>
+          <span>请求时间</span><span>{page.scope === 'family' ? '功能与成员' : '功能'}</span><span>用量 / Tokens</span>{page.scope === 'family' ? <span>费用</span> : null}<span>状态</span>
         </div>
         <div className="model-usage-request-log-list" role="list">
           {page.scope === 'family'

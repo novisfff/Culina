@@ -277,7 +277,7 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
             profiles={props.settings.provider_profiles}
             settingsVersionNumber={props.settings.version_number}
             selectedProfileId={selectedProfileId}
-            busy={props.busyAction !== null}
+            busy={busy}
             onSelectProfile={props.onSelectProfile}
             onRebindCreatedProfile={props.onRebindCreatedProfile}
             onCreate={(input) => props.actions.createProviderProfile({ ...input, idempotency_key: '' })}
@@ -293,7 +293,7 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
             draft={props.draft}
             profiles={props.settings.provider_profiles}
             busy={busy}
-            testBusy={props.busyAction !== null}
+            testBusy={busy}
             onDraftChange={props.onDraftChange}
             onDiscoverModels={props.onDiscoverModels}
             onTestCapability={props.onTestCapability}

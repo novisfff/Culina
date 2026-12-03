@@ -75,4 +75,26 @@ describe('ModelUsageTrend', () => {
     render(<ModelUsageTrend window={{ startDate: '2026-08-01', endDate: '2026-08-30', periods: ['2026-08'] }} items={[dailyItem('2026-08-23', '0.00001')]} />);
     expect(screen.getByRole('img', { name: '最近 30 天每日模型费用趋势' })).toHaveAccessibleDescription(/小于 ¥0.01/);
   });
+
+  it('updates the interactive single-day readout when clicking or pressing Enter on a data point', () => {
+    render(
+      <ModelUsageTrend
+        window={{ startDate: '2026-06-19', endDate: '2026-07-18', periods: ['2026-06', '2026-07'] }}
+        items={[
+          dailyItem('2026-07-17', '0.400000000000'),
+          dailyItem('2026-07-18', '1.500000000000'),
+        ]}
+      />,
+    );
+
+    const day17Point = screen.getByRole('button', { name: '7 月 17 日 费用 ¥0.40' });
+    fireEvent.click(day17Point);
+    expect(screen.getByText('单日查看 · 7 月 17 日')).toBeVisible();
+    expect(day17Point).toHaveAttribute('aria-pressed', 'true');
+
+    const day18Point = screen.getByRole('button', { name: '7 月 18 日 费用 ¥1.50' });
+    fireEvent.keyDown(day18Point, { key: 'Enter' });
+    expect(screen.getByText('单日查看 · 7 月 18 日')).toBeVisible();
+    expect(day18Point).toHaveAttribute('aria-pressed', 'true');
+  });
 });

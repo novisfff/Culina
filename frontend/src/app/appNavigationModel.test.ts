@@ -603,9 +603,19 @@ describe('appNavigationModel', () => {
       expected: ['needsAiConversations'],
     },
     {
-      name: 'family',
-      state: { primaryTab: 'family' as const, eat: initialNavigationState.eat, ai: initialNavigationState.ai, family: initialNavigationState.family },
-      expected: ['needsMembers', 'needsRecipes', 'needsFoods', 'needsMealLogs', 'needsActivityLogs'],
+      name: 'family profile',
+      state: { primaryTab: 'family' as const, eat: initialNavigationState.eat, ai: initialNavigationState.ai, family: { view: 'profile' as const, period: null } },
+      expected: ['needsMembers', 'needsShopping', 'needsRecipes', 'needsFoods', 'needsMealLogs', 'needsActivityLogs'],
+    },
+    {
+      name: 'family model usage',
+      state: { primaryTab: 'family' as const, eat: initialNavigationState.eat, ai: initialNavigationState.ai, family: { view: 'modelUsage' as const, period: null } },
+      expected: ['needsMembers'],
+    },
+    {
+      name: 'family ai services',
+      state: { primaryTab: 'family' as const, eat: initialNavigationState.eat, ai: initialNavigationState.ai, family: { view: 'aiServices' as const, period: null } },
+      expected: ['needsMembers'],
     },
   ])('derives query scope for $name', ({ state, expected }) => {
     expect(enabledFlags(deriveAppQueryScope(state)).sort()).toEqual([...expected].sort());

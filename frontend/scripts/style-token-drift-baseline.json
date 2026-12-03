@@ -4,12 +4,8 @@
     "radius-13px": {
       "src/styles/09-ai-workspace.css": 6
     },
-    "radius-17px": {
-      "src/styles/family-responsive.css": 1
-    },
+    "radius-17px": {},
     "black-rgba": {
-      "src/styles/02-family-settings.css": 3,
-      "src/styles/family-responsive.css": 6,
       "src/styles/09-ai-workspace.css": 2
     }
   }
