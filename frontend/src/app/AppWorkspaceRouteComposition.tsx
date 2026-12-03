@@ -363,8 +363,12 @@ function EatRouteComposer({
       onRetryTask={() => {
         if (queries.foodsQuery.isError) void queries.foodsQuery.refetch();
         if (queries.recipesQuery.isError) void queries.recipesQuery.refetch();
-        if (queries.eatTaskFoodsQuery.isError) void queries.eatTaskFoodsQuery.refetch();
-        if (queries.eatTaskRecipesQuery.isError) void queries.eatTaskRecipesQuery.refetch();
+        if (queries.eatTaskFoodsQuery !== queries.foodsQuery && queries.eatTaskFoodsQuery.isError) {
+          void queries.eatTaskFoodsQuery.refetch();
+        }
+        if (queries.eatTaskRecipesQuery !== queries.recipesQuery && queries.eatTaskRecipesQuery.isError) {
+          void queries.eatTaskRecipesQuery.refetch();
+        }
         if (queries.foodPlanDetailQuery.isError) void queries.foodPlanDetailQuery.refetch();
         if (queries.mealLogsQuery.isError) void queries.mealLogsQuery.refetch();
         if (queries.mealLogDetailQuery.isError) void queries.mealLogDetailQuery.refetch();

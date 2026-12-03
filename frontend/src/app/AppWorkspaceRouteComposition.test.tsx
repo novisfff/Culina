@@ -428,4 +428,38 @@ describe('AppWorkspaceRouteComposition', () => {
     expect(foodRouteSpy).not.toHaveBeenCalled();
     expect(mealLogRouteSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps discoverContent available during cook resume prompt on history baseView and deduplicates onRetryTask', () => {
+    const sharedFoodsQuery = makeQuery({ isError: true });
+    const sharedRecipesQuery = makeQuery({ isError: true });
+    const props = makeProps(
+      {
+        ...initialNavigationState,
+        primaryTab: 'eat',
+        eat: {
+          ...initialNavigationState.eat,
+          baseView: 'history',
+          task: null,
+        },
+      },
+      { cookResumePromptOpen: true },
+    );
+    props.queries = {
+      ...props.queries,
+      foodsQuery: sharedFoodsQuery as unknown as AppWorkspaceRouteCompositionProps['queries']['foodsQuery'],
+      eatTaskFoodsQuery: sharedFoodsQuery as unknown as AppWorkspaceRouteCompositionProps['queries']['eatTaskFoodsQuery'],
+      recipesQuery: sharedRecipesQuery as unknown as AppWorkspaceRouteCompositionProps['queries']['recipesQuery'],
+      eatTaskRecipesQuery: sharedRecipesQuery as unknown as AppWorkspaceRouteCompositionProps['queries']['eatTaskRecipesQuery'],
+    };
+
+    render(<AppWorkspaceRouteComposition {...props} />);
+
+    expect(screen.getByTestId('mock-food-route')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-history-route')).toBeInTheDocument();
+
+    const eatProps = eatRouteSpy.mock.calls[0]?.[0] as { onRetryTask: () => void };
+    eatProps.onRetryTask();
+    expect(sharedFoodsQuery.refetch).toHaveBeenCalledTimes(1);
+    expect(sharedRecipesQuery.refetch).toHaveBeenCalledTimes(1);
+  });
 });
