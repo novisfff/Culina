@@ -756,18 +756,28 @@ class OrchestratorToolGateway:
                 event_id=progress_event_id,
             )
         if self.context.tracer is not None:
+            from app.ai.tools.executor import _declared_input_key_summary
+
+            declared_keys, undeclared_count = (
+                _declared_input_key_summary(args, definition)
+                if isinstance(args, dict) and definition is not None
+                else ([], len(args) if isinstance(args, dict) else 0)
+            )
+            span_payload: dict[str, Any] = {
+                "inputKeys": declared_keys,
+                "outputKeys": sorted(output.keys()) if isinstance(output, dict) else [],
+                "durationMs": max(0, int(duration_ms)),
+                "parallel": True,
+            }
+            if undeclared_count > 0:
+                span_payload["undeclaredInputKeyCount"] = undeclared_count
             self.context.tracer.record_event(
                 "tool_call",
                 name,
                 status=status,
                 parent_span_id=self.context.trace_parent_span_id,
                 round_index=self.context.trace_round_index,
-                payload={
-                    "inputKeys": sorted(args.keys()) if isinstance(args, dict) else [],
-                    "outputKeys": sorted(output.keys()) if isinstance(output, dict) else [],
-                    "durationMs": max(0, int(duration_ms)),
-                    "parallel": True,
-                },
+                payload=span_payload,
                 error_code=error_code,
                 error_message=error,
             )

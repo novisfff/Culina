@@ -449,7 +449,15 @@ def _prelock_changeset_domain_rows_m1_order(
                 if isinstance(item, dict):
                     _collect_item_refs(draft.draft_type, item)
 
-    # Non-locking discovery of parent Ingredient/Food IDs and candidate pending ShoppingListItems.
+    # Non-locking discovery of synced Recipe->Food, parent Ingredient/Food IDs, and pending ShoppingListItems.
+    if recipe_ids:
+        for fid in db.scalars(
+            select(Food.id).where(
+                Food.family_id == family_id,
+                Food.recipe_id.in_(sorted(recipe_ids)),
+            )
+        ):
+            food_ids.add(fid)
     if food_plan_item_ids:
         for row in db.scalars(
             select(FoodPlanItem).where(

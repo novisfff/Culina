@@ -204,6 +204,8 @@ def _make_nullable(schema: dict[str, Any]) -> dict[str, Any]:
     elif "anyOf" in updated and isinstance(updated["anyOf"], list):
         if not any(isinstance(b, dict) and b.get("type") == "null" for b in updated["anyOf"]):
             updated["anyOf"] = [*updated["anyOf"], {"type": "null"}]
+    else:
+        return {"anyOf": [updated, {"type": "null"}]}
     if isinstance(updated.get("enum"), list) and None not in updated["enum"]:
         updated["enum"] = [*updated["enum"], None]
     return updated

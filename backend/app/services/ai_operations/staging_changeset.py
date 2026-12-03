@@ -615,6 +615,25 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
             for op in cloned["operations"]:
                 if isinstance(op, dict) and isinstance(op.get("payload"), dict):
                     _norm_mp_entry(op["payload"])
+    elif draft_type == "inventory_intake":
+        if not str(cloned.get("clientRequestId") or "").strip():
+            cloned["clientRequestId"] = create_id("ai-inventory-intake")
+        if not str(cloned.get("intakeDateSource") or "").strip():
+            cloned["intakeDateSource"] = "family_today"
+        if not isinstance(cloned.get("ignoredItems"), list):
+            cloned["ignoredItems"] = []
+        if isinstance(cloned.get("items"), list):
+            for idx, item in enumerate(cloned["items"], start=1):
+                if not isinstance(item, dict):
+                    continue
+                if not str(item.get("lineId") or "").strip():
+                    item["lineId"] = f"line-{idx}"
+                if not str(item.get("sourceLineId") or "").strip():
+                    item["sourceLineId"] = item["lineId"]
+                if not str(item.get("sourceText") or "").strip():
+                    item["sourceText"] = str(item.get("title") or item["lineId"])
+                if not isinstance(item.get("before"), dict):
+                    item["before"] = {}
     return cloned
 
 

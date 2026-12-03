@@ -1638,3 +1638,171 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
             [op["id"] for op in replay_body["operations"]],
             [op["id"] for op in first_body["operations"]],
         )
+
+    def test_r2_deferred_inventory_intake_approval_and_frontend_edit_commit(self) -> None:
+        import copy
+        from app.services.ai_contracts.drafts.base import _make_nullable
+
+        # P3-b: _make_nullable wraps bare $ref / allOf schemas cleanly.
+        self.assertEqual(
+            _make_nullable({"$ref": "#/$defs/Item"}),
+            {"anyOf": [{"$ref": "#/$defs/Item"}, {"type": "null"}]},
+        )
+
+        # P1: Deferred `$ref:` inventory_intake with explicit null expected*RowVersion, missing
+        # food storageLocation, and frontend-materialized edits commits cleanly via HTTP 200.
+        intake_date = date.today().isoformat()
+        conv_id, run_id = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="ingredient_profile",
+                payload={
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "有机藜麦",
+                        "category": "粮油",
+                        "default_unit": "g",
+                        "default_storage": "常温",
+                        "default_expiry_mode": "none",
+                    },
+                },
+                temp_ref_key="ing_quinoa",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="food_profile",
+                payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "速食燕麦杯",
+                        "type": "instant",
+                        "category": "主食",
+                        "default_unit": "盒",
+                        "default_storage": "常温",
+                    },
+                },
+                temp_ref_key="food_oats",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="inventory_intake",
+                payload={
+                    "draftType": "inventory_intake",
+                    "schemaVersion": "inventory_intake.v1",
+                    "sourceType": "manual_text",
+                    "intakeDate": intake_date,
+                    "intakeDateSource": "family_today",
+                    "items": [
+                        {
+                            "lineId": "line-quinoa",
+                            "sourceLineId": "src-quinoa",
+                            "sourceText": "有机藜麦 500g",
+                            "sourceKind": "direct",
+                            "action": "stock_only",
+                            "title": "有机藜麦",
+                            "targetKind": "exact_ingredient",
+                            "targetId": "$ref:ing_quinoa",
+                            "expectedIngredientRowVersion": None,
+                            "enteredQuantity": 500,
+                            "enteredUnit": "g",
+                            "storageLocation": "常温",
+                        },
+                        {
+                            "lineId": "line-oats",
+                            "sourceLineId": "src-oats",
+                            "sourceText": "速食燕麦杯 3盒",
+                            "sourceKind": "direct",
+                            "action": "stock_only",
+                            "title": "速食燕麦杯",
+                            "targetKind": "food",
+                            "targetId": "$ref:food_oats",
+                            "expectedFoodRowVersion": None,
+                            "enteredQuantity": 3,
+                            "enteredUnit": "盒",
+                        },
+                    ],
+                    "ignoredItems": [],
+                },
+            )
+            cs, app, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+            )
+            db.commit()
+            app_id = app.id
+            cs_ver = int(cs.version)
+            edited_values = copy.deepcopy(app.initial_values)
+
+        # Simulate frontend `inventoryIntakeDraftFromRecord` editing quantity + notes while keeping null row versions & {} before.
+        intake_item = next(
+            entry for entry in edited_values["changeset"]["items"] if entry["draftType"] == "inventory_intake"
+        )
+        intake_item["payload"]["items"][0]["enteredQuantity"] = 600
+        intake_item["payload"]["items"][0]["notes"] = "前端微调数量"
+        intake_item["payload"]["items"][0]["before"] = {}
+        intake_item["payload"]["items"][0]["expectedIngredientRowVersion"] = None
+        intake_item["payload"]["items"][1]["before"] = {}
+        intake_item["payload"]["items"][1]["expectedFoodRowVersion"] = None
+
+        resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": edited_values,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["changeset"]["status"], "committed")
+        self.assertEqual(len(body["operations"]), 3)
+
+        with self.SessionLocal() as db:
+            quinoa = db.scalar(select(Ingredient).where(Ingredient.family_id == self.family.id, Ingredient.name == "有机藜麦"))
+            oats = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.name == "速食燕麦杯"))
+            self.assertIsNotNone(quinoa)
+            self.assertIsNotNone(oats)
+            assert quinoa is not None and oats is not None
+            quinoa_inv = db.scalar(
+                select(InventoryItem).where(
+                    InventoryItem.family_id == self.family.id,
+                    InventoryItem.ingredient_id == quinoa.id,
+                )
+            )
+            oats_inv = db.scalar(
+                select(InventoryItem).where(
+                    InventoryItem.family_id == self.family.id,
+                    InventoryItem.food_id == oats.id,
+                )
+            )
+            self.assertIsNotNone(quinoa_inv)
+            self.assertIsNotNone(oats_inv)
+            assert quinoa_inv is not None and oats_inv is not None
+            self.assertEqual(quinoa_inv.quantity, Decimal("600"))
+            self.assertEqual(oats_inv.quantity, Decimal("3"))
+            self.assertEqual(oats_inv.storage_location, "常温")
