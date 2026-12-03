@@ -18,13 +18,13 @@ def test_alembic_single_head_is_tape_migration() -> None:
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["k4f5a6b7c8d9"]
+    assert script.get_heads() == ["l5a6b7c8d9e0"]
 
 
 def test_tape_migration_roundtrip_constraints_and_defaults() -> None:
     path = (
         Path(__file__).resolve().parents[2]
-        / "alembic/versions/k4f5a6b7c8d9_add_ai_run_tape_entries_and_run_state.py"
+        / "alembic/versions/l5a6b7c8d9e0_add_ai_run_tape_entries_and_run_state.py"
     )
     spec = spec_from_file_location("tape_migration", path)
     assert spec is not None and spec.loader is not None

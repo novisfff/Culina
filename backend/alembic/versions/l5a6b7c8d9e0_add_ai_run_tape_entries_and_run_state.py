@@ -1,7 +1,7 @@
 """Add ai_run_tape_entries table and AIAgentRun execution_state/next_tape_seq (PR-H1-05).
 
-Revision ID: k4f5a6b7c8d9
-Revises: j3e4f5a6b7c8
+Revision ID: l5a6b7c8d9e0
+Revises: k4f5a6b7c8d9
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import mysql
 
 
-revision = "k4f5a6b7c8d9"
-down_revision = "j3e4f5a6b7c8"
+revision = "l5a6b7c8d9e0"
+down_revision = "k4f5a6b7c8d9"
 branch_labels = None
 depends_on = None
 
