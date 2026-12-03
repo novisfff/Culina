@@ -152,6 +152,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 || deleteFoodPlanItemMutation.isPending
               }
               cookResumePromptOpen={cookResumePromptOpen}
+              onRetryTask={() => {
+                if (foodsQuery.isError) void foodsQuery.refetch();
+                if (recipesQuery.isError) void recipesQuery.refetch();
+                if (foodPlanDetailQuery.isError) void foodPlanDetailQuery.refetch();
+                if (mealLogsQuery.isError) void mealLogsQuery.refetch();
+              }}
               taskBodyArgs={useAppEatTaskBodyArgs({
                 data: {
                 recipes,
@@ -239,6 +245,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   foodPlanWeekRange={foodPlanWeekRange}
                   foodPlanNavigationRequest={foodPlanNavigationRequest}
                   isPhoneViewport={isPhoneViewport}
+                  foodsLoading={foodsQuery.isLoading}
+                  foodsError={foodsQuery.isError ? '食物列表暂时加载失败，请稍后重试。' : null}
+                  onRetryFoods={() => {
+                    void foodsQuery.refetch();
+                  }}
                   notificationCenter={mobileNotificationCenter}
                   createFood={(payload) => createFoodMutation.mutateAsync(payload)}
                   updateFood={(foodId, payload) => updateFoodMutation.mutateAsync({ foodId, payload })}

@@ -34,6 +34,7 @@ export function useFoodWorkspaceState(args: UseFoodWorkspaceStateArgs) {
   const [editingFood, setEditingFood] = useState<Food | null>(null);
   const [detailFoodId, setDetailFoodId] = useState<string | null>(null);
   const [form, setForm] = useState<FoodFormState>(() => makeBlankFoodForm());
+  const [editorInitialSnapshot, setEditorInitialSnapshot] = useState(() => JSON.stringify(makeBlankFoodForm()));
   const [search, setSearch] = useState('');
   const [lensFilter, setLensFilter] = useState<FoodWorkspaceLens>('all');
   const [governanceIssueFilter, setGovernanceIssueFilter] = useState<'all' | FoodGovernanceIssue>('all');
@@ -61,16 +62,20 @@ export function useFoodWorkspaceState(args: UseFoodWorkspaceStateArgs) {
   }
 
   function openCreate(type: FoodType = 'takeout') {
+    const nextForm = makeBlankFoodForm(type);
     setEditingFood(null);
-    setForm(makeBlankFoodForm(type));
+    setForm(nextForm);
+    setEditorInitialSnapshot(JSON.stringify(nextForm));
     resetEditorState();
     setView('create');
   }
 
   function openEdit(food: Food) {
+    const nextForm = foodToForm(food);
     setDetailFoodId(null);
     setEditingFood(food);
-    setForm(foodToForm(food));
+    setForm(nextForm);
+    setEditorInitialSnapshot(JSON.stringify(nextForm));
     resetEditorState();
     setView('edit');
   }
@@ -97,7 +102,9 @@ export function useFoodWorkspaceState(args: UseFoodWorkspaceStateArgs) {
     }
     setView('list');
     setEditingFood(null);
-    setForm(makeBlankFoodForm());
+    const blankForm = makeBlankFoodForm();
+    setForm(blankForm);
+    setEditorInitialSnapshot(JSON.stringify(blankForm));
     resetEditorState();
   }
 
@@ -164,6 +171,8 @@ export function useFoodWorkspaceState(args: UseFoodWorkspaceStateArgs) {
     setGovernanceIssueFilter(issue);
   }
 
+  const isEditorDirty = view !== 'list' && JSON.stringify(form) !== editorInitialSnapshot;
+
   return {
     view,
     setView,
@@ -172,6 +181,7 @@ export function useFoodWorkspaceState(args: UseFoodWorkspaceStateArgs) {
     closeDetail,
     form,
     setForm,
+    isEditorDirty,
     search,
     setSearch,
     lensFilter,

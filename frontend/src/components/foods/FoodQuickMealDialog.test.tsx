@@ -88,6 +88,8 @@ function findByAriaLabel(view: HTMLElement, label: string) {
 
 function renderDialog(options: {
   dialog?: Partial<FoodQuickMealDialogState>;
+  dateOptions?: string[];
+  todayDate?: string;
   isSubmitting?: boolean;
   recipes?: Recipe[];
   onChange?: ReturnType<typeof vi.fn>;
@@ -108,7 +110,8 @@ function renderDialog(options: {
     root?.render(
       <FoodQuickMealDialog
         dialog={dialog}
-        dateOptions={['2026-07-07', '2026-07-08', '2026-07-15']}
+        dateOptions={options.dateOptions ?? ['2026-07-07', '2026-07-08', '2026-07-15']}
+        todayDate={'todayDate' in options ? options.todayDate : '2026-07-07'}
         isSubmitting={options.isSubmitting}
         recipes={options.recipes ?? [buildRecipe()]}
         onChange={onChange}
@@ -362,5 +365,18 @@ describe('FoodQuickMealDialog', () => {
     expect(buttons[0]?.textContent).not.toContain('今天');
     expect(buttons[5]?.textContent).toContain('昨天');
     expect(buttons[6]?.textContent).toContain('今天');
+  });
+
+  it('falls back to todayKey instead of dateOptions[0] when todayDate is omitted', () => {
+    const { view } = renderDialog({
+      dateOptions: ['2020-01-01', '2020-01-02', '2020-01-03'],
+      todayDate: undefined,
+      dialog: { date: '2020-01-01' },
+    });
+
+    const buttons = Array.from(view.querySelectorAll<HTMLButtonElement>('.food-quick-meal-date-strip button'));
+    expect(buttons[0]?.textContent).not.toContain('今天');
+    expect(buttons[0]?.textContent).toContain('1/1');
+    expect(buttons[1]?.textContent).not.toContain('明天');
   });
 });

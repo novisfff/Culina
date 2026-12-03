@@ -1,9 +1,23 @@
-import type { FormEvent, ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { Food, FoodPlanItem, MealType, Recipe } from '../../api/types/food';
+import {
+  addDateKeyDays,
+  calendarDaysBetweenDateKeys,
+  parseDateKey,
+  parseDateKeyParts,
+  todayKey,
+} from '../../lib/date';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
-import { formatDate, formatDateTime, getFoodCover, MEAL_TYPE_LABELS, todayKey } from '../../lib/ui';
+import { formatDate, formatDateTime, getFoodCover, MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton, FormActions, OperationLoadingOverlay, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
+import {
+  ActionButton,
+  ConfirmDialog,
+  FormActions,
+  OperationLoadingOverlay,
+  WorkspaceModal,
+  WorkspaceOverlayFrame,
+} from '../ui-kit';
 import { getFoodPlanDetailFacts } from './FoodPlanDetailModel';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
 
@@ -48,26 +62,30 @@ const MEAL_OPTIONS: Array<{ value: MealType; label: string }> = [
   { value: 'snack', label: '加餐' },
 ];
 
-function addDateDays(dateKey: string, days: number) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const date = new Date(year, (month || 1) - 1, day || 1);
-  date.setDate(date.getDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
 function getDateParts(dateKey: string) {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const date = new Date(year, (month || 1) - 1, day || 1);
+  const { month, day } = parseDateKeyParts(dateKey);
+  const date = parseDateKey(dateKey);
   return {
-    day: String(day || 1),
-    month: String(month || 1),
+    day: String(day),
+    month: String(month),
     weekday: new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(date),
   };
 }
 
+function getPlanDateOptionLabel(dateKey: string, todayDate: string, fallbackWeekday: string) {
+  const diffDays = calendarDaysBetweenDateKeys(dateKey, todayDate);
+  if (diffDays === 0) return '今天';
+  if (diffDays === 1) return '明天';
+  if (diffDays === -1) return '昨天';
+  return fallbackWeekday;
+}
+
 export function FoodPlanDetailModal(props: Props) {
   const todayDate = todayKey();
-  const planDateOptions = Array.from({ length: 7 }, (_, index) => addDateDays(todayDate, index));
+  const baseDateOptions = Array.from({ length: 7 }, (_, index) => addDateKeyDays(todayDate, index));
+  const planDateOptions = props.form.planDate && !baseDateOptions.includes(props.form.planDate)
+    ? [props.form.planDate, ...baseDateOptions].sort((left, right) => left.localeCompare(right))
+    : baseDateOptions;
   const cover = props.food ? getFoodCover(props.food, props.recipes) : undefined;
   const planDetailFormId = 'food-plan-detail-form';
   const facts = getFoodPlanDetailFacts(props.food, todayDate);
@@ -76,10 +94,21 @@ export function FoodPlanDetailModal(props: Props) {
   const hasStaleEditDraft = Boolean(
     props.isEditing && props.form.baseRowVersion !== props.item.row_version,
   );
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmingDelete(false);
+  }, [props.item.id, isRecorded]);
 
   function closeIfAllowed() {
-    if (!isBusy) {
+    if (!isBusy && !confirmingDelete) {
       props.onClose();
+    }
+  }
+
+  function requestDeleteConfirmation() {
+    if (!isBusy && !isRecorded && !hasStaleEditDraft) {
+      setConfirmingDelete(true);
     }
   }
 
@@ -101,7 +130,7 @@ export function FoodPlanDetailModal(props: Props) {
           tone="tertiary"
           type="button"
           className="ui-form-actions-danger"
-          onClick={props.onDelete}
+          onClick={requestDeleteConfirmation}
           disabled={isBusy || hasStaleEditDraft}
         >
           删除
@@ -135,7 +164,13 @@ export function FoodPlanDetailModal(props: Props) {
         </ActionButton>
       ) : null}
       {!isRecorded ? (
-        <ActionButton tone="tertiary" type="button" className="ui-form-actions-danger" onClick={props.onDelete} disabled={isBusy}>
+        <ActionButton
+          tone="tertiary"
+          type="button"
+          className="ui-form-actions-danger"
+          onClick={requestDeleteConfirmation}
+          disabled={isBusy}
+        >
           删除
         </ActionButton>
       ) : null}
@@ -143,10 +178,11 @@ export function FoodPlanDetailModal(props: Props) {
   );
 
   return (
+    <>
     <WorkspaceOverlayFrame
       rootClassName={props.overlayRootClassName}
       onClose={closeIfAllowed}
-      closeOnBackdrop={!isBusy}
+      closeOnBackdrop={!isBusy && !confirmingDelete}
       busy={isBusy}
     >
       <WorkspaceModal
@@ -268,7 +304,7 @@ export function FoodPlanDetailModal(props: Props) {
                           disabled={isBusy || isRecorded}
                           onClick={() => props.onChangeForm({ ...props.form, planDate: date })}
                         >
-                          <span>{date === todayDate ? '今天' : dateParts.weekday}</span>
+                          <span>{getPlanDateOptionLabel(date, todayDate, dateParts.weekday)}</span>
                           <strong>{dateParts.month}/{dateParts.day}</strong>
                         </button>
                       );
@@ -308,5 +344,26 @@ export function FoodPlanDetailModal(props: Props) {
         </form>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>
+    <ConfirmDialog
+      open={confirmingDelete}
+      title="删除这条餐食安排"
+      description={`将从 ${formatDate(props.item.plan_date)} ${MEAL_TYPE_LABELS[props.item.meal_type]} 移除「${props.item.food_name}」。删除后无法恢复，但不会影响已记录的餐食历史。`}
+      confirmLabel="确认删除"
+      cancelLabel="取消"
+      tone="danger"
+      isSubmitting={isBusy}
+      rootClassName={props.overlayRootClassName}
+      onCancel={() => {
+        if (!isBusy) setConfirmingDelete(false);
+      }}
+      onClose={() => {
+        if (!isBusy) setConfirmingDelete(false);
+      }}
+      onConfirm={() => {
+        setConfirmingDelete(false);
+        props.onDelete();
+      }}
+    />
+    </>
   );
 }

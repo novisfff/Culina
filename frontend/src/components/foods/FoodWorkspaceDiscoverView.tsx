@@ -4,8 +4,10 @@ import { FoodDiscoverSurface } from './FoodDiscoverSurface';
 export type FoodWorkspaceDiscoverViewProps = {
   desktopContent: ReactNode;
   mobileContent: ReactNode;
+  isPhoneViewport?: boolean;
   loading: boolean;
   errorMessage: string | null;
+  onRetry?: () => void;
   isEmpty: boolean;
   onCreateFood: () => void;
 };
@@ -14,8 +16,10 @@ export type FoodWorkspaceDiscoverViewProps = {
 export function FoodWorkspaceDiscoverView({
   desktopContent,
   mobileContent,
+  isPhoneViewport,
   loading,
   errorMessage,
+  onRetry,
   isEmpty,
   onCreateFood,
 }: FoodWorkspaceDiscoverViewProps) {
@@ -23,8 +27,10 @@ export function FoodWorkspaceDiscoverView({
     <FoodDiscoverSurface
       desktopContent={desktopContent}
       mobileContent={mobileContent}
+      isPhoneViewport={isPhoneViewport}
       loading={loading}
       errorMessage={errorMessage}
+      onRetry={onRetry}
       isEmpty={isEmpty}
       onCreateFood={onCreateFood}
     />

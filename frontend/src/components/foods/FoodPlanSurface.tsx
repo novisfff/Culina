@@ -72,8 +72,11 @@ function TabletMealGroup(props: {
   onOpenPlanItem: FoodPlanSurfaceProps['onOpenPlanItem'];
   getPlanItemCoverAsset?: FoodPlanSurfaceProps['getPlanItemCoverAsset'];
 }) {
-  const visibleItems = props.items.slice(0, 2);
-  const hiddenItemCount = props.items.length - visibleItems.length;
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const groupKey = `${props.date}:${props.mealType}`;
+  const isExpanded = expandedKey === groupKey;
+  const visibleItems = isExpanded ? props.items : props.items.slice(0, 2);
+  const hiddenItemCount = Math.max(props.items.length - visibleItems.length, 0);
   return (
     <section className="food-tablet-plan-meal">
       <div className="food-tablet-plan-meal-head">
@@ -83,17 +86,11 @@ function TabletMealGroup(props: {
       {visibleItems.map((item) => {
         const coverAsset = props.getPlanItemCoverAsset?.(item);
         return (
-          <article
+          <button
             key={item.id}
+            type="button"
             className="food-tablet-plan-item"
-            role="button"
-            tabIndex={0}
             onClick={() => props.onOpenPlanItem(item)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              props.onOpenPlanItem(item);
-            }}
           >
             <span className="food-tablet-plan-item-media">
               <MediaWithPlaceholder
@@ -111,16 +108,25 @@ function TabletMealGroup(props: {
               <strong>{item.food_name}</strong>
               <small>{isFoodPlanRecorded(item) ? '已记录' : item.recipe_id ? '家常菜' : '还没有记录'}</small>
             </span>
-          </article>
+          </button>
         );
       })}
       {hiddenItemCount > 0 && (
         <button
           className="food-tablet-plan-more"
           type="button"
-          onClick={() => props.onOpenPlanItem(props.items[2])}
+          onClick={() => setExpandedKey(groupKey)}
         >
-          另有 {hiddenItemCount} 项
+          展开另外 {hiddenItemCount} 项
+        </button>
+      )}
+      {isExpanded && props.items.length > 2 && (
+        <button
+          className="food-tablet-plan-more"
+          type="button"
+          onClick={() => setExpandedKey(null)}
+        >
+          收起部分项
         </button>
       )}
       {props.items.length === 0 && (
@@ -163,16 +169,31 @@ function FoodTabletPlanSurface(props: FoodPlanSurfaceProps) {
           <button type="button" onClick={props.onCurrentWeek}>本周</button>
           <button type="button" onClick={props.onNextWeek}>下一周<FoodUiIcon name="arrowRight" /></button>
         </div>
-        <ActionButton
-          tone="secondary"
-          type="button"
-          className="food-tablet-plan-add"
-          onClick={() => props.onCreatePlan()}
-          disabled={props.isUpdatingPlan || props.canCreatePlan === false}
-        >
-          <FoodUiIcon name="plus" />
-          添加餐食
-        </ActionButton>
+        <div className="food-tablet-plan-toolbar-actions">
+          {selectedDay && !mealTypes.includes('snack') ? (
+            <ActionButton
+              tone="secondary"
+              type="button"
+              className="food-tablet-plan-snack-add"
+              aria-label="添加加餐"
+              onClick={() => props.onCreatePlan({ planDate: selectedDay.date, mealType: 'snack' })}
+              disabled={props.isUpdatingPlan || props.canCreatePlan === false}
+            >
+              <FoodUiIcon name="plus" />
+              加餐
+            </ActionButton>
+          ) : null}
+          <ActionButton
+            tone="secondary"
+            type="button"
+            className="food-tablet-plan-add"
+            onClick={() => props.onCreatePlan(selectedDay ? { planDate: selectedDay.date } : undefined)}
+            disabled={props.isUpdatingPlan || props.canCreatePlan === false}
+          >
+            <FoodUiIcon name="plus" />
+            添加餐食
+          </ActionButton>
+        </div>
       </div>
       <div className="food-tablet-plan-date-rail" aria-label="选择餐食计划日期">
         {props.days.map((day) => {
@@ -319,15 +340,6 @@ function FoodSidebarPlanSurface(props: FoodPlanSurfaceProps) {
                       <article
                         key={item.id}
                         className={`food-sidebar-plan-item${isCompleted ? ' is-completed' : ''}`}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`${item.food_name}，${mealLabel}${isCompleted ? '，已完成' : ''}`}
-                        onClick={() => props.onOpenPlanItem(item)}
-                        onKeyDown={(event) => {
-                          if (event.key !== 'Enter' && event.key !== ' ') return;
-                          event.preventDefault();
-                          props.onOpenPlanItem(item);
-                        }}
                       >
                         <span className="food-sidebar-plan-item-media">
                           <MediaWithPlaceholder
@@ -342,7 +354,14 @@ function FoodSidebarPlanSurface(props: FoodPlanSurfaceProps) {
                           />
                         </span>
                         <div className="food-sidebar-plan-item-summary">
-                          <strong>{item.food_name}</strong>
+                          <button
+                            type="button"
+                            className="food-sidebar-plan-item-trigger"
+                            aria-label={`${item.food_name}，${mealLabel}${isCompleted ? '，已完成' : ''}`}
+                            onClick={() => props.onOpenPlanItem(item)}
+                          >
+                            <strong>{item.food_name}</strong>
+                          </button>
                           <span>{mealLabel}</span>
                         </div>
                         {isCompleted ? (
@@ -355,8 +374,7 @@ function FoodSidebarPlanSurface(props: FoodPlanSurfaceProps) {
                             type="button"
                             aria-label={`${item.recipe_id ? '开始做' : '记录这顿'}：${item.food_name}`}
                             disabled={props.isStartingPlanItem}
-                            onClick={(event) => {
-                              event.stopPropagation();
+                            onClick={() => {
                               props.onStartPlanItem(item);
                             }}
                           >

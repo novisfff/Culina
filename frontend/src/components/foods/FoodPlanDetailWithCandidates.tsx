@@ -1,12 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { Food, FoodPlanItem, MealLogCandidate, Recipe, RecordMealTarget } from '../../api/types';
+import type { Food, FoodPlanItem, Recipe, RecordMealTarget } from '../../api/types';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
 import { MealCandidateSelector } from '../../features/meals/MealCandidateSelector';
 import {
+  canSubmitWithCandidateResolution,
   deriveCandidatePresentation,
+  type MealCandidateResolution,
   type MealComposerFood,
 } from '../../features/meals/MealComposerModel';
 import { useMealCandidateData } from '../../features/meals/useMealCandidateData';
+import { ActionButton } from '../ui-kit';
 import { FoodPlanDetailModal, type FoodPlanDetailFormState } from './FoodPlanDetailModal';
 
 export type FoodPlanDetailWithCandidatesProps = {
@@ -69,21 +72,53 @@ export function FoodPlanDetailWithCandidates(props: FoodPlanDetailWithCandidates
   const planCompleteDraftFoods: MealComposerFood[] = [{
     kind: 'existing', food_id: props.item.food_id, name: props.item.food_name, servings: 1, cover: null,
   }];
+  const candidateResolution: MealCandidateResolution = !needsPlanCompleteCandidates
+    ? { status: 'ready' }
+    : planCandidateQuery.isFetching
+      ? { status: 'loading' }
+      : planCandidateQuery.query.isError
+        ? { status: 'error', message: '检查同餐次记录失败，暂时无法确认是否合并。' }
+        : planCandidatesFetched
+          ? { status: 'ready' }
+          : { status: 'loading' };
+  const completeBlockedByCandidates = needsPlanCompleteCandidates
+    && !canSubmitWithCandidateResolution(candidateResolution);
+
   const planCompleteExtras = needsPlanCompleteCandidates ? (
-    <MealCandidateSelector
-      mode={planCompleteCandidateMode}
-      mealType={props.item.meal_type}
-      candidates={planCandidates}
-      selectedCandidateId={planCompleteSelectedCandidateId}
-      target={planCompleteTarget}
-      draftFoods={planCompleteDraftFoods}
-      disabled={props.isCompleting}
-      className="food-plan-detail-candidates"
-      onTargetChange={(target, selectedCandidateId) => {
-        setPlanCompleteTarget(target);
-        setPlanCompleteSelectedCandidateId(selectedCandidateId ?? null);
-      }}
-    />
+    candidateResolution.status === 'loading' ? (
+      <p className="food-plan-detail-candidates-status" role="status">
+        正在检查同餐次已有记录…
+      </p>
+    ) : candidateResolution.status === 'error' ? (
+      <div className="food-plan-detail-candidates-error" role="alert">
+        <span>{candidateResolution.message}</span>
+        <ActionButton
+          tone="secondary"
+          size="compact"
+          type="button"
+          onClick={() => {
+            void planCandidateQuery.query.refetch();
+          }}
+        >
+          重试加载候选记录
+        </ActionButton>
+      </div>
+    ) : (
+      <MealCandidateSelector
+        mode={planCompleteCandidateMode}
+        mealType={props.item.meal_type}
+        candidates={planCandidates}
+        selectedCandidateId={planCompleteSelectedCandidateId}
+        target={planCompleteTarget}
+        draftFoods={planCompleteDraftFoods}
+        disabled={props.isCompleting}
+        className="food-plan-detail-candidates"
+        onTargetChange={(target, selectedCandidateId) => {
+          setPlanCompleteTarget(target);
+          setPlanCompleteSelectedCandidateId(selectedCandidateId ?? null);
+        }}
+      />
+    )
   ) : null;
 
   function handleComplete() {
@@ -91,6 +126,7 @@ export function FoodPlanDetailWithCandidates(props: FoodPlanDetailWithCandidates
       props.onComplete();
       return;
     }
+    if (completeBlockedByCandidates) return;
     const target = planCompleteTarget.kind === 'existing'
       ? { target_meal_log_id: planCompleteTarget.meal_log_id, expected_meal_log_row_version: planCompleteTarget.expected_row_version }
       : undefined;
@@ -106,6 +142,7 @@ export function FoodPlanDetailWithCandidates(props: FoodPlanDetailWithCandidates
       isEditing={props.isEditing}
       isUpdatingPlan={props.isUpdatingPlan}
       isCompleting={props.isCompleting}
+      completeDisabled={completeBlockedByCandidates}
       completeExtras={planCompleteExtras}
       onClose={props.onClose}
       onChangeForm={props.onChangeForm}

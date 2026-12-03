@@ -409,6 +409,8 @@ describe('EatPlanTaskBody record failure', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('菜单计划已被其他修改更新，请刷新后重试');
 
     await userEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(onDelete).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: '确认删除' }));
     expect(onDelete).toHaveBeenCalledWith(planItem.id, 4);
     expect(onClose).not.toHaveBeenCalled();
     expect(await screen.findByRole('alert')).toHaveTextContent('菜单计划已被其他修改更新，请刷新后重试');
@@ -1241,5 +1243,101 @@ describe('EatRecipeTaskBody mode edit', () => {
       initialRecipe.id,
       expect.objectContaining({ expected_row_version: 3 }),
     );
+  });
+
+  it('surfaces plan submission errors inside FoodPlanDialog and preserves EatFoodTaskBody edit draft on background refresh', async () => {
+    const initialFood = makeFood({
+      id: 'food-edit-1',
+      name: '外婆红烧肉',
+      type: 'takeout',
+      recipe_id: null,
+      row_version: 2,
+      updated_at: '2026-07-01T00:00:00.000Z',
+    });
+    const refreshedFood = {
+      ...initialFood,
+      name: '家人改过名字的红烧肉',
+      row_version: 3,
+      updated_at: '2026-07-02T00:00:00.000Z',
+    };
+    const createFoodPlanItem = vi.fn().mockRejectedValueOnce(new Error('该餐次计划已存在'));
+    const onClose = vi.fn();
+
+    const makeBody = (food: Food) => (
+      <EatFoodTaskBody
+        food={food}
+        foods={[food]}
+        recipes={[]}
+        ingredients={[]}
+        inventoryItems={[]}
+        mealLogs={[]}
+        onClose={onClose}
+        onStartCook={vi.fn()}
+        onEditRecipe={vi.fn()}
+        onOpenLogs={vi.fn()}
+        onQuickAdd={vi.fn()}
+        createFoodPlanItem={createFoodPlanItem}
+        updateFood={vi.fn()}
+      />
+    );
+
+    const view = renderWithQuery(makeBody(initialFood));
+
+    // 1. Open plan dialog and verify rejection renders alert instead of unhandled promise
+    await userEvent.click(screen.getByRole('button', { name: '加入餐食计划' }));
+    const planButtons = screen.getAllByRole('button', { name: '加入餐食计划' });
+    await userEvent.click(planButtons[planButtons.length - 1]!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('该餐次计划已存在');
+    await userEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    // 2. Enter edit mode, mutate name, then simulate background food refresh
+    await userEvent.click(screen.getByRole('button', { name: /编辑|完善/ }));
+    const nameInput = screen.getByLabelText('食物名称') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: '我的草稿名字' } });
+    expect(nameInput.value).toBe('我的草稿名字');
+
+    view.rerender(makeBody(refreshedFood));
+    expect((screen.getByLabelText('食物名称') as HTMLInputElement).value).toBe('我的草稿名字');
+    expect(screen.getByText(/这份食物已被家人更新/)).toBeInTheDocument();
+
+    // 3. Closing dirty edit asks for confirmation first
+    await userEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.getByText('放弃未保存的修改？')).toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole('button', { name: '继续编辑' })[0]!);
+
+    // 4. Reload latest overwrites draft cleanly
+    await userEvent.click(screen.getByRole('button', { name: '载入最新信息' }));
+    expect((screen.getByLabelText('食物名称') as HTMLInputElement).value).toBe('家人改过名字的红烧肉');
+  });
+
+  it('blocks EatPlanTaskBody completion and offers retry when candidate loading fails', async () => {
+    const candidateSpy = vi
+      .spyOn(api, 'getMealCandidates')
+      .mockRejectedValueOnce(new Error('网络错误'))
+      .mockResolvedValueOnce([]);
+    const planItem = makePlanItem({ id: 'plan-cand-err', recipe_id: null });
+
+    renderWithQuery(
+      <EatPlanTaskBody
+        item={planItem}
+        food={makeFood({ recipe_id: null })}
+        recipes={[]}
+        members={[]}
+        onClose={vi.fn()}
+        onUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onComplete={vi.fn()}
+        updateMealLog={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText(/检查同餐次记录失败/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '记录这餐' })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: '重试加载候选记录' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '记录这餐' })).not.toBeDisabled();
+    });
+    expect(candidateSpy).toHaveBeenCalledTimes(2);
   });
 });

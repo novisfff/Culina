@@ -39,6 +39,10 @@ export type FoodWorkspaceProps = {
   foodPlanItems: FoodPlanItem[];
   foodPlanWeekRange: { start: string; end: string };
   isPhoneViewport?: boolean;
+  isTabletViewport?: boolean;
+  foodsLoading?: boolean;
+  foodsError?: string | null;
+  onRetryFoods?: () => void;
   notificationCenter?: ReactNode;
   navigationRequest?: { foodId: string; requestId: number; target?: 'detail' | 'edit' | 'quickMeal'; quickMealAction?: 'eat' | 'cook' } | null;
   foodPlanNavigationRequest?: FoodPlanNavigationRequest | null;

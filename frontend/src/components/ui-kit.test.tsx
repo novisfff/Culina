@@ -125,10 +125,10 @@ describe('WorkspaceOverlayShell', () => {
     expect(mobileStyles).not.toContain('grid-template-columns: repeat(6, minmax(0, 1fr)) !important;');
     expect(mobileStyles).toContain('.ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-primary');
     expect(mobileStyles).toContain('button:nth-of-type(3):nth-last-of-type(1)');
-    expect(foodDetailStyles).toContain('.food-detail-actions-mobile .ui-form-actions-row');
-    expect(foodDetailStyles).toContain('.food-detail-actions-mobile .ui-form-actions-primary');
+    expect(foodDetailStyles).not.toContain('.food-detail-actions-mobile');
     expect(foodDetailStyles).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
     expect(foodDetailStyles).toContain('.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
+    expect(foodDetailStyles).toContain('.workspace-drawer.food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row > .ui-form-actions-primary');
     expect(foodDetailStyles).not.toContain('!important');
     expect(uiKitStyles).toContain(':is(.ghost-button, .tertiary-button):not(.ui-form-actions-danger):hover');
     expect(uiKitStyles).toContain('.ui-form-actions-danger:hover');
@@ -136,6 +136,7 @@ describe('WorkspaceOverlayShell', () => {
     expect(sharedOverlayStyles).toMatch(
       /\.workspace-overlay-root \.workspace-modal,\s*\.workspace-overlay-root \.workspace-drawer \{[^}]*width: 100%;[^}]*max-width: none;[^}]*border-radius: 24px 24px 0 0;/s,
     );
+    expect(sharedOverlayStyles).toContain('.ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-row > :is(.ui-form-actions-primary, button:nth-of-type(2):nth-last-of-type(1))');
     expect(sharedOverlayStyles).toContain('.workspace-overlay-root .home-plan-add-modal.recipe-plan-modal');
   });
 });
