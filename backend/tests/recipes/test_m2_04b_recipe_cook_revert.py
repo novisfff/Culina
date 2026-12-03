@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from importlib.util import module_from_spec, spec_from_file_location
 import os
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -61,10 +63,18 @@ from app.models.domain import (
     RecipeIngredient,
     User,
 )
+from app.services.inventory_operation_history import revert_inventory_operation
+from app.services.inventory_versions import InventoryConflictError
 from app.services.meal_log_writes import collect_food_ratings, collect_recipe_ratings
+from app.services.recipe_cook_completion import (
+    RecipeCookCompletionCommand,
+    complete_recipe_cook,
+)
 from app.services.recipe_cook_revert import (
     RECIPE_COOK_EXPIRED_CODE,
     RECIPE_COOK_NOT_REVERTIBLE_CODE,
+    RECIPE_COOK_PLAN_CHANGED_CODE,
+    RECIPE_COOK_TARGET_CHANGED_CODE,
     revert_recipe_cook_log,
 )
 from app.services.revert_window import DOMAIN_REVERT_WINDOW
@@ -493,6 +503,242 @@ def test_pristine_guard_blocks_after_meal_edit_or_inventory_change_without_parti
         assert db.get(InventoryItem, ctx.batch_id).consumed_quantity == Decimal("3")
         assert db.get(RecipeCookLog, cook_log_id).status == RecipeCookLogStatus.APPLIED.value
 
+    # Also verify inventory mutation after cook blocks revert atomically (zero partial rollback).
+    cook_resp_2 = ctx.client.post(
+        f"/api/recipes/{ctx.recipe_id}/cook",
+        json={
+            "servings": 2,
+            "date": today.isoformat(),
+            "meal_type": "lunch",
+            "completion_request_id": "cook-req-dirty-inv-1",
+        },
+    )
+    assert cook_resp_2.status_code == 200, cook_resp_2.text
+    cook_log_id_2 = cook_resp_2.json()["cook_log_id"]
+    meal_log_id_2 = cook_resp_2.json()["meal_log_id"]
+    inv_op_id_2 = cook_resp_2.json()["inventory_operation_id"]
+    assert inv_op_id_2 is not None
+
+    with ctx.SessionLocal() as db:
+        batch = db.get(InventoryItem, ctx.batch_id)
+        assert batch is not None
+        batch.consumed_quantity += Decimal("1")
+        batch.row_version += 1
+        db.commit()
+
+    rev_inv_dirty = ctx.client.post(f"/api/recipes/cook-logs/{cook_log_id_2}/revert")
+    assert rev_inv_dirty.status_code == 409, rev_inv_dirty.text
+    with ctx.SessionLocal() as db:
+        assert db.get(MealLog, meal_log_id_2) is not None
+        assert db.get(InventoryItem, ctx.batch_id).consumed_quantity == Decimal("7")
+        assert db.get(RecipeCookLog, cook_log_id_2).status == RecipeCookLogStatus.APPLIED.value
+        assert db.get(InventoryOperation, inv_op_id_2).status == InventoryOperationStatus.APPLIED
+
+
+def test_missing_meal_log_preserves_auth_before_conflict_and_never_500s(ctx: M204BCtx) -> None:
+    today = date.today()
+    cook_resp = ctx.client.post(
+        f"/api/recipes/{ctx.recipe_id}/cook",
+        json={
+            "servings": 2,
+            "date": today.isoformat(),
+            "meal_type": "dinner",
+            "completion_request_id": "cook-req-missing-meal-1",
+        },
+    )
+    assert cook_resp.status_code == 200, cook_resp.text
+    cook_log_id = cook_resp.json()["cook_log_id"]
+    meal_log_id = cook_resp.json()["meal_log_id"]
+
+    # Delete MealLog without clearing cook_log.meal_log_id (SQLite FK off / concurrent delete).
+    with ctx.SessionLocal() as db:
+        db.execute(sa.text("DELETE FROM meal_log_foods WHERE meal_log_id = :mid"), {"mid": meal_log_id})
+        db.execute(sa.text("DELETE FROM meal_logs WHERE id = :mid"), {"mid": meal_log_id})
+        db.commit()
+
+    # Unauthorized member must receive 403 (auth-before-conflict), NOT 500!
+    ctx.act_as(ctx.other_member_id)
+    unauth_resp = ctx.client.post(f"/api/recipes/cook-logs/{cook_log_id}/revert")
+    assert unauth_resp.status_code == 403, unauth_resp.text
+
+    # Authorized actor must receive 409 recipe_cook_target_changed, NOT 500!
+    ctx.act_as(ctx.member_id)
+    actor_resp = ctx.client.post(f"/api/recipes/cook-logs/{cook_log_id}/revert")
+    assert actor_resp.status_code == 409, actor_resp.text
+    assert actor_resp.json()["detail"]["code"] == RECIPE_COOK_TARGET_CHANGED_CODE
+
+
+def test_open001_plan_conflict_rolls_back_inventory_atomically_and_shared_service_blocks_recipe_cook_inv_op(
+    ctx: M204BCtx,
+) -> None:
+    today = date.today()
+    # Create synced food + planned FoodPlanItem, cook it, then insert a duplicate planned item in same slot.
+    with ctx.SessionLocal() as db:
+        synced_food = Food(
+            id="food-synced-open001",
+            family_id=ctx.family_id,
+            name="番茄炒蛋",
+            type=FoodType.SELF_MADE,
+            recipe_id=ctx.recipe_id,
+            created_by=ctx.owner_id,
+            updated_by=ctx.owner_id,
+        )
+        plan = FoodPlanItem(
+            id="plan-open001-1",
+            family_id=ctx.family_id,
+            user_id=ctx.member_id,
+            food_id=synced_food.id,
+            plan_date=today,
+            meal_type=MealType.DINNER,
+            status="planned",
+            created_by=ctx.member_id,
+            updated_by=ctx.member_id,
+        )
+        db.add_all([synced_food, plan])
+        db.commit()
+
+    cook_resp = ctx.client.post(
+        f"/api/recipes/{ctx.recipe_id}/cook",
+        json={
+            "servings": 2,
+            "date": today.isoformat(),
+            "meal_type": "dinner",
+            "food_plan_item_id": "plan-open001-1",
+            "expected_food_plan_item_row_version": 1,
+            "completion_request_id": "cook-req-open001-1",
+        },
+    )
+    assert cook_resp.status_code == 200, cook_resp.text
+    cook_data = cook_resp.json()
+    cook_log_id = cook_data["cook_log_id"]
+    inv_op_id = cook_data["inventory_operation_id"]
+    assert inv_op_id is not None
+
+    # Whole-second precision matches MySQL DATETIME(0) storage.
+    first_deadline = datetime.fromisoformat(cook_data["revertible_until"].replace("Z", "+00:00"))
+    assert first_deadline.microsecond == 0
+
+    # Shared inventory revert service itself must refuse RECIPE_COOK operations.
+    with ctx.SessionLocal() as db:
+        with pytest.raises(InventoryConflictError) as exc_info:
+            revert_inventory_operation(
+                db,
+                family_id=ctx.family_id,
+                user_id=ctx.member_id,
+                user_role=UserRole.MEMBER,
+                operation_id=inv_op_id,
+                now=utcnow(),
+            )
+        assert exc_info.value.code == "recipe_cook_must_revert_as_whole"
+        db.rollback()
+
+    # Cross-family revert must return 404.
+    with ctx.SessionLocal() as db:
+        with pytest.raises(Exception) as nf_exc:
+            revert_recipe_cook_log(
+                db,
+                family_id="other-family-id",
+                actor_user_id=ctx.owner_id,
+                user_role=UserRole.OWNER,
+                cook_log_id=cook_log_id,
+                now=utcnow(),
+            )
+        assert getattr(nf_exc.value, "code", None) == "recipe_cook_log_not_found"
+        db.rollback()
+
+    # Create a duplicate planned item in the same slot (OPEN-001 conflict).
+    with ctx.SessionLocal() as db:
+        db.add(
+            FoodPlanItem(
+                id="plan-open001-dup",
+                family_id=ctx.family_id,
+                user_id=ctx.owner_id,
+                food_id="food-synced-open001",
+                plan_date=today,
+                meal_type=MealType.DINNER,
+                status="planned",
+                created_by=ctx.owner_id,
+                updated_by=ctx.owner_id,
+            )
+        )
+        db.commit()
+
+    rev_conflict = ctx.client.post(f"/api/recipes/cook-logs/{cook_log_id}/revert")
+    assert rev_conflict.status_code == 409, rev_conflict.text
+    assert rev_conflict.json()["detail"]["code"] == RECIPE_COOK_PLAN_CHANGED_CODE
+
+    # Inventory restoration MUST have rolled back atomically with the failed plan restoration!
+    with ctx.SessionLocal() as db:
+        assert db.get(InventoryItem, ctx.batch_id).consumed_quantity == Decimal("3")
+        assert db.get(InventoryOperation, inv_op_id).status == InventoryOperationStatus.APPLIED
+        assert db.get(RecipeCookLog, cook_log_id).status == RecipeCookLogStatus.APPLIED.value
+        assert db.get(FoodPlanItem, "plan-open001-1").status == "cooked"
+
+
+def test_no_deduction_recipe_cook_reverts_cleanly_and_hides_no_other_member_revertible(
+    ctx: M204BCtx,
+) -> None:
+    today = date.today()
+    with ctx.SessionLocal() as db:
+        recipe_no_inv = Recipe(
+            id="recipe-no-deduct",
+            family_id=ctx.family_id,
+            title="白水煮面",
+            servings=2,
+            prep_minutes=10,
+            difficulty=Difficulty.EASY,
+            tips="",
+            created_by=ctx.owner_id,
+            updated_by=ctx.owner_id,
+        )
+        db.add(recipe_no_inv)
+        db.commit()
+
+    # Member cooks first (inventory_operation_id is None).
+    ctx.act_as(ctx.member_id)
+    resp1 = ctx.client.post(
+        "/api/recipes/recipe-no-deduct/cook",
+        json={
+            "servings": 1,
+            "date": today.isoformat(),
+            "meal_type": "lunch",
+            "completion_request_id": "cook-no-deduct-1",
+        },
+    )
+    assert resp1.status_code == 200, resp1.text
+    cook1_id = resp1.json()["cook_log_id"]
+    assert resp1.json()["inventory_operation_id"] is None
+
+    # Another member cooks second; member's older cook log must still report can_revert=True in GET /api/recipes.
+    ctx.act_as(ctx.other_member_id)
+    resp2 = ctx.client.post(
+        "/api/recipes/recipe-no-deduct/cook",
+        json={
+            "servings": 1,
+            "date": today.isoformat(),
+            "meal_type": "dinner",
+            "completion_request_id": "cook-no-deduct-2",
+        },
+    )
+    assert resp2.status_code == 200, resp2.text
+    cook2_id = resp2.json()["cook_log_id"]
+
+    ctx.act_as(ctx.member_id)
+    recipes_list = ctx.client.get("/api/recipes").json()
+    rec_out = next(r for r in recipes_list if r["id"] == "recipe-no-deduct")
+    by_id = {c["id"]: c for c in rec_out["cook_logs"]}
+    assert by_id[cook2_id]["can_revert"] is False
+    assert by_id[cook1_id]["can_revert"] is True
+
+    # Member reverts cook1 cleanly (inventory_operation_id is None).
+    rev_resp = ctx.client.post(f"/api/recipes/cook-logs/{cook1_id}/revert")
+    assert rev_resp.status_code == 200, rev_resp.text
+    rev_data = rev_resp.json()
+    assert rev_data["reverted_inventory_operation_id"] is None
+    assert rev_data["deleted_meal_log_id"] == resp1.json()["meal_log_id"]
+    reverted_at = datetime.fromisoformat(rev_data["reverted_at"].replace("Z", "+00:00"))
+    assert reverted_at.microsecond == 0
+
 
 def test_deadline_legacy_rows_and_downstream_reverted_filtering(ctx: M204BCtx) -> None:
     today = date.today()
@@ -583,7 +829,7 @@ def _load_m2_04b_migration_module():
         backend_root
         / "alembic"
         / "versions"
-        / "l5a6b7c8d9e0_add_recipe_cook_revert_and_op_line_entity_index.py"
+        / "m6b7c8d9e0f1_add_recipe_cook_revert_and_op_line_entity_index.py"
     )
     spec = spec_from_file_location("m2_04b_migration", migration_path)
     assert spec is not None and spec.loader is not None
@@ -603,7 +849,16 @@ def test_alembic_m2_04b_migration_upgrade_and_downgrade_sqlite(tmp_path: Path) -
             conn.execute(sa.text("CREATE TABLE families (id VARCHAR(64) PRIMARY KEY)"))
             conn.execute(sa.text("CREATE TABLE recipes (id VARCHAR(64) PRIMARY KEY)"))
             conn.execute(sa.text("CREATE TABLE meal_logs (id VARCHAR(64) PRIMARY KEY)"))
-            conn.execute(sa.text("CREATE TABLE inventory_operations (id VARCHAR(64) PRIMARY KEY)"))
+            conn.execute(
+                sa.text(
+                    """
+                    CREATE TABLE inventory_operations (
+                        id VARCHAR(64) PRIMARY KEY,
+                        operation_type VARCHAR(48) NOT NULL DEFAULT 'manual_consume'
+                    )
+                    """
+                )
+            )
             conn.execute(sa.text("CREATE TABLE food_plan_items (id VARCHAR(64) PRIMARY KEY)"))
             conn.execute(sa.text("CREATE TABLE foods (id VARCHAR(64) PRIMARY KEY)"))
             conn.execute(
@@ -614,7 +869,10 @@ def test_alembic_m2_04b_migration_upgrade_and_downgrade_sqlite(tmp_path: Path) -
                         family_id VARCHAR(64) NOT NULL REFERENCES families(id) ON DELETE CASCADE,
                         recipe_id VARCHAR(64) NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
                         meal_log_id VARCHAR(64) NULL REFERENCES meal_logs(id) ON DELETE SET NULL,
-                        cooked_at DATETIME NOT NULL
+                        completion_request_id VARCHAR(128) NULL,
+                        cooked_at DATETIME NOT NULL,
+                        CONSTRAINT uq_recipe_cook_logs_family_completion_request
+                            UNIQUE (family_id, completion_request_id)
                     )
                     """
                 )
@@ -635,8 +893,8 @@ def test_alembic_m2_04b_migration_upgrade_and_downgrade_sqlite(tmp_path: Path) -
             conn.execute(sa.text("INSERT INTO recipes (id) VALUES ('rec-1')"))
             conn.execute(
                 sa.text(
-                    "INSERT INTO recipe_cook_logs (id, family_id, recipe_id, cooked_at) "
-                    "VALUES ('legacy-cook-1', 'fam-1', 'rec-1', '2026-07-01 12:00:00')"
+                    "INSERT INTO recipe_cook_logs (id, family_id, recipe_id, completion_request_id, cooked_at) "
+                    "VALUES ('legacy-cook-1', 'fam-1', 'rec-1', 'req-1', '2026-07-01 12:00:00')"
                 )
             )
 
@@ -673,7 +931,28 @@ def test_alembic_m2_04b_migration_upgrade_and_downgrade_sqlite(tmp_path: Path) -
             assert legacy_status[0] == "applied"
             assert legacy_status[1] is None
 
-        # Downgrade cleanly back to k4f5a6b7c8d9 and re-upgrade.
+        # Downgrade must refuse (fail-closed) when reverted cook_logs or recipe_cook ops exist!
+        with engine.begin() as conn:
+            conn.execute(sa.text("UPDATE recipe_cook_logs SET status = 'reverted' WHERE id = 'legacy-cook-1'"))
+        with pytest.raises(RuntimeError, match="reverted recipe_cook_logs"):
+            with engine.begin() as conn:
+                ctx = MigrationContext.configure(conn)
+                with Operations.context(ctx):
+                    module.downgrade()
+        with engine.begin() as conn:
+            conn.execute(sa.text("UPDATE recipe_cook_logs SET status = 'applied' WHERE id = 'legacy-cook-1'"))
+            conn.execute(
+                sa.text("INSERT INTO inventory_operations (id, operation_type) VALUES ('op-rc', 'RECIPE_COOK')")
+            )
+        with pytest.raises(RuntimeError, match="recipe_cook"):
+            with engine.begin() as conn:
+                ctx = MigrationContext.configure(conn)
+                with Operations.context(ctx):
+                    module.downgrade()
+        with engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM inventory_operations WHERE id = 'op-rc'"))
+
+        # Clean DB downgrades cleanly and re-upgrades cleanly.
         with engine.begin() as conn:
             ctx = MigrationContext.configure(conn)
             with Operations.context(ctx):
@@ -694,37 +973,47 @@ def test_alembic_m2_04b_migration_upgrade_and_downgrade_sqlite(tmp_path: Path) -
         engine.dispose()
 
 
-@pytest.mark.mysql
-def test_mysql_alembic_m2_04b_upgrade_and_downgrade() -> None:
-    """Exercise full Alembic upgrade -> M2-04B upgrade -> downgrade -> upgrade on MySQL 8.4."""
+def _mysql_test_url() -> str:
     url = (os.environ.get("CULINA_TEST_MYSQL_URL") or "").strip()
     if not url:
         pytest.skip("CULINA_TEST_MYSQL_URL is not set")
     database = (urlparse(url).path or "").lstrip("/")
     if not database.endswith("_test"):
         pytest.fail("CULINA_TEST_MYSQL_URL database name must end with _test")
+    return url
 
+
+def _reset_and_upgrade_mysql(url: str, revision: str = "m6b7c8d9e0f1") -> sa.Engine:
+    backend_root = Path(__file__).resolve().parents[2]
+    alembic_cfg = Config()
+    alembic_cfg.set_main_option("script_location", str(backend_root / "alembic"))
+    engine = create_engine(url, poolclass=NullPool, future=True)
+    with engine.begin() as conn:
+        conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 0"))
+        try:
+            for table_name in sa.inspect(conn).get_table_names():
+                conn.execute(sa.text(f"DROP TABLE IF EXISTS `{table_name}`"))
+        finally:
+            conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 1"))
+    fake_settings = SimpleNamespace(database_url=url)
+    with patch("app.core.config.get_settings", return_value=fake_settings):
+        alembic_command.upgrade(alembic_cfg, revision)
+    return engine
+
+
+@pytest.mark.mysql
+def test_mysql_alembic_m2_04b_upgrade_and_downgrade() -> None:
+    """Exercise full Alembic upgrade -> M2-04B upgrade -> downgrade -> upgrade on MySQL 8.4."""
+    url = _mysql_test_url()
     backend_root = Path(__file__).resolve().parents[2]
     alembic_cfg = Config()
     alembic_cfg.set_main_option("script_location", str(backend_root / "alembic"))
 
-    engine = create_engine(url, poolclass=NullPool, future=True)
-
-    def _drop_all_tables() -> None:
-        with engine.begin() as conn:
-            conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 0"))
-            try:
-                for table_name in sa.inspect(conn).get_table_names():
-                    conn.execute(sa.text(f"DROP TABLE IF EXISTS `{table_name}`"))
-            finally:
-                conn.execute(sa.text("SET FOREIGN_KEY_CHECKS = 1"))
-
+    engine = _reset_and_upgrade_mysql(url, "l5a6b7c8d9e0")
     try:
-        _drop_all_tables()
         fake_settings = SimpleNamespace(database_url=url)
         with patch("app.core.config.get_settings", return_value=fake_settings):
-            alembic_command.upgrade(alembic_cfg, "k4f5a6b7c8d9")
-            alembic_command.upgrade(alembic_cfg, "l5a6b7c8d9e0")
+            alembic_command.upgrade(alembic_cfg, "m6b7c8d9e0f1")
 
             insp = sa.inspect(engine)
             cook_cols = {c["name"] for c in insp.get_columns("recipe_cook_logs")}
@@ -737,13 +1026,307 @@ def test_mysql_alembic_m2_04b_upgrade_and_downgrade() -> None:
             op_line_idxs = {idx["name"] for idx in insp.get_indexes("inventory_operation_lines")}
             assert "ix_inventory_operation_lines_entity" in op_line_idxs
 
-            alembic_command.downgrade(alembic_cfg, "k4f5a6b7c8d9")
+            alembic_command.downgrade(alembic_cfg, "l5a6b7c8d9e0")
             insp = sa.inspect(engine)
             cook_cols = {c["name"] for c in insp.get_columns("recipe_cook_logs")}
             assert "status" not in cook_cols
             op_line_idxs = {idx["name"] for idx in insp.get_indexes("inventory_operation_lines")}
             assert "ix_inventory_operation_lines_entity" not in op_line_idxs
 
-            alembic_command.upgrade(alembic_cfg, "l5a6b7c8d9e0")
+            alembic_command.upgrade(alembic_cfg, "m6b7c8d9e0f1")
     finally:
         engine.dispose()
+
+
+@pytest.mark.mysql
+def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_single_pool_plan_revert() -> None:
+    """Verify MySQL 8.4 REPEATABLE READ invariants:
+    1) Concurrent complete_recipe_cook + revert_recipe_cook_log never deadlocks (1213).
+    2) Concurrent same completion_request_id under stale read view replays winner even when stock is exhausted.
+    3) Single-connection pool (pool_size=1, max_overflow=0) reverts plan-linked cook cleanly.
+    """
+    url = _mysql_test_url()
+    setup_engine = _reset_and_upgrade_mysql(url, "m6b7c8d9e0f1")
+    setup_engine.dispose()
+
+    pool_engine = create_engine(url, pool_size=4, max_overflow=2, future=True)
+    today = date.today()
+    try:
+        SessionFactory = sessionmaker(bind=pool_engine, autoflush=False, autocommit=False)
+        with SessionFactory() as db:
+            fam = Family(id="fam-mysql-04b", name="MySQL测试家庭")
+            owner = User(id="user-mysql-owner", username="mysql_owner", display_name="户主", avatar_seed="o")
+            db.add_all(
+                [
+                    fam,
+                    owner,
+                    Membership(
+                        id="mem-mysql-owner",
+                        family_id=fam.id,
+                        user_id=owner.id,
+                        role=UserRole.OWNER,
+                        status=MembershipStatus.ACTIVE,
+                    ),
+                ]
+            )
+            ing = Ingredient(
+                id="ing-mysql-egg",
+                family_id=fam.id,
+                name="鸡蛋",
+                category="蛋奶",
+                default_unit="个",
+                quantity_tracking_mode=IngredientQuantityTrackingMode.QUANTITATIVE,
+                expiry_mode=IngredientExpiryMode.REQUIRED,
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            batch = InventoryItem(
+                id="inv-mysql-egg-1",
+                family_id=fam.id,
+                ingredient_id=ing.id,
+                quantity=Decimal("20"),
+                consumed_quantity=Decimal("0"),
+                disposed_quantity=Decimal("0"),
+                unit="个",
+                status=InventoryStatus.FRESH,
+                expiry_date=today + timedelta(days=10),
+                storage_location="冷藏",
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            recipe = Recipe(
+                id="rec-mysql-1",
+                family_id=fam.id,
+                title="煎蛋",
+                servings=1,
+                prep_minutes=5,
+                difficulty=Difficulty.EASY,
+                tips="",
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            recipe.ingredient_items.append(
+                RecipeIngredient(
+                    id="ri-mysql-1",
+                    recipe_id=recipe.id,
+                    ingredient_id=ing.id,
+                    ingredient_name="鸡蛋",
+                    quantity=Decimal("2"),
+                    unit="个",
+                )
+            )
+            recipe_replay = Recipe(
+                id="rec-mysql-replay",
+                family_id=fam.id,
+                title="双蛋煎饼",
+                servings=1,
+                prep_minutes=5,
+                difficulty=Difficulty.EASY,
+                tips="",
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            ing_limited = Ingredient(
+                id="ing-mysql-limited",
+                family_id=fam.id,
+                name="限定牛排",
+                category="肉类",
+                default_unit="份",
+                quantity_tracking_mode=IngredientQuantityTrackingMode.QUANTITATIVE,
+                expiry_mode=IngredientExpiryMode.REQUIRED,
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            batch_limited = InventoryItem(
+                id="inv-mysql-limited-1",
+                family_id=fam.id,
+                ingredient_id=ing_limited.id,
+                quantity=Decimal("1"),
+                consumed_quantity=Decimal("0"),
+                disposed_quantity=Decimal("0"),
+                unit="份",
+                status=InventoryStatus.FRESH,
+                expiry_date=today + timedelta(days=5),
+                storage_location="冷藏",
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            recipe_replay.ingredient_items.append(
+                RecipeIngredient(
+                    id="ri-mysql-limited",
+                    recipe_id=recipe_replay.id,
+                    ingredient_id=ing_limited.id,
+                    ingredient_name="限定牛排",
+                    quantity=Decimal("1"),
+                    unit="份",
+                )
+            )
+            food_plan = Food(
+                id="food-mysql-plan",
+                family_id=fam.id,
+                name="煎蛋",
+                type=FoodType.SELF_MADE,
+                recipe_id=recipe.id,
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            plan_item = FoodPlanItem(
+                id="plan-mysql-1",
+                family_id=fam.id,
+                user_id=owner.id,
+                food_id=food_plan.id,
+                plan_date=today,
+                meal_type=MealType.BREAKFAST,
+                status="planned",
+                created_by=owner.id,
+                updated_by=owner.id,
+            )
+            db.add_all([ing, batch, recipe, ing_limited, batch_limited, recipe_replay, food_plan, plan_item])
+            db.commit()
+
+        # 1) Create cook #1 (with plan) and then concurrently revert cook #1 while cooking #2 on same recipe.
+        with SessionFactory() as db:
+            first_cook = complete_recipe_cook(
+                db,
+                RecipeCookCompletionCommand(
+                    family_id="fam-mysql-04b",
+                    actor_user_id="user-mysql-owner",
+                    recipe_id="rec-mysql-1",
+                    servings=Decimal("1"),
+                    cook_date=today,
+                    meal_type=MealType.BREAKFAST,
+                    completion_request_id="mysql-cook-1",
+                    food_plan_item_id="plan-mysql-1",
+                    expected_food_plan_item_row_version=1,
+                    allow_partial_inventory_deduction=False,
+                ),
+            )
+            db.commit()
+            assert first_cook.cook_log_id is not None
+
+        barrier = Barrier(2)
+
+        def _worker_revert() -> str:
+            with SessionFactory() as db:
+                barrier.wait(timeout=10)
+                try:
+                    revert_recipe_cook_log(
+                        db,
+                        family_id="fam-mysql-04b",
+                        actor_user_id="user-mysql-owner",
+                        user_role=UserRole.OWNER,
+                        cook_log_id=first_cook.cook_log_id,
+                        now=utcnow(),
+                    )
+                    db.commit()
+                    return "reverted"
+                except Exception as exc:
+                    db.rollback()
+                    # Either succeeds cleanly or returns 409 conflict if cook #2 touched batch first;
+                    # NEVER MySQL 1213 deadlock!
+                    assert "1213" not in str(exc) and "Deadlock" not in str(exc), str(exc)
+                    return f"conflict:{getattr(exc, 'code', type(exc).__name__)}"
+
+        def _worker_cook2() -> str:
+            with SessionFactory() as db:
+                barrier.wait(timeout=10)
+                res = complete_recipe_cook(
+                    db,
+                    RecipeCookCompletionCommand(
+                        family_id="fam-mysql-04b",
+                        actor_user_id="user-mysql-owner",
+                        recipe_id="rec-mysql-1",
+                        servings=Decimal("1"),
+                        cook_date=today,
+                        meal_type=MealType.LUNCH,
+                        completion_request_id="mysql-cook-2",
+                        allow_partial_inventory_deduction=False,
+                    ),
+                )
+                db.commit()
+                assert res.cook_log_id is not None
+                return "cooked"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_worker_revert)
+            f2 = pool.submit(_worker_cook2)
+            assert f2.result(timeout=20) == "cooked"
+            assert f1.result(timeout=20).startswith(("reverted", "conflict:"))
+
+        # 2) Stale REPEATABLE READ view with identical completion_request_id after winner exhausts stock!
+        cmd_same = RecipeCookCompletionCommand(
+            family_id="fam-mysql-04b",
+            actor_user_id="user-mysql-owner",
+            recipe_id="rec-mysql-replay",
+            servings=Decimal("1"),
+            cook_date=today,
+            meal_type=MealType.DINNER,
+            completion_request_id="mysql-same-key-exhausted",
+            allow_partial_inventory_deduction=False,
+        )
+        with SessionFactory() as db_stale:
+            # Open REPEATABLE READ read view BEFORE winner commits.
+            _ = db_stale.scalar(select(Recipe.id).where(Recipe.id == "rec-mysql-replay"))
+            with SessionFactory() as db_winner:
+                win_resp = complete_recipe_cook(db_winner, cmd_same)
+                db_winner.commit()
+                assert win_resp.cook_log_id is not None
+                assert win_resp.shortages == []
+            # Now db_stale (with stale read view and 0 remaining stock) must REPLAY winner, NOT return shortage!
+            replay_resp = complete_recipe_cook(db_stale, cmd_same)
+            db_stale.rollback()
+            assert replay_resp.replayed is True
+            assert replay_resp.cook_log_id == win_resp.cook_log_id
+            assert replay_resp.shortages == []
+
+        # 3) Single-connection pool (pool_size=1, max_overflow=0) reverts a plan-linked cook cleanly!
+        single_engine = create_engine(url, pool_size=1, max_overflow=0, future=True)
+        try:
+            SingleSession = sessionmaker(bind=single_engine, autoflush=False, autocommit=False)
+            with SingleSession() as db:
+                plan2 = FoodPlanItem(
+                    id="plan-mysql-single-pool",
+                    family_id="fam-mysql-04b",
+                    user_id="user-mysql-owner",
+                    food_id="food-mysql-plan",
+                    plan_date=today + timedelta(days=1),
+                    meal_type=MealType.DINNER,
+                    status="planned",
+                    created_by="user-mysql-owner",
+                    updated_by="user-mysql-owner",
+                )
+                db.add(plan2)
+                db.commit()
+            with SingleSession() as db:
+                cook_single = complete_recipe_cook(
+                    db,
+                    RecipeCookCompletionCommand(
+                        family_id="fam-mysql-04b",
+                        actor_user_id="user-mysql-owner",
+                        recipe_id="rec-mysql-1",
+                        servings=Decimal("1"),
+                        cook_date=today + timedelta(days=1),
+                        meal_type=MealType.DINNER,
+                        completion_request_id="mysql-single-pool-cook",
+                        food_plan_item_id="plan-mysql-single-pool",
+                        expected_food_plan_item_row_version=1,
+                        allow_partial_inventory_deduction=False,
+                    ),
+                )
+                db.commit()
+                assert cook_single.cook_log_id is not None
+            with SingleSession() as db:
+                rev_single = revert_recipe_cook_log(
+                    db,
+                    family_id="fam-mysql-04b",
+                    actor_user_id="user-mysql-owner",
+                    user_role=UserRole.OWNER,
+                    cook_log_id=cook_single.cook_log_id,
+                    now=utcnow(),
+                )
+                db.commit()
+                assert rev_single.restored_food_plan_item_id == "plan-mysql-single-pool"
+        finally:
+            single_engine.dispose()
+    finally:
+        pool_engine.dispose()

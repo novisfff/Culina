@@ -297,4 +297,29 @@ describe('InventoryOperationHistoryDialog', () => {
     expect(progress?.getAttribute('aria-busy')).toBe('true');
     expect(container!.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.disabled).toBe(true);
   });
+
+  it('explains whole-cook revert entry for recipe_cook operations instead of expired copy', () => {
+    const cookSummary = makeSummary({
+      operation_id: 'op-cook-1',
+      operation_type: 'recipe_cook',
+      status: 'applied',
+      can_revert: false,
+      summary: {
+        title: '做菜扣减库存',
+        description: '番茄炒蛋扣减 2 项库存',
+        confirmed_count: 0,
+        adjusted_count: 2,
+        completed_count: 0,
+        partial_count: 0,
+      },
+    });
+    renderDialog({
+      operations: [cookSummary],
+      selectedOperationId: 'op-cook-1',
+      detail: { ...detail, ...cookSummary, lines: [] },
+    });
+
+    expect(container!.textContent).toContain('请前往菜谱页撤销整条做菜记录');
+    expect(container!.textContent).not.toContain('已超过可撤销时间');
+  });
 });

@@ -1,7 +1,7 @@
 """Add recipe_cook_logs revert columns and inventory_operation_lines entity index (PR-M2-04B).
 
-Revision ID: l5a6b7c8d9e0
-Revises: k4f5a6b7c8d9
+Revision ID: m6b7c8d9e0f1
+Revises: l5a6b7c8d9e0
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "l5a6b7c8d9e0"
-down_revision = "k4f5a6b7c8d9"
+revision = "m6b7c8d9e0f1"
+down_revision = "l5a6b7c8d9e0"
 branch_labels = None
 depends_on = None
 
@@ -169,6 +169,30 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     is_sqlite = bind.dialect.name == "sqlite"
+
+    # Fail closed before any DDL if rows rely on M2-04B revert semantics or
+    # RECIPE_COOK inventory operations unsupported by pre-M2-04B code.
+    if _table_exists(bind, "recipe_cook_logs") and "status" in _table_columns(bind, "recipe_cook_logs"):
+        reverted_count = bind.execute(
+            sa.text("SELECT COUNT(*) FROM recipe_cook_logs WHERE status = 'reverted'")
+        ).scalar_one()
+        if int(reverted_count or 0) > 0:
+            raise RuntimeError(
+                "Cannot downgrade m6b7c8d9e0f1: reverted recipe_cook_logs rows exist "
+                "and dropping status would turn reverted cooks back into applied records."
+            )
+    if _table_exists(bind, "inventory_operations") and "operation_type" in _table_columns(bind, "inventory_operations"):
+        recipe_cook_op_count = bind.execute(
+            sa.text(
+                "SELECT COUNT(*) FROM inventory_operations "
+                "WHERE operation_type IN ('recipe_cook', 'RECIPE_COOK')"
+            )
+        ).scalar_one()
+        if int(recipe_cook_op_count or 0) > 0:
+            raise RuntimeError(
+                "Cannot downgrade m6b7c8d9e0f1: inventory_operations contains recipe_cook "
+                "records that pre-M2-04B code cannot deserialize."
+            )
 
     if _table_exists(bind, "inventory_operation_lines"):
         op_line_idxs = _table_indexes(bind, "inventory_operation_lines")

@@ -54,6 +54,7 @@ from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     LockedInventoryTargets,
     lock_inventory_targets,
+    probe_committed_mysql_ids,
 )
 from app.services.inventory_usage import (
     CookInventoryPlanItem,
@@ -247,6 +248,12 @@ def encode_completion_result(
     return envelope
 
 
+def _is_mysql_session(db: Session) -> bool:
+    bind = db.get_bind()
+    dialect = getattr(getattr(bind, "engine", bind), "dialect", None)
+    return getattr(dialect, "name", None) == "mysql"
+
+
 def load_completion_replay_if_present(
     db: Session,
     *,
@@ -268,19 +275,45 @@ def load_completion_replay_if_present(
     if for_share:
         stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
     claim = db.scalar(stmt)
+    if claim is None and not for_share and _is_mysql_session(db):
+        # Under MySQL REPEATABLE READ, a stale transaction read view can miss a
+        # claim committed after the snapshot opened; probe committed PK without
+        # taking any unique-index gap locks and then verify by PK FOR SHARE.
+        probed_ok, probed_ids = probe_committed_mysql_ids(
+            db,
+            select(RecipeCookLog.id).where(
+                RecipeCookLog.family_id == family_id,
+                RecipeCookLog.completion_request_id == completion_request_id,
+            ),
+        )
+        if probed_ok and probed_ids:
+            claim = db.scalar(
+                select(RecipeCookLog)
+                .with_hint(RecipeCookLog, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    RecipeCookLog.family_id == family_id,
+                    RecipeCookLog.id == probed_ids[0],
+                )
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+            if claim is None:
+                return None
     if claim is None:
         return None
     if not for_share:
         # Refresh existing PK via FOR SHARE current read (no gap lock) so MySQL
-        # REPEATABLE READ observes any concurrent revert of this claim.
+        # REPEATABLE READ observes any concurrent revert or deletion of this claim.
         refreshed = db.scalar(
             select(RecipeCookLog)
+            .with_hint(RecipeCookLog, "FORCE INDEX (PRIMARY)", "mysql")
             .where(RecipeCookLog.family_id == family_id, RecipeCookLog.id == claim.id)
             .with_for_update(read=True)
             .execution_options(populate_existing=True)
         )
-        if refreshed is not None:
-            claim = refreshed
+        if refreshed is None:
+            return None
+        claim = refreshed
     if claim.completion_request_hash != request_hash:
         raise CompletionConflict(IDEMPOTENCY_KEY_REUSED_CODE, IDEMPOTENCY_KEY_REUSED_MESSAGE)
     if claim.status == RecipeCookLogStatus.REVERTED.value:
@@ -1124,12 +1157,82 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
         target_meal_log = locked_target.meal_log
         locked_foods.update(locked_target.foods_by_id)
 
+    # Probe existing FoodPlanItems linked to target_meal_log BEFORE locking plan_item
+    # so all FoodPlanItem locks are acquired in strictly ascending PK order without
+    # secondary-index empty-range gap locks.
+    prelocked_other_plans: dict[str, FoodPlanItem] = {}
+    other_plan_ids_after: list[str] = []
+    other_plan_probe_ok = True
+    if target_meal_log is not None:
+        other_plan_stmt = select(FoodPlanItem.id).where(
+            FoodPlanItem.family_id == command.family_id,
+            FoodPlanItem.meal_log_id == target_meal_log.id,
+        )
+        if _is_mysql_session(db):
+            other_plan_probe_ok, probed_plan_ids = probe_committed_mysql_ids(db, other_plan_stmt)
+            if other_plan_probe_ok:
+                session_plan_ids = [str(pid) for pid in db.scalars(other_plan_stmt)]
+                candidate_other_plan_ids = sorted(
+                    {
+                        *(str(pid) for pid in probed_plan_ids),
+                        *session_plan_ids,
+                    }
+                    - ({normalized_command.food_plan_item_id} if normalized_command.food_plan_item_id else set())
+                )
+            else:
+                candidate_other_plan_ids = []
+        else:
+            candidate_other_plan_ids = sorted(
+                {str(pid) for pid in db.scalars(other_plan_stmt)}
+                - ({normalized_command.food_plan_item_id} if normalized_command.food_plan_item_id else set())
+            )
+        if other_plan_probe_ok and candidate_other_plan_ids:
+            if normalized_command.food_plan_item_id:
+                other_plan_ids_before = [
+                    pid for pid in candidate_other_plan_ids if pid < normalized_command.food_plan_item_id
+                ]
+                other_plan_ids_after = [
+                    pid for pid in candidate_other_plan_ids if pid > normalized_command.food_plan_item_id
+                ]
+            else:
+                other_plan_ids_before = candidate_other_plan_ids
+                other_plan_ids_after = []
+            if other_plan_ids_before:
+                for other_plan in db.scalars(
+                    select(FoodPlanItem)
+                    .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                    .where(
+                        FoodPlanItem.family_id == command.family_id,
+                        FoodPlanItem.id.in_(other_plan_ids_before),
+                    )
+                    .order_by(FoodPlanItem.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                ):
+                    if other_plan.meal_log_id == target_meal_log.id:
+                        prelocked_other_plans[other_plan.id] = other_plan
+
     plan_item = lock_optional_completion_plan_item(
         db,
         command=normalized_command,
         candidate_plan_food_id=candidates.candidate_plan_food_id,
         locked_foods=locked_foods,
     )
+    if target_meal_log is not None and other_plan_probe_ok and other_plan_ids_after:
+        for other_plan in db.scalars(
+            select(FoodPlanItem)
+            .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+            .where(
+                FoodPlanItem.family_id == command.family_id,
+                FoodPlanItem.id.in_(other_plan_ids_after),
+            )
+            .order_by(FoodPlanItem.id.asc())
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        ):
+            if other_plan.meal_log_id == target_meal_log.id:
+                prelocked_other_plans[other_plan.id] = other_plan
+
     if target_meal_log is not None:
         validate_target_meal_log_for_completion(
             target_meal_log,
@@ -1137,8 +1240,8 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
             recipe=recipe,
             locked_foods=locked_foods,
         )
-    effective_now = utcnow()
-    revertible_until = effective_now + DOMAIN_REVERT_WINDOW
+    effective_now = utcnow().replace(microsecond=0)
+    revertible_until = (effective_now + DOMAIN_REVERT_WINDOW).replace(microsecond=0)
     consumed_items = apply_locked_inventory_plan(
         db,
         plan=plan,
@@ -1204,52 +1307,114 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
     db.flush()
     # For newly created meals no other plan/cook_log/media can reference the
     # uncommitted meal_log.id yet. For existing meals, capture post_state_refs
-    # via FOR SHARE current reads after MealLog is locked so MySQL REPEATABLE
-    # READ never stores pre-lock stale versions or misses linked rows.
+    # via PK-pinned FOR SHARE reads (probe_committed_mysql_ids + FORCE INDEX (PRIMARY))
+    # so MySQL REPEATABLE READ sees latest rows without secondary-index gap locks.
     if target_meal_log is not None:
-        other_plan_versions = {
-            str(other_plan.id): int(other_plan.row_version)
-            for other_plan in db.scalars(
-                select(FoodPlanItem)
-                .where(
-                    FoodPlanItem.family_id == command.family_id,
-                    FoodPlanItem.meal_log_id == meal_log.id,
+        if other_plan_probe_ok:
+            other_plan_versions = {
+                str(other_plan.id): int(other_plan.row_version)
+                for other_plan in sorted(prelocked_other_plans.values(), key=lambda p: p.id)
+                if plan_item is None or other_plan.id != plan_item.id
+            }
+        else:
+            other_plan_versions = {
+                str(other_plan.id): int(other_plan.row_version)
+                for other_plan in db.scalars(
+                    select(FoodPlanItem)
+                    .where(
+                        FoodPlanItem.family_id == command.family_id,
+                        FoodPlanItem.meal_log_id == meal_log.id,
+                    )
+                    .order_by(FoodPlanItem.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
                 )
-                .order_by(FoodPlanItem.id.asc())
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
-            if plan_item is None or other_plan.id != plan_item.id
-        }
-        other_cook_log_ids = sorted(
-            str(other_id)
-            for other_id in db.scalars(
-                select(RecipeCookLog.id)
-                .where(
-                    RecipeCookLog.family_id == command.family_id,
-                    RecipeCookLog.meal_log_id == meal_log.id,
-                    RecipeCookLog.status != RecipeCookLogStatus.REVERTED.value,
-                )
-                .order_by(RecipeCookLog.id.asc())
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
-            if str(other_id) != cook_log.id
+                if plan_item is None or other_plan.id != plan_item.id
+            }
+
+        other_cook_stmt = select(RecipeCookLog.id).where(
+            RecipeCookLog.family_id == command.family_id,
+            RecipeCookLog.meal_log_id == meal_log.id,
+            RecipeCookLog.status != RecipeCookLogStatus.REVERTED.value,
         )
-        media_ids = sorted(
-            str(mid)
-            for mid in db.scalars(
-                select(MediaAsset.id)
-                .where(
-                    MediaAsset.family_id == command.family_id,
-                    MediaAsset.entity_type == "meal_log",
-                    MediaAsset.entity_id == meal_log.id,
-                )
-                .order_by(MediaAsset.id.asc())
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
+        media_stmt = select(MediaAsset.id).where(
+            MediaAsset.family_id == command.family_id,
+            MediaAsset.entity_type == "meal_log",
+            MediaAsset.entity_id == meal_log.id,
         )
+        if _is_mysql_session(db):
+            cook_probe_ok, probed_cook_ids = probe_committed_mysql_ids(db, other_cook_stmt)
+            media_probe_ok, probed_media_ids = probe_committed_mysql_ids(db, media_stmt)
+        else:
+            cook_probe_ok, probed_cook_ids = True, [str(cid) for cid in db.scalars(other_cook_stmt)]
+            media_probe_ok, probed_media_ids = True, [str(mid) for mid in db.scalars(media_stmt)]
+
+        if cook_probe_ok:
+            candidate_cook_ids = sorted(
+                {str(cid) for cid in probed_cook_ids if str(cid) != cook_log.id}
+            )
+            if candidate_cook_ids:
+                other_cook_log_ids = sorted(
+                    str(other_id)
+                    for other_id in db.scalars(
+                        select(RecipeCookLog.id)
+                        .with_hint(RecipeCookLog, "FORCE INDEX (PRIMARY)", "mysql")
+                        .where(
+                            RecipeCookLog.family_id == command.family_id,
+                            RecipeCookLog.id.in_(candidate_cook_ids),
+                            RecipeCookLog.meal_log_id == meal_log.id,
+                            RecipeCookLog.status != RecipeCookLogStatus.REVERTED.value,
+                        )
+                        .order_by(RecipeCookLog.id.asc())
+                        .with_for_update(read=True)
+                        .execution_options(populate_existing=True)
+                    )
+                )
+            else:
+                other_cook_log_ids = []
+        else:
+            other_cook_log_ids = sorted(
+                str(other_id)
+                for other_id in db.scalars(
+                    other_cook_stmt
+                    .order_by(RecipeCookLog.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+                if str(other_id) != cook_log.id
+            )
+
+        if media_probe_ok:
+            candidate_media_ids = sorted({str(mid) for mid in probed_media_ids if mid})
+            if candidate_media_ids:
+                media_ids = sorted(
+                    str(mid)
+                    for mid in db.scalars(
+                        select(MediaAsset.id)
+                        .with_hint(MediaAsset, "FORCE INDEX (PRIMARY)", "mysql")
+                        .where(
+                            MediaAsset.family_id == command.family_id,
+                            MediaAsset.id.in_(candidate_media_ids),
+                            MediaAsset.entity_type == "meal_log",
+                            MediaAsset.entity_id == meal_log.id,
+                        )
+                        .order_by(MediaAsset.id.asc())
+                        .with_for_update(read=True)
+                        .execution_options(populate_existing=True)
+                    )
+                )
+            else:
+                media_ids = []
+        else:
+            media_ids = sorted(
+                str(mid)
+                for mid in db.scalars(
+                    media_stmt
+                    .order_by(MediaAsset.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
     else:
         other_plan_versions = {}
         other_cook_log_ids = []

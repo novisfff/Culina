@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   CookRecipePreviewItem,
   CookRecipePreviewResponse,
@@ -145,6 +145,24 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   const [activeStepId, setActiveStepId] = useState<CookFinishStepId>('inventory');
   const [completedStepIds, setCompletedStepIds] = useState<CookFinishStepId[]>([]);
   const [skippedStepIds, setSkippedStepIds] = useState<CookFinishStepId[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const successRevertibleUntil = props.success?.revertibleUntil ?? null;
+  const successCanRevertFlag = Boolean(props.success?.canRevert);
+  useEffect(() => {
+    if (!successCanRevertFlag || !successRevertibleUntil) return;
+    const deadlineMs = Date.parse(successRevertibleUntil);
+    if (Number.isNaN(deadlineMs)) return;
+    setNowMs(Date.now());
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) return;
+    const timer = window.setTimeout(() => setNowMs(Date.now()), Math.min(remainingMs + 50, 60_000));
+    const interval = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
+  }, [successCanRevertFlag, successRevertibleUntil]);
 
   const activeStepIndex = COOK_FINISH_STEPS.findIndex((step) => step.id === activeStepId);
   const activeStep = COOK_FINISH_STEPS[activeStepIndex] ?? COOK_FINISH_STEPS[0];
@@ -363,12 +381,13 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
 
   if (success) {
     const deadlineMs = success.revertibleUntil ? Date.parse(success.revertibleUntil) : Number.NaN;
-    const withinWindow = Number.isNaN(deadlineMs) ? true : deadlineMs >= Date.now();
+    const withinWindow = !Number.isNaN(deadlineMs) && deadlineMs >= nowMs;
     const canRevert = Boolean(success.canRevert && withinWindow && props.onRevertCook);
     const isRevertingCook = Boolean(props.isRevertingCook);
     return (
       <WorkspaceOverlayFrame
         rootClassName="recipe-workspace-overlay-root"
+        busy={isRevertingCook}
         onClose={() => {
           if (!isRevertingCook) props.onFinishAndReturn?.();
         }}
@@ -378,6 +397,7 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
           title="烹饪完成"
           description={success.message}
           eyebrow="完成确认"
+          busy={isRevertingCook}
           onClose={() => {
             if (!isRevertingCook) props.onFinishAndReturn?.();
           }}
@@ -414,10 +434,10 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
             </FormActions>
           }
         >
-          <div className="recipe-cook-finish-success" role="status" aria-live="polite">
-            <p>{success.message}</p>
+          <div className="recipe-cook-finish-success">
+            <p role="status" aria-live="polite">{success.message}</p>
             {props.revertError ? (
-              <p className="recipe-cook-finish-status" role="alert">
+              <p className="recipe-cook-finish-status recipe-detail-revert-error" role="alert">
                 {props.revertError}
               </p>
             ) : null}
@@ -430,6 +450,7 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   return (
     <WorkspaceOverlayFrame
       rootClassName="recipe-workspace-overlay-root"
+      busy={isCooking}
       onClose={closeIfAllowed}
       closeOnBackdrop={!isCooking}
     >
@@ -437,6 +458,7 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
         title={`完成烹饪：${props.recipeTitle}`}
         description="按步骤核对本次记录内容；暂时跳过的步骤可以稍后补充，确认前也能切回修改。"
         eyebrow="完成确认"
+        busy={isCooking}
         onClose={closeIfAllowed}
         closeAriaLabel="关闭完成烹饪确认"
         className="recipe-cook-finish-modal"

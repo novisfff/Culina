@@ -308,9 +308,11 @@ export function InventoryOperationHistoryDialog(props: InventoryOperationHistory
                       <p className="inventory-maintenance-revert-copy" aria-live="polite">
                         {selectedSummary.status === 'reverted'
                           ? '这次变更已撤销'
-                          : canRevertSelected
-                            ? `可在 ${compactTimeLabel(selectedSummary.revertible_until)} 前撤销整次变更`
-                            : '已超过可撤销时间，或你没有撤销权限'}
+                          : selectedSummary.operation_type === 'recipe_cook'
+                            ? '该扣减来自菜谱做菜记录，请前往菜谱页撤销整条做菜记录'
+                            : canRevertSelected
+                              ? `可在 ${compactTimeLabel(selectedSummary.revertible_until)} 前撤销整次变更`
+                              : '已超过可撤销时间，或你没有撤销权限'}
                       </p>
                       {confirmingOperationId === selectedId ? (
                         <p className="inventory-operation-history-confirm subtle" role="status">

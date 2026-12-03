@@ -202,18 +202,14 @@ def post_inventory_operation_revert(
             InventoryOperation.id == operation_id,
         )
     )
-    if op_type == InventoryOperationType.RECIPE_COOK:
-        db.rollback()
-        raise _http_conflict(
-            InventoryConflictError(
-                "该库存扣减来自菜谱做菜记录，请前往菜谱页撤销整条做菜记录",
-                code="recipe_cook_must_revert_as_whole",
-            )
+    linked_ai_op = (
+        None
+        if op_type == InventoryOperationType.RECIPE_COOK
+        else _find_linked_ai_operation(
+            db,
+            family_id=family_id,
+            operation_id=operation_id,
         )
-    linked_ai_op = _find_linked_ai_operation(
-        db,
-        family_id=family_id,
-        operation_id=operation_id,
     )
     if linked_ai_op is not None:
         linked_ai_op_id = linked_ai_op.id

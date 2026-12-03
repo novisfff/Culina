@@ -37,6 +37,7 @@ import {
   buildCookSessionV3Key,
   compareAndClearCookSession,
   loadOrMigrateCookSession,
+  newCompletionRequestId,
   readCookSessionV3,
   saveCookSessionV3,
   toPersistedCookSessionV3,
@@ -98,6 +99,30 @@ function resolvePlanItemRowVersion(
   return null;
 }
 
+const PERMANENT_REVERT_BLOCK_CODES = new Set([
+  'recipe_cook_revert_expired',
+  'recipe_cook_not_revertible',
+  'recipe_cook_revert_forbidden',
+  'recipe_cook_log_not_found',
+]);
+
+function extractCookApiErrorCode(reason: unknown): string | null {
+  if (!isApiError(reason) || !reason.payload || typeof reason.payload !== 'object') {
+    return null;
+  }
+  const payload = reason.payload as { detail?: unknown; code?: unknown };
+  if (typeof payload.code === 'string' && payload.code.trim()) {
+    return payload.code.trim();
+  }
+  if (payload.detail && typeof payload.detail === 'object') {
+    const detail = payload.detail as { code?: unknown };
+    if (typeof detail.code === 'string' && detail.code.trim()) {
+      return detail.code.trim();
+    }
+  }
+  return null;
+}
+
 export function useRecipeCookState(args: {
   cards: RecipeCardViewModel[];
   selectedCard: RecipeCardViewModel | null;
@@ -125,6 +150,8 @@ export function useRecipeCookState(args: {
   onViewMealLog?: (mealLogId: string) => void;
   /** Called after a successful complete cook when the user dismisses without viewing the meal. */
   onCookFinished?: () => void;
+  /** Called after reverting a cook from the completion modal (should not open the deleted meal). */
+  onCookReverted?: (recipeId: string) => void;
 }) {
   const cookTimerMinuteWheelRef = useRef<HTMLDivElement | null>(null);
   const cookTimerSecondWheelRef = useRef<HTMLDivElement | null>(null);
@@ -1062,6 +1089,33 @@ export function useRecipeCookState(args: {
         message,
       });
     } catch (reason) {
+      const errorCode = extractCookApiErrorCode(reason);
+      if (isApiError(reason) && reason.status === 409 && errorCode === 'recipe_cook_reverted') {
+        // The prior completion request was already committed and then reverted elsewhere;
+        // rotate completionRequestId while keeping the user's form inputs so they can
+        // reconfirm the refreshed meal target and re-submit cleanly.
+        const freshRequestId = newCompletionRequestId();
+        setCookSession((current) => {
+          if (!current) return current;
+          if ('completionRequestId' in current) {
+            return { ...current, completionRequestId: freshRequestId };
+          }
+          return {
+            ...current,
+            completionRequestId: freshRequestId,
+            source: current.planItemId ? 'plan' : 'direct',
+            planItemRowVersion: null,
+          };
+        });
+        setCookTargetNeedsReconfirm(true);
+        const message = resolveErrorMessage(
+          reason,
+          '上次做菜记录已被撤销，已为你生成新提交编号，请核对目标餐次后重新确认完成。',
+        );
+        setCookFinishStatusMessage(message);
+        args.showRecipeNotice({ tone: 'danger', title: '上次做菜记录已撤销', message });
+        return;
+      }
       // Completion failure preserves session and descriptor for retry with the same completion_request_id.
       const message = resolveErrorMessage(reason, '完成烹饪失败');
       setCookFinishStatusMessage(message);
@@ -1069,8 +1123,9 @@ export function useRecipeCookState(args: {
     }
   }
 
-  function dismissCookCompletion(options?: { viewMeal?: boolean }) {
+  function dismissCookCompletion(options?: { viewMeal?: boolean; reverted?: boolean }) {
     const result = cookCompletionResult;
+    const revertedRecipeId = activeCookCard?.recipe.id ?? '';
     // Belt-and-suspenders: clear any session that a racing write may have restored.
     if (result) {
       clearScopedSessionIfMatches();
@@ -1082,6 +1137,15 @@ export function useRecipeCookState(args: {
     setCookFinishStatusMessage(null);
     setCookRevertError(null);
     setIsCookFinishOpen(false);
+    if (result && options?.reverted) {
+      closeCookDialog();
+      if (args.onCookReverted) {
+        args.onCookReverted(revertedRecipeId);
+      } else {
+        args.setView('detail');
+      }
+      return;
+    }
     if (result && options?.viewMeal) {
       args.onViewMealLog?.(result.mealLogId);
       closeCookDialog();
@@ -1108,9 +1172,10 @@ export function useRecipeCookState(args: {
         title: '已撤销本次做菜',
         message: '已还原库存扣减、餐食记录与关联计划。',
       });
-      dismissCookCompletion();
+      dismissCookCompletion({ reverted: true });
     } catch (reason) {
-      if (isApiError(reason) && reason.status === 409) {
+      const errorCode = extractCookApiErrorCode(reason);
+      if (errorCode && PERMANENT_REVERT_BLOCK_CODES.has(errorCode)) {
         setCookCompletionResult((current) =>
           current && current.cookLogId === targetCookLogId
             ? { ...current, canRevert: false }

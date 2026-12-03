@@ -203,6 +203,8 @@ export function buildEatTaskBodies(args: {
   onStartCookWithFood: (foodId: string, recipeId: string) => void;
   onQuickAdd: (food: Food, mealType: MealType) => void;
   onCookCompleted: () => void;
+  onCookReverted?: (recipeId: string) => void;
+  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onViewMealLog?: (mealLogId: string) => void;
   onCookResumePromptChange?: (open: boolean) => void;
   sessionScope?: { userId: string; familyId: string } | null;
@@ -335,6 +337,8 @@ export function buildEatTaskBodies(args: {
           createShoppingItem={args.createShoppingItem}
           onClose={args.onClose}
           onCompleted={args.onCookCompleted}
+          onReverted={args.onCookReverted}
+          onNotify={args.onNotify}
           onViewMealLog={args.onViewMealLog}
           onResumePromptChange={args.onCookResumePromptChange}
           sessionScope={args.sessionScope ?? null}

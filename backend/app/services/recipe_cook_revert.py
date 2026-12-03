@@ -21,6 +21,7 @@ from app.models.domain import (
     Ingredient,
     InventoryItem,
     MealLog,
+    MealLogFood,
     MediaAsset,
     Recipe,
     RecipeCookLog,
@@ -39,7 +40,6 @@ from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.inventory_versions import InventoryConflictError
 from app.services.meal_log_versions import (
     bump_meal_log_collection,
-    discover_meal_log_entry_food_ids,
     lock_meal_log_entries_by_pk,
 )
 from app.services.media import replace_media_assets
@@ -52,6 +52,7 @@ RECIPE_COOK_TARGET_CHANGED_CODE = "recipe_cook_target_changed"
 RECIPE_COOK_PLAN_CHANGED_CODE = "recipe_cook_plan_changed"
 RECIPE_COOK_INVENTORY_CHANGED_CODE = "recipe_cook_inventory_changed"
 RECIPE_COOK_NOT_REVERTIBLE_CODE = "recipe_cook_not_revertible"
+RECIPE_COOK_RETRYABLE_CONFLICT_CODE = "recipe_cook_revert_retryable"
 
 
 class RecipeCookRevertError(Exception):
@@ -290,6 +291,7 @@ def revert_recipe_cook_log(
     inv_ingredient_ids: list[str] = []
     inv_food_ids: list[str] = []
     inv_item_ids: list[str] = []
+    discovered_inv_line_ids: list[str] | None = None
     if discovered_inv_op_id:
         inv_op_preview = get_family_operation_with_lines(
             db,
@@ -298,6 +300,7 @@ def revert_recipe_cook_log(
             for_update=False,
         )
         if inv_op_preview is not None:
+            discovered_inv_line_ids = [str(line.id) for line in inv_op_preview.lines if line.id]
             for line in inv_op_preview.lines:
                 snap = line.after_snapshot or line.before_snapshot or {}
                 if line.entity_type == InventoryOperationEntityType.INGREDIENT:
@@ -313,13 +316,21 @@ def revert_recipe_cook_log(
 
     meal_food_ids: list[str] = []
     if discovered_meal_log_id:
-        meal_food_ids = list(
-            discover_meal_log_entry_food_ids(
-                db,
-                family_id=family_id,
-                meal_log_id=discovered_meal_log_id,
+        # Permissive discovery: if the MealLog was deleted out-of-band (or under
+        # SQLite without FK enforcement), return [] so Phase 3 auth-before-replay
+        # and Phase 4 missing-target checks still run cleanly without raising 500.
+        meal_food_ids = [
+            str(fid)
+            for fid in db.scalars(
+                select(MealLogFood.food_id)
+                .join(MealLog, MealLog.id == MealLogFood.meal_log_id)
+                .where(
+                    MealLog.family_id == family_id,
+                    MealLog.id == discovered_meal_log_id,
+                )
             )
-        )
+            if fid
+        ]
     plan_food_ids: list[str] = []
     if discovered_plan_id:
         plan_food_id = db.scalar(
@@ -341,9 +352,16 @@ def revert_recipe_cook_log(
     ]
 
     # Reset unlocked read-only discovery snapshot when on a root transaction so
-    # MySQL REPEATABLE READ starts fresh for the locking phase.
-    if not db.in_nested_transaction() and db.in_transaction() and not db.new and not db.dirty and not db.deleted:
-        db.rollback()
+    # MySQL REPEATABLE READ starts fresh for the locking phase. Every query before
+    # Food lock below is a locking read, so the first MVCC read view opens strictly
+    # after Food rows are locked (making single-connection pools safe too).
+    fresh_snapshot_after_food_lock = False
+    if not db.in_nested_transaction():
+        if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+            db.rollback()
+            fresh_snapshot_after_food_lock = True
+        elif not db.in_transaction():
+            fresh_snapshot_after_food_lock = True
 
     # Phase 2: Acquire write locks strictly in canonical global order.
     locked_inv_op = None
@@ -353,6 +371,7 @@ def revert_recipe_cook_log(
             family_id=family_id,
             operation_id=discovered_inv_op_id,
             for_update=True,
+            known_line_ids=discovered_inv_line_ids,
         )
         if locked_inv_op is not None:
             for line in locked_inv_op.lines:
@@ -370,6 +389,7 @@ def revert_recipe_cook_log(
 
     locked_recipe = db.scalar(
         select(Recipe)
+        .with_hint(Recipe, "FORCE INDEX (PRIMARY)", "mysql")
         .where(Recipe.family_id == family_id, Recipe.id == discovered_recipe_id)
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -380,6 +400,7 @@ def revert_recipe_cook_log(
         list(
             db.scalars(
                 select(Ingredient)
+                .with_hint(Ingredient, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(
                     Ingredient.family_id == family_id,
                     Ingredient.id.in_(ordered_ingredient_ids),
@@ -395,6 +416,7 @@ def revert_recipe_cook_log(
     if ordered_food_ids:
         for food in db.scalars(
             select(Food)
+            .with_hint(Food, "FORCE INDEX (PRIMARY)", "mysql")
             .where(Food.family_id == family_id, Food.id.in_(ordered_food_ids))
             .order_by(Food.id.asc())
             .with_for_update()
@@ -407,6 +429,7 @@ def revert_recipe_cook_log(
         list(
             db.scalars(
                 select(InventoryItem)
+                .with_hint(InventoryItem, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(
                     InventoryItem.family_id == family_id,
                     InventoryItem.id.in_(ordered_item_ids),
@@ -421,6 +444,7 @@ def revert_recipe_cook_log(
     if discovered_meal_log_id:
         meal_log = db.scalar(
             select(MealLog)
+            .with_hint(MealLog, "FORCE INDEX (PRIMARY)", "mysql")
             .where(MealLog.family_id == family_id, MealLog.id == discovered_meal_log_id)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -561,6 +585,7 @@ def revert_recipe_cook_log(
         if discovered_plan_id:
             target_plan_item = db.scalar(
                 select(FoodPlanItem)
+                .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(
                     FoodPlanItem.family_id == family_id,
                     FoodPlanItem.id == discovered_plan_id,
@@ -572,6 +597,7 @@ def revert_recipe_cook_log(
                 set_committed_value(target_plan_item, "food", locked_foods[target_plan_item.food_id])
         cook_log = db.scalar(
             select(RecipeCookLog)
+            .with_hint(RecipeCookLog, "FORCE INDEX (PRIMARY)", "mysql")
             .where(
                 RecipeCookLog.family_id == family_id,
                 RecipeCookLog.id == cook_log_id,
@@ -662,6 +688,8 @@ def revert_recipe_cook_log(
                 user_role=resolved_role,
                 operation_id=cook_log.inventory_operation_id,
                 now=current,
+                allow_recipe_cook_revert=True,
+                prelocked_operation=locked_inv_op,
             )
             reverted_inventory_operation_id = cook_log.inventory_operation_id
         except InventoryOperationPermissionError as exc:
@@ -688,11 +716,17 @@ def revert_recipe_cook_log(
                 user_id=actor_user_id,
                 plan_items=[target_plan_item],
                 foods_by_id=locked_foods,
+                fresh_snapshot_after_food_lock=fresh_snapshot_after_food_lock,
             )
             restored_food_plan_item_id = target_plan_item.id
         except FoodPlanConflict as exc:
+            error_code = (
+                RECIPE_COOK_RETRYABLE_CONFLICT_CODE
+                if exc.code == "food_plan_targets_changed"
+                else RECIPE_COOK_PLAN_CHANGED_CODE
+            )
             raise RecipeCookRevertError(
-                RECIPE_COOK_PLAN_CHANGED_CODE,
+                error_code,
                 exc.message,
                 status_code=409,
             ) from exc
@@ -730,11 +764,12 @@ def revert_recipe_cook_log(
         db.flush()
 
     # Update cook_log status & audit metadata (preserve synced selfMade Food).
+    reverted_at = current.replace(microsecond=0)
     response = RevertRecipeCookLogResponse(
         cook_log_id=cook_log.id,
         recipe_id=cook_log.recipe_id,
         status=RecipeCookLogStatus.REVERTED.value,
-        reverted_at=current,
+        reverted_at=reverted_at,
         reverted_inventory_operation_id=reverted_inventory_operation_id,
         deleted_meal_log_id=deleted_meal_log_id,
         updated_meal_log_id=updated_meal_log_id,
@@ -743,7 +778,7 @@ def revert_recipe_cook_log(
     )
     cook_log.status = RecipeCookLogStatus.REVERTED.value
     cook_log.meal_log_id = None
-    cook_log.reverted_at = current
+    cook_log.reverted_at = reverted_at
     cook_log.reverted_by = actor_user_id
     cook_log.updated_by = actor_user_id
     cook_log.revert_result_json = jsonable_encoder(response.model_dump(mode="json"))

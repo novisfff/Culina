@@ -656,11 +656,17 @@ def revert_cook_log(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+    except MealLogConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "recipe_cook_target_changed", "message": exc.message},
+        ) from exc
     except StaleDataError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "recipe_cook_target_changed", "message": "数据刚发生变化，请刷新后重试"},
+            detail={"code": "recipe_cook_revert_retryable", "message": "数据刚发生变化，请刷新后重试"},
         ) from exc
     except Exception:
         db.rollback()

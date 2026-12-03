@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from app.core.enums import InventoryOperationStatus, InventoryOperationType
 from app.core.utils import create_id, utcnow
 from app.models.domain import InventoryOperation, InventoryOperationLine
 from app.schemas.inventory_operations import InventoryOperationDisplaySummary
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.inventory_versions import InventoryConflictError
 from app.services.revert_window import DOMAIN_REVERT_WINDOW
 
@@ -206,6 +208,20 @@ def get_family_operation(
     return db.scalar(stmt)
 
 
+def _is_mysql_session(db: Session) -> bool:
+    bind = db.get_bind()
+    dialect = getattr(getattr(bind, "engine", bind), "dialect", None)
+    return getattr(dialect, "name", None) == "mysql"
+
+
+def _session_uncommitted_line_ids(db: Session, operation_id: str) -> list[str]:
+    ids: list[str] = []
+    for obj in (*db.new, *db.identity_map.values()):
+        if isinstance(obj, InventoryOperationLine) and obj.operation_id == operation_id and obj.id:
+            ids.append(str(obj.id))
+    return ids
+
+
 def get_family_operation_with_lines(
     db: Session,
     *,
@@ -213,18 +229,25 @@ def get_family_operation_with_lines(
     operation_id: str,
     for_update: bool = False,
     for_share: bool = False,
+    known_line_ids: Sequence[str] | None = None,
 ) -> InventoryOperation | None:
     """Load one family-scoped operation with lines, using current reads when locking.
 
     Under MySQL REPEATABLE READ, selectinload() emits an unlocked snapshot SELECT
-    for child lines that can miss rows committed after the outer Read View opened.
-    When for_update or for_share is requested, load lines explicitly via FOR SHARE
-    and attach them with set_committed_value().
+    for child lines that can miss rows committed after the outer Read View opened,
+    while a secondary-index range FOR SHARE on (operation_id, sequence) acquires
+    InnoDB next-key/gap locks that can deadlock with concurrent line inserts.
+    On MySQL, probe committed line PKs (or use caller-provided immutable PKs) and
+    lock only exact PKs via FORCE INDEX (PRIMARY).
     """
     if for_update or for_share:
-        stmt = select(InventoryOperation).where(
-            InventoryOperation.family_id == family_id,
-            InventoryOperation.id == operation_id,
+        stmt = (
+            select(InventoryOperation)
+            .with_hint(InventoryOperation, "FORCE INDEX (PRIMARY)", "mysql")
+            .where(
+                InventoryOperation.family_id == family_id,
+                InventoryOperation.id == operation_id,
+            )
         )
         if for_update:
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
@@ -233,15 +256,66 @@ def get_family_operation_with_lines(
         operation = db.scalar(stmt)
         if operation is None:
             return None
-        lines = list(
-            db.scalars(
-                select(InventoryOperationLine)
-                .where(InventoryOperationLine.operation_id == operation.id)
-                .order_by(InventoryOperationLine.sequence.asc(), InventoryOperationLine.id.asc())
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
+        if _is_mysql_session(db):
+            if known_line_ids is not None:
+                candidate_ids = sorted(
+                    {
+                        *(str(lid) for lid in known_line_ids if lid),
+                        *_session_uncommitted_line_ids(db, operation.id),
+                    }
+                )
+                probed_ok = True
+            else:
+                probed_ok, probed_ids = probe_committed_mysql_ids(
+                    db,
+                    select(InventoryOperationLine.id).where(
+                        InventoryOperationLine.operation_id == operation.id
+                    ),
+                )
+                candidate_ids = sorted(
+                    {
+                        *probed_ids,
+                        *_session_uncommitted_line_ids(db, operation.id),
+                    }
+                )
+            if probed_ok:
+                if candidate_ids:
+                    lines = list(
+                        db.scalars(
+                            select(InventoryOperationLine)
+                            .with_hint(InventoryOperationLine, "FORCE INDEX (PRIMARY)", "mysql")
+                            .where(
+                                InventoryOperationLine.id.in_(candidate_ids),
+                                InventoryOperationLine.operation_id == operation.id,
+                            )
+                            .order_by(InventoryOperationLine.id.asc())
+                            .with_for_update(read=True)
+                            .execution_options(populate_existing=True)
+                        )
+                    )
+                    lines.sort(key=lambda item: (item.sequence, item.id))
+                else:
+                    lines = []
+            else:
+                lines = list(
+                    db.scalars(
+                        select(InventoryOperationLine)
+                        .where(InventoryOperationLine.operation_id == operation.id)
+                        .order_by(InventoryOperationLine.sequence.asc(), InventoryOperationLine.id.asc())
+                        .with_for_update(read=True)
+                        .execution_options(populate_existing=True)
+                    )
+                )
+        else:
+            lines = list(
+                db.scalars(
+                    select(InventoryOperationLine)
+                    .where(InventoryOperationLine.operation_id == operation.id)
+                    .order_by(InventoryOperationLine.sequence.asc(), InventoryOperationLine.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
             )
-        )
         set_committed_value(operation, "lines", lines)
         return operation
 

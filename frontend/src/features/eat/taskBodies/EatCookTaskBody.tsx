@@ -163,6 +163,8 @@ export function EatCookTaskBody(props: {
   }) => Promise<ShoppingListItem>;
   onClose: () => void;
   onCompleted: () => void;
+  onReverted?: (recipeId: string) => void;
+  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onViewMealLog?: (mealLogId: string) => void;
   onResumePromptChange?: (open: boolean) => void;
   /** Authenticated user+family scope for v3 cook session persistence. */
@@ -205,13 +207,20 @@ export function EatCookTaskBody(props: {
     revertRecipeCookLog: props.revertRecipeCookLog,
     isCookingRecipe: props.isCookingRecipe,
     isRevertingCookLog: props.isRevertingCookLog,
-    showRecipeNotice: () => undefined,
+    showRecipeNotice: (notice) => {
+      props.onNotify?.({
+        tone: notice.tone,
+        title: notice.title,
+        message: notice.message,
+      });
+    },
     sessionScope: props.sessionScope ?? null,
     launchContext: props.launchContext,
     foodId: props.food.id,
     ownershipVerified: true,
     onViewMealLog: props.onViewMealLog,
     onCookFinished: props.onCompleted,
+    onCookReverted: props.onReverted ?? (() => props.onClose()),
   });
 
   useEffect(() => {

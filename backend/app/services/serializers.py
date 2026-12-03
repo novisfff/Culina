@@ -310,6 +310,17 @@ def serialize_recipe(
         for item in list(recipe.cook_logs)
         if getattr(item, "status", "applied") != "reverted"
     ]
+    recent_cook_logs = list(active_cook_logs[:5])
+    recent_cook_log_ids = {item.id for item in recent_cook_logs}
+    for item in active_cook_logs[5:]:
+        if item.id not in recent_cook_log_ids and _compute_cook_log_can_revert(
+            item,
+            user_id=user_id,
+            user_role=user_role,
+            now=now,
+        ):
+            recent_cook_logs.append(item)
+            recent_cook_log_ids.add(item.id)
     return {
         "id": recipe.id,
         "family_id": recipe.family_id,
@@ -351,7 +362,7 @@ def serialize_recipe(
                 user_role=user_role,
                 now=now,
             )
-            for item in active_cook_logs[:5]
+            for item in recent_cook_logs
         ],
         "row_version": 1 if recipe.row_version is None else int(recipe.row_version),
         "created_at": _utc_datetime(recipe.created_at),

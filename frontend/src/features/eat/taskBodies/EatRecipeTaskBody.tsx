@@ -144,9 +144,7 @@ function EatRecipeEditTaskBody(props: {
   editor: ReturnType<typeof useRecipeEditorState>;
   ingredients: Ingredient[];
   isUpdatingRecipe?: boolean;
-  isRevertingCookLog?: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
-  revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../../api/types/recipe').RevertRecipeCookLogResponse>;
   saveError: string | null;
   setSaveError: (value: string | null) => void;
   onClose: () => void;

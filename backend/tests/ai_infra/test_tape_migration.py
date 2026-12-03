@@ -18,7 +18,10 @@ def test_alembic_single_head_is_tape_migration() -> None:
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["l5a6b7c8d9e0"]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    revisions = {rev.revision for rev in script.walk_revisions(base="base", head=heads[0])}
+    assert "l5a6b7c8d9e0" in revisions
 
 
 def test_tape_migration_roundtrip_constraints_and_defaults() -> None:

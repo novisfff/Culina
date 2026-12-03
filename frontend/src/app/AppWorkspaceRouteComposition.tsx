@@ -51,7 +51,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode,
     setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit,
     submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily,
-    openGlobalSearch, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect,
+    openGlobalSearch, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect, showNotice,
   } = context;
   return (
         <AppWorkspaceRouter navigationState={navigation.state} routes={{
@@ -223,6 +223,10 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 onCookCompleted: () => {
                   navigation.navigate({ workspace: 'eat', view: 'history' });
                 },
+                onCookReverted: () => {
+                  navigation.closeTask();
+                },
+                onNotify: showNotice,
                 onViewMealLog: (mealLogId) => {
                   navigation.navigate({ workspace: 'eat', view: 'history', mealLogId });
                 },

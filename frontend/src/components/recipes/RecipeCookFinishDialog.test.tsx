@@ -190,7 +190,25 @@ describe('RecipeCookFinishDialog', () => {
     expect(findButton(pendingRender.view, '正在撤销…')?.disabled).toBe(true);
     expect(findButton(pendingRender.view, '查看这餐')?.disabled).toBe(true);
     expect(findButton(pendingRender.view, '完成并返回')?.disabled).toBe(true);
-    expect(pendingRender.view.querySelector('[role="alert"]')?.textContent).toContain('关联库存已被后续变更');
+    expect(pendingRender.view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.disabled).toBe(true);
+    const alertEl = pendingRender.view.querySelector('[role="alert"]');
+    expect(alertEl?.textContent).toContain('关联库存已被后续变更');
+    expect(alertEl?.closest('[role="status"]')).toBeNull();
+
+    // Missing or invalid revertibleUntil must fail closed (hide revert button).
+    act(() => root?.unmount());
+    container?.remove();
+    const noDeadlineRender = renderDialog({
+      success: {
+        message: '已完成',
+        mealLogId: 'meal-2',
+        cookLogId: 'cook-2',
+        revertibleUntil: null,
+        canRevert: true,
+      },
+      onRevertCook,
+    });
+    expect(findButton(noDeadlineRender.view, '撤销本次做菜')).toBeUndefined();
   });
 
   it('announces incomplete status messages live', () => {

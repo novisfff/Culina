@@ -1061,14 +1061,23 @@ def revert_inventory_operation(
     user_role: UserRole,
     operation_id: str,
     now: datetime,
+    allow_recipe_cook_revert: bool = False,
+    prelocked_operation: InventoryOperation | None = None,
 ) -> InventoryOperationResult:
     """Atomically revert one whole operation. Never commits."""
-    operation = get_family_operation_with_lines(
-        db,
-        family_id=family_id,
-        operation_id=operation_id,
-        for_update=True,
-    )
+    if (
+        prelocked_operation is not None
+        and prelocked_operation.family_id == family_id
+        and prelocked_operation.id == operation_id
+    ):
+        operation = prelocked_operation
+    else:
+        operation = get_family_operation_with_lines(
+            db,
+            family_id=family_id,
+            operation_id=operation_id,
+            for_update=True,
+        )
     if operation is None:
         raise InventoryOperationNotFoundError("库存操作不存在")
 
@@ -1076,6 +1085,12 @@ def revert_inventory_operation(
     # unauthorized members never learn whether an operation was already reverted.
     if operation.actor_id != user_id and user_role != UserRole.OWNER:
         raise InventoryOperationPermissionError("只有操作者或家庭管理员可以撤销")
+
+    if operation.operation_type == InventoryOperationType.RECIPE_COOK and not allow_recipe_cook_revert:
+        raise _conflict(
+            "recipe_cook_must_revert_as_whole",
+            "该库存扣减来自菜谱做菜记录，请前往菜谱页撤销整条做菜记录",
+        )
 
     # Idempotent replay (authorized actor/Owner only; deadline skipped for network retry).
     if operation.status == InventoryOperationStatus.REVERTED:
