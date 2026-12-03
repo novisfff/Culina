@@ -1615,3 +1615,57 @@ it('configures and probes llm:fast independently from llm:primary and shows fall
   expect(await within(fastCard).findByText('工具调用协议通过；未测试图片理解或最大回复长度。')).toBeVisible();
   expect(within(fastCard).getByRole('button', { name: '测试成功' })).toBeEnabled();
 });
+
+it('resolves server validation binding indices against serverDraft order rather than reordered local draft', async () => {
+  const user = userEvent.setup();
+  const localDraft = createEmptyFamilyModelDraft();
+  // Simulate backend _identity_sort_key alphabetical order (embedding first, llm after image_generation)
+  // on a legacy 9-binding server draft missing llm:fast.
+  const serverOrderedBindings = [
+    ...localDraft.bindings.filter((binding) => !(binding.capability === 'llm' && binding.variant_key === 'fast')),
+  ].sort((left, right) => (
+    left.capability.localeCompare(right.capability)
+    || left.variant_key.localeCompare(right.variant_key)
+  ));
+  const embeddingIdx = serverOrderedBindings.findIndex((binding) => binding.capability === 'embedding');
+  const llmPrimaryIdx = serverOrderedBindings.findIndex((binding) => binding.capability === 'llm' && binding.variant_key === 'primary');
+  expect(embeddingIdx).toBe(0);
+  expect(llmPrimaryIdx).toBeGreaterThan(0);
+
+  const onSelectSection = vi.fn();
+  render(
+    <ConfigurationCheck
+      settings={settings}
+      serverDraft={{
+        base_config_revision_id: null,
+        draft_version_number: 3,
+        payload: {
+          ...localDraft,
+          bindings: serverOrderedBindings,
+        },
+        validation_status: 'invalid',
+        validation_errors: [
+          { code: 'family_model_requested_model_required', field: `bindings.${embeddingIdx}` },
+          { code: 'family_model_requested_model_required', field: `bindings.${llmPrimaryIdx}` },
+        ],
+        updated_at: null,
+      }}
+      draft={localDraft}
+      validation={null}
+      busyAction={null}
+      errorMessage={null}
+      onValidate={vi.fn().mockResolvedValue(undefined)}
+      onSelectSection={onSelectSection}
+    />,
+  );
+
+  const issues = screen.getAllByRole('listitem');
+  expect(issues[0]).toHaveTextContent('智能搜索（搜索）：尚未填写模型名称。');
+  expect(issues[1]).toHaveTextContent('对话与图片理解（主用）：尚未填写模型名称。');
+
+  await user.click(within(issues[0]).getByRole('button', { name: '前往修改' }));
+  expect(onSelectSection).toHaveBeenNthCalledWith(1, 'search');
+
+  await user.click(within(issues[1]).getByRole('button', { name: '前往修改' }));
+  expect(onSelectSection).toHaveBeenNthCalledWith(2, 'capabilities');
+});

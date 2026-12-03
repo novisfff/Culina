@@ -53,6 +53,7 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
       prompt_cache_enabled: true,
+      runtime_protocol: 'chat_completions',
     },
     {
       capability: 'llm',
@@ -64,6 +65,7 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
       prompt_cache_enabled: true,
+      runtime_protocol: 'chat_completions',
     },
     {
       capability: 'llm',
@@ -75,6 +77,7 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
       prompt_cache_enabled: true,
+      runtime_protocol: 'chat_completions',
     },
     {
       capability: 'image_generation',

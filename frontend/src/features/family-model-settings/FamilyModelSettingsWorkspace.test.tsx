@@ -559,7 +559,14 @@ describe('FamilyModelSettingsWorkspace', () => {
     vi.mocked(familyModelSettingsApi.saveDraft).mockImplementation(async (payload) => ({
       ...legacy,
       draft_version_number: 5,
-      payload,
+      payload: {
+        ...payload,
+        bindings: payload.bindings.map((binding) => (
+          binding.capability === 'llm'
+            ? { ...binding, runtime_protocol: binding.runtime_protocol ?? 'chat_completions' }
+            : binding
+        )),
+      },
     }));
     vi.mocked(familyModelSettingsApi.testCapability).mockResolvedValue({
       capability: 'llm',
@@ -592,5 +599,7 @@ describe('FamilyModelSettingsWorkspace', () => {
       expect.objectContaining({ variant_key: 'fast', confirm_billable: true }),
     ));
     expect(await within(fastCard).findByRole('button', { name: '测试成功' })).toBeEnabled();
+    expect(within(fastCard).getByText('测试通过')).toBeVisible();
+    expect(within(fastCard).queryByText('需重新测试')).not.toBeInTheDocument();
   });
 });

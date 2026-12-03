@@ -282,7 +282,10 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
         {!isValid && validationErrors.length > 0 ? (
           <ul className="family-model-settings-validation-issues" aria-label="需要完善的配置项">
             {validationErrors.map((issue, index) => {
-              const described = describeValidationIssue(issue, props.draft.bindings, index);
+              const validationBindings = props.serverDraft.payload.bindings.length > 0
+                ? props.serverDraft.payload.bindings
+                : props.draft.bindings;
+              const described = describeValidationIssue(issue, validationBindings, index);
               return (
                 <li key={described.key} className="family-model-settings-validation-issue">
                   <span>{described.message}</span>
