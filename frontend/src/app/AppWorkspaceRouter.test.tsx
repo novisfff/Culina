@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { AppWorkspaceRouter } from './AppWorkspaceRouter';
 import { resolveWorkspaceRoute } from './appRouteEntries';
 import { initialNavigationState } from './appNavigationModel';
 
@@ -33,11 +35,36 @@ describe('AppWorkspaceRouter route contract', () => {
     }
   });
 
-  it('selects from a typed workspace route map instead of rendering every route child', () => {
+  it('uses lazy route rendering in AppWorkspaceRouteComposition without untyped route bags', () => {
     const routerSource = readFileSync(resolve(__dirname, './AppWorkspaceRouter.tsx'), 'utf8');
-    const appSource = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
+    const compositionSource = readFileSync(resolve(__dirname, './AppWorkspaceRouteComposition.tsx'), 'utf8');
     expect(routerSource).toContain('routes?: Partial<Record<WorkspaceRoute[\'workspace\'], ReactNode>>');
-    expect(routerSource).toContain('routes?.[route.workspace]');
-    expect(appSource).toContain('routes={{');
+    expect(routerSource).toContain('render ? render(route) : routes?.[route.workspace]');
+    expect(compositionSource).toContain('<AppWorkspaceRouter');
+    expect(compositionSource).toContain('render={(route) =>');
+    expect(compositionSource).not.toContain('context: any');
+  });
+
+  it('invokes render lazily for the active workspace only', () => {
+    const renderSpy = vi.fn((route: ReturnType<typeof resolveWorkspaceRoute>) => (
+      <div data-testid="active-workspace">{route.workspace}</div>
+    ));
+    const { rerender } = render(
+      <AppWorkspaceRouter
+        navigationState={{ ...initialNavigationState, primaryTab: 'home' }}
+        render={renderSpy}
+      />,
+    );
+    expect(screen.getByTestId('active-workspace')).toHaveTextContent('home');
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <AppWorkspaceRouter
+        navigationState={{ ...initialNavigationState, primaryTab: 'eat' }}
+        render={renderSpy}
+      />,
+    );
+    expect(screen.getByTestId('active-workspace')).toHaveTextContent('eat');
+    expect(renderSpy).toHaveBeenCalledTimes(2);
   });
 });

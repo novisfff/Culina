@@ -106,10 +106,6 @@
     z-index: 30;
   }
 
-  .recipe-workspace-cook-mode .recipe-cook-header-status {
-    display: none;
-  }
-
   .recipe-workspace-cook-mode .recipe-cook-header .workspace-back-link,
   .recipe-workspace-cook-mode .recipe-cook-exit-btn {
     min-height: 44px;
@@ -594,10 +590,6 @@
   }
 
   .recipe-workspace-cook-mode .recipe-cook-step-actions {
-    display: none;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-step-actions.mobile-only-actions {
     display: grid;
     grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.48fr);
     gap: 10px;
@@ -605,8 +597,8 @@
     padding: 0 0 4px;
   }
 
-  .recipe-workspace-cook-mode .recipe-cook-step-actions.mobile-only-actions .ghost-button,
-  .recipe-workspace-cook-mode .recipe-cook-step-actions.mobile-only-actions .solid-button {
+  .recipe-workspace-cook-mode .recipe-cook-step-actions .ghost-button,
+  .recipe-workspace-cook-mode .recipe-cook-step-actions .solid-button {
     min-width: 0;
     min-height: 52px;
     padding-inline: 12px;
@@ -616,7 +608,7 @@
     white-space: nowrap;
   }
 
-  .recipe-workspace-cook-mode .recipe-cook-step-actions.mobile-only-actions .ghost-button {
+  .recipe-workspace-cook-mode .recipe-cook-step-actions .ghost-button {
     background: rgba(255, 255, 255, 0.92);
   }
 
@@ -961,10 +953,6 @@
     padding: 3px 8px;
     font-size: 0.8125rem;
     font-weight: 600;
-  }
-
-  .recipe-workspace-cook-mode .desktop-only-actions {
-    display: none;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-time-picker-shell {

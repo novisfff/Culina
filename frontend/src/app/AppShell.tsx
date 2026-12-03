@@ -374,6 +374,7 @@ export function AppNotificationCenter(props: {
 
 type AppShellProps = {
   activeTab: PrimaryTabKey;
+  isPhoneViewport?: boolean;
   sidebarCollapsed: boolean;
   familyName: string;
   familyMotto: string;
@@ -400,6 +401,7 @@ type AppShellProps = {
 
 export function AppShell({
   activeTab,
+  isPhoneViewport = false,
   sidebarCollapsed,
   familyName,
   familyMotto,
@@ -431,6 +433,7 @@ export function AppShell({
       <OrientationLockScreen />
       {notice}
       <div className={sidebarCollapsed ? 'app-frame sidebar-collapsed' : 'app-frame sidebar-expanded'}>
+        {!isPhoneViewport && (
         <aside className="sidebar-shell card">
           <div className="sidebar-top">
             <div className="sidebar-brand">
@@ -534,12 +537,13 @@ export function AppShell({
             </button>
           </div>
         </aside>
+        )}
 
         <div className={isAiActive ? 'app-content app-content-ai' : 'app-content'}>
           {children}
         </div>
       </div>
-      {activeTab !== 'ai' && (
+      {isPhoneViewport && activeTab !== 'ai' && (
         <nav className="mobile-bottom-nav" aria-label="底部导航">
           {MOBILE_PRIMARY_NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.key;

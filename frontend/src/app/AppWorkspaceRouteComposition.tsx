@@ -1,9 +1,12 @@
+import type { ReactNode } from 'react';
 import { api, isApiError } from '../api/client';
+import type { InventoryOperationResult, MembershipSummary, UserSummary } from '../api/types';
+import { businessDateKey } from '../lib/date';
 import { AppWorkspaceRouter } from './AppWorkspaceRouter';
 import { AppAiWorkspaceRoute } from './AppAiWorkspaceRoute';
 import { AppFoodWorkspaceRoute } from './AppFoodWorkspaceRoute';
 import { AppIngredientWorkspaceRoute } from './AppIngredientWorkspaceRoute';
-import { AppHomeWorkspaceRoute } from './AppHomeWorkspaceRoute';
+import { AppHomeWorkspaceRoute, type AppHomeWorkspaceRouteProps } from './AppHomeWorkspaceRoute';
 import { AppEatWorkspaceRoute } from './AppEatWorkspaceRoute';
 import { AppMealLogWorkspaceRoute } from './AppMealLogWorkspaceRoute';
 import { AppFamilyWorkspaceRoute } from './AppFamilyWorkspaceRoute';
@@ -13,604 +16,822 @@ import { useAppEatTaskResolutionArgs } from './useAppEatTaskResolutionArgs';
 import { HomeInventoryFeedback } from '../features/home/HomeInventoryFeedback';
 import type { HomeInventoryReadState } from '../features/home/homeInventoryReadState';
 import { mealTypeFromBusinessInstant } from '../features/meals/MealComposerModel';
+import type { AppNavigationService } from './useAppNavigationState';
+import type { useAppWorkspaceQueries } from './useAppWorkspaceQueries';
+import type { useAppMutations } from './useAppMutations';
+import type { useAppHomeViewModel } from './useAppHomeViewModel';
+import type { useAppFamilyViewModel } from './useAppFamilyViewModel';
+import type { useAppFoodPlanWeekNavigation } from './useAppFoodPlanWeekNavigation';
+import type { FoodPlanNavigationRequest, IngredientNavigationRequest } from './useAppGlobalSearchNavigation';
+import type { useFamilySettingsState } from '../features/family/useFamilySettingsState';
+import type { FamilyActivityQueryState } from '../features/family/FamilyActivityViewerModel';
+import type { useMealRecordResultState } from '../features/meals/useMealRecordResultState';
+import type { useMealCandidateLoader } from '../features/meals/useMealCandidateLoader';
+import type { NoticeState } from '../hooks/useNotice';
 
-export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, homeInventoryReadState, onRetryHomeInventory }: {
-  context: any;
-  inventoryRevertPending: boolean;
+export type AppWorkspaceQueriesPort = ReturnType<typeof useAppWorkspaceQueries>;
+export type AppWorkspaceMutationsPort = ReturnType<typeof useAppMutations>;
+export type AppHomeViewModelPort = ReturnType<typeof useAppHomeViewModel>;
+export type AppFamilyViewModelPort = ReturnType<typeof useAppFamilyViewModel>;
+export type AppFamilySettingsPort = ReturnType<typeof useFamilySettingsState>;
+export type AppMealRecordResultPort = ReturnType<typeof useMealRecordResultState>;
+export type AppMealCandidateLoaderPort = ReturnType<typeof useMealCandidateLoader>;
+export type AppFoodPlanWeekNavigationPort = ReturnType<typeof useAppFoodPlanWeekNavigation>;
+
+export type AppWorkspaceShellPort = {
+  isPhoneViewport: boolean;
+  mobileNotificationCenter: ReactNode;
+  resolveDashboardAssetUrl: (url?: string) => string | undefined;
+  showNotice: (notice: NoticeState) => void;
+  openGlobalSearch: () => void;
+  handleLogout: () => void;
+};
+
+export type AppWorkspaceSessionPort = {
+  user: UserSummary | null;
+  membership: MembershipSummary | null;
+  currentUser: AppHomeViewModelPort['currentUser'];
+  isOwner: boolean;
+};
+
+export type AppWorkspaceHomePort = {
+  viewModel: AppHomeViewModelPort;
+  selectedPlanSummary: string;
+  homeBusinessDateKey: string;
   homeInventoryReadState: HomeInventoryReadState;
   onRetryHomeInventory: () => void;
-}) {
-  const {
-    navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members,
-    eatTaskRecipes, eatTaskFoods, eatTaskRecipesQuery, eatTaskFoodsQuery,
-    foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, needsMealLogDetailFallback, mealLogDetailQuery, mealLogDetail, mealLogsFetching,
-    ingredientsQuery, inventoryQuery, inventoryStatesQuery, shoppingQuery,
-    mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation,
-    updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
-    updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
-    updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport,
-    handleLogout, inventoryStates, shoppingItems, doneShoppingTotalCount, hasMoreDoneShopping, isLoadingMoreDoneShopping, loadMoreDoneShoppingError, loadMoreDoneShopping,
-    mealLogsTotalCount, hasMoreMealLogs, isLoadingMoreMealLogs, loadMoreMealLogsError, loadMoreMealLogs, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
-    dashboardPlanDays, previewCookRecipeMutation, revertRecipeCookLogMutation, businessDateKey, updateShoppingMutation,
-    createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation,
-    openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
-    ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation,
-    updateIngredientMutation, transitionIngredientTrackingModeMutation, archiveIngredientMutation, restoreIngredientMutation,
-    archiveFoodMutation, restoreFoodMutation, archiveRecipeMutation, restoreRecipeMutation, createInventoryMutation,
-    upsertInventoryStateMutation, snoozeStateExpiryAlertMutation, correctStateExpiryDateMutation,
-    setInventoryStateAbsentMutation, consumeInventoryMutation, disposeExpiredInventoryMutation,
-    snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation,
-    mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations,
-    dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions,
-    foodRecommendations, homeRecommendationsState, homeWeekPlanState, homeHighlightsViewModel,
-    selectedDashboardPlanDay, selectedPlanSummary, homeBusinessDateKey,
-    recordMeal, loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation,
-    startRecommendedRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog,
-    openHomePlanAddEmptyDialog, openHomePlanDetail, handleOpenActionGroup,
-    openIngredientsCatalog, openIngredientShopping, openFoodShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake,
-    openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, retryHomeRecommendations, retryHomeFoodPlan, openReconciliation,
-    foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen,
-    user, membership, family, familyQuery, familyQueryError, currentUser, familyHeroImageUrl, familyStatCards,
-    currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner,
-    editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm,
-    isCreatingMember, isUpdatingProfile, isUpdatingMember, isMutatingMemberLifecycle, isUpdatingPassword, isUpdatingFamily,
-    inviteFormError, passwordFormError, familyFormError, profileFormError, memberEditFormError, memberLifecycleError, resetPasswordResult,
-    profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation,
-    sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode,
-    setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit,
-    submitInvite, submitProfile, submitMemberEdit, disableMember, enableMember, removeMember, transferOwnership, resetMemberPassword,
-    submitPassword, submitFamily,
-    openGlobalSearch, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect, showNotice,
-  } = context;
+  showNextDesktopRecommendations: () => void;
+  showNextMobileRecommendation: () => void;
+  startRecommendedRecipe: AppHomeWorkspaceRouteProps['onStartRecommendedRecipe'];
+  setSelectedDashboardPlanDate: (date: string) => void;
+  openHomePlanAddDialog: AppHomeWorkspaceRouteProps['onHomePlanAddDialogOpen'];
+  openHomePlanAddEmptyDialog: AppHomeWorkspaceRouteProps['onHomePlanAddEmptyDialogOpen'];
+  openHomePlanDetail: AppHomeWorkspaceRouteProps['onHomePlanDetailOpen'];
+  handleOpenActionGroup: AppHomeWorkspaceRouteProps['onOpenActionGroup'];
+  openIngredientsCatalog: () => void;
+  openIngredientShopping: (ingredientId: string) => void;
+  openFoodShopping: (foodId: string) => void;
+  openIngredientCreate: () => void;
+  openIngredientPriority: () => void;
+  openShoppingIntake: (args?: { selectedItemId?: string }) => void;
+  openFamilyActivity: () => void;
+  openFoodPlanWeek: (planDate: string) => void;
+  retryHomeHighlights: () => void;
+  retryHomeRecommendations: () => void;
+  retryHomeFoodPlan: () => void;
+  openReconciliation: (args?: { scope?: 'suggested' | 'refrigerated' | 'frozen' | 'room_temperature' | 'all' }) => void;
+  foodPlanWeekNavigation: AppFoodPlanWeekNavigationPort;
+};
+
+export type AppWorkspaceEatPort = {
+  foodPlanWeekRange: { start: string; end: string };
+  foodPlanNavigationRequest: FoodPlanNavigationRequest | null;
+  foodPlanWeekNavigation: AppFoodPlanWeekNavigationPort;
+  startRecipeCook: (recipeId: string, foodPlanItemId?: string) => void;
+  startCookWithFood: (foodId: string, recipeId: string) => void;
+  cookResumePromptOpen: boolean;
+  setCookResumePromptOpen: (open: boolean) => void;
+};
+
+export type AppWorkspaceIngredientPort = {
+  ingredientNavigationRequest: IngredientNavigationRequest | null;
+  consumeIngredientNavigationRequest: (requestId: number) => void;
+  recentBannerOperation: InventoryOperationResult | null;
+  inventoryRevertPending: boolean;
+  openShoppingIntake: (args?: { selectedItemId?: string }) => void;
+  openReconciliation: (args?: { scope?: 'suggested' | 'refrigerated' | 'frozen' | 'room_temperature' | 'all' }) => void;
+  openOperationHistory: (operationId?: string) => void;
+  handleRevertInventoryOperation: (operationId: string) => Promise<void>;
+};
+
+export type AppWorkspaceFamilyPort = {
+  viewModel: AppFamilyViewModelPort;
+  editingMember: AppHomeViewModelPort['editingMember'];
+  familyActivityQuery: FamilyActivityQueryState;
+  settings: AppFamilySettingsPort;
+};
+
+export type AppWorkspaceMealRecordPort = {
+  resultState: AppMealRecordResultPort;
+  loadMealCandidates: AppMealCandidateLoaderPort;
+};
+
+export type AppWorkspaceRouteCompositionProps = {
+  navigation: AppNavigationService;
+  shell: AppWorkspaceShellPort;
+  session: AppWorkspaceSessionPort;
+  queries: AppWorkspaceQueriesPort;
+  mutations: AppWorkspaceMutationsPort;
+  mealRecord: AppWorkspaceMealRecordPort;
+  home: AppWorkspaceHomePort;
+  eat: AppWorkspaceEatPort;
+  ingredients: AppWorkspaceIngredientPort;
+  family: AppWorkspaceFamilyPort;
+};
+
+function HomeRouteComposer({
+  navigation,
+  shell,
+  queries,
+  mutations,
+  mealRecord,
+  home,
+}: Pick<
+  AppWorkspaceRouteCompositionProps,
+  'navigation' | 'shell' | 'queries' | 'mutations' | 'mealRecord' | 'home'
+>) {
+  const { viewModel } = home;
+  const { resultState } = mealRecord;
+
   return (
-        <AppWorkspaceRouter navigationState={navigation.state} routes={{
+    <AppHomeWorkspaceRoute
+      isPhoneViewport={shell.isPhoneViewport}
+      inventoryFeedback={
+        home.homeInventoryReadState.canSuggest
+          ? undefined
+          : <HomeInventoryFeedback state={home.homeInventoryReadState} onRetry={home.onRetryHomeInventory} />
+      }
+      sidebarFamilyName={viewModel.sidebarFamilyName}
+      sidebarMotto={viewModel.sidebarMotto}
+      sidebarLocation={viewModel.sidebarLocation}
+      sidebarMemberLabel={viewModel.sidebarMemberLabel}
+      sidebarActivityLabel={viewModel.sidebarActivityLabel}
+      inventoryAlerts={viewModel.inventoryAlerts}
+      notificationCenter={shell.mobileNotificationCenter}
+      dashboardStats={viewModel.dashboardStats}
+      desktopRecommendations={viewModel.desktopRecommendations}
+      mobileRecommendations={viewModel.mobileRecommendations}
+      recommendationCount={viewModel.dashboardRecommendationItems.length}
+      foodRecommendations={queries.foodRecommendations}
+      recommendationsState={viewModel.homeRecommendationsState}
+      weekPlanState={viewModel.homeWeekPlanState}
+      requiredActions={viewModel.homeRequiredActions}
+      hasMoreHomeActions={viewModel.hasMoreHomeActions}
+      compactPlanDays={viewModel.dashboardPlanDays}
+      selectedDashboardPlanDay={viewModel.selectedDashboardPlanDay}
+      selectedPlanSummary={home.selectedPlanSummary}
+      homeHighlights={viewModel.homeHighlightsViewModel}
+      foods={queries.foods}
+      recipes={queries.recipes}
+      ingredients={queries.ingredients}
+      mealLogs={queries.mealLogs}
+      inventoryItems={queries.inventoryItems}
+      inventoryStates={queries.inventoryStates}
+      isQuickAdding={mutations.recordMealMutation.isPending}
+      isCreatingFoodPlanItem={mutations.createFoodPlanItemMutation.isPending}
+      resolveAssetUrl={shell.resolveDashboardAssetUrl}
+      businessDateKey={home.homeBusinessDateKey}
+      recordMeal={(payload) => mutations.recordMealMutation.mutateAsync(payload)}
+      loadMealCandidates={mealRecord.loadMealCandidates}
+      onRecordSuccess={(response) => resultState.publishRecordResult(response)}
+      recordResult={resultState.result}
+      isRevertingRecord={resultState.isReverting}
+      isRatingRecord={resultState.isRating}
+      recordRevertError={resultState.revertError}
+      recordRateError={resultState.rateError}
+      onRevertRecord={() => void resultState.revert()}
+      onViewRecord={() => resultState.viewMeal()}
+      onRateRecord={(rating) => resultState.rate(rating)}
+      onDismissRecord={() => resultState.dismiss()}
+      onNavigate={navigation.navigate}
+      onOpenGlobalSearch={shell.openGlobalSearch}
+      onNextDesktopRecommendations={home.showNextDesktopRecommendations}
+      onNextMobileRecommendation={home.showNextMobileRecommendation}
+      onStartRecommendedRecipe={home.startRecommendedRecipe}
+      onSelectedPlanDateChange={home.setSelectedDashboardPlanDate}
+      onHomePlanAddDialogOpen={home.openHomePlanAddDialog}
+      onHomePlanAddEmptyDialogOpen={home.openHomePlanAddEmptyDialog}
+      onHomePlanDetailOpen={home.openHomePlanDetail}
+      onOpenActionGroup={home.handleOpenActionGroup}
+      onOpenIngredientsCatalog={home.openIngredientsCatalog}
+      onOpenIngredientShopping={home.openIngredientShopping}
+      onOpenFoodShopping={home.openFoodShopping}
+      onOpenIngredientCreate={home.openIngredientCreate}
+      onOpenIngredientPriority={home.openIngredientPriority}
+      onOpenShoppingIntake={() => home.openShoppingIntake()}
+      onOpenFamilyActivity={home.openFamilyActivity}
+      onOpenFullWeek={home.openFoodPlanWeek}
+      onRetryHighlights={home.retryHomeHighlights}
+      onRetryRecommendations={home.retryHomeRecommendations}
+      onRetryFoodPlan={home.retryHomeFoodPlan}
+      onOpenReconciliation={home.openReconciliation}
+      onFoodPlanPreviousWeek={home.foodPlanWeekNavigation.previousWeek}
+      onFoodPlanCurrentWeek={home.foodPlanWeekNavigation.currentWeek}
+      onFoodPlanNextWeek={home.foodPlanWeekNavigation.nextWeek}
+    />
+  );
+}
 
-          home: (
-          <AppHomeWorkspaceRoute
-            isPhoneViewport={isPhoneViewport}
-            inventoryFeedback={homeInventoryReadState.canSuggest ? undefined : <HomeInventoryFeedback state={homeInventoryReadState} onRetry={onRetryHomeInventory} />}
-            sidebarFamilyName={sidebarFamilyName}
-            sidebarMotto={sidebarMotto}
-            sidebarLocation={sidebarLocation}
-            sidebarMemberLabel={sidebarMemberLabel}
-            sidebarActivityLabel={sidebarActivityLabel}
-            inventoryAlerts={inventoryAlerts}
-            notificationCenter={mobileNotificationCenter}
-            dashboardStats={dashboardStats}
-            desktopRecommendations={desktopRecommendations}
-            mobileRecommendations={mobileRecommendations}
-            recommendationCount={dashboardRecommendationItems.length}
-            foodRecommendations={foodRecommendations}
-            recommendationsState={homeRecommendationsState}
-            weekPlanState={homeWeekPlanState}
-            requiredActions={homeRequiredActions}
-            hasMoreHomeActions={hasMoreHomeActions}
-            compactPlanDays={dashboardPlanDays}
-            selectedDashboardPlanDay={selectedDashboardPlanDay}
-            selectedPlanSummary={selectedPlanSummary}
-            homeHighlights={homeHighlightsViewModel}
-            foods={foods}
-            recipes={recipes}
-            ingredients={ingredients}
-            mealLogs={mealLogs}
-            inventoryItems={inventoryItems}
-            inventoryStates={inventoryStates}
-            isQuickAdding={recordMealMutation.isPending}
-            isCreatingFoodPlanItem={createFoodPlanItemMutation.isPending}
-            resolveAssetUrl={resolveDashboardAssetUrl}
-            businessDateKey={homeBusinessDateKey}
-            recordMeal={(payload) => recordMealMutation.mutateAsync(payload)}
-            loadMealCandidates={loadMealCandidates}
-            onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
-            recordResult={mealRecordResultState.result}
-            isRevertingRecord={mealRecordResultState.isReverting}
-            isRatingRecord={mealRecordResultState.isRating}
-            recordRevertError={mealRecordResultState.revertError}
-            recordRateError={mealRecordResultState.rateError}
-            onRevertRecord={() => void mealRecordResultState.revert()}
-            onViewRecord={() => mealRecordResultState.viewMeal()}
-            onRateRecord={(rating) => mealRecordResultState.rate(rating)}
-            onDismissRecord={() => mealRecordResultState.dismiss()}
-            onNavigate={navigation.navigate}
-            onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
-            onNextDesktopRecommendations={showNextDesktopRecommendations}
-            onNextMobileRecommendation={showNextMobileRecommendation}
-            onStartRecommendedRecipe={startRecommendedRecipe}
-            onSelectedPlanDateChange={setSelectedDashboardPlanDate}
-            onHomePlanAddDialogOpen={openHomePlanAddDialog}
-            onHomePlanAddEmptyDialogOpen={openHomePlanAddEmptyDialog}
-            onHomePlanDetailOpen={openHomePlanDetail}
-            onOpenActionGroup={handleOpenActionGroup}
-            onOpenIngredientsCatalog={openIngredientsCatalog}
-            onOpenIngredientShopping={openIngredientShopping}
-            onOpenFoodShopping={openFoodShopping}
-            onOpenIngredientCreate={openIngredientCreate}
-            onOpenIngredientPriority={openIngredientPriority}
-            onOpenShoppingIntake={() => openShoppingIntake()}
-            onOpenFamilyActivity={openFamilyActivity}
-            onOpenFullWeek={openFoodPlanWeek}
-            onRetryHighlights={retryHomeHighlights}
-            onRetryRecommendations={retryHomeRecommendations}
-            onRetryFoodPlan={retryHomeFoodPlan}
-            onOpenReconciliation={openReconciliation}
-            onFoodPlanPreviousWeek={foodPlanWeekNavigation.previousWeek}
-            onFoodPlanCurrentWeek={foodPlanWeekNavigation.currentWeek}
-            onFoodPlanNextWeek={foodPlanWeekNavigation.nextWeek}
-          />
-        ),
+function EatRouteComposer({
+  navigation,
+  shell,
+  session,
+  queries,
+  mutations,
+  mealRecord,
+  eat,
+}: Pick<
+  AppWorkspaceRouteCompositionProps,
+  'navigation' | 'shell' | 'session' | 'queries' | 'mutations' | 'mealRecord' | 'eat'
+>) {
+  const { resultState } = mealRecord;
+  const taskResolutionArgs = useAppEatTaskResolutionArgs({
+    task: navigation.state.eat.task,
+    recipes: queries.eatTaskRecipes,
+    foods: queries.eatTaskFoods,
+    planDetail: queries.foodPlanDetail,
+    mealLogs: queries.mealLogs,
+    mealLogDetail: queries.mealLogDetail,
+    recipesQuery: queries.eatTaskRecipesQuery,
+    foodsQuery: queries.eatTaskFoodsQuery,
+    planDetailQuery: queries.foodPlanDetailQuery,
+    mealLogsQuery: queries.mealLogsQuery,
+    mealLogDetailQuery: queries.needsMealLogDetailFallback ? queries.mealLogDetailQuery : undefined,
+    mealLogsFetching: queries.mealLogsQuery.isFetching,
+  });
 
-        eat: (
-            <AppEatWorkspaceRoute
-              navigation={navigation}
-              taskResolutionArgs={useAppEatTaskResolutionArgs({
-                task: navigation.state.eat.task,
-                recipes: eatTaskRecipes ?? recipes,
-                foods: eatTaskFoods ?? foods,
-                planDetail: foodPlanDetail,
-                mealLogs,
-                mealLogDetail,
-                recipesQuery: eatTaskRecipesQuery ?? recipesQuery,
-                foodsQuery: eatTaskFoodsQuery ?? foodsQuery,
-                planDetailQuery: foodPlanDetailQuery,
-                mealLogsQuery,
-                mealLogDetailQuery: needsMealLogDetailFallback ? mealLogDetailQuery : undefined,
-                mealLogsFetching: mealLogsQuery.isFetching,
-              })}
-              completionPending={
-                cookRecipeMutation.isPending
-                || recordMealMutation.isPending
-                || completeFoodPlanItemMutation.isPending
-                || updateFoodPlanItemMutation.isPending
-                || deleteFoodPlanItemMutation.isPending
-              }
-              cookResumePromptOpen={cookResumePromptOpen}
-              onRetryTask={() => {
-                if (foodsQuery.isError) void foodsQuery.refetch();
-                if (recipesQuery.isError) void recipesQuery.refetch();
-                if (eatTaskFoodsQuery?.isError) void eatTaskFoodsQuery.refetch();
-                if (eatTaskRecipesQuery?.isError) void eatTaskRecipesQuery.refetch();
-                if (foodPlanDetailQuery.isError) void foodPlanDetailQuery.refetch();
-                if (mealLogsQuery.isError) void mealLogsQuery.refetch();
-                if (mealLogDetailQuery?.isError) void mealLogDetailQuery.refetch();
-              }}
-              taskBodyArgs={useAppEatTaskBodyArgs({
-                data: {
-                recipes: eatTaskRecipes ?? recipes,
-                foods: eatTaskFoods ?? foods,
-                ingredients,
-                inventoryItems,
-                inventoryStates,
-                mealLogs,
-                foodPlanItems,
-                members,
-                sessionScope:
-                  user?.id && membership?.family_id
-                    ? { userId: user.id, familyId: membership.family_id }
-                    : null,
-                },
-                pending: {
-                isRecordingMeal: recordMealMutation.isPending,
-                isCompletingPlan: completeFoodPlanItemMutation.isPending,
-                isUpdatingPlan:
-                  createFoodPlanItemMutation.isPending
-                  || updateFoodPlanItemMutation.isPending
-                  || deleteFoodPlanItemMutation.isPending,
-                isCookingRecipe: cookRecipeMutation.isPending,
-                isRevertingCookLog: revertRecipeCookLogMutation?.isPending ?? false,
-                isCreatingShopping: createShoppingMutation.isPending,
-                isSavingFood: updateFoodMutation.isPending,
-                isArchivingFood: Boolean(archiveFoodMutation?.isPending || restoreFoodMutation?.isPending),
-                isUpdatingRecipe: updateRecipeMutation.isPending,
-                isArchivingRecipe: Boolean(archiveRecipeMutation?.isPending || restoreRecipeMutation?.isPending),
-                isRecipesFallbackLoading: Boolean(eatTaskRecipesQuery?.isLoading),
-                isRecipesFallbackError: Boolean(eatTaskRecipesQuery?.isError),
-                isUpdatingMeal: updateMealMutation.isPending,
-                },
-                actions: {
-                cookRecipe: (recipeId, payload) =>
-                  cookRecipeMutation.mutateAsync({ recipeId, payload }),
-                previewCookRecipe: (recipeId, payload) =>
-                  previewCookRecipeMutation.mutateAsync({ recipeId, payload }),
-                revertRecipeCookLog: revertRecipeCookLogMutation
-                  ? (cookLogId) => revertRecipeCookLogMutation.mutateAsync(cookLogId)
-                  : undefined,
-                updateFoodPlanItem: (itemId, payload) =>
-                  updateFoodPlanItemMutation.mutateAsync({ itemId, payload }),
-                deleteFoodPlanItem: (itemId, expectedRowVersion) =>
-                  deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion }),
-                createFoodPlanItem: (payload) => createFoodPlanItemMutation.mutateAsync(payload),
-                updateFood: (foodId, payload) => updateFoodMutation.mutateAsync({ foodId, payload }),
-                archiveFood: archiveFoodMutation
-                  ? (foodId, expectedRowVersion) => archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion })
-                  : undefined,
-                restoreFood: restoreFoodMutation
-                  ? (foodId, expectedRowVersion) => restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion })
-                  : undefined,
-                updateRecipe: (recipeId, payload) =>
-                  updateRecipeMutation.mutateAsync({ recipeId, payload }),
-                archiveRecipe: archiveRecipeMutation
-                  ? (recipeId, expectedRowVersion) => archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
-                  : undefined,
-                restoreRecipe: restoreRecipeMutation
-                  ? (recipeId, expectedRowVersion) => restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
-                  : undefined,
-                updateMealLog: (mealLogId, payload) =>
-                  updateMealMutation.mutateAsync({ mealLogId, payload }),
-                createShoppingItem: (payload) => createShoppingMutation.mutateAsync(payload),
-                recordMeal: (payload) => recordMealMutation.mutateAsync(payload),
-                completeFoodPlanItem: (itemId, payload) =>
-                  completeFoodPlanItemMutation.mutateAsync({ itemId, payload }),
-                onRecordSuccess: (response) => mealRecordResultState.publishRecordResult(response),
-                onClose: navigation.closeTask,
-                onOpenLogs: () => navigation.navigate({ workspace: 'eat', view: 'history' }),
-                onNavigateRecipe: (recipeId, mode = 'view') =>
-                  navigation.navigate({ workspace: 'eat', view: 'recipe', recipeId, mode }),
-                onStartCook: startRecipeCook,
-                onStartCookWithFood: startCookWithFood,
-                onQuickAdd: (food, mealType) => {
-                  navigation.navigate({
-                    workspace: 'eat',
-                    view: 'meal-create',
-                    source: { kind: 'direct' },
-                    foodId: food.id,
-                    date: businessDateKey(new Date(), 'Asia/Shanghai'),
-                    mealType,
-                  });
-                },
-                onCookCompleted: () => {
-                  navigation.navigate({ workspace: 'eat', view: 'history' });
-                },
-                onCookReverted: () => {
-                  navigation.closeTask();
-                },
-                onNotify: showNotice,
-                onViewMealLog: (mealLogId) => {
-                  navigation.navigate({ workspace: 'eat', view: 'history', mealLogId });
-                },
-                onCookResumePromptChange: setCookResumePromptOpen,
-                },
-              })}
-              discoverContent={
-                <AppFoodWorkspaceRoute
-                  recipes={recipes}
-                  ingredients={ingredients}
-                  foods={foods}
-                  inventoryItems={inventoryItems}
-                  inventoryStates={inventoryStates}
-                  mealLogs={mealLogs}
-                  members={members}
-                  foodScenes={foodScenes}
-                  foodPlanItems={foodPlanItems}
-                  foodPlanWeekRange={foodPlanWeekRange}
-                  foodPlanNavigationRequest={foodPlanNavigationRequest}
-                  isPhoneViewport={isPhoneViewport}
-                  foodsLoading={foodsQuery.isLoading}
-                  foodsError={foodsQuery.isError ? '食物列表暂时加载失败，请稍后重试。' : null}
-                  onRetryFoods={() => {
-                    void foodsQuery.refetch();
-                  }}
-                  notificationCenter={mobileNotificationCenter}
-                  createFood={(payload) => createFoodMutation.mutateAsync(payload)}
-                  updateFood={(foodId, payload) => updateFoodMutation.mutateAsync({ foodId, payload })}
-                  updateFoodFavorite={(foodId, favorite, expectedRowVersion) =>
-                    toggleFavoriteMutation.mutateAsync({ foodId, favorite, expectedRowVersion })
-                  }
-                  archiveFood={archiveFoodMutation ? (foodId, expectedRowVersion) => archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion }) : undefined}
-                  restoreFood={restoreFoodMutation ? (foodId, expectedRowVersion) => restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion }) : undefined}
-                  isArchivingFood={Boolean(archiveFoodMutation?.isPending || restoreFoodMutation?.isPending)}
-                  createRecipe={(payload) => createRecipeMutation.mutateAsync(payload)}
-                  updateRecipe={(recipeId, payload) => updateRecipeMutation.mutateAsync({ recipeId, payload })}
-                  archiveRecipe={archiveRecipeMutation ? (recipeId, expectedRowVersion) => archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }) : undefined}
-                  restoreRecipe={restoreRecipeMutation ? (recipeId, expectedRowVersion) => restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }) : undefined}
-                  isArchivingRecipe={Boolean(archiveRecipeMutation?.isPending || restoreRecipeMutation?.isPending)}
-                  recordMeal={(payload) => recordMealMutation.mutateAsync(payload)}
-                  loadMealCandidates={loadMealCandidates}
-                  onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
-                  recordResult={mealRecordResultState.result}
-                  isRevertingRecord={mealRecordResultState.isReverting}
-                  isRatingRecord={mealRecordResultState.isRating}
-                  recordRevertError={mealRecordResultState.revertError}
-                  recordRateError={mealRecordResultState.rateError}
-                  onRevertRecord={() => void mealRecordResultState.revert()}
-                  onViewRecord={() => mealRecordResultState.viewMeal()}
-                  onRateRecord={(rating) => mealRecordResultState.rate(rating)}
-                  onDismissRecord={() => mealRecordResultState.dismiss()}
-                  completeFoodPlanItem={(itemId, payload) =>
-                    completeFoodPlanItemMutation.mutateAsync({ itemId, payload })
-                  }
-                  updateMealLog={(mealLogId, payload) => updateMealMutation.mutateAsync({ mealLogId, payload })}
-                  shoppingItems={shoppingItems}
-                  createShoppingItem={(payload) => createShoppingMutation.mutateAsync(payload)}
-                  updateShoppingItem={(itemId, payload) => updateShoppingMutation.mutateAsync({ itemId, payload })}
-                  isCreatingShopping={createShoppingMutation.isPending}
-                  createFoodPlanItem={(payload) => createFoodPlanItemMutation.mutateAsync(payload)}
-                  updateFoodPlanItem={(itemId, payload) => updateFoodPlanItemMutation.mutateAsync({ itemId, payload })}
-                  deleteFoodPlanItem={(itemId, expectedRowVersion) =>
-                    deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion })
-                  }
-                  createFoodScene={(payload) => createFoodSceneMutation.mutateAsync(payload)}
-                  updateFoodScene={(sceneId, payload) => updateFoodSceneMutation.mutateAsync({ sceneId, payload })}
-                  deleteFoodScene={(sceneId) => deleteFoodSceneMutation.mutateAsync(sceneId)}
-                  onStartRecipe={startRecipeCook}
-                  navigate={navigation.navigate}
-                  onOpenLogs={() => navigation.navigate({ workspace: 'eat', view: 'history' })}
-                  onFoodPlanPreviousWeek={foodPlanWeekNavigation.previousWeek}
-                  onFoodPlanCurrentWeek={foodPlanWeekNavigation.currentWeek}
-                  onFoodPlanNextWeek={foodPlanWeekNavigation.nextWeek}
-                  isSavingFood={createFoodMutation.isPending || updateFoodMutation.isPending}
-                  isCreatingRecipe={createRecipeMutation.isPending}
-                  isUpdatingRecipe={updateRecipeMutation.isPending}
-                  isUpdatingFavorite={toggleFavoriteMutation.isPending}
-                  isQuickAdding={recordMealMutation.isPending}
-                  isCompletingPlan={completeFoodPlanItemMutation.isPending}
-                  isUpdatingPlan={createFoodPlanItemMutation.isPending || updateFoodPlanItemMutation.isPending || deleteFoodPlanItemMutation.isPending}
-                  isUpdatingScene={createFoodSceneMutation.isPending || updateFoodSceneMutation.isPending || deleteFoodSceneMutation.isPending}
-                  isUpdatingMeal={updateMealMutation.isPending}
-                />
-              }
-              historyContent={
-                <AppMealLogWorkspaceRoute
-                  isPhoneViewport={isPhoneViewport}
-                  foodPlanItems={foodPlanItems}
-                  members={members}
-                  recentMeals={mealLogs}
-                  totalMealCount={mealLogsTotalCount}
-                  hasMoreMeals={hasMoreMealLogs}
-                  isLoadingMoreMeals={isLoadingMoreMealLogs}
-                  loadMoreMealsError={loadMoreMealLogsError}
-                  onLoadMoreMeals={loadMoreMealLogs}
-                  foods={foods}
-                  isLoadingMeals={Boolean(mealLogsQuery?.isLoading)}
-                  mealLogsError={Boolean(mealLogsQuery?.isError && mealLogsQuery?.data === undefined)}
-                  onRetryMealLogs={() => {
-                    void mealLogsQuery?.refetch();
-                  }}
-                  mealInsights={mealInsights}
-                  mealInsightsStatus={
-                    mealInsightsQuery.isError
-                      ? 'error'
-                      : mealInsightsQuery.isLoading || mealInsightsQuery.isPending
-                        ? 'loading'
-                        : mealInsightsQuery.isSuccess
-                          ? 'success'
-                          : 'idle'
-                  }
-                  onRetryMealInsights={() => {
-                    void mealInsightsQuery.refetch();
-                  }}
-                  isUpdatingMeal={updateMealMutation.isPending}
-                  notificationCenter={mobileNotificationCenter}
-                  focusMealLogId={navigation.state.eat.task?.kind === 'meal-detail' ? navigation.state.eat.task.mealLogId : null}
-                  updateMealLog={(mealLogId, payload) => updateMealMutation.mutateAsync({ mealLogId, payload })}
-                  onBackHome={() => navigation.navigate({ workspace: 'home' })}
-                  onBackToEat={() => navigation.navigate({ workspace: 'eat', view: 'discover' })}
-                  onRecordMeal={() =>
-                    navigation.navigate({
-                      workspace: 'eat',
-                      view: 'meal-create',
-                      source: { kind: 'direct' },
-                      date: businessDateKey(new Date(), 'Asia/Shanghai'),
-                      mealType: mealTypeFromBusinessInstant(),
-                    })
-                  }
-                  recordResult={mealRecordResultState.result}
-                  isRevertingRecord={mealRecordResultState.isReverting}
-                  isRatingRecord={mealRecordResultState.isRating}
-                  recordRevertError={mealRecordResultState.revertError}
-                  recordRateError={mealRecordResultState.rateError}
-                  onRevertRecord={() => void mealRecordResultState.revert()}
-                  onViewRecord={() => mealRecordResultState.viewMeal()}
-                  onRateRecord={(rating) => mealRecordResultState.rate(rating)}
-                  onDismissRecord={() => mealRecordResultState.dismiss()}
-                  updateMealComposition={(mealLogId, payload) =>
-                    updateMealCompositionMutation.mutateAsync({ mealLogId, payload })
-                  }
-                  refetchMealLog={async (mealLogId) => {
-                    try {
-                      return await api.getMealLog(mealLogId);
-                    } catch (reason) {
-                      if (isApiError(reason) && reason.status === 404) {
-                        return null;
-                      }
-                      throw reason;
-                    }
-                  }}
-                />
-              }
-            />
-        ),
+  const taskBodyArgs = useAppEatTaskBodyArgs({
+    data: {
+      recipes: queries.eatTaskRecipes,
+      foods: queries.eatTaskFoods,
+      ingredients: queries.ingredients,
+      inventoryItems: queries.inventoryItems,
+      inventoryStates: queries.inventoryStates,
+      mealLogs: queries.mealLogs,
+      foodPlanItems: queries.foodPlanItems,
+      members: queries.members,
+      isPhoneViewport: shell.isPhoneViewport,
+      sessionScope:
+        session.user?.id && session.membership?.family_id
+          ? { userId: session.user.id, familyId: session.membership.family_id }
+          : null,
+    },
+    pending: {
+      isRecordingMeal: mutations.recordMealMutation.isPending,
+      isCompletingPlan: mutations.completeFoodPlanItemMutation.isPending,
+      isUpdatingPlan:
+        mutations.createFoodPlanItemMutation.isPending
+        || mutations.updateFoodPlanItemMutation.isPending
+        || mutations.deleteFoodPlanItemMutation.isPending,
+      isCookingRecipe: mutations.cookRecipeMutation.isPending,
+      isRevertingCookLog: mutations.revertRecipeCookLogMutation.isPending,
+      isCreatingShopping: mutations.createShoppingMutation.isPending,
+      isSavingFood: mutations.updateFoodMutation.isPending,
+      isArchivingFood: mutations.archiveFoodMutation.isPending || mutations.restoreFoodMutation.isPending,
+      isUpdatingRecipe: mutations.updateRecipeMutation.isPending,
+      isArchivingRecipe: mutations.archiveRecipeMutation.isPending || mutations.restoreRecipeMutation.isPending,
+      isRecipesFallbackLoading: queries.eatTaskRecipesQuery.isLoading,
+      isRecipesFallbackError: queries.eatTaskRecipesQuery.isError,
+      isUpdatingMeal: mutations.updateMealMutation.isPending,
+    },
+    actions: {
+      cookRecipe: (recipeId, payload) =>
+        mutations.cookRecipeMutation.mutateAsync({ recipeId, payload }),
+      previewCookRecipe: (recipeId, payload) =>
+        mutations.previewCookRecipeMutation.mutateAsync({ recipeId, payload }),
+      revertRecipeCookLog: (cookLogId) =>
+        mutations.revertRecipeCookLogMutation.mutateAsync(cookLogId),
+      updateFoodPlanItem: (itemId, payload) =>
+        mutations.updateFoodPlanItemMutation.mutateAsync({ itemId, payload }),
+      deleteFoodPlanItem: (itemId, expectedRowVersion) =>
+        mutations.deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion }),
+      createFoodPlanItem: (payload) => mutations.createFoodPlanItemMutation.mutateAsync(payload),
+      updateFood: (foodId, payload) => mutations.updateFoodMutation.mutateAsync({ foodId, payload }),
+      archiveFood: (foodId, expectedRowVersion) =>
+        mutations.archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
+      restoreFood: (foodId, expectedRowVersion) =>
+        mutations.restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
+      updateRecipe: (recipeId, payload) =>
+        mutations.updateRecipeMutation.mutateAsync({ recipeId, payload }),
+      archiveRecipe: (recipeId, expectedRowVersion) =>
+        mutations.archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
+      restoreRecipe: (recipeId, expectedRowVersion) =>
+        mutations.restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
+      updateMealLog: (mealLogId, payload) =>
+        mutations.updateMealMutation.mutateAsync({ mealLogId, payload }),
+      createShoppingItem: (payload) => mutations.createShoppingMutation.mutateAsync(payload),
+      recordMeal: (payload) => mutations.recordMealMutation.mutateAsync(payload),
+      completeFoodPlanItem: (itemId, payload) =>
+        mutations.completeFoodPlanItemMutation.mutateAsync({ itemId, payload }),
+      onRecordSuccess: (response) => resultState.publishRecordResult(response),
+      onClose: navigation.closeTask,
+      onOpenLogs: () => navigation.navigate({ workspace: 'eat', view: 'history' }),
+      onNavigateRecipe: (recipeId, mode = 'view') =>
+        navigation.navigate({ workspace: 'eat', view: 'recipe', recipeId, mode }),
+      onStartCook: eat.startRecipeCook,
+      onStartCookWithFood: eat.startCookWithFood,
+      onQuickAdd: (food, mealType) => {
+        navigation.navigate({
+          workspace: 'eat',
+          view: 'meal-create',
+          source: { kind: 'direct' },
+          foodId: food.id,
+          date: businessDateKey(new Date(), 'Asia/Shanghai'),
+          mealType,
+        });
+      },
+      onCookCompleted: () => {
+        navigation.navigate({ workspace: 'eat', view: 'history' });
+      },
+      onCookReverted: () => {
+        navigation.closeTask();
+      },
+      onNotify: shell.showNotice,
+      onViewMealLog: (mealLogId) => {
+        navigation.navigate({ workspace: 'eat', view: 'history', mealLogId });
+      },
+      onCookResumePromptChange: eat.setCookResumePromptOpen,
+    },
+  });
 
-        ingredients: (
-            <AppIngredientWorkspaceRoute
-              isPhoneViewport={isPhoneViewport}
-              ingredients={ingredients}
-              foods={foods}
-              foodsReadError={Boolean(foodsQuery?.isError && foodsQuery?.data === undefined)}
-              onRetryFoodsRead={() => {
-                void foodsQuery?.refetch();
-              }}
-              ingredientsReadError={Boolean(ingredientsQuery?.isError)}
-              inventoryReadError={Boolean(
-                inventoryQuery?.isError || inventoryStatesQuery?.isError,
-              )}
-              shoppingReadError={Boolean(shoppingQuery?.isError)}
-              onRetryWorkspaceRead={() => {
-                if (ingredientsQuery?.isError) void ingredientsQuery.refetch();
-                if (inventoryQuery?.isError) void inventoryQuery.refetch();
-                if (inventoryStatesQuery?.isError) void inventoryStatesQuery.refetch();
-                if (shoppingQuery?.isError) void shoppingQuery.refetch();
-              }}
-              inventoryItems={inventoryItems}
-              inventoryStates={inventoryStates}
-              shoppingItems={shoppingItems}
-              doneShoppingTotalCount={doneShoppingTotalCount}
-              hasMoreDoneShopping={hasMoreDoneShopping}
-              isLoadingMoreDoneShopping={isLoadingMoreDoneShopping}
-              loadMoreDoneShoppingError={loadMoreDoneShoppingError}
-              onLoadMoreDoneShopping={loadMoreDoneShopping}
-              recipes={recipes}
-              recordMeal={(payload) => recordMealMutation.mutateAsync(payload)}
-              loadMealCandidates={loadMealCandidates}
-              onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
-              recordResult={mealRecordResultState.result}
-              isRevertingRecord={mealRecordResultState.isReverting}
-              isRatingRecord={mealRecordResultState.isRating}
-              recordRevertError={mealRecordResultState.revertError}
-              recordRateError={mealRecordResultState.rateError}
-              onRevertRecord={() => void mealRecordResultState.revert()}
-              onViewRecord={() => mealRecordResultState.viewMeal()}
-              onRateRecord={(rating) => mealRecordResultState.rate(rating)}
-              onDismissRecord={() => mealRecordResultState.dismiss()}
-              isRecordingMeal={recordMealMutation.isPending}
-              openShoppingIntake={openShoppingIntake}
-              openReconciliation={openReconciliation}
-              openOperationHistory={openOperationHistory}
-              operationBanner={
-                recentBannerOperation ? (
-                  <InventoryOperationBanner
-                    operation={recentBannerOperation}
-                    busy={inventoryRevertPending}
-                    onView={(operationId) => openOperationHistory(operationId)}
-                    onRevert={(operationId) => {
-                      void handleRevertInventoryOperation(operationId);
-                    }}
-                    onOpenHistory={() => openOperationHistory()}
-                  />
-                ) : null
-              }
-              notificationCenter={mobileNotificationCenter}
-              navigationRequest={ingredientNavigationRequest}
-              onNavigationRequestConsumed={consumeIngredientNavigationRequest}
-              createIngredient={(payload) => createIngredientMutation.mutateAsync(payload)}
-              updateIngredient={(ingredientId, payload) => updateIngredientMutation.mutateAsync({ ingredientId, payload })}
-              transitionIngredientTrackingMode={(ingredientId, payload) => transitionIngredientTrackingModeMutation.mutateAsync({ ingredientId, payload })}
-              archiveIngredient={archiveIngredientMutation ? (ingredientId, expectedRowVersion) => archiveIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion }) : undefined}
-              restoreIngredient={restoreIngredientMutation ? (ingredientId, expectedRowVersion) => restoreIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion }) : undefined}
-              isArchivingIngredient={Boolean(archiveIngredientMutation?.isPending || restoreIngredientMutation?.isPending)}
-              createInventory={(payload) => createInventoryMutation.mutateAsync(payload)}
-              upsertInventoryState={(ingredientId, payload) =>
-                upsertInventoryStateMutation.mutateAsync({ ingredientId, payload })
-              }
-              snoozeStateExpiryAlert={(ingredientId, payload) =>
-                snoozeStateExpiryAlertMutation.mutateAsync({ ingredientId, payload })
-              }
-              correctStateExpiryDate={(ingredientId, payload) =>
-                correctStateExpiryDateMutation.mutateAsync({ ingredientId, payload })
-              }
-              setInventoryStateAbsent={(ingredientId, payload) =>
-                setInventoryStateAbsentMutation.mutateAsync({ ingredientId, payload })
-              }
-              consumeInventory={(payload) => consumeInventoryMutation.mutateAsync(payload)}
-              disposeExpiredInventory={(payload) => disposeExpiredInventoryMutation.mutateAsync(payload)}
-              snoozeInventoryExpiryAlerts={(payload) => snoozeInventoryExpiryAlertsMutation.mutateAsync(payload)}
-              correctInventoryExpiryDate={(inventoryItemId, payload) =>
-                correctInventoryExpiryDateMutation.mutateAsync({ inventoryItemId, payload })
-              }
-              createShoppingItem={(payload) => createShoppingMutation.mutateAsync(payload)}
-              updateShoppingItem={(payload) => updateShoppingMutation.mutateAsync(payload)}
-              deleteShoppingItem={(itemId, expectedRowVersion) =>
-                deleteShoppingMutation.mutateAsync({ itemId, expectedRowVersion })
-              }
-              isCreatingIngredient={createIngredientMutation.isPending}
-              isUpdatingIngredient={updateIngredientMutation.isPending}
-              isCreatingInventory={
-                createInventoryMutation.isPending ||
-                upsertInventoryStateMutation.isPending ||
-                setInventoryStateAbsentMutation.isPending
-              }
-              isConsumingInventory={consumeInventoryMutation.isPending}
-              isDisposingExpiredInventory={
-                disposeExpiredInventoryMutation.isPending ||
-                snoozeInventoryExpiryAlertsMutation.isPending ||
-                correctInventoryExpiryDateMutation.isPending ||
-                snoozeStateExpiryAlertMutation.isPending ||
-                correctStateExpiryDateMutation.isPending ||
-                setInventoryStateAbsentMutation.isPending
-              }
-              isCreatingShopping={createShoppingMutation.isPending}
-              isUpdatingShopping={updateShoppingMutation.isPending || deleteShoppingMutation.isPending}
-            />
-        ),
+  const isHistoryBaseView = navigation.state.eat.baseView === 'history';
+  const needsDiscoverContent = !isHistoryBaseView || eat.cookResumePromptOpen;
+  const needsHistoryContent = isHistoryBaseView;
 
-        ai: (
-            <AppAiWorkspaceRoute
-              familyId={family?.id ?? ''}
-              conversations={aiConversations}
-              isLoading={aiConversationsQuery.isLoading}
-              currentUser={user}
-              createFoodPlanItem={(payload) => createFoodPlanItemMutation.mutateAsync(payload)}
-              isCreatingFoodPlanItem={createFoodPlanItemMutation.isPending}
-              onBackHome={() => navigation.navigate({ workspace: 'home' })}
-              onNavigate={navigation.navigate}
-            />
-        ),
-
-        family: (
-          <AppFamilyWorkspaceRoute
-            state={navigation.state}
-            isOwner={isOwner}
-            family={family ?? null}
-            isFamilyLoading={familyQuery.isLoading}
-            familyQueryError={familyQuery.error}
-            onRetryFamily={() => {
-              void familyQuery.refetch();
+  return (
+    <AppEatWorkspaceRoute
+      navigation={navigation}
+      taskResolutionArgs={taskResolutionArgs}
+      completionPending={
+        mutations.cookRecipeMutation.isPending
+        || mutations.recordMealMutation.isPending
+        || mutations.completeFoodPlanItemMutation.isPending
+        || mutations.updateFoodPlanItemMutation.isPending
+        || mutations.deleteFoodPlanItemMutation.isPending
+      }
+      cookResumePromptOpen={eat.cookResumePromptOpen}
+      onRetryTask={() => {
+        if (queries.foodsQuery.isError) void queries.foodsQuery.refetch();
+        if (queries.recipesQuery.isError) void queries.recipesQuery.refetch();
+        if (queries.eatTaskFoodsQuery.isError) void queries.eatTaskFoodsQuery.refetch();
+        if (queries.eatTaskRecipesQuery.isError) void queries.eatTaskRecipesQuery.refetch();
+        if (queries.foodPlanDetailQuery.isError) void queries.foodPlanDetailQuery.refetch();
+        if (queries.mealLogsQuery.isError) void queries.mealLogsQuery.refetch();
+        if (queries.mealLogDetailQuery.isError) void queries.mealLogDetailQuery.refetch();
+      }}
+      taskBodyArgs={taskBodyArgs}
+      discoverContent={
+        needsDiscoverContent ? (
+          <AppFoodWorkspaceRoute
+            recipes={queries.recipes}
+            ingredients={queries.ingredients}
+            foods={queries.foods}
+            inventoryItems={queries.inventoryItems}
+            inventoryStates={queries.inventoryStates}
+            mealLogs={queries.mealLogs}
+            members={queries.members}
+            foodScenes={queries.foodScenes}
+            foodPlanItems={queries.foodPlanItems}
+            foodPlanWeekRange={eat.foodPlanWeekRange}
+            foodPlanNavigationRequest={eat.foodPlanNavigationRequest}
+            isPhoneViewport={shell.isPhoneViewport}
+            foodsLoading={queries.foodsQuery.isLoading}
+            foodsError={queries.foodsQuery.isError ? '食物列表暂时加载失败，请稍后重试。' : null}
+            onRetryFoods={() => {
+              void queries.foodsQuery.refetch();
             }}
-            members={members}
-            currentUser={currentUser}
-            membership={membership}
-            familyHeroImageUrl={familyHeroImageUrl}
-            familyStatCards={familyStatCards}
-            currentUserRecentLogs={currentUserRecentLogs}
-            familyOwnerMember={familyOwnerMember}
-            activityQuery={familyActivityQuery}
-            activityPhase={familyActivityPhase}
-            isPhoneViewport={isPhoneViewport}
-            notificationCenter={mobileNotificationCenter}
-            overlayMode={familyOverlayMode}
-            editingMember={editingMember}
-            inviteForm={inviteForm}
-            profileForm={profileForm}
-            memberEditForm={memberEditForm}
-            passwordForm={passwordForm}
-            familyForm={familyForm}
-            isCreatingMember={isCreatingMember}
-            isUpdatingProfile={isUpdatingProfile}
-            isUpdatingMember={isUpdatingMember}
-            isMutatingMemberLifecycle={isMutatingMemberLifecycle}
-            isUpdatingPassword={isUpdatingPassword}
-            isUpdatingFamily={isUpdatingFamily}
-            inviteFormError={inviteFormError}
-            passwordFormError={passwordFormError}
-            familyFormError={familyFormError}
-            profileFormError={profileFormError}
-            memberEditFormError={memberEditFormError}
-            memberLifecycleError={memberLifecycleError}
-            resetPasswordResult={resetPasswordResult}
-            profileImageControls={profileImageControls}
-            familyImageControls={familyImageControls}
-            resolveAssetUrl={resolveDashboardAssetUrl}
-            onOverlayChange={setFamilyOverlayMode}
-            onNavigate={navigation.navigate}
-            onMemberEdit={openMemberEdit}
-            onInviteFormChange={setInviteForm}
-            onProfileFormChange={setProfileForm}
-            onMemberEditFormChange={setMemberEditForm}
-            onPasswordFormChange={setPasswordForm}
-            onFamilyFormChange={setFamilyForm}
-            onInviteSubmit={submitInvite}
-            onProfileSubmit={submitProfile}
-            onMemberEditSubmit={submitMemberEdit}
-            onDisableMember={disableMember}
-            onEnableMember={enableMember}
-            onRemoveMember={removeMember}
-            onTransferOwnership={transferOwnership}
-            onResetMemberPassword={resetMemberPassword}
-            onPasswordSubmit={submitPassword}
-            onFamilySubmit={submitFamily}
-            onLogout={handleLogout}
+            notificationCenter={shell.mobileNotificationCenter}
+            createFood={(payload) => mutations.createFoodMutation.mutateAsync(payload)}
+            updateFood={(foodId, payload) => mutations.updateFoodMutation.mutateAsync({ foodId, payload })}
+            updateFoodFavorite={(foodId, favorite, expectedRowVersion) =>
+              mutations.toggleFavoriteMutation.mutateAsync({ foodId, favorite, expectedRowVersion })
+            }
+            archiveFood={(foodId, expectedRowVersion) =>
+              mutations.archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion })
+            }
+            restoreFood={(foodId, expectedRowVersion) =>
+              mutations.restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion })
+            }
+            isArchivingFood={mutations.archiveFoodMutation.isPending || mutations.restoreFoodMutation.isPending}
+            createRecipe={(payload) => mutations.createRecipeMutation.mutateAsync(payload)}
+            updateRecipe={(recipeId, payload) => mutations.updateRecipeMutation.mutateAsync({ recipeId, payload })}
+            archiveRecipe={(recipeId, expectedRowVersion) =>
+              mutations.archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
+            }
+            restoreRecipe={(recipeId, expectedRowVersion) =>
+              mutations.restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
+            }
+            isArchivingRecipe={mutations.archiveRecipeMutation.isPending || mutations.restoreRecipeMutation.isPending}
+            recordMeal={(payload) => mutations.recordMealMutation.mutateAsync(payload)}
+            loadMealCandidates={mealRecord.loadMealCandidates}
+            onRecordSuccess={(response) => resultState.publishRecordResult(response)}
+            recordResult={resultState.result}
+            isRevertingRecord={resultState.isReverting}
+            isRatingRecord={resultState.isRating}
+            recordRevertError={resultState.revertError}
+            recordRateError={resultState.rateError}
+            onRevertRecord={() => void resultState.revert()}
+            onViewRecord={() => resultState.viewMeal()}
+            onRateRecord={(rating) => resultState.rate(rating)}
+            onDismissRecord={() => resultState.dismiss()}
+            completeFoodPlanItem={(itemId, payload) =>
+              mutations.completeFoodPlanItemMutation.mutateAsync({ itemId, payload })
+            }
+            updateMealLog={(mealLogId, payload) => mutations.updateMealMutation.mutateAsync({ mealLogId, payload })}
+            shoppingItems={queries.shoppingItems}
+            createShoppingItem={(payload) => mutations.createShoppingMutation.mutateAsync(payload)}
+            updateShoppingItem={(itemId, payload) => mutations.updateShoppingMutation.mutateAsync({ itemId, payload })}
+            isCreatingShopping={mutations.createShoppingMutation.isPending}
+            createFoodPlanItem={(payload) => mutations.createFoodPlanItemMutation.mutateAsync(payload)}
+            updateFoodPlanItem={(itemId, payload) => mutations.updateFoodPlanItemMutation.mutateAsync({ itemId, payload })}
+            deleteFoodPlanItem={(itemId, expectedRowVersion) =>
+              mutations.deleteFoodPlanItemMutation.mutateAsync({ itemId, expectedRowVersion })
+            }
+            createFoodScene={(payload) => mutations.createFoodSceneMutation.mutateAsync(payload)}
+            updateFoodScene={(sceneId, payload) => mutations.updateFoodSceneMutation.mutateAsync({ sceneId, payload })}
+            deleteFoodScene={(sceneId) => mutations.deleteFoodSceneMutation.mutateAsync(sceneId)}
+            onStartRecipe={eat.startRecipeCook}
+            navigate={navigation.navigate}
+            onOpenLogs={() => navigation.navigate({ workspace: 'eat', view: 'history' })}
+            onFoodPlanPreviousWeek={eat.foodPlanWeekNavigation.previousWeek}
+            onFoodPlanCurrentWeek={eat.foodPlanWeekNavigation.currentWeek}
+            onFoodPlanNextWeek={eat.foodPlanWeekNavigation.nextWeek}
+            isSavingFood={mutations.createFoodMutation.isPending || mutations.updateFoodMutation.isPending}
+            isCreatingRecipe={mutations.createRecipeMutation.isPending}
+            isUpdatingRecipe={mutations.updateRecipeMutation.isPending}
+            isUpdatingFavorite={mutations.toggleFavoriteMutation.isPending}
+            isQuickAdding={mutations.recordMealMutation.isPending}
+            isCompletingPlan={mutations.completeFoodPlanItemMutation.isPending}
+            isUpdatingPlan={
+              mutations.createFoodPlanItemMutation.isPending
+              || mutations.updateFoodPlanItemMutation.isPending
+              || mutations.deleteFoodPlanItemMutation.isPending
+            }
+            isUpdatingScene={
+              mutations.createFoodSceneMutation.isPending
+              || mutations.updateFoodSceneMutation.isPending
+              || mutations.deleteFoodSceneMutation.isPending
+            }
+            isUpdatingMeal={mutations.updateMealMutation.isPending}
           />
-        ),
+        ) : undefined
+      }
+      historyContent={
+        needsHistoryContent ? (
+          <AppMealLogWorkspaceRoute
+            isPhoneViewport={shell.isPhoneViewport}
+            foodPlanItems={queries.foodPlanItems}
+            members={queries.members}
+            recentMeals={queries.mealLogs}
+            totalMealCount={queries.mealLogsTotalCount}
+            hasMoreMeals={queries.hasMoreMealLogs}
+            isLoadingMoreMeals={queries.isLoadingMoreMealLogs}
+            loadMoreMealsError={queries.loadMoreMealLogsError}
+            onLoadMoreMeals={queries.loadMoreMealLogs}
+            foods={queries.foods}
+            isLoadingMeals={queries.mealLogsQuery.isLoading}
+            mealLogsError={queries.mealLogsQuery.isError && queries.mealLogsQuery.data === undefined}
+            onRetryMealLogs={() => {
+              void queries.mealLogsQuery.refetch();
+            }}
+            mealInsights={queries.mealInsights}
+            mealInsightsStatus={
+              queries.mealInsightsQuery.isError
+                ? 'error'
+                : queries.mealInsightsQuery.isLoading || queries.mealInsightsQuery.isPending
+                  ? 'loading'
+                  : queries.mealInsightsQuery.isSuccess
+                    ? 'success'
+                    : 'idle'
+            }
+            onRetryMealInsights={() => {
+              void queries.mealInsightsQuery.refetch();
+            }}
+            isUpdatingMeal={mutations.updateMealMutation.isPending}
+            notificationCenter={shell.mobileNotificationCenter}
+            focusMealLogId={navigation.state.eat.task?.kind === 'meal-detail' ? navigation.state.eat.task.mealLogId : null}
+            updateMealLog={(mealLogId, payload) => mutations.updateMealMutation.mutateAsync({ mealLogId, payload })}
+            onBackHome={() => navigation.navigate({ workspace: 'home' })}
+            onBackToEat={() => navigation.navigate({ workspace: 'eat', view: 'discover' })}
+            onRecordMeal={() =>
+              navigation.navigate({
+                workspace: 'eat',
+                view: 'meal-create',
+                source: { kind: 'direct' },
+                date: businessDateKey(new Date(), 'Asia/Shanghai'),
+                mealType: mealTypeFromBusinessInstant(),
+              })
+            }
+            recordResult={resultState.result}
+            isRevertingRecord={resultState.isReverting}
+            isRatingRecord={resultState.isRating}
+            recordRevertError={resultState.revertError}
+            recordRateError={resultState.rateError}
+            onRevertRecord={() => void resultState.revert()}
+            onViewRecord={() => resultState.viewMeal()}
+            onRateRecord={(rating) => resultState.rate(rating)}
+            onDismissRecord={() => resultState.dismiss()}
+            updateMealComposition={(mealLogId, payload) =>
+              mutations.updateMealCompositionMutation.mutateAsync({ mealLogId, payload })
+            }
+            refetchMealLog={async (mealLogId) => {
+              try {
+                return await api.getMealLog(mealLogId);
+              } catch (reason) {
+                if (isApiError(reason) && reason.status === 404) {
+                  return null;
+                }
+                throw reason;
+              }
+            }}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
 
-      }} />
+function IngredientRouteComposer({
+  shell,
+  queries,
+  mutations,
+  mealRecord,
+  ingredients,
+}: Pick<
+  AppWorkspaceRouteCompositionProps,
+  'shell' | 'queries' | 'mutations' | 'mealRecord' | 'ingredients'
+>) {
+  const { resultState } = mealRecord;
+
+  return (
+    <AppIngredientWorkspaceRoute
+      isPhoneViewport={shell.isPhoneViewport}
+      ingredients={queries.ingredients}
+      foods={queries.foods}
+      foodsReadError={queries.foodsQuery.isError && queries.foodsQuery.data === undefined}
+      onRetryFoodsRead={() => {
+        void queries.foodsQuery.refetch();
+      }}
+      ingredientsReadError={queries.ingredientsQuery.isError}
+      inventoryReadError={queries.inventoryQuery.isError || queries.inventoryStatesQuery.isError}
+      shoppingReadError={queries.shoppingQuery.isError}
+      onRetryWorkspaceRead={() => {
+        if (queries.ingredientsQuery.isError) void queries.ingredientsQuery.refetch();
+        if (queries.inventoryQuery.isError) void queries.inventoryQuery.refetch();
+        if (queries.inventoryStatesQuery.isError) void queries.inventoryStatesQuery.refetch();
+        if (queries.shoppingQuery.isError) void queries.shoppingQuery.refetch();
+      }}
+      inventoryItems={queries.inventoryItems}
+      inventoryStates={queries.inventoryStates}
+      shoppingItems={queries.shoppingItems}
+      doneShoppingTotalCount={queries.doneShoppingTotalCount}
+      hasMoreDoneShopping={queries.hasMoreDoneShopping}
+      isLoadingMoreDoneShopping={queries.isLoadingMoreDoneShopping}
+      loadMoreDoneShoppingError={queries.loadMoreDoneShoppingError}
+      onLoadMoreDoneShopping={queries.loadMoreDoneShopping}
+      recipes={queries.recipes}
+      recordMeal={(payload) => mutations.recordMealMutation.mutateAsync(payload)}
+      loadMealCandidates={mealRecord.loadMealCandidates}
+      onRecordSuccess={(response) => resultState.publishRecordResult(response)}
+      recordResult={resultState.result}
+      isRevertingRecord={resultState.isReverting}
+      isRatingRecord={resultState.isRating}
+      recordRevertError={resultState.revertError}
+      recordRateError={resultState.rateError}
+      onRevertRecord={() => void resultState.revert()}
+      onViewRecord={() => resultState.viewMeal()}
+      onRateRecord={(rating) => resultState.rate(rating)}
+      onDismissRecord={() => resultState.dismiss()}
+      isRecordingMeal={mutations.recordMealMutation.isPending}
+      openShoppingIntake={ingredients.openShoppingIntake}
+      openReconciliation={ingredients.openReconciliation}
+      openOperationHistory={ingredients.openOperationHistory}
+      operationBanner={
+        ingredients.recentBannerOperation ? (
+          <InventoryOperationBanner
+            operation={ingredients.recentBannerOperation}
+            busy={ingredients.inventoryRevertPending}
+            onView={(operationId) => ingredients.openOperationHistory(operationId)}
+            onRevert={(operationId) => {
+              void ingredients.handleRevertInventoryOperation(operationId);
+            }}
+            onOpenHistory={() => ingredients.openOperationHistory()}
+          />
+        ) : null
+      }
+      notificationCenter={shell.mobileNotificationCenter}
+      navigationRequest={ingredients.ingredientNavigationRequest}
+      onNavigationRequestConsumed={ingredients.consumeIngredientNavigationRequest}
+      createIngredient={(payload) => mutations.createIngredientMutation.mutateAsync(payload)}
+      updateIngredient={(ingredientId, payload) =>
+        mutations.updateIngredientMutation.mutateAsync({ ingredientId, payload })
+      }
+      transitionIngredientTrackingMode={(ingredientId, payload) =>
+        mutations.transitionIngredientTrackingModeMutation.mutateAsync({ ingredientId, payload })
+      }
+      archiveIngredient={(ingredientId, expectedRowVersion) =>
+        mutations.archiveIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion })
+      }
+      restoreIngredient={(ingredientId, expectedRowVersion) =>
+        mutations.restoreIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion })
+      }
+      isArchivingIngredient={
+        mutations.archiveIngredientMutation.isPending || mutations.restoreIngredientMutation.isPending
+      }
+      createInventory={(payload) => mutations.createInventoryMutation.mutateAsync(payload)}
+      upsertInventoryState={(ingredientId, payload) =>
+        mutations.upsertInventoryStateMutation.mutateAsync({ ingredientId, payload })
+      }
+      snoozeStateExpiryAlert={(ingredientId, payload) =>
+        mutations.snoozeStateExpiryAlertMutation.mutateAsync({ ingredientId, payload })
+      }
+      correctStateExpiryDate={(ingredientId, payload) =>
+        mutations.correctStateExpiryDateMutation.mutateAsync({ ingredientId, payload })
+      }
+      setInventoryStateAbsent={(ingredientId, payload) =>
+        mutations.setInventoryStateAbsentMutation.mutateAsync({ ingredientId, payload })
+      }
+      consumeInventory={(payload) => mutations.consumeInventoryMutation.mutateAsync(payload)}
+      disposeExpiredInventory={(payload) => mutations.disposeExpiredInventoryMutation.mutateAsync(payload)}
+      snoozeInventoryExpiryAlerts={(payload) => mutations.snoozeInventoryExpiryAlertsMutation.mutateAsync(payload)}
+      correctInventoryExpiryDate={(inventoryItemId, payload) =>
+        mutations.correctInventoryExpiryDateMutation.mutateAsync({ inventoryItemId, payload })
+      }
+      createShoppingItem={(payload) => mutations.createShoppingMutation.mutateAsync(payload)}
+      updateShoppingItem={(payload) => mutations.updateShoppingMutation.mutateAsync(payload)}
+      deleteShoppingItem={(itemId, expectedRowVersion) =>
+        mutations.deleteShoppingMutation.mutateAsync({ itemId, expectedRowVersion })
+      }
+      isCreatingIngredient={mutations.createIngredientMutation.isPending}
+      isUpdatingIngredient={mutations.updateIngredientMutation.isPending}
+      isCreatingInventory={
+        mutations.createInventoryMutation.isPending
+        || mutations.upsertInventoryStateMutation.isPending
+        || mutations.setInventoryStateAbsentMutation.isPending
+      }
+      isConsumingInventory={mutations.consumeInventoryMutation.isPending}
+      isDisposingExpiredInventory={
+        mutations.disposeExpiredInventoryMutation.isPending
+        || mutations.snoozeInventoryExpiryAlertsMutation.isPending
+        || mutations.correctInventoryExpiryDateMutation.isPending
+        || mutations.snoozeStateExpiryAlertMutation.isPending
+        || mutations.correctStateExpiryDateMutation.isPending
+        || mutations.setInventoryStateAbsentMutation.isPending
+      }
+      isCreatingShopping={mutations.createShoppingMutation.isPending}
+      isUpdatingShopping={
+        mutations.updateShoppingMutation.isPending || mutations.deleteShoppingMutation.isPending
+      }
+    />
+  );
+}
+
+function AiRouteComposer({
+  navigation,
+  session,
+  queries,
+  mutations,
+}: Pick<AppWorkspaceRouteCompositionProps, 'navigation' | 'session' | 'queries' | 'mutations'>) {
+  return (
+    <AppAiWorkspaceRoute
+      familyId={queries.family?.id ?? ''}
+      conversations={queries.aiConversations}
+      isLoading={queries.aiConversationsQuery.isLoading}
+      currentUser={session.user}
+      createFoodPlanItem={(payload) => mutations.createFoodPlanItemMutation.mutateAsync(payload)}
+      isCreatingFoodPlanItem={mutations.createFoodPlanItemMutation.isPending}
+      onBackHome={() => navigation.navigate({ workspace: 'home' })}
+      onNavigate={navigation.navigate}
+    />
+  );
+}
+
+function FamilyRouteComposer({
+  navigation,
+  shell,
+  session,
+  queries,
+  family,
+}: Pick<AppWorkspaceRouteCompositionProps, 'navigation' | 'shell' | 'session' | 'queries' | 'family'>) {
+  const { settings, viewModel } = family;
+
+  return (
+    <AppFamilyWorkspaceRoute
+      state={navigation.state}
+      isOwner={session.isOwner}
+      family={queries.family ?? null}
+      isFamilyLoading={queries.familyQuery.isLoading}
+      familyQueryError={queries.familyQuery.error}
+      onRetryFamily={() => {
+        void queries.familyQuery.refetch();
+      }}
+      members={queries.members}
+      currentUser={session.currentUser}
+      membership={session.membership}
+      familyHeroImageUrl={viewModel.familyHeroImageUrl}
+      familyStatCards={viewModel.familyStatCards}
+      currentUserRecentLogs={viewModel.currentUserRecentLogs}
+      familyOwnerMember={viewModel.familyOwnerMember}
+      activityQuery={family.familyActivityQuery}
+      activityPhase={viewModel.activityPhase}
+      isPhoneViewport={shell.isPhoneViewport}
+      notificationCenter={shell.mobileNotificationCenter}
+      overlayMode={settings.overlayMode}
+      editingMember={family.editingMember}
+      inviteForm={settings.inviteForm}
+      profileForm={settings.profileForm}
+      memberEditForm={settings.memberEditForm}
+      passwordForm={settings.passwordForm}
+      familyForm={settings.familyForm}
+      isCreatingMember={settings.isCreatingMember}
+      isUpdatingProfile={settings.isUpdatingProfile}
+      isUpdatingMember={settings.isUpdatingMember}
+      isMutatingMemberLifecycle={settings.isMutatingMemberLifecycle}
+      isUpdatingPassword={settings.isUpdatingPassword}
+      isUpdatingFamily={settings.isUpdatingFamily}
+      inviteFormError={settings.inviteFormError}
+      passwordFormError={settings.passwordFormError}
+      familyFormError={settings.familyFormError}
+      profileFormError={settings.profileFormError}
+      memberEditFormError={settings.memberEditFormError}
+      memberLifecycleError={settings.memberLifecycleError}
+      resetPasswordResult={settings.resetPasswordResult}
+      profileImageControls={settings.profileImageControls}
+      familyImageControls={settings.familyImageControls}
+      resolveAssetUrl={shell.resolveDashboardAssetUrl}
+      onOverlayChange={settings.setOverlayMode}
+      onNavigate={navigation.navigate}
+      onMemberEdit={settings.openMemberEdit}
+      onInviteFormChange={settings.setInviteForm}
+      onProfileFormChange={settings.setProfileForm}
+      onMemberEditFormChange={settings.setMemberEditForm}
+      onPasswordFormChange={settings.setPasswordForm}
+      onFamilyFormChange={settings.setFamilyForm}
+      onInviteSubmit={settings.submitInvite}
+      onProfileSubmit={settings.submitProfile}
+      onMemberEditSubmit={settings.submitMemberEdit}
+      onDisableMember={settings.disableMember}
+      onEnableMember={settings.enableMember}
+      onRemoveMember={settings.removeMember}
+      onTransferOwnership={settings.transferOwnership}
+      onResetMemberPassword={settings.resetMemberPassword}
+      onPasswordSubmit={settings.submitPassword}
+      onFamilySubmit={settings.submitFamily}
+      onLogout={shell.handleLogout}
+    />
+  );
+}
+
+export function AppWorkspaceRouteComposition(props: AppWorkspaceRouteCompositionProps) {
+  return (
+    <AppWorkspaceRouter
+      navigationState={props.navigation.state}
+      render={(route) => {
+        switch (route.workspace) {
+          case 'home':
+            return (
+              <HomeRouteComposer
+                navigation={props.navigation}
+                shell={props.shell}
+                queries={props.queries}
+                mutations={props.mutations}
+                mealRecord={props.mealRecord}
+                home={props.home}
+              />
+            );
+          case 'eat':
+            return (
+              <EatRouteComposer
+                navigation={props.navigation}
+                shell={props.shell}
+                session={props.session}
+                queries={props.queries}
+                mutations={props.mutations}
+                mealRecord={props.mealRecord}
+                eat={props.eat}
+              />
+            );
+          case 'ingredients':
+            return (
+              <IngredientRouteComposer
+                shell={props.shell}
+                queries={props.queries}
+                mutations={props.mutations}
+                mealRecord={props.mealRecord}
+                ingredients={props.ingredients}
+              />
+            );
+          case 'ai':
+            return (
+              <AiRouteComposer
+                navigation={props.navigation}
+                session={props.session}
+                queries={props.queries}
+                mutations={props.mutations}
+              />
+            );
+          case 'family':
+            return (
+              <FamilyRouteComposer
+                navigation={props.navigation}
+                shell={props.shell}
+                session={props.session}
+                queries={props.queries}
+                family={props.family}
+              />
+            );
+        }
+      }}
+    />
   );
 }

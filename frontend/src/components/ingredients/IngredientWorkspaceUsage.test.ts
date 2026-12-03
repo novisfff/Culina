@@ -355,13 +355,15 @@ describe('IngredientWorkspace ordinary presence restock', () => {
     const actionSource = readFileSync(resolve(__dirname, 'useIngredientActionState.ts'), 'utf8');
     const workspaceSource = readFileSync(sourcePath, 'utf8');
     const appSource = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8');
+    const compositionSource = readFileSync(resolve(__dirname, '../../app/AppWorkspaceRouteComposition.tsx'), 'utf8');
 
     expect(actionSource).toContain('upsertInventoryState');
     expect(actionSource).toContain("availability_level: 'sufficient'");
     expect(actionSource).toMatch(/if \(!tracksQuantity\)[\s\S]*upsertInventoryState/);
     expect(actionSource).toMatch(/else \{[\s\S]*createInventory/);
     expect(workspaceSource).toContain('upsertInventoryState: props.upsertInventoryState');
-    expect(appSource).toContain('upsertInventoryStateMutation');
-    expect(appSource).toContain('upsertInventoryState={(ingredientId, payload)');
+    expect(appSource).toContain('useAppMutations');
+    expect(compositionSource).toContain('upsertInventoryStateMutation');
+    expect(compositionSource).toContain('upsertInventoryState={(ingredientId, payload)');
   });
 });

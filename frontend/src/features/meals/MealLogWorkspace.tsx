@@ -235,28 +235,9 @@ export function MealLogWorkspace(props: Props) {
     (insightsStatus === 'success' && insightsList.length > 0);
   const showAsideRail = hasAnyMeals || hasVisibleMemory;
 
-  const desktopMemoryStrip = (
-    <MealMemoryStrip
-      insights={insightsList}
-      status={insightsStatus}
-      variant="rail"
-      heading="家庭饮食记忆"
-      onRetry={() => props.onRetryMealInsights?.()}
-    />
-  );
-
-  const mobileMemoryStrip = (
-    <MealMemoryStrip
-      insights={insightsList}
-      status={insightsStatus}
-      variant="strip"
-      onRetry={() => props.onRetryMealInsights?.()}
-    />
-  );
-
   const mealBreakdownOrder: Array<MealLog['meal_type']> = ['breakfast', 'lunch', 'dinner', 'snack'];
 
-  const desktopTimeline = (
+  const renderDesktopTimeline = () => (
     <main className="meal-log-desktop-view meal-log-center-page">
       <PageHeader
         variant="compact"
@@ -537,76 +518,91 @@ export function MealLogWorkspace(props: Props) {
           ) : null}
 
           <div className="meal-log-memory-slot" data-memory-slot="true">
-            {desktopMemoryStrip}
+            <MealMemoryStrip
+              insights={insightsList}
+              status={insightsStatus}
+              variant="rail"
+              heading="家庭饮食记忆"
+              onRetry={() => props.onRetryMealInsights?.()}
+            />
           </div>
         </aside>
       </div>
     </main>
   );
 
-  const resultMeal =
-    props.recordResult != null
-      ? props.recordResult.mealLog ??
-        props.recentMeals.find((meal) => meal.id === props.recordResult?.mealLogId) ??
-        null
-      : null;
-  const showResultInlineRating = Boolean(props.recordResult?.canRate && resultMeal);
+  const renderMobileTimeline = () => {
+    const resultMeal =
+      props.recordResult != null
+        ? props.recordResult.mealLog ??
+          props.recentMeals.find((meal) => meal.id === props.recordResult?.mealLogId) ??
+          null
+        : null;
+    const showResultInlineRating = Boolean(props.recordResult?.canRate && resultMeal);
 
-  const mobileTimeline = (
-    <MealLogMobileView
-      selectedMeal={activeModalMeal ?? viewModel.selectedMeal}
-      isDetailOpen={modalMode !== null}
-      groupedMeals={viewModel.groupedMeals}
-      totalMealCount={displayTotalMealCount}
-      todayMealCount={viewModel.todayMeals.length}
-      weekMealCount={viewModel.weekRecordCount}
-      hasAnyMeals={hasAnyMeals}
-      isLoadingMeals={props.isLoadingMeals}
-      mealLogsError={props.mealLogsError}
-      onRetryMealLogs={props.onRetryMealLogs}
-      hasMoreMeals={props.hasMoreMeals}
-      isLoadingMoreMeals={props.isLoadingMoreMeals}
-      loadMoreMealsError={props.loadMoreMealsError}
-      onLoadMoreMeals={props.onLoadMoreMeals}
-      onResetFilters={resetFilters}
-      searchQuery={searchQuery}
-      mealFilter={mealFilter}
-      foodsById={foodsById}
-      membersById={membersById}
-      onSelectMeal={setSelectedMealId}
-      onOpenMealRecord={openMealRecord}
-      onBackHome={props.onBackHome}
-      onSearchChange={setSearchQuery}
-      onMealFilterChange={setMealFilter}
-      onRecordMeal={props.onRecordMeal}
-      notificationCenter={props.notificationCenter}
-      resultBar={resultBar}
-      memoryStrip={mobileMemoryStrip}
-      inlineRatingMeal={showResultInlineRating ? resultMeal : null}
-      isUpdatingMeal={props.isUpdatingMeal}
-      inlineRateError={inlineRateError}
-      onInlineRate={
-        resultMeal
-          ? async (payload) => {
-              setInlineRateError(null);
-              try {
-                await props.updateMealLog(resultMeal.id, payload);
-              } catch (reason) {
-                setInlineRateError(
-                  reason instanceof Error ? reason.message : '评分失败，请重试',
-                );
-                throw reason;
+    return (
+      <MealLogMobileView
+        selectedMeal={activeModalMeal ?? viewModel.selectedMeal}
+        isDetailOpen={modalMode !== null}
+        groupedMeals={viewModel.groupedMeals}
+        totalMealCount={displayTotalMealCount}
+        todayMealCount={viewModel.todayMeals.length}
+        weekMealCount={viewModel.weekRecordCount}
+        hasAnyMeals={hasAnyMeals}
+        isLoadingMeals={props.isLoadingMeals}
+        mealLogsError={props.mealLogsError}
+        onRetryMealLogs={props.onRetryMealLogs}
+        hasMoreMeals={props.hasMoreMeals}
+        isLoadingMoreMeals={props.isLoadingMoreMeals}
+        loadMoreMealsError={props.loadMoreMealsError}
+        onLoadMoreMeals={props.onLoadMoreMeals}
+        onResetFilters={resetFilters}
+        searchQuery={searchQuery}
+        mealFilter={mealFilter}
+        foodsById={foodsById}
+        membersById={membersById}
+        onSelectMeal={setSelectedMealId}
+        onOpenMealRecord={openMealRecord}
+        onBackHome={props.onBackHome}
+        onSearchChange={setSearchQuery}
+        onMealFilterChange={setMealFilter}
+        onRecordMeal={props.onRecordMeal}
+        notificationCenter={props.notificationCenter}
+        resultBar={resultBar}
+        memoryStrip={
+          <MealMemoryStrip
+            insights={insightsList}
+            status={insightsStatus}
+            variant="strip"
+            onRetry={() => props.onRetryMealInsights?.()}
+          />
+        }
+        inlineRatingMeal={showResultInlineRating ? resultMeal : null}
+        isUpdatingMeal={props.isUpdatingMeal}
+        inlineRateError={inlineRateError}
+        onInlineRate={
+          resultMeal
+            ? async (payload) => {
+                setInlineRateError(null);
+                try {
+                  await props.updateMealLog(resultMeal.id, payload);
+                } catch (reason) {
+                  setInlineRateError(
+                    reason instanceof Error ? reason.message : '评分失败，请重试',
+                  );
+                  throw reason;
+                }
               }
-            }
-          : undefined
-      }
-    />
-  );
+            : undefined
+        }
+      />
+    );
+  };
 
   return (
     <>
       <MealHistorySurface mode="timeline" meal={viewModel.selectedMeal}>
-        {props.isPhoneViewport ? mobileTimeline : desktopTimeline}
+        {props.isPhoneViewport ? renderMobileTimeline() : renderDesktopTimeline()}
       </MealHistorySurface>
 
       {modalMode === 'detail' && activeModalMeal ? (

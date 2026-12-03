@@ -65,7 +65,11 @@ function renderNotificationCenter(props: Parameters<typeof AppNotificationCenter
   return container;
 }
 
-function renderAppShell(children: React.ReactNode, activeTab: PrimaryTabKey = 'home') {
+function renderAppShell(
+  children: React.ReactNode,
+  activeTab: PrimaryTabKey = 'home',
+  isPhoneViewport = false,
+) {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -73,6 +77,7 @@ function renderAppShell(children: React.ReactNode, activeTab: PrimaryTabKey = 'h
     root?.render(
       <AppShell
         activeTab={activeTab}
+        isPhoneViewport={isPhoneViewport}
         sidebarCollapsed={false}
         familyName="今天家"
         familyMotto="好好吃饭"
@@ -340,17 +345,38 @@ describe('groupAppNotifications', () => {
 });
 
 describe('AppShell primary navigation', () => {
-  it('keeps the desktop information order and centers AI on mobile', () => {
-    renderAppShell(<div>内容</div>, 'eat');
-    const desktopExpected = ['首页', '吃什么', '食材', 'AI', '家庭'];
-    for (const name of ['侧边导航', '底部导航']) {
-      const expected = name === '底部导航' ? ['首页', '吃什么', 'AI', '食材', '家庭'] : desktopExpected;
-      const navigation = within(screen.getByRole('navigation', { name }));
-      const buttons = navigation.getAllByRole('button');
-      expect(buttons.map((node) => node.textContent?.trim())).toEqual(expected);
-    }
+  it('mounts only desktop sidebar navigation on desktop viewports', () => {
+    renderAppShell(<div>内容</div>, 'eat', false);
+    const sidebar = within(screen.getByRole('navigation', { name: '侧边导航' }));
+    expect(sidebar.getAllByRole('button').map((node) => node.textContent?.trim())).toEqual([
+      '首页',
+      '吃什么',
+      '食材',
+      'AI',
+      '家庭',
+    ]);
+    expect(screen.queryByRole('navigation', { name: '底部导航' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '菜谱' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '记录' })).not.toBeInTheDocument();
+  });
+
+  it('mounts only mobile bottom navigation with AI centered on phone viewports', () => {
+    renderAppShell(<div>内容</div>, 'eat', true);
+    const bottomNav = within(screen.getByRole('navigation', { name: '底部导航' }));
+    expect(bottomNav.getAllByRole('button').map((node) => node.textContent?.trim())).toEqual([
+      '首页',
+      '吃什么',
+      'AI',
+      '食材',
+      '家庭',
+    ]);
+    expect(screen.queryByRole('navigation', { name: '侧边导航' })).not.toBeInTheDocument();
+  });
+
+  it('omits both sidebar and mobile bottom navigation on phone AI workspace', () => {
+    renderAppShell(<div>AI 内容</div>, 'ai', true);
+    expect(screen.queryByRole('navigation', { name: '侧边导航' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: '底部导航' })).not.toBeInTheDocument();
   });
 });
 

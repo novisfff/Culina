@@ -1843,15 +1843,6 @@
   overflow: hidden;
 }
 
-.recipe-cook-mobile-nav,
-.recipe-cook-status-mobile {
-  display: none;
-}
-
-.recipe-cook-side-panel > .recipe-cook-status-mobile {
-  display: none;
-}
-
 .recipe-cook-header,
 .recipe-cook-status-card,
 .recipe-cook-step-stage,
@@ -2381,10 +2372,6 @@
 
 .recipe-cook-step-actions button:last-child {
   box-shadow: 0 4px 14px rgba(210, 107, 51, 0.2);
-}
-
-.recipe-cook-step-actions.mobile-only-actions {
-  display: none;
 }
 
 /* Sidebar panel */
