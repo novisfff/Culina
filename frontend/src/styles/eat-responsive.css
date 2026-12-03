@@ -45,26 +45,6 @@
     font-size: var(--text-lg);
   }
 
-  .workspace-overlay-root.eat-cook-confirm-root .workspace-modal.eat-cook-confirm-modal > .workspace-overlay-head > .workspace-overlay-close {
-    width: var(--tap-min);
-    min-width: var(--tap-min);
-    max-width: var(--tap-min);
-    height: var(--tap-min);
-    min-height: var(--tap-min);
-    max-height: var(--tap-min);
-    border: 1px solid var(--line-soft);
-    border-radius: 50%;
-    aspect-ratio: 1;
-  }
-
-  .workspace-overlay-root.eat-cook-confirm-root .workspace-modal.eat-cook-confirm-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon {
-    display: grid;
-  }
-
-  .workspace-overlay-root.eat-cook-confirm-root .workspace-modal.eat-cook-confirm-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label {
-    display: none;
-  }
-
   .workspace-overlay-root.eat-cook-confirm-root .workspace-modal.eat-cook-confirm-modal > .workspace-overlay-body {
     padding: 0 20px 18px;
   }

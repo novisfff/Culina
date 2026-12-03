@@ -755,10 +755,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0 12px;
-    border: 1px solid var(--line-soft);
+    gap: 6px;
+    padding: 0 14px;
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
-    background: var(--surface-warm);
+    background: var(--surface);
     color: var(--text-soft);
     font: inherit;
     font-size: var(--text-meta);
@@ -766,12 +767,30 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    box-shadow: 0 1px 3px rgba(74, 54, 40, 0.045);
+    transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
 
   .mobile-food-library-card .mobile-food-card-actions .mobile-food-primary {
-    border-color: var(--accent-line);
-    background: linear-gradient(180deg, #fff5ed 0%, var(--accent-soft) 100%);
+    border-color: rgba(210, 107, 51, 0.34);
+    background: linear-gradient(180deg, #fffaf6 0%, #fcefe4 100%);
     color: var(--accent-strong);
+    letter-spacing: 0.01em;
+    box-shadow:
+      0 2px 6px rgba(179, 81, 34, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  }
+
+  .mobile-food-library-card .mobile-food-card-actions .mobile-food-primary svg {
+    width: 17px;
+    height: 17px;
+    flex: 0 0 auto;
+    color: var(--accent);
+  }
+
+  .mobile-food-library-card .mobile-food-card-actions .mobile-food-primary:active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
     box-shadow: none;
   }
 
@@ -780,7 +799,12 @@
     width: var(--tap-min);
     height: var(--tap-min);
     padding: 0;
-    background: var(--surface);
+    background: var(--surface-3);
+  }
+
+  .mobile-food-library-card .mobile-food-card-actions .mobile-food-plan-action:active,
+  .mobile-food-library-card .mobile-food-card-actions .mobile-food-shopping-action:active {
+    background: var(--surface-muted);
   }
 
   .mobile-food-search-error,

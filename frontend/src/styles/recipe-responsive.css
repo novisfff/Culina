@@ -1361,24 +1361,6 @@
     white-space: nowrap;
   }
 
-  .recipe-workspace-overlay-root .recipe-shopping-modal.workspace-modal > .workspace-overlay-head > .workspace-overlay-close {
-    width: var(--tap-min);
-    min-width: var(--tap-min);
-    max-width: var(--tap-min);
-    height: var(--tap-min);
-    min-height: var(--tap-min);
-    max-height: var(--tap-min);
-    border-radius: 50%;
-  }
-
-  .recipe-workspace-overlay-root .recipe-shopping-modal .workspace-overlay-close-icon {
-    display: grid;
-  }
-
-  .recipe-workspace-overlay-root .recipe-shopping-modal .workspace-overlay-close-label {
-    display: none;
-  }
-
   .recipe-workspace-overlay-root .recipe-shopping-modal.workspace-modal > .workspace-overlay-body {
     padding: 10px 16px 12px;
   }

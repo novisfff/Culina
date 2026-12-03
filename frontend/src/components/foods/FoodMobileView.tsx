@@ -398,7 +398,8 @@ export function FoodMobileView(props: {
                       disabled={props.isQuickAdding}
                       onClick={() => props.onHandleFoodCardPrimaryAction(food, props.getDefaultMealType(food))}
                     >
-                      {props.getFoodCardPrimaryActionLabel(food)}
+                      <FoodUiIcon name={food.type === 'selfMade' && food.recipe_id ? 'cloche' : 'bowl'} />
+                      <span>{props.getFoodCardPrimaryActionLabel(food)}</span>
                     </button>
                     <button
                       className="mobile-food-plan-action"

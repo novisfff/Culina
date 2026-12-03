@@ -479,6 +479,13 @@
     display: none;
   }
 
+  .recipe-plan-modal .recipe-plan-form-row,
+  .food-plan-modal .recipe-plan-form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
   .recipe-plan-date-strip {
     grid-auto-columns: 66px;
     gap: 6px;
@@ -488,11 +495,30 @@
     scroll-snap-type: x proximity;
   }
 
+  .food-plan-modal .food-plan-date-strip {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-auto-columns: unset;
+    grid-auto-flow: row;
+    gap: 4px;
+    padding: 6px;
+    overflow-x: hidden;
+  }
+
   .recipe-plan-date-strip button {
     min-width: 66px;
     min-height: 40px;
     border-radius: 12px;
     scroll-snap-align: start;
+  }
+
+  .food-plan-modal .food-plan-date-strip button,
+  .food-plan-modal .food-plan-date-strip button:hover:not(:disabled),
+  .food-plan-modal .food-plan-date-strip button.active {
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 2px;
+    border-radius: var(--radius-xs);
+    transform: none;
   }
 
   .recipe-plan-date-strip button span {
@@ -501,6 +527,10 @@
 
   .recipe-plan-date-strip button strong {
     font-size: 14px;
+  }
+
+  .food-plan-modal .food-plan-date-strip button strong {
+    font-size: var(--text-xs);
   }
 
   .recipe-plan-selected-cover,
@@ -519,12 +549,25 @@
       #fffaf5;
   }
 
+  .food-plan-modal .recipe-plan-meal-segment {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    padding: 6px;
+    border-radius: var(--radius-sm);
+  }
+
   .recipe-plan-meal-segment button {
     min-height: 48px;
     border: 1px solid rgba(226, 205, 189, 0.6);
     border-radius: 15px;
     background: rgba(255, 255, 255, 0.68);
     font-size: 0.92rem;
+  }
+
+  .food-plan-modal .recipe-plan-meal-segment button {
+    min-height: var(--tap-min);
+    border-radius: var(--radius-xs);
+    font-size: var(--text-sm);
   }
 
   .recipe-plan-meal-segment button.active {
@@ -3843,50 +3886,36 @@
   align-items: center;
 }
 
+.recipe-shopping-custom-section {
+  overflow: visible;
+}
+
+.recipe-shopping-custom-section .ui-searchable-resource-select-list.is-popover {
+  top: auto;
+  bottom: calc(100% + 6px);
+  max-height: 220px;
+  z-index: 20;
+}
+
 .recipe-shopping-custom-quantity {
-  display: grid;
-  grid-template-columns: 42px minmax(48px, 1fr) 42px;
-  align-items: center;
+  min-width: 0;
+}
+
+.recipe-shopping-custom-quantity .ui-quantity-unit-control-group {
   min-height: 52px;
-  padding: 4px;
-  border: 1px solid rgba(92, 67, 48, 0.14);
-  border-radius: 14px;
-  background: #fff;
+  border-radius: var(--radius-sm);
 }
 
-.recipe-shopping-custom-quantity button {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  border: 0;
-  border-radius: 12px;
-  background: #fbfaf8;
-  color: #3d2a22;
-  cursor: pointer;
+.recipe-shopping-custom-quantity .ui-quantity-unit-number input,
+.recipe-shopping-custom-quantity .ui-quantity-unit-select .ui-dropdown-select-trigger {
+  height: 50px;
+  min-height: 50px;
 }
 
-.recipe-shopping-custom-quantity .recipe-ui-icon,
 .recipe-shopping-candidate-row button .recipe-ui-icon {
   width: 16px;
   height: 16px;
   stroke-width: 2.4;
-}
-
-.recipe-shopping-custom-quantity input {
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: #342019;
-  font-size: 1rem;
-  font-weight: 760;
-  text-align: center;
-  outline: none;
-}
-
-.recipe-shopping-custom-quantity:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 
 .recipe-shopping-presence-control {
@@ -3994,7 +4023,13 @@
 }
 
 .recipe-shopping-custom-row {
-  grid-template-columns: minmax(0, 1fr) 122px 118px 92px;
+  grid-template-columns: minmax(0, 1fr) minmax(176px, 210px) 92px;
+  align-items: center;
+}
+
+.recipe-shopping-custom-row .ui-search-field {
+  min-height: 52px;
+  border-radius: var(--radius-sm);
 }
 
 .recipe-shopping-add-button {
@@ -4198,10 +4233,6 @@
     min-height: 48px;
   }
 
-  .recipe-shopping-custom-quantity button {
-    width: 34px;
-    height: 34px;
-  }
   .recipe-shopping-delete-button {
     grid-column: auto;
     align-self: end;
@@ -4252,14 +4283,31 @@
   }
 
   .recipe-shopping-custom-row {
+    grid-template-columns: minmax(0, 1fr) 92px;
     gap: 8px;
+    align-items: center;
   }
 
-  .recipe-shopping-custom-quantity,
-  .recipe-shopping-add-button {
-    min-height: 48px;
-    border-radius: 14px;
+  .recipe-shopping-custom-row > .ui-searchable-resource-select {
+    grid-column: 1 / -1;
   }
+
+  .recipe-shopping-custom-quantity .ui-quantity-unit-control-group {
+    min-height: var(--control-height-touch);
+    border-radius: var(--radius-sm);
+  }
+
+  .recipe-shopping-custom-quantity .ui-quantity-unit-number input,
+  .recipe-shopping-custom-quantity .ui-quantity-unit-select .ui-dropdown-select-trigger {
+    height: 46px;
+    min-height: 46px;
+  }
+
+  .recipe-shopping-add-button {
+    min-height: var(--control-height-touch);
+    border-radius: var(--radius-sm);
+  }
+
   .recipe-shopping-custom-row > .recipe-shopping-add-button {
     width: 100%;
   }

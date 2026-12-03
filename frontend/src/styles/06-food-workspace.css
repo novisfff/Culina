@@ -1014,18 +1014,20 @@
   padding-inline: 10px;
   gap: 6px;
   overflow: hidden;
-  border: 1px solid var(--accent-line);
+  border: 1px solid rgba(210, 107, 51, 0.34);
   border-radius: var(--radius-xs);
-  background: var(--accent-soft);
+  background: linear-gradient(180deg, #fffaf6 0%, #fcefe4 100%);
   color: var(--accent-strong);
   font-size: var(--text-sm);
   font-weight: 700;
-  box-shadow: none;
+  box-shadow:
+    0 2px 6px rgba(179, 81, 34, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 .food-card-actions .food-card-primary-action:hover:not(:disabled) {
-  border-color: rgba(210, 107, 51, 0.38);
-  background: #f9ded0;
+  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent-strong);
 }
 
