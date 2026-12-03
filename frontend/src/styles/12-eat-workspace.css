@@ -108,6 +108,32 @@
   min-width: 0;
 }
 
+.eat-recipe-overlay-modal.workspace-modal {
+  --workspace-modal-width: 820px;
+  width: min(820px, calc(100vw - 24px));
+}
+
+.eat-recipe-overlay-modal .eat-recipe-task-body {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  max-height: none;
+  overflow: visible;
+}
+
+.eat-recipe-task-body .recipe-editor-workbench {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.eat-recipe-task-body .recipe-editor-side-column {
+  position: static;
+}
+
+.eat-recipe-task-body .recipe-editor-basic-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .eat-task-relation-copy {
   margin: 0;
   color: var(--text-soft);

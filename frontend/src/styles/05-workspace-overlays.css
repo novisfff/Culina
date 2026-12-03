@@ -1259,33 +1259,6 @@
     height: auto;
   }
 
-  .recipe-workspace-cook-mode .recipe-cook-timer-actions button {
-    min-height: 30px;
-    padding: 0 8px;
-    border-radius: 10px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel {
-    height: 128px;
-    padding: 39px 5px;
-    border-radius: 15px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button {
-    min-height: 30px;
-    border-radius: 10px;
-    font-size: 1rem;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button.selected {
-    font-size: 1.28rem;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-separator {
-    padding-bottom: 43px;
-    font-size: 1.65rem;
-  }
-
   .recipe-workspace-cook-mode .recipe-cook-time-picker-preview {
     padding: 7px 10px;
     border-radius: 12px;
@@ -1323,7 +1296,7 @@
   }
 
   .recipe-workspace-cook-mode .recipe-cook-header {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 8px 12px;
   }
 
@@ -1335,11 +1308,6 @@
 
   .recipe-workspace-cook-mode .recipe-cook-header-progress {
     grid-column: 3;
-    grid-row: 1;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-header > button:last-child {
-    grid-column: 4;
     grid-row: 1;
   }
 
@@ -1567,35 +1535,8 @@
     padding: 8px;
   }
 
-  .recipe-workspace-cook-mode .recipe-cook-timer-actions button {
-    min-height: 30px;
-    padding: 0 9px;
-    border-radius: 10px;
-  }
-
   .recipe-workspace-cook-mode .recipe-cook-time-picker {
     gap: 8px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel {
-    height: 110px;
-    padding: 32px 4px;
-    border-radius: 14px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button {
-    min-height: 28px;
-    border-radius: 9px;
-    font-size: 0.9rem;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button.selected {
-    font-size: 1.12rem;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-separator {
-    padding-bottom: 36px;
-    font-size: 1.45rem;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-time-picker-preview {
@@ -1779,45 +1720,12 @@
     font-size: 0.58rem;
   }
 
-  .recipe-workspace-cook-mode .recipe-cook-timer-actions button {
-    min-height: 27px;
-    gap: 4px;
-    padding: 0 6px;
-    border-radius: 9px;
-    font-size: 0.74rem;
-  }
-
   .recipe-workspace-cook-mode .recipe-cook-time-picker-shell {
-    gap: 5px;
+    gap: 6px;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-time-picker-column {
     gap: 4px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-column > span {
-    font-size: 0.66rem;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel {
-    height: 84px;
-    padding: 24px 3px;
-    border-radius: 11px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button {
-    min-height: 24px;
-    border-radius: 8px;
-    font-size: 0.78rem;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button.selected {
-    font-size: 0.98rem;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-separator {
-    padding-bottom: 27px;
-    font-size: 1.2rem;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-time-picker-preview {
@@ -1868,19 +1776,6 @@
 
   .recipe-workspace-cook-mode .recipe-cook-timer-card {
     height: auto;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel {
-    height: 70px;
-    padding: 19px 3px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button {
-    min-height: 22px;
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-separator {
-    padding-bottom: 21px;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-time-picker-preview {
@@ -2466,31 +2361,6 @@
     min-height: 0;
   }
 
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-column > span {
-    font-size: clamp(0.64rem, 0.68vw, 0.76rem);
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel {
-    height: clamp(76px, 15vh, 128px);
-    padding: clamp(20px, 4vh, 38px) 4px;
-    border-radius: clamp(10px, 0.9vw, 15px);
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button {
-    min-height: clamp(22px, 3.5vh, 30px);
-    border-radius: clamp(8px, 0.7vw, 10px);
-    font-size: clamp(0.78rem, 0.9vw, 1rem);
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-wheel button.selected {
-    font-size: clamp(0.96rem, 1.12vw, 1.25rem);
-  }
-
-  .recipe-workspace-cook-mode .recipe-cook-time-picker-separator {
-    padding-bottom: clamp(24px, 5vh, 42px);
-    font-size: clamp(1.1rem, 1.45vw, 1.65rem);
-  }
-
   .recipe-workspace-cook-mode .recipe-cook-time-picker-preview {
     padding: clamp(4px, 0.6vh, 7px) clamp(7px, 0.75vw, 10px);
     border-radius: 10px;
@@ -2693,106 +2563,10 @@
   }
 }
 
-.recipe-create-button {
-  min-height: 42px;
-  padding: 0 20px;
-  border-radius: 14px;
-}
-
-.recipe-filter-shell {
-  gap: 12px;
-  padding: 14px 18px 16px;
-  border-radius: 24px;
-}
-
-.recipe-search-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 126px 152px;
-  align-items: center;
-  gap: 10px;
-}
-
-
-
-@media (max-width: 1050px) {
-  .recipe-search-row {
-    grid-template-columns: minmax(0, 1fr) 116px 140px;
-    gap: 10px;
-  }
-}
-
-.recipe-filter-row {
-  gap: 12px;
-  padding-top: 3px;
-}
-
-.recipe-plan-range {
-  gap: 9px;
-  font-size: 0.86rem;
-}
-
-.recipe-plan-form {
-  gap: 12px;
-  padding: 0;
-  background: transparent;
-}
-
-.recipe-plan-form .text-input,
 .recipe-plan-form-row .text-input {
   min-height: 44px;
   border-radius: 10px;
   background: #fff;
-}
-
-.recipe-plan-form .solid-button {
-  min-height: 46px;
-  margin-top: 4px;
-  border-radius: 10px;
-  background: var(--brand-button-bg);
-}
-
-.recipe-plan-week {
-  gap: 6px;
-  padding-top: 4px;
-}
-
-.recipe-plan-day {
-  grid-template-columns: 42px minmax(0, 1fr);
-  gap: 8px;
-  min-height: 30px;
-}
-
-.recipe-plan-day-head {
-  min-width: 34px;
-  padding: 4px 6px;
-  background: #faf8f6;
-}
-
-.recipe-plan-day-head strong {
-  font-size: 0.78rem;
-}
-
-.recipe-plan-empty-row,
-.recipe-plan-item {
-  min-height: 30px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  color: #aaa098;
-  font-size: 0.82rem;
-  background: #fff;
-}
-
-.recipe-plan-collapsed-note {
-  display: none;
-}
-
-
-
-@media (max-width: 767px) {
-  .recipe-search-row {
-    grid-template-columns: 1fr;
-  }
-
 }
 
 .recipe-scene-modal.workspace-modal {
@@ -4948,7 +4722,8 @@
   }
 
   .workspace-overlay-root :is(.workspace-modal, .workspace-drawer) > .workspace-overlay-footer .ui-form-actions[data-primary-placement="before-extra"] .ui-form-actions-row > :is(.ui-form-actions-primary, button:nth-of-type(2):nth-last-of-type(1)),
-  .workspace-overlay-root .workspace-modal.food-editor-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary {
+  .workspace-overlay-root .workspace-modal.food-editor-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary,
+  .workspace-overlay-root .workspace-modal.recipe-cook-finish-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary {
     grid-column: 1 / -1;
   }
 

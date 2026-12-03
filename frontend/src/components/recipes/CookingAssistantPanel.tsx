@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import type {
   CookRecipePreviewResponse,
   RecipeStep,
@@ -6,8 +6,8 @@ import type {
 import type {
   AiResultCard,
 } from '../../api/types';
-import { ActionButton } from '../ui-kit';
-import { RecipeUiIcon } from './RecipeWorkspaceCards';
+import { resolveAssetUrl } from '../../lib/assets';
+import { ActionButton, ConfirmDialog } from '../ui-kit';
 import { DashboardIcon } from '../../app/shellIcons';
 import { AiVoiceInputButton } from '../ai/AiVoiceInputButton';
 import { useAiThreadAutoScroll } from '../ai/useAiThreadAutoScroll';
@@ -90,7 +90,6 @@ export function CookingAssistantPanel({
 }: CookingAssistantPanelProps) {
   const assistantState = useCookingAssistantState();
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
-  const [pendingVoiceSend, setPendingVoiceSend] = useState('');
   const playback = useVoicePlayback();
   const playbackStreamOptionsRef = useRef({ sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
   const recordBackendAudioTrace = useCallback((event: { stage: string; elapsed_ms?: number; [key: string]: unknown }) => {
@@ -98,7 +97,7 @@ export function CookingAssistantPanel({
     const traceStage = stage.startsWith('backend_') || stage.startsWith('tts_') ? stage : `backend_${stage}`;
     playback.recordTrace(traceStage, details);
   }, [playback]);
-  const pendingVoiceSendTimerRef = useRef<number | null>(null);
+  const avatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
 
   const [voiceInputStatus, setVoiceInputStatus] = useState<'idle' | 'recording' | 'recognizing'>('idle');
   const shouldSendImmediatelyRef = useRef(false);
@@ -186,7 +185,6 @@ export function CookingAssistantPanel({
 
   function submitMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    cancelPendingVoiceSend();
     if (isVoiceRecording) {
       shouldSendImmediatelyRef.current = true;
       voiceButtonRef.current?.click();
@@ -203,43 +201,11 @@ export function CookingAssistantPanel({
   }
 
   function handleUserMessage(message: string) {
-    cancelPendingVoiceSend();
     assistantState.clearTransientNotice();
     assistantState.openPanel();
     playback.stop();
     void assistant.sendMessage(message);
   }
-
-  function cancelPendingVoiceSend() {
-    if (pendingVoiceSendTimerRef.current !== null) {
-      window.clearTimeout(pendingVoiceSendTimerRef.current);
-      pendingVoiceSendTimerRef.current = null;
-    }
-    setPendingVoiceSend('');
-  }
-
-  function queueVoiceSend(text: string) {
-    const transcript = text.trim();
-    if (!transcript) return;
-    cancelPendingVoiceSend();
-    assistantState.clearTransientNotice();
-    assistantState.openPanel();
-    playback.stop();
-    setPendingVoiceSend(transcript);
-    pendingVoiceSendTimerRef.current = window.setTimeout(() => {
-      pendingVoiceSendTimerRef.current = null;
-      setPendingVoiceSend('');
-      void assistant.sendMessage(transcript);
-    }, 1000);
-  }
-
-  useEffect(() => () => {
-    if (pendingVoiceSendTimerRef.current !== null) {
-      window.clearTimeout(pendingVoiceSendTimerRef.current);
-      pendingVoiceSendTimerRef.current = null;
-    }
-  }, []);
-
 
   function confirmPendingAction() {
     if (!assistantState.pendingActionCard) return;
@@ -279,6 +245,8 @@ export function CookingAssistantPanel({
     assistantState.isFloatingDragging ? 'dragging' : '',
   ].filter(Boolean).join(' ');
 
+  const isPanelHidden = !assistantState.isOpen || assistantState.isClosing;
+
   return (
     <section ref={assistantState.floatingRef} className={assistantClassName} aria-label="小灶">
       <button
@@ -295,14 +263,18 @@ export function CookingAssistantPanel({
           }
           assistantState.togglePanel();
         }}
-        aria-expanded={assistantState.isOpen && !assistantState.isClosing}
+        aria-expanded={!isPanelHidden}
       >
-        <span><img src="/assets/ai-tab-chef-bot-active.webp" alt="小灶头像" draggable={false} /></span>
+        <span><img src={avatarSrc} alt="小灶头像" draggable={false} /></span>
         <strong>问小灶</strong>
         {assistant.isSending ? <small className="busy">回复中</small> : null}
       </button>
 
-      <div className="recipe-cook-ai-panel" aria-hidden={!assistantState.isOpen || assistantState.isClosing}>
+      <div
+        className="recipe-cook-ai-panel"
+        aria-hidden={isPanelHidden}
+        {...(isPanelHidden ? { inert: '' } as Record<string, string> : {})}
+      >
         <div
           className="recipe-cook-ai-drag-bar"
           onPointerDown={(event) => {
@@ -316,11 +288,11 @@ export function CookingAssistantPanel({
         />
         <div className="recipe-cook-ai-head">
           <div className="recipe-cook-ai-head-logo">
-            <img src="/assets/ai-tab-chef-bot-active.webp" alt="小灶头像" draggable={false} />
+            <img src={avatarSrc} alt="小灶头像" draggable={false} />
           </div>
           <div className="recipe-cook-ai-head-copy">
             <span>小灶</span>
-            <strong>{assistant.progressText || '可以问步骤、食材和计时'}</strong>
+            <strong role="status" aria-live="polite">{assistant.progressText || '可以问步骤、食材和计时'}</strong>
           </div>
           <div className="recipe-cook-ai-head-actions">
             <button
@@ -351,29 +323,7 @@ export function CookingAssistantPanel({
           </div>
         </div>
 
-        {clearConfirmOpen ? (
-          <div className="recipe-cook-ai-clear-confirm" role="dialog" aria-modal="true" aria-labelledby="recipe-cook-ai-clear-title">
-            <div className="recipe-cook-ai-clear-card">
-              <span className="recipe-cook-ai-clear-icon" aria-hidden="true">
-                <DashboardIcon name="clear" />
-              </span>
-              <div className="recipe-cook-ai-clear-copy">
-                <strong id="recipe-cook-ai-clear-title">清除小灶对话？</strong>
-                <span>只会清空这次做菜里的聊天记录，不影响步骤、计时器和做菜进度。</span>
-              </div>
-              <div className="recipe-cook-ai-clear-actions">
-                <button className="recipe-cook-ai-clear-secondary" type="button" onClick={() => setClearConfirmOpen(false)}>
-                  先留着
-                </button>
-                <button className="recipe-cook-ai-clear-primary" type="button" onClick={confirmClearConversation}>
-                  清除
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        <div className="recipe-cook-ai-messages" ref={messagesAutoScroll.threadScrollRef} aria-live="polite">
+        <div className="recipe-cook-ai-messages" ref={messagesAutoScroll.threadScrollRef}>
           {assistant.messages.map((message) => {
             if (message.role === 'system') {
               const lines = message.text.split('\n');
@@ -451,20 +401,13 @@ export function CookingAssistantPanel({
           ) : null}
 
           {assistantState.confirmationNotice ? (
-            <div className="recipe-cook-ai-confirm-note">{assistantState.confirmationNotice}</div>
-          ) : null}
-
-          {pendingVoiceSend ? (
-            <div className="recipe-cook-ai-voice-pending" role="status" aria-live="polite">
-              <span>识别到：{pendingVoiceSend}</span>
-              <button type="button" onClick={cancelPendingVoiceSend}>取消</button>
-            </div>
+            <div className="recipe-cook-ai-confirm-note" role="status" aria-live="polite">{assistantState.confirmationNotice}</div>
           ) : null}
 
           {hasTtsDegradationNotice ? (
             <ModelUsageDegradationNotice capability="tts" code={playback.errorCode} />
           ) : playback.error ? (
-            <div className="recipe-cook-ai-confirm-note">{playback.error}</div>
+            <div className="recipe-cook-ai-confirm-note" role="status" aria-live="polite">{playback.error}</div>
           ) : null}
 
           {assistant.cancellationError ? (
@@ -478,6 +421,7 @@ export function CookingAssistantPanel({
               value={assistantState.draftMessage}
               onChange={(event) => assistantState.setDraftMessage(event.target.value)}
               placeholder="问这一步、食材或计时…"
+              aria-label="向小灶提问"
               disabled={assistant.isSending || isCancellationInFlight}
             />
             <AiVoiceInputButton
@@ -505,13 +449,31 @@ export function CookingAssistantPanel({
                 <DashboardIcon name="x" />
               </button>
             ) : (
-              <button className="recipe-cook-ai-send-btn" type="submit" disabled={!isVoiceRecording && !isVoiceRecognizing && !assistantState.draftMessage.trim()} title="发送">
+              <button
+                className="recipe-cook-ai-send-btn"
+                type="submit"
+                disabled={!isVoiceRecording && !isVoiceRecognizing && !assistantState.draftMessage.trim()}
+                aria-label="发送给小灶"
+                title="发送"
+              >
                 <DashboardIcon name="chevron" />
               </button>
             )}
           </form>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={clearConfirmOpen}
+        title="清除小灶对话？"
+        description="只会清空这次做菜里的聊天记录，不影响步骤、计时器和做菜进度。"
+        confirmLabel="清除"
+        cancelLabel="先留着"
+        tone="danger"
+        onCancel={() => setClearConfirmOpen(false)}
+        onClose={() => setClearConfirmOpen(false)}
+        onConfirm={confirmClearConversation}
+      />
     </section>
   );
 }
