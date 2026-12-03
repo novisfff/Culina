@@ -81,11 +81,13 @@ class GraphStateBuilder:
         comment: str | None,
         user_id: str,
         family_id: str,
+        changeset_version: int | None = None,
     ) -> dict[str, Any]:
         return {
             "approvalId": approval_id,
             "decision": decision,
             "draftVersion": draft_version,
+            **({"changesetVersion": changeset_version} if changeset_version is not None else {}),
             "values": values,
             "comment": comment,
             "userId": user_id,

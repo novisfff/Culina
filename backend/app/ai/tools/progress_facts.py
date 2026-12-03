@@ -148,6 +148,31 @@ def verifiable_tool_progress_message(
         if isinstance(completed, int) and isinstance(total, int) and total > 0:
             return f"已更新任务进度（已完成 {completed}/{total} 步）"
 
+    if tool_name == "changeset.update_item":
+        seq = output.get("seq")
+        dry_status = str(output.get("dryRunStatus") or "valid")
+        status_note = "存在冲突需调整" if dry_status == "error" else ("有提醒" if dry_status == "warning" else "校验通过")
+        if isinstance(seq, int):
+            return f"已更新组合方案第 {seq} 项（{status_note}）"
+        return f"已更新组合方案暂存项（{status_note}）"
+
+    if tool_name == "changeset.remove_item":
+        remaining = output.get("remainingItemCount")
+        if isinstance(remaining, int):
+            return f"已移除方案项（剩余 {remaining} 项）"
+        return "已移除组合方案暂存项"
+
+    if tool_name == "changeset.submit":
+        count = output.get("itemCount")
+        if isinstance(count, int):
+            return f"已打包组合方案单（共 {count} 项，等待确认）"
+        return "已提交组合方案单等待确认"
+
     if side_effect == "draft":
+        if output.get("staged") is True:
+            item_count = output.get("itemCount")
+            if isinstance(item_count, int):
+                return f"已暂存「{display_name}」（方案篮共 {item_count} 项）"
+            return f"已暂存「{display_name}」到组合方案篮"
         return f"生成「{display_name}」"
     return f"调用「{display_name}」"

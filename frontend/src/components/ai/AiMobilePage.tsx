@@ -44,6 +44,10 @@ type Props = {
   hasUploadingAttachment: boolean;
   hasFailedAttachment: boolean;
   isSending: boolean;
+  canSteerActiveRun?: boolean;
+  isSteering?: boolean;
+  steerFeedback?: string;
+  steerError?: string;
   isCancellationInFlight: boolean;
   cancellationError?: string;
   voiceInputStatus: 'idle' | 'recording' | 'recognizing';
@@ -292,6 +296,12 @@ export function AiMobilePage(props: Props) {
         {props.cancellationError ? (
           <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{props.cancellationError}</p>
         ) : null}
+        {props.steerError ? (
+          <p className="ai-composer-pause-note" role="alert" aria-live="assertive">{props.steerError}</p>
+        ) : null}
+        {props.steerFeedback ? (
+          <p className="ai-composer-steer-note" role="status" aria-live="polite">{props.steerFeedback}</p>
+        ) : null}
         <AiComposerAttachments attachments={props.attachments} disabled={props.isComposerPaused || props.isSending} onRemove={props.onRemoveAttachment} />
         <form className="ai-composer" onSubmit={props.onSubmit} onDrop={props.onDropFiles} onDragOver={(event) => event.preventDefault()}>
           <input
@@ -320,7 +330,13 @@ export function AiMobilePage(props: Props) {
             className="text-input"
             rows={1}
             value={props.draft}
-            placeholder={props.isComposerPaused ? props.composerPauseMessage ?? '等待你确认草稿…' : '问问 AI 厨房助手…'}
+            placeholder={
+              props.isComposerPaused
+                ? props.composerPauseMessage ?? '等待你确认草稿…'
+                : props.canSteerActiveRun
+                  ? 'AI 正在处理，可输入补充指令…'
+                  : '问问 AI 厨房助手…'
+            }
             disabled={props.isComposerPaused}
             onChange={(event) => props.onDraftChange(event.target.value)}
             onPaste={props.onPasteFiles}
@@ -338,6 +354,17 @@ export function AiMobilePage(props: Props) {
                 window.requestAnimationFrame(() => textareaRef.current?.focus());
               }}
             />
+            {props.canSteerActiveRun && props.draft.trim() ? (
+              <button
+                className="ai-steer-submit-button"
+                type="submit"
+                disabled={props.isSteering}
+                aria-label={props.isSteering ? '正在发送补充指令' : '发送补充指令'}
+                aria-busy={props.isSteering}
+              >
+                {props.isSteering ? '发送中…' : '补充'}
+              </button>
+            ) : null}
             <button
               className={`ai-send-button ${props.isSending ? 'is-sending' : ''}`}
               type={props.isSending ? 'button' : 'submit'}

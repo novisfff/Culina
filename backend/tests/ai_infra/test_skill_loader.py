@@ -1103,7 +1103,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 )
                 for tool_name in manifest.tools:
                     definition = tool_registry.get(tool_name)
-                    if definition.side_effect == "draft" or tool_name == "human.request_input":
+                    if definition.side_effect in {"draft", "control"}:
                         continue
                     with self.subTest(skill=manifest.key, tool=tool_name):
                         self.assertIn(tool_name, declared_tools)

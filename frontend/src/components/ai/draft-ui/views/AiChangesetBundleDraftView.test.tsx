@@ -1,0 +1,741 @@
+// @vitest-environment jsdom
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { aiApi, aiChangesetCommitConflictFromError } from '../../../../api/aiApi';
+import { ApiError } from '../../../../api/request';
+import type { AiApprovalRequest, AiChangesetBundle, AiResultCard } from '../../../../api/types';
+import { cleanupTestDomAndMocks, renderWithQuery, waitForAsync } from '../../../../test/renderWithQuery';
+import { api } from '../../../../api/client';
+import { ApprovalPanel } from '../../AiApprovalPanel';
+import { AiMobilePage } from '../../AiMobilePage';
+import { AiWorkspace } from '../../AiWorkspace';
+import { ResultCard } from '../../AiResultCards';
+import { AiChangesetBundleDraftView } from './AiChangesetBundleDraftView';
+
+function makeChangesetBundle(overrides: Partial<AiChangesetBundle> = {}): AiChangesetBundle {
+  return {
+    schemaVersion: 'changeset_bundle.v1',
+    changesetId: 'ai_changeset-1',
+    changesetVersion: 2,
+    bundleKind: 'plan_and_shopping',
+    summary: '已整理好五天晚餐与缺料待买方案。',
+    items: [
+      {
+        draftId: 'draft-meal-1',
+        draftVersion: 1,
+        seq: 1,
+        draftType: 'meal_plan',
+        previewSummary: '下周 2 天晚餐计划',
+        selected: true,
+        dryRunStatus: 'valid',
+        diagnostics: [],
+        payload: {
+          draftType: 'meal_plan',
+          schemaVersion: 'meal_plan.v1',
+          source: {},
+          items: [
+            {
+              date: '2026-12-08',
+              mealType: 'dinner',
+              title: '番茄炒蛋',
+              foodId: 'food-tomato',
+              recipeId: null,
+              reason: '周一晚餐',
+              usedInventory: [],
+              missingIngredients: [],
+              missingIngredientItems: [],
+              source: {},
+            },
+          ],
+        },
+      },
+      {
+        draftId: 'draft-shop-1',
+        draftVersion: 1,
+        seq: 2,
+        draftType: 'shopping_list',
+        previewSummary: '缺料待买清单（番茄 4 个）',
+        selected: true,
+        dryRunStatus: 'valid',
+        diagnostics: [],
+        payload: {
+          draftType: 'shopping_list',
+          schemaVersion: 'shopping_list_operation.v1',
+          sourceDraftId: null,
+          operations: [
+            {
+              operationId: 'op-shop-1',
+              action: 'update',
+              targetId: 'shop-item-1',
+              expectedRowVersion: 1,
+              before: { title: '番茄', quantity: 2, unit: '个' },
+              payload: {
+                title: '番茄',
+                ingredient_id: 'ingredient-tomato',
+                food_id: null,
+                quantity_mode: 'track_quantity',
+                quantity: 4,
+                unit: '个',
+                display_label: '需要补充',
+                reason: '周三加量',
+              },
+            },
+          ],
+        },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeChangesetApproval(overrides: Partial<AiApprovalRequest> = {}): AiApprovalRequest {
+  const bundle = makeChangesetBundle();
+  return {
+    id: 'approval-cs-1',
+    conversation_id: 'conv-1',
+    message_id: 'msg-1',
+    run_id: 'run-1',
+    draft_id: null,
+    draft_version: null,
+    draft_schema_version: 'changeset_bundle.v1',
+    changeset_id: bundle.changesetId,
+    changeset_version: bundle.changesetVersion,
+    approval_type: 'changeset.plan_and_shopping',
+    status: 'pending',
+    title: '下周五天晚餐与缺料待买方案',
+    instruction: '确认后将一次性原子写入已勾选的变更。',
+    approve_label: '确认执行',
+    reject_label: '暂不执行',
+    require_reject_comment: false,
+    field_schema: [
+      {
+        name: 'changeset',
+        label: '组合方案单',
+        type: 'object',
+        widget: 'changeset_bundle_editor',
+        required: true,
+      },
+    ],
+    initial_values: { changeset: bundle },
+    submitted_values: {},
+    decision: null,
+    comment: null,
+    resolved_at: null,
+    expires_at: null,
+    created_at: '2026-12-03T08:00:00Z',
+    ...overrides,
+  };
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
+  let container: HTMLDivElement | null = null;
+  let root: Root | null = null;
+  const actEnvironment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+
+  beforeAll(() => {
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterAll(() => {
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+    cleanupTestDomAndMocks();
+  });
+
+  function mount(node: JSX.Element) {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(node);
+    });
+    return container;
+  }
+
+  it('preserves user edits and selections on 409 changeset_commit_conflict and supports recovery actions', async () => {
+    const approvalReq = makeChangesetApproval();
+    const conflictError = new ApiError({
+      status: 409,
+      detail: '部分条目状态已变化，未写入任何数据。',
+      path: '/api/ai/conversations/conv-1/approvals/approval-cs-1/decision/stream',
+      payload: {
+        detail: {
+          code: 'changeset_commit_conflict',
+          message: '部分条目状态已变化，未写入任何数据。',
+          changesetId: 'ai_changeset-1',
+          changesetVersion: 2,
+          conflicts: [
+            {
+              draftId: 'draft-shop-1',
+              draftType: 'shopping_list',
+              seq: 2,
+              code: 'stale_row_version',
+              message: '目标记录版本已变化，请确认最新内容后再提交。',
+              targetId: 'shop-item-1',
+              operationId: 'op-shop-1',
+              expectedRowVersion: 1,
+              currentRowVersion: 3,
+              currentValue: {
+                id: 'shop-item-1',
+                label: '番茄',
+                summary: '当前数量 6 个（已由家人更新）',
+                row_version: 3,
+                payload: { title: '番茄', quantity: 6, unit: '个' },
+              },
+              recoveryHint: '请取消勾选冲突项或应用最新状态后再提交。',
+            },
+          ],
+        },
+      },
+    });
+
+    const onDecision = vi.fn()
+      .mockRejectedValueOnce(conflictError)
+      .mockResolvedValueOnce(undefined);
+
+    const el = mount(
+      <ApprovalPanel
+        approval={approvalReq}
+        onDecision={onDecision}
+      />,
+    );
+
+    // Edit shopping quantity from 4 -> 5 before submitting.
+    const numberInputs = Array.from(el.querySelectorAll<HTMLInputElement>('input[type="number"]'));
+    expect(numberInputs.length).toBeGreaterThan(0);
+    act(() => {
+      setInputValue(numberInputs[0], '5');
+    });
+
+    const approveBtn = Array.from(el.querySelectorAll<HTMLButtonElement>('button'))
+      .find((btn) => btn.textContent?.includes('确认执行'));
+    expect(approveBtn).toBeTruthy();
+
+    // First submit triggers 409 conflict.
+    await act(async () => {
+      approveBtn?.click();
+      await Promise.resolve();
+    });
+
+    // Conflict banner rendered with role="alert", AND user's edited quantity (5) + checkboxes are preserved!
+    expect(el.textContent).toContain('检测到内容变化，未写入任何数据');
+    expect(el.textContent).toContain('当前数量 6 个（已由家人更新）');
+    const numberInputAfterConflict = el.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(numberInputAfterConflict?.value).toBe('5');
+
+    // Click "应用最新状态" -> patches expectedRowVersion to 3 while preserving quantity=5!
+    const applyLatestBtn = Array.from(el.querySelectorAll<HTMLButtonElement>('button'))
+      .find((btn) => btn.textContent?.includes('应用最新状态'));
+    expect(applyLatestBtn).toBeTruthy();
+    act(() => {
+      applyLatestBtn?.click();
+    });
+    expect(el.textContent).not.toContain('检测到内容变化，未写入任何数据');
+    expect(el.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('5');
+
+    // Second submit succeeds with patched expectedRowVersion=3 and preserved user quantity=5!
+    await act(async () => {
+      approveBtn?.click();
+      await Promise.resolve();
+    });
+    expect(onDecision).toHaveBeenCalledTimes(2);
+    const secondSubmitted = onDecision.mock.calls[1][2] as { changeset: AiChangesetBundle };
+    const shopOp = (secondSubmitted.changeset.items[1].payload.operations as Array<Record<string, unknown>>)[0];
+    expect(shopOp.expectedRowVersion).toBe(3);
+    expect((shopOp.payload as Record<string, unknown>).quantity).toBe(5);
+  });
+
+  it('supports deselecting conflicting items via recovery button and validates at least one selected item', async () => {
+    const approvalReq = makeChangesetApproval();
+    const conflictError = new ApiError({
+      status: 409,
+      detail: '冲突',
+      path: '/decision',
+      payload: {
+        detail: {
+          code: 'changeset_commit_conflict',
+          message: '采购项版本已变化',
+          changesetId: 'ai_changeset-1',
+          changesetVersion: 2,
+          conflicts: [
+            {
+              draftId: 'draft-shop-1',
+              draftType: 'shopping_list',
+              code: 'stale_row_version',
+              message: '采购项已被更新',
+            },
+          ],
+        },
+      },
+    });
+    const onDecision = vi.fn()
+      .mockRejectedValueOnce(conflictError)
+      .mockResolvedValueOnce(undefined);
+
+    const el = mount(<ApprovalPanel approval={approvalReq} onDecision={onDecision} />);
+    const approveBtn = Array.from(el.querySelectorAll<HTMLButtonElement>('button'))
+      .find((btn) => btn.textContent?.includes('确认执行'))!;
+
+    await act(async () => {
+      approveBtn.click();
+      await Promise.resolve();
+    });
+
+    const deselectBtn = Array.from(el.querySelectorAll<HTMLButtonElement>('button'))
+      .find((btn) => btn.textContent?.includes('取消勾选冲突项'));
+    expect(deselectBtn).toBeTruthy();
+    act(() => {
+      deselectBtn?.click();
+    });
+
+    const shopCheckbox = el.querySelector<HTMLInputElement>('input[aria-label="勾选执行 采购清单"]');
+    const mealCheckbox = el.querySelector<HTMLInputElement>('input[aria-label="勾选执行 餐食计划"]');
+    expect(shopCheckbox?.checked).toBe(false);
+    expect(mealCheckbox?.checked).toBe(true);
+
+    // Unchecking the last remaining item triggers client-side validation error.
+    act(() => {
+      mealCheckbox?.click();
+    });
+    await act(async () => {
+      approveBtn.click();
+      await Promise.resolve();
+    });
+    expect(el.textContent).toContain('请至少勾选一项要执行的方案内容');
+    expect(onDecision).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders resolved summary when changeset approval is no longer pending', () => {
+    const bundle = makeChangesetBundle();
+    bundle.items[1].selected = false;
+    const el = mount(
+      <AiChangesetBundleDraftView
+        bundle={bundle}
+        readonly
+        status="approved"
+        foodOptions={[]}
+        foodCategoryOptions={[]}
+        ingredientOptions={[]}
+        ingredients={[]}
+        onBundleChange={vi.fn()}
+        onLoadResourceOptions={async () => []}
+      />,
+    );
+    expect(el.textContent).toContain('组合方案单');
+    expect(el.textContent).toContain('已按确认执行 1 / 2 组变更');
+    expect(el.textContent).toContain('已跳过');
+  });
+
+  it('reverts a committed changeset result card via POST /api/ai/changesets/{id}/revert', async () => {
+    const initialCard: AiResultCard = {
+      id: 'operation-result:ai_changeset-1',
+      type: 'operation_result',
+      title: '下周五天晚餐与缺料待买方案',
+      data: {
+        draft_id: 'draft-meal-1',
+        operation_id: 'op-meal-1',
+        changeset_id: 'ai_changeset-1',
+        changesetId: 'ai_changeset-1',
+        result_status: 'completed',
+        execution_mode: 'manual_approval',
+        operation_status: 'completed',
+        execution_explanation: '已按你的确认执行组合方案（共 2 组变更）。',
+        revert_availability: 'available',
+        revertible_until: '2099-01-01T00:00:00Z',
+        revert_blocked_code: null,
+        server_now: '2026-12-03T08:00:00Z',
+        entities: [{ id: 'plan-1', label: '番茄炒蛋', operation: 'create' }],
+        cache_scopes: ['meal_plan', 'shopping_list', 'ai_conversation'],
+        childOperations: [
+          { draftId: 'draft-meal-1', operationId: 'op-meal-1', draftType: 'meal_plan', seq: 1, previewSummary: '餐食计划', entityCount: 5 },
+          { draftId: 'draft-shop-1', operationId: 'op-shop-1', draftType: 'shopping_list', seq: 2, previewSummary: '采购清单', entityCount: 1 },
+        ],
+      },
+    };
+    const revertedCard: AiResultCard = {
+      ...initialCard,
+      data: {
+        ...initialCard.data,
+        result_status: 'reverted',
+        operation_status: 'reverted',
+        revert_availability: 'reverted',
+        revertible_until: null,
+        entities: [],
+      },
+    };
+    const revertChangesetSpy = vi.spyOn(aiApi, 'revertAiChangeset').mockResolvedValue({
+      changeset_id: 'ai_changeset-1',
+      status: 'reverted',
+      reverted_operation_ids: ['op-shop-1', 'op-meal-1'],
+      result_card: revertedCard,
+      cache_scopes: ['meal_plan', 'shopping_list', 'ai_conversation'],
+      server_now: '2026-12-03T08:01:00Z',
+      replayed: false,
+    });
+    const onResultCard = vi.fn();
+
+    const rendered = await renderWithQuery(
+      <ResultCard card={initialCard} conversationId="conv-1" onResultCard={onResultCard} />,
+    );
+    expect(rendered.container.textContent).toContain('餐食计划 · 5 项');
+    const revertBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button');
+    expect(revertBtn).toBeTruthy();
+
+    await act(async () => {
+      revertBtn?.click();
+      await waitForAsync(30);
+    });
+
+    expect(revertChangesetSpy).toHaveBeenCalledWith(
+      'ai_changeset-1',
+      expect.objectContaining({ client_request_id: expect.any(String) }),
+    );
+    expect(onResultCard).toHaveBeenCalledWith(revertedCard);
+    expect(rendered.container.textContent).toContain('组合方案已全部撤销');
+    rendered.unmount();
+  });
+
+  it('shows mid-run steer submit button alongside stop button on mobile without disabling composer', async () => {
+    const onSubmit = vi.fn((event: React.FormEvent<HTMLFormElement>) => event.preventDefault());
+    const onCancel = vi.fn();
+    const rendered = await renderWithQuery(
+      <AiMobilePage
+        conversations={[]}
+        isLoading={false}
+        activeConversationKey="conv-1"
+        runningConversationKeys={new Set(['conv-1'])}
+        waitingConversationKeys={new Set()}
+        updatingConversationId={null}
+        isMobileHistoryOpen={false}
+        currentUser={null}
+        resourceOptionLoader={async () => []}
+        messages={[]}
+        runEventsById={{}}
+        streamProgress={[]}
+        thinkingRunIds={new Set(['run-1'])}
+        thinkingMessageIds={new Set()}
+        activeAssistantRunId="run-1"
+        activeStreamRunId="run-1"
+        submittingApprovalId={null}
+        draft="把周三改成两人份"
+        attachments={[]}
+        canAddAttachment
+        hasUploadingAttachment={false}
+        hasFailedAttachment={false}
+        isSending
+        canSteerActiveRun
+        steerFeedback="补充指令已加入队列，将在下一步生效"
+        isCancellationInFlight={false}
+        voiceInputStatus="idle"
+        isComposerPaused={false}
+        messagesLoading={false}
+        onRetryMessages={() => undefined}
+        onOpenMobileHistory={() => undefined}
+        onCloseMobileHistory={() => undefined}
+        onStartNewConversation={() => undefined}
+        onSelectConversation={() => undefined}
+        onChangeVisibility={() => undefined}
+        onDeleteConversation={() => undefined}
+        onDraftChange={() => undefined}
+        onAttachmentFiles={() => undefined}
+        onRemoveAttachment={() => undefined}
+        onPasteFiles={() => undefined}
+        onDropFiles={() => undefined}
+        onPickSuggestion={() => undefined}
+        onSubmit={onSubmit}
+        onApprovalDecision={() => undefined}
+        onAddRecommendationToPlan={() => undefined}
+        onInventoryAction={() => undefined}
+        isInventoryActionPending={false}
+        onPromptAction={() => undefined}
+        onCancelSending={onCancel}
+      />,
+    );
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('textarea');
+    expect(textarea?.disabled).toBe(false);
+    const steerBtn = rendered.container.querySelector<HTMLButtonElement>('button[aria-label="发送补充指令"]');
+    const stopBtn = rendered.container.querySelector<HTMLButtonElement>('button[aria-label="中止生成"]');
+    expect(steerBtn).toBeTruthy();
+    expect(stopBtn).toBeTruthy();
+    expect(rendered.container.textContent).toContain('补充指令已加入队列，将在下一步生效');
+    rendered.unmount();
+  });
+
+  it('extracts structured 409 changeset_commit_conflict from streamAiApprovalDecision HTTP 409 response', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: {
+            code: 'changeset_commit_conflict',
+            message: '部分条目状态已变化，未写入任何数据。',
+            changesetId: 'ai_changeset-1',
+            changesetVersion: 2,
+            conflicts: [
+              {
+                draftId: 'draft-shop-1',
+                draftType: 'shopping_list',
+                code: 'stale_row_version',
+                message: '版本冲突',
+                currentRowVersion: 4,
+              },
+            ],
+          },
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    let caught: unknown = null;
+    try {
+      await aiApi.streamAiApprovalDecision('conv-1', 'approval-1', {
+        decision: 'approved',
+        draft_version: 1,
+        changeset_version: 2,
+        values: { changeset: makeChangesetBundle() },
+      });
+    } catch (err) {
+      caught = err;
+    }
+    const parsed = aiChangesetCommitConflictFromError(caught);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.changesetId).toBe('ai_changeset-1');
+    expect(parsed?.conflicts[0]?.currentRowVersion).toBe(4);
+  });
+
+  it('allows desktop AiWorkspace to send mid-run steer without cancelling the active stream', async () => {
+    vi.spyOn(api, 'getAiStatus').mockResolvedValue({
+      configured: true,
+      enabled: true,
+      supports_vision: false,
+      status: 'ready',
+      detail: '',
+      capabilities: {
+        llm: 'available',
+        embedding: 'unavailable',
+        rerank: 'unavailable',
+        stt: 'unavailable',
+        tts: 'unavailable',
+        realtime_audio: 'unavailable',
+        image_generation: 'unavailable',
+      },
+    });
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue({
+      conversation_id: 'conv-steer-1',
+      snapshot_sequence: 1,
+      messages: [],
+    });
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+
+    let capturedRunId = '';
+    const neverEndingStream = new Promise<never>(() => undefined);
+    vi.spyOn(api, 'streamChatAi').mockImplementation((payload) => {
+      capturedRunId = payload.client_run_id ?? '';
+      return neverEndingStream;
+    });
+    const steerSpy = vi.spyOn(api, 'steerAiRun').mockResolvedValue({
+      outcome: 'queued',
+      steer: {
+        id: 'steer-row-1',
+        run_id: 'run-live',
+        client_message_id: 'steer-1',
+        status: 'queued',
+      },
+      run: {
+        id: 'run-live',
+        agent_key: 'workspace_assistant',
+        intent: 'meal_planning',
+        status: 'running',
+        model: 'test-model',
+        created_at: '2026-12-03T08:00:00Z',
+      },
+    });
+    const cancelSpy = vi.spyOn(api, 'cancelAiRun').mockResolvedValue({
+      outcome: 'cancelled',
+      request: { run_id: 'run-live', status: 'applied', requested_at: '2026-12-03T08:00:00Z' },
+      run: null,
+      events: [],
+    });
+
+    const rendered = await renderWithQuery(
+      <AiWorkspace
+        conversations={[
+          {
+            id: 'conv-steer-1',
+            family_id: 'fam-1',
+            owner_user_id: 'user-1',
+            owner_display_name: '测试成员',
+            visibility: 'family',
+            is_owner: true,
+            mode: 'recommendation',
+            prompt: '',
+            response: '',
+            created_at: '2026-12-03T08:00:00Z',
+            context: {},
+            title: '下周晚餐计划',
+            summary: '',
+            status: 'active',
+            last_run_status: 'completed',
+          },
+        ]}
+        isLoading={false}
+      />,
+    );
+    await waitForAsync(30);
+
+    const desktopForm = rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view .ai-composer')!;
+    const desktopTextarea = desktopForm.querySelector<HTMLTextAreaElement>('textarea')!;
+    const setTextareaValue = (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(desktopTextarea, value);
+      desktopTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+      desktopTextarea.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    // Start initial chat run (stays in-flight).
+    act(() => {
+      setTextareaValue('帮我排下周一到周五晚餐并列待买清单');
+    });
+    await act(async () => {
+      desktopForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await waitForAsync(30);
+    });
+    expect(capturedRunId).toBeTruthy();
+
+    // While running, type mid-run steer text -> steer submit button appears alongside stop button!
+    act(() => {
+      setTextareaValue('把周三改成两人份');
+    });
+    const steerBtn = desktopForm.querySelector<HTMLButtonElement>('button[aria-label="发送补充指令"]');
+    const stopBtn = desktopForm.querySelector<HTMLButtonElement>('button[aria-label="中止生成"]');
+    expect(steerBtn).toBeTruthy();
+    expect(stopBtn).toBeTruthy();
+
+    await act(async () => {
+      desktopForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await waitForAsync(30);
+    });
+
+    expect(steerSpy).toHaveBeenCalledWith(
+      capturedRunId,
+      expect.objectContaining({
+        content: '把周三改成两人份',
+        client_message_id: expect.any(String),
+      }),
+    );
+    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(desktopTextarea.value).toBe('');
+    expect(rendered.container.textContent).toContain('补充指令已加入队列，将在下一步生效');
+    rendered.unmount();
+  });
+
+  it('parses snake_case 409 conflict payloads and dryRunDiagnostics items cleanly', () => {
+    const snakeConflictErr = new ApiError({
+      status: 409,
+      detail: '冲突',
+      path: '/decision',
+      payload: {
+        detail: {
+          code: 'changeset_commit_conflict',
+          message: '条目已变更',
+          changeset_id: 'ai_changeset-snake-1',
+          changeset_version: 3,
+          conflicts: [
+            {
+              draftId: 'draft-shop-1',
+              draftType: 'shopping_list',
+              code: 'stale_row_version',
+              message: '版本已变化',
+              currentRowVersion: 5,
+            },
+          ],
+        },
+      },
+    });
+    const parsed = aiChangesetCommitConflictFromError(snakeConflictErr);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.changesetId).toBe('ai_changeset-snake-1');
+    expect(parsed?.changesetVersion).toBe(3);
+
+    const approvalWithDryRunDiag = makeChangesetApproval();
+    const rawItems = (
+      approvalWithDryRunDiag.initial_values.changeset as unknown as { items: Array<Record<string, unknown>> }
+    ).items;
+    delete rawItems[0].diagnostics;
+    rawItems[0].dryRunDiagnostics = [
+      { code: 'duplicate_meal_plan_slot', severity: 'warning', message: '该餐次已存在相同计划' },
+    ];
+    const el = mount(<ApprovalPanel approval={approvalWithDryRunDiag} onDecision={vi.fn()} />);
+    expect(el.textContent).toContain('该餐次已存在相同计划');
+  });
+
+  it('converges changeset revert button to disabled terminal state on permanent 409 revert error', async () => {
+    const initialCard: AiResultCard = {
+      id: 'operation-result:ai_changeset-perm-1',
+      type: 'operation_result',
+      title: '组合方案执行结果',
+      data: {
+        draft_id: 'draft-meal-1',
+        operation_id: 'op-meal-1',
+        changeset_id: 'ai_changeset-perm-1',
+        changesetId: 'ai_changeset-perm-1',
+        result_status: 'completed',
+        execution_mode: 'manual_approval',
+        operation_status: 'completed',
+        execution_explanation: '已执行组合方案。',
+        revert_availability: 'available',
+        revertible_until: '2099-01-01T00:00:00Z',
+        revert_blocked_code: null,
+        server_now: '2026-12-03T08:00:00Z',
+        entities: [{ id: 'plan-1', label: '番茄炒蛋', operation: 'create' }],
+        cache_scopes: ['meal_plan', 'ai_conversation'],
+      },
+    };
+    vi.spyOn(aiApi, 'revertAiChangeset').mockRejectedValue(
+      new ApiError({
+        status: 409,
+        detail: '已超过可撤销时间',
+        path: '/api/ai/changesets/ai_changeset-perm-1/revert',
+        payload: {
+          detail: {
+            code: 'revert_expired',
+            message: '该操作已超过 1 小时可撤销窗口',
+          },
+        },
+      }),
+    );
+
+    const rendered = await renderWithQuery(
+      <ResultCard card={initialCard} conversationId="conv-1" onResultCard={vi.fn()} />,
+    );
+    const revertBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    expect(revertBtn.textContent).toBe('撤销');
+
+    await act(async () => {
+      revertBtn.click();
+      await waitForAsync(30);
+    });
+
+    const updatedBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    expect(updatedBtn.textContent).toBe('无法撤销');
+    expect(updatedBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(rendered.container.textContent).toContain('该操作已超过 1 小时可撤销窗口');
+    rendered.unmount();
+  });
+});

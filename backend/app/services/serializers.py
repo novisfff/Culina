@@ -18,6 +18,7 @@ from app.models.domain import (
     AIOperation,
     AIRecommendation,
     AIRunCancelRequest,
+    AIRunChangeset,
     AIRunEvent,
     AITaskDraft,
     Family,
@@ -829,7 +830,47 @@ def serialize_ai_task_draft(item: AITaskDraft) -> dict:
         "version": item.version,
         "schema_version": item.schema_version,
         "validation_errors": item.validation_errors,
+        "changeset_id": item.changeset_id,
+        "changeset_seq": item.changeset_seq,
+        "temp_ref_key": item.temp_ref_key,
+        "depends_on_refs": list(item.depends_on_refs or []),
+        "dry_run_status": item.dry_run_status,
+        "dry_run_diagnostics": list(item.dry_run_diagnostics or []),
+        "selected_for_commit": bool(item.selected_for_commit),
         "expires_at": _utc_datetime(item.expires_at),
+        "created_at": _utc_datetime(item.created_at),
+        "updated_at": _utc_datetime(item.updated_at),
+    }
+
+
+def serialize_ai_run_changeset(
+    item: AIRunChangeset,
+    *,
+    drafts: list[AITaskDraft] | None = None,
+) -> dict:
+    serialized_items: list[dict] = []
+    if drafts is not None:
+        ordered = sorted(
+            drafts,
+            key=lambda d: (
+                d.changeset_seq if d.changeset_seq is not None else 999999,
+                d.id,
+            ),
+        )
+        serialized_items = [serialize_ai_task_draft(draft) for draft in ordered]
+    return {
+        "id": item.id,
+        "family_id": item.family_id,
+        "conversation_id": item.conversation_id,
+        "run_id": item.run_id,
+        "message_id": item.message_id,
+        "approval_request_id": item.approval_request_id,
+        "bundle_kind": item.bundle_kind,
+        "title": item.title,
+        "summary": item.summary,
+        "status": item.status,
+        "version": int(item.version or 1),
+        "items": serialized_items,
         "created_at": _utc_datetime(item.created_at),
         "updated_at": _utc_datetime(item.updated_at),
     }
@@ -845,6 +886,8 @@ def serialize_ai_approval_request(item: AIApprovalRequest) -> dict:
         "draft_id": item.draft_id,
         "draft_version": item.draft_version,
         "draft_schema_version": item.draft_schema_version,
+        "changeset_id": item.changeset_id,
+        "changeset_version": item.changeset_version,
         "approval_type": item.approval_type,
         "status": item.status,
         "title": request_payload.get("title", ""),

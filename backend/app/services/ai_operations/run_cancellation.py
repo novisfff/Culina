@@ -482,7 +482,98 @@ def finalize_run_cancellation(db: Session, *, run: AIAgentRun) -> None:
             context = dict(conversation.context or {})
             context.pop("activeRunId", None)
             conversation.context = context
+    from app.models.domain import AIRunChangeset
     from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
+
+    active_changesets = list(
+        db.scalars(
+            select(AIRunChangeset)
+            .where(
+                AIRunChangeset.family_id == run.family_id,
+                AIRunChangeset.run_id == run.id,
+                AIRunChangeset.status.in_({"staging", "pending_approval"}),
+            )
+            .order_by(AIRunChangeset.id.asc())
+            .with_for_update()
+        )
+    )
+    if active_changesets:
+        cs_ids = [cs.id for cs in active_changesets]
+        for cs in active_changesets:
+            cs.status = CANCELLED
+            cs.updated_by = request.requested_by if request is not None else run.created_by
+        cs_approvals = list(
+            db.scalars(
+                select(AIApprovalRequest)
+                .where(
+                    AIApprovalRequest.family_id == run.family_id,
+                    AIApprovalRequest.changeset_id.in_(cs_ids),
+                    AIApprovalRequest.status == "pending",
+                )
+                .order_by(AIApprovalRequest.id.asc())
+                .with_for_update()
+            )
+        )
+        cs_drafts = list(
+            db.scalars(
+                select(AITaskDraft)
+                .where(
+                    AITaskDraft.family_id == run.family_id,
+                    AITaskDraft.changeset_id.in_(cs_ids),
+                )
+                .order_by(AITaskDraft.id.asc())
+                .with_for_update()
+            )
+        )
+        for cs_approval in cs_approvals:
+            cs_approval.status = CANCELLED
+            cs_approval.resolved_at = utcnow()
+            cs_approval.updated_by = request.requested_by if request is not None else run.created_by
+        for cs_draft in cs_drafts:
+            if is_draft_pending(cs_draft.status):
+                cs_draft.status = DRAFT_CANCELLED
+                cs_draft.updated_by = request.requested_by if request is not None else run.created_by
+        if cs_approvals:
+            from fastapi.encoders import jsonable_encoder
+            from app.services.serializers import serialize_ai_approval_request
+
+            timeline = AITimelineService(db)
+            actor_id = request.requested_by if request is not None else run.created_by
+            for cs_approval in cs_approvals:
+                if not cs_approval.message_id:
+                    continue
+                message = db.scalar(
+                    select(AIMessage).where(
+                        AIMessage.id == cs_approval.message_id,
+                        AIMessage.family_id == run.family_id,
+                    )
+                )
+                if message is None:
+                    continue
+                part_id = next(
+                    (
+                        str(part.get("id") or "")
+                        for part in (message.parts or [])
+                        if isinstance(part, dict)
+                        and part.get("type") == "approval_request"
+                        and isinstance(part.get("approval"), dict)
+                        and str(part["approval"].get("id") or "") == cs_approval.id
+                    ),
+                    f"approval-part-{cs_approval.id}",
+                )
+                timeline.upsert_part(
+                    family_id=message.family_id,
+                    conversation_id=message.conversation_id,
+                    message_id=message.id,
+                    run_id=message.run_id,
+                    part={
+                        "id": part_id,
+                        "type": "approval_request",
+                        "approval": jsonable_encoder(serialize_ai_approval_request(cs_approval)),
+                    },
+                    created_by=actor_id,
+                    allow_after_terminal=True,
+                )
 
     drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)
 
@@ -494,10 +585,35 @@ def _finalize_waiting_run_cancellation(
     request: AIRunCancelRequest,
     requested_by: str,
 ) -> list[AIRunEvent]:
+    from fastapi.encoders import jsonable_encoder
+    from app.models.domain import AIRunChangeset
     from app.services.ai_operations.messages import sync_message_approval_parts
+    from app.services.serializers import serialize_ai_approval_request
 
     cancelled_at = utcnow()
     timeline = AITimelineService(db)
+    # Lock Conversation -> Changeset -> Approval -> Drafts per Spec §3.6 global lock order.
+    if run.conversation_id:
+        db.scalar(
+            select(AIConversation)
+            .where(
+                AIConversation.id == run.conversation_id,
+                AIConversation.family_id == run.family_id,
+            )
+            .with_for_update()
+        )
+    changesets = list(
+        db.scalars(
+            select(AIRunChangeset)
+            .where(
+                AIRunChangeset.family_id == run.family_id,
+                AIRunChangeset.run_id == run.id,
+                AIRunChangeset.status.in_({"staging", "pending_approval"}),
+            )
+            .order_by(AIRunChangeset.id.asc())
+            .with_for_update()
+        )
+    )
     approvals = list(
         db.scalars(
             select(AIApprovalRequest)
@@ -510,23 +626,40 @@ def _finalize_waiting_run_cancellation(
             .with_for_update()
         )
     )
-    draft_ids = sorted({approval.draft_id for approval in approvals})
+    changeset_ids = sorted({cs.id for cs in changesets} | {a.changeset_id for a in approvals if a.changeset_id})
+    draft_ids = sorted({approval.draft_id for approval in approvals if approval.draft_id})
     drafts = (
         list(
             db.scalars(
                 select(AITaskDraft)
                 .where(
                     AITaskDraft.family_id == run.family_id,
-                    AITaskDraft.id.in_(draft_ids),
+                    (
+                        AITaskDraft.id.in_(draft_ids)
+                        if draft_ids and not changeset_ids
+                        else (
+                            AITaskDraft.changeset_id.in_(changeset_ids)
+                            if changeset_ids and not draft_ids
+                            else (AITaskDraft.id.in_(draft_ids) | AITaskDraft.changeset_id.in_(changeset_ids))
+                        )
+                    ),
                 )
                 .order_by(AITaskDraft.id.asc())
                 .with_for_update()
             )
         )
-        if draft_ids
+        if (draft_ids or changeset_ids)
         else []
     )
     drafts_by_id = {draft.id: draft for draft in drafts}
+    for cs in changesets:
+        cs.status = CANCELLED
+        cs.updated_by = requested_by
+    for draft in drafts:
+        if draft.changeset_id in changeset_ids and is_draft_pending(draft.status):
+            draft.status = DRAFT_CANCELLED
+            draft.updated_at = cancelled_at
+            draft.updated_by = requested_by
     message = _canonical_assistant_message(db, run=run)
     messages = [message] if message is not None else []
     for approval in approvals:
@@ -535,13 +668,38 @@ def _finalize_waiting_run_cancellation(
         approval.comment = "用户取消了这次任务"
         approval.resolved_at = approval.resolved_at or cancelled_at
         approval.updated_by = requested_by
-        draft = drafts_by_id.get(approval.draft_id)
+        draft = drafts_by_id.get(approval.draft_id) if approval.draft_id else None
         if draft is not None and is_draft_pending(draft.status):
             draft.status = DRAFT_CANCELLED
             draft.updated_at = cancelled_at
             draft.updated_by = requested_by
         if draft is not None:
             sync_message_approval_parts(db, draft=draft, approval=approval)
+        elif approval.changeset_id and message is not None:
+            part_id = next(
+                (
+                    str(part.get("id") or "")
+                    for part in (message.parts or [])
+                    if isinstance(part, dict)
+                    and part.get("type") == "approval_request"
+                    and isinstance(part.get("approval"), dict)
+                    and str(part["approval"].get("id") or "") == approval.id
+                ),
+                f"approval-part-{approval.id}",
+            )
+            timeline.upsert_part(
+                family_id=message.family_id,
+                conversation_id=message.conversation_id,
+                message_id=message.id,
+                run_id=message.run_id,
+                part={
+                    "id": part_id,
+                    "type": "approval_request",
+                    "approval": jsonable_encoder(serialize_ai_approval_request(approval)),
+                },
+                created_by=requested_by,
+                allow_after_terminal=True,
+            )
 
     pending_input = (
         run.context_summary.get("pendingHumanInput")

@@ -111,6 +111,7 @@ class Family(AuditMixin, Base):
     ai_messages: Mapped[list["AIMessage"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_run_events: Mapped[list["AIRunEvent"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_task_drafts: Mapped[list["AITaskDraft"]] = relationship(back_populates="family", cascade="all, delete-orphan")
+    ai_run_changesets: Mapped[list["AIRunChangeset"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_approval_requests: Mapped[list["AIApprovalRequest"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_user_approvals: Mapped[list["AIUserApproval"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_operations: Mapped[list["AIOperation"]] = relationship(back_populates="family", cascade="all, delete-orphan")
@@ -1374,14 +1375,76 @@ class AIRunLLMExchange(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
+class AIRunChangeset(Base):
+    __tablename__ = "ai_run_changesets"
+    __table_args__ = (
+        sa.Index("ix_ai_run_changesets_family_run_status", "family_id", "run_id", "status"),
+        sa.Index("ix_ai_run_changesets_family_conv_created", "family_id", "conversation_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("changeset"))
+    family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[str] = mapped_column(ForeignKey("ai_agent_runs.id", ondelete="CASCADE"), nullable=False)
+    message_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ai_messages.id", ondelete="SET NULL"), nullable=True
+    )
+    approval_request_id: Mapped[str | None] = mapped_column(
+        ForeignKey(
+            "ai_approval_requests.id",
+            name="fk_ai_run_changesets_approval_request_id",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+    )
+    bundle_kind: Mapped[str] = mapped_column(
+        String(40), default="plan_and_shopping", server_default="plan_and_shopping", nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(160), default="", server_default="", nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default="staging", server_default="staging", nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    family: Mapped["Family"] = relationship(back_populates="ai_run_changesets")
+
+
 class AITaskDraft(Base):
     __tablename__ = "ai_task_drafts"
+    __table_args__ = (
+        sa.Index("ix_ai_task_drafts_run_tool_call", "source_run_id", "source_tool_call_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("ai_draft"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False, index=True)
     source_run_id: Mapped[str | None] = mapped_column(ForeignKey("ai_agent_runs.id", ondelete="SET NULL"), nullable=True, index=True)
     message_id: Mapped[str | None] = mapped_column(ForeignKey("ai_messages.id", ondelete="SET NULL"), nullable=True, index=True)
+    changeset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ai_run_changesets.id", name="fk_ai_task_drafts_changeset_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    changeset_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_tool_call_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    temp_ref_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    depends_on_refs: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    dry_run_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    dry_run_diagnostics: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    selected_for_commit: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa.true(), nullable=False
+    )
     draft_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     preview_summary: Mapped[str] = mapped_column(String(255), default="", nullable=False)
@@ -1412,15 +1475,28 @@ class AITaskDraft(Base):
 
 class AIApprovalRequest(Base):
     __tablename__ = "ai_approval_requests"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "(draft_id IS NOT NULL AND changeset_id IS NULL) "
+            "OR (draft_id IS NULL AND changeset_id IS NOT NULL)",
+            name="ck_ai_approval_requests_single_target",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("ai_approval"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False, index=True)
     message_id: Mapped[str | None] = mapped_column(ForeignKey("ai_messages.id", ondelete="SET NULL"), nullable=True, index=True)
     run_id: Mapped[str | None] = mapped_column(ForeignKey("ai_agent_runs.id", ondelete="SET NULL"), nullable=True, index=True)
-    draft_id: Mapped[str] = mapped_column(ForeignKey("ai_task_drafts.id", ondelete="CASCADE"), nullable=False, index=True)
-    draft_version: Mapped[int] = mapped_column(Integer, nullable=False)
-    draft_schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    draft_id: Mapped[str | None] = mapped_column(ForeignKey("ai_task_drafts.id", ondelete="CASCADE"), nullable=True, index=True)
+    draft_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    draft_schema_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    changeset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ai_run_changesets.id", name="fk_ai_approval_requests_changeset_id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    changeset_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     approval_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False, index=True)
     request_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

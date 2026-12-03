@@ -326,6 +326,9 @@ class AIOperationResultCardDataDTO(BaseModel):
     entities: list[AIOperationResultEntityDTO] = Field(default_factory=list)
     draft_id: str | None = None
     operation_id: str | None = None
+    changeset_id: str | None = None
+    changesetId: str | None = None
+    childOperations: list[dict] = Field(default_factory=list)
     result_status: Literal["completed", "no_change", "failed", "reverted"] | None = None
     execution_mode: Literal["manual_approval", "policy_auto", "policy_no_change"] | None = None
     operation_status: Literal["pending", "completed", "failed", "reverted"] | None = None
@@ -509,6 +512,13 @@ class AITaskDraftDTO(BaseModel):
     version: int
     schema_version: str
     validation_errors: list[dict] = Field(default_factory=list)
+    changeset_id: str | None = None
+    changeset_seq: int | None = None
+    temp_ref_key: str | None = None
+    depends_on_refs: list[str] = Field(default_factory=list)
+    dry_run_status: Literal["valid", "warning", "error"] | None = None
+    dry_run_diagnostics: list[dict] = Field(default_factory=list)
+    selected_for_commit: bool = True
     expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -518,7 +528,20 @@ class AIApprovalFieldDTO(BaseModel):
     name: str
     label: str
     type: Literal["string", "number", "integer", "boolean", "array", "object"]
-    widget: Literal["input", "textarea", "switch", "select", "radio", "checkbox_group", "tag_selector", "date", "time", "recipe_draft_editor", "inventory_intake_editor"]
+    widget: Literal[
+        "input",
+        "textarea",
+        "switch",
+        "select",
+        "radio",
+        "checkbox_group",
+        "tag_selector",
+        "date",
+        "time",
+        "recipe_draft_editor",
+        "inventory_intake_editor",
+        "changeset_bundle_editor",
+    ]
     options: list[str | dict] | None = None
     allow_custom: bool = False
     placeholder: str | None = None
@@ -530,9 +553,11 @@ class AIApprovalRequestDTO(BaseModel):
     conversation_id: str
     message_id: str | None = None
     run_id: str | None = None
-    draft_id: str
-    draft_version: int
-    draft_schema_version: str
+    draft_id: str | None = None
+    draft_version: int | None = None
+    draft_schema_version: str | None = None
+    changeset_id: str | None = None
+    changeset_version: int | None = None
     approval_type: str
     status: AIApprovalStatus | str
     title: str
@@ -1006,7 +1031,8 @@ class AIRegistryResponse(BaseModel):
 
 class AIApprovalDecisionRequest(BaseModel):
     decision: AIApprovalDecision
-    draft_version: int
+    draft_version: int = 1
+    changeset_version: int | None = None
     values: dict = Field(default_factory=dict)
     comment: str | None = None
 
@@ -1018,10 +1044,37 @@ class AIHumanInputResponseRequest(BaseModel):
 
 class AIApprovalDecisionResponse(BaseModel):
     approval: AIApprovalRequestDTO
-    draft: AITaskDraftDTO
+    draft: AITaskDraftDTO | None = None
+    changeset: dict | None = None
     operation: dict | None = None
+    operations: list[dict] = Field(default_factory=list)
     business_entity: dict | None = None
     operation_result: AIOperationResultProjectionOut | None = None
     result_part: AIMessagePartDTO | None = None
     artifacts: list[AIOperationResultArtifactDTO] = Field(default_factory=list)
     cache_scopes: list[AICacheScope] = Field(default_factory=list)
+
+
+class AIChangesetRevertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_request_id: str = Field(min_length=1, max_length=120)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_keys(cls, value):
+        if isinstance(value, dict) and "clientRequestId" in value and "client_request_id" not in value:
+            normalized = dict(value)
+            normalized["client_request_id"] = normalized.pop("clientRequestId")
+            return normalized
+        return value
+
+
+class AIChangesetRevertResponse(BaseModel):
+    changeset_id: str
+    status: Literal["reverted"]
+    reverted_operation_ids: list[str] = Field(default_factory=list)
+    result_card: dict | None = None
+    cache_scopes: list[AICacheScope] = Field(default_factory=list)
+    server_now: datetime
+    replayed: bool = False

@@ -364,8 +364,17 @@ function OperationResultCardContent({
       window.removeEventListener('offline', updateOnlineState);
     };
   }, []);
+  const changesetId = typeof currentCard.data.changesetId === 'string' && currentCard.data.changesetId.trim()
+    ? currentCard.data.changesetId.trim()
+    : typeof currentCard.data.changeset_id === 'string' && currentCard.data.changeset_id.trim()
+      ? currentCard.data.changeset_id.trim()
+      : null;
+  const childOperations = Array.isArray(currentCard.data.childOperations)
+    ? currentCard.data.childOperations
+    : [];
   const revert = useAiOperationRevertWithController(revertController, {
     operationId: projection?.operation_id ?? undefined,
+    changesetId,
     conversationId: conversationId ?? '',
     onResultCard: (nextCard) => {
       setCurrentCard(nextCard);
@@ -399,8 +408,8 @@ function OperationResultCardContent({
   const shouldShowActionSummary = Boolean(actionSummary) && normalizedSummary !== normalizedTitle;
   const shouldShowEntityCount = entities.length > 0 || (typeof currentCard.data.entityCount === 'number' && currentCard.data.entityCount > 0);
   const destinationText = workspaceHint.trim();
-  const showRevert = viewModel.canRevert;
-  const keepAttemptedRevertControl = revert.hasAttempted && !showRevert;
+  const showRevert = viewModel.canRevert && !revert.isPermanentConflict;
+  const keepAttemptedRevertControl = (revert.hasAttempted || revert.isPermanentConflict) && !showRevert;
   const showRevertControl = showRevert || keepAttemptedRevertControl;
   const terminalRevertControl = keepAttemptedRevertControl;
   const guardedRevertControl = revert.isPending || terminalRevertControl;
@@ -409,7 +418,9 @@ function OperationResultCardContent({
     : keepAttemptedRevertControl
       ? projection.result_status === 'reverted' || projection.revert_availability === 'reverted' ? '已撤销' : '无法撤销'
       : '撤销';
-  const displayedStatus = showRevert && !isOnline ? '联网后可重试撤销' : viewModel.statusText;
+  const displayedStatus = revert.isPermanentConflict
+    ? (revert.announcement || '无法撤销')
+    : (showRevert && !isOnline ? '联网后可重试撤销' : viewModel.statusText);
   const executionExplanation = projection.execution_explanation
     ? localizeInventoryOperationText(projection.execution_explanation)
     : '';
@@ -437,6 +448,16 @@ function OperationResultCardContent({
       </header>
       {shouldShowActionSummary && <p className="ai-query-reason">{actionSummary}</p>}
       {shouldShowExecutionExplanation && <p className="ai-query-reason">{executionExplanation}</p>}
+      {childOperations.length > 0 && (
+        <div className="ai-query-evidence" aria-label="组合方案包含的操作">
+          {childOperations.map((child) => (
+            <span key={child.operationId || child.draftId}>
+              {child.previewSummary || (child.draftType === 'meal_plan' ? '餐食计划' : child.draftType === 'shopping_list' ? '采购清单' : child.draftType)}
+              {typeof child.entityCount === 'number' && child.entityCount > 0 ? ` · ${child.entityCount} 项` : ''}
+            </span>
+          ))}
+        </div>
+      )}
       {entities.length > 0 && (
         <div className="ai-query-recommendation-list" aria-label="已完成内容">
           {entities.map((item) => {
@@ -477,9 +498,9 @@ function OperationResultCardContent({
             >
               {revertLabel}
             </button>
-            <div className={`ai-operation-result-revert-note tone-${viewModel.tone}`}>
+            <div className={`ai-operation-result-revert-note tone-${revert.isPermanentConflict ? 'danger' : viewModel.tone}`}>
               <span>{displayedStatus}</span>
-              {viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
+              {!revert.isPermanentConflict && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
             </div>
           </div>
           {destinationText && (
