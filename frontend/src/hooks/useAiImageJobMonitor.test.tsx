@@ -298,4 +298,45 @@ describe('useAiImageJobMonitor', () => {
     expect(hasActiveBackgroundJobs([{ status: 'succeeded' }, { status: 'queued' }])).toBe(true);
     expect(hasActiveBackgroundJobs([{ status: 'running' }])).toBe(true);
   });
+
+  it('isolates dismissed notifications and query cache per user and family session scope', async () => {
+    window.localStorage.clear();
+    const jobA = { ...nonRetryableFailedImageJob(), job_id: 'shared-job-1' };
+    vi.spyOn(api, 'getActiveAiRenderJobs').mockResolvedValue([jobA]);
+    vi.spyOn(api, 'getActiveSearchIndexJobs').mockResolvedValue([]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const { result, rerender, unmount } = renderHook(
+      ({ scope }: { scope: { userId: string; familyId: string } }) =>
+        useAiImageJobMonitor(true, { sessionScope: scope }),
+      {
+        wrapper,
+        initialProps: { scope: { userId: 'user-a', familyId: 'family-a' } },
+      },
+    );
+
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    act(() => {
+      result.current.dismissJob(result.current.items[0]!.notification_id);
+    });
+    expect(result.current.items).toHaveLength(0);
+
+    // Switching to another family must not inherit Family A's dismissed notification list.
+    rerender({ scope: { userId: 'user-b', familyId: 'family-b' } });
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    expect(result.current.items[0]?.notification_id).toBe('image:shared-job-1');
+
+    // Switching back to Family A restores Family A's dismissed set.
+    rerender({ scope: { userId: 'user-a', familyId: 'family-a' } });
+    await waitFor(() => expect(result.current.items).toHaveLength(0));
+
+    unmount();
+    client.clear();
+    window.localStorage.clear();
+  });
 });

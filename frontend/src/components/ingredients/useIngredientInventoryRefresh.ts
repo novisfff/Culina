@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
+import { scopeFamilyQueryKey, useFamilyIdScope } from '../../api/useFamilyScopedQueryKey';
 import { invalidateAfterInventoryChanged } from '../../api/cacheInvalidation';
 import { invalidateAfterInventoryOperation } from '../../api/cacheInvalidation';
 import type { Recipe } from '../../api/types';
@@ -27,16 +28,17 @@ export function useIngredientInventoryRefresh(args: {
   referenceDate: string;
 }) {
   const queryClient = useQueryClient();
+  const familyScope = useFamilyIdScope();
   return async (targetId: string): Promise<IngredientInventoryActionRefreshResult> => {
     await invalidateAfterInventoryChanged(queryClient);
     await queryClient.invalidateQueries({ queryKey: queryKeys.shoppingList });
     const [inventoryItems, inventoryStates, ingredients, foods, shoppingItems] = await Promise.all([
-      queryClient.fetchQuery({ queryKey: queryKeys.inventory, queryFn: () => api.getInventory() }),
-      queryClient.fetchQuery({ queryKey: queryKeys.inventoryStates, queryFn: () => api.listInventoryStates() }),
-      queryClient.fetchQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients() }),
-      queryClient.fetchQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() }),
+      queryClient.fetchQuery({ queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventory), queryFn: () => api.getInventory() }),
+      queryClient.fetchQuery({ queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventoryStates), queryFn: () => api.listInventoryStates() }),
+      queryClient.fetchQuery({ queryKey: scopeFamilyQueryKey(familyScope, queryKeys.ingredients), queryFn: () => api.getIngredients() }),
+      queryClient.fetchQuery({ queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foods), queryFn: () => api.getFoods() }),
       queryClient.fetchQuery({
-        queryKey: queryKeys.shoppingList,
+        queryKey: scopeFamilyQueryKey(familyScope, queryKeys.shoppingList),
         queryFn: () => api.getShoppingList(),
         structuralSharing: false,
       }),

@@ -2,17 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
+import { scopeFamilyQueryKey, useFamilyIdScope } from '../../api/useFamilyScopedQueryKey';
 import type { Food } from '../../api/types/food';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
 
 export function useArchivedFoodLibrary(enabled: boolean) {
+  const familyScope = useFamilyIdScope();
   const foodsWithArchivedQuery = useQuery({
-    queryKey: queryKeys.foodsWithArchived,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodsWithArchived),
     queryFn: () => api.getFoods({ include_archived: true }),
     enabled,
   });
   const recipesWithArchivedQuery = useQuery({
-    queryKey: queryKeys.recipesWithArchived,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.recipesWithArchived),
     queryFn: () => api.getRecipes({ include_archived: true }),
     enabled,
   });
@@ -30,11 +32,12 @@ export function useArchivedFoodLibrary(enabled: boolean) {
 }
 
 export function useFoodWorkspaceSearch(search: string, includeArchived = false) {
+  const familyScope = useFamilyIdScope();
   const normalizedSearch = search.trim();
   const composition = useSearchCompositionState();
   const debouncedSearch = useDebouncedSearchValue(search, { isComposing: composition.isComposing });
   const query = useQuery({
-    queryKey: queryKeys.foodSearch(debouncedSearch, includeArchived),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodSearch(debouncedSearch, includeArchived)),
     queryFn: () =>
       api.getFoods({
         q: debouncedSearch,

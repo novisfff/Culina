@@ -1,5 +1,68 @@
 import type { ModelUsageGroupBy, ModelUsageScope } from './types';
 
+export type FamilyKeyScope = { readonly familyId: string };
+
+const FAMILY_SEGMENT_ROOTS = new Set([
+  'model-usage',
+  'family-model-settings',
+  'ai-status',
+  'activity-logs',
+]);
+
+/**
+ * Appends a family isolation marker at the leaf while preserving every domain
+ * prefix segment so TanStack Query `setQueryDefaults` and `invalidateQueries`
+ * prefix matches continue to work seamlessly.
+ */
+export function scopeFamilyQueryKey<const T extends readonly unknown[]>(
+  familyId: string | null | undefined,
+  key: T,
+): T | readonly [...T, FamilyKeyScope] {
+  const normalized = familyId?.trim();
+  if (!normalized) {
+    return key;
+  }
+  const last = key[key.length - 1];
+  if (last && typeof last === 'object' && 'familyId' in last) {
+    return key;
+  }
+  return [...key, { familyId: normalized }] as const;
+}
+
+/**
+ * Returns true if a query key explicitly encodes a different family than
+ * `expectedFamilyId` (via a `{ familyId }` scope marker or family-segment root).
+ */
+export function isQueryKeyFromOtherFamily(
+  queryKey: readonly unknown[],
+  expectedFamilyId: string,
+): boolean {
+  const normalizedExpected = expectedFamilyId.trim();
+  if (!normalizedExpected) {
+    return false;
+  }
+  for (const part of queryKey) {
+    if (part && typeof part === 'object' && 'familyId' in part) {
+      const candidate = (part as { familyId?: unknown }).familyId;
+      if (typeof candidate === 'string' && candidate.trim() && candidate.trim() !== normalizedExpected) {
+        return true;
+      }
+    }
+  }
+  const root = queryKey[0];
+  const segmentFamily = queryKey[1];
+  if (
+    typeof root === 'string'
+    && FAMILY_SEGMENT_ROOTS.has(root)
+    && typeof segmentFamily === 'string'
+    && segmentFamily.trim()
+    && segmentFamily.trim() !== normalizedExpected
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const inventoryOverviewRoot = ['inventory', 'overview'] as const;
 const foodPlanRoot = ['food-plan'] as const;
 const mealCandidatesRoot = ['meal-logs', 'candidates'] as const;

@@ -14,13 +14,22 @@ export async function invalidateAfterSearchIndexJobChanged(
   await invalidateMany(queryClient, [queryKeys.searchIndexJobs, queryKeys.searchRoot]);
   switch (target?.entity_type) {
     case 'food':
-      await invalidateAfterFoodChanged(queryClient, { wakeSearchIndexJobs: false });
+      await invalidateAfterFoodChanged(queryClient, {
+        wakeSearchIndexJobs: false,
+        invalidateSearchRoot: false,
+      });
       break;
     case 'ingredient':
-      await invalidateAfterIngredientChanged(queryClient, { wakeSearchIndexJobs: false });
+      await invalidateAfterIngredientChanged(queryClient, {
+        wakeSearchIndexJobs: false,
+        invalidateSearchRoot: false,
+      });
       break;
     case 'recipe':
-      await invalidateAfterRecipeChanged(queryClient, { wakeSearchIndexJobs: false });
+      await invalidateAfterRecipeChanged(queryClient, {
+        wakeSearchIndexJobs: false,
+        invalidateSearchRoot: false,
+      });
       break;
     default:
       break;
@@ -85,9 +94,20 @@ export async function invalidateAfterFamilySearchReplacementChanged(
 
 export async function invalidateAfterIngredientChanged(
   queryClient: QueryClient,
-  options: { wakeSearchIndexJobs?: boolean } = {},
+  options: { wakeSearchIndexJobs?: boolean; invalidateSearchRoot?: boolean } = {},
 ) {
-  const keys: QueryKey[] = [queryKeys.ingredients, queryKeys.activityLogs];
+  const keys: QueryKey[] = [
+    queryKeys.ingredients,
+    queryKeys.inventory,
+    queryKeys.inventoryStates,
+    queryKeys.inventoryOverviewRoot,
+    queryKeys.recipeDiscovery,
+    queryKeys.foodRecommendations,
+  ];
+  if (options.invalidateSearchRoot !== false) {
+    keys.push(queryKeys.searchRoot);
+  }
+  keys.push(queryKeys.activityLogs);
   if (options.wakeSearchIndexJobs !== false) {
     keys.push(queryKeys.searchIndexJobs);
   }
@@ -101,6 +121,7 @@ export async function invalidateAfterIngredientArchived(queryClient: QueryClient
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
     queryKeys.recipeDiscovery,
+    queryKeys.foodRecommendations,
     queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
@@ -114,6 +135,8 @@ export async function invalidateAfterInventoryChanged(queryClient: QueryClient) 
     queryKeys.inventoryOverviewRoot,
     queryKeys.inventoryOperations,
     queryKeys.foods,
+    queryKeys.recipes,
+    queryKeys.recipeDiscovery,
     queryKeys.foodRecommendations,
     queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
@@ -134,6 +157,7 @@ export async function invalidateAfterInventoryOperation(queryClient: QueryClient
     queryKeys.shoppingList,
     queryKeys.foodPlanRoot,
     queryKeys.foodRecommendations,
+    queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
@@ -153,6 +177,7 @@ export async function invalidateAfterInventoryOperationReverted(queryClient: Que
     queryKeys.shoppingList,
     queryKeys.foodPlanRoot,
     queryKeys.foodRecommendations,
+    queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
@@ -169,16 +194,20 @@ export async function invalidateAfterShoppingChanged(queryClient: QueryClient) {
 
 export async function invalidateAfterRecipeChanged(
   queryClient: QueryClient,
-  options: { wakeSearchIndexJobs?: boolean } = {},
+  options: { wakeSearchIndexJobs?: boolean; invalidateSearchRoot?: boolean } = {},
 ) {
   const keys: QueryKey[] = [
     queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.recipeStats,
+    queryKeys.foodPlanRoot,
     queryKeys.foods,
     queryKeys.foodRecommendations,
-    queryKeys.activityLogs,
   ];
+  if (options.invalidateSearchRoot !== false) {
+    keys.push(queryKeys.searchRoot);
+  }
+  keys.push(queryKeys.activityLogs);
   if (options.wakeSearchIndexJobs !== false) {
     keys.push(queryKeys.searchIndexJobs);
   }
@@ -193,6 +222,8 @@ export async function invalidateAfterRecipeDeleted(queryClient: QueryClient) {
     queryKeys.foodPlanRoot,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.mealInsights,
+    queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
   ]);
@@ -203,6 +234,7 @@ export async function invalidateAfterRecipeArchived(queryClient: QueryClient) {
     queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.recipeStats,
+    queryKeys.foodPlanRoot,
     queryKeys.foods,
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
@@ -228,6 +260,7 @@ export async function invalidateAfterRecipeCooked(queryClient: QueryClient) {
     queryKeys.mealInsights,
     queryKeys.foodPlanRoot,
     queryKeys.shoppingList,
+    queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
@@ -262,6 +295,8 @@ export async function invalidateAfterRecipeCookReverted(queryClient: QueryClient
 export async function invalidateAfterFoodPlanChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [
     queryKeys.foodPlanRoot,
+    queryKeys.foodRecommendations,
+    queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
@@ -274,17 +309,22 @@ export async function invalidateAfterFoodSceneChanged(queryClient: QueryClient) 
 
 export async function invalidateAfterFoodChanged(
   queryClient: QueryClient,
-  options: { wakeSearchIndexJobs?: boolean } = {},
+  options: { wakeSearchIndexJobs?: boolean; invalidateSearchRoot?: boolean } = {},
 ) {
   const keys: QueryKey[] = [
     queryKeys.foods,
+    queryKeys.foodPlanRoot,
     queryKeys.inventory,
     queryKeys.inventoryOverviewRoot,
     queryKeys.inventoryOperations,
+    queryKeys.recipeDiscovery,
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
-    queryKeys.activityLogs,
   ];
+  if (options.invalidateSearchRoot !== false) {
+    keys.push(queryKeys.searchRoot);
+  }
+  keys.push(queryKeys.activityLogs);
   if (options.wakeSearchIndexJobs !== false) {
     keys.push(queryKeys.searchIndexJobs);
   }
@@ -294,8 +334,10 @@ export async function invalidateAfterFoodChanged(
 export async function invalidateAfterFoodArchived(queryClient: QueryClient) {
   await invalidateMany(queryClient, [
     queryKeys.foods,
+    queryKeys.foodPlanRoot,
     queryKeys.inventory,
     queryKeys.inventoryOverviewRoot,
+    queryKeys.recipeDiscovery,
     queryKeys.foodRecommendations,
     queryKeys.mealInsights,
     queryKeys.searchRoot,
@@ -333,10 +375,14 @@ export async function invalidateAfterMealRecorded(
   if (options.createdFood || options.deductedStock) {
     keys.push(queryKeys.foods);
   }
+  if (options.createdFood && !options.deductedStock) {
+    keys.push(queryKeys.searchRoot);
+  }
   if (options.deductedStock) {
     keys.push(
       queryKeys.ingredients,
       queryKeys.inventory,
+      queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
       queryKeys.recipeDiscovery,
@@ -377,10 +423,14 @@ export async function invalidateAfterMealRecordReverted(
   if (options.removedFood || options.revertedStock) {
     keys.push(queryKeys.foods);
   }
+  if (options.removedFood && !options.revertedStock) {
+    keys.push(queryKeys.searchRoot);
+  }
   if (options.revertedStock) {
     keys.push(
       queryKeys.ingredients,
       queryKeys.inventory,
+      queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
       queryKeys.recipeDiscovery,
@@ -409,11 +459,14 @@ export async function invalidateAfterFoodPlanCompleted(
       queryKeys.foods,
       queryKeys.ingredients,
       queryKeys.inventory,
+      queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
       queryKeys.recipeDiscovery,
       queryKeys.searchRoot,
     );
+  } else {
+    keys.push(queryKeys.searchRoot);
   }
   await invalidateMany(queryClient, keys);
 }
@@ -426,6 +479,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.aiConversations,
     queryKeys.aiQualityMetrics,
     queryKeys.aiImageJobs,
+    queryKeys.ingredients,
     queryKeys.inventory,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
@@ -440,6 +494,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.mealInsights,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,

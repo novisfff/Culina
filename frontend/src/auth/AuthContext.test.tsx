@@ -9,6 +9,7 @@ import {
   setAccessToken,
   setAuthenticatedSession,
 } from '../api/request';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
 import type { LoginResponse } from '../api/types';
 import { AuthProvider, useAuth } from './AuthContext';
 
@@ -261,5 +262,51 @@ describe('AuthProvider refresh sessions', () => {
       user: { id: 'user-b' },
       family: { id: 'family-b' },
     });
+  });
+
+  it('cancels and isolates in-flight Family A queries when switching to Family B without disturbing Family B cache', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const isOtherIdentity = new Headers(init?.headers).get('Authorization')
+        === 'Bearer other-access-token';
+      const payload = String(input).endsWith('/api/auth/refresh')
+        ? authPayload
+        : isOtherIdentity
+          ? otherAuthPayload
+          : authPayload;
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }));
+
+    const { queryClient } = renderAuth();
+    expect(await screen.findByText('Owner')).toBeInTheDocument();
+
+    let resolveFamilyAFoods: ((value: string[]) => void) | undefined;
+    const familyAKey = scopeFamilyQueryKey('family-a', queryKeys.foods);
+    const familyBKey = scopeFamilyQueryKey('family-b', queryKeys.foods);
+    const inFlightFamilyA = queryClient
+      .fetchQuery({
+        queryKey: familyAKey,
+        queryFn: () =>
+          new Promise<string[]>((resolve) => {
+            resolveFamilyAFoods = resolve;
+          }),
+      })
+      .catch(() => undefined);
+
+    setAuthenticatedSession(otherAuthPayload);
+    queryClient.setQueryData(familyBKey, ['family-b-dish']);
+    resolveFamilyAFoods?.(['stale-family-a-dish']);
+    await inFlightFamilyA;
+
+    expect(await screen.findByText('Other Owner')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(queryClient.getQueryData(familyAKey)).toBeUndefined();
+    });
+    expect(queryClient.getQueryData(familyBKey)).toEqual(['family-b-dish']);
   });
 });

@@ -6,6 +6,11 @@ import { isApiError } from '../../api/request';
 export function useFoodMutations() {
   const queryClient = useQueryClient();
   const onSuccess = async () => invalidateAfterFoodChanged(queryClient);
+  const onChangeError = async (reason: unknown) => {
+    if (isApiError(reason) && reason.status === 409) {
+      await invalidateAfterFoodChanged(queryClient);
+    }
+  };
   const onArchiveSuccess = async () => invalidateAfterFoodArchived(queryClient);
   const onArchiveError = async (reason: unknown) => {
     if (isApiError(reason) && reason.status === 409) {
@@ -13,8 +18,18 @@ export function useFoodMutations() {
     }
   };
   const createFoodMutation = useMutation({ mutationFn: api.createFood, onSuccess });
-  const updateFoodMutation = useMutation({ mutationFn: ({ foodId, payload }: { foodId: string; payload: Parameters<typeof api.updateFood>[1] }) => api.updateFood(foodId, payload), onSuccess });
-  const toggleFavoriteMutation = useMutation({ mutationFn: ({ foodId, favorite, expectedRowVersion }: { foodId: string; favorite: boolean; expectedRowVersion: number }) => api.updateFoodFavorite(foodId, favorite, expectedRowVersion), onSuccess });
+  const updateFoodMutation = useMutation({
+    mutationFn: ({ foodId, payload }: { foodId: string; payload: Parameters<typeof api.updateFood>[1] }) => api.updateFood(foodId, payload),
+    retry: false,
+    onSuccess,
+    onError: onChangeError,
+  });
+  const toggleFavoriteMutation = useMutation({
+    mutationFn: ({ foodId, favorite, expectedRowVersion }: { foodId: string; favorite: boolean; expectedRowVersion: number }) => api.updateFoodFavorite(foodId, favorite, expectedRowVersion),
+    retry: false,
+    onSuccess,
+    onError: onChangeError,
+  });
   const archiveFoodMutation = useMutation({
     mutationFn: ({ foodId, expectedRowVersion }: { foodId: string; expectedRowVersion: number }) => api.archiveFood(foodId, expectedRowVersion),
     retry: false,

@@ -662,4 +662,56 @@ describe('useMealRecordResultState', () => {
     expect(result.current.result?.rowVersion).toBe(4);
     expect(result.current.result?.foods[0]?.cover?.id).toBe('cover-1');
   });
+
+  it('clears immediate, dismissed, and blocked state when sessionScopeKey changes or clears', async () => {
+    const revertOperation = vi.fn(async () => {
+      throw new ApiError({
+        status: 409,
+        detail: '餐食记录已变化，无法撤销',
+        path: '/api/meal-logs/record-operations/op-1/revert',
+        payload: { detail: '餐食记录已变化，无法撤销' },
+      });
+    });
+
+    const { result, rerender } = renderHook(
+      ({ scopeKey, activeOperations }: { scopeKey: string | null; activeOperations: MealLogRecordOperationSummary[] }) =>
+        useMealRecordResultState({
+          activeOperations,
+          revertOperation,
+          sessionScopeKey: scopeKey,
+        }),
+      {
+        initialProps: {
+          scopeKey: 'user-a:family-a' as string | null,
+          activeOperations: [] as MealLogRecordOperationSummary[],
+        },
+      },
+    );
+
+    act(() => {
+      result.current.publishRecordResult(recordResponse());
+    });
+    await act(async () => {
+      await result.current.revert();
+    });
+    expect(result.current.result?.operationId).toBe('op-1');
+    expect(result.current.result?.canRevert).toBe(false);
+    expect(result.current.revertError).toBe('餐食记录已变化，无法撤销');
+
+    // Switching to another user/family wipes immediate result, error, and blocked state.
+    rerender({
+      scopeKey: 'user-b:family-b',
+      activeOperations: [summary({ id: 'op-1', can_revert: true })],
+    });
+    expect(result.current.revertError).toBeNull();
+    expect(result.current.result?.source).toBe('restored');
+    expect(result.current.result?.canRevert).toBe(true);
+
+    // Logging out (null scope + empty operations) leaves no residual bar.
+    rerender({
+      scopeKey: null,
+      activeOperations: [],
+    });
+    expect(result.current.result).toBeNull();
+  });
 });

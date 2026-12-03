@@ -14,7 +14,7 @@ import {
   isApiError,
   subscribeAuthSession,
 } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
+import { isQueryKeyFromOtherFamily, queryKeys } from '../api/queryKeys';
 import type {
   AuthSnapshot,
   FamilyDetail,
@@ -63,16 +63,23 @@ export function AuthProvider({ children }: PropsWithChildren) {
       family: payload.family,
     });
     return subscribeAuthSession((payload) => {
-      sessionVersion.current += 1;
+      const currentVersion = ++sessionVersion.current;
       const nextIdentity = payload
         ? `${payload.user.id}:${payload.membership.family_id}`
         : null;
       const identityChanged = authIdentity.current !== null
         && authIdentity.current !== nextIdentity;
       authIdentity.current = nextIdentity;
-      if (identityChanged) {
-        void queryClient.cancelQueries();
+      if (identityChanged && payload) {
+        const nextFamilyId = payload.membership.family_id;
+        const cancelPromise = queryClient.cancelQueries();
         queryClient.clear();
+        void cancelPromise.finally(() => {
+          if (sessionVersion.current !== currentVersion) return;
+          queryClient.removeQueries({
+            predicate: (query) => isQueryKeyFromOtherFamily(query.queryKey, nextFamilyId),
+          });
+        });
       }
       setHasSession(Boolean(payload));
       setBootstrapError(false);
@@ -80,8 +87,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
         queryClient.setQueryData(queryKeys.authMe, authSnapshot(payload));
         return;
       }
-      void queryClient.cancelQueries();
+      const cancelPromise = queryClient.cancelQueries();
       queryClient.clear();
+      void cancelPromise.finally(() => {
+        if (sessionVersion.current !== currentVersion) return;
+        queryClient.clear();
+      });
     });
   }, [queryClient]);
 
@@ -163,4 +174,16 @@ export function useAuth() {
     throw new Error('useAuth must be used inside AuthProvider');
   }
   return context;
+}
+
+export function useOptionalAuthScope(): { userId: string | null; familyId: string | null } {
+  const context = useContext(AuthContext);
+  return {
+    userId: context?.user?.id ?? null,
+    familyId: context?.membership?.family_id ?? context?.family?.id ?? null,
+  };
+}
+
+export function useOptionalAuthFamilyId(): string | null {
+  return useOptionalAuthScope().familyId;
 }

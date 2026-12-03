@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isApiError } from '../../api/request';
+import { useOptionalAuthScope } from '../../auth/AuthContext';
 import type {
   Food,
   MealLog,
@@ -43,6 +44,7 @@ export type UseMealRecordResultStateArgs = {
   revertOperation: (operationId: string) => Promise<RevertMealRecordResponse>;
   rateMeal?: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<MealLog>;
   onViewMeal?: (mealLogId: string) => void;
+  sessionScopeKey?: string | null;
 };
 
 function effectEntryIdsFromResponse(response: RecordMealResponse): string[] | null {
@@ -171,6 +173,14 @@ function blockedReasonFromConflict(reason: unknown): MealRecordRevertBlockedReas
  * Recipe cook / plan completion / AI approval have no publish API here.
  */
 export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
+  const authScope = useOptionalAuthScope();
+  const effectiveScopeKey =
+    args.sessionScopeKey !== undefined
+      ? args.sessionScopeKey
+      : authScope.userId || authScope.familyId
+        ? `${authScope.userId ?? ''}:${authScope.familyId ?? ''}`
+        : null;
+  const lastScopeKeyRef = useRef(effectiveScopeKey);
   const [immediate, setImmediate] = useState<MealRecordResult | null>(null);
   const [dismissedOperationIds, setDismissedOperationIds] = useState<string[]>([]);
   const [blockedOperations, setBlockedOperations] = useState<Record<string, MealRecordRevertBlockedReason>>({});
@@ -180,6 +190,22 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
   const [rateError, setRateError] = useState<string | null>(null);
   const immediateOperationIdRef = useRef<string | null>(null);
   const isRatingRef = useRef(false);
+
+  useEffect(() => {
+    if (lastScopeKeyRef.current === effectiveScopeKey) {
+      return;
+    }
+    lastScopeKeyRef.current = effectiveScopeKey;
+    immediateOperationIdRef.current = null;
+    isRatingRef.current = false;
+    setImmediate(null);
+    setDismissedOperationIds([]);
+    setBlockedOperations({});
+    setIsReverting(false);
+    setIsRating(false);
+    setRevertError(null);
+    setRateError(null);
+  }, [effectiveScopeKey]);
 
   const restored = useMemo(() => {
     const eligible = args.activeOperations.filter(

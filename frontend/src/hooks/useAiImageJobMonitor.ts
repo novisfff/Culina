@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { invalidateAfterAiImageJobChanged, invalidateAfterSearchIndexJobChanged } from '../api/cacheInvalidation';
 import { queryKeys } from '../api/queryKeys';
+import { scopeFamilyQueryKey } from '../api/useFamilyScopedQueryKey';
 import type { AiRenderResponse, SearchIndexJobResponse } from '../api/types';
 import type { BackgroundTaskNotification } from '../app/appNotificationModel';
+import { useOptionalAuthScope } from '../auth/AuthContext';
 import { readJsonStorage, writeJsonStorage } from '../lib/storage';
 import type { NoticeState } from './useNotice';
 
@@ -189,16 +191,55 @@ export type BackgroundNotificationSource = {
   retryingJobId: string | null;
 };
 
-export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (notice: NoticeState) => void } = {}) {
-  const { onNotice } = options;
+export function useAiImageJobMonitor(
+  enabled: boolean,
+  options: {
+    onNotice?: (notice: NoticeState) => void;
+    sessionScope?: { userId?: string | null; familyId?: string | null } | null;
+  } = {},
+) {
+  const { onNotice, sessionScope } = options;
+  const authScope = useOptionalAuthScope();
+  const effectiveUserId = sessionScope?.userId ?? authScope.userId ?? null;
+  const effectiveFamilyId = sessionScope?.familyId ?? authScope.familyId ?? null;
+  const storageKey =
+    effectiveUserId && effectiveFamilyId
+      ? `${DISMISSED_AI_IMAGE_JOB_KEY}:${effectiveUserId}:${effectiveFamilyId}`
+      : effectiveFamilyId
+        ? `${DISMISSED_AI_IMAGE_JOB_KEY}:family:${effectiveFamilyId}`
+        : DISMISSED_AI_IMAGE_JOB_KEY;
+  const aiImageJobsKey = useMemo(
+    () => scopeFamilyQueryKey(effectiveFamilyId, queryKeys.aiImageJobs),
+    [effectiveFamilyId],
+  );
+  const searchIndexJobsKey = useMemo(
+    () => scopeFamilyQueryKey(effectiveFamilyId, queryKeys.searchIndexJobs),
+    [effectiveFamilyId],
+  );
   const queryClient = useQueryClient();
   const handledJobsRef = useRef<Set<string>>(new Set());
   const previousStatusesRef = useRef<Map<string, AiRenderResponse['status'] | SearchIndexJobResponse['status']>>(new Map());
   const imageJobsInitializedRef = useRef(false);
   const searchJobsInitializedRef = useRef(false);
-  const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set(readJsonStorage<string[]>(DISMISSED_AI_IMAGE_JOB_KEY, [])));
+  const lastStorageKeyRef = useRef(storageKey);
+  const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(
+    () => new Set(readJsonStorage<string[]>(storageKey, [])),
+  );
+
+  useEffect(() => {
+    if (lastStorageKeyRef.current === storageKey) {
+      return;
+    }
+    lastStorageKeyRef.current = storageKey;
+    handledJobsRef.current = new Set();
+    previousStatusesRef.current = new Map();
+    imageJobsInitializedRef.current = false;
+    searchJobsInitializedRef.current = false;
+    setDismissedJobIds(new Set(readJsonStorage<string[]>(storageKey, [])));
+  }, [storageKey]);
+
   const activeJobsQuery = useQuery({
-    queryKey: queryKeys.aiImageJobs,
+    queryKey: aiImageJobsKey,
     queryFn: api.getActiveAiRenderJobs,
     enabled,
     refetchInterval: (query) => (enabled && hasActiveBackgroundJobs(query.state.data) ? 3000 : false),
@@ -206,7 +247,7 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
     refetchOnWindowFocus: true,
   });
   const activeSearchIndexJobsQuery = useQuery({
-    queryKey: queryKeys.searchIndexJobs,
+    queryKey: searchIndexJobsKey,
     queryFn: api.getActiveSearchIndexJobs,
     enabled,
     refetchInterval: (query) => (enabled && hasActiveBackgroundJobs(query.state.data) ? 3000 : false),
@@ -233,12 +274,12 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
           }
           const next = new Set(current);
           next.delete(notificationId);
-          writeJsonStorage(DISMISSED_AI_IMAGE_JOB_KEY, Array.from(next));
+          writeJsonStorage(storageKey, Array.from(next));
           return next;
         });
       }
       if (retriedJob.kind === 'search-index') {
-        queryClient.setQueryData<SearchIndexJobResponse[]>(queryKeys.searchIndexJobs, (current) => {
+        queryClient.setQueryData<SearchIndexJobResponse[]>(searchIndexJobsKey, (current) => {
           const jobs = current ?? [];
           if (jobs.some((job) => job.job_id === retriedJob.job.job_id)) {
             return jobs.map((job) => (job.job_id === retriedJob.job.job_id ? retriedJob.job : job));
@@ -247,7 +288,7 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
         });
         void activeSearchIndexJobsQuery.refetch();
       } else if (retriedJob.job.job_id) {
-        queryClient.setQueryData<AiRenderResponse[]>(queryKeys.aiImageJobs, (current) => {
+        queryClient.setQueryData<AiRenderResponse[]>(aiImageJobsKey, (current) => {
           const jobs = current ?? [];
           if (!retriedJob.job.job_id) {
             return jobs;
@@ -280,7 +321,7 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
         if (!current.has(notificationId)) return current;
         const next = new Set(current);
         next.delete(notificationId);
-        writeJsonStorage(DISMISSED_AI_IMAGE_JOB_KEY, Array.from(next));
+        writeJsonStorage(storageKey, Array.from(next));
         return next;
       });
     };
@@ -323,7 +364,7 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
       });
       searchJobsInitializedRef.current = true;
     }
-  }, [activeJobsQuery.data, activeSearchIndexJobsQuery.data, onNotice, queryClient]);
+  }, [activeJobsQuery.data, activeSearchIndexJobsQuery.data, onNotice, queryClient, storageKey]);
 
   const dismissJob = useCallback((notificationId: string) => {
     const visibleJob = [
@@ -339,10 +380,10 @@ export function useAiImageJobMonitor(enabled: boolean, options: { onNotice?: (no
       }
       const next = new Set(current);
       next.add(notificationId);
-      writeJsonStorage(DISMISSED_AI_IMAGE_JOB_KEY, Array.from(next));
+      writeJsonStorage(storageKey, Array.from(next));
       return next;
     });
-  }, [activeJobsQuery.data, activeSearchIndexJobsQuery.data]);
+  }, [activeJobsQuery.data, activeSearchIndexJobsQuery.data, storageKey]);
 
   const retryJob = useCallback((notificationId: string) => {
     void retryJobMutation.mutateAsync(notificationId).catch(() => undefined);

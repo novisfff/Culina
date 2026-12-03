@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
+import { scopeFamilyQueryKey, useFamilyIdScope } from '../../api/useFamilyScopedQueryKey';
 import type { Ingredient, InventoryItem, InventoryOverviewItem } from '../../api/types';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
 import { isIngredientInventoryItem } from '../../features/inventory/inventoryActionModel';
@@ -21,8 +22,9 @@ type Args = {
 };
 
 export function useArchivedIngredients(enabled: boolean) {
+  const familyScope = useFamilyIdScope();
   const query = useQuery({
-    queryKey: queryKeys.ingredientsWithArchived,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.ingredientsWithArchived),
     queryFn: () => api.getIngredients({ include_archived: true }),
     enabled,
   });
@@ -37,6 +39,7 @@ export function useArchivedIngredients(enabled: boolean) {
 }
 
 export function useIngredientWorkspaceSearch(args: Args) {
+  const familyScope = useFamilyIdScope();
   const includeArchived = Boolean(args.includeArchived);
   const normalizedCatalogSearch = args.catalogSearch.trim();
   const normalizedInventorySearch = args.inventorySearch.trim();
@@ -45,7 +48,7 @@ export function useIngredientWorkspaceSearch(args: Args) {
   const inventorySearchValue = useDebouncedSearchValue(args.inventorySearch, { isComposing: inventorySearchComposition.isComposing });
   const catalogSearchValue = useDebouncedSearchValue(args.catalogSearch, { isComposing: catalogSearchComposition.isComposing });
   const catalogSearchQuery = useQuery({
-    queryKey: queryKeys.ingredientSearch(catalogSearchValue, includeArchived),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.ingredientSearch(catalogSearchValue, includeArchived)),
     queryFn: () =>
       api.getIngredients({
         q: catalogSearchValue,
@@ -56,13 +59,13 @@ export function useIngredientWorkspaceSearch(args: Args) {
     placeholderData: keepPreviousData,
   });
   const inventorySearchQuery = useQuery({
-    queryKey: queryKeys.inventorySearch(inventorySearchValue),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventorySearch(inventorySearchValue)),
     queryFn: () => api.getInventory({ q: inventorySearchValue }),
     enabled: Boolean(inventorySearchValue),
     placeholderData: keepPreviousData,
   });
   const inventoryOverviewQuery = useQuery({
-    queryKey: queryKeys.inventoryOverview(args.inventorySourceFilter, inventorySearchValue),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventoryOverview(args.inventorySourceFilter, inventorySearchValue)),
     queryFn: () => api.getInventoryOverview({ scope: args.inventorySourceFilter, q: inventorySearchValue }),
     enabled: args.enableInventoryOverview ?? true,
     placeholderData: (previous) => previous,

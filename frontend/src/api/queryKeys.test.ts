@@ -1,5 +1,6 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
-import { queryKeys } from './queryKeys';
+import { isQueryKeyFromOtherFamily, queryKeys, scopeFamilyQueryKey } from './queryKeys';
 
 describe('queryKeys', () => {
   it('normalizes search-oriented keys', () => {
@@ -137,5 +138,45 @@ describe('queryKeys', () => {
     );
     expect(queryKeys.aiStatus('family-a')).toEqual(['ai-status', 'family-a']);
     expect(queryKeys.aiStatus('family-a')).not.toEqual(queryKeys.aiStatus('family-b'));
+  });
+
+  it('scopes family query keys at the leaf while preserving TanStack Query prefix matching', async () => {
+    const familyAFoods = scopeFamilyQueryKey('family-a', queryKeys.foods);
+    const familyBFoods = scopeFamilyQueryKey('family-b', queryKeys.foods);
+    const familyAMealLogs = scopeFamilyQueryKey(' family-a ', queryKeys.mealLogs);
+    const familyAShopping = scopeFamilyQueryKey('family-a', queryKeys.shoppingList);
+
+    expect(familyAFoods).toEqual(['foods', { familyId: 'family-a' }]);
+    expect(familyBFoods).toEqual(['foods', { familyId: 'family-b' }]);
+    expect(familyAFoods).not.toEqual(familyBFoods);
+    expect(scopeFamilyQueryKey(null, queryKeys.foods)).toEqual(queryKeys.foods);
+    expect(scopeFamilyQueryKey('   ', queryKeys.foods)).toEqual(queryKeys.foods);
+    expect(scopeFamilyQueryKey('family-a', familyAFoods)).toEqual(familyAFoods);
+
+    expect(isQueryKeyFromOtherFamily(familyAFoods, 'family-b')).toBe(true);
+    expect(isQueryKeyFromOtherFamily(familyBFoods, 'family-b')).toBe(false);
+    expect(isQueryKeyFromOtherFamily(queryKeys.authMe, 'family-b')).toBe(false);
+    expect(isQueryKeyFromOtherFamily(queryKeys.aiStatus('family-a'), 'family-b')).toBe(true);
+    expect(isQueryKeyFromOtherFamily(queryKeys.familyModelSettings('family-a'), 'family-b')).toBe(true);
+    expect(isQueryKeyFromOtherFamily(queryKeys.modelUsageOverview('family-a', 'family', '2026-07'), 'family-b')).toBe(true);
+    expect(isQueryKeyFromOtherFamily(queryKeys.activityLogList({ family_id: 'family-a' }), 'family-b')).toBe(true);
+    expect(isQueryKeyFromOtherFamily(queryKeys.activityLogList({ family_id: 'family-b' }), 'family-b')).toBe(false);
+
+    const queryClient = new QueryClient();
+    queryClient.setQueryDefaults(queryKeys.mealLogs, { structuralSharing: false });
+    queryClient.setQueryDefaults(queryKeys.shoppingList, { structuralSharing: false });
+
+    expect(queryClient.getQueryDefaults(familyAMealLogs).structuralSharing).toBe(false);
+    expect(queryClient.getQueryDefaults(familyAShopping).structuralSharing).toBe(false);
+
+    queryClient.setQueryData(familyAFoods, ['dish-a']);
+    queryClient.setQueryData(familyBFoods, ['dish-b']);
+    expect(queryClient.getQueryData(familyAFoods)).toEqual(['dish-a']);
+    expect(queryClient.getQueryData(familyBFoods)).toEqual(['dish-b']);
+
+    await queryClient.invalidateQueries({ queryKey: queryKeys.foods });
+    expect(queryClient.getQueryState(familyAFoods)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(familyBFoods)?.isInvalidated).toBe(true);
+    queryClient.clear();
   });
 });
