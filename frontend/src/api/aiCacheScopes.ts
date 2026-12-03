@@ -5,6 +5,7 @@ export const AI_CACHE_SCOPES = [
   'meal_plan',
   'shopping_list',
   'inventory',
+  'family_memories',
   'ai_conversation',
 ] as const;
 

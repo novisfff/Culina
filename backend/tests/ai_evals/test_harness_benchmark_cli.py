@@ -69,7 +69,7 @@ def test_cli_dry_run_generates_valid_report_and_markdown(tmp_path: Path) -> None
     assert report.summary.passAllKRate.rate == 1.0
     assert report.summary.invalidIdentityWriteCount == 0
     assert report.summary.costPerSuccessfulTaskUsd is not None
-    assert report.toolCatalogAudit.draftToolCount == 9
+    assert report.toolCatalogAudit.draftToolCount == 10
 
     md = out_md.read_text(encoding="utf-8")
     assert "wave0-cli-test" in md

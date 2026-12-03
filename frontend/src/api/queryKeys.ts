@@ -5,10 +5,14 @@ const foodPlanRoot = ['food-plan'] as const;
 const mealCandidatesRoot = ['meal-logs', 'candidates'] as const;
 const modelUsageRoot = (familyId: string) => ['model-usage', familyId] as const;
 const familyModelSettingsRoot = (familyId: string) => ['family-model-settings', familyId] as const;
+const familyMemoriesRoot = ['family-memories'] as const;
 
 export const queryKeys = {
   authMe: ['auth', 'me'] as const,
   family: ['family'] as const,
+  familyMemoriesRoot,
+  familyMemories: (familyId: string, includeExpired = false) =>
+    [...familyMemoriesRoot, familyId, includeExpired ? 'with-expired' : 'active'] as const,
   members: ['members'] as const,
   ingredients: ['ingredients'] as const,
   ingredientsWithArchived: ['ingredients', 'with-archived'] as const,

@@ -15,6 +15,7 @@ import {
   AiMealCompositionCorrectionApproval,
 } from '../AiSpecializedApprovalEditors';
 import { AiChangesetBundleDraftView } from './views/AiChangesetBundleDraftView';
+import { AiFamilyMemoryDraftView } from './views/AiFamilyMemoryDraftView';
 import { AiFoodProfileDraftView } from './views/AiFoodProfileDraftView';
 import { AiGeneratedRecipeDraftView } from './views/AiGeneratedRecipeDraftView';
 import { AiIngredientProfileDraftView } from './views/AiIngredientProfileDraftView';
@@ -219,6 +220,15 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
         />
       );
     }
+    case 'family_memory':
+      return (
+        <AiFamilyMemoryDraftView
+          draft={props.structuredDraft}
+          readonly={props.readonly}
+          status={props.approval.status}
+          onDraftChange={props.onStructuredDraftChange}
+        />
+      );
     default:
       return null;
   }

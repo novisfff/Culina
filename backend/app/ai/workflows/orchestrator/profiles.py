@@ -14,6 +14,7 @@ DEFAULT_MAX_SAME_READ_TOOL_CALLS_PER_RUN = 3
 DEFAULT_SOFT_STEP_LIMIT = 24
 DEFAULT_HARD_STEP_LIMIT = 40
 MAIN_WORKSPACE_ALLOWED_SKILL_KEYS = (
+    "family_memory",
     "food_profile",
     "ingredient_profile",
     "inventory_analysis",

@@ -206,6 +206,7 @@ describe('cacheInvalidation', () => {
       ['meal-logs', 'insights'],
       ['foods'],
       ['food-recommendations'],
+      ['family-memories'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);

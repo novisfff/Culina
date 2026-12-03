@@ -1,2 +1,3 @@
 /* Family workspace and settings modal styles are owned by the lazy family route entry. */
 @import '../../styles/02-family-settings.css' layer(domain);
+@import '../../styles/08-family-memories.css' layer(domain);

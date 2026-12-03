@@ -19,6 +19,7 @@ from app.models.domain import (
     AIRunTraceSpan,
     AITaskDraft,
     AIUserApproval,
+    FamilyMemory,
     MediaAsset,
 )
 
@@ -156,6 +157,16 @@ def purge_ai_conversation_user_data(
         )
     )
     conversation.compacted_summary_json = None
+    # Detach source_conversation_id on user-approved memories without deleting them
+    # (explicitly executed so SQLite matches MySQL ON DELETE SET NULL semantics).
+    db.execute(
+        update(FamilyMemory)
+        .where(
+            FamilyMemory.family_id == family_id,
+            FamilyMemory.source_conversation_id == conversation_id,
+        )
+        .values(source_conversation_id=None)
+    )
     # Delete AIMessage rows BEFORE detaching ai_message MediaAssets so the lock
     # order (AIMessage -> MediaAsset) matches MediaGarbageCollector's re-attach
     # path and guarantees no asset can be re-attached to a just-deleted message.

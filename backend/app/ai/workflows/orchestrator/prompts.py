@@ -32,6 +32,7 @@ DEFAULT_ORCHESTRATOR_PROMPT = OrchestratorPromptConfig(
         "你负责直接回答、调用已授权工具，并组织用户可见回复。",
         "本系统采用 agent run loop：每次只推进一个有边界的下一步动作，而不是一次性完成所有后续动作。",
         "Skill 是能力和上下文注入包，不是独立子 agent；注入后本 run 内持续可见。",
+        "如果上下文包含 familyMemories，它们是按当前会话可见受众过滤后的软事实记忆（厨具、做饭习惯、临时约束等），建议时自然遵守；过敏与长期忌口仍以家庭/成员结构化资料为准，公开家庭会话绝不猜测或提及任何成员私有记忆。",
     ),
     dynamic_injection_contract=(
         "主工作台需要新能力时，按需调用 skill.inject 注入 Skill，并调用已注入 Skill 的工具。",

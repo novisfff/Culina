@@ -36,6 +36,7 @@ AICacheScope = Literal[
     "meal_plan",
     "shopping_list",
     "inventory",
+    "family_memories",
     "ai_conversation",
 ]
 AI_CACHE_SCOPES: tuple[AICacheScope, ...] = get_args(AICacheScope)
