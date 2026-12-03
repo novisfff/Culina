@@ -1698,3 +1698,72 @@ def test_responses_protocol_survives_save_and_draft_reload(family_model_api):
     reloaded = family_model_api.client.get('/api/family/model-settings/draft').json()
     # The sanitized read model must preserve the runtime option, including after reload.
     assert reloaded['payload']['bindings'][0]['runtime_protocol'] == 'responses'
+
+
+def test_llm_fast_allows_independent_adapter_and_protocol_and_reports_deletion_reference(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    primary_profile = family_model_api.create_profile(
+        display_name="OpenAI 主服务",
+        idempotency_key="fast-primary-profile-1",
+    )
+    fast_profile = family_model_api.create_profile(
+        display_name="DashScope 轻量服务",
+        adapter_kind="dashscope",
+        idempotency_key="fast-dashscope-profile-1",
+    )
+    payload = _llm_payload(str(primary_profile["id"]))
+    payload["bindings"][0]["runtime_protocol"] = "responses"
+    payload["bindings"].append(
+        {
+            "capability": "llm",
+            "variant_key": "fast",
+            "enabled": True,
+            "provider_profile_id": str(fast_profile["id"]),
+            "requested_model": "qwen-turbo-latest",
+            "max_output_tokens": 8192,
+            "supports_vision": False,
+            "prompt_cache_enabled": True,
+            "runtime_protocol": "chat_completions",
+        }
+    )
+    payload["price_rates"] = [
+        *payload["price_rates"],
+        *[
+            {
+                "capability": "llm",
+                "variant_key": "fast",
+                "meter": meter,
+                "unit_quantity": "1000000",
+                "unit_price": "0.3",
+                "source_currency": "CNY",
+                "fx_to_cny": "1",
+            }
+            for meter in (
+                "uncached_input_tokens",
+                "cached_input_tokens",
+                "output_tokens",
+            )
+        ],
+    ]
+
+    saved = _save_draft(family_model_api, payload, idempotency_key="fast-independent-save-1")
+    assert saved["validation_status"] == "valid", saved
+    assert saved["validation_errors"] == []
+
+    reloaded = family_model_api.client.get("/api/family/model-settings/draft").json()
+    llm_variants = [
+        item["variant_key"]
+        for item in reloaded["payload"]["bindings"]
+        if item["capability"] == "llm"
+    ]
+    assert llm_variants == ["primary", "fast"]
+
+    # Deleting the fast provider profile reports a clear Chinese blocking reference
+    del_check = family_model_api.client.get(
+        f"/api/family/model-settings/provider-profiles/{fast_profile['id']}/deletion-check"
+    )
+    assert del_check.status_code == 200, del_check.text
+    check_data = del_check.json()
+    assert check_data["can_delete"] is False
+    assert any("快速模型" in ref["description"] for ref in check_data["blocking_references"])

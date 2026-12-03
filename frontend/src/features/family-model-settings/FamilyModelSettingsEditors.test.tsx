@@ -1182,8 +1182,15 @@ describe('Family model settings editors', () => {
   it('keeps only one model price card expanded while preserving validation markers', async () => {
     const user = userEvent.setup();
     const draft = createEmptyFamilyModelDraft();
-    draft.bindings[0] = { ...draft.bindings[0], enabled: true, provider_profile_id: profile.id, requested_model: 'chat-model' };
-    draft.bindings[2] = { ...draft.bindings[2], enabled: true, provider_profile_id: profile.id, requested_model: 'image-model' };
+    draft.bindings = draft.bindings.map((binding) => {
+      if (binding.capability === 'llm' && binding.variant_key === 'primary') {
+        return { ...binding, enabled: true, provider_profile_id: profile.id, requested_model: 'chat-model' };
+      }
+      if (binding.capability === 'image_generation' && binding.variant_key === 'text') {
+        return { ...binding, enabled: true, provider_profile_id: profile.id, requested_model: 'image-model' };
+      }
+      return binding;
+    });
     draft.price_rates = [
       { capability: 'llm', variant_key: 'primary', meter: 'uncached_input_tokens', unit_quantity: '1000000', unit_price: '1', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
       { capability: 'llm', variant_key: 'primary', meter: 'cached_input_tokens', unit_quantity: '1000000', unit_price: '0.5', source_currency: 'C', fx_to_cny: '1', reported_model_aliases: [] },
@@ -1227,18 +1234,25 @@ describe('Family model settings editors', () => {
 
   it('summarizes readiness first and shows price coverage beside each model', () => {
     const draft = createEmptyFamilyModelDraft();
-    draft.bindings[0] = {
-      ...draft.bindings[0],
-      enabled: true,
-      provider_profile_id: profile.id,
-      requested_model: 'chat-model',
-    };
-    draft.bindings[2] = {
-      ...draft.bindings[2],
-      enabled: true,
-      provider_profile_id: profile.id,
-      requested_model: 'image-model',
-    };
+    draft.bindings = draft.bindings.map((binding) => {
+      if (binding.capability === 'llm' && binding.variant_key === 'primary') {
+        return {
+          ...binding,
+          enabled: true,
+          provider_profile_id: profile.id,
+          requested_model: 'chat-model',
+        };
+      }
+      if (binding.capability === 'image_generation' && binding.variant_key === 'text') {
+        return {
+          ...binding,
+          enabled: true,
+          provider_profile_id: profile.id,
+          requested_model: 'image-model',
+        };
+      }
+      return binding;
+    });
     draft.price_rates = normalizeFamilyModelPriceRates(draft.bindings, []).map((rate) => (
       rate.capability === 'llm' ? { ...rate, unit_price: '1' } : rate
     ));
@@ -1508,4 +1522,96 @@ it('exposes named keyboard-operable vision and cache switches with descriptions'
   cache.focus();
   await user.keyboard(' ');
   expect(cache).not.toBeChecked();
+});
+
+it('configures and probes llm:fast independently from llm:primary and shows fallback hints across editors', async () => {
+  const user = userEvent.setup();
+  const dashscopeProfile: FamilyModelProviderProfile = {
+    ...profile,
+    id: 'profile-dashscope',
+    display_name: 'DashScope 轻量服务',
+    adapter_kind: 'dashscope',
+    api_base_url: 'https://dashscope.aliyuncs.com/api/v1',
+  };
+  const baseDraft = createEmptyFamilyModelDraft();
+  baseDraft.bindings = baseDraft.bindings.map((binding) => {
+    if (binding.capability === 'llm' && binding.variant_key === 'primary') {
+      return {
+        ...binding,
+        enabled: true,
+        provider_profile_id: profile.id,
+        requested_model: 'gpt-5',
+        runtime_protocol: 'responses',
+      };
+    }
+    return binding;
+  });
+
+  const onTestCapability = vi.fn().mockResolvedValue({
+    capability: 'llm',
+    variant_key: 'fast',
+    status: 'succeeded',
+    detail: '工具调用协议通过；未测试图片理解或最大回复长度。',
+    checked_at: '2026-12-03T10:00:00Z',
+  });
+
+  function FastEditorHarness() {
+    const [draftState, setDraftState] = useState(baseDraft);
+    return (
+      <>
+        <CapabilityBindingEditor
+          draft={draftState}
+          profiles={[profile, dashscopeProfile]}
+          busy={false}
+          onDraftChange={setDraftState}
+          onDiscoverModels={vi.fn().mockResolvedValue({ status: 'ready', models: ['qwen-turbo'] })}
+          onTestCapability={onTestCapability}
+        />
+        <ModelPriceEditor draft={draftState} busy={false} onDraftChange={setDraftState} />
+        <ConfigurationCheck
+          settings={{ ...settings, provider_profiles: [profile, dashscopeProfile] }}
+          serverDraft={{
+            base_config_revision_id: null,
+            draft_version_number: 1,
+            payload: draftState,
+            validation_status: 'valid',
+            validation_errors: [],
+            updated_at: null,
+          }}
+          draft={draftState}
+          validation={null}
+          busyAction={null}
+          errorMessage={null}
+          onValidate={vi.fn().mockResolvedValue(undefined)}
+        />
+      </>
+    );
+  }
+
+  render(<FastEditorHarness />);
+
+  // Disabled llm:fast explains auto-fallback in ConfigurationCheck
+  expect(screen.getByText('未启用（将自动回落主用模型）')).toBeVisible();
+
+  // Expand 「快速模型（可选）」 card
+  await user.click(screen.getByRole('button', { name: '对话与图片理解 · 快速' }));
+  expect(screen.getByText(/未启用时，做菜页快捷问答与跨轮对话摘要会自动回落到主用模型/)).toBeVisible();
+
+  // Enable llm:fast, select DashScope (different adapter/protocol from OpenAI Responses primary)
+  const fastCard = screen.getByRole('button', { name: '对话与图片理解 · 快速' }).closest('article') as HTMLElement;
+  await user.click(within(fastCard).getByRole('checkbox', { name: '未启用' }));
+  await chooseDropdown(user, '模型服务', /DashScope 轻量服务/);
+  const modelCombo = within(fastCard).getByRole('combobox', { name: '模型名称' });
+  await user.clear(modelCombo);
+  await user.type(modelCombo, 'qwen-turbo');
+
+  // No protocol mismatch error despite primary using OpenAI Responses
+  expect(within(fastCard).queryByText(/请求协议需要与主用模型一致/)).not.toBeInTheDocument();
+  expect(within(fastCard).getByText(/快速模型可独立选择服务商与请求协议/)).toBeVisible();
+
+  // Probe llm:fast directly
+  await user.click(within(fastCard).getByRole('button', { name: '测试功能' }));
+  expect(onTestCapability).toHaveBeenCalledWith('llm', 'fast', true);
+  expect(await within(fastCard).findByText('工具调用协议通过；未测试图片理解或最大回复长度。')).toBeVisible();
+  expect(within(fastCard).getByRole('button', { name: '测试成功' })).toBeEnabled();
 });

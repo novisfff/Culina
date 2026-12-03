@@ -132,9 +132,13 @@ def project_member_safe_ai_status(
                 else "unavailable"
             )
             continue
-        states[capability] = "available" if binding.enabled else "unavailable"
-        if capability == "llm" and binding.variant_key == "primary":
-            primary_llm = binding
+        if capability == "llm":
+            if binding.variant_key == "primary":
+                primary_llm = binding
+                states["llm"] = "available" if binding.enabled else "unavailable"
+            continue
+        if binding.enabled:
+            states[capability] = "available"
 
     enabled = states["llm"] == "available"
     supports_vision = bool(

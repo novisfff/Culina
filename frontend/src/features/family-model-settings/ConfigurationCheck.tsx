@@ -365,7 +365,9 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
                   </div>
                   <p className="family-model-settings-review-model-service">{binding.enabled
                     ? `${profile?.display_name ?? '未选择服务'} · ${binding.requested_model || '未填写模型名称'}`
-                    : '启用后可配置服务与模型'}</p>
+                    : binding.capability === 'llm' && binding.variant_key === 'fast'
+                      ? '未启用（将自动回落主用模型）'
+                      : '启用后可配置服务与模型'}</p>
                   <span className={`family-model-settings-review-model-state ${bindingReady ? 'is-ready' : binding.enabled ? 'is-warning' : 'is-muted'}`}>
                     {bindingReady ? '已就绪' : binding.enabled ? '需要完善' : '未启用'}
                   </span>

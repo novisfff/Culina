@@ -221,7 +221,7 @@ class ProviderConnectionCheckOut(BaseModel):
 
 class LlmBindingDraft(_StrictModel):
     capability: Literal["llm"]
-    variant_key: Literal["primary", "fallback"]
+    variant_key: Literal["primary", "fast", "fallback"]
     enabled: bool
     provider_profile_id: str | None = None
     requested_model: str = Field(default="", max_length=160)

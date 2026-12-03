@@ -93,3 +93,80 @@ def test_member_ai_status_contains_only_safe_capability_state(
         "never-expose-member-model",
     }
     assert forbidden.isdisjoint(_recursive_strings(payload))
+
+
+def test_member_ai_status_tracks_primary_llm_without_fast_overwrite_or_leak(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    with family_model_api.session_factory() as db:
+        revision = FamilyModelConfigRevision(
+            id="member-status-fast-revision-1",
+            family_id="family-a",
+            version_number=1,
+            config_checksum="c" * 64,
+            status=FamilyModelConfigRevisionStatus.PUBLISHED,
+            change_note="主用启用+快速禁用测试",
+            published_by="owner-a",
+        )
+        db.add(revision)
+        db.flush()
+        db.add_all(
+            [
+                FamilyModelCapabilityBinding(
+                    id="member-status-llm-primary-1",
+                    family_id="family-a",
+                    config_revision_id=revision.id,
+                    capability=ModelUsageCapability.LLM,
+                    variant_key="primary",
+                    enabled=True,
+                    requested_model="primary-secret-model",
+                    options_json={"supports_vision": True},
+                    billing_scheme_key="llm-split-v1",
+                    identity_checksum="d" * 64,
+                ),
+                FamilyModelCapabilityBinding(
+                    id="member-status-llm-fast-1",
+                    family_id="family-a",
+                    config_revision_id=revision.id,
+                    capability=ModelUsageCapability.LLM,
+                    variant_key="fast",
+                    enabled=False,
+                    requested_model="fast-secret-model",
+                    options_json={"supports_vision": False},
+                    billing_scheme_key="llm-split-v1",
+                    identity_checksum="e" * 64,
+                ),
+            ]
+        )
+        settings = db.get(FamilyModelSettings, "family-a")
+        assert settings is not None
+        settings.active_config_revision_id = revision.id
+        db.commit()
+
+    family_model_api.use_member()
+    resp_primary_on = family_model_api.client.get("/api/ai/status")
+    assert resp_primary_on.status_code == 200, resp_primary_on.text
+    data_on = resp_primary_on.json()
+    assert data_on["enabled"] is True
+    assert data_on["status"] == "ready"
+    assert data_on["capabilities"]["llm"] == "available"
+    assert data_on["supports_vision"] is True
+    assert "fast-secret-model" not in resp_primary_on.text
+    assert "primary-secret-model" not in resp_primary_on.text
+
+    # Flip: primary disabled, fast enabled -> LLM status MUST stay unavailable
+    with family_model_api.session_factory() as db:
+        primary_row = db.get(FamilyModelCapabilityBinding, "member-status-llm-primary-1")
+        fast_row = db.get(FamilyModelCapabilityBinding, "member-status-llm-fast-1")
+        assert primary_row is not None and fast_row is not None
+        primary_row.enabled = False
+        fast_row.enabled = True
+        db.commit()
+
+    resp_fast_only = family_model_api.client.get("/api/ai/status")
+    assert resp_fast_only.status_code == 200, resp_fast_only.text
+    data_fast_only = resp_fast_only.json()
+    assert data_fast_only["enabled"] is False
+    assert data_fast_only["capabilities"]["llm"] == "unavailable"
+    assert data_fast_only["supports_vision"] is False
+    assert "fast-secret-model" not in resp_fast_only.text

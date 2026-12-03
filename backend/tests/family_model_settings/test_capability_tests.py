@@ -764,3 +764,81 @@ def test_tts_preview_is_ephemeral_and_replay_does_not_regenerate(family_model_ap
     assert first['audio_preview_data_url'].startswith('data:audio/mpeg;base64,')
     assert second.get('audio_preview_data_url') is None
     assert len(family_model_api.transport.calls) == 1
+
+
+def test_owner_can_probe_llm_fast_in_draft_and_active_modes_independently(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    fast_profile = family_model_api.create_profile(
+        display_name="轻量快速服务",
+        idempotency_key="capability-test-fast-profile-1",
+    )
+    saved = family_model_api.client.put(
+        "/api/family/model-settings/draft",
+        json={
+            "bindings": [
+                {
+                    "capability": "llm",
+                    "variant_key": "fast",
+                    "enabled": True,
+                    "provider_profile_id": fast_profile["id"],
+                    "requested_model": "gpt-4.1-nano",
+                    "max_output_tokens": 4096,
+                    "supports_vision": False,
+                    "prompt_cache_enabled": True,
+                    "runtime_protocol": "chat_completions",
+                }
+            ],
+            "price_rates": [],
+            "base_draft_version_number": 0,
+            "idempotency_key": "capability-test-fast-draft-1",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    draft_version = int(saved.json()["draft_version_number"])
+
+    # Draft-mode probe works even when llm:primary is not yet configured
+    draft_probe = family_model_api.client.post(
+        "/api/family/model-settings/capabilities/llm/test",
+        json={
+            "variant_key": "fast",
+            "confirm_billable": True,
+            "base_draft_version_number": draft_version,
+            "idempotency_key": "capability-test-fast-run-draft-1",
+        },
+    )
+    assert draft_probe.status_code == 200, draft_probe.text
+    draft_body = draft_probe.json()
+    assert draft_body["capability"] == "llm"
+    assert draft_body["variant_key"] == "fast"
+    assert draft_body["status"] == "succeeded"
+    assert "工具调用协议通过" in draft_body["detail"]
+
+    # Idempotent replay does not re-dispatch
+    replay = family_model_api.client.post(
+        "/api/family/model-settings/capabilities/llm/test",
+        json={
+            "variant_key": "fast",
+            "confirm_billable": True,
+            "base_draft_version_number": draft_version,
+            "idempotency_key": "capability-test-fast-run-draft-1",
+        },
+    )
+    assert replay.status_code == 200
+    assert replay.json() == draft_body
+    assert len(family_model_api.transport.calls) == 1
+
+    # Active-mode probe also succeeds for llm:fast
+    active_probe = family_model_api.client.post(
+        "/api/family/model-settings/capabilities/llm/test",
+        json={
+            "variant_key": "fast",
+            "confirm_billable": True,
+            "idempotency_key": "capability-test-fast-run-active-1",
+        },
+    )
+    assert active_probe.status_code == 200, active_probe.text
+    assert active_probe.json()["variant_key"] == "fast"
+    assert active_probe.json()["status"] == "succeeded"
+    assert len(family_model_api.transport.calls) == 2
+    assert _usage_event_count(family_model_api) == 2
