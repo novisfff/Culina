@@ -875,17 +875,26 @@ def _normalize_meal_log_operation_draft(
         food_ids = [item.food_id for item in request.food_entries]
         if len(food_ids) != len(set(food_ids)):
             raise ValueError("同一食物不能重复加入一餐")
-        foods_by_id = _load_by_id(db, Food, family_id=family_id, ids=food_ids, label="食物")
+        foods_by_id = _load_by_id(
+            db,
+            Food,
+            family_id=family_id,
+            ids=food_ids,
+            label="食物",
+            allow_archived=True,
+        )
         entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
         normalized_foods: list[dict[str, Any]] = []
         for item in request.food_entries:
+            food = foods_by_id[item.food_id]
             if item.id is not None:
                 existing = entries_by_id.get(item.id)
                 if existing is None:
                     raise ValueError("餐食组成草稿引用了不属于该记录的食物项")
                 if existing.food_id != item.food_id:
                     raise ValueError("已有餐食条目不能更换食物")
-            food = foods_by_id[item.food_id]
+            elif food.archived_at is not None:
+                raise ValueError(f"食物“{food.name}”已归档，请先恢复后再加入餐食记录")
             normalized_foods.append(
                 {
                     "entryId": item.id,
@@ -970,19 +979,33 @@ def _normalize_meal_log_operation_draft(
     }
 
 
-def normalize_recipe_draft_for_tools(db: Session, *, family_id: str, payload: Any, phase: str = "proposal") -> dict[str, Any]:
+def normalize_recipe_draft_for_tools(
+    db: Session,
+    *,
+    family_id: str,
+    payload: Any,
+    phase: str = "proposal",
+    allowed_archived_ingredient_ids: set[str] | None = None,
+) -> dict[str, Any]:
     if isinstance(payload, dict):
         _reject_legacy_timestamp_occ(payload, phase=phase)
         if payload.get("action"):
             return _normalize_recipe_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
     recipe = _strip_transport_fields(CreateRecipeRequest.model_validate(payload).model_dump(mode="json"))
-    return {
-        **recipe,
-        "ingredient_items": normalize_recipe_ingredient_items(
+    try:
+        normalized_items = normalize_recipe_ingredient_items(
             db,
             family_id=family_id,
             items=recipe["ingredient_items"],
-        ),
+            allowed_archived_ingredient_ids=allowed_archived_ingredient_ids,
+        )
+    except ValueError as exc:
+        if getattr(exc, "code", None) == "ingredient_archived":
+            raise AIConflictError(str(exc), code="ingredient_archived") from exc
+        raise
+    return {
+        **recipe,
+        "ingredient_items": normalized_items,
     }
 
 
@@ -1141,7 +1164,17 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     if not isinstance(incoming_payload, dict):
         raise ValueError("更新菜谱操作必须提供 payload 对象")
     normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(incoming_payload).model_dump(mode="json"))
-    normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=normalized)
+    existing_ingredient_ids = {
+        item.ingredient_id
+        for item in recipe.ingredient_items
+        if item.ingredient_id
+    }
+    normalized = normalize_recipe_draft_for_tools(
+        db,
+        family_id=family_id,
+        payload=normalized,
+        allowed_archived_ingredient_ids=existing_ingredient_ids,
+    )
     if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
         normalized["media_ids"] = _bound_media_ids(
             db,
@@ -1313,7 +1346,17 @@ def normalize_food_profile_draft_for_tools(
         if linked_ingredient_id is not None:
             if food["type"] == FoodType.SELF_MADE.value:
                 raise ValueError("家常菜由菜谱自动同步，不支持关联单一食材")
-            _load_by_id(db, Ingredient, family_id=family_id, ids=[linked_ingredient_id], label="关联食材")
+            _load_by_id(
+                db,
+                Ingredient,
+                family_id=family_id,
+                ids=[linked_ingredient_id],
+                label="关联食材",
+                allow_archived=bool(
+                    existing_food is not None
+                    and linked_ingredient_id == existing_food.linked_ingredient_id
+                ),
+            )
         food["linked_ingredient_id"] = linked_ingredient_id
     effective_default_unit = (
         str(food["default_unit"] or "")
@@ -2185,7 +2228,15 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
     }
 
 
-def _load_by_id(db: Session, model: Any, *, family_id: str, ids: list[str], label: str) -> dict[str, Any]:
+def _load_by_id(
+    db: Session,
+    model: Any,
+    *,
+    family_id: str,
+    ids: list[str],
+    label: str,
+    allow_archived: bool = False,
+) -> dict[str, Any]:
     unique_ids = list(dict.fromkeys(ids))
     if not unique_ids:
         return {}
@@ -2194,6 +2245,17 @@ def _load_by_id(db: Session, model: Any, *, family_id: str, ids: list[str], labe
     missing = [item for item in unique_ids if item not in by_id]
     if missing:
         raise ValueError(f"草稿包含不属于当前家庭的{label}: {', '.join(missing)}")
+    if not allow_archived and model in (Food, Ingredient, Recipe):
+        for item_id in unique_ids:
+            row = by_id[item_id]
+            if getattr(row, "archived_at", None) is not None:
+                name = getattr(row, "name", None) or getattr(row, "title", None) or item_id
+                code = (
+                    "food_archived"
+                    if model is Food
+                    else ("ingredient_archived" if model is Ingredient else "recipe_archived")
+                )
+                raise AIConflictError(f"{label}“{name}”已归档，请先恢复后再操作", code=code)
     return by_id
 
 
@@ -2384,6 +2446,8 @@ def _load_recipe_target(db: Session, *, family_id: str, recipe_id: str) -> Recip
     )
     if recipe is None:
         raise ValueError("菜谱不存在或不属于当前家庭")
+    if recipe.archived_at is not None:
+        raise AIConflictError(f"菜谱“{recipe.title}”已归档，请先恢复后再操作", code="recipe_archived")
     return recipe
 
 

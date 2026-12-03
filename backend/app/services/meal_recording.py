@@ -33,7 +33,12 @@ from app.repos.meal_log_record_operations import (
     MealRecordIdempotencyError,
     claim_record_operation,
 )
-from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
+from app.repos.media import (
+    build_media_map,
+    get_food_media_map,
+    get_meal_log_food_media_map,
+    get_media_assets_for_entities,
+)
 from app.schemas.meal_recording import (
     RecordMealEntryIn,
     RecordMealRequest,
@@ -263,7 +268,8 @@ def _serialize_meal_log_payload(db: Session, *, family_id: str, meal_log_id: str
             entity_ids=[meal_log.id],
         )
     )
-    return serialize_meal_log(meal_log, media_map)
+    food_media_map = get_meal_log_food_media_map(db, family_id=family_id, meal_logs=[meal_log])
+    return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
 
 
 def _request_existing_food_ids(request: RecordMealRequest) -> list[str]:
@@ -407,7 +413,7 @@ def _complete_requested_plan_items(
         completed_at=now,
         log_plan_activity=True,
         activity_summary="完成菜单计划",
-        highlight_summary="完成本餐计划",
+        highlight_summary=None,
     )
 
 
@@ -499,6 +505,7 @@ def record_meal(
     request: RecordMealRequest,
     now: datetime,
     revertible_until: datetime | None = None,
+    emit_highlight: bool = True,
 ) -> RecordMealResponse:
     """Claim-first atomic meal recording. Never commits; route owns commit once."""
     request_hash = canonical_record_request_hash(request)
@@ -671,6 +678,12 @@ def record_meal(
                     MEAL_LOG_FOOD_NOT_FOUND_CODE,
                     MEAL_LOG_FOOD_NOT_FOUND_MESSAGE,
                 )
+            for food_id in existing_food_ids:
+                if locked.foods_by_id[food_id].archived_at is not None:
+                    raise MealRecordValidationError(
+                        "food_archived",
+                        f"食物“{locked.foods_by_id[food_id].name}”已归档，请先恢复后再记录用餐",
+                    )
 
             client_to_food_id, created_foods = _create_inline_foods(
                 db,
@@ -715,6 +728,12 @@ def record_meal(
                     raise MealRecordValidationError(
                         MEAL_LOG_FOOD_NOT_FOUND_CODE,
                         MEAL_LOG_FOOD_NOT_FOUND_MESSAGE,
+                    )
+            for food_id in existing_food_ids:
+                if food_id in locked_foods and locked_foods[food_id].archived_at is not None:
+                    raise MealRecordValidationError(
+                        "food_archived",
+                        f"食物“{locked_foods[food_id].name}”已归档，请先恢复后再记录用餐",
                     )
 
             client_to_food_id, created_foods = _create_inline_foods(
@@ -831,9 +850,13 @@ def record_meal(
             entity_type="MealLog",
             entity_id=meal_log.id,
             summary=summary,
-            highlight=ActivityHighlight(
-                kind=ActivityHighlightKind.MEAL,
-                summary=f"记录了{_meal_type_label(meal_log.meal_type)}",
+            highlight=(
+                ActivityHighlight(
+                    kind=ActivityHighlightKind.MEAL,
+                    summary=f"记录了{_meal_type_label(meal_log.meal_type)}",
+                )
+                if emit_highlight
+                else None
             ),
         )
         db.flush()

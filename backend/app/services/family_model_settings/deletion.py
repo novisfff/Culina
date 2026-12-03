@@ -273,7 +273,7 @@ def delete_provider_profile(
         db,
         family_id=command.family_id,
         actor_id=command.actor_user_id,
-        action=ActivityAction.UPDATE,
+        action=ActivityAction.DELETE,
         entity_type="family_model_provider_profile",
         entity_id=profile.id,
         summary=f"删除了家庭 AI 服务档案“{profile.display_name}”",

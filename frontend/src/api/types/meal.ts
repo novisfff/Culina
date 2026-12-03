@@ -7,6 +7,7 @@ export interface MealFoodEntry {
   id: string;
   food_id: string;
   food_name: string;
+  food_cover?: MediaAsset | null;
   servings: number;
   note: string;
   rating?: number | null;

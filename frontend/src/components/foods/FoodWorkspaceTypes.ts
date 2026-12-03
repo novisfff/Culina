@@ -49,8 +49,14 @@ export type FoodWorkspaceProps = {
   createFood: (payload: FoodPayload) => Promise<Food>;
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<Food>;
   updateFoodFavorite: (foodId: string, favorite: boolean, expectedRowVersion: number) => Promise<Food>;
+  archiveFood?: (foodId: string, expectedRowVersion: number) => Promise<Food>;
+  restoreFood?: (foodId: string, expectedRowVersion: number) => Promise<Food>;
+  isArchivingFood?: boolean;
   createRecipe: (payload: RecipePayload) => Promise<Recipe>;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<Recipe>;
+  archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<Recipe>;
+  restoreRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<Recipe>;
+  isArchivingRecipe?: boolean;
   recordMeal: (payload: RecordMealPayload) => Promise<RecordMealResponse>;
   loadMealCandidates?: (date: string, mealType: MealType) => Promise<MealLogCandidate[]>;
   onRecordSuccess?: (response: RecordMealResponse) => void;

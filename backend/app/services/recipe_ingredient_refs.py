@@ -14,6 +14,7 @@ from app.services.ingredient_units import (
     convert_quantity_to_default_unit,
     normalize_unit_label,
 )
+from app.services.recipe_versions import RecipeConflictError
 
 RECIPE_QUANTITY_QUANT = Decimal("0.01")
 
@@ -33,24 +34,39 @@ def normalize_recipe_ingredient_items(
     *,
     family_id: str,
     items: list[Any],
+    allowed_archived_ingredient_ids: set[str] | None = None,
+    lock_ingredients: bool = False,
 ) -> list[dict[str, Any]]:
     raw_items = [_coerce_item(item) for item in items]
-    ingredient_ids = list(
-        dict.fromkeys(
+    ingredient_ids = sorted(
+        {
             ingredient_id
             for item in raw_items
             if (ingredient_id := _ingredient_id(item))
-        )
+        }
     )
-    ingredients_by_id = {
-        item.id: item
-        for item in db.scalars(
-            select(Ingredient).where(
+    allowed_archived = allowed_archived_ingredient_ids or set()
+    if ingredient_ids:
+        stmt = (
+            select(Ingredient)
+            .where(
                 Ingredient.family_id == family_id,
                 Ingredient.id.in_(ingredient_ids),
             )
+            .order_by(Ingredient.id.asc())
         )
-    } if ingredient_ids else {}
+        if lock_ingredients:
+            # Use a shared PK row lock (FOR SHARE on MySQL) so concurrent recipe edits
+            # sharing an active ingredient never block each other, while breaking stale
+            # REPEATABLE READ snapshots against exclusive FOR UPDATE in archive_ingredient.
+            stmt = (
+                stmt.with_hint(Ingredient, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ingredients_by_id = {item.id: item for item in db.scalars(stmt)}
+    else:
+        ingredients_by_id = {}
 
     unresolved: list[dict[str, Any]] = []
     normalized: list[dict[str, Any]] = []
@@ -63,6 +79,11 @@ def normalize_recipe_ingredient_items(
         if ingredient is None:
             unresolved.append(_unresolved_item(index, item, reason="ingredient_not_found"))
             continue
+        if ingredient.archived_at is not None and ingredient.id not in allowed_archived:
+            raise RecipeConflictError(
+                f"食材“{ingredient.name}”已归档，请先恢复后再加入菜谱",
+                code="ingredient_archived",
+            )
         quantity = _normalized_quantity(item, ingredient)
         if quantity is None:
             unresolved.append(_unresolved_item(index, item, reason="quantity_required"))

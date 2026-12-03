@@ -223,7 +223,7 @@ def delete_recipe_with_guard(
         db,
         family_id=family_id,
         actor_id=actor_id,
-        action=ActivityAction.UPDATE,
+        action=ActivityAction.DELETE,
         entity_type="Recipe",
         entity_id=recipe_id,
         summary=activity_summary or f"删除菜谱 {title}",

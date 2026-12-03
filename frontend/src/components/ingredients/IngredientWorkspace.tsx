@@ -109,7 +109,7 @@ import {
 } from './useIngredientFoodStockState';
 import { IngredientFoodStockRecordController } from './IngredientFoodStockRecordController';
 import { useIngredientFoodStockActions } from './useIngredientFoodStockActions';
-import { useIngredientWorkspaceSearch } from './useIngredientWorkspaceSearch';
+import { useArchivedIngredients, useIngredientWorkspaceSearch } from './useIngredientWorkspaceSearch';
 import {
   useIngredientInventoryRefresh,
   useIngredientInventoryOperationInvalidation,
@@ -178,14 +178,21 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
+  const [showArchived, setShowArchived] = useState(false);
+  const archivedIngredients = useArchivedIngredients(showArchived);
+  const effectiveIngredients =
+    showArchived && archivedIngredients.data
+      ? archivedIngredients.data
+      : props.ingredients;
   const [ingredientForm, setIngredientForm] = useState<IngredientCreateFormState>(
     () => persistedWorkspaceState.ingredientForm ?? defaultIngredientForm()
   );
   const ingredientOptions = (() => {
-    if (!transientIngredient) {
-      return props.ingredients;
+    const activeIngredients = props.ingredients.filter((item) => !item.archived_at);
+    if (!transientIngredient || transientIngredient.archived_at) {
+      return activeIngredients;
     }
-    const others = props.ingredients.filter((item) => item.id !== transientIngredient.id);
+    const others = activeIngredients.filter((item) => item.id !== transientIngredient.id);
     // Prefer the local transitioned/saved snapshot so dual-write recovery can update mode/version
     // before query invalidation lands.
     return [transientIngredient, ...others];
@@ -201,6 +208,15 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     [props.foods, transientShoppingFood]
   );
   const { notice, showNotice, clearNotice } = useNotice();
+  useEffect(() => {
+    if (archivedIngredients.isError) {
+      showNotice({
+        tone: 'danger',
+        title: '已归档食材加载失败',
+        message: '暂时无法读取已归档食材，当前仅显示活跃食材，请稍后重试。',
+      });
+    }
+  }, [archivedIngredients.isError, showNotice]);
   const {
     workspaceView,
     setWorkspaceView,
@@ -253,7 +269,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     goBackToWorkspace,
   } = useIngredientWorkspaceState({
     persistedWorkspaceState,
-    ingredientIds: props.ingredients.map((item) => item.id),
+    ingredientIds: effectiveIngredients.map((item) => item.id),
     navigationRequest: props.navigationRequest,
     onNavigationRequestConsumed: props.onNavigationRequestConsumed,
     editingIngredientId,
@@ -283,6 +299,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     inventoryEntryFilter,
     inventoryQuickFilter,
     inventoryStorageFocus,
+    includeArchived: showArchived,
   });
   const {
     summaries,
@@ -321,7 +338,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
   } = useIngredientWorkspaceData({
     // Keep canonical workspace data intact so panel-scoped search queries only
     // narrow their own list projections and never strip detail/summary batches.
-    ingredients: props.ingredients,
+    ingredients: effectiveIngredients,
     inventoryItems: props.inventoryItems,
     inventoryStates: props.inventoryStates ?? [],
     recipes: props.recipes,
@@ -459,7 +476,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     ingredientOptions.find((item) => item.id === inventoryForm.ingredientId) ?? null;
 
   useIngredientWorkspaceEffects({
-    ingredients: props.ingredients,
+    ingredients: effectiveIngredients,
     transientIngredient,
     setTransientIngredient,
     selectedIngredientId,
@@ -748,6 +765,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         catalogGridStyle,
         setCatalogCategoryFilter,
         setCatalogStatusFilter,
+        showArchived,
+        onToggleShowArchived: () => setShowArchived((current) => !current),
         openInventoryPanel,
         toggleCatalogCard,
         catalogMeasureRef,
@@ -803,6 +822,26 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
       openConsumeOverlay,
       openShoppingOverlay,
       openEditView,
+      onArchiveIngredient: props.archiveIngredient
+        ? async (ingredient: Ingredient) => {
+            if (typeof ingredient.row_version !== 'number' || !Number.isInteger(ingredient.row_version) || ingredient.row_version < 1) {
+              throw new Error('食材版本信息缺失，请刷新后重试');
+            }
+            await props.archiveIngredient?.(ingredient.id, ingredient.row_version);
+            goBackToWorkspace();
+            showNotice({ tone: 'success', title: '已归档', message: `「${ingredient.name}」已归档，可随时在已归档列表中恢复。` });
+          }
+        : undefined,
+      onRestoreIngredient: props.restoreIngredient
+        ? async (ingredient: Ingredient) => {
+            if (typeof ingredient.row_version !== 'number' || !Number.isInteger(ingredient.row_version) || ingredient.row_version < 1) {
+              throw new Error('食材版本信息缺失，请刷新后重试');
+            }
+            await props.restoreIngredient?.(ingredient.id, ingredient.row_version);
+            showNotice({ tone: 'success', title: '已恢复', message: `「${ingredient.name}」已恢复到食材库。` });
+          }
+        : undefined,
+      isArchivingIngredient: props.isArchivingIngredient,
       renderIcon: (name: string) => <IngredientWorkspaceIcon name={name as IngredientWorkspaceIconName} />,
       formatExpiryRuleLabel,
       formatLowStockRuleLabel,

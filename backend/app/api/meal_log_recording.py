@@ -361,6 +361,11 @@ def post_record_meal(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
+        if exc.code == "food_archived":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": exc.code, "message": exc.message},

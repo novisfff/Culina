@@ -47,25 +47,52 @@ def shared_plan_database():
     try:
         database.upgrade("c5d6e7f8a9b0")
         engine = database.engine
-        foods_table = sa.Table("foods", sa.MetaData(), autoload_with=engine)
+        metadata = sa.MetaData()
+        users_table = sa.Table("users", metadata, autoload_with=engine)
+        memberships_table = sa.Table("memberships", metadata, autoload_with=engine)
+        foods_table = sa.Table("foods", metadata, autoload_with=engine)
         sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
         with sessions() as db:
             db.add(Family(id="shared-family", name="共享家庭"))
-            db.add_all([
-                User(id=actor_id, username=actor_id, display_name=actor_id)
-                for actor_id in ("creator", "member")
-            ])
-            db.flush()
-            db.add_all([
-                Membership(
-                    id=f"membership-{actor_id}", family_id="shared-family", user_id=actor_id,
-                    role=UserRole.MEMBER, status=MembershipStatus.ACTIVE,
-                )
-                for actor_id in ("creator", "member")
-            ])
-            # Seed against the reflected c5d6e7f8a9b0 foods schema rather than HEAD ORM Food
-            # so later food-profile columns (e.g. M2-01) do not break historical-revision seeding.
             now = datetime.now(UTC)
+            db.flush()
+            for actor_id in ("creator", "member"):
+                legacy_user_values = {
+                    "id": actor_id,
+                    "username": actor_id,
+                    "display_name": actor_id,
+                    "avatar_seed": "",
+                    "is_active": True,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                db.execute(
+                    users_table.insert().values(
+                        **{key: value for key, value in legacy_user_values.items() if key in users_table.c}
+                    )
+                )
+            db.flush()
+            for actor_id in ("creator", "member"):
+                legacy_membership_values = {
+                    "id": f"membership-{actor_id}",
+                    "family_id": "shared-family",
+                    "user_id": actor_id,
+                    "role": UserRole.MEMBER.value,
+                    "status": MembershipStatus.ACTIVE.value,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                db.execute(
+                    memberships_table.insert().values(
+                        **{
+                            key: value
+                            for key, value in legacy_membership_values.items()
+                            if key in memberships_table.c
+                        }
+                    )
+                )
+            # Seed against the reflected c5d6e7f8a9b0 schema rather than HEAD ORM models
+            # so later table columns (e.g. M2-01, M2-05A) do not break historical-revision seeding.
             legacy_food_values = {
                 "id": "shared-food",
                 "family_id": "shared-family",

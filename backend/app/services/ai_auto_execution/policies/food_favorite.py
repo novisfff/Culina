@@ -75,7 +75,11 @@ class FoodFavoritePolicy:
         ):
             return denied()
         food = context.db.scalar(
-            select(Food).where(Food.family_id == context.family_id, Food.id == str(payload.get("targetId") or ""))
+            select(Food).where(
+                Food.family_id == context.family_id,
+                Food.id == str(payload.get("targetId") or ""),
+                Food.archived_at.is_(None),
+            )
         )
         if food is None:
             return denied()

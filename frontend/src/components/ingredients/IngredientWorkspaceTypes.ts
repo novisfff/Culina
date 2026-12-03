@@ -87,6 +87,9 @@ export type IngredientWorkspaceProps = {
     ingredientId: string,
     payload: import('../../api/types').IngredientTrackingModeTransitionRequest,
   ) => Promise<Ingredient>;
+  archiveIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
+  restoreIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
+  isArchivingIngredient?: boolean;
   createInventory: (payload: {
     ingredient_id: string;
     quantity?: number | null;

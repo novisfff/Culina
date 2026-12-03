@@ -108,7 +108,10 @@ describe('FamilyActivityViewerModel', () => {
   it('maps known labels and detects active filters', () => {
     expect(familyActivityActionLabel('create')).toBe('新增');
     expect(familyActivityEntityLabel('ShoppingListItem')).toBe('采购清单');
-    expect(familyActivityActionLabel('archive')).toBe('archive');
+    expect(familyActivityActionLabel('delete')).toBe('删除');
+    expect(familyActivityActionLabel('archive')).toBe('归档');
+    expect(familyActivityActionLabel('revert')).toBe('撤销');
+    expect(familyActivityActionLabel('unknown_action')).toBe('unknown_action');
     expect(hasFamilyActivityFilters(DEFAULT_FAMILY_ACTIVITY_FILTERS)).toBe(false);
     expect(hasFamilyActivityFilters({ ...DEFAULT_FAMILY_ACTIVITY_FILTERS, actorId: 'user-1' })).toBe(true);
     expect(familyActivityEmptyDescription(true)).toContain('筛选条件');

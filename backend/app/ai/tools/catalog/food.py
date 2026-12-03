@@ -110,7 +110,11 @@ def food_search(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]
         if not search_ids:
             foods: list[Food] = []
         else:
-            statement = select(Food).where(Food.family_id == context.family_id, Food.id.in_(search_ids))
+            statement = select(Food).where(
+                Food.family_id == context.family_id,
+                Food.archived_at.is_(None),
+                Food.id.in_(search_ids),
+            )
             if category:
                 statement = statement.where(Food.category == category)
             foods_by_id = {item.id: item for item in context.db.scalars(statement)}
@@ -118,7 +122,7 @@ def food_search(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]
             foods = foods[offset : offset + limit + 1]
         return _food_search_response(context, foods, limit=limit)
 
-    statement = select(Food).where(Food.family_id == context.family_id)
+    statement = select(Food).where(Food.family_id == context.family_id, Food.archived_at.is_(None))
     if ids:
         statement = statement.where(Food.id.in_(ids))
     if category:

@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { isApiError } from '../../api/request';
 import {
   invalidateAfterFoodPlanChanged,
+  invalidateAfterRecipeArchived,
   invalidateAfterRecipeChanged,
   invalidateAfterRecipeCooked,
   invalidateAfterRecipeCookReverted,
@@ -60,6 +61,28 @@ export function useRecipeMutations() {
     onSuccess: async () => invalidateAfterRecipeDeleted(queryClient),
     onError: refreshRecipeOnConflict,
   });
+  const archiveRecipeMutation = useMutation({
+    mutationFn: ({ recipeId, expectedRowVersion }: { recipeId: string; expectedRowVersion: number }) =>
+      api.archiveRecipe(recipeId, expectedRowVersion),
+    retry: false,
+    onSuccess: async () => invalidateAfterRecipeArchived(queryClient),
+    onError: async (reason) => {
+      if (isApiError(reason) && reason.status === 409) {
+        await invalidateAfterRecipeArchived(queryClient);
+      }
+    },
+  });
+  const restoreRecipeMutation = useMutation({
+    mutationFn: ({ recipeId, expectedRowVersion }: { recipeId: string; expectedRowVersion: number }) =>
+      api.restoreRecipe(recipeId, expectedRowVersion),
+    retry: false,
+    onSuccess: async () => invalidateAfterRecipeArchived(queryClient),
+    onError: async (reason) => {
+      if (isApiError(reason) && reason.status === 409) {
+        await invalidateAfterRecipeArchived(queryClient);
+      }
+    },
+  });
   const cookRecipeMutation = useMutation({
     mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.cookRecipe>[1] }) =>
       api.cookRecipe(recipeId, payload),
@@ -82,6 +105,8 @@ export function useRecipeMutations() {
     createRecipeMutation,
     updateRecipeMutation,
     deleteRecipeMutation,
+    archiveRecipeMutation,
+    restoreRecipeMutation,
     cookRecipeMutation,
     previewCookRecipeMutation,
     revertRecipeCookLogMutation,

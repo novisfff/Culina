@@ -124,6 +124,7 @@ def _map_food_plan_conflict(exc: FoodPlanConflict) -> Exception:
         "food_plan_item_linked_to_meal_log",
         "food_plan_duplicate_planned",
         "food_plan_food_mismatch",
+        "food_archived",
     }:
         return AIConflictError(exc.message)
     return ValueError(exc.message)

@@ -1095,21 +1095,33 @@ def _load_existing_business_keys(
         existing.update(
             ("ingredient", entity_id)
             for entity_id in db.scalars(
-                select(Ingredient.id).where(Ingredient.family_id == family_id, Ingredient.id.in_(ingredient_ids))
+                select(Ingredient.id).where(
+                    Ingredient.family_id == family_id,
+                    Ingredient.id.in_(ingredient_ids),
+                    Ingredient.archived_at.is_(None),
+                )
             )
         )
     if food_ids:
         existing.update(
             ("food", entity_id)
             for entity_id in db.scalars(
-                select(Food.id).where(Food.family_id == family_id, Food.id.in_(food_ids))
+                select(Food.id).where(
+                    Food.family_id == family_id,
+                    Food.id.in_(food_ids),
+                    Food.archived_at.is_(None),
+                )
             )
         )
     if recipe_ids:
         existing.update(
             ("recipe", entity_id)
             for entity_id in db.scalars(
-                select(Recipe.id).where(Recipe.family_id == family_id, Recipe.id.in_(recipe_ids))
+                select(Recipe.id).where(
+                    Recipe.family_id == family_id,
+                    Recipe.id.in_(recipe_ids),
+                    Recipe.archived_at.is_(None),
+                )
             )
         )
     if meal_plan_ids:

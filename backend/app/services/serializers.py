@@ -183,6 +183,7 @@ def serialize_ingredient(ingredient: Ingredient, media_map: dict[tuple[str, str]
         "default_low_stock_threshold": _to_optional_float(ingredient.default_low_stock_threshold),
         "notes": ingredient.notes,
         "image": serialize_media(media[0]) if media else None,
+        "archived_at": _utc_datetime(getattr(ingredient, "archived_at", None)),
         "row_version": int(ingredient.row_version),
         "created_at": _utc_datetime(ingredient.created_at),
         "updated_at": _utc_datetime(ingredient.updated_at),
@@ -364,6 +365,7 @@ def serialize_recipe(
             )
             for item in recent_cook_logs
         ],
+        "archived_at": _utc_datetime(getattr(recipe, "archived_at", None)),
         "row_version": 1 if recipe.row_version is None else int(recipe.row_version),
         "created_at": _utc_datetime(recipe.created_at),
         "updated_at": _utc_datetime(recipe.updated_at),
@@ -539,6 +541,7 @@ def serialize_food(
         "unit_conversions": serialize_unit_conversions(default_unit, food.unit_conversions),
         "favorite": food.favorite,
         "recipe_id": food.recipe_id,
+        "archived_at": _utc_datetime(getattr(food, "archived_at", None)),
         "created_at": _utc_datetime(food.created_at),
         "updated_at": _utc_datetime(food.updated_at),
         "created_by": food.created_by,
@@ -550,7 +553,13 @@ def serialize_food(
     }
 
 
-def serialize_meal_log(meal_log: MealLog, media_map: dict[tuple[str, str], list[MediaAsset]]) -> dict:
+def serialize_meal_log(
+    meal_log: MealLog,
+    media_map: dict[tuple[str, str], list[MediaAsset]],
+    *,
+    food_media_map: dict[tuple[str, str], list[MediaAsset]] | None = None,
+) -> dict:
+    resolved_food_media = food_media_map if food_media_map is not None else media_map
     return {
         "id": meal_log.id,
         "family_id": meal_log.family_id,
@@ -561,6 +570,11 @@ def serialize_meal_log(meal_log: MealLog, media_map: dict[tuple[str, str], list[
                 "id": entry.id,
                 "food_id": entry.food_id,
                 "food_name": entry.food.name if entry.food else "",
+                "food_cover": (
+                    serialize_media(food_assets[0])
+                    if (food_assets := resolved_food_media.get(("food", entry.food_id), []))
+                    else None
+                ),
                 "servings": _to_float(entry.servings),
                 "note": entry.note,
                 "rating": _to_optional_float(entry.rating),

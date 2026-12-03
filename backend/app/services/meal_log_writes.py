@@ -318,7 +318,7 @@ def append_meal_log_entries(
         return []
 
     seen_in_batch: set[str] = set()
-    normalized_items: list[tuple[str, MealEntryWrite, Decimal | None]] = []
+    normalized_items: list[tuple[str, MealEntryWrite, Decimal, Decimal | None]] = []
     for item in entries:
         food_id = str(item.food_id or "").strip()
         if not food_id:
@@ -328,8 +328,11 @@ def append_meal_log_entries(
                 DUPLICATE_MEAL_LOG_FOOD_CODE,
                 DUPLICATE_MEAL_LOG_FOOD_MESSAGE,
             )
+        servings_dec = Decimal(str(item.servings)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if not servings_dec.is_finite() or servings_dec <= 0:
+            raise MealLogReferenceError("invalid_meal_log_servings", "份量至少为 0.01")
         seen_in_batch.add(food_id)
-        normalized_items.append((food_id, item, canonicalize_meal_rating(item.rating)))
+        normalized_items.append((food_id, item, servings_dec, canonicalize_meal_rating(item.rating)))
 
     if not _is_new_meal_log:
         existing_food_ids = _existing_meal_log_food_ids(db, meal_log=meal_log)
@@ -341,12 +344,12 @@ def append_meal_log_entries(
 
     created: list[MealLogFood] = []
     sync_loaded_entries = _is_attr_loaded(meal_log, "food_entries")
-    for food_id, item, canonical_rating in normalized_items:
+    for food_id, item, canonical_servings, canonical_rating in normalized_items:
         entry = MealLogFood(
             id=create_id("meal-food"),
             meal_log_id=meal_log.id,
             food_id=food_id,
-            servings=item.servings,
+            servings=canonical_servings,
             note=item.note,
             rating=canonical_rating,
         )

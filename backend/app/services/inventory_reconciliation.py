@@ -289,7 +289,10 @@ def build_inventory_reconciliation(
     ingredients = list(
         db.scalars(
             select(Ingredient)
-            .where(Ingredient.family_id == family_id)
+            .where(
+                Ingredient.family_id == family_id,
+                Ingredient.archived_at.is_(None),
+            )
             .order_by(Ingredient.name.asc(), Ingredient.id.asc())
         )
     )
@@ -329,7 +332,10 @@ def build_inventory_reconciliation(
     foods = list(
         db.scalars(
             select(Food)
-            .where(Food.family_id == family_id)
+            .where(
+                Food.family_id == family_id,
+                Food.archived_at.is_(None),
+            )
             .order_by(Food.name.asc(), Food.id.asc())
         )
     )
@@ -907,6 +913,19 @@ def apply_inventory_reconciliation(
                 }
             ],
         ) from exc
+
+    for ingredient in locked.ingredients.values():
+        if ingredient.archived_at is not None:
+            raise InventoryConflictError(
+                f"食材“{ingredient.name}”已归档，请先恢复后再盘点库存",
+                code="ingredient_archived",
+            )
+    for food in locked.foods.values():
+        if food.archived_at is not None:
+            raise InventoryConflictError(
+                f"食物“{food.name}”已归档，请先恢复后再盘点库存",
+                code="food_archived",
+            )
 
     prepared_exact: list[_PreparedExact] = []
     prepared_presence: list[_PreparedPresence] = []

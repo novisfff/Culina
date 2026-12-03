@@ -142,3 +142,30 @@ def get_food_media_map(
         food_ids=unique_ids,
         foods=foods,
     )
+
+
+def get_meal_log_food_media_map(
+    db: Session,
+    *,
+    family_id: str,
+    meal_logs: Iterable[object],
+) -> dict[tuple[str, str], list[MediaAsset]]:
+    """Build a food cover media map (with recipe fallback) for all entries in meal_logs."""
+    food_ids: list[str] = []
+    foods_by_id: dict[str, Food] = {}
+    for meal_log in meal_logs:
+        for entry in getattr(meal_log, "food_entries", None) or ():
+            food_id = getattr(entry, "food_id", None)
+            if food_id:
+                food_ids.append(food_id)
+                food = getattr(entry, "food", None)
+                if isinstance(food, Food):
+                    foods_by_id[food_id] = food
+    if not food_ids:
+        return {}
+    return get_food_media_map(
+        db,
+        family_id=family_id,
+        food_ids=food_ids,
+        foods=list(foods_by_id.values()) or None,
+    )

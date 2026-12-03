@@ -134,6 +134,7 @@ def _filter_visible_inventory_items(
         if (
             food is None
             or food.family_id != family_id
+            or food.archived_at is not None
             or not is_food_stock_managed(food)
         ):
             hidden_food_ids.add(food_id)
@@ -149,7 +150,9 @@ def _filter_visible_inventory_items(
             continue
         if item.ingredient_id is None:
             continue
-        if item.ingredient is not None and item.ingredient.family_id != family_id:
+        if item.ingredient is not None and (
+            item.ingredient.family_id != family_id or item.ingredient.archived_at is not None
+        ):
             continue
         if item.ingredient is None or tracks_quantity(item.ingredient):
             visible.append(item)

@@ -50,6 +50,8 @@ def execute_recipe_draft(
                     f"AI {'自动创建' if created else '关联'}家常菜 {food.name}"
                 ),
             )
+        except RecipeConflictError as exc:
+            raise AIConflictError(str(exc)) from exc
         except (RecipeIngredientReferenceError, RecipeMediaJobNotFoundError) as exc:
             raise ValueError(str(exc)) from exc
         except StaleDataError as exc:

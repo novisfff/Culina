@@ -398,9 +398,8 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
             self.assertEqual(plan_items[0]["status"], "cooked")
             self.assertEqual(plan_items[0]["meal_log_id"], complete.json()["id"])
             self.assertIsNotNone(plan_items[0]["completed_at"])
-            # completeFoodPlanItem logs both plan-complete and meal highlights.
+            # completeFoodPlanItem emits a single primary MEAL highlight (no duplicate plan highlight).
             self.assert_highlight_kinds([
-                ActivityHighlightKind.MEAL_PLAN,
                 ActivityHighlightKind.MEAL_PLAN,
                 ActivityHighlightKind.MEAL_PLAN,
                 ActivityHighlightKind.MEAL,
@@ -416,7 +415,6 @@ class RecipeFoodWorkspaceTestCase(RecipeApiTestCase):
             self.assertEqual(replay.status_code, 200, replay.text)
             self.assertEqual(replay.json()["id"], complete.json()["id"])
             self.assert_highlight_kinds([
-                ActivityHighlightKind.MEAL_PLAN,
                 ActivityHighlightKind.MEAL_PLAN,
                 ActivityHighlightKind.MEAL_PLAN,
                 ActivityHighlightKind.MEAL,

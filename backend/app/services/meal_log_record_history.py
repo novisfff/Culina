@@ -31,7 +31,12 @@ from app.repos.meal_log_record_operations import (
     get_family_record_operation,
     list_active_record_operations_for_actor,
 )
-from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
+from app.repos.media import (
+    build_media_map,
+    get_food_media_map,
+    get_meal_log_food_media_map,
+    get_media_assets_for_entities,
+)
 from app.schemas.meal_recording import (
     MealLogRecordOperationSummaryOut,
     RevertMealRecordResponse,
@@ -255,7 +260,8 @@ def _serialize_meal_log_payload(
             entity_ids=[meal_log.id],
         )
     )
-    return serialize_meal_log(meal_log, media_map)
+    food_media_map = get_meal_log_food_media_map(db, family_id=family_id, meal_logs=[meal_log])
+    return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
 
 
 def _build_summary_foods(

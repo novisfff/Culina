@@ -174,10 +174,45 @@ def _search_document_deletion_was_completed(
     ) is not None
 
 
+def _search_entity_is_archived(
+    db: Session,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> bool:
+    model_by_type = {
+        "ingredient": Ingredient,
+        "food": Food,
+        "recipe": Recipe,
+    }
+    model = model_by_type.get(entity_type)
+    if model is None:
+        return False
+    return (
+        db.scalar(
+            select(model.id).where(
+                model.family_id == family_id,
+                model.id == entity_id,
+                model.archived_at.is_not(None),
+            )
+        )
+        is not None
+    )
+
+
 def _search_entity_still_exists(db: Session, *, job: SearchIndexJob) -> bool:
     # Canonical/profile indexing jobs are allowed to operate on a persisted
     # SearchDocument before the domain fixture is visible in this transaction.
-    # Only meal-plan refresh jobs need an entity existence check here.
+    # Only meal-plan refresh jobs need an entity existence check here, while
+    # soft-archived domain entities must never be indexed.
+    if job.entity_type in {"ingredient", "food", "recipe"}:
+        return not _search_entity_is_archived(
+            db,
+            family_id=job.family_id,
+            entity_type=job.entity_type,
+            entity_id=job.entity_id,
+        )
     if job.entity_type != "meal_plan":
         return True
     return _search_entity_exists_for_deletion(db, job=job)
@@ -193,12 +228,158 @@ def _search_entity_exists_for_deletion(db: Session, *, job: SearchIndexJob) -> b
     model = model_by_type.get(job.entity_type)
     if model is None:
         return False
-    return db.scalar(
-        select(model.id).where(
-            model.family_id == job.family_id,
-            model.id == job.entity_id,
+    stmt = select(model.id).where(
+        model.family_id == job.family_id,
+        model.id == job.entity_id,
+    )
+    if job.entity_type in {"ingredient", "food", "recipe"}:
+        stmt = stmt.where(model.archived_at.is_(None))
+    return db.scalar(stmt) is not None
+
+
+def _invalidate_profile_documents_for_restore(
+    db: Session,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+    now: datetime,
+) -> None:
+    """Force profile vector rows back to pending so a restored entity always re-upserts vectors."""
+    document_id = db.scalar(
+        select(SearchDocument.id).where(
+            SearchDocument.family_id == family_id,
+            SearchDocument.entity_type == entity_type,
+            SearchDocument.entity_id == entity_id,
         )
-    ) is not None
+    )
+    if document_id is None:
+        return
+    profile_docs = list(
+        db.scalars(
+            select(FamilySearchProfileDocument)
+            .where(
+                FamilySearchProfileDocument.family_id == family_id,
+                FamilySearchProfileDocument.search_document_id == document_id,
+            )
+            .order_by(FamilySearchProfileDocument.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    for profile_doc in profile_docs:
+        profile_doc.status = "pending"
+        profile_doc.content_hash = ""
+        profile_doc.indexed_at = None
+        profile_doc.generation = int(profile_doc.generation or 0) + 1
+        profile_doc.updated_at = now
+
+
+def clear_search_document_deletion_fence(
+    db: Session,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> bool:
+    """Clear prior archive/deletion fence markers so a restored entity can be re-indexed.
+
+    Returns True when an external vector deletion job is currently ``running`` in flight;
+    in that case the deletion job stays fenced until its external ``delete_point()``
+    finishes, at which point completion/failure cancels the deletion, invalidates profile
+    documents, and enqueues the durable re-index job.
+    """
+    if entity_type not in SEARCH_INDEX_ENTITY_TYPES:
+        return False
+
+    predicate_clause = and_(
+        SearchIndexJob.family_id == family_id,
+        SearchIndexJob.search_profile_id.is_(None),
+        SearchIndexJob.entity_type == entity_type,
+        SearchIndexJob.entity_id == entity_id,
+        or_(
+            SearchIndexJob.vector_status == SEARCH_DOCUMENT_DELETE_PENDING,
+            and_(
+                SearchIndexJob.status == "succeeded",
+                SearchIndexJob.vector_status == "skipped",
+            ),
+        ),
+    )
+    id_stmt = select(SearchIndexJob.id).where(predicate_clause)
+    probed, probed_ids = probe_committed_mysql_ids(db, id_stmt)
+    if probed:
+        candidate_ids = sorted(
+            {
+                *(str(job_id) for job_id in db.scalars(id_stmt) if job_id),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return False
+        locked_jobs = list(
+            db.scalars(
+                select(SearchIndexJob)
+                .where(
+                    SearchIndexJob.family_id == family_id,
+                    SearchIndexJob.id.in_(candidate_ids),
+                )
+                .order_by(SearchIndexJob.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        jobs = [
+            job
+            for job in locked_jobs
+            if job.search_profile_id is None
+            and job.entity_type == entity_type
+            and job.entity_id == entity_id
+            and (
+                job.vector_status == SEARCH_DOCUMENT_DELETE_PENDING
+                or (job.status == "succeeded" and job.vector_status == "skipped")
+            )
+        ]
+    else:
+        jobs = list(
+            db.scalars(
+                select(SearchIndexJob)
+                .where(predicate_clause)
+                .order_by(SearchIndexJob.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+
+    if not jobs:
+        return False
+
+    now = utcnow()
+    has_in_flight_deletion = False
+    cleared_pending_deletion = False
+    for job in jobs:
+        if job.vector_status == SEARCH_DOCUMENT_DELETE_PENDING and job.status == "running":
+            # Keep the in-flight deletion job intact so its completion/failure handler
+            # sees the restored entity after external delete_point() returns and triggers
+            # durable vector repair.
+            has_in_flight_deletion = True
+            continue
+        if job.vector_status == SEARCH_DOCUMENT_DELETE_PENDING:
+            cleared_pending_deletion = True
+        job.status = "cancelled"
+        job.vector_status = "skipped"
+        job.locked_at = None
+        job.completed_at = job.completed_at or now
+        job.updated_at = now
+    if cleared_pending_deletion and not has_in_flight_deletion:
+        _invalidate_profile_documents_for_restore(
+            db,
+            family_id=family_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            now=now,
+        )
+    db.flush()
+    return has_in_flight_deletion
 
 
 def _lock_latest_matching_search_index_job(
@@ -1065,6 +1246,37 @@ def _process_search_profile_point_deletion_job(
     )
 
 
+def _cancel_deletion_and_repair_restored_entity(
+    db: Session,
+    *,
+    job: SearchIndexJob,
+    now: datetime,
+) -> None:
+    """Cancel an obsolete deletion job for a restored entity and trigger durable re-indexing."""
+    job.status = "cancelled"
+    job.vector_status = "skipped"
+    job.error = None
+    job.error_code = None
+    job.locked_at = None
+    job.completed_at = now
+    job.updated_at = now
+    _invalidate_profile_documents_for_restore(
+        db,
+        family_id=job.family_id,
+        entity_type=job.entity_type,
+        entity_id=job.entity_id,
+        now=now,
+    )
+    enqueue_search_index_job(
+        db,
+        family_id=job.family_id,
+        user_id=job.user_id,
+        entity_type=job.entity_type,
+        entity_id=job.entity_id,
+        target_name=job.target_name,
+    )
+
+
 def _prepare_search_document_deletion(
     job_id: str,
     *,
@@ -1081,13 +1293,7 @@ def _prepare_search_document_deletion(
         ):
             return None
         if _search_entity_exists_for_deletion(db, job=job):
-            _mark_job_failure_in_session(
-                job,
-                error="删除索引任务对应的业务对象仍然存在",
-                error_code="search_delete_target_present",
-                increment_provider_attempt=True,
-                now=utcnow(),
-            )
+            _cancel_deletion_and_repair_restored_entity(db, job=job, now=utcnow())
             db.commit()
             return None
         document = db.scalar(
@@ -1128,13 +1334,18 @@ def _mark_search_document_deletion_failure(
         )
         if job is None or job.vector_status != SEARCH_DOCUMENT_DELETE_PENDING:
             return
+        now = utcnow()
+        if _search_entity_exists_for_deletion(db, job=job):
+            _cancel_deletion_and_repair_restored_entity(db, job=job, now=now)
+            db.commit()
+            return
         _mark_job_failure_in_session(
             job,
             error="搜索向量服务暂时不可用",
             error_code="search_vector_unavailable",
             increment_provider_attempt=False,
             vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
-            now=utcnow(),
+            now=now,
         )
         db.commit()
 
@@ -1191,7 +1402,17 @@ def _complete_search_document_deletion(
             .with_for_update()
         )
         if document is None:
-            _finish_job_in_session(job, vector_status="skipped", now=utcnow())
+            now = utcnow()
+            if _search_entity_exists_for_deletion(db, job=job):
+                _cancel_deletion_and_repair_restored_entity(db, job=job, now=now)
+            else:
+                _finish_job_in_session(job, vector_status="skipped", now=now)
+            db.commit()
+            return
+        if _search_entity_exists_for_deletion(db, job=job):
+            # Entity was restored while external point deletion was in flight;
+            # repair immediately instead of requeueing or deleting its SearchDocument.
+            _cancel_deletion_and_repair_restored_entity(db, job=job, now=utcnow())
             db.commit()
             return
         current_profile_collections = _search_document_profile_collections(
@@ -1315,7 +1536,21 @@ def _process_canonical_search_document_job(
             return
 
         if document is None:
-            _finish_job_in_session(job, vector_status="skipped", now=utcnow())
+            now = utcnow()
+            if _search_document_deletion_is_fenced(
+                db,
+                family_id=job.family_id,
+                entity_type=job.entity_type,
+                entity_id=job.entity_id,
+            ) and _search_entity_exists_for_deletion(db, job=job):
+                # Do not emit succeeded/skipped while an in-flight deletion is repairing a restore.
+                job.status = "cancelled"
+                job.vector_status = "skipped"
+                job.locked_at = None
+                job.completed_at = now
+                job.updated_at = now
+            else:
+                _finish_job_in_session(job, vector_status="skipped", now=now)
             db.commit()
             return
         profile_jobs = enqueue_document_for_family_profiles(
@@ -2177,13 +2412,18 @@ def _mark_unexpected_search_index_job_failure(
             db.commit()
             return
         if job.vector_status == SEARCH_DOCUMENT_DELETE_PENDING:
+            now = utcnow()
+            if _search_entity_exists_for_deletion(db, job=job):
+                _cancel_deletion_and_repair_restored_entity(db, job=job, now=now)
+                db.commit()
+                return
             _mark_job_failure_in_session(
                 job,
                 error="搜索索引后台任务异常退出",
                 error_code="search_index_worker_failed",
                 increment_provider_attempt=True,
                 vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
-                now=utcnow(),
+                now=now,
             )
             db.commit()
             return
@@ -2651,6 +2891,16 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
         ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == job.family_id, Ingredient.id == job.entity_id))
         if ingredient is None:
             raise ValueError("索引对象不存在或已删除")
+        if ingredient.archived_at is not None:
+            delete_search_document(
+                db,
+                family_id=job.family_id,
+                entity_type="ingredient",
+                entity_id=job.entity_id,
+                delete_vector=True,
+                user_id=job.user_id,
+            )
+            return None
         job.target_name = ingredient.name[:255]
         return upsert_ingredient_search_document(db, ingredient)
 
@@ -2660,13 +2910,14 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
             .where(Food.family_id == job.family_id, Food.id == job.entity_id)
             .options(selectinload(Food.recipe))
         )
-        if food is None:
+        if food is None or food.archived_at is not None:
             delete_search_document(
                 db,
                 family_id=job.family_id,
                 entity_type="food",
                 entity_id=job.entity_id,
                 delete_vector=True,
+                user_id=job.user_id,
             )
             return None
         job.target_name = food.name[:255]
@@ -2682,6 +2933,16 @@ def _upsert_entity_search_document(db: Session, *, job: SearchIndexJob) -> Searc
         )
         if recipe is None:
             raise ValueError("索引对象不存在或已删除")
+        if recipe.archived_at is not None:
+            delete_search_document(
+                db,
+                family_id=job.family_id,
+                entity_type="recipe",
+                entity_id=job.entity_id,
+                delete_vector=True,
+                user_id=job.user_id,
+            )
+            return None
         job.target_name = recipe.title[:255]
         return upsert_recipe_search_document(db, recipe)
 

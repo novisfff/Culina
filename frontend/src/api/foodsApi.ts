@@ -75,9 +75,10 @@ export const foodsApi = {
     request<void>(`/api/food-scenes/${sceneId}`, {
       method: 'DELETE',
     }),
-  getFoods: (params: { q?: string; limit?: number; offset?: number } = {}) => {
+  getFoods: (params: { q?: string; include_archived?: boolean; limit?: number; offset?: number } = {}) => {
     const search = new URLSearchParams();
     if (params.q?.trim()) search.set('q', params.q.trim());
+    if (params.include_archived) search.set('include_archived', 'true');
     if (params.limit !== undefined) search.set('limit', String(params.limit));
     if (params.offset !== undefined) search.set('offset', String(params.offset));
     const suffix = search.size > 0 ? `?${search.toString()}` : '';
@@ -103,6 +104,16 @@ export const foodsApi = {
     request<Food>(`/api/foods/${foodId}/favorite`, {
       method: 'PATCH',
       body: JSON.stringify({ favorite, expected_row_version: expectedRowVersion }),
+    }),
+  archiveFood: (foodId: string, expectedRowVersion: number) =>
+    request<Food>(`/api/foods/${foodId}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_row_version: expectedRowVersion }),
+    }),
+  restoreFood: (foodId: string, expectedRowVersion: number) =>
+    request<Food>(`/api/foods/${foodId}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_row_version: expectedRowVersion }),
     }),
   restockFoodStock: (foodId: string, payload: FoodStockChangePayload) =>
     request<Food>(`/api/foods/${foodId}/stock/restock`, {

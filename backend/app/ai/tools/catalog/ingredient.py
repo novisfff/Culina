@@ -93,7 +93,11 @@ def ingredient_search(context: ToolContext, payload: dict[str, Any]) -> dict[str
         if not search_ids:
             ingredients: list[Ingredient] = []
         else:
-            statement = select(Ingredient).where(Ingredient.family_id == context.family_id, Ingredient.id.in_(search_ids))
+            statement = select(Ingredient).where(
+                Ingredient.family_id == context.family_id,
+                Ingredient.archived_at.is_(None),
+                Ingredient.id.in_(search_ids),
+            )
             if category:
                 statement = statement.where(Ingredient.category == category)
             ingredients_by_id = {item.id: item for item in context.db.scalars(statement)}
@@ -106,7 +110,10 @@ def ingredient_search(context: ToolContext, payload: dict[str, Any]) -> dict[str
             degraded=search_result.degraded,
         )
 
-    statement = select(Ingredient).where(Ingredient.family_id == context.family_id)
+    statement = select(Ingredient).where(
+        Ingredient.family_id == context.family_id,
+        Ingredient.archived_at.is_(None),
+    )
     if ids:
         statement = statement.where(Ingredient.id.in_(ids))
     if category:
