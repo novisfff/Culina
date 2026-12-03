@@ -2,17 +2,15 @@ import type { CompositionEventHandler, ReactNode } from 'react';
 import type { Food, FoodPlanItem, MealType, MediaAsset, Recipe } from '../../api/types/food';
 import type { MealLog } from '../../api/types/meal';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import { parseDateKey, parseDateKeyParts, todayKey } from '../../lib/date';
 import { focusMobileInput } from '../../lib/mobileFocus';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, getFoodCoverAsset } from '../../lib/ui';
 import { usePagedList } from '../../hooks/usePagedList';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { OptionChipGroup, SearchField, StateBlock, StatusBadge, type StatusBadgeTone } from '../ui-kit';
 import { resolveMobileSceneCoverSource } from './FoodMobileSceneModel';
+import { FoodMobileWeekPlanCard, type MobileWeekPlanDay } from './FoodMobileWeekPlanCard';
 import { describeExpiry, type FoodCookingSummary } from './FoodWorkspaceHelpers';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
-
-const COMPACT_WEEKDAY_CHARS = ['日', '一', '二', '三', '四', '五', '六'];
 
 function getCookingAvailabilityTone(label: string): StatusBadgeTone {
   if (label.includes('不足') || label.includes('缺')) return 'warning';
@@ -40,12 +38,6 @@ type MobileFilterTab = {
   onClick: () => void;
 };
 
-type MobileWeekPlanDay = {
-  date: string;
-  label: string;
-  items: FoodPlanItem[];
-};
-
 function countMealUsage(food: Food, mealLogs: MealLog[]) {
   return mealLogs.filter((log) => log.food_entries.some((entry) => entry.food_id === food.id)).length;
 }
@@ -71,7 +63,9 @@ export function FoodMobileView(props: {
   foodPlanDays?: MobileWeekPlanDay[];
   todayDate?: string;
   canCreatePlan?: boolean;
+  getPlanItemCoverAsset?: (item: FoodPlanItem) => MediaAsset | null | undefined;
   onOpenWeekPlan?: (date: string) => void;
+  onOpenPlanItem?: (item: FoodPlanItem) => void;
   onCreatePlan?: (defaults?: Partial<{ planDate: string; mealType: MealType }>) => void;
   resolveFoodAssetUrl: (url: string) => string;
   getFoodCardPrimaryActionLabel: (food: Food) => string;
@@ -100,16 +94,6 @@ export function FoodMobileView(props: {
     pageSize: 6,
   });
   const visibleFoods = props.mobileLibraryFoods.slice(0, pager.visibleCount);
-  const currentDate = props.todayDate ?? todayKey();
-  const weekDays = props.foodPlanDays ?? [];
-  const totalPlanCount = weekDays.reduce((total, day) => total + day.items.length, 0);
-  const todayPlanDay = weekDays.find((day) => day.date === currentDate);
-  const featuredPlanDay = (todayPlanDay && todayPlanDay.items.length > 0)
-    ? todayPlanDay
-    : weekDays.find((day) => day.items.length > 0) ?? todayPlanDay ?? weekDays[0];
-  const weekPlanPreview = featuredPlanDay && featuredPlanDay.items.length > 0
-    ? `${featuredPlanDay.date === currentDate ? '今天' : featuredPlanDay.date.slice(5).replace('-', '/')}：${featuredPlanDay.items.slice(0, 3).map((item) => item.food_name).join('、')}${featuredPlanDay.items.length > 3 ? ` 等 ${featuredPlanDay.items.length} 项` : ''}`
-    : '本周还没有餐食安排，先挑一道放进计划吧。';
 
   if (props.weekPage) {
     return <>{props.weekPage}</>;
@@ -158,66 +142,16 @@ export function FoodMobileView(props: {
       </section>
 
       {props.foodPlanWeekRange && props.onOpenWeekPlan ? (
-        <section className="mobile-food-panel mobile-food-week-summary" aria-label="本周餐食计划">
-          <div className="mobile-food-week-summary-head">
-            <div className="mobile-food-week-summary-copy">
-              <div className="mobile-food-week-summary-title">
-                <span className="mobile-food-week-icon" aria-hidden="true">
-                  <FoodUiIcon name="calendar" />
-                </span>
-                <h2>本周餐食计划</h2>
-                <StatusBadge tone={totalPlanCount > 0 ? 'plan' : 'neutral'} size="compact">
-                  {totalPlanCount > 0 ? `${totalPlanCount} 项` : '待安排'}
-                </StatusBadge>
-              </div>
-              <small>
-                {props.foodPlanWeekRange.start.slice(5).replace('-', '/')} - {props.foodPlanWeekRange.end.slice(5).replace('-', '/')}
-              </small>
-            </div>
-          </div>
-          <p className="mobile-food-week-summary-preview">{weekPlanPreview}</p>
-          {weekDays.length === 7 ? (
-            <div className="mobile-food-week-mini-strip" aria-hidden="true">
-              {weekDays.map((day) => {
-                const { day: dayNumber } = parseDateKeyParts(day.date);
-                const weekdayChar = COMPACT_WEEKDAY_CHARS[parseDateKey(day.date).getDay()];
-                const isToday = day.date === currentDate;
-                const hasItems = day.items.length > 0;
-                return (
-                  <span
-                    key={day.date}
-                    className={`mobile-food-week-mini-day${isToday ? ' is-today' : ''}${hasItems ? ' has-items' : ''}`}
-                  >
-                    <small>{weekdayChar}</small>
-                    <strong>{dayNumber}</strong>
-                    <i />
-                  </span>
-                );
-              })}
-            </div>
-          ) : null}
-          <div className="mobile-food-week-summary-actions">
-            <button
-              type="button"
-              className="mobile-food-week-open"
-              onClick={() => props.onOpenWeekPlan?.(featuredPlanDay?.date ?? currentDate)}
-            >
-              查看整周计划
-              <FoodUiIcon name="arrowRight" />
-            </button>
-            {props.onCreatePlan ? (
-              <button
-                type="button"
-                className="mobile-food-week-create"
-                disabled={props.canCreatePlan === false}
-                onClick={() => props.onCreatePlan?.({ planDate: currentDate })}
-              >
-                <FoodUiIcon name="plus" />
-                安排一餐
-              </button>
-            ) : null}
-          </div>
-        </section>
+        <FoodMobileWeekPlanCard
+          weekRange={props.foodPlanWeekRange}
+          days={props.foodPlanDays ?? []}
+          todayDate={props.todayDate}
+          canCreatePlan={props.canCreatePlan}
+          getPlanItemCoverAsset={props.getPlanItemCoverAsset}
+          onOpenWeekPlan={props.onOpenWeekPlan}
+          onOpenPlanItem={props.onOpenPlanItem}
+          onCreatePlan={props.onCreatePlan}
+        />
       ) : null}
 
       <section className="mobile-food-panel">

@@ -742,7 +742,9 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       foodPlanDays={foodPlanDays}
       todayDate={todayDate}
       canCreatePlan={props.foods.length > 0}
+      getPlanItemCoverAsset={getPlanItemCoverAsset}
       onOpenWeekPlan={(date) => setMobileWeekPlanDate(date)}
+      onOpenPlanItem={openPlanDetail}
       onCreatePlan={(defaults) => openPlanDialog(undefined, defaults)}
       resolveFoodAssetUrl={resolveFoodAssetUrl}
       getFoodCardPrimaryActionLabel={getFoodCardPrimaryActionLabel}
