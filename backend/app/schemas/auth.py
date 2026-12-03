@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.security import validate_password_strength
 
 from app.core.enums import UserRole
-from app.schemas.family import FamilyDetailOut
+from app.schemas.family import FamilyDetailOut, normalize_food_context_tags
 from app.schemas.media import MediaAssetOut
 
 
@@ -19,6 +19,7 @@ class UserSummary(BaseModel):
     phone: str | None = None
     avatar_seed: str
     avatar_image: MediaAssetOut | None = None
+    must_change_password: bool = False
 
 
 class MembershipSummary(BaseModel):
@@ -29,6 +30,8 @@ class MembershipSummary(BaseModel):
     user_id: str
     role: UserRole
     status: str
+    food_preferences: list[str] = Field(default_factory=list)
+    food_avoidances: list[str] = Field(default_factory=list)
 
 
 class LoginRequest(BaseModel):
@@ -43,6 +46,13 @@ class UpdateProfileRequest(BaseModel):
     avatar_seed: str | None = None
     avatar_media_id: str | None = None
     pending_image_job_id: str | None = None
+    food_preferences: list[str] | None = None
+    food_avoidances: list[str] | None = None
+
+    @field_validator("food_preferences", "food_avoidances")
+    @classmethod
+    def validate_profile_food_context(cls, value: list[str] | None) -> list[str] | None:
+        return normalize_food_context_tags(value)
 
 
 class UpdatePasswordRequest(BaseModel):

@@ -74,18 +74,20 @@ export function buildIngredientInventoryViewModel(args: {
     matchedIngredientIds?: readonly string[],
   ) => IngredientSummaryViewModel[];
 }) {
-  const sourceSummaries = args.quickFilter === 'alerted'
-    ? args.summaries.filter((item) => args.actionableIngredientIds.has(item.ingredient.id))
-    : args.quickFilter === 'expiring'
-      ? args.summaries.filter((item) => item.alerts.some((alert) => alert.kind === 'expiry'))
-      : args.quickFilter === 'seasoning'
-        ? args.summaries.filter((item) => isSeasoningIngredient(item.ingredient))
-        : args.summaries;
+  const sourceSummaries = args.quickFilter === 'food'
+    ? []
+    : args.quickFilter === 'alerted'
+      ? args.summaries.filter((item) => args.actionableIngredientIds.has(item.ingredient.id))
+      : args.quickFilter === 'expiring'
+        ? args.summaries.filter((item) => item.alerts.some((alert) => alert.kind === 'expiry'))
+        : args.quickFilter === 'seasoning'
+          ? args.summaries.filter((item) => isSeasoningIngredient(item.ingredient))
+          : args.summaries;
   const searchFilter = args.filterForSearch ?? filterIngredientSummariesForInventory;
   const filteredInventorySummaries = searchFilter(sourceSummaries, args.search, args.searchMatchedIngredientIds);
   const focusedInventorySummaries = args.storageFocus === 'all'
     ? filteredInventorySummaries
-    : filteredInventorySummaries.filter((item) => item.primaryStorage === args.storageFocus);
+    : filteredInventorySummaries.filter((item) => (item.primaryStorage || '').trim() === args.storageFocus);
   const inventoryGroups = buildStorageGroups(focusedInventorySummaries).map((group) => ({
     ...group,
     items: args.sortMode === 'expiry' ? sortInventorySummariesByExpiry(group.items) : group.items,

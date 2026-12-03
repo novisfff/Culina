@@ -479,3 +479,173 @@ describe('FamilySettings activity overlay control', () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('FamilySettings member lifecycle and dietary context', () => {
+  it('renders disabled badge and dietary avoidances on desktop and mobile member cards', () => {
+    const disabledMember = {
+      id: 'user-2',
+      username: 'member_disabled',
+      display_name: '林小妹',
+      email: 'sister@example.com',
+      phone: null,
+      avatar_seed: '林小妹',
+      avatar_image: null,
+      role: 'Member' as const,
+      status: 'disabled',
+      food_preferences: ['清淡'],
+      food_avoidances: ['香菜', '花生'],
+    };
+    const view = renderSettings({
+      overlayMode: null,
+      isPhoneViewport: false,
+      members: [disabledMember],
+    });
+    expect(view.textContent).toContain('已停用');
+    expect(view.textContent).toContain('忌口：香菜、花生');
+
+    rerenderSettings({
+      overlayMode: null,
+      isPhoneViewport: true,
+      members: [disabledMember],
+    });
+    expect(view.querySelector('.mobile-family-member-title')?.textContent).toContain('已停用');
+    expect(view.textContent).toContain('忌口：香菜、花生');
+  });
+
+  it('renders personal dietary fields in ProfileEditModal', () => {
+    const view = renderSettings({
+      overlayMode: 'profile',
+      currentUser: {
+        id: 'user-1',
+        username: 'linran',
+        display_name: '林然',
+        avatar_seed: 'linran',
+      },
+      profileForm: {
+        displayName: '林然',
+        email: '',
+        phone: '',
+        foodPreferences: '喝汤',
+        foodAvoidances: '海鲜',
+        avatarPrompt: '',
+        avatarImages: emptyImages(),
+      },
+      profileFormError: '每类最多填写 20 项',
+    });
+
+    const prefs = view.querySelector<HTMLTextAreaElement>('textarea[name="profileFoodPreferences"]');
+    const avoids = view.querySelector<HTMLTextAreaElement>('textarea[name="profileFoodAvoidances"]');
+    expect(prefs?.value).toBe('喝汤');
+    expect(avoids?.value).toBe('海鲜');
+    expect(view.querySelector('[role="alert"]')?.textContent).toContain('20 项');
+  });
+
+  it('renders Owner lifecycle actions, confirmation dialog, and temporary password box for other members only', async () => {
+    const onDisableMember = vi.fn().mockResolvedValue(undefined);
+    const onTransferOwnership = vi.fn().mockResolvedValue(undefined);
+    const onRemoveMember = vi.fn().mockResolvedValue(undefined);
+    const onResetMemberPassword = vi.fn().mockResolvedValue(undefined);
+    const otherMember = {
+      id: 'user-2',
+      username: 'member_b',
+      display_name: '张成员',
+      avatar_seed: '张成员',
+      role: 'Member' as const,
+      status: 'active',
+      food_preferences: ['少油'],
+      food_avoidances: ['香菜'],
+    };
+
+    const view = renderSettings({
+      overlayMode: 'member',
+      isOwner: true,
+      currentUser: {
+        id: 'user-1',
+        username: 'owner_a',
+        display_name: '主理人',
+        avatar_seed: '主理人',
+      },
+      editingMember: otherMember,
+      memberEditForm: {
+        memberId: otherMember.id,
+        displayName: otherMember.display_name,
+        email: '',
+        phone: '',
+        foodPreferences: '少油',
+        foodAvoidances: '香菜',
+      },
+      resetPasswordResult: {
+        member: { ...otherMember, must_change_password: true },
+        temporary_password: 'Temp-9876-Abcd',
+        must_change_password: true,
+      },
+      onDisableMember,
+      onTransferOwnership,
+      onRemoveMember,
+      onResetMemberPassword,
+    });
+
+    expect(view.querySelector('.member-lifecycle-card')).not.toBeNull();
+    expect(view.querySelector('.family-lifecycle-temp-password-code')?.textContent).toBe('Temp-9876-Abcd');
+    // Lifecycle/danger action buttons must satisfy >= 44px touch targets (no button-compact)
+    const dangerRemoveBtn = buttonByText(view, '移除成员');
+    expect(dangerRemoveBtn.classList.contains('button-compact')).toBe(false);
+
+    // Clicking 停用账号 opens ConfirmDialog and confirming calls onDisableMember
+    act(() => buttonByText(view, '停用账号').click());
+    expect(view.textContent).toContain('停用 张成员 的账号？');
+    await act(async () => {
+      buttonByText(view, '确认停用').click();
+    });
+    expect(onDisableMember).toHaveBeenCalledWith('user-2');
+
+    // Failed custom password reset preserves custom password input
+    const failingReset = vi.fn().mockResolvedValue(false);
+    rerenderSettings({
+      overlayMode: 'member',
+      isOwner: true,
+      currentUser: {
+        id: 'user-1',
+        username: 'owner_a',
+        display_name: '主理人',
+        avatar_seed: '主理人',
+      },
+      editingMember: otherMember,
+      onResetMemberPassword: failingReset,
+    });
+    const tempPwInput = view.querySelector<HTMLInputElement>('input[name="resetMemberPassword"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(tempPwInput, 'MyCustomTemp99');
+      tempPwInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => buttonByText(view, '重置密码').click());
+    await act(async () => {
+      buttonByText(view, '确认重置密码').click();
+    });
+    expect(failingReset).toHaveBeenCalledWith('user-2', 'MyCustomTemp99');
+    expect(tempPwInput.value).toBe('MyCustomTemp99');
+
+    // Editing self hides lifecycle controls
+    rerenderSettings({
+      overlayMode: 'member',
+      isOwner: true,
+      currentUser: {
+        id: 'user-1',
+        username: 'owner_a',
+        display_name: '主理人',
+        avatar_seed: '主理人',
+      },
+      editingMember: {
+        id: 'user-1',
+        username: 'owner_a',
+        display_name: '主理人',
+        avatar_seed: '主理人',
+        role: 'Owner',
+        status: 'active',
+      },
+      onDisableMember,
+    });
+    expect(view.querySelector('.member-lifecycle-card')).toBeNull();
+  });
+});

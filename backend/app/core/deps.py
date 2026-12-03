@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -13,8 +13,18 @@ from app.services.auth_sessions import get_active_auth_session
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
+PASSWORD_CHANGE_ALLOWED_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/auth/me"),
+        ("PATCH", "/api/auth/password"),
+        ("POST", "/api/auth/logout"),
+        ("POST", "/api/auth/refresh"),
+    }
+)
+
 
 def get_current_auth(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> tuple[User, Membership]:
@@ -44,6 +54,18 @@ def get_current_auth(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if getattr(user, "must_change_password", False):
+        route_key = (request.method.upper(), request.url.path.rstrip("/") or "/")
+        if route_key not in PASSWORD_CHANGE_ALLOWED_ROUTES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "password_change_required",
+                    "message": "请先修改初始或重置后的密码后再继续使用",
+                },
+            )
+
+    request.state.auth_session_id = claims.session_id
     return user, membership
 
 

@@ -34,6 +34,9 @@ export type OverlayLayerProps = {
   inventoryActionBusy?: boolean;
   inventoryActionError?: string | null;
   inventoryActionConflict?: InventoryActionConflictState;
+  overlayFormError?: string | null;
+  clearOverlayFormError?: () => void;
+  isEditingShopping?: boolean;
   ingredients: Ingredient[];
   foods: Food[];
   ingredientSummaries: IngredientSummaryViewModel[];

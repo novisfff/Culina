@@ -45,8 +45,9 @@
 
 .inventory-action-summary-metrics article {
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: max-content max-content;
   grid-template-rows: auto auto;
+  justify-content: start;
   column-gap: 4px;
   row-gap: 2px;
   align-items: end;
@@ -417,8 +418,8 @@
     align-self: center;
     justify-self: end;
     width: auto;
-    min-height: 38px;
-    padding: 6px 10px;
-    font-size: 0.8125rem;
+    min-height: var(--tap-min);
+    padding: 6px 12px;
+    font-size: var(--text-sm);
   }
 }

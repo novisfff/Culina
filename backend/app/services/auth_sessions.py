@@ -21,6 +21,11 @@ class RefreshSessionInvalid(ValueError):
     pass
 
 
+class RefreshTokenReuseDetected(RefreshSessionInvalid):
+    """Raised when a stale/out-of-generation refresh token is presented; session has been revoked."""
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class RefreshTokenClaims:
     session_id: str
@@ -153,9 +158,15 @@ def rotate_refresh_session(
             seconds=get_settings().refresh_rotation_grace_seconds
         )
         if refreshed_at > grace_deadline:
-            raise RefreshSessionInvalid("Refresh token generation is stale")
+            auth_session.revoked_at = refreshed_at
+            auth_session.revoke_reason = "refresh_token_reuse"
+            db.flush()
+            raise RefreshTokenReuseDetected("Refresh token generation is stale; session revoked")
     else:
-        raise RefreshSessionInvalid("Refresh token generation is invalid")
+        auth_session.revoked_at = refreshed_at
+        auth_session.revoke_reason = "refresh_token_reuse"
+        db.flush()
+        raise RefreshTokenReuseDetected("Refresh token generation is invalid; session revoked")
 
     auth_session.last_used_at = refreshed_at
     db.flush()
@@ -224,6 +235,7 @@ def revoke_all_user_sessions(
                 AuthSession.revoked_at.is_(None),
             )
             .order_by(AuthSession.id.asc())
+            .execution_options(populate_existing=True)
             .with_for_update()
         )
     )

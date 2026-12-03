@@ -59,6 +59,7 @@ describe('IngredientWorkspace shared overlay usage', () => {
     expect(source).not.toContain('<div className="ingredient-quick-detail-backdrop"');
     expect(source).not.toContain('role="dialog"');
     expect(styleSource).toMatch(/\.ingredient-quick-detail-close-btn\s*\{[\s\S]*?min-width:\s*44px;[\s\S]*?min-height:\s*44px;/);
+    expect(styleSource).toMatch(/\.ingredient-quick-detail-popover\s*\{[\s\S]*?pointer-events:\s*auto;/);
   });
 
   it('uses the shared overlay frame for the mobile ingredient detail popover', () => {
@@ -98,7 +99,7 @@ describe('IngredientWorkspace shared overlay usage', () => {
     expect(editorRule).not.toContain('1120px');
     expect(editorRule).not.toContain('width:');
     expect(styleSource).toMatch(
-      /\.ingredients-quantity-tracking-options \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(160px, 1fr\)\);/,
+      /\.ingredients-quantity-tracking-options \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(130px, 100%\), 1fr\)\);/,
     );
   });
 
@@ -128,7 +129,7 @@ describe('IngredientWorkspace shared overlay usage', () => {
     expect(workspaceSource).toContain('handleInventoryQuickFilterChange');
     expect(workspaceSource).toContain("setInventoryStorageFocus('all')");
     expect(workspaceSource).toContain("handleInventoryEntryFilterChange('all')");
-    expect(workspaceSource).toContain("setInventorySourceFilter('all')");
+    expect(workspaceSource).toContain("setInventorySourceFilter(nextFilter === 'food' ? 'food' : 'all')");
   });
 
   it('mixes unified food stock cards into the ingredient grid without storage section headers', () => {

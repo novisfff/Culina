@@ -203,6 +203,7 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
   const [inventoryActionBusy, setInventoryActionBusy] = useState(false);
   const [inventoryActionError, setInventoryActionError] = useState<string | null>(null);
   const [inventoryActionConflict, setInventoryActionConflict] = useState<InventoryActionConflictState>('none');
+  const [overlayFormError, setOverlayFormError] = useState<string | null>(null);
   const [inventoryAdvancedOpen, setInventoryAdvancedOpen] = useState(false);
 
   useEffect(() => {
@@ -271,9 +272,11 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
     setInventoryActionBusy(false);
     setInventoryActionError(null);
     setInventoryActionConflict('none');
+    setOverlayFormError(null);
   }
 
   function openInventoryOverlay(ingredientId?: string, quantity = '1') {
+    const safeIngredientId = typeof ingredientId === 'string' && ingredientId ? ingredientId : undefined;
     if (args.ingredientOptions.length === 0) {
       clearInventoryActionSelection();
       args.onRequireCreate();
@@ -283,9 +286,9 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
     setEditingShoppingItemRowVersion(null);
     clearInventoryActionSelection();
     setInventoryForm(
-      buildInventoryForm(args.ingredientOptions, ingredientId, {
+      buildInventoryForm(args.ingredientOptions, safeIngredientId, {
         quantity,
-        ingredientLocked: Boolean(ingredientId),
+        ingredientLocked: Boolean(safeIngredientId),
       })
     );
     setInventoryAdvancedOpen(false);
@@ -424,6 +427,8 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
     setInventoryActionError,
     inventoryActionConflict,
     setInventoryActionConflict,
+    overlayFormError,
+    setOverlayFormError,
     inventoryAdvancedOpen,
     setInventoryAdvancedOpen,
     openInventoryOverlay,

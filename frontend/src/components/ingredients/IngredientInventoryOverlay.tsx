@@ -7,6 +7,7 @@ import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import {
   Badge,
   FormActions,
+  OperationLoadingOverlay,
   SearchableResourceSelect,
   WorkspaceModal,
 } from '../ui-kit';
@@ -42,6 +43,7 @@ type IngredientInventoryOverlayProps = {
   syncInventoryIngredient: (ingredient: Ingredient | null, ingredientQuery?: string) => void;
   submitInventory: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   isCreatingInventory?: boolean;
+  errorMessage?: string | null;
 };
 
 export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProps) {
@@ -71,6 +73,7 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
       closeAriaLabel="关闭"
       className="workspace-modal-wide inventory-restock-modal"
       onClose={props.closeOverlay}
+      busy={Boolean(props.isCreatingInventory)}
       footerActions={
         <FormActions
           className="ingredients-restock-actions"
@@ -84,8 +87,26 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
         />
       }
     >
-      <form id={inventoryFormId} className="ingredients-restock-form" onSubmit={(event) => void props.submitInventory(event)}>
+      <form
+        id={inventoryFormId}
+        className={[
+          'ingredients-restock-form',
+          'ui-operation-loading-host',
+          props.isCreatingInventory ? 'is-busy' : '',
+        ].filter(Boolean).join(' ')}
+        aria-busy={Boolean(props.isCreatingInventory)}
+        onSubmit={(event) => void props.submitInventory(event)}
+      >
+        <OperationLoadingOverlay
+          active={Boolean(props.isCreatingInventory)}
+          title="正在保存库存"
+        />
         <div className="ingredients-restock-scroll">
+          {props.errorMessage ? (
+            <div className="ingredient-overlay-inline-error" role="alert">
+              {props.errorMessage}
+            </div>
+          ) : null}
           {!props.inventoryForm.ingredientLocked &&
             !props.selectedInventoryIngredient &&
             props.quickRestockIngredients.length > 0 && (

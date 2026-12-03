@@ -109,7 +109,10 @@ export function useAppFamilyViewModel(args: {
     weekHighlightCount: args.weekHighlightCount,
     businessDateKey: args.businessDateKey,
   });
-  const familyOwnerMember = args.members.find((member) => member.role === 'Owner') ?? args.members[0];
+  const familyOwnerMember =
+    args.members.find((member) => member.role === 'Owner' && member.status === 'active')
+    ?? args.members.find((member) => member.role === 'Owner')
+    ?? args.members[0];
   const recentMeals = [...args.mealLogs].slice(0, 6);
   const familyHeroImageUrl =
     args.family?.image?.url ??

@@ -1,9 +1,8 @@
 import type { ComponentProps } from 'react';
-import { WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
+import { ActionButton, FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { IngredientEditorView } from './IngredientEditorView';
 import { IngredientWorkspaceIcon, type IngredientWorkspaceIconName } from './IngredientWorkspaceIcon';
 import { IngredientStorageIcon } from './IngredientStorageOverviewCard';
-import { ScrollableChipRail } from './ScrollableChipRail';
 import { useIngredientEditorState } from './useIngredientEditorState';
 
 type EditorProps = ComponentProps<typeof IngredientEditorView>;
@@ -25,12 +24,14 @@ export function IngredientWorkspaceEditorOverlay(props: IngredientWorkspaceEdito
   if (!props.open) return null;
   const editor = props.editorState;
   const isSubmitting = Boolean(props.isCreatingIngredient || props.isUpdatingIngredient);
+  const editorFormId = 'ingredient-editor-modal-form';
   const renderIcon = (name: string) => <IngredientWorkspaceIcon name={name as IngredientWorkspaceIconName} />;
 
   return (
     <WorkspaceOverlayFrame
       rootClassName="ingredient-workspace-overlay-root"
       closeOnBackdrop={!isSubmitting}
+      busy={isSubmitting}
       onClose={props.onClose}
     >
       <WorkspaceModal
@@ -40,10 +41,35 @@ export function IngredientWorkspaceEditorOverlay(props: IngredientWorkspaceEdito
         size="large"
         className="ingredient-editor-modal"
         closeLabel="关闭"
+        busy={isSubmitting}
         onClose={props.onClose}
+        footerActions={
+          <FormActions
+            className="ingredients-editor-modal-actions"
+            primaryLabel={editor.isEditingIngredient ? '保存修改并加入库存' : '保存并加入库存'}
+            primaryType="submit"
+            primaryForm={editorFormId}
+            primaryDisabled={!editor.createCanSubmit}
+            isSubmitting={isSubmitting}
+            submittingLabel="保存中…"
+            secondaryLabel="取消"
+            onSecondary={props.onClose}
+          >
+            <ActionButton
+              tone="secondary"
+              type="button"
+              disabled={!editor.createCanSubmit || isSubmitting}
+              onClick={() => void editor.submitIngredient(false)}
+            >
+              {editor.isEditingIngredient ? '仅保存修改' : '仅保存信息'}
+            </ActionButton>
+          </FormActions>
+        }
       >
         <IngredientEditorView
           embedded
+          formId={editorFormId}
+          hideInlineFooter
           activePanelBackLabel={props.activePanelBackLabel}
           isEditingIngredient={editor.isEditingIngredient}
           ingredientForm={props.ingredientForm}
@@ -86,7 +112,6 @@ export function IngredientWorkspaceEditorOverlay(props: IngredientWorkspaceEdito
           isUpdatingIngredient={props.isUpdatingIngredient}
           renderIcon={renderIcon}
           renderStorageIcon={(storage) => <IngredientStorageIcon storage={storage} />}
-          ScrollableChipRail={ScrollableChipRail}
         />
       </WorkspaceModal>
     </WorkspaceOverlayFrame>

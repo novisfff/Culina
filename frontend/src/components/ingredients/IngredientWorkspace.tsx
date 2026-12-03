@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { invalidateAfterFoodChanged } from '../../api/cacheInvalidation';
 import type {
   ConsumeInventoryResponse,
@@ -64,6 +64,7 @@ import {
 } from './workspaceModel';
 import {
   defaultIngredientForm,
+  resolveInventoryStatusForStorage,
   type IngredientCreateFormState,
 } from './ingredientWorkspaceForms';
 import { IngredientDetailView } from './IngredientDetailView';
@@ -103,7 +104,6 @@ import {
 } from './useIngredientWorkspaceState';
 import { buildIngredientImagePayload, formatExpiryRuleLabel, formatLowStockRuleLabel } from './ingredientWorkspaceModels';
 import { buildIngredientDetailViewModel } from './IngredientWorkspaceViewModel';
-import { ScrollableChipRail } from './ScrollableChipRail';
 import {
   useIngredientFoodStockState,
 } from './useIngredientFoodStockState';
@@ -178,6 +178,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
+  const isPhoneViewport = props.isPhoneViewport ?? isPhoneDetailViewport;
   const [showArchived, setShowArchived] = useState(false);
   const archivedIngredients = useArchivedIngredients(showArchived);
   const effectiveIngredients =
@@ -292,6 +293,12 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     mobileFoodStockItems,
     isCatalogSearchFetching,
     isInventorySearchFetching,
+    catalogSearchError,
+    inventorySearchError,
+    inventoryOverviewError,
+    retryCatalogSearch,
+    retryInventorySearch,
+    retryInventoryOverview,
   } = useIngredientWorkspaceSearch({
     catalogSearch,
     inventorySearch,
@@ -299,6 +306,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     inventoryEntryFilter,
     inventoryQuickFilter,
     inventoryStorageFocus,
+    enableInventoryOverview: isPhoneViewport || activePanel === 'inventory',
     includeArchived: showArchived,
   });
   const {
@@ -438,6 +446,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setInventoryActionError,
     inventoryActionConflict,
     setInventoryActionConflict,
+    overlayFormError,
+    setOverlayFormError,
     inventoryAdvancedOpen,
     setInventoryAdvancedOpen,
     openInventoryOverlay,
@@ -497,6 +507,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     catalogCategories,
     setCatalogCategoryFilter,
     activePanel,
+    isPhoneViewport,
     catalogMeasureRef,
     maxCatalogItems,
     setCatalogColumns,
@@ -510,6 +521,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     referenceDate: inventoryActionReferenceDate,
   });
 
+  const inFlightSubmissionsRef = useRef({ shopping: false, inventory: false, consume: false });
+  const isSubmittingShopping = Boolean(props.isCreatingShopping || (editingShoppingItemId && props.isUpdatingShopping));
   const {
     submitInventory,
     submitShopping,
@@ -537,8 +550,12 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setInventoryActionBusy,
     setInventoryActionError,
     setInventoryActionConflict,
+    setOverlayFormError,
     createInventory: props.createInventory,
     upsertInventoryState: props.upsertInventoryState,
+    snoozeStateExpiryAlert: props.snoozeStateExpiryAlert,
+    correctStateExpiryDate: props.correctStateExpiryDate,
+    setInventoryStateAbsent: props.setInventoryStateAbsent,
     consumeInventory: props.consumeInventory,
     disposeExpiredInventory: props.disposeExpiredInventory,
     snoozeInventoryExpiryAlerts: props.snoozeInventoryExpiryAlerts,
@@ -548,6 +565,10 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     updateShoppingItem: props.updateShoppingItem,
     showNotice,
     resolveErrorMessage,
+    isSubmittingShopping,
+    isCreatingInventory: props.isCreatingInventory,
+    isConsumingInventory: props.isConsumingInventory,
+    inFlightSubmissionsRef,
   });
 
   const desktopActions = (
@@ -555,9 +576,9 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
       activePanel={activePanel}
       onCreateIngredient={editorState.openCreateView}
       onReconciliation={() => props.openReconciliation?.({ scope: 'suggested' })}
-      onInventoryOverlay={openInventoryOverlay}
+      onInventoryOverlay={() => openInventoryOverlay()}
       onShoppingIntake={() => props.openShoppingIntake?.()}
-      onShoppingOverlay={openShoppingOverlay}
+      onShoppingOverlay={() => openShoppingOverlay()}
       onOperationHistory={props.openOperationHistory ? () => props.openOperationHistory?.() : undefined}
     />
   );
@@ -595,6 +616,9 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     inventoryActionBusy: inventoryActionBusy || Boolean(props.isDisposingExpiredInventory),
     inventoryActionError,
     inventoryActionConflict,
+    overlayFormError,
+    clearOverlayFormError: () => setOverlayFormError(null),
+    isEditingShopping: Boolean(editingShoppingItemId),
     ingredients: ingredientOptions,
     foods: readyFoodOptions,
     ingredientSummaries: summaries,
@@ -607,7 +631,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     correctSelectedInventoryExpiryDate,
     isCreatingInventory: props.isCreatingInventory,
     isConsumingInventory: props.isConsumingInventory,
-    isCreatingShopping: props.isCreatingShopping,
+    isCreatingShopping: Boolean(props.isCreatingShopping || (editingShoppingItemId && props.isUpdatingShopping)),
   } as const;
 
   const {
@@ -639,7 +663,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setInventoryQuickFilter(nextFilter);
     setInventoryStorageFocus('all');
     handleInventoryEntryFilterChange('all');
-    setInventorySourceFilter('all');
+    setInventorySourceFilter(nextFilter === 'food' ? 'food' : 'all');
   }
 
 
@@ -681,6 +705,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         onAddFoodShopping: handleAddFoodShopping,
       } as const;
   const hubPageProps = {
+        isPhoneViewport,
         noticeToast,
         overlays: overlayLayerProps,
         workspaceMetrics,
@@ -696,6 +721,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         pendingShoppingCount: pendingShopping.length,
         summariesCount: summaries.length,
         catalogSearch,
+        appliedCatalogSearch,
         setCatalogSearch,
         mobileIngredientFilter,
         setMobileIngredientFilter,
@@ -709,6 +735,22 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         visibleActionNeededItems,
         foodsReadError: props.foodsReadError,
         onRetryFoodsRead: props.onRetryFoodsRead,
+        ingredientsReadError: props.ingredientsReadError,
+        inventoryReadError: props.inventoryReadError,
+        shoppingReadError: props.shoppingReadError,
+        onRetryWorkspaceRead: props.onRetryWorkspaceRead,
+        catalogSearchError,
+        onRetryCatalogSearch: retryCatalogSearch,
+        inventorySearchError,
+        onRetryInventorySearch: retryInventorySearch,
+        inventoryOverviewError,
+        onRetryInventoryOverview: retryInventoryOverview,
+        onShoppingActionError: (title, reason) =>
+          showNotice({
+            tone: 'danger',
+            title,
+            message: resolveErrorMessage(reason, title),
+          }),
         mobilePrioritySummaries,
         mobileFoodStockItems,
         mobileStorageCards,
@@ -770,7 +812,6 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         openInventoryPanel,
         toggleCatalogCard,
         catalogMeasureRef,
-        ScrollableChipRail: ScrollableChipRail,
         IngredientCatalogCard: ExtractedIngredientCatalogCard,
         inventorySearch,
         isInventorySearchFetching: isInventorySearchFetching,
@@ -811,6 +852,42 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
   if (workspaceView === 'detail' && selectedIngredient) {
     const { detailStorageLabel, detailMetricItems } = buildIngredientDetailViewModel(selectedIngredient);
 
+    const handleUpdatePresenceAvailability = async (availability: 'sufficient' | 'low' | 'absent') => {
+      const targetIngredient = selectedIngredient.ingredient;
+      const existingState = selectedIngredient.inventoryState ?? null;
+      const isAbsent = availability === 'absent';
+      const storageLocation = existingState?.storage_location || targetIngredient.default_storage || '常温';
+      const existingExpiryDate = existingState?.expiry_date ?? null;
+      const nextPurchaseDate = isAbsent
+        ? null
+        : existingState?.purchase_date ?? (existingExpiryDate && existingExpiryDate < todayDate ? null : todayDate);
+      try {
+        await props.upsertInventoryState(targetIngredient.id, {
+          expected_ingredient_row_version: targetIngredient.row_version ?? 1,
+          state_id: existingState?.id ?? null,
+          expected_state_row_version: existingState?.row_version ?? null,
+          availability_level: availability,
+          inventory_status: existingState?.inventory_status ?? resolveInventoryStatusForStorage(storageLocation),
+          purchase_date: nextPurchaseDate,
+          expiry_date: isAbsent ? null : existingExpiryDate,
+          storage_location: isAbsent ? null : storageLocation,
+          notes: existingState?.notes ?? '',
+        });
+        const label = availability === 'sufficient' ? '充足' : availability === 'low' ? '少量' : '用完';
+        showNotice({
+          tone: 'success',
+          title: '库存状态已更新',
+          message: `${targetIngredient.name} 已标记为「${label}」。`,
+        });
+      } catch (reason) {
+        showNotice({
+          tone: 'danger',
+          title: '更新库存状态失败',
+          message: resolveErrorMessage(reason, '更新库存状态失败'),
+        });
+      }
+    };
+
     const detailViewProps = {
       activePanelBackLabel,
       selectedIngredient,
@@ -822,6 +899,9 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
       openConsumeOverlay,
       openShoppingOverlay,
       openEditView,
+      onHandleAlert: openDestroyExpiredOverlay,
+      onUpdatePresenceAvailability: handleUpdatePresenceAvailability,
+      isUpdatingPresence: Boolean(props.isCreatingInventory),
       onArchiveIngredient: props.archiveIngredient
         ? async (ingredient: Ingredient) => {
             if (typeof ingredient.row_version !== 'number' || !Number.isInteger(ingredient.row_version) || ingredient.row_version < 1) {
@@ -849,7 +929,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
 
     return (
       <>
-        {!isPhoneDetailViewport ? (
+        {!isPhoneViewport ? (
           <div className="ingredients-detail-desktop-only">
             <IngredientDetailPage
               noticeToast={noticeToast}

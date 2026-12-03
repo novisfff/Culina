@@ -10,6 +10,7 @@ from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
 from app.core.enums import MembershipStatus
 from app.models.domain import Family, Membership
+from app.services.dietary_avoidances import collect_effective_family_dietary_context
 
 
 FAMILY_READ_CONTEXT_INPUT = {
@@ -67,22 +68,10 @@ FAMILY_READ_CONTEXT_OUTPUT = {
 }
 
 
-def _dedupe_clean_strings(*collections: list[str] | tuple[str, ...] | None) -> list[str]:
-    result: list[str] = []
-    seen_lower: set[str] = set()
-    for collection in collections:
-        if not collection:
-            continue
-        for raw in collection:
-            cleaned = str(raw or "").strip()
-            if not cleaned:
-                continue
-            key = cleaned.lower()
-            if key in seen_lower:
-                continue
-            seen_lower.add(key)
-            result.append(cleaned)
-    return result
+def _clean_string_list(collection: list[str] | tuple[str, ...] | None) -> list[str]:
+    if not collection:
+        return []
+    return [cleaned for raw in collection if (cleaned := str(raw or "").strip())]
 
 
 def execute_family_read_context(
@@ -102,41 +91,35 @@ def execute_family_read_context(
                 Membership.family_id == context.family_id,
                 Membership.status == MembershipStatus.ACTIVE,
             )
-            .order_by(Membership.created_at.asc())
+            .order_by(Membership.created_at.asc(), Membership.id.asc())
         )
     )
-    family_preferences = _dedupe_clean_strings(list(family.food_preferences or []))
-    family_avoidances = _dedupe_clean_strings(list(family.food_avoidances or []))
-    member_records = []
-    member_pref_lists: list[list[str]] = []
-    member_avoid_lists: list[list[str]] = []
-    for member in members:
-        m_prefs = _dedupe_clean_strings(list(getattr(member, "food_preferences", None) or []))
-        m_avoids = _dedupe_clean_strings(list(getattr(member, "food_avoidances", None) or []))
-        member_pref_lists.append(m_prefs)
-        member_avoid_lists.append(m_avoids)
-        member_records.append(
-            {
-                "id": member.id,
-                "familyId": member.family_id,
-                "userId": member.user_id,
-                "displayName": member.user.display_name,
-                "role": member.role.value,
-                "foodPreferences": m_prefs,
-                "foodAvoidances": m_avoids,
-            }
-        )
-
-    effective_preferences = _dedupe_clean_strings(family_preferences, *member_pref_lists)
-    effective_avoidances = _dedupe_clean_strings(family_avoidances, *member_avoid_lists)
+    effective_preferences, effective_avoidances = collect_effective_family_dietary_context(
+        context.db,
+        family_id=context.family_id,
+    )
+    member_records = [
+        {
+            "id": member.id,
+            "familyId": member.family_id,
+            "userId": member.user_id,
+            "displayName": member.user.display_name,
+            "role": member.role.value,
+            "foodPreferences": _clean_string_list(getattr(member, "food_preferences", None)),
+            "foodAvoidances": _clean_string_list(getattr(member, "food_avoidances", None)),
+        }
+        for member in members
+    ]
+    effective_pref_list = list(effective_preferences)
+    effective_avoid_list = list(effective_avoidances)
     return {
         "familyId": family.id,
         "name": family.name,
         "location": family.location,
-        "preferences": family_preferences,
-        "avoidances": family_avoidances,
-        "effectivePreferences": effective_preferences,
-        "effectiveAvoidances": effective_avoidances,
+        "preferences": effective_pref_list,
+        "avoidances": effective_avoid_list,
+        "effectivePreferences": effective_pref_list,
+        "effectiveAvoidances": effective_avoid_list,
         "members": member_records,
     }
 

@@ -23,6 +23,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members,
     eatTaskRecipes, eatTaskFoods, eatTaskRecipesQuery, eatTaskFoodsQuery,
     foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching,
+    ingredientsQuery, inventoryQuery, inventoryStatesQuery, shoppingQuery,
     mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation,
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
     updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
@@ -34,7 +35,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation,
     updateIngredientMutation, transitionIngredientTrackingModeMutation, archiveIngredientMutation, restoreIngredientMutation,
     archiveFoodMutation, restoreFoodMutation, archiveRecipeMutation, restoreRecipeMutation, createInventoryMutation,
-    upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation,
+    upsertInventoryStateMutation, snoozeStateExpiryAlertMutation, correctStateExpiryDateMutation,
+    setInventoryStateAbsentMutation, consumeInventoryMutation, disposeExpiredInventoryMutation,
     snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation,
     mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations,
     dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions,
@@ -49,11 +51,13 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     user, membership, family, familyQuery, familyQueryError, currentUser, familyHeroImageUrl, familyStatCards,
     currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner,
     editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm,
-    isCreatingMember, isUpdatingProfile, isUpdatingMember, isUpdatingPassword, isUpdatingFamily, familyFormError,
+    isCreatingMember, isUpdatingProfile, isUpdatingMember, isMutatingMemberLifecycle, isUpdatingPassword, isUpdatingFamily,
+    familyFormError, profileFormError, memberEditFormError, memberLifecycleError, resetPasswordResult,
     profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation,
     sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode,
     setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit,
-    submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily,
+    submitInvite, submitProfile, submitMemberEdit, disableMember, enableMember, removeMember, transferOwnership, resetMemberPassword,
+    submitPassword, submitFamily,
     openGlobalSearch, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect, showNotice,
   } = context;
   return (
@@ -403,11 +407,23 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
 
         ingredients: (
             <AppIngredientWorkspaceRoute
+              isPhoneViewport={isPhoneViewport}
               ingredients={ingredients}
               foods={foods}
               foodsReadError={Boolean(foodsQuery?.isError && foodsQuery?.data === undefined)}
               onRetryFoodsRead={() => {
                 void foodsQuery?.refetch();
+              }}
+              ingredientsReadError={Boolean(ingredientsQuery?.isError)}
+              inventoryReadError={Boolean(
+                inventoryQuery?.isError || inventoryStatesQuery?.isError,
+              )}
+              shoppingReadError={Boolean(shoppingQuery?.isError)}
+              onRetryWorkspaceRead={() => {
+                if (ingredientsQuery?.isError) void ingredientsQuery.refetch();
+                if (inventoryQuery?.isError) void inventoryQuery.refetch();
+                if (inventoryStatesQuery?.isError) void inventoryStatesQuery.refetch();
+                if (shoppingQuery?.isError) void shoppingQuery.refetch();
               }}
               inventoryItems={inventoryItems}
               inventoryStates={inventoryStates}
@@ -455,6 +471,15 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               upsertInventoryState={(ingredientId, payload) =>
                 upsertInventoryStateMutation.mutateAsync({ ingredientId, payload })
               }
+              snoozeStateExpiryAlert={(ingredientId, payload) =>
+                snoozeStateExpiryAlertMutation.mutateAsync({ ingredientId, payload })
+              }
+              correctStateExpiryDate={(ingredientId, payload) =>
+                correctStateExpiryDateMutation.mutateAsync({ ingredientId, payload })
+              }
+              setInventoryStateAbsent={(ingredientId, payload) =>
+                setInventoryStateAbsentMutation.mutateAsync({ ingredientId, payload })
+              }
               consumeInventory={(payload) => consumeInventoryMutation.mutateAsync(payload)}
               disposeExpiredInventory={(payload) => disposeExpiredInventoryMutation.mutateAsync(payload)}
               snoozeInventoryExpiryAlerts={(payload) => snoozeInventoryExpiryAlertsMutation.mutateAsync(payload)}
@@ -468,9 +493,20 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               }
               isCreatingIngredient={createIngredientMutation.isPending}
               isUpdatingIngredient={updateIngredientMutation.isPending}
-              isCreatingInventory={createInventoryMutation.isPending || upsertInventoryStateMutation.isPending}
+              isCreatingInventory={
+                createInventoryMutation.isPending ||
+                upsertInventoryStateMutation.isPending ||
+                setInventoryStateAbsentMutation.isPending
+              }
               isConsumingInventory={consumeInventoryMutation.isPending}
-              isDisposingExpiredInventory={disposeExpiredInventoryMutation.isPending}
+              isDisposingExpiredInventory={
+                disposeExpiredInventoryMutation.isPending ||
+                snoozeInventoryExpiryAlertsMutation.isPending ||
+                correctInventoryExpiryDateMutation.isPending ||
+                snoozeStateExpiryAlertMutation.isPending ||
+                correctStateExpiryDateMutation.isPending ||
+                setInventoryStateAbsentMutation.isPending
+              }
               isCreatingShopping={createShoppingMutation.isPending}
               isUpdatingShopping={updateShoppingMutation.isPending || deleteShoppingMutation.isPending}
             />
@@ -516,9 +552,14 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             isCreatingMember={isCreatingMember}
             isUpdatingProfile={isUpdatingProfile}
             isUpdatingMember={isUpdatingMember}
+            isMutatingMemberLifecycle={isMutatingMemberLifecycle}
             isUpdatingPassword={isUpdatingPassword}
             isUpdatingFamily={isUpdatingFamily}
             familyFormError={familyFormError}
+            profileFormError={profileFormError}
+            memberEditFormError={memberEditFormError}
+            memberLifecycleError={memberLifecycleError}
+            resetPasswordResult={resetPasswordResult}
             profileImageControls={profileImageControls}
             familyImageControls={familyImageControls}
             resolveAssetUrl={resolveDashboardAssetUrl}
@@ -533,6 +574,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onInviteSubmit={submitInvite}
             onProfileSubmit={submitProfile}
             onMemberEditSubmit={submitMemberEdit}
+            onDisableMember={disableMember}
+            onEnableMember={enableMember}
+            onRemoveMember={removeMember}
+            onTransferOwnership={transferOwnership}
+            onResetMemberPassword={resetMemberPassword}
             onPasswordSubmit={submitPassword}
             onFamilySubmit={submitFamily}
             onLogout={handleLogout}

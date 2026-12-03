@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.domain import ActivityLog, Membership
 from app.services.clock import activity_week_window_utc, now_for_family
@@ -34,7 +34,11 @@ def list_activity_highlights(
         )
     )
     memberships = list(
-        db.scalars(select(Membership).where(Membership.family_id == family_id))
+        db.scalars(
+            select(Membership)
+            .options(selectinload(Membership.user))
+            .where(Membership.family_id == family_id)
+        )
     )
     actor_map = {membership.user_id: membership.user.display_name for membership in memberships}
     # Resolve "now" through this module so tests can patch activity_highlights.now_for_family.

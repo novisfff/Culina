@@ -29,18 +29,33 @@ export async function invalidateAfterSearchIndexJobChanged(
 
 export async function invalidateAfterMemberChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [
+    queryKeys.authMe,
     queryKeys.members,
+    queryKeys.foodRecommendations,
+    queryKeys.recipeDiscovery,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
   ]);
 }
 
 export async function invalidateAfterProfileChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [queryKeys.authMe, queryKeys.members, queryKeys.activityLogs]);
+  await invalidateMany(queryClient, [
+    queryKeys.authMe,
+    queryKeys.members,
+    queryKeys.foodRecommendations,
+    queryKeys.recipeDiscovery,
+    queryKeys.activityLogs,
+  ]);
 }
 
 export async function invalidateAfterFamilyChanged(queryClient: QueryClient) {
-  await invalidateMany(queryClient, [queryKeys.family, queryKeys.authMe, queryKeys.activityLogs]);
+  await invalidateMany(queryClient, [
+    queryKeys.family,
+    queryKeys.authMe,
+    queryKeys.foodRecommendations,
+    queryKeys.recipeDiscovery,
+    queryKeys.activityLogs,
+  ]);
 }
 
 export async function invalidateAfterFamilyModelSettingsChanged(

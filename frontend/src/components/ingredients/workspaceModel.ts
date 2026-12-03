@@ -455,8 +455,16 @@ export function buildStorageGroups(summaries: IngredientSummaryViewModel[]): Sto
 export function buildInventoryStorageOverview(
   summaries: IngredientSummaryViewModel[]
 ): InventoryStorageOverviewViewModel[] {
-  return STORAGE_ORDER.map((storage) => {
-    const items = summaries.filter((summary) => summary.primaryStorage === storage);
+  const customStorages: string[] = [];
+  for (const summary of summaries) {
+    const location = (summary.primaryStorage || '').trim();
+    if (location && !STORAGE_ORDER.includes(location as (typeof STORAGE_ORDER)[number]) && !customStorages.includes(location)) {
+      customStorages.push(location);
+    }
+  }
+  const storages = [...STORAGE_ORDER, ...customStorages.sort((left, right) => left.localeCompare(right, 'zh-Hans-CN'))];
+  return storages.map((storage) => {
+    const items = summaries.filter((summary) => (summary.primaryStorage || '').trim() === storage);
     const alertCount = items.reduce((sum, item) => sum + item.alerts.length, 0);
     const totalBatches = items.reduce((sum, item) => sum + item.inventoryItems.length, 0);
     const highestPriority = Math.max(0, ...items.map((item) => buildInventoryCardStatus(item).priority));

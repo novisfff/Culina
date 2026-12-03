@@ -13,10 +13,7 @@
   max-height: calc(100dvh - 40px);
   padding: 20px 20px 0;
   overflow: hidden;
-  background:
-    radial-gradient(circle at top left, rgba(255, 255, 255, 0.96), transparent 36%),
-    radial-gradient(circle at top right, var(--accent-soft), transparent 34%),
-    linear-gradient(180deg, var(--surface-2), var(--surface-3));
+  background: var(--surface-2);
 }
 
 .inventory-maintenance-modal .workspace-overlay-body {
@@ -745,15 +742,6 @@
   min-height: 44px;
 }
 
-.inventory-maintenance-mobile-actions {
-  display: none;
-}
-
-.inventory-maintenance-desktop-actions {
-  display: block;
-  width: 100%;
-}
-
 .inventory-maintenance-review-layout {
   display: grid;
   gap: 12px;
@@ -1401,7 +1389,8 @@
 }
 
 .inventory-reconciliation-modal .inventory-maintenance-footer-summary {
-  grid-template-columns: auto auto;
+  grid-template-columns: max-content max-content;
+  justify-content: start;
   align-items: baseline;
   column-gap: 8px;
 }
@@ -1750,7 +1739,7 @@
   gap: 3px;
   padding: 11px 12px;
   border: 1px solid rgba(47, 37, 30, 0.08);
-  border-radius: 13px;
+  border-radius: var(--radius-sm);
   background: var(--surface-muted);
 }
 
@@ -1965,7 +1954,8 @@
 }
 
 .inventory-operation-history-modal .inventory-maintenance-footer-summary {
-  grid-template-columns: auto auto;
+  grid-template-columns: max-content max-content;
+  justify-content: start;
   align-items: baseline;
   column-gap: 8px;
 }
@@ -2193,7 +2183,7 @@
 
 
 
-@media (min-width: 900px) {
+@media (min-width: 1024px) {
 .inventory-shopping-review-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2248,7 +2238,7 @@
   }
 }
 
-@media (min-width: 768px) and (max-width: 899px) {
+@media (min-width: 768px) and (max-width: 1023px) {
   .inventory-operation-history-modal.workspace-modal.is-compact {
     width: min(680px, calc(100vw - 32px));
   }
@@ -2298,9 +2288,17 @@
   }
 
   .inventory-maintenance-state strong,
-  .inventory-maintenance-state p {
+  .inventory-maintenance-state p,
+  .inventory-maintenance-state button {
     grid-column: 2;
     margin: 0;
+  }
+
+  .inventory-maintenance-state button {
+    justify-self: start;
+    margin-top: 8px;
+    min-height: var(--tap-min);
+    white-space: nowrap;
   }
 
   .inventory-maintenance-state strong {
@@ -2429,14 +2427,8 @@
     padding-top: 8px;
   }
 
-  .inventory-maintenance-desktop-actions {
-    display: none;
-  }
-
-  .inventory-maintenance-mobile-actions {
-    display: block;
+  .inventory-maintenance-actions {
     width: 100%;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
   .inventory-maintenance-summary-metrics {
@@ -2741,7 +2733,7 @@
   .inventory-reconciliation-batch-row {
     gap: 8px;
     padding: 10px;
-    border-radius: 13px;
+    border-radius: var(--radius-sm);
   }
 
   .inventory-reconciliation-batch-fields {
@@ -2764,14 +2756,7 @@
     pointer-events: auto;
   }
 
-  .inventory-reconciliation-modal .ui-mobile-action-bar {
-    position: static;
-    padding: 0;
-    background: transparent;
-  }
-
-  .inventory-reconciliation-modal .inventory-maintenance-mobile-actions,
-  .inventory-reconciliation-modal .mobile-action-bar {
+  .inventory-reconciliation-modal .workspace-overlay-footer-actions {
     pointer-events: auto;
   }
 

@@ -9,7 +9,6 @@ import {
   ActionButton,
   DropdownSelect,
   FormActions,
-  MobileActionBar,
   OptionChipGroup,
   OperationLoadingOverlay,
   QuantityUnitField,
@@ -170,6 +169,27 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
     totalTouched: 0,
   };
 
+  const [resultNowMs, setResultNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!props.open || props.step !== 'result' || !props.result) {
+      return undefined;
+    }
+    const current = Date.now();
+    setResultNowMs(current);
+    if (!isOperationStillRevertible(props.result, current)) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      const next = Date.now();
+      setResultNowMs(next);
+      if (!isOperationStillRevertible(props.result, next)) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [props.open, props.step, props.result]);
+
   useEffect(() => {
     if (!props.open || !props.focusFieldKey) return;
     const node = document.querySelector<HTMLElement>(`[data-field-key="${props.focusFieldKey}"]`);
@@ -209,7 +229,7 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
     props.groups.length === 0 &&
     Boolean(props.errorMessage) &&
     (!props.conflictState || props.conflictState === 'none');
-  const canRevertResult = isOperationStillRevertible(props.result, Date.now());
+  const canRevertResult = isOperationStillRevertible(props.result, resultNowMs);
   const liveMessage =
     props.errorMessage ||
     (remainingErrorCount > 0 ? `还有 ${remainingErrorCount} 项需要确认` : null) ||
@@ -312,12 +332,7 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
         onClose={closeIfAllowed}
         busy={closeLocked}
         footerInfo={props.step === 'result' ? undefined : footerInfo}
-        footerActions={
-          <>
-            <div className="inventory-maintenance-desktop-actions">{footerActions}</div>
-            <MobileActionBar className="inventory-maintenance-mobile-actions">{footerActions}</MobileActionBar>
-          </>
-        }
+        footerActions={footerActions}
       >
         <div
           className={[

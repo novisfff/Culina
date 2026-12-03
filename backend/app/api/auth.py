@@ -5,14 +5,17 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import LOCAL_ENVIRONMENTS, Settings, get_settings
 from app.core.deps import bearer_scheme, get_current_auth
+from app.core.enums import MembershipStatus
 from app.core.security import AccessTokenInvalid, create_access_token, decode_access_token
 from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.db.session import get_db
 from app.db.transactions import commit_session
+from app.models.domain import Membership, User
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.repos.auth import (
     get_active_membership,
@@ -32,6 +35,7 @@ from app.schemas.auth import (
 from app.services.auth_sessions import (
     IssuedAuthSession,
     RefreshSessionInvalid,
+    RefreshTokenReuseDetected,
     create_auth_session,
     decode_refresh_token,
     prune_stale_user_sessions,
@@ -39,7 +43,8 @@ from app.services.auth_sessions import (
     rotate_refresh_session,
 )
 from app.services.auth_credentials import (
-    lock_verified_login_credential,
+    SamePasswordError,
+    lock_verified_login_target,
     update_password_and_revoke_sessions,
 )
 from app.services.media import replace_media_assets
@@ -173,22 +178,22 @@ def login(
             code="invalid_credentials",
             message="用户名或密码不正确",
         )
-    locked_credential = lock_verified_login_credential(
+    verified = lock_verified_login_target(
         db,
         credential=credential,
         plain_password=payload.password,
     )
-    if locked_credential is None:
+    if verified is None:
         raise _auth_error(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="invalid_credentials",
             message="用户名或密码不正确",
         )
 
-    prune_stale_user_sessions(db, user_id=user.id)
-    issued = create_auth_session(db, user_id=user.id)
-    snapshot = _auth_snapshot(db, user, membership)
-    token = create_access_token(user.id, session_id=issued.session.id)
+    prune_stale_user_sessions(db, user_id=verified.user.id)
+    issued = create_auth_session(db, user_id=verified.user.id)
+    snapshot = _auth_snapshot(db, verified.user, verified.membership)
+    token = create_access_token(verified.user.id, session_id=issued.session.id)
     commit_session(db)
     _set_refresh_cookie(response, issued)
     return {"access_token": token, **snapshot}
@@ -204,6 +209,16 @@ def refresh(
     refresh_token = request.cookies.get(REFRESH_COOKIE_NAME, "")
     try:
         issued = rotate_refresh_session(db, refresh_token=refresh_token)
+    except RefreshTokenReuseDetected as exc:
+        # Persist the session revocation BEFORE raising 401 so FastAPI/SQLAlchemy
+        # cleanup does not roll back the security revocation.
+        commit_session(db)
+        raise _auth_error(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="refresh_token_reuse",
+            message="检测到异常的登录凭据复用，当前会话已吊销，请重新登录",
+            clear_refresh_cookie=True,
+        ) from exc
     except RefreshSessionInvalid as exc:
         raise _auth_error(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -249,34 +264,78 @@ def update_me(
     display_name = payload.display_name.strip()
     if not display_name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Display name is required")
-    user.display_name = display_name
-    user.email = payload.email.strip() if payload.email and payload.email.strip() else None
-    user.phone = payload.phone.strip() if payload.phone and payload.phone.strip() else None
-    user.avatar_seed = (payload.avatar_seed or display_name).strip() or display_name
-    user.updated_by = user.id
+
+    # Canonical global lock order: Membership (id ASC) -> User
+    locked_memberships = list(
+        db.scalars(
+            select(Membership)
+            .where(Membership.user_id == user.id)
+            .order_by(Membership.id.asc())
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        )
+    )
+    locked_membership = next(
+        (
+            item
+            for item in locked_memberships
+            if item.id == membership.id and item.status == MembershipStatus.ACTIVE
+        ),
+        None,
+    )
+    if locked_membership is None:
+        raise _auth_error(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="auth_session_invalid",
+            message="登录已失效，请重新登录",
+        )
+    locked_user = db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .execution_options(populate_existing=True)
+        .with_for_update()
+    )
+    if locked_user is None or not locked_user.is_active:
+        raise _auth_error(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="auth_session_invalid",
+            message="登录已失效，请重新登录",
+        )
+
+    locked_user.display_name = display_name
+    locked_user.email = payload.email.strip() if payload.email and payload.email.strip() else None
+    locked_user.phone = payload.phone.strip() if payload.phone and payload.phone.strip() else None
+    locked_user.avatar_seed = (payload.avatar_seed or display_name).strip() or display_name
+    locked_user.updated_by = locked_user.id
+    if "food_preferences" in payload.model_fields_set and payload.food_preferences is not None:
+        locked_membership.food_preferences = payload.food_preferences
+        locked_membership.updated_by = locked_user.id
+    if "food_avoidances" in payload.model_fields_set and payload.food_avoidances is not None:
+        locked_membership.food_avoidances = payload.food_avoidances
+        locked_membership.updated_by = locked_user.id
     if "avatar_media_id" in payload.model_fields_set:
         replace_media_assets(
             db,
-            family_id=membership.family_id,
+            family_id=locked_membership.family_id,
             media_ids=[payload.avatar_media_id] if payload.avatar_media_id else [],
             entity_type="user",
-            entity_id=user.id,
+            entity_id=locked_user.id,
         )
     if payload.pending_image_job_id:
         try:
             attach_image_generation_job_to_entity(
                 db,
-                family_id=membership.family_id,
+                family_id=locked_membership.family_id,
                 job_id=payload.pending_image_job_id,
                 entity_type="user",
-                entity_id=user.id,
+                entity_id=locked_user.id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     commit_session(db)
-    db.refresh(user)
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="user", entity_ids=[user.id]))
-    return serialize_user(user, media_map)
+    db.refresh(locked_user)
+    media_map = build_media_map(get_media_assets_for_entities(db, family_id=locked_membership.family_id, entity_type="user", entity_ids=[locked_user.id]))
+    return serialize_user(locked_user, media_map)
 
 
 @router.patch("/password", status_code=status.HTTP_204_NO_CONTENT)
@@ -287,12 +346,16 @@ def update_password(
     db: Session = Depends(get_db),
 ) -> Response:
     user, _ = auth
-    if not update_password_and_revoke_sessions(
-        db,
-        user_id=user.id,
-        current_password=payload.current_password,
-        new_password=payload.new_password,
-    ):
+    try:
+        updated = update_password_and_revoke_sessions(
+            db,
+            user_id=user.id,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+    except SamePasswordError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not updated:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
     commit_session(db)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
