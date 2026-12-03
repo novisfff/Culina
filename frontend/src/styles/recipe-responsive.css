@@ -713,12 +713,21 @@
   }
 
   .recipe-workspace-cook-mode .recipe-cook-ai-send-btn,
-  .recipe-workspace-cook-mode .recipe-cook-ai-composer .recipe-cook-ai-voice-btn {
+  .recipe-workspace-cook-mode .recipe-cook-ai-composer .recipe-cook-ai-voice-btn:not(.preparing):not(.recording):not(.recognizing) {
     height: 44px;
     min-height: 44px;
     width: 44px;
     min-width: 44px;
     max-width: 44px;
+    max-height: 44px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-ai-composer .recipe-cook-ai-voice-btn:is(.preparing, .recording, .recognizing) {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: 44px;
+    min-height: 44px;
     max-height: 44px;
   }
 

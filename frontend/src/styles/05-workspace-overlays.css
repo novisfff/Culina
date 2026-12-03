@@ -3112,6 +3112,129 @@
   overscroll-behavior: contain;
 }
 
+/* Shared workspace toast notification (used across Eat/Cook, Food, Ingredients, and App overlays). */
+.recipe-notice-toast {
+  position: fixed;
+  right: 28px;
+  top: 28px;
+  z-index: var(--z-notification);
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 34px;
+  gap: 12px;
+  align-items: center;
+  width: min(390px, calc(100vw - 32px));
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(14px);
+  animation: recipeNoticeIn 180ms ease-out;
+}
+
+.recipe-notice-toast.tone-success {
+  border-color: rgba(79, 154, 88, 0.24);
+}
+
+.recipe-notice-toast.tone-warning {
+  border-color: var(--accent-line);
+}
+
+.recipe-notice-toast.tone-danger {
+  border-color: rgba(217, 75, 61, 0.24);
+}
+
+.recipe-notice-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.recipe-notice-toast.tone-success .recipe-notice-icon {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.recipe-notice-toast.tone-warning .recipe-notice-icon {
+  background: var(--warning-soft);
+  color: var(--accent-strong);
+}
+
+.recipe-notice-toast.tone-danger .recipe-notice-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.recipe-notice-icon svg,
+.recipe-notice-icon .recipe-ui-icon {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.2;
+}
+
+.recipe-notice-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.recipe-notice-copy strong,
+.recipe-notice-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recipe-notice-copy strong {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.recipe-notice-copy small {
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.recipe-notice-toast > button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.recipe-notice-toast > button:hover {
+  background: var(--surface-warm);
+  color: var(--text);
+}
+
+@keyframes recipeNoticeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 /* Route entries load this shared sheet after the global responsive layer. Keep
  * the mobile presentation here as the final source of truth so route-specific
  * desktop modal rules cannot turn a bottom sheet into an inset card. */
@@ -3202,5 +3325,23 @@
     width: 100%;
     max-width: none;
     border-radius: 24px 24px 0 0;
+  }
+
+  .recipe-notice-toast {
+    top: calc(env(safe-area-inset-top, 0px) + 86px);
+    right: max(14px, calc((100vw - 480px) / 2 + 14px));
+    z-index: calc(var(--z-mobile-notification, 1500) - 10);
+    grid-template-columns: 40px minmax(0, 1fr) 32px;
+    gap: 10px;
+    width: min(360px, calc(100vw - 28px));
+    max-height: calc(100dvh - 118px - env(safe-area-inset-bottom, 0px));
+    padding: 12px;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+  }
+
+  .recipe-notice-icon {
+    width: 40px;
+    height: 40px;
   }
 }

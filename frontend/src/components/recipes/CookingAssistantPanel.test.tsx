@@ -143,9 +143,10 @@ describe('CookingAssistantPanel', () => {
     expect(screen.getByLabelText('向小灶提问')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '发送给小灶' })).toBeInTheDocument();
 
-    // Clear uses shared ConfirmDialog
+    // Clear uses shared ConfirmDialog portaled outside the transformed assistant shell
     await userEvent.click(screen.getByRole('button', { name: '清除小灶对话记录' }));
     const confirmDialog = screen.getByRole('dialog');
+    expect(view.container.querySelector('.recipe-cook-ai-assistant')?.contains(confirmDialog)).toBe(false);
     expect(within(confirmDialog).getByText('清除小灶对话？')).toBeInTheDocument();
     await userEvent.click(within(confirmDialog).getByRole('button', { name: '清除' }));
     expect(clearMessagesSpy).toHaveBeenCalledTimes(1);

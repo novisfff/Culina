@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type {
   CookRecipePreviewResponse,
   RecipeStep,
@@ -247,8 +248,23 @@ export function CookingAssistantPanel({
 
   const isPanelHidden = !assistantState.isOpen || assistantState.isClosing;
 
+  const clearConfirmDialog = (
+    <ConfirmDialog
+      open={clearConfirmOpen}
+      title="清除小灶对话？"
+      description="只会清空这次做菜里的聊天记录，不影响步骤、计时器和做菜进度。"
+      confirmLabel="清除"
+      cancelLabel="先留着"
+      tone="danger"
+      onCancel={() => setClearConfirmOpen(false)}
+      onClose={() => setClearConfirmOpen(false)}
+      onConfirm={confirmClearConversation}
+    />
+  );
+
   return (
-    <section ref={assistantState.floatingRef} className={assistantClassName} aria-label="小灶">
+    <>
+      <section ref={assistantState.floatingRef} className={assistantClassName} aria-label="小灶">
       <button
         className="recipe-cook-ai-toggle"
         type="button"
@@ -462,18 +478,8 @@ export function CookingAssistantPanel({
           </form>
         </div>
       </div>
-
-      <ConfirmDialog
-        open={clearConfirmOpen}
-        title="清除小灶对话？"
-        description="只会清空这次做菜里的聊天记录，不影响步骤、计时器和做菜进度。"
-        confirmLabel="清除"
-        cancelLabel="先留着"
-        tone="danger"
-        onCancel={() => setClearConfirmOpen(false)}
-        onClose={() => setClearConfirmOpen(false)}
-        onConfirm={confirmClearConversation}
-      />
-    </section>
+      </section>
+      {typeof document !== 'undefined' ? createPortal(clearConfirmDialog, document.body) : clearConfirmDialog}
+    </>
   );
 }

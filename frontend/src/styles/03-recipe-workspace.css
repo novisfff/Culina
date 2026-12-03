@@ -3594,6 +3594,8 @@
 
 /* Timer Card Redesign */
 .recipe-cook-timer-card {
+  container-type: inline-size;
+  container-name: recipe-cook-timer;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4400,6 +4402,29 @@
   font-weight: 800;
   padding-bottom: 12px;
   text-align: center;
+}
+
+@container recipe-cook-timer (max-width: 340px) {
+  .recipe-cook-time-picker {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .recipe-cook-time-picker-separator {
+    display: none;
+  }
+
+  .recipe-cook-time-picker-column {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+  }
+
+  .recipe-cook-time-picker-column > label,
+  .recipe-cook-time-picker-column > span {
+    text-align: left;
+  }
 }
 
 .recipe-cook-time-quick-picks {
