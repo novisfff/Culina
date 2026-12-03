@@ -45,7 +45,7 @@ const CAPABILITY_GROUPS: ReadonlyArray<{
   description: string;
   capabilities: readonly FamilyModelCapability[];
 }> = [
-  { id: 'conversation', label: '对话与图片理解', description: '为家庭助手选择主用模型，并按需配置备用。', capabilities: ['llm'] },
+  { id: 'conversation', label: '对话与图片理解', description: '为主对话选择主用模型；可按需配置快速模型提速降本，或配置备用模型防中断。', capabilities: ['llm'] },
   { id: 'image', label: '图片生成', description: '分别配置文字生图与参考图生图，服务和模型可以不同。', capabilities: ['image_generation'] },
   { id: 'voice', label: '语音', description: '语音识别、播报与实时语音。', capabilities: ['stt', 'tts', 'realtime_audio'] },
   { id: 'search', label: '搜索', description: '家庭内容的智能搜索与结果排序。', capabilities: ['embedding', 'rerank'] },
@@ -58,20 +58,34 @@ function bindingKey(binding: FamilyModelBindingDraft): string {
 function bindingTitle(binding: FamilyModelBindingDraft): string {
   const suffix = binding.variant_key === 'primary'
     ? '主用'
-    : binding.variant_key === 'fallback'
-      ? '备用'
-      : binding.variant_key === 'reference'
-        ? '参考图'
-        : binding.variant_key === 'text'
-          ? '文字生成'
-          : '默认';
+    : binding.variant_key === 'fast'
+      ? '快速'
+      : binding.variant_key === 'fallback'
+        ? '备用'
+        : binding.variant_key === 'reference'
+          ? '参考图'
+          : binding.variant_key === 'text'
+            ? '文字生成'
+            : '默认';
   return `${FAMILY_MODEL_CAPABILITY_OPTIONS[binding.capability].label} · ${suffix}`;
 }
 
+function llmCardHeading(variantKey: 'primary' | 'fast' | 'fallback'): string {
+  if (variantKey === 'fast') return '快速模型（可选）';
+  if (variantKey === 'fallback') return '备用模型';
+  return '主用模型';
+}
+
 function bindingDescription(binding: FamilyModelBindingDraft): string {
-  if (binding.capability === 'llm') return binding.variant_key === 'fallback'
-    ? '供主用模型不可用时使用，需使用相同的服务类型和请求协议。'
-    : '处理家庭助手对话、菜谱草稿和图片理解。';
+  if (binding.capability === 'llm') {
+    if (binding.variant_key === 'fast') {
+      return '可选低延迟/低成本模型，优先用于做菜页快捷问答与长对话后台摘要；未启用或不可用时自动回落到主用模型。';
+    }
+    if (binding.variant_key === 'fallback') {
+      return '供主用模型不可用时使用，需使用相同的服务类型和请求协议。';
+    }
+    return '处理家庭助手主对话、菜谱草稿与图片理解。';
+  }
   if (binding.capability === 'image_generation') return binding.variant_key === 'reference'
     ? '结合已有照片和文字要求生成图片。'
     : '根据文字描述生成菜谱、食物和家庭图片。';
@@ -79,7 +93,7 @@ function bindingDescription(binding: FamilyModelBindingDraft): string {
 }
 
 function bindingOrder(binding: FamilyModelBindingDraft): number {
-  return ['primary', 'fallback', 'text', 'reference'].indexOf(binding.variant_key);
+  return ['primary', 'fast', 'fallback', 'text', 'reference'].indexOf(binding.variant_key);
 }
 
 function bindingCanRunDraftTest(binding: FamilyModelBindingDraft): boolean {
@@ -304,7 +318,7 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
                           {getCapabilityIcon(binding.capability)}
                         </span>
                         <div>
-                          <h3>{binding.capability === 'llm' ? binding.variant_key === 'fallback' ? '备用模型' : '主用模型' : bindingTitle(binding)}</h3>
+                          <h3>{binding.capability === 'llm' ? llmCardHeading(binding.variant_key) : bindingTitle(binding)}</h3>
                           <p>{bindingDescription(binding)}</p>
                           {props.scope !== 'search' ? <div className="family-model-settings-binding-summary">
                             <span>{profile?.display_name ?? '未选择服务'}</span>
@@ -335,6 +349,21 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
                   </div>
                   {expanded ? <div id={`family-model-settings-binding-panel-${key}`} className="family-model-settings-binding-panel">
                   {embeddingLocked ? <p className="family-model-settings-readonly-note">搜索设置已生效。更换模型服务、模型或维度时，需要重新生成搜索数据。</p> : null}
+                  {binding.capability === 'llm' && binding.variant_key === 'fast' ? (
+                    !binding.enabled ? (
+                      <p className="family-model-settings-readonly-note">
+                        未启用时，做菜页快捷问答与跨轮对话摘要会自动回落到主用模型，无需额外配置。
+                      </p>
+                    ) : !primary?.enabled ? (
+                      <p className="family-model-settings-binding-notice" role="status">
+                        当前尚未启用主用模型。请同时启用主用模型后家庭 AI 对话才会就绪；你可以先在此独立测试快速模型。
+                      </p>
+                    ) : (
+                      <p className="family-model-settings-readonly-note">
+                        快速模型可独立选择服务商与请求协议；若该服务暂时不可用，运行时会自动回落到主用模型。
+                      </p>
+                    )
+                  ) : null}
                   <div className="family-model-settings-binding-panel-heading">
                     <strong>服务与模型</strong>
                     {props.scope !== 'search' ? <span>自动保存，校验通过后生效。</span> : null}

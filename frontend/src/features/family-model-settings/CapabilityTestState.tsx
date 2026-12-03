@@ -26,5 +26,8 @@ export function useCapabilityTestState() {
 }
 
 export function capabilityTestFingerprint(binding: FamilyModelBindingDraft, profile?: FamilyModelProviderProfile) {
-  return JSON.stringify([binding, profile?.profile_version_number, profile?.version_number, profile?.credential.version_number]);
+  const normalizedBinding = binding.capability === 'llm'
+    ? { ...binding, runtime_protocol: binding.runtime_protocol ?? 'chat_completions' }
+    : binding;
+  return JSON.stringify([normalizedBinding, profile?.profile_version_number, profile?.version_number, profile?.credential.version_number]);
 }

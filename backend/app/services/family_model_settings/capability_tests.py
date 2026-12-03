@@ -177,7 +177,7 @@ class CapabilityTestDependencies:
 
 
 _ALLOWED_VARIANTS: Mapping[str, frozenset[str]] = {
-    "llm": frozenset({"primary", "fallback"}),
+    "llm": frozenset({"primary", "fast", "fallback"}),
     "image_generation": frozenset({"text", "reference"}),
     "stt": frozenset({"default"}),
     "tts": frozenset({"default"}),

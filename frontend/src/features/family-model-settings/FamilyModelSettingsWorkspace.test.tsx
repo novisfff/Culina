@@ -549,4 +549,57 @@ describe('FamilyModelSettingsWorkspace', () => {
     await user.click(screen.getByRole('button', { name: '返回服务概览' }));
     expect(await screen.findByRole('button', { name: '返回家庭' })).toBeVisible();
   });
+
+  it('hydrates and probes llm:fast on a legacy server draft missing the fast binding in mobile view', async () => {
+    const legacy = setupConfiguredWorkspace();
+    legacy.payload.bindings = legacy.payload.bindings.filter(
+      (binding) => !(binding.capability === 'llm' && binding.variant_key === 'fast'),
+    );
+    vi.mocked(familyModelSettingsApi.getDraft).mockResolvedValue(legacy);
+    vi.mocked(familyModelSettingsApi.saveDraft).mockImplementation(async (payload) => ({
+      ...legacy,
+      draft_version_number: 5,
+      payload: {
+        ...payload,
+        bindings: payload.bindings.map((binding) => (
+          binding.capability === 'llm'
+            ? { ...binding, runtime_protocol: binding.runtime_protocol ?? 'chat_completions' }
+            : binding
+        )),
+      },
+    }));
+    vi.mocked(familyModelSettingsApi.testCapability).mockResolvedValue({
+      capability: 'llm',
+      variant_key: 'fast',
+      status: 'succeeded',
+      detail: '工具调用协议通过；未测试图片理解或最大回复长度。',
+      checked_at: '2026-12-03T10:00:00Z',
+    });
+
+    const user = userEvent.setup();
+    render(
+      <FamilyModelSettingsWorkspace familyId="family-a" role="Owner" isPhoneViewport onBack={() => undefined} />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole('button', { name: '功能设置' }));
+    const fastToggleButton = await screen.findByRole('button', { name: '对话与图片理解 · 快速' });
+    await user.click(fastToggleButton);
+
+    const fastCard = fastToggleButton.closest('article') as HTMLElement;
+    await user.click(within(fastCard).getByRole('checkbox', { name: '未启用' }));
+    await user.click(within(fastCard).getByRole('button', { name: '模型服务' }));
+    await user.click(screen.getByRole('option', { name: /家庭主服务/ }));
+    const modelInput = within(fastCard).getByRole('combobox', { name: '模型名称' });
+    fireEvent.change(modelInput, { target: { value: 'model-v2' } });
+
+    await user.click(within(fastCard).getByRole('button', { name: '测试功能' }));
+    await waitFor(() => expect(familyModelSettingsApi.testCapability).toHaveBeenCalledWith(
+      'llm',
+      expect.objectContaining({ variant_key: 'fast', confirm_billable: true }),
+    ));
+    expect(await within(fastCard).findByRole('button', { name: '测试成功' })).toBeEnabled();
+    expect(within(fastCard).getByText('测试通过')).toBeVisible();
+    expect(within(fastCard).queryByText('需重新测试')).not.toBeInTheDocument();
+  });
 });

@@ -35,6 +35,9 @@ const CANONICAL_MONEY = /^(?:0|[1-9]\d*)(?:\.\d{1,12})?$/;
 const CANONICAL_QUANTITY = /^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/;
 
 function cloneBinding<T extends FamilyModelBindingDraft>(binding: T): T {
+  if (binding.capability === 'stt') {
+    return { ...binding, hotwords: [...binding.hotwords] };
+  }
   return { ...binding };
 }
 
@@ -50,6 +53,19 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
       prompt_cache_enabled: true,
+      runtime_protocol: 'chat_completions',
+    },
+    {
+      capability: 'llm',
+      variant_key: 'fast',
+      enabled: false,
+      provider_profile_id: null,
+      requested_model: '',
+      billing_scheme_key: 'llm-split-v1',
+      max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
+      supports_vision: false,
+      prompt_cache_enabled: true,
+      runtime_protocol: 'chat_completions',
     },
     {
       capability: 'llm',
@@ -61,6 +77,7 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
       prompt_cache_enabled: true,
+      runtime_protocol: 'chat_completions',
     },
     {
       capability: 'image_generation',
@@ -146,6 +163,28 @@ export function createEmptyFamilyModelDraft(): FamilyModelSettingsDraft {
   };
 }
 
+function mergeCanonicalBindings(sourceBindings: readonly FamilyModelBindingDraft[]): FamilyModelBindingDraft[] {
+  const existingById = new Map<string, FamilyModelBindingDraft>();
+  for (const binding of sourceBindings) {
+    existingById.set(bindingIdentity(binding), cloneBinding(binding));
+  }
+  const merged: FamilyModelBindingDraft[] = [];
+  const seen = new Set<string>();
+  for (const fallback of emptyBindings()) {
+    const id = bindingIdentity(fallback);
+    seen.add(id);
+    merged.push(existingById.get(id) ?? fallback);
+  }
+  for (const binding of sourceBindings) {
+    const id = bindingIdentity(binding);
+    if (!seen.has(id)) {
+      seen.add(id);
+      merged.push(cloneBinding(binding));
+    }
+  }
+  return merged;
+}
+
 export function createFamilyModelSettingsDraft(
   source: FamilyModelConfigDraftPayload | null | undefined,
   baseDraftVersionNumber = 0,
@@ -157,7 +196,7 @@ export function createFamilyModelSettingsDraft(
         binding.capability === 'embedding' && binding.variant_key === 'search',
     )
     : undefined;
-  const bindings = source.bindings.map(cloneBinding);
+  const bindings = mergeCanonicalBindings(source.bindings);
   return {
     ...source,
     bindings,

@@ -46,6 +46,7 @@ describe('familyModelSettingsModel', () => {
     const draft = createEmptyFamilyModelDraft();
     expect(draft.bindings.map((binding) => `${binding.capability}:${binding.variant_key}`)).toEqual([
       'llm:primary',
+      'llm:fast',
       'llm:fallback',
       'image_generation:text',
       'image_generation:reference',
@@ -56,6 +57,41 @@ describe('familyModelSettingsModel', () => {
       'rerank:search',
     ]);
     expect(draft.bindings.every((binding) => !binding.enabled)).toBe(true);
+  });
+
+  it('hydrates missing canonical variants like llm:fast when loading a legacy server draft', () => {
+    const legacyDraft = createEmptyFamilyModelDraft();
+    const withoutFast = legacyDraft.bindings
+      .filter((binding) => !(binding.capability === 'llm' && binding.variant_key === 'fast'))
+      .map((binding) => (binding.capability === 'llm' && binding.variant_key === 'primary'
+        ? { ...binding, enabled: true, provider_profile_id: 'profile-1', requested_model: 'gpt-5', max_output_tokens: 40960 }
+        : binding));
+
+    const hydrated = createFamilyModelSettingsDraft({
+      ...legacyDraft,
+      bindings: withoutFast,
+    }, 7);
+
+    expect(hydrated.base_draft_version_number).toBe(7);
+    expect(hydrated.bindings.slice(0, 3).map((binding) => `${binding.capability}:${binding.variant_key}`)).toEqual([
+      'llm:primary',
+      'llm:fast',
+      'llm:fallback',
+    ]);
+    expect(hydrated.bindings[0]).toMatchObject({
+      capability: 'llm',
+      variant_key: 'primary',
+      enabled: true,
+      requested_model: 'gpt-5',
+      max_output_tokens: 40960,
+    });
+    expect(hydrated.bindings[1]).toMatchObject({
+      capability: 'llm',
+      variant_key: 'fast',
+      enabled: false,
+      provider_profile_id: null,
+      requested_model: '',
+    });
   });
 
   it('treats omitted prices as zero while still rejecting overlapping rates', () => {
@@ -213,10 +249,10 @@ describe('familyModelSettingsModel', () => {
   });
 });
 
-it('uses equal output budgets for new primary and fallback models without replacing saved values', () => {
+it('uses equal output budgets for new primary, fast and fallback models without replacing saved values', () => {
   const draft = createEmptyFamilyModelDraft();
   expect(draft.bindings.filter((binding) => binding.capability === 'llm').map((binding) => binding.max_output_tokens))
-    .toEqual([32768, 32768]);
+    .toEqual([32768, 32768, 32768]);
   expect(draft.bindings.find((binding) => binding.capability === 'rerank')).toMatchObject({ top_n: 50 });
   const saved = { ...draft, bindings: draft.bindings.map((binding) => binding.capability === 'llm'
     ? { ...binding, max_output_tokens: 40960 } : binding) };
