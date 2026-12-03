@@ -32,7 +32,7 @@ export function IngredientWorkspaceMobileDetailPopover({
         className="mobile-ingredient-detail-popover-panel ingredient-detail-drawer"
         onClose={onClose}
       >
-        <IngredientDetailView {...detailViewProps} />
+        <IngredientDetailView {...detailViewProps} inMobileDrawer />
       </WorkspaceDrawer>
     </WorkspaceOverlayFrame>
   );

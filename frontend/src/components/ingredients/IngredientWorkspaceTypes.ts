@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type {
   ConsumeInventoryResponse,
   CorrectInventoryExpiryDateRequest,
+  CorrectStateExpiryDateRequest,
   DisposeExpiredInventoryRequest,
   DisposeExpiredInventoryResponse,
   Food,
@@ -13,16 +14,23 @@ import type {
   InventoryStatus,
   MealType,
   Recipe,
+  SetInventoryStateAbsentRequest,
   ShoppingListItem,
   SnoozeExpiryAlertsRequest,
+  SnoozeStateExpiryAlertRequest,
   UpsertIngredientInventoryStateRequest,
 } from '../../api/types';
 
 export type IngredientWorkspaceProps = {
+  isPhoneViewport?: boolean;
   ingredients: Ingredient[];
   foods: Food[];
   foodsReadError?: boolean;
   onRetryFoodsRead?: () => void;
+  ingredientsReadError?: boolean;
+  inventoryReadError?: boolean;
+  shoppingReadError?: boolean;
+  onRetryWorkspaceRead?: () => void;
   inventoryItems: InventoryItem[];
   inventoryStates?: IngredientInventoryState[];
   recipes: Recipe[];
@@ -102,6 +110,9 @@ export type IngredientWorkspaceProps = {
     low_stock_threshold?: number;
   }) => Promise<InventoryItem>;
   upsertInventoryState: (ingredientId: string, payload: UpsertIngredientInventoryStateRequest) => Promise<IngredientInventoryState>;
+  snoozeStateExpiryAlert?: (ingredientId: string, payload: SnoozeStateExpiryAlertRequest) => Promise<unknown>;
+  correctStateExpiryDate?: (ingredientId: string, payload: CorrectStateExpiryDateRequest) => Promise<unknown>;
+  setInventoryStateAbsent?: (ingredientId: string, payload: SetInventoryStateAbsentRequest) => Promise<unknown>;
   consumeInventory: (payload: { ingredient_id: string; quantity?: number | null; unit?: string | null }) => Promise<ConsumeInventoryResponse>;
   disposeExpiredInventory: (payload: DisposeExpiredInventoryRequest) => Promise<DisposeExpiredInventoryResponse | unknown>;
   snoozeInventoryExpiryAlerts: (payload: SnoozeExpiryAlertsRequest) => Promise<unknown>;

@@ -229,9 +229,6 @@ describe('InventoryReconciliationDialog', () => {
     expect(styles).toMatch(
       /\.inventory-reconciliation-modal > \.workspace-overlay-footer \{[^}]*box-shadow: none;/,
     );
-    expect(styles).toMatch(
-      /\.inventory-reconciliation-modal \.ui-mobile-action-bar \{[^}]*position: static;[^}]*background: transparent;/,
-    );
   });
 
   it('uses the shared warm surface palette for reconciliation work areas', () => {
@@ -710,7 +707,7 @@ describe('InventoryReconciliationDialog', () => {
     expect(layout?.lastElementChild).toHaveClass('inventory-reconciliation-list');
   });
 
-  it('blocks close while busy and exposes mobile action bar', () => {
+  it('blocks close while busy and exposes single shared footer action bar', () => {
     const props = renderDialog({ busy: true });
     expect(container!.querySelector('[role="status"]')?.textContent).toContain('正在提交盘点结果');
     const closeButtons = Array.from(container!.querySelectorAll('button')).filter((button) =>
@@ -720,8 +717,9 @@ describe('InventoryReconciliationDialog', () => {
       closeButtons[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(props.onClose).not.toHaveBeenCalled();
-    expect(container!.querySelector('.inventory-maintenance-mobile-actions')).not.toBeNull();
-    expect(container!.querySelector('.inventory-maintenance-desktop-actions')).not.toBeNull();
+    expect(container!.querySelectorAll('.workspace-overlay-footer .inventory-maintenance-actions')).toHaveLength(1);
+    expect(container!.querySelector('.inventory-maintenance-mobile-actions')).toBeNull();
+    expect(container!.querySelector('.inventory-maintenance-desktop-actions')).toBeNull();
   });
 
   it('allows closing while the initial reconciliation list is still loading', () => {

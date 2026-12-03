@@ -169,9 +169,10 @@ type IngredientEditorViewProps = {
   isCreatingIngredient?: boolean;
   isUpdatingIngredient?: boolean;
   embedded?: boolean;
+  formId?: string;
+  hideInlineFooter?: boolean;
   renderIcon: (name: string) => ReactNode;
   renderStorageIcon: (storage: string) => ReactNode;
-  ScrollableChipRail: (props: { ariaLabel: string; railClassName: string; children: ReactNode }) => ReactNode;
 };
 
 export function IngredientEditorView(props: IngredientEditorViewProps) {
@@ -194,7 +195,7 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
           <Badge className="ingredients-create-page-badge">{props.isEditingIngredient ? '编辑食材' : '新增食材'}</Badge>
         </header>
       )}
-      <form className="ingredients-create-layout" onSubmit={props.onSubmit}>
+      <form id={props.formId} className="ingredients-create-layout" onSubmit={props.onSubmit}>
         <div className="ingredients-create-main">
           <section className="form-panel-section ingredients-create-section ingredients-create-basic-section">
             <div className="section-mini-title">基础信息</div>
@@ -656,25 +657,27 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
               </div>
             </div>
 
-            <div className="ingredients-create-footer ingredients-create-footer-rail">
-              <button className="solid-button" type="submit" disabled={!props.createCanSubmit}>
-                {props.isCreatingIngredient || props.isUpdatingIngredient
-                  ? '保存中…'
-                  : props.isEditingIngredient
-                      ? '保存修改并加入库存'
-                      : '保存并加入库存'}
-              </button>
-              <button className="ghost-button" type="button" disabled={!props.createCanSubmit} onClick={props.onSaveWithoutRestock}>
-                {props.isCreatingIngredient || props.isUpdatingIngredient
-                  ? '保存中…'
-                  : props.isEditingIngredient
-                      ? '仅保存修改'
-                      : '仅保存信息'}
-              </button>
-              <button className="ingredients-create-link-button" type="button" onClick={props.onBack}>
-                {props.isEditingIngredient ? '返回详情' : '返回食材库'}
-              </button>
-            </div>
+            {!props.hideInlineFooter ? (
+              <div className="ingredients-create-footer ingredients-create-footer-rail">
+                <button className="solid-button" type="submit" disabled={!props.createCanSubmit}>
+                  {props.isCreatingIngredient || props.isUpdatingIngredient
+                    ? '保存中…'
+                    : props.isEditingIngredient
+                        ? '保存修改并加入库存'
+                        : '保存并加入库存'}
+                </button>
+                <button className="ghost-button" type="button" disabled={!props.createCanSubmit} onClick={props.onSaveWithoutRestock}>
+                  {props.isCreatingIngredient || props.isUpdatingIngredient
+                    ? '保存中…'
+                    : props.isEditingIngredient
+                        ? '仅保存修改'
+                        : '仅保存信息'}
+                </button>
+                <button className="ingredients-create-link-button" type="button" onClick={props.onBack}>
+                  {props.isEditingIngredient ? '返回详情' : '返回食材库'}
+                </button>
+              </div>
+            ) : null}
           </section>
         </aside>
       </form>

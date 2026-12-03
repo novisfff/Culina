@@ -1043,4 +1043,90 @@ describe('useIngredientActionState Food shopping quantities', () => {
       message: '丁豆乳的过期批次已由家人处理，当前库存偏低仍需补货。',
     });
   });
+
+  it('renders inline role=alert error banners in restock/consume/shopping overlays when submission fails', async () => {
+    const errorState = vi.fn();
+    let overlayError: string | null = null;
+    const setOverlayFormError = vi.fn((message: string | null) => {
+      overlayError = message;
+      errorState(message);
+    });
+    const actions = useIngredientActionState({
+      ingredientOptions: [chickenIngredient],
+      foodOptions: [],
+      summaries: [],
+      inventoryForm: { ...emptyInventoryForm, ingredientId: chickenIngredient.id, quantity: '0' },
+      setInventoryForm: vi.fn(),
+      setInventoryAdvancedOpen: vi.fn(),
+      consumeForm: emptyConsumeForm,
+      shoppingForm: { ...emptyShoppingForm, targetType: 'free_text', title: '', ingredientId: '' },
+      setShoppingForm: vi.fn(),
+      editingShoppingItemId: null,
+      editingShoppingItemRowVersion: null,
+      inventoryActionIngredientId: null,
+      inventoryActionGroup: null,
+      selectedInventoryIngredient: chickenIngredient,
+      setSelectedIngredientId: vi.fn(),
+      closeOverlay: vi.fn(),
+      setInventoryActionBusy: vi.fn(),
+      setInventoryActionError: vi.fn(),
+      setInventoryActionConflict: vi.fn(),
+      setOverlayFormError,
+      createInventory: vi.fn(),
+      upsertInventoryState: vi.fn(),
+      consumeInventory: vi.fn(),
+      disposeExpiredInventory: vi.fn(),
+      snoozeInventoryExpiryAlerts: vi.fn(),
+      correctInventoryExpiryDate: vi.fn(),
+      refreshInventoryActionGroup: vi.fn(async () => null),
+      createShoppingItem: vi.fn(),
+      updateShoppingItem: vi.fn(),
+      showNotice: vi.fn(),
+      resolveErrorMessage: () => '网络失败',
+    });
+
+    await actions.submitInventory({ preventDefault: vi.fn() } as never);
+    expect(overlayError).toContain('数量必须大于 0');
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={qc}>
+          <IngredientWorkspaceOverlays
+            overlayMode="inventory"
+            closeOverlay={vi.fn()}
+            inventoryForm={{ ...emptyInventoryForm, ingredientId: chickenIngredient.id, ingredientLocked: true }}
+            setInventoryForm={vi.fn()}
+            inventoryAdvancedOpen={false}
+            setInventoryAdvancedOpen={vi.fn()}
+            consumeForm={emptyConsumeForm}
+            setConsumeForm={vi.fn()}
+            shoppingForm={emptyShoppingForm}
+            setShoppingForm={vi.fn()}
+            inventoryActionIngredientId={null}
+            inventoryActionGroup={null}
+            inventoryActionReferenceDate="2026-07-11"
+            overlayFormError={overlayError}
+            ingredients={[chickenIngredient]}
+            foods={[]}
+            ingredientSummaries={[]}
+            quickRestockIngredients={[]}
+            submitInventory={vi.fn(async () => undefined)}
+            submitConsume={vi.fn(async () => undefined)}
+            submitShopping={vi.fn(async () => undefined)}
+            disposeSelectedInventoryBatches={vi.fn(async () => undefined)}
+            snoozeSelectedInventoryAlerts={vi.fn(async () => undefined)}
+            correctSelectedInventoryExpiryDate={vi.fn(async () => undefined)}
+            isCreatingInventory={true}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    expect(container.querySelector('.ingredient-overlay-inline-error[role="alert"]')?.textContent).toContain('数量必须大于 0');
+    expect(container.querySelector('#ingredient-inventory-overlay-form')?.getAttribute('aria-busy')).toBe('true');
+  });
 });

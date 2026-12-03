@@ -103,9 +103,7 @@ export function IngredientQuickDetailPopover(props: IngredientQuickDetailPopover
 
         <div className={`ingredient-quick-detail-status-banner tone-${status.tone}`}>
           <div className="ingredient-quick-detail-status-banner-head">
-            <span className="ingredient-quick-detail-status-icon" aria-hidden="true">
-              {summary.alerts.length > 0 ? '⚠️' : '🟢'}
-            </span>
+            <span className={`ingredient-quick-detail-status-dot tone-${status.tone}`} aria-hidden="true" />
             <strong>
               {summary.alerts.length > 0 ? `${summary.alerts.length} 条提醒需要处理` : '库存正常'}
             </strong>

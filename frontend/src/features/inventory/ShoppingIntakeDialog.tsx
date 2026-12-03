@@ -133,6 +133,26 @@ export function ShoppingIntakeDialog(props: ShoppingIntakeDialogProps) {
   const fieldErrors = props.fieldErrors ?? [];
   const expanded = new Set(props.expandedExceptionIds ?? []);
   const focusRef = useRef<HTMLInputElement | HTMLButtonElement | null>(null);
+  const [resultNowMs, setResultNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!props.open || props.step !== 'result' || !props.result) {
+      return undefined;
+    }
+    const current = Date.now();
+    setResultNowMs(current);
+    if (!isOperationStillRevertible(props.result, current)) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      const next = Date.now();
+      setResultNowMs(next);
+      if (!isOperationStillRevertible(props.result, next)) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [props.open, props.step, props.result]);
 
   useEffect(() => {
     if (!props.open || !props.focusFieldKey) {
@@ -211,7 +231,7 @@ export function ShoppingIntakeDialog(props: ShoppingIntakeDialogProps) {
         : '请勾选本次买到的内容，系统不会默认全选。';
 
   const remainingErrorCount = fieldErrors.length;
-  const canRevertResult = isOperationStillRevertible(props.result, Date.now());
+  const canRevertResult = isOperationStillRevertible(props.result, resultNowMs);
   const liveMessage =
     props.errorMessage ||
     (remainingErrorCount > 0 ? `还有 ${remainingErrorCount} 项需要确认` : null) ||

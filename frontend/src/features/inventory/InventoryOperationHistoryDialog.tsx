@@ -7,7 +7,6 @@ import type {
 import {
   ActionButton,
   FormActions,
-  MobileActionBar,
   OperationLoadingOverlay,
   StateBlock,
   WorkspaceModal,
@@ -65,11 +64,24 @@ export function InventoryOperationHistoryDialog(props: InventoryOperationHistory
   const [confirmingOperationId, setConfirmingOperationId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!props.open) return;
-    setNowMs(nowFn());
-    const timer = window.setInterval(() => setNowMs(nowFn()), 1000);
+    if (!props.open) return undefined;
+    const current = nowFn();
+    setNowMs(current);
+    const hasAnyRevertible = (timestamp: number) =>
+      props.operations.some((operation) => isOperationStillRevertible(operation, timestamp)) ||
+      Boolean(props.detail && isOperationStillRevertible(props.detail, timestamp));
+    if (!hasAnyRevertible(current)) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      const next = nowFn();
+      setNowMs(next);
+      if (!hasAnyRevertible(next)) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [nowFn, props.open]);
+  }, [nowFn, props.open, props.operations, props.detail]);
 
   useEffect(() => {
     if (!props.open) {
@@ -170,12 +182,7 @@ export function InventoryOperationHistoryDialog(props: InventoryOperationHistory
             <p>{canRevertSelected ? '撤销会恢复整次变更' : '当前仅可查看详情'}</p>
           </div>
         ) : undefined}
-        footerActions={
-          <>
-            <div className="inventory-maintenance-desktop-actions">{footerActions}</div>
-            <MobileActionBar className="inventory-maintenance-mobile-actions">{footerActions}</MobileActionBar>
-          </>
-        }
+        footerActions={footerActions}
       >
         <div
           className={[

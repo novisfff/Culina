@@ -40,7 +40,7 @@ export type IngredientCreateFormState = {
 };
 
 export type InventoryPurchasePreset = 'today' | 'yesterday' | 'custom';
-export type InventoryStorageFocus = 'all' | '冷藏' | '冷冻' | '常温';
+export type InventoryStorageFocus = 'all' | '冷藏' | '冷冻' | '常温' | (string & {});
 export type InventorySortMode = 'default' | 'expiry';
 
 export type InventoryDrawerFormState = {
