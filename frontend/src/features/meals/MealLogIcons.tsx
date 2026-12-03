@@ -10,7 +10,9 @@ type MealLogIconName =
   | 'today'
   | 'pending'
   | 'done'
-  | 'trend';
+  | 'trend'
+  | 'plus'
+  | 'chevronRight';
 
 export function MealLogIcon(props: { name: MealLogIconName }) {
   const common = {
@@ -112,6 +114,12 @@ export function MealLogIcon(props: { name: MealLogIconName }) {
           <path {...strokeProps} d="m7.5 14.5 3.3-3.4 2.8 2.8 4.2-5" />
           <path {...strokeProps} d="M17.8 8.9H20v2.2" />
         </>
+      )}
+      {props.name === 'plus' && (
+        <path {...strokeProps} d="M12 5.2v13.6M5.2 12h13.6" />
+      )}
+      {props.name === 'chevronRight' && (
+        <path {...strokeProps} d="m9.5 6.5 5.5 5.5-5.5 5.5" />
       )}
     </svg>
   );

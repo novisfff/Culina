@@ -152,13 +152,13 @@ function renderHistory(args: {
 }
 
 describe('MealLogWorkspace overlay reuse', () => {
-  it('keeps the mobile record header in the established stacked layout', () => {
+  it('keeps the mobile record header compact with a touch-sized primary CTA', () => {
     const styles = readFileSync(resolve(__dirname, '../../styles/meal-responsive.css'), 'utf8');
     expect(styles).toMatch(
-      /\.mobile-log-hero \{[^}]*display: grid;[^}]*gap: var\(--space-3\);[^}]*padding: var\(--space-4\) 0 var\(--space-2\);/s,
+      /\.mobile-log-hero \{[^}]*display: flex;[^}]*align-items: center;[^}]*justify-content: space-between;/s,
     );
     expect(styles).toMatch(
-      /\.mobile-log-primary-cta \{[^}]*width: 100%;[^}]*min-height: var\(--control-height-touch\);[^}]*border-radius: var\(--radius-pill\);/s,
+      /\.mobile-log-primary-cta \{[^}]*min-height: var\(--control-height-touch\);[^}]*border-radius: var\(--radius-pill\);/s,
     );
     expect(styles).toContain('.mobile-log-top-actions .mobile-log-home-button');
   });
@@ -593,6 +593,46 @@ describe('MealLogWorkspace photo-first timeline', () => {
     const footerSave = document.querySelector<HTMLButtonElement>('.workspace-overlay-footer button.ui-form-actions-primary');
     expect(footerSave).not.toBeNull();
     expect(footerSave?.getAttribute('form')).toBe('meal-composition-editor-overlay-form');
+  });
+
+  it('keeps rows unhighlighted until opened and lets sidebar meal breakdown toggle filters', async () => {
+    const user = userEvent.setup();
+    renderHistory({
+      meals: [
+        mealLog({
+          id: 'meal-dinner',
+          meal_type: 'dinner',
+          notes: '少放盐更好吃',
+          food_entries: [
+            { id: 'e-d', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: 4.5 },
+          ],
+        }),
+        mealLog({
+          id: 'meal-breakfast',
+          meal_type: 'breakfast',
+          food_entries: [
+            { id: 'e-b', food_id: 'food-2', food_name: '盒装牛奶', servings: 1, note: '', rating: null },
+          ],
+        }),
+      ],
+      foods: [
+        food('food-1', '番茄炒蛋'),
+        food('food-2', '盒装牛奶'),
+      ],
+    });
+
+    // No row should carry a misleading active border before opening detail modal.
+    expect(document.querySelectorAll('.meal-log-record-row.active')).toHaveLength(0);
+    expect(screen.getByText('少放盐更好吃')).toBeVisible();
+
+    const aside = screen.getByLabelText('按餐次筛选');
+    await user.click(within(aside).getByRole('button', { name: /早餐/ }));
+    expect(screen.getByRole('button', { name: /盒装牛奶/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /番茄炒蛋/ })).not.toBeInTheDocument();
+
+    // Clicking the active breakdown chip again clears the meal filter.
+    await user.click(within(aside).getByRole('button', { name: /早餐/ }));
+    expect(screen.getByRole('button', { name: /番茄炒蛋/ })).toBeVisible();
   });
 
   it('wires foods prop through App history mount for cover fallback', () => {
