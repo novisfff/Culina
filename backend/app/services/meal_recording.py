@@ -186,7 +186,7 @@ def _build_operation_out(operation: MealLogRecordOperation, *, now: datetime) ->
     return {
         "id": operation.id,
         "status": operation.status.value if hasattr(operation.status, "value") else operation.status,
-        "revertible_until": operation.revertible_until,
+        "revertible_until": _as_aware(operation.revertible_until),
         "can_revert": _compute_can_revert(operation, now=now),
         "created_entry_ids": [
             str(item) for item in (operation.created_entry_ids_json or []) if str(item).strip()
@@ -778,23 +778,34 @@ def record_meal(
         meal_log_payload = _serialize_meal_log_payload(db, family_id=family_id, meal_log_id=meal_log.id)
         created_foods_payload = _serialize_created_foods(db, family_id=family_id, foods=created_foods)
         completed_plan_set = set(completed_plan_item_ids)
+        # Capture post_state_refs via FOR SHARE current reads (in ascending PK
+        # order after MealLog is already locked) so MySQL REPEATABLE READ never
+        # persists a pre-lock stale FoodPlanItem row_version or misses cook logs.
         existing_other_plan_versions = {
             str(plan.id): int(plan.row_version)
             for plan in db.scalars(
-                select(FoodPlanItem).where(
+                select(FoodPlanItem)
+                .where(
                     FoodPlanItem.family_id == family_id,
                     FoodPlanItem.meal_log_id == meal_log.id,
                 )
+                .order_by(FoodPlanItem.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
             )
             if plan.id not in completed_plan_set
         }
         existing_cook_log_ids = sorted(
             str(cook_id)
             for cook_id in db.scalars(
-                select(RecipeCookLog.id).where(
+                select(RecipeCookLog.id)
+                .where(
                     RecipeCookLog.family_id == family_id,
                     RecipeCookLog.meal_log_id == meal_log.id,
                 )
+                .order_by(RecipeCookLog.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
             )
         )
         response_payload = {

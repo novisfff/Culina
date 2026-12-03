@@ -54,12 +54,17 @@ def revert_ai_operation(
     db: Session = Depends(get_db),
 ) -> AIRevertResponseDTO:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    user_role = membership.role
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
         result = AIRevertCoordinator.revert(
             db,
-            family_id=membership.family_id,
-            actor_user_id=user.id,
-            actor_role=membership.role,
+            family_id=family_id,
+            actor_user_id=user_id,
+            actor_role=user_role,
             operation_id=operation_id,
             client_request_id=payload.client_request_id,
             now=utcnow(),

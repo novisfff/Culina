@@ -32,6 +32,7 @@ from app.services.inventory_operation_history import (
     revert_inventory_operation,
     snapshot_inventory_state,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 from app.services.inventory_versions import InventoryConflictError
 
 
@@ -138,8 +139,10 @@ def _later_inventory_operation_is_dependency(
     # Filter by entity_type + entity_id in SQL; rely on monotonic entity
     # row_version comparison below rather than applied_at timestamps so clock
     # skew or concurrent start times never hide a real version dependency.
-    stmt = (
-        select(InventoryOperationLine)
+    # Probe committed IDs on MySQL so concurrently committed ledgers after our
+    # outer Read View started are never missed under REPEATABLE READ.
+    id_stmt = (
+        select(InventoryOperationLine.id)
         .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
         .where(
             InventoryOperation.family_id == context.family_id,
@@ -149,7 +152,42 @@ def _later_inventory_operation_is_dependency(
             InventoryOperationLine.entity_id.in_(entity_ids),
         )
     )
-    later_lines = context.db.scalars(stmt)
+    probed_ok, probed_ids = probe_committed_mysql_ids(context.db, id_stmt)
+    if probed_ok:
+        candidate_ids = sorted(
+            {
+                *(str(line_id) for line_id in context.db.scalars(id_stmt)),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return False
+        later_lines = list(
+            context.db.scalars(
+                select(InventoryOperationLine)
+                .where(InventoryOperationLine.id.in_(candidate_ids))
+                .order_by(InventoryOperationLine.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+    else:
+        later_lines = list(
+            context.db.scalars(
+                select(InventoryOperationLine)
+                .join(InventoryOperation, InventoryOperation.id == InventoryOperationLine.operation_id)
+                .where(
+                    InventoryOperation.family_id == context.family_id,
+                    InventoryOperation.id != operation.id,
+                    InventoryOperation.status == InventoryOperationStatus.APPLIED,
+                    InventoryOperationLine.entity_type.in_(entity_types),
+                    InventoryOperationLine.entity_id.in_(entity_ids),
+                )
+                .order_by(InventoryOperationLine.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
     for line in later_lines:
         expected_after = guarded_versions.get((line.entity_type, line.entity_id))
         if expected_after is None or line.before_row_version is None:

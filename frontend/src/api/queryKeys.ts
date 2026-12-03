@@ -76,6 +76,7 @@ export const queryKeys = {
   searchIndexJobs: ['search-index-jobs'] as const,
   aiQualityMetrics: ['ai-quality-metrics'] as const,
   aiConversations: ['ai-conversations'] as const,
+  aiMessagesRoot: ['ai-messages'] as const,
   aiMessages: (conversationId: string | null) => ['ai-messages', conversationId] as const,
   aiRunTrace: (runId: string | null) => ['ai-run-trace', runId] as const,
   aiRunTraceTree: (runId: string | null) => ['ai-run-trace-tree', runId] as const,

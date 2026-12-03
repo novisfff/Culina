@@ -31,7 +31,10 @@ from app.models.domain import (
     InventoryOperation,
     ShoppingListItem,
 )
-from app.repos.inventory_operations import claim_inventory_operation
+from app.repos.inventory_operations import (
+    claim_inventory_operation,
+    get_family_operation_with_lines,
+)
 from app.schemas.inventory_operations import (
     ExactIngredientReconciliationRequest,
     FoodReconciliationRequest,
@@ -594,11 +597,17 @@ def _result_from_operation(
     )
 
 
-def _load_operation(db: Session, operation_id: str) -> InventoryOperation:
-    operation = db.scalar(
-        select(InventoryOperation)
-        .where(InventoryOperation.id == operation_id)
-        .options(selectinload(InventoryOperation.lines))
+def _load_operation(
+    db: Session,
+    *,
+    family_id: str,
+    operation_id: str,
+) -> InventoryOperation:
+    operation = get_family_operation_with_lines(
+        db,
+        family_id=family_id,
+        operation_id=operation_id,
+        for_share=True,
     )
     if operation is None:
         raise ValueError("库存操作不存在")
@@ -836,7 +845,11 @@ def apply_inventory_reconciliation(
         revertible_until=revertible_until,
     )
     if not created:
-        existing = _load_operation(db, operation.id)
+        existing = _load_operation(
+            db,
+            family_id=family_id,
+            operation_id=operation.id,
+        )
         return _result_from_operation(
             existing,
             user_id=user_id,

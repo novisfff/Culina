@@ -1468,14 +1468,62 @@ def _serialize_food_response_snapshot(
     *,
     family_id: str,
     food: Food,
+    current_read: bool = True,
 ) -> dict[str, Any]:
     from app.repos.media import get_food_media_map
     from app.services.food_inventory import load_food_stock_summary
     from app.services.serializers import serialize_food
 
     media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food, current_read=True)
+    stock_summary = load_food_stock_summary(
+        db,
+        family_id=family_id,
+        food=food,
+        current_read=current_read,
+    )
     return jsonable_encoder(serialize_food(food, media_map, stock_summary=stock_summary))
+
+
+def _refresh_food_snapshot_media(
+    db: Session,
+    *,
+    family_id: str,
+    snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """Return a copy of a saved Food response snapshot with freshly signed media URLs."""
+    from app.models.domain import MediaAsset
+    from app.services.serializers import serialize_media
+
+    refreshed = dict(snapshot)
+    raw_images = refreshed.get("images")
+    if not isinstance(raw_images, list) or not raw_images:
+        return refreshed
+    image_ids = [
+        str(item["id"])
+        for item in raw_images
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
+    ]
+    if not image_ids:
+        return refreshed
+    assets_by_id = {
+        asset.id: asset
+        for asset in db.scalars(
+            select(MediaAsset).where(
+                MediaAsset.family_id == family_id,
+                MediaAsset.id.in_(sorted(set(image_ids))),
+            )
+        )
+    }
+    updated_images: list[Any] = []
+    for item in raw_images:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            asset = assets_by_id.get(item["id"])
+            if asset is not None:
+                updated_images.append(jsonable_encoder(serialize_media(asset)))
+                continue
+        updated_images.append(item)
+    refreshed["images"] = updated_images
+    return refreshed
 
 
 def _serialize_inventory_item_response_snapshot(item: InventoryItem) -> dict[str, Any]:
@@ -1822,7 +1870,7 @@ def restock_food_inventory_with_ledger(
         payload = (ledger.summary_json or {}).get("result_payload") or {}
         saved_response = payload.get("response")
         if isinstance(saved_response, dict):
-            return dict(saved_response), ledger
+            return _refresh_food_snapshot_media(db, family_id=family_id, snapshot=saved_response), ledger
         existing_food = db.scalar(
             select(Food).where(Food.family_id == family_id, Food.id == food_id)
         )
@@ -1831,7 +1879,12 @@ def restock_food_inventory_with_ledger(
                 "该请求对应的食物记录已不存在，请使用新的请求标识",
                 code="operation_target_missing",
             )
-        return _serialize_food_response_snapshot(db, family_id=family_id, food=existing_food), ledger
+        return _serialize_food_response_snapshot(
+            db,
+            family_id=family_id,
+            food=existing_food,
+            current_read=False,
+        ), ledger
 
     if not food_id or not food_id.strip():
         raise InventoryTargetNotFoundError("食物不存在或不属于当前家庭")
@@ -1987,14 +2040,19 @@ def consume_food_inventory_with_ledger(
         payload = (ledger.summary_json or {}).get("result_payload") or {}
         saved_response = payload.get("response")
         if isinstance(saved_response, dict):
-            return dict(saved_response), ledger
+            return _refresh_food_snapshot_media(db, family_id=family_id, snapshot=saved_response), ledger
         existing_food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
         if existing_food is None or existing_food.id != food_id:
             raise InventoryConflictError(
                 "该请求对应的食物记录已不存在，请使用新的请求标识",
                 code="operation_target_missing",
             )
-        return _serialize_food_response_snapshot(db, family_id=family_id, food=existing_food), ledger
+        return _serialize_food_response_snapshot(
+            db,
+            family_id=family_id,
+            food=existing_food,
+            current_read=False,
+        ), ledger
 
     food = locked_food_ref["food"]
     response_snapshot = _serialize_food_response_snapshot(db, family_id=family_id, food=food)
@@ -2072,14 +2130,19 @@ def dispose_food_inventory_with_ledger(
         payload = (ledger.summary_json or {}).get("result_payload") or {}
         saved_response = payload.get("response")
         if isinstance(saved_response, dict):
-            return dict(saved_response), ledger
+            return _refresh_food_snapshot_media(db, family_id=family_id, snapshot=saved_response), ledger
         existing_food = db.scalar(select(Food).where(Food.family_id == family_id, Food.id == food_id))
         if existing_food is None or existing_food.id != food_id:
             raise InventoryConflictError(
                 "该请求对应的食物记录已不存在，请使用新的请求标识",
                 code="operation_target_missing",
             )
-        return _serialize_food_response_snapshot(db, family_id=family_id, food=existing_food), ledger
+        return _serialize_food_response_snapshot(
+            db,
+            family_id=family_id,
+            food=existing_food,
+            current_read=False,
+        ), ledger
 
     food = locked_food_ref["food"]
     response_snapshot = _serialize_food_response_snapshot(db, family_id=family_id, food=food)

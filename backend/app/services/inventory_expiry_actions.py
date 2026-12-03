@@ -428,6 +428,7 @@ def _correct_inventory_expiry_date_impl(
     expected_row_version: int,
     client_request_id: str | None = None,
     now: datetime | None = None,
+    need_item: bool = True,
 ) -> tuple[InventoryItem | None, dict[str, Any]]:
     from app.services.serializers import serialize_inventory_item
 
@@ -462,6 +463,9 @@ def _correct_inventory_expiry_date_impl(
                 "该请求对应的库存变更已被撤销，请使用新的请求标识",
                 code="operation_reverted",
             )
+        saved_response = ((ledger.summary_json or {}).get("result_payload") or {}).get("response")
+        if isinstance(saved_response, dict) and not need_item:
+            return None, dict(saved_response)
         replayed_item = db.scalar(
             select(InventoryItem)
             .where(
@@ -470,7 +474,6 @@ def _correct_inventory_expiry_date_impl(
             )
             .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
         )
-        saved_response = ((ledger.summary_json or {}).get("result_payload") or {}).get("response")
         if isinstance(saved_response, dict):
             return replayed_item, dict(saved_response)
         if replayed_item is None:
@@ -524,10 +527,25 @@ def _correct_inventory_expiry_date_impl(
             and item.expiry_reviewed_at is None
             and item.expiry_reviewed_by is None
         ):
-            db.delete(ledger)
-            db.flush([ledger])
             set_committed_value(item, "food", food)
-            return item, jsonable_encoder(serialize_inventory_item(item))
+            response_snapshot = jsonable_encoder(serialize_inventory_item(item))
+            noop_summary = InventoryOperationDisplaySummary(
+                title="更正到期日",
+                description=f"{food.name} 到期日无变化",
+                adjusted_count=0,
+            )
+            ledger.status = InventoryOperationStatus.APPLIED
+            ledger.revertible_until = effective_now
+            ledger.summary_json = {
+                **noop_summary.model_dump(mode="json"),
+                "result_payload": {
+                    "inventory_item_id": item.id,
+                    "response": response_snapshot,
+                    "noop": True,
+                },
+            }
+            db.flush()
+            return item, response_snapshot
 
         before_item_snapshot = snapshot_inventory_item(item)
         before_food_version = int(food.row_version)
@@ -626,10 +644,25 @@ def _correct_inventory_expiry_date_impl(
         and item.expiry_reviewed_at is None
         and item.expiry_reviewed_by is None
     ):
-        db.delete(ledger)
-        db.flush([ledger])
         set_committed_value(item, "ingredient", ingredient)
-        return item, jsonable_encoder(serialize_inventory_item(item))
+        response_snapshot = jsonable_encoder(serialize_inventory_item(item))
+        noop_summary = InventoryOperationDisplaySummary(
+            title="更正到期日",
+            description=f"{ingredient.name} 到期日无变化",
+            adjusted_count=0,
+        )
+        ledger.status = InventoryOperationStatus.APPLIED
+        ledger.revertible_until = effective_now
+        ledger.summary_json = {
+            **noop_summary.model_dump(mode="json"),
+            "result_payload": {
+                "inventory_item_id": item.id,
+                "response": response_snapshot,
+                "noop": True,
+            },
+        }
+        db.flush()
+        return item, response_snapshot
 
     before_item_snapshot = snapshot_inventory_item(item)
     before_ingredient_version = int(ingredient.row_version)
@@ -743,6 +776,7 @@ def correct_inventory_expiry_date_response(
         expected_row_version=expected_row_version,
         client_request_id=client_request_id,
         now=now,
+        need_item=False,
     )
     return response
 

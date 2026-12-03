@@ -567,5 +567,44 @@ describe('useMealRecordResultState', () => {
     });
     expect(result.current.revertError).toBe('餐食记录已变化，无法撤销');
     expect(result.current.result?.canRevert).toBe(false);
+    expect(result.current.result?.revertBlockedReason).toBe('changed');
+  });
+
+  it('disables canRevert on restored active summary when revert receives 409 conflict', async () => {
+    const revertOperation = vi.fn(async () => {
+      throw new ApiError({
+        status: 409,
+        detail: '关联库存已变化，无法撤销',
+        path: '/api/meal-logs/record-operations/op-restored-conflict/revert',
+        payload: {
+          detail: {
+            code: 'operation_modified_after_apply',
+            message: '关联库存已变化，无法撤销',
+          },
+        },
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useMealRecordResultState({
+        activeOperations: [
+          summary({
+            id: 'op-restored-conflict',
+            revertible_until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            can_revert: true,
+          }),
+        ],
+        revertOperation,
+      }),
+    );
+
+    expect(result.current.result?.source).toBe('restored');
+    expect(result.current.result?.canRevert).toBe(true);
+
+    await act(async () => {
+      await result.current.revert();
+    });
+    expect(result.current.result?.canRevert).toBe(false);
+    expect(result.current.result?.revertBlockedReason).toBe('changed');
   });
 });

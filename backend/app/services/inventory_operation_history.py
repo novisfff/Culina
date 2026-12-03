@@ -435,6 +435,14 @@ def operation_has_retired_legacy_food_stock_line(
     )
 
 
+def _is_noop_operation(operation: InventoryOperation) -> bool:
+    summary_data = operation.summary_json or {}
+    if not isinstance(summary_data, dict):
+        return False
+    result_payload = summary_data.get("result_payload")
+    return isinstance(result_payload, dict) and bool(result_payload.get("noop"))
+
+
 def compute_can_revert(
     operation: InventoryOperation,
     *,
@@ -446,7 +454,7 @@ def compute_can_revert(
     """Whether the requesting member may currently request a whole-operation revert."""
     if operation.status != InventoryOperationStatus.APPLIED:
         return False
-    if has_retired_legacy_food_stock:
+    if has_retired_legacy_food_stock or _is_noop_operation(operation):
         return False
     deadline = _as_aware(operation.revertible_until)
     current = _as_aware(now) or now
@@ -788,6 +796,24 @@ def _serialize_result(
     )
 
 
+def serialize_inventory_operation_result(
+    operation: InventoryOperation,
+    *,
+    user_id: str,
+    user_role: UserRole,
+    now: datetime,
+    has_retired_legacy_food_stock: bool = False,
+) -> InventoryOperationResult:
+    """Serialize an already-loaded InventoryOperation into InventoryOperationResult."""
+    return _serialize_result(
+        operation,
+        user_id=user_id,
+        user_role=user_role,
+        now=now,
+        has_retired_legacy_food_stock=has_retired_legacy_food_stock,
+    )
+
+
 def list_inventory_operations(
     db: Session,
     *,
@@ -799,7 +825,8 @@ def list_inventory_operations(
 ) -> list[InventoryOperationSummaryOut]:
     if limit < 1 or limit > 50:
         raise ValueError("limit 必须在 1 到 50 之间")
-    operations = list_family_operations(db, family_id=family_id, limit=limit)
+    raw_operations = list_family_operations(db, family_id=family_id, limit=min(100, limit * 2))
+    operations = [op for op in raw_operations if not _is_noop_operation(op)][:limit]
     names = _actor_display_names(db, {operation.actor_id for operation in operations})
     retired_op_ids: set[str] = set()
     op_ids = [operation.id for operation in operations]

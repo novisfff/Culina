@@ -11,6 +11,7 @@ import type {
 } from '../../api/types/meal';
 
 export type MealRecordResultSource = 'immediate' | 'restored';
+export type MealRecordRevertBlockedReason = 'changed' | 'expired';
 
 export type MealRecordResultFood = {
   food_id: string;
@@ -27,6 +28,7 @@ export type MealRecordResult = {
   previewMedia: MediaAsset | null;
   revertibleUntil: string;
   canRevert: boolean;
+  revertBlockedReason?: MealRecordRevertBlockedReason | null;
   mealLog: MealLog | null;
   rowVersion: number | null;
   canRate: boolean;
@@ -150,6 +152,20 @@ function messageFromReason(reason: unknown, fallback: string): string {
   return fallback;
 }
 
+function blockedReasonFromConflict(reason: unknown): MealRecordRevertBlockedReason {
+  if (isApiError(reason) && reason.payload && typeof reason.payload === 'object') {
+    const detail = (reason.payload as { detail?: unknown }).detail;
+    const code =
+      detail && typeof detail === 'object' && typeof (detail as { code?: unknown }).code === 'string'
+        ? (detail as { code: string }).code
+        : null;
+    if (code === 'meal_record_revert_expired' || code === 'operation_expired' || code === 'revert_expired') {
+      return 'expired';
+    }
+  }
+  return 'changed';
+}
+
 /**
  * App-level ordinary record result state.
  * Recipe cook / plan completion / AI approval have no publish API here.
@@ -157,6 +173,7 @@ function messageFromReason(reason: unknown, fallback: string): string {
 export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
   const [immediate, setImmediate] = useState<MealRecordResult | null>(null);
   const [dismissedOperationIds, setDismissedOperationIds] = useState<string[]>([]);
+  const [blockedOperations, setBlockedOperations] = useState<Record<string, MealRecordRevertBlockedReason>>({});
   const [isReverting, setIsReverting] = useState(false);
   const [revertError, setRevertError] = useState<string | null>(null);
   const [rateError, setRateError] = useState<string | null>(null);
@@ -172,17 +189,29 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
 
   // Prefer the just-returned full result; otherwise restore newest active summary.
   const result = useMemo(() => {
-    if (immediate && !dismissedOperationIds.includes(immediate.operationId)) {
-      return immediate;
-    }
-    return restored;
-  }, [dismissedOperationIds, immediate, restored]);
+    const active =
+      immediate && !dismissedOperationIds.includes(immediate.operationId) ? immediate : restored;
+    if (!active) return null;
+    const blockedReason = blockedOperations[active.operationId] ?? active.revertBlockedReason ?? null;
+    if (!blockedReason) return active;
+    return {
+      ...active,
+      canRevert: false,
+      revertBlockedReason: blockedReason,
+    };
+  }, [blockedOperations, dismissedOperationIds, immediate, restored]);
 
   const publishRecordResult = useCallback((response: RecordMealResponse) => {
     const next = resultFromResponse(response, args.foods);
     immediateOperationIdRef.current = next.operationId;
     setImmediate(next);
     setDismissedOperationIds((current) => current.filter((id) => id !== next.operationId));
+    setBlockedOperations((current) => {
+      if (!(next.operationId in current)) return current;
+      const copy = { ...current };
+      delete copy[next.operationId];
+      return copy;
+    });
     setRevertError(null);
     setRateError(null);
   }, [args.foods]);
@@ -231,9 +260,14 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
       setRevertError(null);
     } catch (reason) {
       if (isApiError(reason) && reason.status === 409) {
+        const blockedReason = blockedReasonFromConflict(reason);
+        setBlockedOperations((current) => ({
+          ...current,
+          [operationId]: blockedReason,
+        }));
         setImmediate((current) =>
           current && current.operationId === operationId
-            ? { ...current, canRevert: false }
+            ? { ...current, canRevert: false, revertBlockedReason: blockedReason }
             : current,
         );
       }
@@ -278,6 +312,13 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
             rating,
           })),
         });
+        const versionAdvanced = updated.row_version !== result.rowVersion;
+        if (versionAdvanced) {
+          setBlockedOperations((current) => ({
+            ...current,
+            [result.operationId]: 'changed',
+          }));
+        }
         setImmediate((current) =>
           current && current.operationId === result.operationId
             ? {
@@ -288,6 +329,10 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
                   current.rowVersion != null && updated.row_version !== current.rowVersion
                     ? false
                     : current.canRevert,
+                revertBlockedReason:
+                  current.rowVersion != null && updated.row_version !== current.rowVersion
+                    ? 'changed'
+                    : current.revertBlockedReason,
                 foods: foodsFromMealLog(updated, current.effectEntryIds),
               }
             : current,

@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -415,7 +415,7 @@ def list_active_record_operations(
                     "meal_log_id": operation.meal_log_id,
                     "foods": foods,
                     "preview_media": preview_media,
-                    "revertible_until": operation.revertible_until,
+                    "revertible_until": _as_aware(operation.revertible_until),
                     "can_revert": _compute_can_revert(
                         operation,
                         user_id=actor_user_id,
@@ -948,39 +948,27 @@ def revert_record_operation(
                 else set()
             )
         else:
-            # Pool-saturated MySQL fallback: lock directly by meal_log_id / completed IDs.
-            fallback_plan_ids = _unique_sorted_ids(
-                [
-                    *completed_plan_item_ids,
-                    *(
-                        str(pid)
-                        for pid in db.scalars(
-                            select(FoodPlanItem.id)
-                            .where(
-                                FoodPlanItem.family_id == family_id,
-                                FoodPlanItem.meal_log_id == meal_log.id,
-                            )
-                            .order_by(FoodPlanItem.id.asc())
-                            .with_for_update()
-                        )
-                    ),
-                ]
-            )
-            locked_plans = (
-                list(
-                    db.scalars(
-                        select(FoodPlanItem)
-                        .where(
-                            FoodPlanItem.family_id == family_id,
-                            FoodPlanItem.id.in_(fallback_plan_ids),
-                        )
-                        .order_by(FoodPlanItem.id.asc())
-                        .with_for_update()
-                        .execution_options(populate_existing=True)
-                    )
+            # Pool-saturated MySQL fallback: lock all completed and linked plans
+            # in ONE ascending-PK query so lock order is never inverted.
+            fallback_condition = (
+                or_(
+                    FoodPlanItem.meal_log_id == meal_log.id,
+                    FoodPlanItem.id.in_(completed_plan_item_ids),
                 )
-                if fallback_plan_ids
-                else []
+                if completed_plan_item_ids
+                else (FoodPlanItem.meal_log_id == meal_log.id)
+            )
+            locked_plans = list(
+                db.scalars(
+                    select(FoodPlanItem)
+                    .where(
+                        FoodPlanItem.family_id == family_id,
+                        fallback_condition,
+                    )
+                    .order_by(FoodPlanItem.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
             )
             cook_logs = list(
                 db.scalars(

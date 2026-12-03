@@ -431,16 +431,17 @@ def test_all_eight_direct_rest_inventory_writes_record_and_revert_ledgers(ctx: M
         assert refreshed is not None and refreshed.disposed_quantity == Decimal("0")
         batch_rv = int(refreshed.row_version)
 
-    # 4. PATCH /api/inventory/{id}/expiry-date -> EXPIRY_ADJUST (skip no-op) + revert
-    with ctx.SessionLocal() as db:
-        op_count_before_noop = len(list(db.scalars(select(InventoryOperation))))
+    # 4. PATCH /api/inventory/{id}/expiry-date -> EXPIRY_ADJUST (no-op keeps idempotency row, hidden from history) + revert
+    visible_ops_before_noop = len(ctx.client.get("/api/inventory/operations", params={"limit": 50}).json())
     noop_res = ctx.client.patch(
         f"/api/inventory/{batch['id']}/expiry-date",
         json={"expiry_date": future_expiry.isoformat(), "expected_row_version": batch_rv},
     )
     assert noop_res.status_code == 200, noop_res.text
-    with ctx.SessionLocal() as db:
-        assert len(list(db.scalars(select(InventoryOperation)))) == op_count_before_noop
+    assert (
+        len(ctx.client.get("/api/inventory/operations", params={"limit": 50}).json())
+        == visible_ops_before_noop
+    )
 
     res4 = ctx.client.patch(
         f"/api/inventory/{batch['id']}/expiry-date",
@@ -1623,3 +1624,342 @@ def test_r1_audit_fixes_food_profile_restore_empty_meal_preserve_ai_sync_and_rep
         assert db.get(AIOperation, "aiop-sync-1").status == "reverted"
         assert db.get(AITaskDraft, "draft-sync-1").status == "reverted"
         assert db.get(InventoryItem, "inv-ai-sync-1").consumed_quantity == Decimal("0")
+
+
+def test_r2_ai_intake_sync_blocked_non_bypass_noop_expiry_and_tz_aware_meal_ops(
+    ctx: M204ACtx,
+) -> None:
+    """Verify Round 2 fixes:
+    1. AI inventory_intake (non-'ai-draft:' client_request_id) syncs AIOperation/AITaskDraft on REST revert.
+    2. Already-blocked / unsupported-schema AI inventory op cannot bypass AIRevertCoordinator via REST revert.
+    3. AI simple_meal syncs AIOperation/AITaskDraft when reverted via REST meal record revert.
+    4. No-op PATCH /api/inventory/{id}/expiry-date retains idempotency key (409 on different expiry) and stays out of history.
+    5. Active/replayed meal record operations always emit timezone-aware UTC revertible_until.
+    """
+    from app.models.domain import AIConversation, AIMessage, AIOperation, AITaskDraft
+    from app.services.inventory_operations import apply_inventory_quantity_operations
+    from app.services.revert_window import DOMAIN_REVERT_WINDOW
+
+    now = utcnow()
+
+    # 1. AI inventory_intake with client_request_id = "ai-inventory-intake-..."
+    with ctx.SessionLocal() as db:
+        ing = db.get(Ingredient, ctx.ingredient_id)
+        batch_intake = InventoryItem(
+            id="inv-ai-intake-1",
+            family_id=ctx.family_id,
+            target_type="ingredient",
+            ingredient_id=ing.id,
+            quantity=Decimal("8"),
+            unit="个",
+            status=InventoryStatus.FRESH,
+            purchase_date=date.today(),
+            storage_location="冰箱冷藏",
+            created_by=ctx.owner_id,
+            updated_by=ctx.owner_id,
+        )
+        db.add(batch_intake)
+        db.flush()
+        inv_op_intake = apply_inventory_quantity_operations(
+            db,
+            family_id=ctx.family_id,
+            actor_user_id=ctx.owner_id,
+            operations=[
+                {
+                    "operation_type": "consume",
+                    "target_type": "ingredient",
+                    "ingredient_id": ing.id,
+                    "inventory_item_id": batch_intake.id,
+                    "quantity": Decimal("2"),
+                    "unit": "个",
+                    "note": "AI入库关联",
+                }
+            ],
+            client_request_id="ai-inventory-intake-r2-test",
+            now=now,
+        )
+        conv = AIConversation(
+            id="conv-r2-1",
+            family_id=ctx.family_id,
+            owner_user_id=ctx.owner_id,
+            mode=AiMode.INVENTORY_QA,
+            prompt="入库测试",
+            response="ok",
+            title="r2",
+        )
+        msg = AIMessage(
+            id="msg-r2-1",
+            family_id=ctx.family_id,
+            conversation_id=conv.id,
+            role="assistant",
+            content="ok",
+            parts=[
+                {
+                    "type": "card",
+                    "id": "operation-result:draft-r2-intake",
+                    "title": "库存入库",
+                    "data": {
+                        "draft_id": "draft-r2-intake",
+                        "draftId": "draft-r2-intake",
+                        "operation_id": "aiop-r2-intake",
+                        "operationId": "aiop-r2-intake",
+                        "workspaceLabel": "库存",
+                        "entities": [],
+                    },
+                },
+                {
+                    "type": "card",
+                    "id": "operation-result:draft-r2-blk",
+                    "title": "消耗库存",
+                    "data": {
+                        "draft_id": "draft-r2-blk",
+                        "draftId": "draft-r2-blk",
+                        "operation_id": "aiop-r2-blk",
+                        "operationId": "aiop-r2-blk",
+                        "workspaceLabel": "库存",
+                        "entities": [],
+                    },
+                },
+                {
+                    "type": "card",
+                    "id": "operation-result:draft-r2-meal",
+                    "title": "记录餐食",
+                    "data": {
+                        "draft_id": "draft-r2-meal",
+                        "draftId": "draft-r2-meal",
+                        "operation_id": "aiop-r2-meal",
+                        "operationId": "aiop-r2-meal",
+                        "workspaceLabel": "餐食",
+                        "entities": [],
+                    },
+                },
+            ],
+        )
+        draft_intake = AITaskDraft(
+            id="draft-r2-intake",
+            family_id=ctx.family_id,
+            conversation_id=conv.id,
+            message_id=msg.id,
+            draft_type="inventory_intake",
+            status="committed",
+            payload={},
+            payload_hash="hash-r2-intake",
+            idempotency_key="idem-r2-intake",
+        )
+        ai_op_intake = AIOperation(
+            id="aiop-r2-intake",
+            family_id=ctx.family_id,
+            draft_id=draft_intake.id,
+            actor_user_id=ctx.owner_id,
+            operation_type="inventory_intake",
+            status="completed",
+            execution_mode="manual_approval",
+            authorization_source="approval_request",
+            authorization_snapshot_json={},
+            committed_payload_json={},
+            result_json={"operation_id": inv_op_intake.id, "cache_scopes": ["inventory", "ai_conversation"]},
+            business_entity_type="inventory_operation",
+            business_entity_ids=[batch_intake.id],
+            idempotency_key="ai-draft:different-key-from-intake-client-request-id",
+            revert_adapter_key="inventory.operation_ref.v1",
+            revert_context_json={"schema_version": 1, "inventory_operation_id": inv_op_intake.id},
+            revertible_until=now + DOMAIN_REVERT_WINDOW,
+            completed_at=now,
+        )
+        db.add_all([conv, msg, draft_intake, ai_op_intake])
+        db.commit()
+        intake_inv_op_id = inv_op_intake.id
+
+    r_intake = ctx.client.post(f"/api/inventory/operations/{intake_inv_op_id}/revert")
+    assert r_intake.status_code == 200, r_intake.text
+    assert r_intake.json()["status"] == "reverted"
+    with ctx.SessionLocal() as db:
+        assert db.get(AIOperation, "aiop-r2-intake").status == "reverted"
+        assert db.get(AITaskDraft, "draft-r2-intake").status == "reverted"
+        assert db.get(InventoryItem, "inv-ai-intake-1").consumed_quantity == Decimal("0")
+
+    # 2. Unsupported-schema / blocked AI op cannot be bypassed through REST inventory revert.
+    with ctx.SessionLocal() as db:
+        batch_blk = InventoryItem(
+            id="inv-ai-blk-1",
+            family_id=ctx.family_id,
+            target_type="ingredient",
+            ingredient_id=ctx.ingredient_id,
+            quantity=Decimal("6"),
+            unit="个",
+            status=InventoryStatus.FRESH,
+            purchase_date=date.today(),
+            storage_location="冰箱冷藏",
+            created_by=ctx.owner_id,
+            updated_by=ctx.owner_id,
+        )
+        db.add(batch_blk)
+        db.flush()
+        inv_op_blk = apply_inventory_quantity_operations(
+            db,
+            family_id=ctx.family_id,
+            actor_user_id=ctx.owner_id,
+            operations=[
+                {
+                    "operation_type": "consume",
+                    "target_type": "ingredient",
+                    "ingredient_id": ctx.ingredient_id,
+                    "inventory_item_id": batch_blk.id,
+                    "quantity": Decimal("1"),
+                    "unit": "个",
+                }
+            ],
+            client_request_id="ai-draft:r2-blocked-op",
+            now=now,
+        )
+        draft_blk = AITaskDraft(
+            id="draft-r2-blk",
+            family_id=ctx.family_id,
+            conversation_id="conv-r2-1",
+            message_id="msg-r2-1",
+            draft_type="inventory_operation",
+            status="committed",
+            payload={},
+            payload_hash="hash-r2-blk",
+            idempotency_key="idem-r2-blk",
+        )
+        ai_op_blk = AIOperation(
+            id="aiop-r2-blk",
+            family_id=ctx.family_id,
+            draft_id=draft_blk.id,
+            actor_user_id=ctx.owner_id,
+            operation_type="inventory_operation",
+            status="completed",
+            execution_mode="policy_auto",
+            authorization_source="server_policy",
+            authorization_snapshot_json={},
+            committed_payload_json={},
+            result_json={"operation_id": inv_op_blk.id, "cache_scopes": ["inventory"]},
+            business_entity_type="inventory_operation",
+            business_entity_ids=[batch_blk.id],
+            idempotency_key="ai-draft:r2-blocked-op",
+            revert_adapter_key="inventory.operation_ref.v1",
+            revert_context_json={"schema_version": 99, "inventory_operation_id": inv_op_blk.id},
+            revertible_until=now + DOMAIN_REVERT_WINDOW,
+            completed_at=now,
+        )
+        db.add_all([draft_blk, ai_op_blk])
+        db.commit()
+        blk_inv_op_id = inv_op_blk.id
+
+    r_blk = ctx.client.post(f"/api/inventory/operations/{blk_inv_op_id}/revert")
+    assert r_blk.status_code == 409, r_blk.text
+    with ctx.SessionLocal() as db:
+        assert db.get(InventoryOperation, blk_inv_op_id).status == InventoryOperationStatus.APPLIED
+        assert db.get(InventoryItem, "inv-ai-blk-1").consumed_quantity == Decimal("1")
+
+    # 3. AI simple_meal REST revert delegates to AIRevertCoordinator and syncs AIOperation/AITaskDraft.
+    meal_rec = ctx.client.post(
+        "/api/meal-logs/record",
+        json={
+            "client_request_id": "ai-draft:r2-meal-sync",
+            "date": date.today().isoformat(),
+            "meal_type": "lunch",
+            "target": {"kind": "new"},
+            "entries": [{"food_id": ctx.food_id, "servings": 1}],
+            "notes": "ai meal sync",
+        },
+    )
+    assert meal_rec.status_code == 200, meal_rec.text
+    meal_body = meal_rec.json()
+    meal_op_id = meal_body["operation"]["id"]
+    meal_log_id = meal_body["meal_log"]["id"]
+    # 5. Timezone-aware UTC revertible_until on replay and active list (even after naive DB roundtrip).
+    active_list = ctx.client.get("/api/meal-logs/record-operations", params={"active": True})
+    assert active_list.status_code == 200
+    active_item = next(item for item in active_list.json() if item["id"] == meal_op_id)
+    assert active_item["revertible_until"].endswith("Z") or "+" in active_item["revertible_until"]
+
+    with ctx.SessionLocal() as db:
+        draft_meal = AITaskDraft(
+            id="draft-r2-meal",
+            family_id=ctx.family_id,
+            conversation_id="conv-r2-1",
+            message_id="msg-r2-1",
+            draft_type="meal_log",
+            status="committed",
+            payload={},
+            payload_hash="hash-r2-meal",
+            idempotency_key="idem-r2-meal",
+        )
+        ai_op_meal = AIOperation(
+            id="aiop-r2-meal",
+            family_id=ctx.family_id,
+            draft_id=draft_meal.id,
+            actor_user_id=ctx.owner_id,
+            operation_type="meal_log",
+            status="completed",
+            execution_mode="policy_auto",
+            authorization_source="server_policy",
+            authorization_snapshot_json={},
+            committed_payload_json={},
+            result_json={"cache_scopes": ["meal_log", "ai_conversation"]},
+            business_entity_type="meal_log",
+            business_entity_ids=[meal_log_id],
+            idempotency_key="ai-draft:r2-meal-sync",
+            revert_adapter_key="meal_log.simple_create.v1",
+            revert_context_json={"schema_version": 1, "meal_log_record_operation_id": meal_op_id},
+            revertible_until=now + DOMAIN_REVERT_WINDOW,
+            completed_at=now,
+        )
+        db.add_all([draft_meal, ai_op_meal])
+        db.commit()
+
+    meal_rev = ctx.client.post(f"/api/meal-logs/record-operations/{meal_op_id}/revert")
+    assert meal_rev.status_code == 200, meal_rev.text
+    with ctx.SessionLocal() as db:
+        assert db.get(AIOperation, "aiop-r2-meal").status == "reverted"
+        assert db.get(AITaskDraft, "draft-r2-meal").status == "reverted"
+        assert db.get(MealLog, meal_log_id) is None
+
+    # 4. No-op expiry date update keeps idempotency key and omits ghost row from history.
+    same_expiry = (date.today() + timedelta(days=5)).isoformat()
+    other_expiry = (date.today() + timedelta(days=12)).isoformat()
+    created_batch = ctx.client.post(
+        "/api/inventory",
+        json={
+            "ingredient_id": ctx.ingredient_id,
+            "quantity": 3,
+            "unit": "个",
+            "status": "fresh",
+            "purchase_date": date.today().isoformat(),
+            "expiry_date": same_expiry,
+            "storage_location": "冰箱冷藏",
+            "client_request_id": "req-r2-noop-seed",
+        },
+    )
+    assert created_batch.status_code == 201, created_batch.text
+    batch_id = created_batch.json()["id"]
+    batch_ver = created_batch.json()["row_version"]
+
+    noop_resp = ctx.client.patch(
+        f"/api/inventory/{batch_id}/expiry-date",
+        json={
+            "expiry_date": same_expiry,
+            "expected_row_version": batch_ver,
+            "client_request_id": "req-r2-noop-expiry",
+        },
+    )
+    assert noop_resp.status_code == 200, noop_resp.text
+    assert noop_resp.json()["row_version"] == batch_ver
+
+    # Reusing the same client_request_id with a different expiry must return 409 idempotency_key_reused.
+    reused_resp = ctx.client.patch(
+        f"/api/inventory/{batch_id}/expiry-date",
+        json={
+            "expiry_date": other_expiry,
+            "expected_row_version": batch_ver,
+            "client_request_id": "req-r2-noop-expiry",
+        },
+    )
+    assert reused_resp.status_code == 409, reused_resp.text
+    assert reused_resp.json()["detail"]["code"] == "idempotency_key_reused"
+
+    # History excludes the no-op operation.
+    ops_after_noop = ctx.client.get("/api/inventory/operations", params={"limit": 50}).json()
+    assert all(op["summary"]["description"] != "鸡蛋 到期日无变化" for op in ops_after_noop)
