@@ -1,16 +1,29 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from typing import Literal, Sequence
+from typing import Any, Literal, Sequence
+from uuid import uuid4
 
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core.enums import ActivityAction, ActivityHighlightKind, InventoryAvailabilityLevel, InventoryTargetType
+from app.core.enums import (
+    ActivityAction,
+    ActivityHighlightKind,
+    InventoryAvailabilityLevel,
+    InventoryOperationChangeType,
+    InventoryOperationEntityType,
+    InventoryOperationStatus,
+    InventoryOperationType,
+    InventoryTargetType,
+)
 from app.core.utils import utcnow
 from app.models.domain import Food, Ingredient, IngredientInventoryState, InventoryItem
+from app.repos.inventory_operations import claim_inventory_operation
+from app.schemas.inventory_operations import InventoryOperationDisplaySummary
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
 from app.services.food_inventory import (
@@ -18,6 +31,13 @@ from app.services.food_inventory import (
     lock_food_inventory_batches,
 )
 from app.services.ingredient_inventory_state import PresenceStateRequiredError, upsert_inventory_state
+from app.services.inventory_operation_history import (
+    canonical_request_hash,
+    record_food_collection_guard,
+    record_ingredient_collection_guard,
+    record_operation_line,
+    snapshot_inventory_item,
+)
 from app.services.inventory_operation_locking import lock_inventory_targets
 from app.services.inventory_operations import dispose_inventory_quantity
 from app.services.inventory_usage import remaining_quantity, tracks_quantity
@@ -391,7 +411,13 @@ def snooze_expiry_alerts(
     }
 
 
-def correct_inventory_expiry_date(
+def _effective_expiry_client_request_id(prefix: str, client_request_id: str | None) -> str:
+    if client_request_id is not None and client_request_id.strip():
+        return client_request_id.strip()
+    return f"rest-{prefix}-{uuid4().hex}"
+
+
+def _correct_inventory_expiry_date_impl(
     db: Session,
     *,
     family_id: str,
@@ -400,7 +426,63 @@ def correct_inventory_expiry_date(
     inventory_item_id: str,
     expiry_date: date,
     expected_row_version: int,
-) -> InventoryItem:
+    client_request_id: str | None = None,
+    now: datetime | None = None,
+    need_item: bool = True,
+) -> tuple[InventoryItem | None, dict[str, Any]]:
+    from app.services.serializers import serialize_inventory_item
+
+    effective_now = now or utcnow()
+    effective_request_id = _effective_expiry_client_request_id("expiry-adjust", client_request_id)
+    request_hash = canonical_request_hash(
+        {
+            "operation_type": InventoryOperationType.EXPIRY_ADJUST.value,
+            "inventory_item_id": inventory_item_id,
+            "expiry_date": expiry_date,
+            "expected_row_version": int(expected_row_version),
+        }
+    )
+    provisional_summary = InventoryOperationDisplaySummary(
+        title="更正到期日",
+        description=f"到期日更正为 {expiry_date.isoformat()}",
+        adjusted_count=1,
+    )
+    ledger, created = claim_inventory_operation(
+        db,
+        family_id=family_id,
+        actor_id=user_id,
+        operation_type=InventoryOperationType.EXPIRY_ADJUST,
+        client_request_id=effective_request_id,
+        request_hash=request_hash,
+        summary=provisional_summary,
+        applied_at=effective_now,
+    )
+    if not created:
+        if ledger.status == InventoryOperationStatus.REVERTED:
+            raise InventoryConflictError(
+                "该请求对应的库存变更已被撤销，请使用新的请求标识",
+                code="operation_reverted",
+            )
+        saved_response = ((ledger.summary_json or {}).get("result_payload") or {}).get("response")
+        if isinstance(saved_response, dict) and not need_item:
+            return None, dict(saved_response)
+        replayed_item = db.scalar(
+            select(InventoryItem)
+            .where(
+                InventoryItem.family_id == family_id,
+                InventoryItem.id == inventory_item_id,
+            )
+            .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
+        )
+        if isinstance(saved_response, dict):
+            return replayed_item, dict(saved_response)
+        if replayed_item is None:
+            raise InventoryConflictError(
+                "该请求对应的库存批次已不存在，请使用新的请求标识",
+                code="operation_target_missing",
+            )
+        return replayed_item, jsonable_encoder(serialize_inventory_item(replayed_item))
+
     # Discover target_type and parent id first without taking locks out of order.
     provisional = db.scalar(
         select(InventoryItem)
@@ -410,7 +492,7 @@ def correct_inventory_expiry_date(
         )
         .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
     )
-    if provisional is None:
+    if provisional is None or provisional.id != inventory_item_id:
         raise ValueError("库存批次不存在或不属于当前家庭")
 
     if provisional.target_type == InventoryTargetType.FOOD.value and provisional.food_id is not None:
@@ -446,8 +528,27 @@ def correct_inventory_expiry_date(
             and item.expiry_reviewed_by is None
         ):
             set_committed_value(item, "food", food)
-            return item
+            response_snapshot = jsonable_encoder(serialize_inventory_item(item))
+            noop_summary = InventoryOperationDisplaySummary(
+                title="更正到期日",
+                description=f"{food.name} 到期日无变化",
+                adjusted_count=0,
+            )
+            ledger.status = InventoryOperationStatus.APPLIED
+            ledger.revertible_until = effective_now
+            ledger.summary_json = {
+                **noop_summary.model_dump(mode="json"),
+                "result_payload": {
+                    "inventory_item_id": item.id,
+                    "response": response_snapshot,
+                    "noop": True,
+                },
+            }
+            db.flush()
+            return item, response_snapshot
 
+        before_item_snapshot = snapshot_inventory_item(item)
+        before_food_version = int(food.row_version)
         old_expiry = item.expiry_date
         item.expiry_date = expiry_date
         item.expiry_alert_snoozed_until = None
@@ -476,7 +577,40 @@ def correct_inventory_expiry_date(
         )
         _flush_versioned_inventory(db)
         set_committed_value(item, "food", food)
-        return item
+        after_item_snapshot = snapshot_inventory_item(item)
+        record_operation_line(
+            db,
+            operation=ledger,
+            sequence=1,
+            entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+            entity_id=item.id,
+            change_type=InventoryOperationChangeType.UPDATE,
+            before_snapshot=before_item_snapshot,
+            after_snapshot=after_item_snapshot,
+            before_row_version=int(before_item_snapshot["row_version"]),
+            after_row_version=int(after_item_snapshot["row_version"]),
+        )
+        record_food_collection_guard(
+            db,
+            operation=ledger,
+            sequence=2,
+            food=food,
+            before_row_version=before_food_version,
+            after_row_version=int(food.row_version),
+        )
+        response_snapshot = jsonable_encoder(serialize_inventory_item(item))
+        final_summary = InventoryOperationDisplaySummary(
+            title="更正到期日",
+            description=f"{food.name} 到期日从 {old_label} 更正为 {expiry_date.isoformat()}",
+            adjusted_count=1,
+        )
+        ledger.status = InventoryOperationStatus.APPLIED
+        ledger.summary_json = {
+            **final_summary.model_dump(mode="json"),
+            "result_payload": {"inventory_item_id": item.id, "response": response_snapshot},
+        }
+        db.flush()
+        return item, response_snapshot
 
     if provisional.target_type != InventoryTargetType.INGREDIENT.value or provisional.ingredient_id is None:
         raise ValueError("库存批次不存在或不属于当前家庭")
@@ -511,14 +645,34 @@ def correct_inventory_expiry_date(
         and item.expiry_reviewed_by is None
     ):
         set_committed_value(item, "ingredient", ingredient)
-        return item
+        response_snapshot = jsonable_encoder(serialize_inventory_item(item))
+        noop_summary = InventoryOperationDisplaySummary(
+            title="更正到期日",
+            description=f"{ingredient.name} 到期日无变化",
+            adjusted_count=0,
+        )
+        ledger.status = InventoryOperationStatus.APPLIED
+        ledger.revertible_until = effective_now
+        ledger.summary_json = {
+            **noop_summary.model_dump(mode="json"),
+            "result_payload": {
+                "inventory_item_id": item.id,
+                "response": response_snapshot,
+                "noop": True,
+            },
+        }
+        db.flush()
+        return item, response_snapshot
 
+    before_item_snapshot = snapshot_inventory_item(item)
+    before_ingredient_version = int(ingredient.row_version)
     old_expiry = item.expiry_date
     item.expiry_date = expiry_date
     item.expiry_alert_snoozed_until = None
     item.expiry_reviewed_at = None
     item.expiry_reviewed_by = None
     item.updated_by = user_id
+    _flush_versioned_inventory(db, [item])
     bump_ingredient_collection(ingredient, user_id=user_id)
 
     old_label = old_expiry.isoformat() if old_expiry is not None else "未设置"
@@ -533,7 +687,98 @@ def correct_inventory_expiry_date(
     )
     _flush_versioned_inventory(db)
     set_committed_value(item, "ingredient", ingredient)
+    after_item_snapshot = snapshot_inventory_item(item)
+    record_operation_line(
+        db,
+        operation=ledger,
+        sequence=1,
+        entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+        entity_id=item.id,
+        change_type=InventoryOperationChangeType.UPDATE,
+        before_snapshot=before_item_snapshot,
+        after_snapshot=after_item_snapshot,
+        before_row_version=int(before_item_snapshot["row_version"]),
+        after_row_version=int(after_item_snapshot["row_version"]),
+    )
+    record_ingredient_collection_guard(
+        db,
+        operation=ledger,
+        sequence=2,
+        ingredient=ingredient,
+        before_row_version=before_ingredient_version,
+        after_row_version=int(ingredient.row_version),
+    )
+    response_snapshot = jsonable_encoder(serialize_inventory_item(item))
+    final_summary = InventoryOperationDisplaySummary(
+        title="更正到期日",
+        description=f"{ingredient.name} 到期日从 {old_label} 更正为 {expiry_date.isoformat()}",
+        adjusted_count=1,
+    )
+    ledger.status = InventoryOperationStatus.APPLIED
+    ledger.summary_json = {
+        **final_summary.model_dump(mode="json"),
+        "result_payload": {"inventory_item_id": item.id, "response": response_snapshot},
+    }
+    db.flush()
+    return item, response_snapshot
+
+
+def correct_inventory_expiry_date(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    actor_display_name: str,
+    inventory_item_id: str,
+    expiry_date: date,
+    expected_row_version: int,
+    client_request_id: str | None = None,
+    now: datetime | None = None,
+) -> InventoryItem:
+    item, _response = _correct_inventory_expiry_date_impl(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        actor_display_name=actor_display_name,
+        inventory_item_id=inventory_item_id,
+        expiry_date=expiry_date,
+        expected_row_version=expected_row_version,
+        client_request_id=client_request_id,
+        now=now,
+    )
+    if item is None:
+        raise InventoryConflictError(
+            "该请求对应的库存批次已不存在，请使用新的请求标识",
+            code="operation_target_missing",
+        )
     return item
+
+
+def correct_inventory_expiry_date_response(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    actor_display_name: str,
+    inventory_item_id: str,
+    expiry_date: date,
+    expected_row_version: int,
+    client_request_id: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    _item, response = _correct_inventory_expiry_date_impl(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        actor_display_name=actor_display_name,
+        inventory_item_id=inventory_item_id,
+        expiry_date=expiry_date,
+        expected_row_version=expected_row_version,
+        client_request_id=client_request_id,
+        now=now,
+        need_item=False,
+    )
+    return response
 
 
 def dispose_expired_inventory_items(
@@ -546,12 +791,66 @@ def dispose_expired_inventory_items(
     food_id: str | None = None,
     item_refs: Sequence[object],
     today: date,
+    client_request_id: str | None = None,
+    now: datetime | None = None,
 ) -> dict:
     if bool(ingredient_id) == bool(food_id):
         raise ValueError("ingredient_id 和 food_id 必须且只能提供一个")
 
+    submitted_ids = _submitted_item_ids(item_refs)
+    if not submitted_ids:
+        raise ValueError("库存批次不能为空")
+    if len(set(submitted_ids)) != len(submitted_ids):
+        raise ValueError("不能提交重复的库存批次")
+    expected_versions = _expected_versions(item_refs)
+    effective_now = now or utcnow()
+    effective_request_id = _effective_expiry_client_request_id("dispose-expired", client_request_id)
+    request_hash = canonical_request_hash(
+        {
+            "operation_type": InventoryOperationType.DISPOSE.value,
+            "action": "dispose_expired",
+            "ingredient_id": ingredient_id,
+            "food_id": food_id,
+            "items": [
+                {
+                    "inventory_item_id": item_id,
+                    "expected_row_version": expected_versions[item_id],
+                }
+                for item_id in sorted(submitted_ids)
+            ],
+        }
+    )
+    provisional_summary = InventoryOperationDisplaySummary(
+        title="销毁过期库存",
+        description=f"销毁 {len(submitted_ids)} 个过期批次",
+        adjusted_count=len(submitted_ids),
+    )
+    ledger, created = claim_inventory_operation(
+        db,
+        family_id=family_id,
+        actor_id=user_id,
+        operation_type=InventoryOperationType.DISPOSE,
+        client_request_id=effective_request_id,
+        request_hash=request_hash,
+        summary=provisional_summary,
+        applied_at=effective_now,
+    )
+    if not created:
+        if ledger.status == InventoryOperationStatus.REVERTED:
+            raise InventoryConflictError(
+                "该请求对应的库存变更已被撤销，请使用新的请求标识",
+                code="operation_reverted",
+            )
+        saved_payload = (ledger.summary_json or {}).get("result_payload")
+        if isinstance(saved_payload, dict):
+            return dict(saved_payload)
+        raise InventoryConflictError(
+            "该请求对应的库存变更记录不完整，请使用新的请求标识",
+            code="operation_target_missing",
+        )
+
     if food_id is not None:
-        food, items, all_food_batches = lock_and_validate_versioned_food_items(
+        food, items, _all_food_batches = lock_and_validate_versioned_food_items(
             db,
             family_id=family_id,
             food_id=food_id,
@@ -564,6 +863,8 @@ def dispose_expired_inventory_items(
             if expiry_date >= today:
                 raise ValueError("只能销毁已过期的库存批次")
 
+        before_food_version = int(food.row_version)
+        before_by_id = {item.id: snapshot_inventory_item(item) for item in items}
         disposed_item_ids: list[str] = []
         for item in items:
             item.disposed_quantity += remaining_quantity(item)
@@ -594,13 +895,50 @@ def dispose_expired_inventory_items(
             ),
         )
         _flush_versioned_inventory(db)
-        return {
+        sequence = 1
+        for item in sorted(items, key=lambda value: value.id):
+            before = before_by_id[item.id]
+            after = snapshot_inventory_item(item)
+            record_operation_line(
+                db,
+                operation=ledger,
+                sequence=sequence,
+                entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+                entity_id=item.id,
+                change_type=InventoryOperationChangeType.UPDATE,
+                before_snapshot=before,
+                after_snapshot=after,
+                before_row_version=int(before["row_version"]),
+                after_row_version=int(after["row_version"]),
+            )
+            sequence += 1
+        record_food_collection_guard(
+            db,
+            operation=ledger,
+            sequence=sequence,
+            food=food,
+            before_row_version=before_food_version,
+            after_row_version=int(food.row_version),
+        )
+        result = {
             "target_type": "food",
             "ingredient_id": None,
             "food_id": food.id,
             "disposed_item_ids": disposed_item_ids,
             "disposed_count": len(disposed_item_ids),
         }
+        final_summary = InventoryOperationDisplaySummary(
+            title="销毁过期库存",
+            description=f"销毁 {food.name} {len(disposed_item_ids)} 个过期批次",
+            adjusted_count=len(disposed_item_ids),
+        )
+        ledger.status = InventoryOperationStatus.APPLIED
+        ledger.summary_json = {
+            **final_summary.model_dump(mode="json"),
+            "result_payload": result,
+        }
+        db.flush()
+        return result
 
     assert ingredient_id is not None
     ingredient, items = lock_and_validate_versioned_items(
@@ -616,6 +954,8 @@ def dispose_expired_inventory_items(
         if expiry_date >= today:
             raise ValueError("只能销毁已过期的库存批次")
 
+    before_ingredient_version = int(ingredient.row_version)
+    before_by_id = {item.id: snapshot_inventory_item(item) for item in items}
     disposed_item_ids = []
     for item in items:
         dispose_inventory_quantity(
@@ -632,6 +972,7 @@ def dispose_expired_inventory_items(
         )
         disposed_item_ids.append(item.id)
 
+    _flush_versioned_inventory(db, items)
     bump_ingredient_collection(ingredient, user_id=user_id)
 
     log_activity(
@@ -648,13 +989,50 @@ def dispose_expired_inventory_items(
         ),
     )
     _flush_versioned_inventory(db)
-    return {
+    sequence = 1
+    for item in sorted(items, key=lambda value: value.id):
+        before = before_by_id[item.id]
+        after = snapshot_inventory_item(item)
+        record_operation_line(
+            db,
+            operation=ledger,
+            sequence=sequence,
+            entity_type=InventoryOperationEntityType.INVENTORY_ITEM,
+            entity_id=item.id,
+            change_type=InventoryOperationChangeType.UPDATE,
+            before_snapshot=before,
+            after_snapshot=after,
+            before_row_version=int(before["row_version"]),
+            after_row_version=int(after["row_version"]),
+        )
+        sequence += 1
+    record_ingredient_collection_guard(
+        db,
+        operation=ledger,
+        sequence=sequence,
+        ingredient=ingredient,
+        before_row_version=before_ingredient_version,
+        after_row_version=int(ingredient.row_version),
+    )
+    result = {
         "target_type": "ingredient",
         "ingredient_id": ingredient.id,
         "food_id": None,
         "disposed_item_ids": disposed_item_ids,
         "disposed_count": len(disposed_item_ids),
     }
+    final_summary = InventoryOperationDisplaySummary(
+        title="销毁过期库存",
+        description=f"销毁 {ingredient.name} {len(disposed_item_ids)} 个过期批次",
+        adjusted_count=len(disposed_item_ids),
+    )
+    ledger.status = InventoryOperationStatus.APPLIED
+    ledger.summary_json = {
+        **final_summary.model_dump(mode="json"),
+        "result_payload": result,
+    }
+    db.flush()
+    return result
 
 
 def snooze_state_expiry_alert(

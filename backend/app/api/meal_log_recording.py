@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -11,6 +12,7 @@ from app.core.enums import MealType
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
+from app.models.domain import AIOperation, MealLogRecordOperation
 from app.repos.meal_log_candidates import list_meal_log_candidates, serialize_meal_log_candidates
 from app.repos.meal_log_record_operations import MealRecordIdempotencyError
 from app.schemas.meal_recording import (
@@ -20,6 +22,8 @@ from app.schemas.meal_recording import (
     RecordMealResponse,
     RevertMealRecordResponse,
 )
+from app.services.ai_revert.coordinator import AIRevertCoordinator
+from app.services.ai_revert.errors import AIRevertError
 from app.services.meal_log_record_history import (
     MealRecordHistoryError,
     MealRecordHistoryNotFoundError,
@@ -110,6 +114,81 @@ def get_active_record_operations(
     )
 
 
+def _ai_op_owns_meal_record_operation(ai_op: AIOperation, operation_id: str) -> bool:
+    ctx = ai_op.revert_context_json
+    if isinstance(ctx, dict) and ctx.get("meal_log_record_operation_id") == operation_id:
+        return True
+    res = ai_op.result_json
+    if isinstance(res, dict):
+        op = res.get("operation")
+        if isinstance(op, dict) and op.get("id") == operation_id:
+            return True
+        if res.get("meal_log_record_operation_id") == operation_id:
+            return True
+    return False
+
+
+def _find_linked_ai_meal_operation(
+    db: Session,
+    *,
+    family_id: str,
+    operation_id: str,
+) -> AIOperation | None:
+    """Unlocked discovery of any AI operation owning this MealLogRecordOperation."""
+    client_request_id = db.scalar(
+        select(MealLogRecordOperation.client_request_id).where(
+            MealLogRecordOperation.family_id == family_id,
+            MealLogRecordOperation.id == operation_id,
+        )
+    )
+    if client_request_id:
+        fast = db.scalar(
+            select(AIOperation).where(
+                AIOperation.family_id == family_id,
+                AIOperation.idempotency_key == client_request_id,
+            )
+        )
+        if fast is not None and _ai_op_owns_meal_record_operation(fast, operation_id):
+            return fast
+
+    candidates = db.scalars(
+        select(AIOperation)
+        .where(
+            AIOperation.family_id == family_id,
+            AIOperation.revert_adapter_key == "meal_log.simple_create.v1",
+        )
+        .order_by(AIOperation.created_at.desc(), AIOperation.id.desc())
+    )
+    for ai_op in candidates:
+        if _ai_op_owns_meal_record_operation(ai_op, operation_id):
+            return ai_op
+    return None
+
+
+def _raise_mapped_meal_ai_revert_error(db: Session, exc: AIRevertError) -> None:
+    if exc.permanent_block:
+        commit_session(db)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "meal_record_target_changed", "message": exc.message},
+        ) from exc
+    db.rollback()
+    if exc.code == "revert_forbidden":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "meal_record_revert_forbidden", "message": "只有操作者或家庭管理员可以撤销"},
+        ) from exc
+    if exc.code == "revert_expired":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "meal_record_revert_expired", "message": "撤销时限已过，无法撤销"},
+        ) from exc
+    raise HTTPException(
+        status_code=exc.status_code,
+        detail={"code": exc.code, "message": exc.message},
+    ) from exc
+
+
 @router.post(
     "/api/meal-logs/record-operations/{operation_id}/revert",
     response_model=RevertMealRecordResponse,
@@ -120,14 +199,100 @@ def post_revert_record_operation(
     db: Session = Depends(get_db),
 ) -> RevertMealRecordResponse:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    user_role = membership.role
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    now = utcnow()
+    linked_ai_op = _find_linked_ai_meal_operation(
+        db,
+        family_id=family_id,
+        operation_id=operation_id,
+    )
+    if linked_ai_op is not None:
+        linked_ai_op_id = linked_ai_op.id
+        revert_request_id = (
+            linked_ai_op.revert_request_id
+            if (linked_ai_op.status == "reverted" or linked_ai_op.revert_blocked_code)
+            and linked_ai_op.revert_request_id
+            else f"meal-record-op-revert:{operation_id}"
+        )
+        if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+            db.rollback()
+        try:
+            AIRevertCoordinator.revert(
+                db,
+                family_id=family_id,
+                actor_user_id=user_id,
+                actor_role=user_role,
+                operation_id=linked_ai_op_id,
+                client_request_id=revert_request_id,
+                now=now,
+            )
+        except AIRevertError as exc:
+            if exc.code == "operation_not_revertible" and not exc.permanent_block:
+                db.rollback()
+                latest_ai_op = db.scalar(
+                    select(AIOperation).where(
+                        AIOperation.family_id == family_id,
+                        AIOperation.id == linked_ai_op_id,
+                    )
+                )
+                if (
+                    latest_ai_op is not None
+                    and latest_ai_op.status == "reverted"
+                    and not latest_ai_op.revert_blocked_code
+                    and latest_ai_op.revert_request_id
+                    and latest_ai_op.revert_request_id != revert_request_id
+                ):
+                    latest_req_id = latest_ai_op.revert_request_id
+                    db.rollback()
+                    try:
+                        AIRevertCoordinator.revert(
+                            db,
+                            family_id=family_id,
+                            actor_user_id=user_id,
+                            actor_role=user_role,
+                            operation_id=linked_ai_op_id,
+                            client_request_id=latest_req_id,
+                            now=now,
+                        )
+                    except AIRevertError as retry_exc:
+                        _raise_mapped_meal_ai_revert_error(db, retry_exc)
+                else:
+                    _raise_mapped_meal_ai_revert_error(db, exc)
+            else:
+                _raise_mapped_meal_ai_revert_error(db, exc)
+
+        commit_session(db)
+        committed_ai_op = db.scalar(
+            select(AIOperation).where(
+                AIOperation.family_id == family_id,
+                AIOperation.id == linked_ai_op_id,
+            )
+        )
+        stored_revert = (
+            (committed_ai_op.revert_result_json or {}).get("result_json")
+            if committed_ai_op is not None
+            else None
+        )
+        if isinstance(stored_revert, dict):
+            return RevertMealRecordResponse.model_validate(stored_revert)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "operation_not_revertible", "message": "操作撤销结果不可用"},
+        )
+
     try:
         result = revert_record_operation(
             db,
-            family_id=membership.family_id,
-            actor_user_id=user.id,
-            user_role=membership.role,
+            family_id=family_id,
+            actor_user_id=user_id,
+            user_role=user_role,
             operation_id=operation_id,
-            now=utcnow(),
+            now=now,
+            require_pristine_target=True,
         )
         commit_session(db)
         return result
@@ -161,14 +326,18 @@ def post_record_meal(
     db: Session = Depends(get_db),
 ) -> RecordMealResponse:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     meal_log_id_for_conflict: str | None = (
         payload.target.meal_log_id if payload.target.kind == "existing" else None
     )
     try:
         result = record_meal(
             db,
-            family_id=membership.family_id,
-            actor_user_id=user.id,
+            family_id=family_id,
+            actor_user_id=user_id,
             request=payload,
             now=utcnow(),
         )
@@ -222,7 +391,7 @@ def post_record_meal(
         db.rollback()
         _raise_meal_log_conflict(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             meal_log_id=meal_log_id_for_conflict,
             exc=exc,
         )
@@ -254,7 +423,7 @@ def post_record_meal(
             status_code=status.HTTP_409_CONFLICT,
             detail=build_meal_log_conflict_detail(
                 db,
-                family_id=membership.family_id,
+                family_id=family_id,
                 meal_log_id=meal_log_id_for_conflict,
                 code=MEAL_LOG_STALE_CODE,
                 recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,

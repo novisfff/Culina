@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
 from app.core.enums import FoodType, MealType
+from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, MealLog, Recipe
@@ -38,11 +39,11 @@ from app.services.food_writes import (
     set_food_favorite as set_food_favorite_record,
     update_food as update_food_record,
 )
-from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.inventory_operation_locking import InventoryTargetNotFoundError
 from app.services.inventory_operations import (
-    consume_food_inventory,
-    create_food_inventory_batch,
-    dispose_food_inventory_quantity,
+    consume_food_inventory_with_ledger,
+    dispose_food_inventory_with_ledger,
+    restock_food_inventory_with_ledger,
 )
 from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError, conflict_detail, require_expected_version
 from app.services.ingredient_units import UnitConversionError
@@ -709,17 +710,6 @@ def update_food_favorite(
     return serialize_food(food, media_map, stock_summary=stock_summary)
 
 
-def _require_food_for_stock(db: Session, *, family_id: str, food_id: str) -> Food:
-    try:
-        return lock_inventory_targets(
-            db,
-            family_id=family_id,
-            food_ids=[food_id],
-        ).foods[food_id]
-    except (InventoryTargetNotFoundError, KeyError):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found")
-
-
 @router.post("/api/foods/{food_id}/stock/restock", response_model=FoodStockChangeOut)
 def restock_food_stock(
     food_id: str,
@@ -732,14 +722,13 @@ def restock_food_stock(
     family_id = membership.family_id
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
-    food = _require_food_for_stock(db, family_id=family_id, food_id=food_id)
-    _require_expected_food_version(food, payload.expected_row_version)
     try:
-        create_food_inventory_batch(
+        response_payload, _ledger = restock_food_inventory_with_ledger(
             db,
             family_id=family_id,
             user_id=user_id,
-            food=food,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
             purchase_date=today_for_family(family_id),
@@ -747,14 +736,20 @@ def restock_food_stock(
             purchase_source=payload.purchase_source,
             storage_location=payload.storage_location,
             notes=payload.note,
-            already_locked=True,
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
-    return serialize_food(food, media_map, stock_summary=stock_summary)
+    return response_payload
 
 
 @router.post("/api/foods/{food_id}/stock/consume", response_model=FoodStockChangeOut)
@@ -769,26 +764,31 @@ def consume_food_stock(
     family_id = membership.family_id
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
-    food = _require_food_for_stock(db, family_id=family_id, food_id=food_id)
-    _require_expected_food_version(food, payload.expected_row_version)
     try:
-        consume_food_inventory(
+        response_payload, _ledger = consume_food_inventory_with_ledger(
             db,
             family_id=family_id,
             user_id=user_id,
-            food=food,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
             today=today_for_family(family_id),
             note=payload.note,
-            already_locked=True,
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
-    return serialize_food(food, media_map, stock_summary=stock_summary)
+    return response_payload
 
 
 @router.post("/api/foods/{food_id}/stock/dispose", response_model=FoodStockChangeOut)
@@ -803,23 +803,28 @@ def dispose_food_stock(
     family_id = membership.family_id
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
-    food = _require_food_for_stock(db, family_id=family_id, food_id=food_id)
-    _require_expected_food_version(food, payload.expected_row_version)
     try:
-        dispose_food_inventory_quantity(
+        response_payload, _ledger = dispose_food_inventory_with_ledger(
             db,
             family_id=family_id,
             user_id=user_id,
-            food=food,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
             reason=payload.reason,
             today=today_for_family(family_id),
-            already_locked=True,
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
-    return serialize_food(food, media_map, stock_summary=stock_summary)
+    return response_payload

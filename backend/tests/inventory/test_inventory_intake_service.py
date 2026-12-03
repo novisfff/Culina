@@ -787,7 +787,7 @@ def test_direct_exact_ingredient_creates_batch_without_shopping_change(context: 
         request=request,
     )
     assert [item.result for item in result.items] == ["direct_stocked"]
-    assert result.revertible_until - result.applied_at == timedelta(minutes=15)
+    assert result.revertible_until - result.applied_at == timedelta(hours=1)
     assert result.items[0].inventory_item_id
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).done is False
     assert context.db.get(ShoppingListItem, context.egg_shopping.id).quantity == Decimal("6")

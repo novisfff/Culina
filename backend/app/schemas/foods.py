@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.enums import FoodType, InventoryConfirmationSource, MealType
 from app.schemas.ingredients import IngredientUnitConversion
@@ -61,6 +61,19 @@ class FoodStockChangeRequest(BaseModel):
     note: str = Field(default="", max_length=255)
     reason: str = Field(default="", max_length=255)
     expected_row_version: int = Field(ge=1)
+    client_request_id: str | None = Field(default=None, min_length=1, max_length=120)
+
+    @field_validator("client_request_id")
+    @classmethod
+    def _validate_client_request_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("client_request_id 不能为空")
+        if len(cleaned) > 120:
+            raise ValueError("client_request_id 不能超过 120 个字符")
+        return cleaned
 
 
 class FoodStockChangeOut(FoodOut):

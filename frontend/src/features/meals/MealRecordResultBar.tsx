@@ -132,7 +132,8 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
   const restoredMealPhoto =
     result.previewMedia && !foodCoverIds.has(result.previewMedia.id) ? result.previewMedia : null;
   const mealPhoto = result.mealLog?.photos[0] ?? restoredMealPhoto;
-  const canUndo = result.canRevert && remainingMs > 0;
+  const isExpired = remainingMs < 0 || result.revertBlockedReason === 'expired';
+  const canUndo = result.canRevert && !isExpired;
   const showRating = result.canRate && result.mealLog != null && result.rowVersion != null;
 
   return (
@@ -158,8 +159,10 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
         <span>{foodNames}</span>
         {canUndo ? (
           <small>还可撤销 {formatCountdown(remainingMs)}</small>
-        ) : (
+        ) : isExpired ? (
           <small>已超过可撤销时间</small>
+        ) : (
+          <small>餐食或关联库存已变化，无法撤销</small>
         )}
       </div>
       <div className="meal-record-result-actions">

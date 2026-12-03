@@ -38,7 +38,7 @@ export function isOperationStillRevertible(
   if (!operation.can_revert) return false;
   const until = Date.parse(operation.revertible_until);
   if (Number.isNaN(until)) return false;
-  return until > nowMs;
+  return until >= nowMs;
 }
 
 export function selectRecentBannerOperation(
@@ -65,7 +65,49 @@ export function selectRecentBannerOperationWithOverride(
 }
 
 export function operationTypeLabel(operationType: InventoryOperationResult['operation_type']) {
-  return operationType === 'shopping_intake' ? '本次购买已记录' : '本次盘点已完成';
+  switch (operationType) {
+    case 'shopping_intake':
+      return '本次购买已记录';
+    case 'reconciliation':
+      return '本次盘点已完成';
+    case 'consume':
+      return '消耗库存';
+    case 'dispose':
+      return '销毁库存';
+    case 'batch_create':
+      return '新增库存批次';
+    case 'restock':
+      return '补充食物库存';
+    case 'expiry_adjust':
+      return '更正到期日';
+    case 'adjustment':
+      return '库存变更';
+    default:
+      return '库存变更';
+  }
+}
+
+export function operationTypeEyebrow(operationType: InventoryOperationResult['operation_type']) {
+  switch (operationType) {
+    case 'shopping_intake':
+      return '购买记录';
+    case 'reconciliation':
+      return '快速盘点';
+    case 'consume':
+      return '消耗库存';
+    case 'dispose':
+      return '销毁库存';
+    case 'batch_create':
+      return '录入批次';
+    case 'restock':
+      return '食物补货';
+    case 'expiry_adjust':
+      return '更正到期日';
+    case 'adjustment':
+      return '库存变更';
+    default:
+      return '库存变更';
+  }
 }
 
 export function InventoryOperationBanner(props: InventoryOperationBannerProps) {

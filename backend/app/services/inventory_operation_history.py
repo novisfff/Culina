@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any
@@ -52,6 +52,7 @@ from app.services.inventory_versions import (
     bump_food_collection,
     bump_ingredient_collection,
 )
+from app.services.revert_window import DOMAIN_REVERT_WINDOW
 from app.services.search.jobs import enqueue_search_index_job
 
 
@@ -267,7 +268,7 @@ def start_operation(
     if operation.applied_at is None:
         operation.applied_at = utcnow()
     if operation.revertible_until is None:
-        operation.revertible_until = operation.applied_at + timedelta(minutes=15)
+        operation.revertible_until = operation.applied_at + DOMAIN_REVERT_WINDOW
     if operation.status is None:
         operation.status = InventoryOperationStatus.APPLIED
     if not operation.summary_json:
@@ -353,6 +354,7 @@ def record_food_collection_guard(
     food: Food,
     before_row_version: int,
     after_row_version: int,
+    extra_metadata: dict[str, object] | None = None,
 ) -> InventoryOperationLine:
     """Record exactly one parent collection-version guard for a Food."""
     before_snapshot = {
@@ -365,6 +367,9 @@ def record_food_collection_guard(
         "family_id": food.family_id,
         "row_version": int(after_row_version),
     }
+    metadata: dict[str, object] = {"role": "collection_version_guard"}
+    if extra_metadata:
+        metadata.update(extra_metadata)
     return record_operation_line(
         db,
         operation=operation,
@@ -376,14 +381,38 @@ def record_food_collection_guard(
         after_snapshot=after_snapshot,
         before_row_version=before_row_version,
         after_row_version=after_row_version,
-        change_metadata={"role": "collection_version_guard"},
+        change_metadata=metadata,
     )
+
+
+_OPERATION_DEFAULT_TITLES: dict[InventoryOperationType, str] = {
+    InventoryOperationType.RECONCILIATION: "完成了一次库存盘点",
+    InventoryOperationType.SHOPPING_INTAKE: "登记了本次购买",
+    InventoryOperationType.CONSUME: "消耗库存",
+    InventoryOperationType.DISPOSE: "销毁库存",
+    InventoryOperationType.BATCH_CREATE: "新增库存批次",
+    InventoryOperationType.RESTOCK: "补充食物库存",
+    InventoryOperationType.EXPIRY_ADJUST: "更正到期日",
+    InventoryOperationType.ADJUSTMENT: "库存变更",
+}
+
+
+def _default_operation_title(operation_type: InventoryOperationType | str) -> str:
+    try:
+        resolved = (
+            operation_type
+            if isinstance(operation_type, InventoryOperationType)
+            else InventoryOperationType(str(operation_type))
+        )
+    except ValueError:
+        return "库存操作"
+    return _OPERATION_DEFAULT_TITLES.get(resolved, "库存操作")
 
 
 def _summary_from_operation(operation: InventoryOperation) -> InventoryOperationDisplaySummary:
     summary_data = operation.summary_json or {}
     return InventoryOperationDisplaySummary(
-        title=str(summary_data.get("title") or "库存操作"),
+        title=str(summary_data.get("title") or _default_operation_title(operation.operation_type)),
         description=str(summary_data.get("description") or ""),
         confirmed_count=int(summary_data.get("confirmed_count") or 0),
         adjusted_count=int(summary_data.get("adjusted_count") or 0),
@@ -406,6 +435,14 @@ def operation_has_retired_legacy_food_stock_line(
     )
 
 
+def _is_noop_operation(operation: InventoryOperation) -> bool:
+    summary_data = operation.summary_json or {}
+    if not isinstance(summary_data, dict):
+        return False
+    result_payload = summary_data.get("result_payload")
+    return isinstance(result_payload, dict) and bool(result_payload.get("noop"))
+
+
 def compute_can_revert(
     operation: InventoryOperation,
     *,
@@ -417,7 +454,7 @@ def compute_can_revert(
     """Whether the requesting member may currently request a whole-operation revert."""
     if operation.status != InventoryOperationStatus.APPLIED:
         return False
-    if has_retired_legacy_food_stock:
+    if has_retired_legacy_food_stock or _is_noop_operation(operation):
         return False
     deadline = _as_aware(operation.revertible_until)
     current = _as_aware(now) or now
@@ -481,10 +518,36 @@ def _line_description(line: InventoryOperationLine) -> str:
             return f"新增批次 {_format_qty(after.get('quantity'), after.get('unit'))}"
         if change == InventoryOperationChangeType.DELETE:
             return "删除批次"
+        unit = after.get("unit") or before.get("unit")
         before_qty = _format_qty(before.get("quantity"), before.get("unit") or after.get("unit"))
         after_qty = _format_qty(after.get("quantity"), after.get("unit") or before.get("unit"))
         if before_qty != after_qty:
             return f"数量从 {before_qty} 调整为 {after_qty}"
+        before_consumed = _parse_decimal(before.get("consumed_quantity")) or Decimal("0")
+        after_consumed = _parse_decimal(after.get("consumed_quantity")) or Decimal("0")
+        before_disposed = _parse_decimal(before.get("disposed_quantity")) or Decimal("0")
+        after_disposed = _parse_decimal(after.get("disposed_quantity")) or Decimal("0")
+        consumed_delta = after_consumed - before_consumed
+        disposed_delta = after_disposed - before_disposed
+        after_total = _parse_decimal(after.get("quantity"))
+        after_remaining = (
+            max(Decimal("0"), after_total - after_consumed - after_disposed)
+            if after_total is not None
+            else None
+        )
+        if consumed_delta > 0 and disposed_delta > 0:
+            return (
+                f"消耗 {_format_qty(consumed_delta, unit)}、销毁 {_format_qty(disposed_delta, unit)}，"
+                f"剩余 {_format_qty(after_remaining, unit)}"
+            )
+        if consumed_delta > 0:
+            return f"消耗 {_format_qty(consumed_delta, unit)}，剩余 {_format_qty(after_remaining, unit)}"
+        if disposed_delta > 0:
+            return f"销毁 {_format_qty(disposed_delta, unit)}，剩余 {_format_qty(after_remaining, unit)}"
+        before_expiry = before.get("expiry_date")
+        after_expiry = after.get("expiry_date")
+        if before_expiry != after_expiry:
+            return f"到期日从 {before_expiry or '未设置'} 更正为 {after_expiry or '未设置'}"
         action = metadata.get("action")
         if action == "confirm_all" or action == "confirm_observed":
             return "确认批次仍在"
@@ -733,6 +796,24 @@ def _serialize_result(
     )
 
 
+def serialize_inventory_operation_result(
+    operation: InventoryOperation,
+    *,
+    user_id: str,
+    user_role: UserRole,
+    now: datetime,
+    has_retired_legacy_food_stock: bool = False,
+) -> InventoryOperationResult:
+    """Serialize an already-loaded InventoryOperation into InventoryOperationResult."""
+    return _serialize_result(
+        operation,
+        user_id=user_id,
+        user_role=user_role,
+        now=now,
+        has_retired_legacy_food_stock=has_retired_legacy_food_stock,
+    )
+
+
 def list_inventory_operations(
     db: Session,
     *,
@@ -744,7 +825,8 @@ def list_inventory_operations(
 ) -> list[InventoryOperationSummaryOut]:
     if limit < 1 or limit > 50:
         raise ValueError("limit 必须在 1 到 50 之间")
-    operations = list_family_operations(db, family_id=family_id, limit=limit)
+    raw_operations = list_family_operations(db, family_id=family_id, limit=min(100, limit * 2))
+    operations = [op for op in raw_operations if not _is_noop_operation(op)][:limit]
     names = _actor_display_names(db, {operation.actor_id for operation in operations})
     retired_op_ids: set[str] = set()
     op_ids = [operation.id for operation in operations]
@@ -987,15 +1069,17 @@ def revert_inventory_operation(
     if operation is None:
         raise InventoryOperationNotFoundError("库存操作不存在")
 
-    # Idempotent replay.
+    # Actor/Owner authorization must happen before REVERTED idempotent replay so
+    # unauthorized members never learn whether an operation was already reverted.
+    if operation.actor_id != user_id and user_role != UserRole.OWNER:
+        raise InventoryOperationPermissionError("只有操作者或家庭管理员可以撤销")
+
+    # Idempotent replay (authorized actor/Owner only; deadline skipped for network retry).
     if operation.status == InventoryOperationStatus.REVERTED:
         return _serialize_result(operation, user_id=user_id, user_role=user_role, now=now)
 
     if operation.status != InventoryOperationStatus.APPLIED:
         raise _conflict("operation_not_revertible", "该操作当前不可撤销")
-
-    if operation.actor_id != user_id and user_role != UserRole.OWNER:
-        raise InventoryOperationPermissionError("只有操作者或家庭管理员可以撤销")
 
     deadline = _as_aware(operation.revertible_until)
     current = _as_aware(now) or now
@@ -1157,6 +1241,14 @@ def revert_inventory_operation(
             food = locked.foods.get(entity_id)
             if _is_collection_guard(line):
                 assert food is not None
+                before_profile = (line.change_metadata or {}).get("before_profile")
+                if isinstance(before_profile, dict):
+                    if "default_unit" in before_profile:
+                        food.default_unit = str(before_profile["default_unit"] or "")
+                    if "default_storage" in before_profile:
+                        food.default_storage = str(before_profile["default_storage"] or "")
+                    if "purchase_source" in before_profile:
+                        food.purchase_source = str(before_profile["purchase_source"] or "")
                 guarded_food_ids.add(food.id)
                 food_ids_to_reindex.add(food.id)
                 continue
@@ -1221,7 +1313,12 @@ def revert_inventory_operation(
             summary="撤销一次库存盘点",
         )
     else:
-        activity_summary = "撤销了刚才的库存操作"
+        op_title = _default_operation_title(operation.operation_type)
+        activity_summary = (
+            f"撤销了{op_title}：{summary.description}"
+            if summary.description
+            else f"撤销了{op_title}"
+        )
         highlight = None
 
     log_activity(

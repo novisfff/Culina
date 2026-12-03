@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -8,17 +9,23 @@ from app.core.deps import get_current_auth
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
+from app.models.domain import AIOperation, InventoryOperation
+from app.repos.inventory_operations import get_family_operation_with_lines
 from app.schemas.inventory_operations import (
     InventoryOperationDetailOut,
     InventoryOperationResult,
     InventoryOperationSummaryOut,
 )
+from app.services.ai_revert.coordinator import AIRevertCoordinator
+from app.services.ai_revert.errors import AIRevertError
 from app.services.inventory_operation_history import (
     InventoryOperationNotFoundError,
     InventoryOperationPermissionError,
     get_inventory_operation_detail,
     list_inventory_operations,
+    operation_has_retired_legacy_food_stock_line,
     revert_inventory_operation,
+    serialize_inventory_operation_result,
 )
 from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError, conflict_detail
 
@@ -95,6 +102,86 @@ def get_inventory_operation(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
+def _ai_op_owns_inventory_operation(ai_op: AIOperation, operation_id: str) -> bool:
+    ctx = ai_op.revert_context_json
+    if isinstance(ctx, dict) and ctx.get("inventory_operation_id") == operation_id:
+        return True
+    res = ai_op.result_json
+    if isinstance(res, dict) and (
+        res.get("operation_id") == operation_id
+        or res.get("inventory_operation_id") == operation_id
+    ):
+        return True
+    return False
+
+
+def _find_linked_ai_operation(
+    db: Session,
+    *,
+    family_id: str,
+    operation_id: str,
+) -> AIOperation | None:
+    """Unlocked discovery of any AI operation owning this InventoryOperation.
+
+    Matches both direct inventory commits (idempotency_key == client_request_id)
+    and AI inventory intake commits (client_request_id == 'ai-inventory-intake-*')
+    as well as already-reverted or permanently blocked AI operations so REST
+    inventory revert can never bypass AIRevertCoordinator or diverge ledgers.
+    """
+    client_request_id = db.scalar(
+        select(InventoryOperation.client_request_id).where(
+            InventoryOperation.family_id == family_id,
+            InventoryOperation.id == operation_id,
+        )
+    )
+    if client_request_id:
+        fast = db.scalar(
+            select(AIOperation).where(
+                AIOperation.family_id == family_id,
+                AIOperation.idempotency_key == client_request_id,
+            )
+        )
+        if fast is not None and _ai_op_owns_inventory_operation(fast, operation_id):
+            return fast
+
+    candidates = db.scalars(
+        select(AIOperation)
+        .where(
+            AIOperation.family_id == family_id,
+            AIOperation.revert_adapter_key == "inventory.operation_ref.v1",
+        )
+        .order_by(AIOperation.created_at.desc(), AIOperation.id.desc())
+    )
+    for ai_op in candidates:
+        if _ai_op_owns_inventory_operation(ai_op, operation_id):
+            return ai_op
+    return None
+
+
+def _raise_mapped_ai_revert_error(db: Session, exc: AIRevertError) -> None:
+    if exc.permanent_block:
+        _commit_operation_session(db)
+        raise _http_conflict(
+            InventoryConflictError(
+                exc.message,
+                code="operation_modified_after_apply",
+            )
+        ) from exc
+    db.rollback()
+    if exc.code == "revert_forbidden":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="只有操作者或家庭管理员可以撤销",
+        ) from exc
+    if exc.code == "revert_expired":
+        raise _http_conflict(
+            InventoryConflictError("撤销时限已过，无法撤销", code="operation_expired")
+        ) from exc
+    raise _http_conflict(
+        InventoryConflictError(exc.message, code=exc.code)
+    ) from exc
+
+
 @router.post("/api/inventory/operations/{operation_id}/revert", response_model=InventoryOperationResult)
 def post_inventory_operation_revert(
     operation_id: str,
@@ -102,14 +189,101 @@ def post_inventory_operation_revert(
     db: Session = Depends(get_db),
 ) -> InventoryOperationResult:
     user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    user_role = membership.role
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    now = utcnow()
+    linked_ai_op = _find_linked_ai_operation(
+        db,
+        family_id=family_id,
+        operation_id=operation_id,
+    )
+    if linked_ai_op is not None:
+        linked_ai_op_id = linked_ai_op.id
+        revert_request_id = (
+            linked_ai_op.revert_request_id
+            if (linked_ai_op.status == "reverted" or linked_ai_op.revert_blocked_code)
+            and linked_ai_op.revert_request_id
+            else f"inventory-op-revert:{operation_id}"
+        )
+        # Clear unlocked discovery snapshot before AIRevertCoordinator locks in canonical order.
+        if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+            db.rollback()
+        try:
+            AIRevertCoordinator.revert(
+                db,
+                family_id=family_id,
+                actor_user_id=user_id,
+                actor_role=user_role,
+                operation_id=linked_ai_op_id,
+                client_request_id=revert_request_id,
+                now=now,
+            )
+        except AIRevertError as exc:
+            # Handle race where /api/ai/operations/{id}/revert concurrently completed
+            # the revert with a different revert_request_id: replay via AIRevertCoordinator
+            # (which still enforces actor authorization) rather than falling through.
+            if exc.code == "operation_not_revertible" and not exc.permanent_block:
+                db.rollback()
+                latest_ai_op = db.scalar(
+                    select(AIOperation).where(
+                        AIOperation.family_id == family_id,
+                        AIOperation.id == linked_ai_op_id,
+                    )
+                )
+                if (
+                    latest_ai_op is not None
+                    and latest_ai_op.status == "reverted"
+                    and not latest_ai_op.revert_blocked_code
+                    and latest_ai_op.revert_request_id
+                    and latest_ai_op.revert_request_id != revert_request_id
+                ):
+                    latest_req_id = latest_ai_op.revert_request_id
+                    db.rollback()
+                    try:
+                        AIRevertCoordinator.revert(
+                            db,
+                            family_id=family_id,
+                            actor_user_id=user_id,
+                            actor_role=user_role,
+                            operation_id=linked_ai_op_id,
+                            client_request_id=latest_req_id,
+                            now=now,
+                        )
+                    except AIRevertError as retry_exc:
+                        _raise_mapped_ai_revert_error(db, retry_exc)
+                else:
+                    _raise_mapped_ai_revert_error(db, exc)
+            else:
+                _raise_mapped_ai_revert_error(db, exc)
+
+        _commit_operation_session(db)
+        reloaded = get_family_operation_with_lines(
+            db,
+            family_id=family_id,
+            operation_id=operation_id,
+            for_update=False,
+        )
+        if reloaded is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="库存操作不存在")
+        return serialize_inventory_operation_result(
+            reloaded,
+            user_id=user_id,
+            user_role=user_role,
+            now=now,
+            has_retired_legacy_food_stock=operation_has_retired_legacy_food_stock_line(reloaded.lines),
+        )
+
     try:
         result = revert_inventory_operation(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            user_role=membership.role,
+            family_id=family_id,
+            user_id=user_id,
+            user_role=user_role,
             operation_id=operation_id,
-            now=utcnow(),
+            now=now,
         )
     except InventoryOperationNotFoundError as exc:
         db.rollback()

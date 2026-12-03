@@ -38,6 +38,7 @@ from app.services.inventory_operation_locking import (
     LockedInventoryTargets,
     lock_inventory_targets,
 )
+from app.services.inventory_operation_history import canonical_request_hash
 from app.services.inventory_operations import (
     apply_inventory_quantity_operations,
     consume_food_inventory,
@@ -404,6 +405,12 @@ def execute_inventory_operation_draft(
                 code=exc.code,
                 recovery_hint=IDEMPOTENCY_KEY_REUSED_RECOVERY_HINT,
             ) from exc
+        if exc.code == "operation_reverted":
+            raise AIConflictError(
+                exc.message,
+                code=exc.code,
+                recovery_hint=IDEMPOTENCY_KEY_REUSED_RECOVERY_HINT,
+            ) from exc
         raise AIConflictError(STALE_INVENTORY_DETAIL) from exc
     except StaleDataError as exc:
         raise AIConflictError(STALE_INVENTORY_DETAIL) from exc
@@ -426,10 +433,9 @@ def execute_inventory_operation_draft_with_ledger(
         for item in operations or []
         if isinstance(item, dict)
     }
-    # Mixed consume/dispose is a composite inventory mutation. Preserve the
-    # existing confirmed behavior but do not pretend one typed ledger can
-    # represent both operation kinds.
-    if len(actions) != 1 or not actions <= {"consume", "dispose"}:
+    # Mixed consume/dispose batches are recorded under InventoryOperationType.ADJUSTMENT
+    # in one atomic snapshot ledger; only non-consume/dispose payloads fall back.
+    if not actions or not actions <= {"consume", "dispose"}:
         business_entity, entity_ids = execute_inventory_operation_draft(
             db,
             family_id=family_id,
@@ -488,6 +494,8 @@ def execute_inventory_operation_draft_with_ledger(
                 family_id=family_id,
                 operations=operations,
             ),
+            reject_reverted_replay=True,
+            request_hash_override=canonical_request_hash({"ai_inventory_draft_operations": operations}),
         )
         result_payload = ledger.summary_json.get("result_payload") or {"operations": []}
         results = [item for item in result_payload.get("operations") or [] if isinstance(item, dict)]
@@ -507,6 +515,12 @@ def execute_inventory_operation_draft_with_ledger(
         raise ValueError(str(exc)) from exc
     except InventoryConflictError as exc:
         if exc.code == IDEMPOTENCY_KEY_REUSED_CODE:
+            raise AIConflictError(
+                exc.message,
+                code=exc.code,
+                recovery_hint=IDEMPOTENCY_KEY_REUSED_RECOVERY_HINT,
+            ) from exc
+        if exc.code == "operation_reverted":
             raise AIConflictError(
                 exc.message,
                 code=exc.code,

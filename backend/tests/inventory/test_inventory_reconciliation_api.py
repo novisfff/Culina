@@ -533,7 +533,7 @@ def test_confirm_all_exact_and_food_confirm(recon_api_context: ReconApiContext) 
     assert (
         datetime.fromisoformat(body["revertible_until"])
         - datetime.fromisoformat(body["applied_at"])
-        == timedelta(minutes=15)
+        == timedelta(hours=1)
     )
 
     with recon_api_context.SessionLocal() as db:

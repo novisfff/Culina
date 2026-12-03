@@ -300,14 +300,17 @@ def test_record_append_versus_revert_no_deadlock(mysql_concurrency_context: dict
 
     results = _run_barriered([append_worker, revert_worker])
     by_name = {item["name"]: item for item in results}
-    assert by_name["append"]["status_code"] in {200, 409}, results
-    assert by_name["revert"]["status_code"] == 200, results
+    append_status = by_name["append"]["status_code"]
+    revert_status = by_name["revert"]["status_code"]
+    # Exactly one serializable winner:
+    # - If revert committed first: revert=200, append=409 (stale row_version), op=reverted.
+    # - If append committed first: append=200, revert=409 (meal_record_dependency_exists), op=applied.
+    assert (append_status, revert_status) in {(409, 200), (200, 409)}, results
 
     with ctx["SessionLocal"]() as db:
         meal_row = db.get(MealLog, meal_id)
         assert meal_row is not None
         entries = list(db.scalars(select(MealLogFood).where(MealLogFood.meal_log_id == meal_id)))
-        # Base entry must remain; append effect entries removed; concurrent append may or may not land.
         food_ids = {entry.food_id for entry in entries}
         assert ctx["food_id"] in food_ids
         # Every remaining entry Food must exist.
@@ -315,10 +318,14 @@ def test_record_append_versus_revert_no_deadlock(mysql_concurrency_context: dict
             assert db.get(Food, entry.food_id) is not None
         op = db.get(MealLogRecordOperation, operation_id)
         assert op is not None
-        assert op.status.value == "reverted" or str(op.status) == "reverted"
-        # Created Food may be deleted only if unused; if concurrent append reused it (it doesn't),
-        # remaining entries must not reference a missing Food.
-        if created_food_id in food_ids:
+        if revert_status == 200:
+            assert op.status.value == "reverted" or str(op.status) == "reverted"
+            assert created_food_id not in food_ids
+        else:
+            assert by_name["revert"]["body"]["detail"]["code"] == "meal_record_dependency_exists"
+            assert op.status.value == "applied" or str(op.status) == "applied"
+            assert "food-meal-mysql-extra" in food_ids
+            assert created_food_id in food_ids
             assert db.get(Food, created_food_id) is not None
 
 
