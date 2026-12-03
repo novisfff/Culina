@@ -13,7 +13,6 @@ class RunnerRuntimeContext:
     provider: Any
     service: Any
     skill_registry: Any
-    checkpointer: Any
     json_record: Callable[[Any], Any]
     cancel_requested: Callable[[str], bool]
     commit_stream_checkpoint: Callable[..., bool]

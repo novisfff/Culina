@@ -452,8 +452,8 @@ def test_worker_pool_bounded_and_runner_has_no_raw_daemon_thread() -> None:
     with pytest.raises(RuntimeError, match="ai_run_worker_pool_stopped"):
         pool.submit(lambda: 1)
 
-    # Verify runner.py no longer spawns raw `Thread(`
-    runner_src = (Path(__file__).resolve().parents[2] / "app/ai/workflows/runner.py").read_text(encoding="utf-8")
+    # Verify workspace_runner.py no longer spawns raw `Thread(`
+    runner_src = (Path(__file__).resolve().parents[2] / "app/ai/harness/workspace_runner.py").read_text(encoding="utf-8")
     assert "from threading import Thread" not in runner_src
     assert "Thread(" not in runner_src
 

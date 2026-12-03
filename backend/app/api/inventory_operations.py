@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.deps import get_current_auth
+from app.core.enums import InventoryOperationType
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
@@ -195,10 +196,20 @@ def post_inventory_operation_revert(
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
     now = utcnow()
-    linked_ai_op = _find_linked_ai_operation(
-        db,
-        family_id=family_id,
-        operation_id=operation_id,
+    op_type = db.scalar(
+        select(InventoryOperation.operation_type).where(
+            InventoryOperation.family_id == family_id,
+            InventoryOperation.id == operation_id,
+        )
+    )
+    linked_ai_op = (
+        None
+        if op_type == InventoryOperationType.RECIPE_COOK
+        else _find_linked_ai_operation(
+            db,
+            family_id=family_id,
+            operation_id=operation_id,
+        )
     )
     if linked_ai_op is not None:
         linked_ai_op_id = linked_ai_op.id

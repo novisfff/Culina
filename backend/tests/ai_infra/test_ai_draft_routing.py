@@ -19,7 +19,7 @@ from app.ai.tools.draft_validation import (
     normalize_meal_plan_draft,
     normalize_shopping_list_draft,
 )
-from app.ai.workflows.runner import WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 from app.ai.workflows.runner_support.progressive_draft_publisher import ProgressiveDraftPublisher
 from app.ai.workspace_service import AIApplicationService
 from app.core.utils import utcnow

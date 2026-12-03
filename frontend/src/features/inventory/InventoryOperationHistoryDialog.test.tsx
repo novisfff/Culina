@@ -297,4 +297,45 @@ describe('InventoryOperationHistoryDialog', () => {
     expect(progress?.getAttribute('aria-busy')).toBe('true');
     expect(container!.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.disabled).toBe(true);
   });
+
+  it('explains whole-cook revert entry for recipe_cook operations within window and expired copy past deadline', () => {
+    const inWindowSummary = makeSummary({
+      operation_id: 'op-cook-1',
+      operation_type: 'recipe_cook',
+      status: 'applied',
+      revertible_until: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      can_revert: false,
+      summary: {
+        title: '做菜扣减库存',
+        description: '番茄炒蛋扣减 2 项库存',
+        confirmed_count: 0,
+        adjusted_count: 2,
+        completed_count: 0,
+        partial_count: 0,
+      },
+    });
+    renderDialog({
+      operations: [inWindowSummary],
+      selectedOperationId: 'op-cook-1',
+      detail: { ...detail, ...inWindowSummary, lines: [] },
+    });
+
+    expect(container!.textContent).toContain('请前往菜谱页撤销整条做菜记录');
+    expect(container!.textContent).not.toContain('已超过可撤销时间');
+
+    act(() => root?.unmount());
+    container?.remove();
+    const expiredSummary = makeSummary({
+      ...inWindowSummary,
+      operation_id: 'op-cook-expired',
+      revertible_until: new Date(Date.now() - 60 * 1000).toISOString(),
+    });
+    renderDialog({
+      operations: [expiredSummary],
+      selectedOperationId: 'op-cook-expired',
+      detail: { ...detail, ...expiredSummary, lines: [] },
+    });
+    expect(container!.textContent).toContain('该扣减来自菜谱做菜记录，已超过可撤销时间');
+    expect(container!.textContent).not.toContain('请前往菜谱页撤销');
+  });
 });

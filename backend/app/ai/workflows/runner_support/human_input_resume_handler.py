@@ -23,7 +23,8 @@ from app.ai.workflows.runner_support.human_input_resume_claim import (
     stream_resume_claim_token,
 )
 from app.ai.workflows.runner_support.run_status import WAITING_INPUT
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.tape import append_tape_entry
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.core.utils import utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIMessage
 from app.services.ai_operations.run_cancellation import (
@@ -33,7 +34,7 @@ from app.services.ai_operations.run_cancellation import (
 )
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 
 class HumanInputResumeHandler:
@@ -107,6 +108,20 @@ class HumanInputResumeHandler:
             state,
             run=run,
             result_artifact=result_artifact,
+        )
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
+            entry_type="human_input_outcome",
+            role="user",
+            content_json={
+                "requestId": str(pending.get("id") or ""),
+                "selectedOptionIds": selected_option_ids,
+                "text": answer_summary or text,
+            },
         )
         if cancelled_after_answer:
             finalize_run_cancellation(self.runner.db, run=run)

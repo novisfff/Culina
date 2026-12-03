@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import type { Member } from '../../api/types/food';
 import { ActionButton, Badge, StatusBadge, WorkspaceSubpageShell } from '../ui-kit';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { formatDate, formatDateTime, MEAL_TYPE_LABELS } from '../../lib/ui';
+import { isApiError } from '../../api/request';
 import { RecipeCover, RecipeUiIcon } from './RecipeWorkspaceCards';
 import { SHOW_RECIPE_PLAN_MANAGEMENT } from './RecipeWorkspaceOptions';
 import { getRecipeStepSummary, getRecipeStepTitle, resolveIngredientImageUrl } from './RecipeWorkspaceModel';
@@ -33,6 +35,7 @@ type RecipeDetailViewProps = {
   members?: Member[];
   isCreatingShopping?: boolean;
   isDeletingRecipe?: boolean;
+  isRevertingCookLog?: boolean;
   compactHeader?: boolean;
   showPlanAction?: boolean;
   showShoppingAction?: boolean;
@@ -46,7 +49,34 @@ type RecipeDetailViewProps = {
   onShopping: (card: RecipeCardViewModel) => void;
   onEdit: (card: RecipeCardViewModel) => void;
   onDelete: () => Promise<void> | void;
+  onRevertCookLog?: (cookLogId: string) => Promise<unknown> | void;
 };
+
+const PERMANENT_REVERT_BLOCK_CODES = new Set([
+  'recipe_cook_revert_expired',
+  'recipe_cook_not_revertible',
+  'recipe_cook_revert_forbidden',
+  'recipe_cook_log_not_found',
+  'recipe_cook_inventory_changed',
+  'recipe_cook_target_changed',
+]);
+
+function extractDetailApiErrorCode(reason: unknown): string | null {
+  if (!isApiError(reason) || !reason.payload || typeof reason.payload !== 'object') {
+    return null;
+  }
+  const payload = reason.payload as { detail?: unknown; code?: unknown };
+  if (typeof payload.code === 'string' && payload.code.trim()) {
+    return payload.code.trim();
+  }
+  if (payload.detail && typeof payload.detail === 'object') {
+    const detail = payload.detail as { code?: unknown };
+    if (typeof detail.code === 'string' && detail.code.trim()) {
+      return detail.code.trim();
+    }
+  }
+  return null;
+}
 
 export function RecipeDetailView({
   selectedCard,
@@ -58,6 +88,7 @@ export function RecipeDetailView({
   members,
   isCreatingShopping,
   isDeletingRecipe,
+  isRevertingCookLog,
   compactHeader = false,
   showPlanAction = false,
   showShoppingAction = true,
@@ -71,7 +102,64 @@ export function RecipeDetailView({
   onShopping,
   onEdit,
   onDelete,
+  onRevertCookLog,
 }: RecipeDetailViewProps) {
+  const [revertError, setRevertError] = useState<string | null>(null);
+  const [revertNotice, setRevertNotice] = useState<string | null>(null);
+  const [revertingCookLogId, setRevertingCookLogId] = useState<string | null>(null);
+  const [blockedCookLogIds, setBlockedCookLogIds] = useState<Record<string, boolean>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const allCookLogs = selectedCard.recipe.cook_logs ?? [];
+  const hasAnyServerRevertible = allCookLogs.some((log) => Boolean(log.can_revert && log.revertible_until));
+
+  useEffect(() => {
+    setRevertError(null);
+    setRevertNotice(null);
+  }, [selectedCard.recipe.id]);
+
+  useEffect(() => {
+    if (!hasAnyServerRevertible) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [hasAnyServerRevertible]);
+
+  function isCookLogRevertible(log: RecipeCardViewModel['recipe']['cook_logs'][number] | null | undefined): boolean {
+    if (!log || !onRevertCookLog) return false;
+    if (log.status === 'reverted' || !log.can_revert || blockedCookLogIds[log.id]) return false;
+    const deadlineMs = log.revertible_until ? Date.parse(log.revertible_until) : Number.NaN;
+    return !Number.isNaN(deadlineMs) && deadlineMs >= nowMs;
+  }
+
+  const canRevertRecentCook = isCookLogRevertible(selectedRecentCookLog);
+  const otherRevertibleCookLogs = allCookLogs.filter(
+    (log) => log.id !== selectedRecentCookLog?.id && isCookLogRevertible(log),
+  );
+
+  async function handleRevertCookLog(cookLogId: string) {
+    if (!onRevertCookLog || isRevertingCookLog || revertingCookLogId) return;
+    setRevertError(null);
+    setRevertNotice(null);
+    setRevertingCookLogId(cookLogId);
+    try {
+      await onRevertCookLog(cookLogId);
+      setRevertNotice('已撤销本次做菜，库存扣减、餐食记录与关联计划已还原。');
+    } catch (reason) {
+      const errorCode = extractDetailApiErrorCode(reason);
+      if (errorCode && PERMANENT_REVERT_BLOCK_CODES.has(errorCode)) {
+        setBlockedCookLogIds((current) => ({ ...current, [cookLogId]: true }));
+      }
+      const message =
+        isApiError(reason) && reason.detail
+          ? reason.detail
+          : reason instanceof Error && reason.message
+            ? reason.message
+            : '撤销失败，请刷新后重试';
+      setRevertError(message);
+    } finally {
+      setRevertingCookLogId(null);
+    }
+  }
   return (
         <WorkspaceSubpageShell className="recipe-detail-subpage">
           {!compactHeader && (
@@ -245,11 +333,63 @@ export function RecipeDetailView({
                         <div className="recipe-detail-note-footer">
                           <span>{MEAL_TYPE_LABELS[selectedRecentCookLog.meal_type]}</span>
                           <Badge>{selectedRecentCookLog.rating ? `${selectedRecentCookLog.rating}/5` : `${selectedRecentCookLog.servings} 人份`}</Badge>
+                          {canRevertRecentCook ? (
+                            <ActionButton
+                              tone="secondary"
+                              className="recipe-detail-revert-button"
+                              type="button"
+                              aria-label={`撤销 ${formatDateTime(selectedRecentCookLog.created_at)} 的本次做菜`}
+                              disabled={Boolean(isRevertingCookLog || revertingCookLogId)}
+                              onClick={() => {
+                                void handleRevertCookLog(selectedRecentCookLog.id);
+                              }}
+                            >
+                              {revertingCookLogId === selectedRecentCookLog.id ? '正在撤销…' : '撤销本次做菜'}
+                            </ActionButton>
+                          ) : null}
                         </div>
+                        {otherRevertibleCookLogs.length > 0 ? (
+                          <div className="recipe-detail-revertible-list" aria-label="其他可撤销的做菜记录">
+                            {otherRevertibleCookLogs.map((log) => {
+                              const timestampLabel = formatDateTime(log.created_at);
+                              const noteSnippet = log.adjustments || log.result_note;
+                              return (
+                                <div key={log.id} className="recipe-detail-note-footer">
+                                  <span>
+                                    {timestampLabel} · {MEAL_TYPE_LABELS[log.meal_type]} · {log.servings} 人份
+                                    {noteSnippet ? ` · ${noteSnippet}` : ''}
+                                  </span>
+                                  <ActionButton
+                                    tone="secondary"
+                                    className="recipe-detail-revert-button"
+                                    type="button"
+                                    aria-label={`撤销 ${timestampLabel} ${MEAL_TYPE_LABELS[log.meal_type]}的做菜记录`}
+                                    disabled={Boolean(isRevertingCookLog || revertingCookLogId)}
+                                    onClick={() => {
+                                      void handleRevertCookLog(log.id);
+                                    }}
+                                  >
+                                    {revertingCookLogId === log.id ? '正在撤销…' : '撤销该次做菜'}
+                                  </ActionButton>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
                       </>
                     ) : (
                       <p>做完一次后，这里会留下本次调整和满意度。</p>
                     )}
+                    {revertNotice ? (
+                      <div className="recipe-detail-revert-notice" role="status" aria-live="polite">
+                        {revertNotice}
+                      </div>
+                    ) : null}
+                    {revertError ? (
+                      <div className="recipe-detail-revert-error" role="alert">
+                        {revertError}
+                      </div>
+                    ) : null}
                   </article>
                 </div>
               </section>

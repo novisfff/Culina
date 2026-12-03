@@ -187,6 +187,7 @@ def register_meal_idea_tools(registry: ToolRegistry) -> None:
         display_name="库存餐食想法",
         description="仅当本轮 food.search 和 recipe.search 都返回空结果时，基于当前家庭真实 Ingredient ID 返回餐食想法卡，不创建 Food、Recipe 或计划。",
         side_effect="read",
+        concurrency_mode="serial_stateful",
         handler=execute_propose_meal_idea,
         input_schema=MEAL_IDEA_INPUT,
         output_schema=MEAL_IDEA_OUTPUT,

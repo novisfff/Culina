@@ -172,6 +172,30 @@ export async function invalidateAfterRecipeCooked(queryClient: QueryClient) {
   ]);
 }
 
+export async function invalidateAfterRecipeCookReverted(queryClient: QueryClient) {
+  await invalidateMany(queryClient, [
+    queryKeys.inventory,
+    queryKeys.inventoryStates,
+    queryKeys.inventoryOverviewRoot,
+    queryKeys.inventoryOperations,
+    queryKeys.ingredients,
+    queryKeys.recipes,
+    queryKeys.recipeDiscovery,
+    queryKeys.recipeStats,
+    queryKeys.foods,
+    queryKeys.foodRecommendations,
+    queryKeys.mealLogs,
+    queryKeys.mealCandidatesRoot,
+    queryKeys.mealInsights,
+    queryKeys.mealRecordOperations(true),
+    queryKeys.foodPlanRoot,
+    queryKeys.shoppingList,
+    queryKeys.searchRoot,
+    queryKeys.activityLogs,
+    queryKeys.activityHighlights,
+  ]);
+}
+
 export async function invalidateAfterFoodPlanChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [
     queryKeys.foodPlanRoot,

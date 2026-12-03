@@ -54,6 +54,12 @@ export interface RecipeCookLog {
   result_note: string;
   adjustments: string;
   rating?: number | null;
+  status?: 'applied' | 'reverted' | string;
+  inventory_operation_id?: string | null;
+  food_plan_item_id?: string | null;
+  revertible_until?: string | null;
+  reverted_at?: string | null;
+  can_revert?: boolean;
   created_at: string;
   updated_at: string;
   created_by?: string | null;
@@ -179,7 +185,22 @@ export interface CookRecipeResponse {
   shortages: CookRecipeShortage[];
   meal_log_id: string | null;
   cook_log_id: string | null;
+  inventory_operation_id?: string | null;
+  revertible_until?: string | null;
+  can_revert?: boolean;
   replayed?: boolean;
+}
+
+export interface RevertRecipeCookLogResponse {
+  cook_log_id: string;
+  recipe_id: string;
+  status: 'reverted' | string;
+  reverted_at: string;
+  reverted_inventory_operation_id: string | null;
+  deleted_meal_log_id: string | null;
+  updated_meal_log_id: string | null;
+  restored_food_plan_item_id: string | null;
+  replayed: boolean;
 }
 
 export interface CookRecipePreviewResponse {

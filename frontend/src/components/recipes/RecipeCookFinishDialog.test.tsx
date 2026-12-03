@@ -51,8 +51,16 @@ function findButton(view: HTMLElement, text: string) {
 
 function renderDialog(options: {
   isCooking?: boolean;
+  isRevertingCook?: boolean;
+  revertError?: string | null;
   statusMessage?: string | null;
-  success?: { message: string; mealLogId: string } | null;
+  success?: {
+    message: string;
+    mealLogId: string;
+    cookLogId?: string;
+    revertibleUntil?: string | null;
+    canRevert?: boolean;
+  } | null;
   session?: Partial<RecipeCookSessionState>;
   mealCandidates?: Array<{
     meal_log_id: string;
@@ -63,6 +71,7 @@ function renderDialog(options: {
     created_at?: string;
   }>;
   mealTarget?: { kind: 'new' } | { kind: 'existing'; meal_log_id: string; expected_row_version: number };
+  onRevertCook?: () => Promise<void> | void;
 } = {}) {
   const onClose = vi.fn();
   const onFinishAndReturn = vi.fn();
@@ -80,6 +89,8 @@ function renderDialog(options: {
         isCookPreviewLoading={false}
         session={{ ...buildSession(), ...options.session }}
         isCooking={options.isCooking}
+        isRevertingCook={options.isRevertingCook}
+        revertError={options.revertError}
         submitDisabled={false}
         statusMessage={options.statusMessage}
         success={options.success}
@@ -91,6 +102,7 @@ function renderDialog(options: {
         onSubmit={onSubmit}
         onFinishAndReturn={onFinishAndReturn}
         onViewMeal={onViewMeal}
+        onRevertCook={options.onRevertCook}
       />,
     );
   });
@@ -187,6 +199,64 @@ describe('RecipeCookFinishDialog', () => {
     expect(onViewMeal).toHaveBeenCalledTimes(1);
     act(() => findButton(view, '完成并返回')?.click());
     expect(onFinishAndReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders revert action in success modal when revertible and disables actions while reverting', () => {
+    const onRevertCook = vi.fn();
+    const futureDeadline = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    const { view } = renderDialog({
+      success: {
+        message: '已更新库存，并把番茄炒蛋记到今天的晚餐。',
+        mealLogId: 'meal-1',
+        cookLogId: 'cook-1',
+        revertibleUntil: futureDeadline,
+        canRevert: true,
+      },
+      onRevertCook,
+    });
+
+    const revertButton = findButton(view, '撤销本次做菜');
+    expect(revertButton).not.toBeUndefined();
+    act(() => revertButton?.click());
+    expect(onRevertCook).toHaveBeenCalledTimes(1);
+
+    act(() => root?.unmount());
+    container?.remove();
+    const pendingRender = renderDialog({
+      isRevertingCook: true,
+      revertError: '关联库存已被后续变更，无法撤销。',
+      success: {
+        message: '已更新库存，并把番茄炒蛋记到今天的晚餐。',
+        mealLogId: 'meal-1',
+        cookLogId: 'cook-1',
+        revertibleUntil: futureDeadline,
+        canRevert: true,
+      },
+      onRevertCook,
+    });
+
+    expect(findButton(pendingRender.view, '正在撤销…')?.disabled).toBe(true);
+    expect(findButton(pendingRender.view, '查看这餐')?.disabled).toBe(true);
+    expect(findButton(pendingRender.view, '完成并返回')?.disabled).toBe(true);
+    expect(pendingRender.view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.disabled).toBe(true);
+    const alertEl = pendingRender.view.querySelector('[role="alert"]');
+    expect(alertEl?.textContent).toContain('关联库存已被后续变更');
+    expect(alertEl?.closest('[role="status"]')).toBeNull();
+
+    // Missing or invalid revertibleUntil must fail closed (hide revert button).
+    act(() => root?.unmount());
+    container?.remove();
+    const noDeadlineRender = renderDialog({
+      success: {
+        message: '已完成',
+        mealLogId: 'meal-2',
+        cookLogId: 'cook-2',
+        revertibleUntil: null,
+        canRevert: true,
+      },
+      onRevertCook,
+    });
+    expect(findButton(noDeadlineRender.view, '撤销本次做菜')).toBeUndefined();
   });
 
   it('announces incomplete status messages live', () => {

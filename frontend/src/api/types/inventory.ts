@@ -200,7 +200,8 @@ export type InventoryOperationType =
   | 'batch_create'
   | 'restock'
   | 'expiry_adjust'
-  | 'adjustment';
+  | 'adjustment'
+  | 'recipe_cook';
 
 export interface InventoryOperationResult {
   operation_id: string;

@@ -32,7 +32,7 @@ from app.ai.workflows.runner_support.approval_resume import (
     continuation_resume_state,
     continuation_skill_start_event,
 )
-from app.ai.workflows.runner import WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 
 EXPECTED_SKILL_MODES = {
@@ -1310,7 +1310,7 @@ def test_runner_builds_typed_continuation_artifact_from_persisted_draft(
         },
     }
 
-    artifact = WorkspaceGraphRunner._consume_resume_after_approval(
+    artifact = WorkspaceHarnessRunner._consume_continuation_artifact(
         fake_runner,
         {"run_id": "run-1"},
         decision_result,

@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.ai.skills import SkillResult
 from app.ai.skills.shared import result_artifacts
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.ai.workflows.runner_support.message_parts import (
     ROUTED_WITHOUT_APPROVAL_STATUSES,
     draft_route_status,
@@ -15,7 +15,7 @@ from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIM
 from app.services.ai_timeline import AITimelineService
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 
 class OrchestratorNextStateResolver:

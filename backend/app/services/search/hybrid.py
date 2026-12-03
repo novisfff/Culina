@@ -1196,6 +1196,7 @@ def _load_business_signals(
             .where(
                 RecipeCookLog.family_id == family_id,
                 RecipeCookLog.recipe_id.in_(recipe_ids),
+                RecipeCookLog.status != "reverted",
             )
             .group_by(RecipeCookLog.recipe_id)
         ).tuples().all()

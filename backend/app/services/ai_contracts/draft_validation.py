@@ -2421,6 +2421,9 @@ def _serialize_recipe_before(db: Session, *, family_id: str, recipe: Recipe) -> 
         .join(Food, FoodPlanItem.food_id == Food.id)
         .where(FoodPlanItem.family_id == family_id, Food.recipe_id == recipe.id)
     ) or 0
+    active_cook_log_count = sum(
+        1 for cook_log in recipe.cook_logs if getattr(cook_log, "status", "applied") != "reverted"
+    )
     return {
         "id": record["id"],
         "title": record["title"],
@@ -2435,7 +2438,7 @@ def _serialize_recipe_before(db: Session, *, family_id: str, recipe: Recipe) -> 
         "linkedFoods": [{"id": food.id, "name": food.name, "recipe_id": food.recipe_id} for food in recipe.foods],
         "linkedFoodCount": len(recipe.foods),
         "planItemCount": plan_item_count,
-        "cookLogCount": len(recipe.cook_logs),
+        "cookLogCount": active_cook_log_count,
         "mediaCount": media_count,
         "favoriteCount": favorite_count,
         "deleteImpact": {
@@ -2443,7 +2446,7 @@ def _serialize_recipe_before(db: Session, *, family_id: str, recipe: Recipe) -> 
             "linkedFoodIds": [food.id for food in recipe.foods],
             "linkedFoodNames": [food.name for food in recipe.foods],
             "planItemCount": plan_item_count,
-            "cookLogCount": len(recipe.cook_logs),
+            "cookLogCount": active_cook_log_count,
             "mediaCount": media_count,
             "willDeleteLinkedFoods": bool(recipe.foods),
             "willClearRecipeMedia": media_count > 0,

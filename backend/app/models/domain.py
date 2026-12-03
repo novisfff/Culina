@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -436,6 +436,7 @@ class InventoryOperationLine(Base):
     __table_args__ = (
         UniqueConstraint("operation_id", "sequence", name="uq_inventory_operation_lines_sequence"),
         UniqueConstraint("operation_id", "entity_type", "entity_id", name="uq_inventory_operation_lines_entity"),
+        Index("ix_inventory_operation_lines_entity", "entity_type", "entity_id"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("inventory-operation-line"))
@@ -601,6 +602,7 @@ class RecipeCookLog(AuditMixin, Base):
             "completion_request_id",
             name="uq_recipe_cook_logs_family_completion_request",
         ),
+        Index("ix_recipe_cook_logs_family_status_revertible", "family_id", "status", "revertible_until"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("recipe-cook"))
@@ -616,6 +618,29 @@ class RecipeCookLog(AuditMixin, Base):
     completion_request_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     completion_request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     completion_result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="applied", server_default="applied", nullable=False)
+    inventory_operation_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("inventory_operations.id", ondelete="SET NULL", name="fk_recipe_cook_logs_inventory_operation_id"),
+        nullable=True,
+        index=True,
+    )
+    food_plan_item_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("food_plan_items.id", ondelete="SET NULL", name="fk_recipe_cook_logs_food_plan_item_id"),
+        nullable=True,
+    )
+    meal_log_target_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_meal_entry_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_food_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    revertible_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reverted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reverted_by: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_recipe_cook_logs_reverted_by_users"),
+        nullable=True,
+    )
+    revert_result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     recipe: Mapped["Recipe"] = relationship(back_populates="cook_logs")
 
@@ -1373,47 +1398,3 @@ class AIOperation(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
     family: Mapped["Family"] = relationship(back_populates="ai_operations")
-
-
-class AIGraphCheckpoint(Base):
-    __tablename__ = "ai_graph_checkpoints"
-    __table_args__ = (
-        UniqueConstraint("thread_id", "checkpoint_ns", "checkpoint_id", name="uq_ai_graph_checkpoint"),
-    )
-
-    id: Mapped[str] = mapped_column(String(191), primary_key=True)
-    thread_id: Mapped[str] = mapped_column(String(191), nullable=False, index=True)
-    checkpoint_ns: Mapped[str] = mapped_column(String(191), default="", nullable=False, index=True)
-    checkpoint_id: Mapped[str] = mapped_column(String(191), nullable=False, index=True)
-    parent_checkpoint_id: Mapped[str | None] = mapped_column(String(191), nullable=True)
-    checkpoint_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    checkpoint_blob: Mapped[bytes] = mapped_column(LargeBinary(length=(2**32) - 1), nullable=False)
-    metadata_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    metadata_blob: Mapped[bytes] = mapped_column(LargeBinary(length=(2**32) - 1), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-
-
-class AIGraphWrite(Base):
-    __tablename__ = "ai_graph_writes"
-    __table_args__ = (
-        UniqueConstraint(
-            "thread_id",
-            "checkpoint_ns",
-            "checkpoint_id",
-            "task_id",
-            "write_idx",
-            name="uq_ai_graph_write",
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String(191), primary_key=True)
-    thread_id: Mapped[str] = mapped_column(String(191), nullable=False, index=True)
-    checkpoint_ns: Mapped[str] = mapped_column(String(191), default="", nullable=False, index=True)
-    checkpoint_id: Mapped[str] = mapped_column(String(191), nullable=False, index=True)
-    task_id: Mapped[str] = mapped_column(String(191), nullable=False)
-    task_path: Mapped[str] = mapped_column(String(255), default="", nullable=False)
-    write_idx: Mapped[int] = mapped_column(Integer, nullable=False)
-    channel: Mapped[str] = mapped_column(String(191), nullable=False)
-    value_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    value_blob: Mapped[bytes] = mapped_column(LargeBinary(length=(2**32) - 1), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

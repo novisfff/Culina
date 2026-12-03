@@ -5,7 +5,6 @@ from typing import Any
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.services.ai_operations.checkpoint_cleanup import delete_graph_checkpoints_for_thread
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
@@ -202,6 +201,5 @@ def purge_ai_conversation_user_data(
             )
         )
 
-    delete_graph_checkpoints_for_thread(db, conversation_id)
     db.delete(conversation)
     return True

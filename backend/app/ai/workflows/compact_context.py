@@ -19,8 +19,6 @@ COMPACT_METADATA_EXCLUDE_KEYS = {
 DRAFT_TYPES = set(draft_operation_registry.keys())
 DRAFT_CONTEXT_ARTIFACT_TYPES = {
     "approval_decision",
-    "draft_after_approval",
-    "resume_after_approval",
     "workflow.continuation",
 }
 
@@ -201,10 +199,6 @@ def _compact_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
         }
         return compact
 
-    if artifact_type in {"draft_after_approval", "resume_after_approval"}:
-        compact["summary"] = _truncate(payload.get("instruction") or artifact.get("summary") or "确认后继续任务")
-        compact["payload"] = _compact_resume_payload(payload)
-        return compact
     if artifact_type == "human.input_result":
         compact["summary"] = _truncate(_as_dict(payload).get("summary") or "用户已补充信息")
         compact["payload"] = _compact_human_input_payload(payload)
@@ -320,21 +314,11 @@ def _infer_kind(artifact: dict[str, Any]) -> str:
     payload = artifact.get("payload") if isinstance(artifact.get("payload"), dict) else {}
     if artifact_type in DRAFT_TYPES or payload.get("draftType"):
         return "draft"
-    if artifact_type in {"approval_decision", "draft_after_approval", "human.input_result"}:
+    if artifact_type in {"approval_decision", "human.input_result"}:
         return artifact_type
     if payload:
         return "artifact"
     return ""
-
-
-def _compact_resume_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    compact: dict[str, Any] = {}
-    for key in ("instruction", "nextDraftType"):
-        if payload.get(key):
-            compact[key] = _truncate(payload.get(key))
-    if isinstance(payload.get("taskState"), dict):
-        compact["taskState"] = _compact_plain_dict(payload["taskState"])
-    return compact
 
 
 def _compact_human_input_payload(payload: dict[str, Any]) -> dict[str, Any]:

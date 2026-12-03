@@ -249,7 +249,7 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
         self.assertIsNone(request)
 
     def test_finalizer_turns_cancelling_run_message_and_conversation_cancelled(self) -> None:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
         with self.SessionLocal() as db:
             conversation = AIConversation(
@@ -368,10 +368,12 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
                     payload={},
                 )
             )
-            checkpoint_count_before = db.scalar(
-                select(func.count(AIGraphCheckpoint.id)).where(
-                    AIGraphCheckpoint.thread_id == data["conversation_id"]
-                )
+            run_before = db.get(AIAgentRun, data["run"]["id"])
+            assert run_before is not None
+            had_suspended_state_before = bool(
+                isinstance(run_before.execution_state, dict)
+                and run_before.execution_state.get("nextNode")
+                and isinstance(run_before.execution_state.get("workflowState"), dict)
             )
             unfinished_event_ids = list(
                 db.scalars(
@@ -383,7 +385,7 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
                 )
             )
             db.commit()
-        self.assertGreater(checkpoint_count_before, 0)
+        self.assertTrue(had_suspended_state_before)
         self.assertTrue(unfinished_event_ids)
 
         cancel_response = self.client.post(f"/api/ai/runs/{data['run']['id']}/cancel")
@@ -394,16 +396,6 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
             run = db.get(AIAgentRun, data["run"]["id"])
             message = db.get(AIMessage, data["message"]["id"])
             conversation = db.get(AIConversation, data["conversation_id"])
-            checkpoint_count = db.scalar(
-                select(func.count(AIGraphCheckpoint.id)).where(
-                    AIGraphCheckpoint.thread_id == data["conversation_id"]
-                )
-            )
-            write_count = db.scalar(
-                select(func.count(AIGraphWrite.id)).where(
-                    AIGraphWrite.thread_id == data["conversation_id"]
-                )
-            )
             events = list(
                 db.scalars(
                     select(AIRunEvent).where(
@@ -431,8 +423,8 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
         self.assertNotIn("pendingHumanInput", run.context_summary)
         self.assertNotIn("pendingHumanInput", (conversation.context or {}).get("taskState", {}))
         self.assertNotIn("activeRunId", conversation.context or {})
-        self.assertEqual(checkpoint_count, 0)
-        self.assertEqual(write_count, 0)
+        self.assertNotIn("nextNode", run.execution_state or {})
+        self.assertNotIn("workflowState", run.execution_state or {})
         self.assertTrue(
             all(event.status == "cancelled" for event in events if event.id in unfinished_event_ids)
         )
@@ -453,36 +445,18 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
         request_id = str(human_part["request"]["id"])
 
         with self.SessionLocal() as db:
-            checkpoint_fixture = [
-                {
-                    column.name: deepcopy(getattr(row, column.name))
-                    for column in AIGraphCheckpoint.__table__.columns
-                }
-                for row in db.scalars(
-                    select(AIGraphCheckpoint).where(
-                        AIGraphCheckpoint.thread_id == data["conversation_id"]
-                    )
-                )
-            ]
-            write_fixture = [
-                {
-                    column.name: deepcopy(getattr(row, column.name))
-                    for column in AIGraphWrite.__table__.columns
-                }
-                for row in db.scalars(
-                    select(AIGraphWrite).where(
-                        AIGraphWrite.thread_id == data["conversation_id"]
-                    )
-                )
-            ]
-        self.assertTrue(checkpoint_fixture)
+            run_row = db.get(AIAgentRun, data["run"]["id"])
+            assert run_row is not None
+            saved_execution_state = deepcopy(run_row.execution_state)
+        self.assertTrue(isinstance(saved_execution_state, dict) and saved_execution_state.get("nextNode"))
 
         cancel_response = self.client.post(f"/api/ai/runs/{data['run']['id']}/cancel")
         self.assertEqual(cancel_response.status_code, 200, cancel_response.text)
 
         with self.SessionLocal() as db:
-            db.add_all(AIGraphCheckpoint(**values) for values in checkpoint_fixture)
-            db.add_all(AIGraphWrite(**values) for values in write_fixture)
+            run_row = db.get(AIAgentRun, data["run"]["id"])
+            assert run_row is not None
+            run_row.execution_state = saved_execution_state
             db.commit()
 
         with patch_ai_workspace_provider(WaitingInputProvider()):

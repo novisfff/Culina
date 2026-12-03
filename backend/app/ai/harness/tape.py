@@ -270,6 +270,8 @@ def append_tape_entry(
     if role not in TAPE_ROLES:
         raise ValueError(f"Unsupported tape role: {role}")
 
+    if any(isinstance(obj, AIAgentRun) and obj.id == run_id for obj in db.dirty):
+        db.flush()
     run = db.scalar(
         select(AIAgentRun)
         .where(
@@ -277,6 +279,7 @@ def append_tape_entry(
             AIAgentRun.family_id == family_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if run is None:
         raise LookupError(f"AI agent run not found for tape append: {run_id}")
@@ -290,6 +293,22 @@ def append_tape_entry(
         )
         if existing is not None:
             return existing
+
+    if entry_type == "approval_outcome":
+        approval_id = str((content_json or {}).get("approvalId") or "").strip()
+        if approval_id:
+            existing_outcomes = list(
+                db.scalars(
+                    select(AIRunTapeEntry).where(
+                        AIRunTapeEntry.family_id == family_id,
+                        AIRunTapeEntry.run_id == run_id,
+                        AIRunTapeEntry.entry_type == "approval_outcome",
+                    )
+                )
+            )
+            for row in existing_outcomes:
+                if isinstance(row.content_json, dict) and str(row.content_json.get("approvalId") or "") == approval_id:
+                    return row
 
     next_seq = int(run.next_tape_seq or 0) + 1
     run.next_tape_seq = next_seq
@@ -347,11 +366,27 @@ def find_unmatched_assistant_tool_calls(
 
 
 def project_tape_to_messages(entries: Sequence[AIRunTapeEntry | TapeEntrySnapshot]) -> list[dict[str, Any]]:
-    """Project persisted Tape entries into canonical multi-turn messages for `SingleTurnModelProvider`."""
+    """Project persisted Tape entries into canonical multi-turn messages for `SingleTurnModelProvider`.
+
+    Defers any user-side entries (`steer_input`, `approval_outcome`, `human_input_outcome`,
+    `system_note`) that arrive while an `assistant_turn` still has unmatched `tool_call_id`s
+    so the projected transcript never inserts a `role=user` message between an assistant
+    tool_calls message and its corresponding `role=tool` results.
+    """
     messages: list[dict[str, Any]] = []
+    pending_tool_call_ids: set[str] = set()
+    deferred_user_messages: list[dict[str, Any]] = []
+
+    def _flush_deferred() -> None:
+        if deferred_user_messages:
+            messages.extend(deferred_user_messages)
+            deferred_user_messages.clear()
+
     for entry in entries:
         content = entry.content_json if isinstance(entry.content_json, dict) else {}
         if entry.entry_type == "assistant_turn":
+            if not pending_tool_call_ids:
+                _flush_deferred()
             msg: dict[str, Any] = {
                 "role": "assistant",
                 "content": str(content.get("text") or ""),
@@ -379,23 +414,35 @@ def project_tape_to_messages(entries: Sequence[AIRunTapeEntry | TapeEntrySnapsho
                     if isinstance(call.get("raw"), dict):
                         call_entry["_raw"] = call["raw"]
                     assistant_calls.append(call_entry)
+                    if call_id:
+                        pending_tool_call_ids.add(call_id)
                 if assistant_calls:
                     msg["tool_calls"] = assistant_calls
             messages.append(msg)
         elif entry.entry_type in {"tool_result", "skill_injection"}:
             output = content.get("output")
             model_name = str(content.get("modelName") or entry.tool_name or "")
+            tool_call_id = str(entry.tool_call_id or "")
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": str(entry.tool_call_id or ""),
+                    "tool_call_id": tool_call_id,
                     "name": model_name,
                     "content": json.dumps(output, ensure_ascii=False, default=str),
                 }
             )
+            if tool_call_id:
+                pending_tool_call_ids.discard(tool_call_id)
+            if not pending_tool_call_ids:
+                _flush_deferred()
         elif entry.entry_type in {"steer_input", "approval_outcome", "human_input_outcome", "system_note"}:
             text = str(content.get("text") or "").strip()
             if not text:
                 text = json.dumps(content, ensure_ascii=False, default=str)
-            messages.append({"role": "user", "content": text})
+            user_msg = {"role": "user", "content": text}
+            if pending_tool_call_ids:
+                deferred_user_messages.append(user_msg)
+            else:
+                messages.append(user_msg)
+    _flush_deferred()
     return messages

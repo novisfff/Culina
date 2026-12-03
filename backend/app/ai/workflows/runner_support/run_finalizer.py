@@ -15,7 +15,7 @@ from app.ai.workflows.runner_support.run_status import (
     TERMINAL_RUN_STATUSES,
     WAITING_APPROVAL,
 )
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIMessage
 from app.services.ai_operations.messages import persist_message_artifacts
@@ -26,9 +26,9 @@ from app.services.ai_operations.run_cancellation import (
 )
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
-logger = logging.getLogger("app.ai.workflows.runner")
+logger = logging.getLogger("app.ai.harness.workspace_runner")
 
 
 def _elapsed_ms(started_at: float) -> int:

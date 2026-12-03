@@ -52,12 +52,14 @@ export function buildEatTaskBodies(args: {
   isCompletingPlan?: boolean;
   isUpdatingPlan?: boolean;
   isCookingRecipe?: boolean;
+  isRevertingCookLog?: boolean;
   isCreatingShopping?: boolean;
   isSavingFood?: boolean;
   isUpdatingRecipe?: boolean;
   isUpdatingMeal?: boolean;
   cookRecipe: (recipeId: string, payload: CookRecipeRequest) => Promise<CookRecipeResponse>;
   previewCookRecipe: (recipeId: string, payload: CookRecipePreviewRequest) => Promise<CookRecipePreviewResponse>;
+  revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../api/types/recipe').RevertRecipeCookLogResponse>;
   updateFoodPlanItem: (
     itemId: string,
     payload: UpdateFoodPlanItemPayload,
@@ -91,6 +93,8 @@ export function buildEatTaskBodies(args: {
   onStartCookWithFood: (foodId: string, recipeId: string) => void;
   onQuickAdd: (food: Food, mealType: MealType) => void;
   onCookCompleted: () => void;
+  onCookReverted?: (recipeId: string) => void;
+  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onViewMealLog?: (mealLogId: string) => void;
   onCookResumePromptChange?: (open: boolean) => void;
   sessionScope?: { userId: string; familyId: string } | null;
@@ -147,7 +151,9 @@ export function buildEatTaskBodies(args: {
           mealLogs={args.mealLogs}
           members={args.members}
           isUpdatingRecipe={args.isUpdatingRecipe}
+          isRevertingCookLog={args.isRevertingCookLog}
           updateRecipe={args.updateRecipe}
+          revertRecipeCookLog={args.revertRecipeCookLog}
           onClose={args.onClose}
           onCook={(foodId, recipeId) => args.onStartCookWithFood(foodId, recipeId)}
           onEdit={(recipeId) => args.onNavigateRecipe(recipeId, 'edit')}
@@ -213,13 +219,18 @@ export function buildEatTaskBodies(args: {
           inventoryItems={args.inventoryItems}
           inventoryStates={args.inventoryStates}
           mealLogs={args.mealLogs}
+          foodPlanItems={args.foodPlanItems}
           isCookingRecipe={args.isCookingRecipe}
+          isRevertingCookLog={args.isRevertingCookLog}
           isCreatingShopping={args.isCreatingShopping}
           cookRecipe={args.cookRecipe}
           previewCookRecipe={args.previewCookRecipe}
+          revertRecipeCookLog={args.revertRecipeCookLog}
           createShoppingItem={args.createShoppingItem}
           onClose={args.onClose}
           onCompleted={args.onCookCompleted}
+          onReverted={args.onCookReverted}
+          onNotify={args.onNotify}
           onViewMealLog={args.onViewMealLog}
           onResumePromptChange={args.onCookResumePromptChange}
           sessionScope={args.sessionScope ?? null}

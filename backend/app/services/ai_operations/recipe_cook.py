@@ -12,6 +12,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.services.ai_contracts.draft_contracts import require_recipe_cook_schema_version
 from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import MealType
+from app.core.utils import utcnow
 from app.models.domain import Recipe, RecipeCookLog
 from app.services.ai_operations.common import (
     assert_row_version_matches,
@@ -289,5 +290,9 @@ def execute_recipe_cook_draft(
     response["title"] = str(payload.get("title") or recipe.title or "")
     response["plan_item_id"] = command.food_plan_item_id
     cook_log = db.get(RecipeCookLog, result.cook_log_id)
-    response["cook_log"] = serialize_recipe_cook_log(cook_log) if cook_log is not None else None
+    response["cook_log"] = (
+        serialize_recipe_cook_log(cook_log, user_id=user_id, now=utcnow())
+        if cook_log is not None
+        else None
+    )
     return response, [result.cook_log_id]

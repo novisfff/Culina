@@ -27,7 +27,8 @@ from app.ai.workflows.runner_support.run_summary import (
     record_approval_outcome_summary,
     record_continuation_rejected,
 )
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.tape import append_tape_entry
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIRunEvent
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
@@ -37,7 +38,7 @@ from app.services.ai_operations.run_cancellation import (
 from app.services.ai_operations.status import is_operation_completed
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 logger = logging.getLogger(__name__)
 
@@ -179,12 +180,44 @@ class ApprovalResumeHandler:
         elif current_stream_resume_claim(run) is not None:
             raise AIConflictError("这次恢复任务正在处理中，请稍后刷新")
 
+    def _append_approval_outcome_tape(
+        self,
+        *,
+        state: WorkspaceGraphState,
+        run: AIAgentRun | None,
+        serialized: dict[str, Any],
+    ) -> None:
+        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+        draft_payload = serialized.get("draft") if isinstance(serialized.get("draft"), dict) else {}
+        recorded_decision = str(approval_payload.get("decision") or approval_payload.get("status") or "approved")
+        recorded_draft_type = str(draft_payload.get("draft_type") or draft_payload.get("draftType") or "")
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
+            entry_type="approval_outcome",
+            role="user",
+            content_json={
+                "approvalId": str(approval_payload.get("id") or ""),
+                "decision": recorded_decision,
+                "draftType": recorded_draft_type,
+                "text": (
+                    f"用户拒绝了 {recorded_draft_type or '草稿'} 确认请求。"
+                    if recorded_decision == "rejected"
+                    else f"用户已确认并执行 {recorded_draft_type or '草稿'}。"
+                ),
+            },
+        )
+
     def resume_recorded_decision(
         self,
         *,
         state: WorkspaceGraphState,
         serialized: dict[str, Any],
         run_artifacts: list[dict[str, Any]],
+        resume: Any = None,
     ) -> dict[str, Any]:
         approval_artifacts = self.runner.service._approval_decision_artifacts(serialized)
         cancelled_patch = self._cancelled_state_patch(
@@ -197,11 +230,38 @@ class ApprovalResumeHandler:
             return cancelled_patch
         approval = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
         operation = serialized.get("operation") if isinstance(serialized.get("operation"), dict) else None
-        run = self.runner.db.get(AIAgentRun, state["run_id"])
+        run = lock_run_for_transition(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+        )
+        approval_id = str(approval.get("id") or state.get("pending_approval_id") or "").strip()
+        if resume is not None and approval_id:
+            claim_token = stream_resume_claim_token(resume)
+            if claim_token is not None:
+                actor_id = str(resume.get("userId") or state.get("user_id") or "").strip()
+                if run.status not in {"waiting_approval", "running"} or not claim_matches_stream_resume(
+                    run,
+                    token=claim_token,
+                    kind=STREAM_APPROVAL_RESUME_CLAIM_KIND,
+                    request_id=approval_id,
+                    user_id=actor_id,
+                    payload_hash=approval_resume_payload_hash(
+                        decision=resume.get("decision"),
+                        draft_version=resume.get("draftVersion"),
+                        values=resume.get("values"),
+                        comment=resume.get("comment"),
+                    ),
+                ):
+                    raise AIConflictError("这次确认任务的恢复资格已变化，请刷新后重试")
+                clear_stream_resume_claim(run)
+            elif current_stream_resume_claim(run) is not None:
+                raise AIConflictError("这次恢复任务正在处理中，请稍后刷新")
+        else:
+            clear_stream_resume_claim(run)
         conversation = self.runner.db.get(AIConversation, state["conversation_id"])
         if approval.get("status") == "pending":
-            if run is not None:
-                run.status = "waiting_approval"
+            run.status = "waiting_approval"
             if conversation is not None:
                 conversation.last_run_status = "waiting_approval"
             self.runner.db.flush()
@@ -212,13 +272,13 @@ class ApprovalResumeHandler:
                 approval_artifacts=approval_artifacts,
             )
         if approval.get("decision") == "rejected":
-            if run is not None:
-                run.status = "running"
+            run.status = "running"
             if conversation is not None:
                 conversation.last_run_status = "running"
+            self._append_approval_outcome_tape(state=state, run=run, serialized=serialized)
             self.runner.db.flush()
             resume_artifact = self._consume_resume_artifact(state=state, serialized=serialized)
-            if run is not None and self._is_typed_continuation(resume_artifact):
+            if self._is_typed_continuation(resume_artifact):
                 payload = resume_artifact.get("payload") if isinstance(resume_artifact.get("payload"), dict) else {}
                 workflow_id = str(payload.get("workflowId") or "").strip()
                 if workflow_id:
@@ -234,8 +294,7 @@ class ApprovalResumeHandler:
                 resume_artifact=resume_artifact,
             )
         if operation is not None and not is_operation_completed(operation.get("status")):
-            if run is not None:
-                run.status = "failed"
+            run.status = "failed"
             if conversation is not None:
                 conversation.last_run_status = "failed"
             self.runner.db.flush()
@@ -244,12 +303,13 @@ class ApprovalResumeHandler:
                 run_artifacts=run_artifacts,
                 approval_artifacts=approval_artifacts,
             )
+        self._append_approval_outcome_tape(state=state, run=run, serialized=serialized)
         resume_artifact = self._consume_resume_artifact(state=state, serialized=serialized)
         if self._is_typed_continuation(resume_artifact):
             resolved_artifact, injected_skill_keys, injection_history, should_continue = (
                 self._resolve_typed_continuation(state=state, artifact=resume_artifact)
             )
-            if not should_continue and run is not None:
+            if not should_continue:
                 self._record_continuation_rejection(run, resolved_artifact)
             if should_continue:
                 self._publish_resumed_skill_start(
@@ -258,8 +318,7 @@ class ApprovalResumeHandler:
                     injected_skill_keys=injected_skill_keys,
                 )
             next_status = "running" if should_continue else "completed"
-            if run is not None:
-                run.status = next_status
+            run.status = next_status
             if conversation is not None:
                 conversation.last_run_status = next_status
             self.runner.db.flush()
@@ -273,40 +332,29 @@ class ApprovalResumeHandler:
                 injected_skill_keys=injected_skill_keys,
                 injection_history=injection_history,
             )
-        if resume_artifact is None:
-            if self.runner._approval_requires_orchestrator_resume(serialized, run=run):
-                return approval_resolved_state_patch(
-                    state=state,
-                    serialized=serialized,
-                    status="running",
-                    run_artifacts=run_artifacts,
-                    approval_artifacts=approval_artifacts,
-                )
-            self.runner.approval_followup_streamer.stream_followup(state, serialized, terminal_status="completed")
-            if run is not None:
-                run.status = "completed"
+        if self.runner._approval_requires_orchestrator_resume(serialized, run=run):
+            run.status = "running"
             if conversation is not None:
-                conversation.last_run_status = "completed"
+                conversation.last_run_status = "running"
             self.runner.db.flush()
             return approval_resolved_state_patch(
                 state=state,
                 serialized=serialized,
-                status="completed",
+                status="running",
                 run_artifacts=run_artifacts,
                 approval_artifacts=approval_artifacts,
             )
-        if run is not None:
-            run.status = "running"
+        self.runner.approval_followup_streamer.stream_followup(state, serialized, terminal_status="completed")
+        run.status = "completed"
         if conversation is not None:
-            conversation.last_run_status = "running"
+            conversation.last_run_status = "completed"
         self.runner.db.flush()
         return approval_resolved_state_patch(
             state=state,
             serialized=serialized,
-            status="running",
+            status="completed",
             run_artifacts=run_artifacts,
             approval_artifacts=approval_artifacts,
-            resume_artifact=resume_artifact,
         )
 
     def _cancelled_state_patch(
@@ -451,6 +499,22 @@ class ApprovalResumeHandler:
             )
         if conversation is not None:
             conversation.last_run_status = "running"
+        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
+            entry_type="approval_outcome",
+            role="user",
+            content_json={
+                "approvalId": str(approval_payload.get("id") or ""),
+                "decision": "rejected",
+                "draftType": decision_draft_type,
+                "text": f"用户拒绝了 {decision_draft_type or '草稿'} 确认请求。",
+            },
+        )
         self.runner.db.flush()
         resume_artifact = self._consume_resume_artifact(state=state, serialized=serialized)
         if run is not None and self._is_typed_continuation(resume_artifact):
@@ -520,6 +584,22 @@ class ApprovalResumeHandler:
             )
         if conversation is not None:
             conversation.last_run_status = "running"
+        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
+            entry_type="approval_outcome",
+            role="user",
+            content_json={
+                "approvalId": str(approval_payload.get("id") or ""),
+                "decision": "approved",
+                "draftType": decision_draft_type,
+                "text": f"用户已确认并执行 {decision_draft_type or '草稿'}。",
+            },
+        )
         self.runner.db.flush()
         if not self.runner._commit_stream_checkpoint(state, run_status="running"):
             raise RuntimeError("确认结果持久化失败，请稍后重试")
@@ -634,7 +714,7 @@ class ApprovalResumeHandler:
     ) -> dict[str, Any] | None:
         # Shopping completion no longer auto-builds shopping_to_stock continuations.
         # Purchase intake is owned by inventory_analysis via inventory_intake.
-        return self.runner._consume_resume_after_approval(state, serialized)
+        return self.runner._consume_continuation_artifact(state, serialized)
 
     @staticmethod
     def _resolve_typed_continuation(

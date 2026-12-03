@@ -39,7 +39,7 @@ from app.services.ai_operations.run_cancellation import (
     lock_run_for_transition,
 )
 
-logger = logging.getLogger("app.ai.workflows.runner")
+logger = logging.getLogger("app.ai.harness.workspace_runner")
 
 
 class RuntimeFailurePersister:
@@ -125,7 +125,7 @@ class RuntimeFailurePersister:
                 self.db.commit()
                 return True
 
-            if run.status in {*TERMINAL_RUN_STATUSES, WAITING_APPROVAL}:
+            if run.status in {*TERMINAL_RUN_STATUSES, WAITING_APPROVAL, WAITING_INPUT}:
                 had_stream_claim = current_stream_resume_claim(run) is not None
                 clear_stream_resume_claim(run)
                 if had_stream_claim:
@@ -506,6 +506,9 @@ class RuntimeFailurePersister:
 
     def _mark_run_failed(self, run: AIAgentRun, *, error: str, text: str) -> None:
         clear_stream_resume_claim(run)
+        exec_state = dict(run.execution_state or {})
+        exec_state.pop("nextNode", None)
+        run.execution_state = exec_state
         run.status = FAILED
         run.error = error or text
         run.output_summary = text

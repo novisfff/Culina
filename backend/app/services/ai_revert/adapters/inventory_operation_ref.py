@@ -241,6 +241,8 @@ class InventoryOperationRefAdapter:
         except InventoryConflictError as exc:
             if exc.code == "operation_expired":
                 raise ai_revert_error("revert_expired") from exc
+            if exc.code == "recipe_cook_must_revert_as_whole":
+                raise AIRevertDependencyExists() from exc
             dependency_reasons = {
                 str(conflict.get("reason") or "")
                 for conflict in exc.conflicts

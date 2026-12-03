@@ -102,6 +102,7 @@ class BoundedToolDispatcher:
         *,
         serial_handler: Callable[..., dict[str, Any]],
         parallel_read_handler: Callable[[ToolDispatchItem], dict[str, Any]] | None = None,
+        on_parallel_chunk_done: Callable[[list[ToolDispatchResult]], None] | None = None,
         db_bind: Any | None = None,
         global_max_concurrency: int | None = None,
         per_run_max_concurrency: int | None = None,
@@ -109,6 +110,7 @@ class BoundedToolDispatcher:
         settings = get_settings()
         self.serial_handler = serial_handler
         self.parallel_read_handler = parallel_read_handler
+        self._on_parallel_chunk_done = on_parallel_chunk_done
         self.db_bind = db_bind
         self.global_max_concurrency = max(
             1,
@@ -162,12 +164,17 @@ class BoundedToolDispatcher:
             parallel_chunk.clear()
             if len(chunk) == 1:
                 try:
-                    results.append(self._run_single_parallel_read(chunk[0]))
+                    single_res = self._run_single_parallel_read(chunk[0])
+                    results.append(single_res)
+                    if self._on_parallel_chunk_done is not None:
+                        self._on_parallel_chunk_done([single_res])
                 except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop) as exc:
                     return ToolBatchOutcome(results=results, interrupt=exc, interrupt_item=chunk[0])
                 return None
             chunk_outcome = self._run_parallel_chunk(chunk)
             results.extend(chunk_outcome.results)
+            if chunk_outcome.results and self._on_parallel_chunk_done is not None:
+                self._on_parallel_chunk_done(chunk_outcome.results)
             if chunk_outcome.interrupt is not None:
                 return ToolBatchOutcome(
                     results=results,

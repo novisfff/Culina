@@ -153,7 +153,15 @@ def lock_recipe_deletion_target(
     # competing writer committed. After parent locks, use current locking reads
     # so that deleting a recipe cannot cascade away newly committed history.
     has_cook = (
-        db.scalar(select(RecipeCookLog.id).where(RecipeCookLog.recipe_id == recipe.id).limit(1).with_for_update())
+        db.scalar(
+            select(RecipeCookLog.id)
+            .where(
+                RecipeCookLog.recipe_id == recipe.id,
+                RecipeCookLog.status != "reverted",
+            )
+            .limit(1)
+            .with_for_update()
+        )
         is not None
     )
     has_meal = bool(food_ids) and (

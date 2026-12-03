@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   CookRecipePreviewItem,
   CookRecipePreviewResponse,
@@ -35,6 +35,9 @@ import {
 export type RecipeCookFinishSuccess = {
   message: string;
   mealLogId: string;
+  cookLogId?: string;
+  revertibleUntil?: string | null;
+  canRevert?: boolean;
 };
 
 type RecipeCookFinishDialogProps = {
@@ -45,6 +48,8 @@ type RecipeCookFinishDialogProps = {
   isCookPreviewLoading: boolean;
   session: RecipeCookSessionState;
   isCooking?: boolean;
+  isRevertingCook?: boolean;
+  revertError?: string | null;
   submitDisabled: boolean;
   statusMessage?: string | null;
   success?: RecipeCookFinishSuccess | null;
@@ -60,6 +65,7 @@ type RecipeCookFinishDialogProps = {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onFinishAndReturn?: () => void;
   onViewMeal?: () => void;
+  onRevertCook?: () => Promise<void> | void;
 };
 
 const COOK_FINISH_STEPS: Array<{ id: CookFinishStepId; label: string; description: string }> = [
@@ -150,6 +156,24 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   const [completedStepIds, setCompletedStepIds] = useState<CookFinishStepId[]>([]);
   const [skippedStepIds, setSkippedStepIds] = useState<CookFinishStepId[]>([]);
   const [servingsTouched, setServingsTouched] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const successRevertibleUntil = props.success?.revertibleUntil ?? null;
+  const successCanRevertFlag = Boolean(props.success?.canRevert);
+  useEffect(() => {
+    if (!successCanRevertFlag || !successRevertibleUntil) return;
+    const deadlineMs = Date.parse(successRevertibleUntil);
+    if (Number.isNaN(deadlineMs)) return;
+    setNowMs(Date.now());
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) return;
+    const timer = window.setTimeout(() => setNowMs(Date.now()), Math.min(remainingMs + 50, 60_000));
+    const interval = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
+  }, [successCanRevertFlag, successRevertibleUntil]);
 
   const activeStepIndex = COOK_FINISH_STEPS.findIndex((step) => step.id === activeStepId);
   const activeStep = COOK_FINISH_STEPS[activeStepIndex] ?? COOK_FINISH_STEPS[0];
@@ -405,17 +429,27 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   const cookFinishFormId = 'recipe-cook-finish-form';
 
   if (success) {
+    const deadlineMs = success.revertibleUntil ? Date.parse(success.revertibleUntil) : Number.NaN;
+    const withinWindow = !Number.isNaN(deadlineMs) && deadlineMs >= nowMs;
+    const canRevert = Boolean(success.canRevert && withinWindow && props.onRevertCook);
+    const isRevertingCook = Boolean(props.isRevertingCook);
     return (
       <WorkspaceOverlayFrame
         rootClassName="recipe-workspace-overlay-root"
-        onClose={() => props.onFinishAndReturn?.()}
-        closeOnBackdrop
+        busy={isRevertingCook}
+        onClose={() => {
+          if (!isRevertingCook) props.onFinishAndReturn?.();
+        }}
+        closeOnBackdrop={!isRevertingCook}
       >
         <WorkspaceModal
           title="烹饪完成"
           description={success.message}
           eyebrow="完成确认"
-          onClose={() => props.onFinishAndReturn?.()}
+          busy={isRevertingCook}
+          onClose={() => {
+            if (!isRevertingCook) props.onFinishAndReturn?.();
+          }}
           closeAriaLabel="关闭烹饪完成"
           className="recipe-cook-finish-modal"
           footerActions={
@@ -423,16 +457,39 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
               className="recipe-cook-finish-actions"
               primaryLabel="查看这餐"
               primaryType="button"
+              primaryDisabled={isRevertingCook}
               onPrimary={() => props.onViewMeal?.()}
             >
-              <ActionButton tone="secondary" type="button" onClick={() => props.onFinishAndReturn?.()}>
+              {canRevert ? (
+                <ActionButton
+                  tone="secondary"
+                  type="button"
+                  disabled={isRevertingCook}
+                  onClick={() => {
+                    void props.onRevertCook?.();
+                  }}
+                >
+                  {isRevertingCook ? '正在撤销…' : '撤销本次做菜'}
+                </ActionButton>
+              ) : null}
+              <ActionButton
+                tone="secondary"
+                type="button"
+                disabled={isRevertingCook}
+                onClick={() => props.onFinishAndReturn?.()}
+              >
                 完成并返回
               </ActionButton>
             </FormActions>
           }
         >
-          <div className="recipe-cook-finish-success" role="status" aria-live="polite">
-            <p>{success.message}</p>
+          <div className="recipe-cook-finish-success">
+            <p role="status" aria-live="polite">{success.message}</p>
+            {props.revertError ? (
+              <p className="recipe-cook-finish-status recipe-detail-revert-error" role="alert">
+                {props.revertError}
+              </p>
+            ) : null}
           </div>
         </WorkspaceModal>
       </WorkspaceOverlayFrame>
@@ -442,18 +499,18 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   return (
     <WorkspaceOverlayFrame
       rootClassName="recipe-workspace-overlay-root"
+      busy={isCooking}
       onClose={closeIfAllowed}
       closeOnBackdrop={!isCooking}
-      busy={isCooking}
     >
       <WorkspaceModal
         title={`完成烹饪：${props.recipeTitle}`}
         description="核对库存与餐次后即可确认完成，也可以选填本次做法反馈。"
         eyebrow="完成确认"
+        busy={isCooking}
         onClose={closeIfAllowed}
         closeAriaLabel="关闭完成烹饪确认"
         className="recipe-cook-finish-modal"
-        busy={isCooking}
         footerActions={
           <FormActions
             className="recipe-cook-finish-actions"

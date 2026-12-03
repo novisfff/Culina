@@ -15,7 +15,7 @@ from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.runtime.family_transport import DeferredBindingTransport
 from app.ai.runtime.factory import FamilyChatProviderSelection
 from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider
-from app.ai.workflows.runner import WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 from app.ai.workspace_service import AIApplicationService
 from app.ai.workflows.runner_support.stream_bridge import make_stream_worker_runner
 from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer

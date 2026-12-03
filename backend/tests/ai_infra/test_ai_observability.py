@@ -1,10 +1,34 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+@dataclass
+class _TestMessage:
+    type: str
+    content: Any = ""
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    response_metadata: dict[str, Any] = field(default_factory=dict)
+    usage_metadata: dict[str, Any] = field(default_factory=dict)
+    additional_kwargs: dict[str, Any] = field(default_factory=dict)
+    name: str | None = None
+    id: str | None = None
+
+
+def SystemMessage(*, content: Any = "", **kwargs: Any) -> _TestMessage:
+    return _TestMessage(type="system", content=content, **kwargs)
+
+
+def HumanMessage(*, content: Any = "", **kwargs: Any) -> _TestMessage:
+    return _TestMessage(type="human", content=content, **kwargs)
+
+
+def AIMessage(*, content: Any = "", tool_calls: list[dict[str, Any]] | None = None, **kwargs: Any) -> _TestMessage:
+    return _TestMessage(type="ai", content=content, tool_calls=list(tool_calls or []), **kwargs)
 
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.observability.tracer import AIRunTracer
@@ -78,7 +102,7 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         )
 
     def test_agent_loop_logs_phase_perf_summary(self) -> None:
-        with self.assertLogs("app.ai.workflows.runner", level="INFO") as logs:
+        with self.assertLogs("app.ai.harness.workspace_runner", level="INFO") as logs:
             response = self.client.post(
                 "/api/ai/chat",
                 json={"message": "随便聊聊", "client_run_id": "agent_run-observability-phase-perf"},
@@ -86,7 +110,7 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         output = "\n".join(logs.output)
-        self.assertIn("AI graph prepare completed", output)
+        self.assertIn("AI harness prepare completed", output)
         self.assertIn("AI graph finalize perf summary", output)
 
     def test_openai_compatible_provider_defers_transport_until_a_family_binding_dispatches(self) -> None:

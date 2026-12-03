@@ -39,28 +39,9 @@ PENDING_INPUT = {
 }
 
 
-class _SnapshotGraph:
-    def __init__(self, *, run_id: str, conversation_id: str) -> None:
-        self.snapshot = SimpleNamespace(
-            values={
-                "run_id": run_id,
-                "family_id": "family-resume-claim",
-                "user_id": "user-resume-claim",
-                "conversation_id": conversation_id,
-                "pending_human_input": PENDING_INPUT,
-            },
-            next=("human_input_interrupt",),
-        )
-
-    def get_state(self, config: dict[str, Any]) -> Any:
-        del config
-        return self.snapshot
-
-
 @dataclass(frozen=True)
 class _ResumeContext:
     SessionLocal: sessionmaker[Session]
-    graph: _SnapshotGraph
     run_id: str
     conversation_id: str
 
@@ -76,10 +57,6 @@ class _ResumeContext:
 
         return HumanInputResumePreparer(
             db=db,
-            graph=self.graph,
-            config_for_conversation=lambda conversation_id: {
-                "configurable": {"thread_id": conversation_id},
-            },
             build_resume_payload=build_resume_payload,
         )
 
@@ -169,6 +146,16 @@ def resume_context() -> Iterator[_ResumeContext]:
             input={},
             output={},
             tool_calls=[],
+            execution_state={
+                "workflowState": {
+                    "run_id": run_id,
+                    "family_id": family_id,
+                    "user_id": user_id,
+                    "conversation_id": conversation_id,
+                    "pending_human_input": PENDING_INPUT,
+                },
+                "nextNode": "human_input_interrupt",
+            },
             created_by=user_id,
         )
         message = AIMessage(
@@ -194,7 +181,6 @@ def resume_context() -> Iterator[_ResumeContext]:
         db.commit()
     context = _ResumeContext(
         SessionLocal=SessionLocal,
-        graph=_SnapshotGraph(run_id=run_id, conversation_id=conversation_id),
         run_id=run_id,
         conversation_id=conversation_id,
     )

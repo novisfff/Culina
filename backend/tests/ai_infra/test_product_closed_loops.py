@@ -1171,7 +1171,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
             )
             db.add(item)
             db.flush()
-            runner = WorkspaceGraphRunner(
+            runner = WorkspaceHarnessRunner(
                 AIApplicationService(db, provider=FakeChatProvider())
             )
             state = {
