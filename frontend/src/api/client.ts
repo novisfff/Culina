@@ -1,6 +1,7 @@
 import { aiApi } from './aiApi';
 import { authApi } from './authApi';
 import { familyApi } from './familyApi';
+import { familyMemoriesApi } from './familyMemoriesApi';
 import { familyModelSettingsApi } from './familyModelSettingsApi';
 import { foodsApi } from './foodsApi';
 import { ingredientsApi } from './ingredientsApi';
@@ -28,6 +29,7 @@ export {
 export const api = {
   ...authApi,
   ...familyApi,
+  ...familyMemoriesApi,
   ...familyModelSettingsApi,
   ...ingredientsApi,
   ...inventoryStatesApi,

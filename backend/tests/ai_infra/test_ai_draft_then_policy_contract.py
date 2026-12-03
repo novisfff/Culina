@@ -125,6 +125,7 @@ def test_only_selected_skills_use_policy_routing() -> None:
         for manifest in registry.list_manifests()
     } == {
         "cooking_assistant": "none",
+        "family_memory": "draft_then_confirm",
         "food_profile": "draft_then_policy",
         "ingredient_profile": "draft_then_confirm",
         "inventory_analysis": "draft_then_confirm",

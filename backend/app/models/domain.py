@@ -1587,3 +1587,65 @@ class AIOperation(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
     family: Mapped["Family"] = relationship(back_populates="ai_operations")
+
+
+class FamilyMemory(Base):
+    """Audience-isolated soft-fact household memory (Wave 3, Spec §3.5 & §8).
+
+    Hard constraints (allergies, long-term dietary avoidances) belong exclusively to
+    Family / Membership structured profiles; this table stores only soft facts
+    (appliances, cooking routines, subtle preferences, temporary expiring notes).
+    """
+
+    __tablename__ = "family_memories"
+    __table_args__ = (
+        CheckConstraint(
+            "(scope = 'family' AND subject_user_id IS NULL) "
+            "OR (scope = 'member' AND subject_user_id IS NOT NULL)",
+            name="ck_family_memories_scope_subject",
+        ),
+        CheckConstraint("scope IN ('family', 'member')", name="ck_family_memories_scope_valid"),
+        CheckConstraint(
+            "category IN ('preference', 'appliance', 'routine', 'temporary_constraint', 'recipe_note')",
+            name="ck_family_memories_category_valid",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'superseded', 'expired', 'deleted')",
+            name="ck_family_memories_status_valid",
+        ),
+        Index("ix_family_memories_family_scope_status_expires", "family_id", "scope", "status", "expires_at"),
+        Index("ix_family_memories_family_subject_status", "family_id", "subject_user_id", "status"),
+        Index("ix_family_memories_family_key_status", "family_id", "normalized_key", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("family_memory"))
+    family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    scope: Mapped[str] = mapped_column(String(24), nullable=False)
+    subject_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    normalized_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    content: Mapped[str] = mapped_column(String(500), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default="1.0")
+    source_type: Mapped[str] = mapped_column(String(24), nullable=False, default="manual_ui", server_default="manual_ui")
+    source_conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    source_visibility: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active", server_default="active")
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql"), nullable=True
+    )
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql"), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql"),
+        default=utcnow,
+        onupdate=utcnow,
+        nullable=False,
+    )
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -1,0 +1,69 @@
+version: 3
+key: family_memory
+display_name: 家庭记忆整理
+intent: family_memory
+agent_key: family_memory_agent
+context_policy:
+- family_memories
+allowed_tools:
+- family_memory.read
+- family_memory.create_draft
+- human.request_input
+- workspace.read_artifact
+script_files: []
+output_types: []
+draft_types:
+- family_memory
+draft_contract:
+  family_memory:
+    schema_version: family_memory.v1
+    approval_config_key: family_memory
+    commit_handler_key: family_memory
+route_hints:
+- memory
+- family_memory
+approval_policy: draft_then_confirm
+tool_budget:
+  max_tool_calls: 6
+  max_same_read_calls: 2
+completion_policy:
+  followup_required_tools:
+    family_memory.read: 读取有效记忆后必须总结当前已记住的内容、请求补充信息，或生成更新/删除草稿。
+    workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容或生成记忆草稿。
+examples:
+- 记住我家没有烤箱，只有空气炸锅。
+- 帮我记住工作日晚上做饭尽量不超过 30 分钟。
+- 记住我这周减脂，晚餐少油少碳水，到下周日为止。
+- 小灶，你现在记住了我们家哪些事？
+- 把刚才那条空气炸锅的记忆删掉。
+routing:
+  modes: [query, create, update]
+  include_examples:
+  - 记住我家没有烤箱，只有空气炸锅。
+  - 帮我记住工作日晚上做饭尽量不超过 30 分钟。
+  - 记住我这周减脂，晚餐少油少碳水，到下周日为止。
+  - 小灶，你现在记住了我们家哪些事？
+  - 把之前记住的做饭习惯更新一下。
+  exclude_examples:
+  - 宝宝对花生和海鲜过敏，以后所有菜谱都不要含这些。
+  - 把西红柿 2 斤加入待买清单。
+  - 安排明天和后天的晚餐计划。
+  - 新建一道空气炸锅鸡翅菜谱。
+  - 记录昨晚吃了番茄炒蛋。
+  conflict_rules:
+  - with: meal_plan
+    when: 用户是在询问吃什么或排餐食计划，而非明确要求新增/管理记忆条目
+    route_to: meal_plan
+  - with: recipe_draft
+    when: 用户要创建或编辑菜谱本身，而非保存长期厨具/习惯备注
+    route_to: recipe_draft
+  - with: shopping_list
+    when: 用户是要把物品加入待买清单
+    route_to: shopping_list
+handoffs: {}
+attachment_policy:
+  accepted_kinds: []
+  usages: []
+  bindable_fields: []
+  current_message_only: true
+  explicit_user_intent_required: true

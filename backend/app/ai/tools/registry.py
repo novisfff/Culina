@@ -60,6 +60,7 @@ def build_workspace_tool_registry() -> ToolRegistry:
     from app.ai.tools.catalog import (
         register_changeset_tools,
         register_family_context_tools,
+        register_family_memory_tools,
         register_food_tools,
         register_ingredient_tools,
         register_intent_tools,
@@ -82,6 +83,7 @@ def build_workspace_tool_registry() -> ToolRegistry:
     register_ui_tools(registry)
     register_workspace_tools(registry)
     register_family_context_tools(registry)
+    register_family_memory_tools(registry)
     register_ingredient_tools(registry)
     register_inventory_tools(registry)
     register_inventory_intake_tools(registry)

@@ -125,7 +125,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
             keys = [key for key, _runtime in records]
             self.assertEqual(
                 keys,
-                ["cooking_assistant", "food_profile", "ingredient_profile", "inventory_analysis", "meal_plan", "meal_log", "recipe_cook", "recipe_draft", "shopping_list"],
+                ["cooking_assistant", "family_memory", "food_profile", "ingredient_profile", "inventory_analysis", "meal_plan", "meal_log", "recipe_cook", "recipe_draft", "shopping_list"],
             )
             self.assertEqual(skill_registry.keys(), set(keys))
             self.assertEqual([manifest.key for manifest in skill_registry.list_manifests()], keys)

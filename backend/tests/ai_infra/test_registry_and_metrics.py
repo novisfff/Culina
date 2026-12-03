@@ -426,6 +426,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                 "food_profile",
                 "ingredient_profile",
                 "inventory_operation",
+                "family_memory",
             }
             self.assertEqual(set(draft_operation_registry.keys()), expected)
             self.assertTrue(draft_operation_registry.supports("recipe"))
@@ -651,7 +652,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             tools = {item["name"]: item for item in data["tools"]}
             profiles = {item["key"]: item for item in data["profiles"]}
 
-            self.assertEqual(len(skills), 9)
+            self.assertEqual(len(skills), 10)
             self.assertEqual(set(profiles), {"main_workspace", "recipe_cook_page"})
             self.assertTrue(profiles["main_workspace"]["default"])
             self.assertFalse(profiles["recipe_cook_page"]["default"])
@@ -660,6 +661,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertEqual(
                 profiles["main_workspace"]["capability_policy"]["allowedSkillKeys"],
                 [
+                    "family_memory",
                     "food_profile",
                     "ingredient_profile",
                     "inventory_analysis",

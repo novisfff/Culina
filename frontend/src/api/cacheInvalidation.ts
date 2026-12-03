@@ -67,6 +67,13 @@ export async function invalidateAfterFamilyChanged(queryClient: QueryClient) {
   ]);
 }
 
+export async function invalidateAfterFamilyMemoriesChanged(queryClient: QueryClient) {
+  await invalidateMany(queryClient, [
+    queryKeys.familyMemoriesRoot,
+    queryKeys.activityLogs,
+  ]);
+}
+
 export async function invalidateAfterFamilyModelSettingsChanged(
   queryClient: QueryClient,
   familyId: string,
@@ -494,6 +501,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.mealInsights,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.familyMemoriesRoot,
     queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
@@ -525,6 +533,7 @@ const aiOperationScopeInvalidators: Record<AiCacheScope, AiOperationScopeInvalid
   meal_plan: (queryClient) => invalidateAfterFoodPlanChanged(queryClient),
   shopping_list: (queryClient) => invalidateAfterShoppingChanged(queryClient),
   inventory: (queryClient) => invalidateAfterInventoryOperation(queryClient),
+  family_memories: (queryClient) => invalidateAfterFamilyMemoriesChanged(queryClient),
   ai_conversation: (queryClient, conversationId) => invalidateMany(queryClient, [
     queryKeys.aiMessages(conversationId),
     queryKeys.aiPendingApprovals(conversationId),

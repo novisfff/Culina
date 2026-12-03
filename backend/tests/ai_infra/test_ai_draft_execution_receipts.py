@@ -252,6 +252,19 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                 ("recipe", "meal_log", "ai_conversation"),
             ),
             RegisteredDraftExecutionFixture(
+                "family_memory",
+                {
+                    "draftType": "family_memory",
+                    "schemaVersion": "family_memory.v1",
+                    "action": "create",
+                    "scope": "family",
+                    "category": "appliance",
+                    "content": "家里没有烤箱，只有空气炸锅",
+                },
+                ("family_memories", "ai_conversation"),
+                expected_revert_adapter_key=None,
+            ),
+            RegisteredDraftExecutionFixture(
                 "shopping_list",
                 {
                     "draftType": "shopping_list",

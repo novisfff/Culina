@@ -159,6 +159,21 @@ export function FamilyMobileView(props: {
         </section>
       ) : null}
 
+      <section className="mobile-family-panel mobile-family-memories-panel" aria-labelledby="mobile-family-memories-heading">
+        <div className="mobile-family-section-head">
+          <h2 id="mobile-family-memories-heading">小灶记住的事</h2>
+        </div>
+        <button
+          className="mobile-family-memories-entry"
+          type="button"
+          onClick={() => props.onOverlayChange('memories')}
+        >
+          <span aria-hidden="true"><DashboardIcon name="list" /></span>
+          <strong>管理厨具、习惯与临时约束</strong>
+          <small>支持按条选择「仅我可见」或「共享给全家」</small>
+        </button>
+      </section>
+
       {props.currentUser && (
         <section className="mobile-family-panel mobile-family-me-card">
           <div className="mobile-family-section-head">

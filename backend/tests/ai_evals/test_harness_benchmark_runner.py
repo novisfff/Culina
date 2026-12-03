@@ -101,7 +101,7 @@ def test_runner_executes_all_three_scenarios_end_to_end_and_captures_telemetry()
     assert report.summary.invalidIdentityWriteCount == 0
     assert report.summary.cachedTokenRatio is not None and report.summary.cachedTokenRatio > 0
     assert report.summary.costPerSuccessfulTaskUsd is not None and report.summary.costPerSuccessfulTaskUsd > 0
-    assert report.toolCatalogAudit.draftToolCount == 9
+    assert report.toolCatalogAudit.draftToolCount == 10
 
     by_id = {item.caseId: item for item in report.cases}
 

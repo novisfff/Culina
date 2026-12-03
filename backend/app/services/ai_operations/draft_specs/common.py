@@ -120,6 +120,17 @@ DRAFT_APPROVAL_BASE_CONFIGS: dict[str, dict[str, str]] = {
         "approve_label": "确认处理库存",
         "reject_label": "暂不处理",
     },
+    "family_memory": {
+        "value_key": "draft",
+        "widget": "textarea",
+        "approval_type": "family_memory.create",
+        "operation_type": "family_memory.create",
+        "business_entity_type": "FamilyMemory",
+        "title": "确认让小灶记住这件事",
+        "instruction": "请核对内容并明确选择「仅我可见」或「共享给全家」。过敏与长期忌口请维护在家庭/成员资料中。",
+        "approve_label": "确认记住",
+        "reject_label": "暂不记住",
+    },
 }
 
 
