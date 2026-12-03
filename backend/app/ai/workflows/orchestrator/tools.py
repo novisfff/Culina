@@ -609,6 +609,14 @@ class OrchestratorToolGateway:
                 error_code=error_code,
                 error_message=error,
             )
+        if status == "failed":
+            if error_code and error_code in _IDENTITY_REJECTION_CODES:
+                candidate_key = tool_call_id or f"{self.context.run_id}:{name}:{signature}"
+                record_invalid_identity_rejected(
+                    self.state.quality_summary,
+                    rejection_key=f"{name}:{candidate_key}:{error_code}",
+                )
+            return
         self._capture_tool_contract_metadata(name, "read", output, definition=definition)
         self.state.read_outputs.setdefault(name, []).append(output)
         self.state.trusted_resolution_sources.update(

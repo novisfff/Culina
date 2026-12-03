@@ -437,13 +437,9 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                     # `_intentEvidenceSource` preserved on parallel read outputs
                     avail_output = tool_results["call_p_avail"].get("output") or {}
                     self.assertIn("_intentEvidenceSource", avail_output)
-                    # 3rd identical read blocked by budget
+                    # 3rd identical read blocked by duplicate-read budget
                     dup_output = tool_results["call_p_snap_3"].get("output") or {}
-                    self.assertTrue(
-                        dup_output.get("code") in {"duplicate_read_tool_call", "same_read_tool_limit", "tool_budget_exhausted"}
-                        or bool(dup_output.get("error")),
-                        dup_output,
-                    )
+                    self.assertEqual(dup_output.get("code"), "tool_loop_detected", dup_output)
 
                     spans = list(
                         db.scalars(
@@ -795,6 +791,17 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                 )
                 conn.execute(
                     text(
+                        "CREATE TABLE ai_messages ("
+                        "id VARCHAR(64) PRIMARY KEY, "
+                        "run_id VARCHAR(64), "
+                        "status VARCHAR(32) NOT NULL, "
+                        "parts TEXT NOT NULL, "
+                        "updated_at TIMESTAMP"
+                        ")"
+                    )
+                )
+                conn.execute(
+                    text(
                         "CREATE TABLE ai_graph_checkpoints ("
                         "id VARCHAR(191) PRIMARY KEY, thread_id VARCHAR(191) NOT NULL)"
                     )
@@ -829,6 +836,7 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                     text(
                         "INSERT INTO ai_task_drafts (id, status, updated_at) VALUES "
                         "('draft-leg', 'pending_confirmation', :ts), "
+                        "('draft-leg-retry', 'pending_retry', :ts), "
                         "('draft-native', 'pending_confirmation', :ts)"
                     ),
                     {"ts": now_iso},
@@ -837,7 +845,17 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                     text(
                         "INSERT INTO ai_approval_requests (id, run_id, draft_id, status, comment, resolved_at, updated_at) VALUES "
                         "('app-leg', 'legacy-wait-approval', 'draft-leg', 'pending', NULL, NULL, :ts), "
+                        "('app-leg-retry', 'legacy-wait-approval', 'draft-leg-retry', 'pending', NULL, NULL, :ts), "
                         "('app-native', 'native-wait-approval', 'draft-native', 'pending', NULL, NULL, :ts)"
+                    ),
+                    {"ts": now_iso},
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO ai_messages (id, run_id, status, parts, updated_at) VALUES "
+                        "('msg-leg-app', 'legacy-wait-approval', 'waiting_approval', '[{\"type\":\"approval_request\",\"approval\":{\"id\":\"app-leg\",\"status\":\"pending\"}}]', :ts), "
+                        "('msg-leg-inp', 'legacy-wait-input', 'waiting_input', '[{\"type\":\"human_input_request\",\"status\":\"pending\",\"request\":{\"id\":\"req-1\"}}]', :ts), "
+                        "('msg-native', 'native-wait-approval', 'waiting_approval', '[{\"type\":\"approval_request\",\"approval\":{\"id\":\"app-native\",\"status\":\"pending\"}}]', :ts)"
                     ),
                     {"ts": now_iso},
                 )
@@ -860,13 +878,27 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                 self.assertEqual(rows["native-wait-approval"], ("waiting_approval", None))
                 self.assertEqual(rows["done-run"], ("completed", None))
 
-                # Legacy pending approval & draft are cancelled; native ones preserved.
+                # Legacy pending approval & draft (including pending_retry) are cancelled; native ones preserved.
                 approvals = dict(conn.execute(text("SELECT id, status FROM ai_approval_requests")).fetchall())
                 self.assertEqual(approvals["app-leg"], "cancelled")
+                self.assertEqual(approvals["app-leg-retry"], "cancelled")
                 self.assertEqual(approvals["app-native"], "pending")
                 drafts = dict(conn.execute(text("SELECT id, status FROM ai_task_drafts")).fetchall())
                 self.assertEqual(drafts["draft-leg"], "cancelled")
+                self.assertEqual(drafts["draft-leg-retry"], "cancelled")
                 self.assertEqual(drafts["draft-native"], "pending_confirmation")
+
+                # Legacy waiting assistant messages and their pending request parts are transitioned; native preserved.
+                msgs = {
+                    row[0]: (row[1], json.loads(row[2]) if isinstance(row[2], str) else row[2])
+                    for row in conn.execute(text("SELECT id, status, parts FROM ai_messages")).fetchall()
+                }
+                self.assertEqual(msgs["msg-leg-app"][0], "failed")
+                self.assertEqual(msgs["msg-leg-app"][1][0]["approval"]["status"], "cancelled")
+                self.assertEqual(msgs["msg-leg-inp"][0], "failed")
+                self.assertEqual(msgs["msg-leg-inp"][1][0]["status"], "cancelled")
+                self.assertEqual(msgs["msg-native"][0], "waiting_approval")
+                self.assertEqual(msgs["msg-native"][1][0]["approval"]["status"], "pending")
 
                 # Legacy conversation activeRunId & taskState.pendingHumanInput are cleared; native preserved.
                 convs = {
@@ -898,3 +930,138 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                 self.assertNotIn("ai_graph_writes", tables_after_reup)
         finally:
             engine.dispose()
+
+    def test_parity_round2_hardening_guards(self) -> None:
+        from app.ai.errors import AIConflictError
+        from app.ai.harness.tape import TapeEntrySnapshot, project_tape_to_messages
+        from app.ai.tools.registry import build_workspace_tool_registry
+        from app.ai.workflows.runner_support.human_input_resume_claim import (
+            STREAM_APPROVAL_RESUME_CLAIM_KIND,
+            claim_stream_resume,
+        )
+
+        # 1. meal_plan.propose_from_inventory reads prior context.tool_results -> must be serial_stateful.
+        registry = build_workspace_tool_registry()
+        self.assertEqual(
+            registry.get("meal_plan.propose_from_inventory").concurrency_mode,
+            "serial_stateful",
+        )
+
+        # 2. project_tape_to_messages defers out-of-order user entries until all pending tool_calls close.
+        projected = project_tape_to_messages(
+            [
+                TapeEntrySnapshot(
+                    id="e1",
+                    seq=1,
+                    step_index=1,
+                    entry_type="assistant_turn",
+                    role="assistant",
+                    tool_call_id=None,
+                    tool_name=None,
+                    content_json={
+                        "text": "",
+                        "toolCalls": [
+                            {"id": "c1", "name": "a.read", "modelName": "a__read", "args": {}},
+                            {"id": "c2", "name": "b.read", "modelName": "b__read", "args": {}},
+                        ],
+                    },
+                    summary_text=None,
+                    token_estimate=10,
+                    is_offloadable=False,
+                ),
+                TapeEntrySnapshot(
+                    id="e2",
+                    seq=2,
+                    step_index=1,
+                    entry_type="approval_outcome",
+                    role="user",
+                    tool_call_id=None,
+                    tool_name=None,
+                    content_json={"text": "用户已确认草稿。"},
+                    summary_text=None,
+                    token_estimate=5,
+                    is_offloadable=False,
+                ),
+                TapeEntrySnapshot(
+                    id="e3",
+                    seq=3,
+                    step_index=1,
+                    entry_type="tool_result",
+                    role="tool",
+                    tool_call_id="c1",
+                    tool_name="a.read",
+                    content_json={"modelName": "a__read", "output": {"ok": True}},
+                    summary_text=None,
+                    token_estimate=5,
+                    is_offloadable=False,
+                ),
+                TapeEntrySnapshot(
+                    id="e4",
+                    seq=4,
+                    step_index=1,
+                    entry_type="tool_result",
+                    role="tool",
+                    tool_call_id="c2",
+                    tool_name="b.read",
+                    content_json={"modelName": "b__read", "output": {"ok": True}},
+                    summary_text=None,
+                    token_estimate=5,
+                    is_offloadable=False,
+                ),
+            ]
+        )
+        self.assertEqual([m["role"] for m in projected], ["assistant", "tool", "tool", "user"])
+        self.assertEqual(projected[3]["content"], "用户已确认草稿。")
+
+        # 3. apply_approval_decision_fast rejects concurrent mutations while _streamResumeClaim is active.
+        provider = _ScriptedSingleTurnProvider(
+            [
+                _tool_turn(("call_c_inj", "skill.inject", {"skills": ["food_profile"], "reason": "新增食物"})),
+                _tool_turn(
+                    (
+                        "call_c_draft",
+                        "food_profile.create_draft",
+                        {
+                            "draft": {
+                                "draftType": "food_profile",
+                                "schemaVersion": "food_profile.v1",
+                                "name": "清蒸鱼",
+                                "type": "readyMade",
+                                "category": "家常菜",
+                                "suitable_meal_types": ["dinner"],
+                            }
+                        },
+                    ),
+                ),
+            ]
+        )
+        with patch_ai_workspace_provider(provider):
+            first = self.client.post("/api/ai/chat", json={"message": "新增食物清蒸鱼"})
+            self.assertEqual(first.status_code, 200, first.text)
+            first_data = first.json()
+            approval = first_data["included"]["approvals"][0]
+
+            with self.SessionLocal() as db:
+                run = db.get(AIAgentRun, first_data["run"]["id"])
+                assert run is not None
+                claim_stream_resume(
+                    db,
+                    run=run,
+                    kind=STREAM_APPROVAL_RESUME_CLAIM_KIND,
+                    request_id=approval["id"],
+                    user_id=self.user.id,
+                    payload_hash="test-hash",
+                )
+
+            with self.SessionLocal() as db:
+                runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=provider))
+                with self.assertRaises(AIConflictError):
+                    runner.apply_approval_decision_fast(
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id=first_data["conversation_id"],
+                        approval_id=approval["id"],
+                        decision="approved",
+                        draft_version=approval["draft_version"],
+                        values=approval["initial_values"],
+                    )

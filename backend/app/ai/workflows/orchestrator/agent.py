@@ -311,16 +311,16 @@ class WorkspaceOrchestratorAgent:
                             progress_event_id=progress_event_id,
                             tool_call_id=tool_call_id,
                         )
+                        if context.db.in_transaction():
+                            if context.db.new or context.db.dirty or context.db.deleted:
+                                context.db.commit()
+                            elif not static_sqlite:
+                                context.db.rollback()
+                        return output
                     except BaseException:
                         if context.db.in_transaction():
                             context.db.rollback()
                         raise
-                    if context.db.in_transaction():
-                        if context.db.new or context.db.dirty or context.db.deleted:
-                            context.db.commit()
-                        elif not static_sqlite:
-                            context.db.rollback()
-                    return output
 
                 def _parallel_read_handler(item: ToolDispatchItem) -> dict:
                     nonlocal reserved_parallel_reads
@@ -358,7 +358,7 @@ class WorkspaceOrchestratorAgent:
                             )
 
                         read_executor = ToolExecutor(
-                            build_workspace_tool_registry(),
+                            root_tool_executor.registry,
                             ToolContext(
                                 db=read_db,
                                 family_id=context.family_id,
@@ -412,13 +412,14 @@ class WorkspaceOrchestratorAgent:
                     finally:
                         read_db.close()
 
-                def _on_after_tx_c(_step_idx: int, ordered_results: list[ToolDispatchResult]) -> None:
+                def _record_parallel_results(ordered_results: list[ToolDispatchResult]) -> None:
                     nonlocal reserved_parallel_reads
-                    with gateway_lock:
-                        reserved_parallel_reads = 0
                     recorded_any = False
                     for res in ordered_results:
-                        meta = parallel_meta.pop(res.call_id, None)
+                        with gateway_lock:
+                            meta = parallel_meta.pop(res.call_id, None)
+                            if meta is not None and not meta.get("short_circuited"):
+                                reserved_parallel_reads = max(0, reserved_parallel_reads - 1)
                         if meta is not None:
                             recorded_any = True
                             gateway.record_parallel_read_output(
@@ -436,10 +437,20 @@ class WorkspaceOrchestratorAgent:
                                 short_circuited=bool(meta.get("short_circuited")),
                             )
                     if recorded_any and context.db.in_transaction():
-                        if context.db.new or context.db.dirty or context.db.deleted:
-                            context.db.commit()
-                        elif not static_sqlite:
-                            context.db.rollback()
+                        try:
+                            if context.db.new or context.db.dirty or context.db.deleted:
+                                context.db.commit()
+                            elif not static_sqlite:
+                                context.db.rollback()
+                        except BaseException:
+                            if context.db.in_transaction():
+                                context.db.rollback()
+                            raise
+
+                def _on_after_tx_c(_step_idx: int, ordered_results: list[ToolDispatchResult]) -> None:
+                    _record_parallel_results(ordered_results)
+                    with gateway_lock:
+                        reserved_parallel_reads = 0
 
                 def _short_tx_dispatch_guard() -> None:
                     if is_run_cancellation_signaled(context.run_id):
@@ -522,6 +533,7 @@ class WorkspaceOrchestratorAgent:
                     trace_recorder=exchange_recorder,
                     usage_attribution=usage_attr,
                     on_after_tx_c=_on_after_tx_c,
+                    on_parallel_chunk_done=_record_parallel_results,
                 )
                 loop_result: AgentLoopResult = loop_engine.run()
                 if loop_result.status == "cancelled":

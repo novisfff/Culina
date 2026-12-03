@@ -209,4 +209,10 @@ def capture_draft_output(
             # message can be validated and cleanly degraded to manual approval.
             return {"operation_result": operation_result}
     state.draft_created_this_call = True
-    raise ApprovalRequired("approval required")
+    latest_draft = state.draft_outputs[-1] if state.draft_outputs else {}
+    approval_receipt = {
+        "draftId": str(latest_draft.get("draft_id") or latest_draft.get("id") or ""),
+        "approvalId": str(latest_draft.get("approval_id") or ""),
+        "draftType": str(latest_draft.get("draft_type") or ""),
+    }
+    raise ApprovalRequired("approval required", draft=approval_receipt)

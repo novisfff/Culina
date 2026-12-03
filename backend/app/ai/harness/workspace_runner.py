@@ -24,7 +24,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.ai.errors import AIConflictError, AIExecutionCancelled
-from app.ai.harness.tape import append_tape_entry
+from app.ai.harness.tape import (
+    append_tape_entry,
+    find_unmatched_assistant_tool_calls,
+    load_run_tape_snapshots,
+)
 from app.ai.harness.worker_pool import get_ai_run_worker_pool
 from app.ai.harness.workspace_state import (
     WorkspaceRunState,
@@ -62,7 +66,10 @@ from app.ai.workflows.runner_support.message_preparation import message_summary
 from app.ai.workflows.runner_support.orchestrator_node import OrchestratorNode
 from app.ai.workflows.runner_support.progressive_draft_publisher import ProgressiveDraftPublisher
 from app.ai.workflows.runner_support.run_finalizer import RunFinalizer
-from app.ai.workflows.runner_support.human_input_resume_claim import clear_stream_resume_claim
+from app.ai.workflows.runner_support.human_input_resume_claim import (
+    clear_stream_resume_claim,
+    current_stream_resume_claim,
+)
 from app.ai.workflows.runner_support.run_status import (
     CANCELLED,
     CANCELLING,
@@ -1185,6 +1192,22 @@ class WorkspaceHarnessRunner:
             capability="contribute",
         )
         _ = frozenset(generation_contracts or ())
+        pending_approval = self.db.scalar(
+            select(AIApprovalRequest).where(
+                AIApprovalRequest.id == approval_id,
+                AIApprovalRequest.family_id == family_id,
+                AIApprovalRequest.conversation_id == conversation_id,
+            )
+        )
+        locked_run: AIAgentRun | None = None
+        if pending_approval is not None and pending_approval.run_id:
+            locked_run = lock_run_for_transition(
+                self.db,
+                family_id=family_id,
+                run_id=str(pending_approval.run_id),
+            )
+            if current_stream_resume_claim(locked_run) is not None:
+                raise AIConflictError("这次确认任务正在处理中，请稍后刷新")
         result = self.service._apply_approval_decision(
             family_id=family_id,
             user_id=user_id,
@@ -1208,10 +1231,14 @@ class WorkspaceHarnessRunner:
             next_status = RUNNING
         run_id = str(approval.get("run_id") or "")
         if run_id:
-            run = lock_run_for_transition(
-                self.db,
-                family_id=family_id,
-                run_id=run_id,
+            run = (
+                locked_run
+                if locked_run is not None and locked_run.id == run_id
+                else lock_run_for_transition(
+                    self.db,
+                    family_id=family_id,
+                    run_id=run_id,
+                )
             )
             if serialized.get("suppress_continuation") or cancellation_wins(
                 self.db,
@@ -1223,27 +1250,35 @@ class WorkspaceHarnessRunner:
             else:
                 run.status = next_status
                 if approval.get("status") != PENDING:
-                    draft_type_str = str(draft.get("draft_type") or draft.get("draftType") or "")
-                    recorded_decision_str = str(approval.get("decision") or approval.get("status") or decision)
-                    append_tape_entry(
-                        self.db,
-                        family_id=family_id,
-                        run_id=run_id,
-                        conversation_id=conversation_id,
-                        step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
-                        entry_type="approval_outcome",
-                        role="user",
-                        content_json={
-                            "approvalId": str(approval.get("id") or approval_id),
-                            "decision": recorded_decision_str,
-                            "draftType": draft_type_str,
-                            "text": (
-                                f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
-                                if recorded_decision_str == "rejected"
-                                else f"用户已确认并执行 {draft_type_str or '草稿'}。"
-                            ),
-                        },
+                    _, unmatched_calls = find_unmatched_assistant_tool_calls(
+                        load_run_tape_snapshots(
+                            self.db,
+                            family_id=family_id,
+                            run_id=run_id,
+                        )
                     )
+                    if not unmatched_calls:
+                        draft_type_str = str(draft.get("draft_type") or draft.get("draftType") or "")
+                        recorded_decision_str = str(approval.get("decision") or approval.get("status") or decision)
+                        append_tape_entry(
+                            self.db,
+                            family_id=family_id,
+                            run_id=run_id,
+                            conversation_id=conversation_id,
+                            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
+                            entry_type="approval_outcome",
+                            role="user",
+                            content_json={
+                                "approvalId": str(approval.get("id") or approval_id),
+                                "decision": recorded_decision_str,
+                                "draftType": draft_type_str,
+                                "text": (
+                                    f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
+                                    if recorded_decision_str == "rejected"
+                                    else f"用户已确认并执行 {draft_type_str or '草稿'}。"
+                                ),
+                            },
+                        )
                 if next_status in {COMPLETED, FAILED}:
                     exec_state = dict(run.execution_state or {})
                     exec_state.pop("nextNode", None)
@@ -1253,7 +1288,15 @@ class WorkspaceHarnessRunner:
                 approval_status=str(approval.get("status") or decision),
                 draft_type=str(draft.get("draft_type") or ""),
             )
-        conversation = self.db.get(AIConversation, conversation_id)
+        conversation = self.db.scalar(
+            select(AIConversation)
+            .where(
+                AIConversation.id == conversation_id,
+                AIConversation.family_id == family_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
         if conversation is not None:
             conversation.last_run_status = next_status
             context = dict(conversation.context or {})
@@ -1783,12 +1826,16 @@ class WorkspaceHarnessRunner:
             )
             try:
                 lease_row = cleanup_db.scalar(
-                    select(AIRunExecutionLease).where(
+                    select(AIRunExecutionLease)
+                    .where(
                         AIRunExecutionLease.run_id == ctx_run_id,
                         AIRunExecutionLease.family_id == ctx_family_id,
                     )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
                 if lease_row is not None and lease_row.worker_id is not None:
+                    cleanup_db.rollback()
                     return
                 locked_run = cleanup_db.scalar(
                     select(AIAgentRun)
@@ -1800,13 +1847,38 @@ class WorkspaceHarnessRunner:
                     .execution_options(populate_existing=True)
                 )
                 if locked_run is None:
+                    cleanup_db.rollback()
                     return
-                if locked_run.status in {WAITING_APPROVAL, WAITING_INPUT, *TERMINAL_RUN_STATUSES}:
+                expected_token = str(context.get("resume_token") or "").strip()
+                active_claim = current_stream_resume_claim(locked_run)
+                active_token = (
+                    str(active_claim.get("token") or "").strip()
+                    if isinstance(active_claim, dict)
+                    else ""
+                )
+                should_clear_claim = active_claim is not None and (
+                    (bool(expected_token) and active_token == expected_token)
+                    or (not expected_token and not active_token)
+                )
+                if active_claim is not None and not should_clear_claim:
+                    cleanup_db.rollback()
+                    return
+                if locked_run.status in {WAITING_APPROVAL, WAITING_INPUT, *TERMINAL_RUN_STATUSES} or (
+                    context.get("flow") == "approval_resume"
+                    and locked_run.status == RUNNING
+                    and bool((locked_run.execution_state or {}).get("nextNode"))
+                ):
+                    if should_clear_claim:
+                        clear_stream_resume_claim(locked_run)
+                        cleanup_db.commit()
+                    else:
+                        cleanup_db.rollback()
+                    return
+                if should_clear_claim:
                     clear_stream_resume_claim(locked_run)
                     cleanup_db.commit()
-                    return
-                clear_stream_resume_claim(locked_run)
-                cleanup_db.commit()
+                else:
+                    cleanup_db.rollback()
                 from app.ai.workspace_service import AIApplicationService
 
                 temp_service = AIApplicationService(
@@ -2254,6 +2326,3 @@ class WorkspaceHarnessRunner:
         if not isinstance(data, dict):
             return "", {}
         return event, data
-
-    def _config(self, conversation_id: str) -> dict[str, Any]:
-        return {"configurable": {"thread_id": conversation_id}}

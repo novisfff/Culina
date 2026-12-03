@@ -128,6 +128,19 @@ class ProgressiveDraftPublisher:
                 if approval is None:
                     raise RuntimeError("草稿路由完成后没有持久化确认请求")
                 self.mark_waiting_approval_state(state)
+                from app.ai.harness.workspace_state import persist_suspended_run_state
+
+                persist_suspended_run_state(
+                    self.db,
+                    family_id=state["family_id"],
+                    run_id=state["run_id"],
+                    state={
+                        **state,
+                        "status": WAITING_APPROVAL,
+                        "pending_approval_id": approval.id,
+                    },
+                    next_node="approval_interrupt",
+                )
                 draft_part = draft_message_part(draft)
                 approval_part = approval_request_message_part(approval)
                 parts = (draft_part, approval_part)

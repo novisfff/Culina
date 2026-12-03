@@ -22,7 +22,7 @@ from app.ai.workflows.runner_support.human_input_resume_claim import (
     current_stream_resume_claim,
 )
 from app.ai.workflows.runner_support.run_status import WAITING_APPROVAL
-from app.models.domain import AIApprovalRequest
+from app.models.domain import AIApprovalRequest, AIConversation
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
     finalize_run_cancellation,
@@ -112,6 +112,18 @@ class ApprovalResumePreparer:
             family_id=family_id,
             run_id=run_id,
         )
+        if run.status == "running":
+            refreshed_conversation = self.db.scalar(
+                select(AIConversation)
+                .where(
+                    AIConversation.id == conversation_id,
+                    AIConversation.family_id == family_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if refreshed_conversation is not None:
+                conversation = refreshed_conversation
         fast_decisions = (
             conversation.context.get("fastApprovalDecisions")
             if isinstance(conversation.context, dict)

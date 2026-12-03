@@ -144,6 +144,7 @@ class AgentLoopEngine:
         on_after_tx_a: Callable[[int], None] | None = None,
         on_after_tx_b: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_after_tx_c: Callable[[int, list[ToolDispatchResult]], None] | None = None,
+        on_parallel_chunk_done: Callable[[list[ToolDispatchResult]], None] | None = None,
     ) -> None:
         if lease.family_id != family_id or lease.run_id != run_id:
             raise ValueError(
@@ -176,6 +177,7 @@ class AgentLoopEngine:
         self.on_after_tx_a = on_after_tx_a
         self.on_after_tx_b = on_after_tx_b
         self.on_after_tx_c = on_after_tx_c
+        self.on_parallel_chunk_done = on_parallel_chunk_done
 
     def run(self) -> AgentLoopResult:
         is_responses = self.provider.capabilities.protocol == "openai_responses"
@@ -967,6 +969,7 @@ class AgentLoopEngine:
         dispatcher = BoundedToolDispatcher(
             serial_handler=self.tool_handler,
             parallel_read_handler=self.parallel_read_handler,
+            on_parallel_chunk_done=self.on_parallel_chunk_done,
             db_bind=db_bind,
             global_max_concurrency=self.global_read_concurrency,
             per_run_max_concurrency=self.per_run_read_concurrency,

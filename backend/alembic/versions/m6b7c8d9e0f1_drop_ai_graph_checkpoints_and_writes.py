@@ -34,6 +34,18 @@ def _parse_json_dict(raw: object) -> dict:
     return {}
 
 
+def _parse_json_list(raw: object) -> list:
+    if isinstance(raw, list):
+        return list(raw)
+    if isinstance(raw, (str, bytes, bytearray)):
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return []
+        return list(parsed) if isinstance(parsed, list) else []
+    return []
+
+
 def _has_native_workflow_state(raw_state: object) -> bool:
     parsed = _parse_json_dict(raw_state)
     return isinstance(parsed.get("workflowState"), dict)
@@ -168,10 +180,71 @@ def upgrade() -> None:
                         sa.update(drafts_table)
                         .where(
                             drafts_table.c.id.in_(draft_ids),
-                            drafts_table.c.status.in_(["draft", "pending_confirmation", "pending"]),
+                            drafts_table.c.status.in_(
+                                ["draft", "pending_confirmation", "pending", "pending_retry"]
+                            ),
                         )
                         .values(**draft_vals)
                     )
+
+    if legacy_ids and "ai_messages" in tables:
+        msg_cols = {c["name"] for c in inspector.get_columns("ai_messages")}
+        if {"id", "run_id", "status"}.issubset(msg_cols):
+            has_parts = "parts" in msg_cols
+            msg_table = sa.table(
+                "ai_messages",
+                sa.column("id", sa.String),
+                sa.column("run_id", sa.String),
+                sa.column("status", sa.String),
+                sa.column("parts", sa.JSON),
+                sa.column("updated_at", sa.DateTime(timezone=True)),
+            )
+            msg_select_cols = [msg_table.c.id, msg_table.c.status]
+            if has_parts:
+                msg_select_cols.append(msg_table.c.parts)
+            msg_rows = bind.execute(
+                sa.select(*msg_select_cols).where(
+                    msg_table.c.run_id.in_(legacy_ids),
+                    msg_table.c.status.in_(["waiting_approval", "waiting_input"]),
+                )
+            ).fetchall()
+            for row in msg_rows:
+                msg_id = str(row[0])
+                msg_vals: dict[str, object] = {"status": "failed"}
+                if has_parts:
+                    parts = _parse_json_list(row[2])
+                    parts_changed = False
+                    updated_parts: list[object] = []
+                    for part in parts:
+                        if not isinstance(part, dict):
+                            updated_parts.append(part)
+                            continue
+                        next_part = dict(part)
+                        if (
+                            next_part.get("type") == "approval_request"
+                            and isinstance(next_part.get("approval"), dict)
+                            and str(next_part["approval"].get("status") or "").lower() == "pending"
+                        ):
+                            next_approval = dict(next_part["approval"])
+                            next_approval["status"] = "cancelled"
+                            next_part["approval"] = next_approval
+                            parts_changed = True
+                        elif (
+                            next_part.get("type") == "human_input_request"
+                            and str(next_part.get("status") or "pending").lower() == "pending"
+                        ):
+                            next_part["status"] = "cancelled"
+                            parts_changed = True
+                        updated_parts.append(next_part)
+                    if parts_changed:
+                        msg_vals["parts"] = updated_parts
+                if "updated_at" in msg_cols:
+                    msg_vals["updated_at"] = now
+                bind.execute(
+                    sa.update(msg_table)
+                    .where(msg_table.c.id == msg_id)
+                    .values(**msg_vals)
+                )
 
     if affected_conversation_ids and "ai_conversations" in tables:
         conv_cols = {c["name"] for c in inspector.get_columns("ai_conversations")}

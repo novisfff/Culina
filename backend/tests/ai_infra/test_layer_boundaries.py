@@ -595,6 +595,12 @@ def test_no_legacy_ai_debt_regression_in_code_or_skills() -> None:
             parsed = yaml.safe_load(text)
             if isinstance(parsed, dict) and str(parsed.get("version") or "").strip() == "2":
                 skill_violations.append(f"{rel}: contains legacy Skill v2 version")
+        elif path.name == "SKILL.md" and text.startswith("---"):
+            parts = text.split("---", 2)
+            if len(parts) >= 3:
+                parsed = yaml.safe_load(parts[1])
+                if isinstance(parsed, dict) and str(parsed.get("version") or "").strip() == "2":
+                    skill_violations.append(f"{rel}: contains legacy Skill v2 version in frontmatter")
     assert skill_violations == [], "Legacy AI debt found in skill files:\n" + "\n".join(skill_violations)
 
 
