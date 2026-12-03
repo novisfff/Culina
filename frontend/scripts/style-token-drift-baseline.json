@@ -1,12 +1,8 @@
 {
   "version": 1,
   "allowedByRule": {
-    "radius-13px": {
-      "src/styles/09-ai-workspace.css": 6
-    },
+    "radius-13px": {},
     "radius-17px": {},
-    "black-rgba": {
-      "src/styles/09-ai-workspace.css": 2
-    }
+    "black-rgba": {}
   }
 }

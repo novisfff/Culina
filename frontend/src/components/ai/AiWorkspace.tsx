@@ -76,6 +76,7 @@ import { useAiConversationStreams } from './useAiConversationStreams';
 import { useAiThinkingState } from './useAiThinkingState';
 import { useAiRunCancellation } from '../../hooks/useAiRunCancellation';
 import { aiThreadAutoScrollKey, latestUserMessageScrollKey, useAiThreadAutoScroll } from './useAiThreadAutoScroll';
+import { useAiSidebarState } from './useAiSidebarState';
 import {
   applyAiTimelineEvent,
   createAiTimelineState,
@@ -99,7 +100,6 @@ type AiWorkspaceProps = {
   view?: 'conversation' | 'autoExecution';
 };
 export { ApprovalPanel } from './AiConversationThread';
-const AI_TABLET_SIDEBAR_COLLAPSE_MAX_WIDTH = 1280;
 const AI_PHONE_VIEWPORT_QUERY = '(max-width: 767px)';
 
 type AiPlanFeedbackState = {
@@ -135,33 +135,6 @@ function usePhoneViewportFallback(controlledValue: boolean | undefined) {
   }, [controlledValue]);
 
   return controlledValue ?? matched;
-}
-
-function isTabletAiWorkspaceViewport() {
-  return typeof window !== 'undefined' && window.innerWidth <= AI_TABLET_SIDEBAR_COLLAPSE_MAX_WIDTH;
-}
-
-function readStoredAiSidebarCollapsed() {
-  try {
-    return localStorage.getItem('ai_sidebar_collapsed');
-  } catch {
-    return null;
-  }
-}
-
-function resolveInitialAiSidebarCollapsed() {
-  if (isTabletAiWorkspaceViewport()) return true;
-  const stored = readStoredAiSidebarCollapsed();
-  return stored === 'true';
-}
-
-function storeAiSidebarCollapsedPreference(collapsed: boolean) {
-  if (isTabletAiWorkspaceViewport()) return;
-  try {
-    localStorage.setItem('ai_sidebar_collapsed', String(collapsed));
-  } catch (e) {
-    console.warn(e);
-  }
 }
 
 function getLocalPendingRunId(conversationKey: string, messages: AiMessage[]) {
@@ -312,11 +285,7 @@ export function AiWorkspace({
     },
     setFeedback: setPlanFeedback,
   });
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(resolveInitialAiSidebarCollapsed);
-  const toggleSidebar = (collapsed: boolean) => {
-    setIsSidebarCollapsed(collapsed);
-    storeAiSidebarCollapsedPreference(collapsed);
-  };
+  const { isSidebarCollapsed, toggleSidebar } = useAiSidebarState();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const desktopVoiceButtonRef = useRef<HTMLButtonElement>(null);

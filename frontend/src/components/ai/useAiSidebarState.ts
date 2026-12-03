@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { readStringStorage, writeStringStorage } from '../../lib/storage';
 
 const TABLET_COLLAPSE_MAX_WIDTH = 1280;
 const STORAGE_KEY = 'ai_sidebar_collapsed';
@@ -10,7 +11,7 @@ export function isTabletAiWorkspaceViewport() {
 export function resolveInitialAiSidebarCollapsed() {
   if (isTabletAiWorkspaceViewport()) return true;
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'true';
+    return readStringStorage(STORAGE_KEY, '') === 'true';
   } catch {
     return false;
   }
@@ -19,7 +20,7 @@ export function resolveInitialAiSidebarCollapsed() {
 export function persistAiSidebarCollapsed(collapsed: boolean) {
   if (isTabletAiWorkspaceViewport()) return;
   try {
-    localStorage.setItem(STORAGE_KEY, String(collapsed));
+    writeStringStorage(STORAGE_KEY, String(collapsed));
   } catch (error) {
     console.warn(error);
   }

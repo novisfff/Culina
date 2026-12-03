@@ -11,7 +11,7 @@
       "replacement": "owned cascade layers without important",
       "test": "frontend/scripts/frontend-health-metrics.test.mjs",
       "consumers": ["frontend/scripts/frontend-health-baseline.json"],
-      "allowedCount": 648
+      "allowedCount": 26
     },
     {
       "metric": "business-specificity",
@@ -23,7 +23,7 @@
       "replacement": "single-owner domain selectors",
       "test": "frontend/scripts/dead-selectors.test.mjs",
       "consumers": ["frontend/src/styles"],
-      "allowedCount": 1368
+      "allowedCount": 1207
     },
     {
       "metric": "attribute-selector",
@@ -47,7 +47,7 @@
       "replacement": "767px, 768-1023px, and 1024px canonical tiers or registered layout exceptions",
       "test": "frontend/scripts/frontend-health-metrics.test.mjs",
       "consumers": ["frontend/src/styles/compatibility-responsive.css"],
-      "allowedCount": 61
+      "allowedCount": 11
     },
     {
       "metric": "compatibility-alias",

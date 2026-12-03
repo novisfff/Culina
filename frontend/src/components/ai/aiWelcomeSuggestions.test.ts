@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_WELCOME_SUGGESTIONS } from './aiWelcomeSuggestions';
+import { AI_WELCOME_SUGGESTIONS } from './AiWorkspaceOptions';
 
 describe('AI welcome suggestions', () => {
   it('covers the remediation plan capability shortcuts with a shared config', () => {
