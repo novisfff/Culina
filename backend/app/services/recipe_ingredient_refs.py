@@ -56,7 +56,14 @@ def normalize_recipe_ingredient_items(
             .order_by(Ingredient.id.asc())
         )
         if lock_ingredients:
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+            # Use a shared PK row lock (FOR SHARE on MySQL) so concurrent recipe edits
+            # sharing an active ingredient never block each other, while breaking stale
+            # REPEATABLE READ snapshots against exclusive FOR UPDATE in archive_ingredient.
+            stmt = (
+                stmt.with_hint(Ingredient, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
         ingredients_by_id = {item.id: item for item in db.scalars(stmt)}
     else:
         ingredients_by_id = {}
