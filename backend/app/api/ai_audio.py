@@ -430,16 +430,20 @@ async def stream_cooking_assistant_voice(
 )
 def create_cooking_realtime_session(
     request: CookingRealtimeSessionRequest,
+    http_request: Request,
     service: AIAudioService = Depends(get_ai_audio_service),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CookingRealtimeSessionResponse:
     _validate_cooking_subject(request.subject)
-    auth_session_id: str | None = None
-    if credentials is not None:
+    auth_session_id: str | None = getattr(http_request.state, "auth_session_id", None)
+    if auth_session_id is None and credentials is not None:
         try:
             auth_session_id = decode_access_token(credentials.credentials).session_id
-        except AccessTokenInvalid:
-            auth_session_id = None
+        except AccessTokenInvalid as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "access_token_invalid", "message": "登录已失效，请重新登录"},
+            ) from exc
     session = service.create_cooking_session(
         ServiceCookingRealtimeSessionRequest(
             family_id=service.family_id,
@@ -641,6 +645,7 @@ async def cooking_realtime_session_ws(
         await send_json(_with_turn_id({"type": "user_transcript_done", "text": text}, turn_id=turn_id, expose_turn_id=expose_turn_id))
         await send_json(_with_turn_id({"type": "status", "status": "thinking"}, turn_id=turn_id, expose_turn_id=expose_turn_id))
         speaking_sent = False
+        last_auth_check_at = time.monotonic()
         try:
             async for voice_event in stream_cooking_assistant_voice_events(
                 db,
@@ -657,9 +662,38 @@ async def cooking_realtime_session_ws(
             ):
                 if active_turn_id != turn_id:
                     break
+                now_mono = time.monotonic()
+                if now_mono - last_auth_check_at >= 0.5:
+                    last_auth_check_at = now_mono
+                    mid_turn_auth_failure = await _verify_live_ws_auth()
+                    if mid_turn_auth_failure is not None:
+                        close_code, error_message = mid_turn_auth_failure
+                        active_turn_id = ""
+                        if not socket_closed:
+                            await send_json({"type": "error", "message": error_message})
+                            socket_closed = True
+                            try:
+                                await websocket.close(code=close_code)
+                            except Exception:
+                                pass
+                        break
                 event_type = str(voice_event.get("type") or "")
                 if event_type in {"progress", "message_delta", "message_part", "response"}:
                     continue
+                # Always re-verify right before emitting user-visible assistant speech/actions.
+                pre_emit_failure = await _verify_live_ws_auth()
+                if pre_emit_failure is not None:
+                    close_code, error_message = pre_emit_failure
+                    active_turn_id = ""
+                    if not socket_closed:
+                        await send_json({"type": "error", "message": error_message})
+                        socket_closed = True
+                        try:
+                            await websocket.close(code=close_code)
+                        except Exception:
+                            pass
+                    break
+                last_auth_check_at = time.monotonic()
                 if not speaking_sent and event_type in {
                     "assistant_transcript_delta",
                     "assistant_audio_start",

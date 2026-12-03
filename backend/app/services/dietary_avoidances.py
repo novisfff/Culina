@@ -10,11 +10,19 @@ from app.core.enums import MembershipStatus
 from app.models.domain import Family, Food, Ingredient, Membership, Recipe
 
 _ASCII_WORD_TERM_RE = re.compile(r"^[a-z0-9]+(?:[\s_-]+[a-z0-9]+)*$")
-_ZH_NEGATION_PREFIX = (
-    r"(?:不放|不要|不加|不含|不吃|未放|未加|去|免|无|避开|避忌|忌|严禁|禁用|去除|去掉|剔除)"
+# Strict dietary omission prefixes (safe across coordinated lists like "不放香菜和花生").
+_ZH_OMISSION_PREFIX = (
+    r"(?:不放|不要|不加|不含|不吃|未放|未加|免|无|避开|避忌|忌|严禁|禁用)"
     r"\s*(?:任何|一点|少许|放|加)?"
 )
+# Prep removal verbs ("去/去除/去掉/剔除"): only count as omission when NOT followed by a
+# culinary anatomy/part suffix like "去虾线", "去花生皮", "去鱼鳞", "去蛋壳", "去蟹腮".
+_ZH_REMOVE_PREFIX = r"(?:去除|去掉|剔除|去)\s*(?:任何|一点|少许)?"
+_ZH_CULINARY_PART_SUFFIX = r"(?:内脏|[线皮壳鳞鳃腮核籽蒂根骨头尾黄白筋膜腥毛须脚爪刺])"
+_ZH_COORD_ITEM = r"[^，,。；;！!？?\s和与及、或但可加放撒配用]{1,12}"
+_ZH_COORD_BRIDGE = rf"(?:(?:{_ZH_COORD_ITEM})?\s*(?:和|与|及|、|或)\s*)+"
 _EN_NEGATION_PREFIX = r"(?:no|without|free\s+of|avoid(?:ing)?|omit(?:ting)?)\s+"
+_EN_COORD_BRIDGE = r"(?:[a-z0-9_-]+\s*(?:,|and|or)\s*)+"
 
 
 def _merge_unique_terms(groups: Iterable[Iterable[str] | None]) -> tuple[str, ...]:
@@ -107,12 +115,30 @@ def _term_pattern(folded_term: str) -> str:
 
 def _strip_negated_mentions(text: str, folded_term: str) -> str:
     pattern = _term_pattern(folded_term)
-    negation_re = re.compile(
-        rf"(?:{_ZH_NEGATION_PREFIX}\s*{pattern})|"
-        rf"(?:(?<![a-z0-9]){_EN_NEGATION_PREFIX}{pattern})|"
+    # 1. Strict omission phrases including coordinated lists: "不放香菜", "不放香菜和花生", "无花生、香菜".
+    zh_omission_re = re.compile(
+        rf"{_ZH_OMISSION_PREFIX}\s*(?:{_ZH_COORD_BRIDGE})?{pattern}"
+    )
+    # 2. Prep removal verbs ("去/去除/去掉/剔除"): only strip when NOT followed by a culinary part
+    #    (so "去香菜" is stripped, while "去虾线" / "去花生皮" / "去鱼鳞" / "去蛋壳" remain positive matches).
+    zh_remove_re = re.compile(
+        rf"{_ZH_REMOVE_PREFIX}\s*{pattern}(?!{_ZH_CULINARY_PART_SUFFIX})"
+    )
+    # 3. English negation forms including coordinated lists and "-free" suffixes.
+    en_negation_re = re.compile(
+        rf"(?:(?<![a-z0-9]){_EN_NEGATION_PREFIX}(?:{_EN_COORD_BRIDGE})?{pattern})|"
         rf"(?:{pattern}[\s-]+free(?![a-z0-9]))"
     )
-    return negation_re.sub(" ", text)
+    candidate = text
+    # Iteratively strip coordinated lists so e.g. "不放香菜和花生" strips both terms cleanly.
+    for _ in range(3):
+        updated = zh_omission_re.sub(" ", candidate)
+        updated = zh_remove_re.sub(" ", updated)
+        updated = en_negation_re.sub(" ", updated)
+        if updated == candidate:
+            break
+        candidate = updated
+    return candidate
 
 
 def _text_matches_term(haystack: str, folded_term: str, *, respect_negation: bool) -> bool:

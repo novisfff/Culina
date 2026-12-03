@@ -445,13 +445,14 @@ def test_owner_reset_member_password_enforces_must_change_password_gate_and_clea
     assert refresh_resp.status_code == 200
     refreshed_token = refresh_resp.json()["access_token"]
 
-    # Attempting to keep the same temporary password is rejected and preserves must_change_password=True
+    # Attempting to keep the same temporary password is rejected (400), never echoes passwords, and preserves must_change_password=True
     same_pw_resp = member_client.patch(
         "/api/auth/password",
         headers={**_bearer(refreshed_token), "Origin": LOCAL_ORIGIN},
         json={"current_password": temp_pw, "new_password": temp_pw},
     )
-    assert same_pw_resp.status_code in (400, 422), same_pw_resp.text
+    assert same_pw_resp.status_code == 400, same_pw_resp.text
+    assert temp_pw not in same_pw_resp.text
     assert member_client.get("/api/auth/me", headers=_bearer(refreshed_token)).json()["user"]["must_change_password"] is True
 
     # Member changes password via PATCH /api/auth/password -> clears flag and revokes temp session
@@ -712,6 +713,30 @@ def test_historical_meal_log_edits_succeed_after_participant_disabled_or_removed
     )
     assert bad_add.status_code == 404
 
+    # AI update_details commit path also preserves historical removed participants
+    from app.services.ai_operations.meal_logs import execute_meal_log_draft
+    with lifecycle_ctx.SessionLocal() as db:
+        ai_updated, _ = execute_meal_log_draft(
+            db,
+            family_id=lifecycle_ctx.family_id,
+            user_id=lifecycle_ctx.owner_id,
+            payload={
+                "action": "update_details",
+                "targetId": "meal-hist-1",
+                "expectedRowVersion": patch_after_remove.json()["row_version"],
+                "payload": {
+                    "participantUserIds": [lifecycle_ctx.owner_id, lifecycle_ctx.member_id],
+                    "notes": "AI 更新历史餐食备注",
+                },
+            },
+        )
+        db.commit()
+    assert ai_updated["id"] == "meal-hist-1"
+    assert set(ai_updated["participant_user_ids"]) == {
+        lifecycle_ctx.owner_id,
+        lifecycle_ctx.member_id,
+    }
+
 
 def test_realtime_ws_live_auth_recheck_blocks_revoked_disabled_and_must_change_password(
     lifecycle_ctx: LifecycleTestContext,
@@ -887,7 +912,7 @@ def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrad
 
             command.downgrade(alembic_cfg, "o8d9e0f1a2b3")
             with engine.begin() as conn:
-                leftover_check = conn.execute(
+                kept_check = conn.execute(
                     sa.text(
                         """
                         SELECT COUNT(*)
@@ -898,8 +923,25 @@ def test_mysql_alembic_q9e0f1a2b3c4_widens_membership_status_and_guards_downgrad
                         """
                     )
                 ).scalar_one()
-                assert int(leftover_check) == 0
+                assert int(kept_check) == 1
+                # Persistent check blocks 7-char 'REMOVED' writes while downgraded
+                with pytest.raises(sa.exc.DBAPIError):
+                    with conn.begin_nested():
+                        conn.execute(sa.text("UPDATE memberships SET status = 'REMOVED' WHERE id = 'mem-q9'"))
             command.upgrade(alembic_cfg, "head")
+            with engine.begin() as conn:
+                after_reupgrade = conn.execute(
+                    sa.text(
+                        """
+                        SELECT COUNT(*)
+                        FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND TABLE_NAME = 'memberships'
+                          AND CONSTRAINT_NAME = 'ck_q9e0f1a2b3c4_legacy_status'
+                        """
+                    )
+                ).scalar_one()
+                assert int(after_reupgrade) == 0
     finally:
         _drop_all_tables()
         engine.dispose()

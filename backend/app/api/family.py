@@ -68,6 +68,14 @@ def update_family(
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Family name is required")
+    try:
+        lock_family_memberships_for_owner(
+            db,
+            family_id=membership.family_id,
+            actor_user_id=user.id,
+        )
+    except MemberLifecyclePermissionError as exc:
+        _raise_member_lifecycle_http_error(exc)
     family = membership.family
     family.name = name
     family.motto = payload.motto.strip()

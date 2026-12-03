@@ -97,6 +97,11 @@ function validateFamilyFoodContext(values: string[]): string | null {
   return null;
 }
 
+function sameNormalizedFoodContext(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => item === right[index]);
+}
+
 function buildProfileImagePayload(form: ProfileFormState, role: string): AiRenderPayload {
   return {
     entity_type: 'user',
@@ -142,8 +147,14 @@ export function useFamilySettingsState(input: {
   const [memberEditFormError, setMemberEditFormError] = useState<string | null>(null);
   const [memberLifecycleError, setMemberLifecycleError] = useState<string | null>(null);
   const [resetPasswordResult, setResetPasswordResult] = useState<ResetMemberPasswordResponse | null>(null);
-  const [profileDietaryDirty, setProfileDietaryDirty] = useState({ preferences: false, avoidances: false });
-  const [memberDietaryDirty, setMemberDietaryDirty] = useState({ preferences: false, avoidances: false });
+  const [profileDietaryBaseline, setProfileDietaryBaseline] = useState<{ preferences: string[]; avoidances: string[] }>(() => ({
+    preferences: tokenizeFamilyFoodContext((input.membership?.food_preferences ?? []).join('\n')),
+    avoidances: tokenizeFamilyFoodContext((input.membership?.food_avoidances ?? []).join('\n')),
+  }));
+  const [memberDietaryBaseline, setMemberDietaryBaseline] = useState<{ preferences: string[]; avoidances: string[] }>({
+    preferences: [],
+    avoidances: [],
+  });
   const [isProfileAvatarPromptOpen, setIsProfileAvatarPromptOpen] = useState(false);
   const [isFamilyImagePromptOpen, setIsFamilyImagePromptOpen] = useState(false);
   const profileImagePayload = buildProfileImagePayload(profileForm, input.membershipRole ?? 'Member');
@@ -204,19 +215,21 @@ export function useFamilySettingsState(input: {
   });
   const updateFamilyMutation = useMutation({
     mutationFn: api.updateFamily,
-    onSuccess: () => {
-      invalidateAfterFamilyChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterFamilyChanged(queryClient),
   });
 
   const membershipPreferencesKey = (input.membership?.food_preferences ?? []).join('\n');
   const membershipAvoidancesKey = (input.membership?.food_avoidances ?? []).join('\n');
 
   useEffect(() => {
-    if (!input.user) return;
+    if (!input.user || overlayMode === 'profile') return;
     setProfileForm(createProfileForm(input.user, input.membership));
-    setProfileDietaryDirty({ preferences: false, avoidances: false });
+    setProfileDietaryBaseline({
+      preferences: tokenizeFamilyFoodContext(membershipPreferencesKey),
+      avoidances: tokenizeFamilyFoodContext(membershipAvoidancesKey),
+    });
   }, [
+    overlayMode,
     input.user?.id,
     input.user?.display_name,
     input.user?.email,
@@ -250,7 +263,10 @@ export function useFamilySettingsState(input: {
 
   function openMemberEdit(member: Member) {
     setMemberEditForm(createMemberEditForm(member));
-    setMemberDietaryDirty({ preferences: false, avoidances: false });
+    setMemberDietaryBaseline({
+      preferences: tokenizeFamilyFoodContext((member.food_preferences ?? []).join('\n')),
+      avoidances: tokenizeFamilyFoodContext((member.food_avoidances ?? []).join('\n')),
+    });
     setMemberEditFormError(null);
     setMemberLifecycleError(null);
     setResetPasswordResult(null);
@@ -260,15 +276,16 @@ export function useFamilySettingsState(input: {
   function setControlledOverlayMode(mode: FamilyOverlayMode) {
     if (mode === 'profile' && input.user) {
       setProfileForm(createProfileForm(input.user, input.membership));
-      setProfileDietaryDirty({ preferences: false, avoidances: false });
+      setProfileDietaryBaseline({
+        preferences: tokenizeFamilyFoodContext((input.membership?.food_preferences ?? []).join('\n')),
+        avoidances: tokenizeFamilyFoodContext((input.membership?.food_avoidances ?? []).join('\n')),
+      });
     }
     if (mode === null) {
       setProfileFormError(null);
       setMemberEditFormError(null);
       setMemberLifecycleError(null);
       setResetPasswordResult(null);
-      setProfileDietaryDirty({ preferences: false, avoidances: false });
-      setMemberDietaryDirty({ preferences: false, avoidances: false });
     }
     setOverlayMode(mode);
   }
@@ -304,15 +321,13 @@ export function useFamilySettingsState(input: {
   async function submitProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!profileForm.displayName.trim()) return;
-    const foodPreferences = profileDietaryDirty.preferences
-      ? tokenizeFamilyFoodContext(profileForm.foodPreferences ?? '')
-      : undefined;
-    const foodAvoidances = profileDietaryDirty.avoidances
-      ? tokenizeFamilyFoodContext(profileForm.foodAvoidances ?? '')
-      : undefined;
+    const nextPreferences = tokenizeFamilyFoodContext(profileForm.foodPreferences ?? '');
+    const nextAvoidances = tokenizeFamilyFoodContext(profileForm.foodAvoidances ?? '');
+    const preferencesChanged = !sameNormalizedFoodContext(nextPreferences, profileDietaryBaseline.preferences);
+    const avoidancesChanged = !sameNormalizedFoodContext(nextAvoidances, profileDietaryBaseline.avoidances);
     const validationError =
-      (foodPreferences ? validateFamilyFoodContext(foodPreferences) : null)
-      ?? (foodAvoidances ? validateFamilyFoodContext(foodAvoidances) : null);
+      (preferencesChanged ? validateFamilyFoodContext(nextPreferences) : null)
+      ?? (avoidancesChanged ? validateFamilyFoodContext(nextAvoidances) : null);
     if (validationError) {
       setProfileFormError(validationError);
       return;
@@ -326,8 +341,8 @@ export function useFamilySettingsState(input: {
         avatar_seed: profileForm.displayName.trim(),
         avatar_media_id: getMediaIds(profileForm.avatarImages)[0] ?? null,
         pending_image_job_id: getPendingImageJobId(profileForm.avatarImages),
-        ...(foodPreferences !== undefined ? { food_preferences: foodPreferences } : {}),
-        ...(foodAvoidances !== undefined ? { food_avoidances: foodAvoidances } : {}),
+        ...(preferencesChanged ? { food_preferences: nextPreferences } : {}),
+        ...(avoidancesChanged ? { food_avoidances: nextAvoidances } : {}),
       });
       closeOverlay();
     } catch (reason) {
@@ -338,15 +353,13 @@ export function useFamilySettingsState(input: {
   async function submitMemberEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!input.isOwner || !memberEditForm.memberId || !memberEditForm.displayName.trim()) return;
-    const foodPreferences = memberDietaryDirty.preferences
-      ? tokenizeFamilyFoodContext(memberEditForm.foodPreferences ?? '')
-      : undefined;
-    const foodAvoidances = memberDietaryDirty.avoidances
-      ? tokenizeFamilyFoodContext(memberEditForm.foodAvoidances ?? '')
-      : undefined;
+    const nextPreferences = tokenizeFamilyFoodContext(memberEditForm.foodPreferences ?? '');
+    const nextAvoidances = tokenizeFamilyFoodContext(memberEditForm.foodAvoidances ?? '');
+    const preferencesChanged = !sameNormalizedFoodContext(nextPreferences, memberDietaryBaseline.preferences);
+    const avoidancesChanged = !sameNormalizedFoodContext(nextAvoidances, memberDietaryBaseline.avoidances);
     const validationError =
-      (foodPreferences ? validateFamilyFoodContext(foodPreferences) : null)
-      ?? (foodAvoidances ? validateFamilyFoodContext(foodAvoidances) : null);
+      (preferencesChanged ? validateFamilyFoodContext(nextPreferences) : null)
+      ?? (avoidancesChanged ? validateFamilyFoodContext(nextAvoidances) : null);
     if (validationError) {
       setMemberEditFormError(validationError);
       return;
@@ -359,8 +372,8 @@ export function useFamilySettingsState(input: {
           display_name: memberEditForm.displayName.trim(),
           email: memberEditForm.email.trim() || null,
           phone: memberEditForm.phone.trim() || null,
-          ...(foodPreferences !== undefined ? { food_preferences: foodPreferences } : {}),
-          ...(foodAvoidances !== undefined ? { food_avoidances: foodAvoidances } : {}),
+          ...(preferencesChanged ? { food_preferences: nextPreferences } : {}),
+          ...(avoidancesChanged ? { food_avoidances: nextAvoidances } : {}),
         },
       });
       closeOverlay();
@@ -502,19 +515,11 @@ export function useFamilySettingsState(input: {
 
   function updateProfileForm(form: ProfileFormState) {
     setProfileFormError(null);
-    setProfileDietaryDirty((current) => ({
-      preferences: current.preferences || (form.foodPreferences ?? '') !== (profileForm.foodPreferences ?? ''),
-      avoidances: current.avoidances || (form.foodAvoidances ?? '') !== (profileForm.foodAvoidances ?? ''),
-    }));
     setProfileForm(form);
   }
 
   function updateMemberEditForm(form: MemberEditFormState) {
     setMemberEditFormError(null);
-    setMemberDietaryDirty((current) => ({
-      preferences: current.preferences || (form.foodPreferences ?? '') !== (memberEditForm.foodPreferences ?? ''),
-      avoidances: current.avoidances || (form.foodAvoidances ?? '') !== (memberEditForm.foodAvoidances ?? ''),
-    }));
     setMemberEditForm(form);
   }
 

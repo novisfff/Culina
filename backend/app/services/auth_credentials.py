@@ -130,8 +130,15 @@ def update_password_and_revoke_sessions(
     if new_password == current_password:
         raise SamePasswordError("新密码不能与当前密码相同")
 
-    # Pre-verify and compute new bcrypt hash outside DB row locks where possible,
-    # then lock Membership -> User -> UserCredential -> AuthSession and prove current hash.
+    # Pre-verify current password and compute new bcrypt hash outside DB row locks,
+    # then lock Membership -> User -> UserCredential -> AuthSession and prove the hash
+    # was not concurrently rotated (matching lock_verified_login_target).
+    observed_hash = db.scalar(
+        select(UserCredential.password_hash).where(UserCredential.user_id == user_id)
+    )
+    if observed_hash is None or not verify_password(current_password, observed_hash):
+        return False
+
     new_password_hash = get_password_hash(new_password)
 
     memberships = _lock_user_memberships(db, user_id=user_id)
@@ -153,13 +160,11 @@ def update_password_and_revoke_sessions(
         .execution_options(populate_existing=True)
         .with_for_update()
     )
-    if credential is None or not verify_password(
-        current_password,
+    if credential is None or not hmac.compare_digest(
         credential.password_hash,
+        observed_hash,
     ):
         return False
-    if verify_password(new_password, credential.password_hash):
-        raise SamePasswordError("新密码不能与当前密码相同")
 
     credential.password_hash = new_password_hash
     user.must_change_password = False

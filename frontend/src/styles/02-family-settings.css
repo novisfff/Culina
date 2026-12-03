@@ -2196,6 +2196,10 @@
   border-top: 1px solid var(--line-soft);
 }
 
+.member-lifecycle-card .ghost-button {
+  min-height: var(--control-height);
+}
+
 .family-lifecycle-danger-button {
   color: var(--danger);
   border-color: var(--danger-line);
@@ -2262,5 +2266,15 @@
 
   .member-lifecycle-reset-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .member-lifecycle-card .ghost-button {
+    min-height: var(--control-height-touch);
+  }
+}
+
+@media (pointer: coarse) {
+  .member-lifecycle-card .ghost-button {
+    min-height: var(--control-height-touch);
   }
 }

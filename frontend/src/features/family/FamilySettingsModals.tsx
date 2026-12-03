@@ -422,7 +422,6 @@ export function MemberEditModal(props: {
                         </code>
                         <ActionButton
                           tone="secondary"
-                          size="compact"
                           type="button"
                           onClick={() => void handleCopyTempPassword(activeResetResult.temporary_password!)}
                         >

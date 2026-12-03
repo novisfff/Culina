@@ -22,29 +22,31 @@ export function ForcePasswordChangeModal(props: {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const formId = 'force-password-change-form';
-  const errorId = 'force-password-change-error';
+  const formErrorId = 'force-password-change-error';
   const isBusy = isSubmitting || isLoggingOut;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setErrorMessage(null);
+    setFormError(null);
+    setLogoutError(null);
     if (!currentPassword || !newPassword) {
-      setErrorMessage('请完整填写当前临时密码和新密码。');
+      setFormError('请完整填写当前临时密码和新密码。');
       return;
     }
     const strengthError = validateNewPasswordClient(newPassword);
     if (strengthError) {
-      setErrorMessage(strengthError);
+      setFormError(strengthError);
       return;
     }
     if (newPassword !== confirmPassword) {
-      setErrorMessage('两次输入的新密码不一致。');
+      setFormError('两次输入的新密码不一致。');
       return;
     }
     if (currentPassword === newPassword) {
-      setErrorMessage('新密码不能与临时密码相同。');
+      setFormError('新密码不能与临时密码相同。');
       return;
     }
     setIsSubmitting(true);
@@ -59,7 +61,7 @@ export function ForcePasswordChangeModal(props: {
         : reason instanceof Error && reason.message
           ? reason.message
           : '修改密码失败，请核对当前密码后重试。';
-      setErrorMessage(detail);
+      setFormError(detail);
     } finally {
       setIsSubmitting(false);
     }
@@ -67,7 +69,7 @@ export function ForcePasswordChangeModal(props: {
 
   async function handleLogoutClick() {
     if (isBusy) return;
-    setErrorMessage(null);
+    setLogoutError(null);
     setIsLoggingOut(true);
     try {
       await Promise.resolve(props.onLogout());
@@ -77,7 +79,7 @@ export function ForcePasswordChangeModal(props: {
         : reason instanceof Error && reason.message
           ? reason.message
           : '退出登录失败，请检查网络后重试。';
-      setErrorMessage(detail);
+      setLogoutError(detail);
     } finally {
       setIsLoggingOut(false);
     }
@@ -120,8 +122,8 @@ export function ForcePasswordChangeModal(props: {
               autoComplete="current-password"
               value={currentPassword}
               disabled={isBusy}
-              aria-invalid={Boolean(errorMessage)}
-              aria-describedby={errorMessage ? errorId : undefined}
+              aria-invalid={Boolean(formError)}
+              aria-describedby={formError ? formErrorId : undefined}
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
           </label>
@@ -133,8 +135,8 @@ export function ForcePasswordChangeModal(props: {
               autoComplete="new-password"
               value={newPassword}
               disabled={isBusy}
-              aria-invalid={Boolean(errorMessage)}
-              aria-describedby={errorMessage ? errorId : undefined}
+              aria-invalid={Boolean(formError)}
+              aria-describedby={formError ? formErrorId : undefined}
               onChange={(event) => setNewPassword(event.target.value)}
             />
           </label>
@@ -146,14 +148,19 @@ export function ForcePasswordChangeModal(props: {
               autoComplete="new-password"
               value={confirmPassword}
               disabled={isBusy}
-              aria-invalid={Boolean(errorMessage)}
-              aria-describedby={errorMessage ? errorId : undefined}
+              aria-invalid={Boolean(formError)}
+              aria-describedby={formError ? formErrorId : undefined}
               onChange={(event) => setConfirmPassword(event.target.value)}
             />
           </label>
-          {errorMessage ? (
-            <p id={errorId} className="family-lifecycle-inline-error span-two" role="alert">
-              {errorMessage}
+          {formError ? (
+            <p id={formErrorId} className="family-lifecycle-inline-error span-two" role="alert">
+              {formError}
+            </p>
+          ) : null}
+          {logoutError ? (
+            <p className="family-lifecycle-inline-error span-two" role="alert">
+              {logoutError}
             </p>
           ) : null}
         </form>

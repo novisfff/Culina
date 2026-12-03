@@ -46,12 +46,17 @@ def active_family_participant_statement(family_id: str, user_ids: Sequence[str])
 
 def family_participant_statement(family_id: str, user_ids: Sequence[str]) -> Select[tuple[str]]:
     """Return user IDs that held an active/former Membership row (ACTIVE, DISABLED, REMOVED) in the family."""
-    return select(Membership.user_id).where(
-        Membership.family_id == family_id,
-        Membership.user_id.in_(list(user_ids)),
-        Membership.status.in_(
-            (MembershipStatus.ACTIVE, MembershipStatus.DISABLED, MembershipStatus.REMOVED)
-        ),
+    return (
+        select(Membership.user_id)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.family_id == family_id,
+            Membership.user_id.in_(list(user_ids)),
+            Membership.status.in_(
+                (MembershipStatus.ACTIVE, MembershipStatus.DISABLED, MembershipStatus.REMOVED)
+            ),
+            User.is_active.is_(True),
+        )
     )
 
 

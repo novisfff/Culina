@@ -65,6 +65,7 @@ def get_current_auth(
                 },
             )
 
+    request.state.auth_session_id = claims.session_id
     return user, membership
 
 

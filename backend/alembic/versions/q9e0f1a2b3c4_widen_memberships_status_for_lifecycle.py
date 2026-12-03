@@ -17,6 +17,7 @@ depends_on = None
 
 MEMBERSHIP_STATUS_OLD_LENGTH = 7
 MEMBERSHIP_STATUS_NEW_LENGTH = 32
+LEGACY_STATUS_CHECK_NAME = "ck_q9e0f1a2b3c4_legacy_status"
 
 
 def _table_exists(bind: sa.Connection, table_name: str) -> bool:
@@ -30,6 +31,19 @@ def _column_length(bind: sa.Connection, table_name: str, column_name: str) -> in
         if col["name"] == column_name:
             return getattr(col.get("type"), "length", None)
     return None
+
+
+def _mysql_check_exists(bind: sa.Connection, table_name: str, constraint_name: str) -> bool:
+    count = bind.execute(
+        sa.text(
+            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS "
+            "WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = :table_name "
+            "AND CONSTRAINT_NAME = :constraint_name"
+        ),
+        {"table_name": table_name, "constraint_name": constraint_name},
+    ).scalar_one()
+    return int(count or 0) > 0
 
 
 def upgrade() -> None:
@@ -47,6 +61,15 @@ def upgrade() -> None:
                     existing_nullable=False,
                     nullable=False,
                 )
+    elif bind.dialect.name == "mysql":
+        has_legacy_check = _mysql_check_exists(bind, "memberships", LEGACY_STATUS_CHECK_NAME)
+        clauses: list[str] = []
+        if has_legacy_check:
+            clauses.append(f"DROP CHECK {LEGACY_STATUS_CHECK_NAME}")
+        if current_length is None or current_length < MEMBERSHIP_STATUS_NEW_LENGTH:
+            clauses.append(f"MODIFY COLUMN status VARCHAR({MEMBERSHIP_STATUS_NEW_LENGTH}) NOT NULL")
+        if clauses:
+            op.execute(sa.text(f"ALTER TABLE memberships {', '.join(clauses)}"))
     elif current_length is None or current_length < MEMBERSHIP_STATUS_NEW_LENGTH:
         op.alter_column(
             "memberships",
@@ -85,16 +108,20 @@ def downgrade() -> None:
                 nullable=False,
             )
     elif bind.dialect.name == "mysql":
-        # Atomically validate legacy enum whitelist under MySQL's table metadata lock
-        # while narrowing back to VARCHAR(7), eliminating any TOCTOU window for 7-char 'REMOVED'.
-        op.execute(
-            sa.text(
-                f"ALTER TABLE memberships "
-                f"ADD CONSTRAINT ck_q9e0f1a2b3c4_legacy_status CHECK (UPPER(status) IN ('ACTIVE', 'INVITED')), "
-                f"MODIFY COLUMN status VARCHAR({MEMBERSHIP_STATUS_OLD_LENGTH}) NOT NULL"
+        # Atomically enforce the legacy enum whitelist while narrowing back to VARCHAR(7),
+        # and KEEP the check constraint in place so rolling new-version writers cannot insert
+        # 7-char 'REMOVED' after downgrade; upgrade() removes it idempotently on re-upgrade.
+        has_legacy_check = _mysql_check_exists(bind, "memberships", LEGACY_STATUS_CHECK_NAME)
+        clauses: list[str] = []
+        if not has_legacy_check:
+            clauses.append(
+                f"ADD CONSTRAINT {LEGACY_STATUS_CHECK_NAME} "
+                "CHECK (UPPER(status) IN ('ACTIVE', 'INVITED'))"
             )
-        )
-        op.execute(sa.text("ALTER TABLE memberships DROP CHECK ck_q9e0f1a2b3c4_legacy_status"))
+        if current_length is None or current_length > MEMBERSHIP_STATUS_OLD_LENGTH:
+            clauses.append(f"MODIFY COLUMN status VARCHAR({MEMBERSHIP_STATUS_OLD_LENGTH}) NOT NULL")
+        if clauses:
+            op.execute(sa.text(f"ALTER TABLE memberships {', '.join(clauses)}"))
     elif current_length is None or current_length > MEMBERSHIP_STATUS_OLD_LENGTH:
         op.alter_column(
             "memberships",

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.security import validate_password_strength
 
@@ -63,12 +63,6 @@ class UpdatePasswordRequest(BaseModel):
     @classmethod
     def validate_new_password(cls, value: str) -> str:
         return validate_password_strength(value)
-
-    @model_validator(mode="after")
-    def validate_password_changed(self) -> "UpdatePasswordRequest":
-        if self.new_password == self.current_password:
-            raise ValueError("新密码不能与当前密码相同")
-        return self
 
 
 class AuthSnapshotResponse(BaseModel):

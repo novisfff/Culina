@@ -559,7 +559,7 @@ def test_ai_family_context_and_meal_ideas_respect_effective_member_avoidances(
         rec_ids = [item["entityId"] for item in rec_card["card"]["data"]["recommendations"]]
         assert rec_ids == ["food-safe"]
 
-        # When every candidate conflicts with effective avoidances, fail closed
+        # When every candidate conflicts with effective avoidances (including model-authored evidence), fail closed
         with pytest.raises(ValueError, match="dietary_avoidance_conflict"):
             meal_plan_recommend_today(
                 tool_ctx,
@@ -567,6 +567,12 @@ def test_ai_family_context_and_meal_ideas_respect_effective_member_avoidances(
                     "recommendations": [
                         {"foodId": "food-peanut", "reason": "经典下饭菜"},
                         {"recipeId": "rec-cilantro", "reason": "清爽拌菜"},
+                        {
+                            "foodId": "food-safe",
+                            "recipeId": "rec-safe",
+                            "reason": "家常菜",
+                            "evidence": [{"type": "inventory", "label": "搭配花生碎"}],
+                        },
                     ]
                 },
             )
@@ -579,9 +585,17 @@ def test_dietary_avoidance_word_boundaries_negation_and_ingredient_note_consiste
     assert match_avoidance_terms(["roasted eggplant with coconut milk"], ["egg", "nut"]) == []
     assert match_avoidance_terms(["scrambled eggs with peanut butter"], ["egg", "peanut"]) == ["egg", "peanut"]
 
-    # Negation stripping prevents false positives in free text while catching positive mentions
+    # Negation stripping prevents false positives (including coordinated lists) while catching positive mentions
     assert match_avoidance_terms(["不放香菜，无花生，peanut-free"], ["香菜", "花生", "peanut"], respect_negation=True) == []
+    assert match_avoidance_terms(["不放香菜和花生"], ["香菜", "花生"], respect_negation=True) == []
     assert match_avoidance_terms(["不放香菜，但撒一点花生碎"], ["香菜", "花生"], respect_negation=True) == ["花生"]
+
+    # Culinary prep verbs removing parts ("去虾线", "去花生皮", "去鱼鳞", "去蛋壳") must NOT bypass avoidances
+    assert match_avoidance_terms(["去虾线、清洗后爆炒"], ["虾"], respect_negation=True) == ["虾"]
+    assert match_avoidance_terms(["去掉虾线，爆炒"], ["虾"], respect_negation=True) == ["虾"]
+    assert match_avoidance_terms(["去花生皮后小火炒香"], ["花生"], respect_negation=True) == ["花生"]
+    assert match_avoidance_terms(["去鱼鳞后清蒸"], ["鱼"], respect_negation=True) == ["鱼"]
+    assert match_avoidance_terms(["去蛋壳打散"], ["蛋"], respect_negation=True) == ["蛋"]
 
     # Ingredient note avoidance is consistently detected across ingredient, linked food, and recipe
     with dietary_ctx.SessionLocal() as db:

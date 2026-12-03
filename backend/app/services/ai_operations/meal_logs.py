@@ -378,6 +378,7 @@ def execute_meal_log_draft(
                         participant_user_ids=explicit_participants,
                         prelocked_foods=locked.foods_by_id,
                         allow_archived=True,
+                        preserved_participant_user_ids=meal_log.participant_user_ids,
                     )
                     meal_log.participant_user_ids = list(references.participant_user_ids)
                 else:

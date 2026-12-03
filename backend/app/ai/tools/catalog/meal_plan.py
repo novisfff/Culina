@@ -422,12 +422,19 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
         entity_id = food.id if food is not None else recipe.id if recipe is not None else ""
         if not entity_type or not entity_id or (entity_type, entity_id) in seen_entities:
             continue
+        evidence_items = _recommendation_evidence(raw.get("evidence"))
         if effective_avoidances:
             reason_text = str(raw.get("reason") or "")
+            evidence_texts = [
+                text
+                for item in evidence_items
+                for text in (item.get("label"), item.get("detail"))
+                if text
+            ]
             if (
                 (food is not None and food_matches_avoidances(food, effective_avoidances, ingredient_lookup=ingredient_lookup))
                 or (recipe is not None and recipe_matches_avoidances(recipe, effective_avoidances, ingredient_lookup=ingredient_lookup))
-                or match_avoidance_terms([reason_text], effective_avoidances, respect_negation=True)
+                or match_avoidance_terms([reason_text, *evidence_texts], effective_avoidances, respect_negation=True)
             ):
                 avoidance_rejected = True
                 continue
@@ -449,7 +456,7 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
                 "servings": recipe.servings if recipe is not None else None,
                 "difficulty": recipe_difficulty,
                 "reason": str(raw.get("reason") or "结合当前家庭数据推荐。"),
-                "evidence": _recommendation_evidence(raw.get("evidence")),
+                "evidence": evidence_items,
             }
         )
     if not recommendations:

@@ -77,6 +77,10 @@ describe('ForcePasswordChangeModal', () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(view.querySelector('[role="alert"]')?.textContent).toContain('8 位');
+    for (const input of inputs) {
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      expect(input.getAttribute('aria-describedby')).toBe('force-password-change-error');
+    }
     expect(updateSpy).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -101,7 +105,7 @@ describe('ForcePasswordChangeModal', () => {
     });
   });
 
-  it('shows inline error and aria-invalid bindings when logout fails', async () => {
+  it('shows inline logout alert without marking password inputs invalid', async () => {
     const failingLogout = vi.fn().mockRejectedValue(new Error('网络中断，无法退出'));
     const { view } = renderModal(failingLogout);
     const logoutBtn = Array.from(view.querySelectorAll('button')).find(
@@ -118,8 +122,8 @@ describe('ForcePasswordChangeModal', () => {
     expect(alert?.textContent).toContain('网络中断，无法退出');
     const inputs = Array.from(view.querySelectorAll<HTMLInputElement>('input[type="password"]'));
     for (const input of inputs) {
-      expect(input.getAttribute('aria-invalid')).toBe('true');
-      expect(input.getAttribute('aria-describedby')).toBe('force-password-change-error');
+      expect(input.getAttribute('aria-invalid')).toBe('false');
+      expect(input.getAttribute('aria-describedby')).toBeNull();
     }
   });
 });
