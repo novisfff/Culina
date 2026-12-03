@@ -27,7 +27,8 @@ from app.ai.workflows.runner_support.run_summary import (
     record_approval_outcome_summary,
     record_continuation_rejected,
 )
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.tape import append_tape_entry
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIRunEvent
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
@@ -37,7 +38,7 @@ from app.services.ai_operations.run_cancellation import (
 from app.services.ai_operations.status import is_operation_completed
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 logger = logging.getLogger(__name__)
 
@@ -299,6 +300,29 @@ class ApprovalResumeHandler:
             run.status = "running"
         if conversation is not None:
             conversation.last_run_status = "running"
+        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+        draft_payload = serialized.get("draft") if isinstance(serialized.get("draft"), dict) else {}
+        recorded_decision = str(approval_payload.get("decision") or approval_payload.get("status") or "approved")
+        recorded_draft_type = str(draft_payload.get("draft_type") or draft_payload.get("draftType") or "")
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
+            entry_type="approval_outcome",
+            role="user",
+            content_json={
+                "approvalId": str(approval_payload.get("id") or ""),
+                "decision": recorded_decision,
+                "draftType": recorded_draft_type,
+                "text": (
+                    f"用户拒绝了 {recorded_draft_type or '草稿'} 确认请求。"
+                    if recorded_decision == "rejected"
+                    else f"用户已确认并执行 {recorded_draft_type or '草稿'}。"
+                ),
+            },
+        )
         self.runner.db.flush()
         return approval_resolved_state_patch(
             state=state,
@@ -451,6 +475,22 @@ class ApprovalResumeHandler:
             )
         if conversation is not None:
             conversation.last_run_status = "running"
+        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
+            entry_type="approval_outcome",
+            role="user",
+            content_json={
+                "approvalId": str(approval_payload.get("id") or ""),
+                "decision": "rejected",
+                "draftType": decision_draft_type,
+                "text": f"用户拒绝了 {decision_draft_type or '草稿'} 确认请求。",
+            },
+        )
         self.runner.db.flush()
         resume_artifact = self._consume_resume_artifact(state=state, serialized=serialized)
         if run is not None and self._is_typed_continuation(resume_artifact):
@@ -520,6 +560,22 @@ class ApprovalResumeHandler:
             )
         if conversation is not None:
             conversation.last_run_status = "running"
+        approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
+            entry_type="approval_outcome",
+            role="user",
+            content_json={
+                "approvalId": str(approval_payload.get("id") or ""),
+                "decision": "approved",
+                "draftType": decision_draft_type,
+                "text": f"用户已确认并执行 {decision_draft_type or '草稿'}。",
+            },
+        )
         self.runner.db.flush()
         if not self.runner._commit_stream_checkpoint(state, run_status="running"):
             raise RuntimeError("确认结果持久化失败，请稍后重试")
@@ -634,7 +690,7 @@ class ApprovalResumeHandler:
     ) -> dict[str, Any] | None:
         # Shopping completion no longer auto-builds shopping_to_stock continuations.
         # Purchase intake is owned by inventory_analysis via inventory_intake.
-        return self.runner._consume_resume_after_approval(state, serialized)
+        return self.runner._consume_continuation_artifact(state, serialized)
 
     @staticmethod
     def _resolve_typed_continuation(

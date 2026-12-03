@@ -359,7 +359,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             service = AIApplicationService(db, provider=FakeChatProvider())
             with patch(
-                "app.ai.workflows.runner.WorkspaceGraphRunner.invoke_user_message",
+                "app.ai.harness.workspace_runner.WorkspaceHarnessRunner.invoke_user_message",
                 return_value={"ok": True},
             ) as invoke:
                 service.chat(
@@ -371,7 +371,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(invoke.call_args.kwargs["generation_contracts"], contracts)
 
             with patch(
-                "app.ai.workflows.runner.WorkspaceGraphRunner.stream_user_message",
+                "app.ai.harness.workspace_runner.WorkspaceHarnessRunner.stream_user_message",
                 return_value=iter([]),
             ) as stream:
                 list(
@@ -385,7 +385,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(stream.call_args.kwargs["generation_contracts"], contracts)
 
             with patch(
-                "app.ai.workflows.runner.WorkspaceGraphRunner.resume_human_input",
+                "app.ai.harness.workspace_runner.WorkspaceHarnessRunner.resume_human_input",
                 return_value={"ok": True},
             ) as resume_hi, patch.object(service, "_require_conversation"):
                 service.respond_human_input(
@@ -400,7 +400,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(resume_hi.call_args.kwargs["generation_contracts"], contracts)
 
             with patch(
-                "app.ai.workflows.runner.WorkspaceGraphRunner.stream_resume_human_input",
+                "app.ai.harness.workspace_runner.WorkspaceHarnessRunner.stream_resume_human_input",
                 return_value=iter([]),
             ) as stream_hi, patch.object(service, "_require_conversation"):
                 list(
@@ -417,7 +417,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(stream_hi.call_args.kwargs["generation_contracts"], contracts)
 
             with patch(
-                "app.ai.workflows.runner.WorkspaceGraphRunner.apply_approval_decision_fast",
+                "app.ai.harness.workspace_runner.WorkspaceHarnessRunner.apply_approval_decision_fast",
                 return_value={"ok": True},
             ) as decide, patch.object(service, "_require_conversation"):
                 service.decide_approval(
@@ -433,7 +433,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(decide.call_args.kwargs["generation_contracts"], contracts)
 
             with patch(
-                "app.ai.workflows.runner.WorkspaceGraphRunner.stream_resume_approval",
+                "app.ai.harness.workspace_runner.WorkspaceHarnessRunner.stream_resume_approval",
                 return_value=iter([]),
             ) as stream_approval, patch.object(service, "_require_conversation"):
                 list(
@@ -450,15 +450,15 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 )
                 self.assertEqual(stream_approval.call_args.kwargs["generation_contracts"], contracts)
 
-    def test_resume_command_overrides_checkpoint_generation_contracts(self) -> None:
-        from app.ai.workflows.runner import WorkspaceGraphRunner
+    def test_resume_state_overrides_suspended_generation_contracts(self) -> None:
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
-        command = WorkspaceGraphRunner._resume_command(
-            resume_payload={"requestId": "request-1"},
+        merged = WorkspaceHarnessRunner._merge_resumed_state(
+            {"run_id": "run-1", "generation_contracts": ["recipe_cook_operation.v1"]},
             generation_contracts=frozenset({"recipe_cook_operation.v2"}),
         )
-        self.assertEqual(command.update, {"generation_contracts": ["recipe_cook_operation.v2"]})
-        self.assertEqual(command.resume, {"requestId": "request-1"})
+        self.assertEqual(merged["generation_contracts"], ["recipe_cook_operation.v2"])
+        self.assertEqual(merged["run_id"], "run-1")
 
     def _seed_cook_recipe(self, db, *, recipe_id: str = "recipe-contract-cook", quantity: int = 1) -> Recipe:
         recipe = Recipe(

@@ -33,7 +33,7 @@ from app.ai.runtime.single_turn import (
 )
 from app.ai.runtime.types import BaseChatProvider, ChatProviderResult
 from app.ai.tools.base import ToolDefinition
-from app.ai.workflows.runner import WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer
 from app.ai.workspace_service import AIApplicationService
 from app.core.enums import (

@@ -20,7 +20,6 @@ from app.services.ai_contracts.run_status import (
     WAITING_APPROVAL,
     WAITING_INPUT,
 )
-from app.services.ai_operations.checkpoint_cleanup import delete_graph_checkpoints_for_thread
 from app.core.utils import create_id, utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -385,6 +384,10 @@ def finalize_run_cancellation(db: Session, *, run: AIAgentRun) -> None:
     run.status = CANCELLED
     run.error = None
     clear_stream_resume_claim(run)
+    execution_state = dict(run.execution_state or {})
+    execution_state.pop("workflowState", None)
+    execution_state.pop("nextNode", None)
+    run.execution_state = execution_state
     request = _cancel_request(
         db,
         family_id=run.family_id,
@@ -629,7 +632,6 @@ def _finalize_waiting_run_cancellation(
             conversation_context["taskState"] = task_state
             conversation_context.pop("activeRunId", None)
             conversation.context = conversation_context
-        delete_graph_checkpoints_for_thread(db, run.conversation_id)
     db.flush()
     return _run_events(db, family_id=run.family_id, run_id=run.id)
 

@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from time import perf_counter
 from typing import Any
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from sqlalchemy.orm import Session
 
 from app.ai.observability import error_codes
@@ -267,29 +266,33 @@ class LLMExchangeRecorder:
         return LLMExchangeHandle(self, exchange, started_perf=started_perf)
 
     def serialize_message(self, message: Any) -> dict[str, Any]:
-        if isinstance(message, SystemMessage):
-            role = "system"
-        elif isinstance(message, HumanMessage):
-            role = "user"
-        elif isinstance(message, AIMessage):
-            role = "assistant"
-        elif isinstance(message, ToolMessage):
-            role = "tool"
-        elif isinstance(message, BaseMessage):
-            role = str(getattr(message, "type", "message") or "message")
-        elif isinstance(message, dict):
+        if isinstance(message, dict):
             return message
-        else:
-            return {"type": type(message).__name__, "repr": str(message)}
-        return {
-            "role": role,
-            "type": type(message).__name__,
-            "content": getattr(message, "content", None),
-            "toolCalls": list(getattr(message, "tool_calls", None) or []),
-            "toolCallChunks": list(getattr(message, "tool_call_chunks", None) or []),
-            "toolCallId": getattr(message, "tool_call_id", None),
-            "id": getattr(message, "id", None),
-        }
+        if isinstance(message, Mapping):
+            return dict(message)
+        if hasattr(message, "content") and (
+            hasattr(message, "role") or hasattr(message, "type")
+        ):
+            raw_role = getattr(message, "role", None) or getattr(message, "type", None)
+            role_map = {
+                "system": "system",
+                "human": "user",
+                "user": "user",
+                "ai": "assistant",
+                "assistant": "assistant",
+                "tool": "tool",
+            }
+            role = role_map.get(str(raw_role or "").lower(), str(raw_role or "message"))
+            return {
+                "role": role,
+                "type": type(message).__name__,
+                "content": getattr(message, "content", None),
+                "toolCalls": list(getattr(message, "tool_calls", None) or []),
+                "toolCallChunks": list(getattr(message, "tool_call_chunks", None) or []),
+                "toolCallId": getattr(message, "tool_call_id", None),
+                "id": getattr(message, "id", None),
+            }
+        return {"type": type(message).__name__, "repr": str(message)}
 
     def stream_chunks_payload(self, chunks: list[str]) -> list[dict[str, Any]]:
         try:

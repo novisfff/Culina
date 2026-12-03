@@ -1,1 +1,1 @@
-"""Pure helpers used by WorkspaceGraphRunner."""
+"""Pure helpers used by WorkspaceHarnessRunner."""

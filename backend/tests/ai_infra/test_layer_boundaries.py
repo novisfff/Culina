@@ -392,7 +392,6 @@ def test_ai_contracts_reexports_preserve_class_and_lock_identity() -> None:
     from app.ai import draft_contracts as ai_draft_contracts
     from app.ai import errors as ai_errors
     from app.ai.images import generation as ai_image_generation
-    from app.ai.workflows import checkpoint as ai_checkpoint
     from app.ai.workflows import conversation_access as ai_conversation_access
     from app.ai.workflows.runner_support import human_input_resume_claim as ai_resume_claim
     from app.ai.workflows.runner_support import timeline_reducer as ai_timeline_reducer
@@ -426,10 +425,8 @@ def test_ai_contracts_reexports_preserve_class_and_lock_identity() -> None:
     assert ai_image_generation.ImageGenerationRequest is contract_image_requests.ImageGenerationRequest
     assert ai_resume_claim.StreamResumeClaim is contract_resume_claims.StreamResumeClaim
     assert ai_conversation_access.require_ai_run_access is contract_access.require_ai_run_access
-    from app.services.ai_operations import checkpoint_cleanup, execution_lease
+    from app.services.ai_operations import execution_lease
 
-    assert ai_checkpoint._SQLITE_CHECKPOINT_LOCK is contract_locks.SHARED_SQLITE_WRITE_LOCK
-    assert checkpoint_cleanup.SHARED_SQLITE_WRITE_LOCK is contract_locks.SHARED_SQLITE_WRITE_LOCK
     sqlite_engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -513,6 +510,83 @@ def test_ai_harness_never_imports_business_domain_orm_models() -> None:
     files = _python_files(harness_dir)
     violations = collect_harness_business_orm_violations(files)
     assert violations == [], "Forbidden business ORM imports in app.ai.harness:\n" + "\n".join(violations)
+
+
+def test_no_langgraph_or_legacy_checkpoint_references_in_backend_app() -> None:
+    """Permanent CI Guard #2 (Spec §11 / PR-H1-06): zero LangGraph/LangChain/Blob checkpoint refs."""
+    app_files = _python_files(APP_DIR)
+    import_violations = collect_forbidden_imports(
+        app_files,
+        forbidden_prefixes=("langgraph", "langchain", "langchain_core", "langchain_openai"),
+    )
+    assert import_violations == [], "Forbidden LangGraph/LangChain imports:\n" + "\n".join(import_violations)
+
+    forbidden_tokens = (
+        "langgraph",
+        "langchain",
+        "AIGraphCheckpoint",
+        "AIGraphWrite",
+        "ai_graph_checkpoints",
+        "ai_graph_writes",
+        "SQLAlchemyCheckpointSaver",
+    )
+    token_violations: list[str] = []
+    for path in app_files:
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(BACKEND_DIR)
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            lowered = line.lower()
+            for token in forbidden_tokens:
+                if token.lower() in lowered:
+                    token_violations.append(f"{rel}:{lineno}: contains forbidden token {token!r}")
+    assert token_violations == [], "Forbidden legacy checkpoint/LangGraph references:\n" + "\n".join(token_violations)
+
+    req_path = BACKEND_DIR / "requirements.txt"
+    req_lines = [
+        line.strip()
+        for line in req_path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    bad_reqs = [
+        line
+        for line in req_lines
+        if any(pkg in line.lower() for pkg in ("langgraph", "langchain"))
+    ]
+    assert bad_reqs == [], f"Forbidden dependencies still present in requirements.txt: {bad_reqs}"
+
+
+def test_no_legacy_ai_debt_regression_in_code_or_skills() -> None:
+    """Permanent CI Guard #3 (Spec §11 / PR-H1-06): zero legacy continuation/v2/feature-flag debt."""
+    forbidden_code_tokens = (
+        "afterApproval",
+        "draft_after_approval",
+        "resume_after_approval",
+        "to_catalog_record",
+        "AI_HARNESS_ENGINE",
+    )
+    code_violations: list[str] = []
+    for path in _python_files(APP_DIR):
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(BACKEND_DIR)
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for token in forbidden_code_tokens:
+                if token in line:
+                    code_violations.append(f"{rel}:{lineno}: contains legacy debt token {token!r}")
+    assert code_violations == [], "Legacy AI debt found in backend/app:\n" + "\n".join(code_violations)
+
+    skills_dir = APP_DIR / "ai" / "skills"
+    skill_violations: list[str] = []
+    for pattern in ("SKILL.md", "skill.yaml"):
+        for path in sorted(skills_dir.rglob(pattern)):
+            text = path.read_text(encoding="utf-8")
+            rel = path.relative_to(BACKEND_DIR)
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                for token in ("afterApproval", "draft_after_approval", "resume_after_approval"):
+                    if token in line:
+                        skill_violations.append(f"{rel}:{lineno}: contains legacy token {token!r}")
+                if line.strip() in {"version: 2", "version: '2'", 'version: "2"'}:
+                    skill_violations.append(f"{rel}:{lineno}: contains legacy Skill v2 version")
+    assert skill_violations == [], "Legacy AI debt found in skill files:\n" + "\n".join(skill_violations)
 
 
 def test_meal_log_skill_exposes_meal_plan_read_tools_and_followup_contract() -> None:

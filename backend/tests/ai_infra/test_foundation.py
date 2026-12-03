@@ -10,9 +10,9 @@ from app.ai.workflows.runner_support.graph_state_builder import GraphStateBuilde
 from app.ai.workflows.runner_support.approval_resume import (
     approval_failed_state_patch,
     approval_resolved_state_patch,
-    approval_resume_artifact,
-    approval_resume_payload_from_metadata,
     approval_waiting_state_patch,
+    continuation_artifact,
+    continuation_from_metadata,
 )
 from app.ai.workflows.runner_support.message_parts import (
     aggregate_text_from_parts,
@@ -32,7 +32,7 @@ from app.ai.workflows.runner_support.run_summary import (
     result_context_summary,
 )
 from app.ai.runtime.tool_loop import max_rounds_finalization_round
-from app.ai.workflows.runner import MAX_AGENT_ROUNDS
+from app.ai.harness.workspace_runner import MAX_AGENT_ROUNDS
 from app.ai.workflows.orchestrator.tool_contracts import tool_completion_metadata
 from app.ai.workflows.orchestrator.profiles import (
     MAIN_WORKSPACE_ALLOWED_SKILL_KEYS,
@@ -741,57 +741,44 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
         def test_approval_resume_helpers_build_stable_state_patches(self) -> None:
-            self.assertEqual(
-                approval_resume_payload_from_metadata(
+            self.assertIsNone(
+                continuation_from_metadata(
                     {
                         "afterApproval": {
                             "continue": True,
-                            "instruction": "继续生成购物清单。",
-                            "source": {"draftType": "meal_plan"},
-                        }
-                    }
-                ),
-                {
-                    "instruction": "继续生成购物清单。",
-                    "source": {"draftType": "meal_plan"},
-                },
-            )
-            self.assertEqual(
-                approval_resume_payload_from_metadata({"afterApproval": {"continue": True}}),
-                {"instruction": "根据这次确认结果继续对话；如果当前任务已经完成，给出简短总结。"},
-            )
-            self.assertIsNone(approval_resume_payload_from_metadata({}))
-            self.assertIsNone(
-                approval_resume_payload_from_metadata(
-                    {
-                        "afterApproval": {
-                            "continue": False,
-                            "instruction": "不应继续。",
+                            "instruction": "legacy field must be ignored",
                         }
                     }
                 )
             )
+            self.assertEqual(
+                continuation_from_metadata(
+                    {
+                        "continuation": {
+                            "workflowId": "wf-1",
+                            "stepKey": "step-1",
+                            "resumeSkillKey": "shopping_list",
+                        }
+                    }
+                ),
+                {
+                    "workflowId": "wf-1",
+                    "stepKey": "step-1",
+                    "resumeSkillKey": "shopping_list",
+                },
+            )
 
-            artifact = approval_resume_artifact(
+            artifact = continuation_artifact(
                 run_id="run-1",
                 approval_id="approval-1",
-                fallback_resume_id="resume-fallback",
-                resume_payload={"instruction": "继续"},
+                continuation={
+                    "workflowId": "wf-1",
+                    "stepKey": "step-1",
+                    "resumeSkillKey": "shopping_list",
+                },
+                decision_status="approved",
+                business_entity_ids=[],
             )
-            self.assertEqual(artifact["id"], "draft_after_approval:run-1:approval-1")
-            self.assertEqual(artifact["type"], "draft_after_approval")
-            self.assertEqual(artifact["kind"], "task_resume")
-            self.assertEqual(artifact["payload"], {"instruction": "继续"})
-            self.assertEqual(
-                approval_resume_artifact(
-                    run_id="run-1",
-                    approval_id="",
-                    fallback_resume_id="resume-fallback",
-                    resume_payload={"instruction": "继续"},
-                )["id"],
-                "draft_after_approval:run-1:resume-fallback",
-            )
-
             state = {
                 "injected_skill_keys": ["meal_plan"],
                 "injection_history": [{"skillKey": "meal_plan", "source": "initial"}],
@@ -911,34 +898,72 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(result.status, "fallback")
             self.assertEqual(result.model, "test-model")
 
-        def test_sqlalchemy_checkpointer_roundtrip_writes_thread_isolation_and_delete(self) -> None:
+        def test_suspended_run_state_roundtrip_isolation_and_clear(self) -> None:
+            from app.ai.harness.workspace_state import (
+                clear_suspended_run_state,
+                load_suspended_run_state,
+                persist_suspended_run_state,
+            )
+
             with self.SessionLocal() as db:
-                saver = SQLAlchemyCheckpointSaver(db)
-                checkpoint = empty_checkpoint()
-                checkpoint["id"] = "checkpoint-1"
-                checkpoint["channel_values"] = {"state": {"step": 1}}
-                config = {"configurable": {"thread_id": "conversation-1"}}
-                saved_config = saver.put(
-                    config,
-                    checkpoint,
-                    {"source": "input", "step": 1, "parents": {}},
-                    {},
+                conv1 = AIConversation(
+                    id="conversation-state-1",
+                    family_id=self.family.id,
+                    owner_user_id=self.user.id,
+                    visibility=AIConversationVisibility.PRIVATE,
+                    mode=AiMode.RECOMMENDATION,
+                    prompt="test",
+                    response="",
+                    created_by=self.user.id,
                 )
-                saver.put_writes(saved_config, [("custom", {"pending": True})], "task-1", "skill_step")
-
-                stored = saver.get_tuple(config)
-                self.assertIsNotNone(stored)
-                assert stored is not None
-                self.assertEqual(stored.checkpoint["channel_values"]["state"], {"step": 1})
-                self.assertEqual(stored.pending_writes, [("task-1", "custom", {"pending": True})])
-                self.assertIsNone(saver.get_tuple({"configurable": {"thread_id": "conversation-2"}}))
-                self.assertEqual(len(list(saver.list(config))), 1)
-
-                saver.delete_thread("conversation-1")
+                run1 = AIAgentRun(
+                    id="run-state-1",
+                    family_id=self.family.id,
+                    conversation_id=conv1.id,
+                    agent_key="workspace_orchestrator",
+                    feature_key="ai_workspace_chat",
+                    intent="meal_plan",
+                    status="waiting_input",
+                    model="test",
+                    created_by=self.user.id,
+                )
+                db.add_all([conv1, run1])
                 db.commit()
-                self.assertIsNone(saver.get_tuple(config))
-                self.assertEqual(db.query(AIGraphCheckpoint).count(), 0)
-                self.assertEqual(db.query(AIGraphWrite).count(), 0)
+
+                persist_suspended_run_state(
+                    db,
+                    family_id=self.family.id,
+                    run_id=run1.id,
+                    state={"run_id": run1.id, "agent_rounds": 1},
+                    next_node="human_input_interrupt",
+                )
+                db.commit()
+
+                stored = load_suspended_run_state(
+                    db,
+                    family_id=self.family.id,
+                    conversation_id=conv1.id,
+                    run_id=run1.id,
+                )
+                self.assertEqual(stored.values.get("agent_rounds"), 1)
+                self.assertEqual(stored.next, ("human_input_interrupt",))
+                other = load_suspended_run_state(
+                    db,
+                    family_id=self.family.id,
+                    conversation_id="conversation-other",
+                )
+                self.assertEqual(other.values, {})
+                self.assertEqual(other.next, ())
+
+                clear_suspended_run_state(db, family_id=self.family.id, run_id=run1.id)
+                db.commit()
+                cleared = load_suspended_run_state(
+                    db,
+                    family_id=self.family.id,
+                    conversation_id=conv1.id,
+                    run_id=run1.id,
+                )
+                self.assertEqual(cleared.next, ())
 
         def test_ai_workspace_disabled_provider_returns_orchestrator_failure_without_business_fallback(self) -> None:
             with patch_ai_workspace_provider(DisabledChatProvider(model_name="disabled-model")):
@@ -4741,7 +4766,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(provider.tool_result.get("code"), "unavailable_tool")
             self.assertEqual(result.drafts, [])
 
-        def test_workspace_graph_can_run_orchestrator_as_langgraph_node(self) -> None:
+        def test_workspace_harness_can_run_orchestrator_natively(self) -> None:
             class DirectOrchestratorProvider(BaseChatProvider):
                 model_name = "direct-orchestrator-model"
 
@@ -4770,7 +4795,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             with self.SessionLocal() as db:
                 service = AIApplicationService(db, provider=DirectOrchestratorProvider())
-                response = WorkspaceGraphRunner(service).invoke_user_message(
+                response = WorkspaceHarnessRunner(service).invoke_user_message(
                     family_id=self.family.id,
                     user_id=self.user.id,
                     message="今天简单吃点什么？",
@@ -4786,8 +4811,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
         def test_sync_invoke_runtime_exception_marks_run_failed(self) -> None:
             with self.SessionLocal() as db:
-                runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
-                with patch.object(runner.graph, "invoke", side_effect=RuntimeError("graph exploded")):
+                runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
+                with patch.object(runner, "_run_state_machine_sync", side_effect=RuntimeError("graph exploded")):
                     response = runner.invoke_user_message(
                         family_id=self.family.id,
                         user_id=self.user.id,
@@ -4875,7 +4900,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 assert assistant_message is not None
                 db.commit()
 
-                runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+                runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
                 next_node = runner._route_after_orchestrator(
                     {
                         "status": "running",
@@ -4963,7 +4988,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider = HumanInputProvider()
             with self.SessionLocal() as db:
                 service = AIApplicationService(db, provider=provider)
-                response = WorkspaceGraphRunner(service).invoke_user_message(
+                response = WorkspaceHarnessRunner(service).invoke_user_message(
                     family_id=self.family.id,
                     user_id=self.user.id,
                     message="帮我安排晚餐",

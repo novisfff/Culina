@@ -15,7 +15,7 @@ from app.ai.workflows.runner_support.message_parts import (
     draft_message_part,
 )
 from app.ai.workflows.runner_support.run_status import WAITING_APPROVAL
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.core.utils import utcnow
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
 from app.services.ai_operations.run_cancellation import (

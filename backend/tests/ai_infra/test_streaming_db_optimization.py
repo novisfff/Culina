@@ -843,7 +843,7 @@ def test_check_stream_cancelled_aborts_before_flushing_overdue_deltas(tmp_path) 
 
     from app.ai.errors import AIExecutionCancelled
     from app.ai.runtime.factory import FixedChatProviderFactory
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
     from app.core.enums import MembershipStatus, UserRole
     from app.db.base import Base
     from app.models.domain import AIAgentRun, Family, Membership, User

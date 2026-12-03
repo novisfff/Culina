@@ -1,9 +1,7 @@
-from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
-from app.ai.workflows.runner import WorkspaceGraphRunner
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
+from app.ai.harness.workspace_state import WorkspaceRunState
 
 __all__ = [
-    "SQLAlchemyCheckpointSaver",
-    "WorkspaceGraphRunner",
-    "WorkspaceGraphState",
+    "WorkspaceHarnessRunner",
+    "WorkspaceRunState",
 ]

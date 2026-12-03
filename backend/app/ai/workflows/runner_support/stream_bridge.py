@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +27,12 @@ def make_stream_worker_runner(
     if runner_factory is not None:
         return runner_factory(), lambda: None
 
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
     from app.ai.workspace_service import AIApplicationService
-    from app.ai.workflows.runner import WorkspaceGraphRunner
 
     worker_db = Session(bind=db_bind, autoflush=False, autocommit=False, future=True)
     service = AIApplicationService(worker_db, provider_factory=provider_factory)
-    return WorkspaceGraphRunner(service), worker_db.close
+    return WorkspaceHarnessRunner(service), worker_db.close
 
 
 def enqueue_stream_event(

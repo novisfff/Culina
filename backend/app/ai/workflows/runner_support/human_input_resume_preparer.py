@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.ai.errors import AIConflictError
+from app.ai.harness.workspace_state import load_suspended_run_state
 from app.ai.workflows.conversations import require_conversation
 from app.ai.workflows.runner_support.human_input_resume import (
     human_input_resume_payload_hash,
@@ -24,7 +25,7 @@ from app.services.ai_operations.run_cancellation import (
     lock_run_for_transition,
 )
 
-logger = logging.getLogger("app.ai.workflows.runner")
+logger = logging.getLogger("app.ai.harness.workspace_runner")
 
 
 @dataclass
@@ -40,13 +41,9 @@ class HumanInputResumePreparer:
         self,
         *,
         db: Session,
-        graph: Any,
-        config_for_conversation: Callable[[str], dict[str, Any]],
         build_resume_payload: Callable[..., dict[str, Any]],
     ) -> None:
         self.db = db
-        self.graph = graph
-        self.config_for_conversation = config_for_conversation
         self.build_resume_payload = build_resume_payload
 
     def prepare(
@@ -67,11 +64,15 @@ class HumanInputResumePreparer:
             conversation_id=conversation_id,
             capability="contribute",
         )
-        config = self.config_for_conversation(conversation_id)
-        snapshot = self.graph.get_state(config)
+        config = {"configurable": {"thread_id": conversation_id}}
+        snapshot = load_suspended_run_state(
+            self.db,
+            family_id=family_id,
+            conversation_id=conversation_id,
+        )
         if not snapshot.values or not snapshot.next:
             logger.warning(
-                "AI graph human input %sresume missing checkpoint family_id=%s user_id=%s conversation_id=%s request_id=%s",
+                "AI harness human input %sresume missing execution_state family_id=%s user_id=%s conversation_id=%s request_id=%s",
                 "stream " if stream else "",
                 family_id,
                 user_id,
@@ -80,7 +81,7 @@ class HumanInputResumePreparer:
             )
             raise LookupError("用户补充信息请求不存在或已结束")
         snapshot_values = snapshot.values or {}
-        snapshot_run_id = str(snapshot_values.get("run_id") or "")
+        snapshot_run_id = str(snapshot_values.get("run_id") or snapshot.run_id or "")
         if not snapshot_run_id:
             raise AIConflictError("这次补充信息任务已取消或结束，请刷新后重试")
         run = lock_run_for_transition(
@@ -94,7 +95,12 @@ class HumanInputResumePreparer:
             or cancellation_wins(self.db, run=run, lock_request=False)
         ):
             raise AIConflictError("这次补充信息任务已取消或结束，请刷新后重试")
-        locked_snapshot = self.graph.get_state(config)
+        locked_snapshot = load_suspended_run_state(
+            self.db,
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run.id,
+        )
         locked_values = locked_snapshot.values or {}
         pending = (
             locked_values.get("pending_human_input")

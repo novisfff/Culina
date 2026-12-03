@@ -39,7 +39,7 @@ from app.services.ai_operations.run_cancellation import (
     lock_run_for_transition,
 )
 
-logger = logging.getLogger("app.ai.workflows.runner")
+logger = logging.getLogger("app.ai.harness.workspace_runner")
 
 
 class RuntimeFailurePersister:

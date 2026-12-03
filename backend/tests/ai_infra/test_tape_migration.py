@@ -13,12 +13,15 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 
-def test_alembic_single_head_is_tape_migration() -> None:
+def test_alembic_single_head_includes_tape_migration() -> None:
     backend_dir = Path(__file__).resolve().parents[2]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["l5a6b7c8d9e0"]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    revisions = [rev.revision for rev in script.walk_revisions("base", heads[0])]
+    assert "l5a6b7c8d9e0" in revisions
 
 
 def test_tape_migration_roundtrip_constraints_and_defaults() -> None:

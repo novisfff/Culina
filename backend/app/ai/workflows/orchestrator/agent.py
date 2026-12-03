@@ -4,6 +4,8 @@ import logging
 import inspect
 from time import perf_counter
 
+from sqlalchemy.orm import Session
+
 from app.ai.errors import (
     AIExecutionCancelled,
     ApprovalRequired,
@@ -11,12 +13,17 @@ from app.ai.errors import (
     HumanInputRequired,
     ToolBudgetHardStop,
 )
+from app.ai.harness.dispatcher import ToolDispatchItem, ToolDispatchResult, is_sqlite_static_pool
+from app.ai.harness.engine import AgentLoopEngine, AgentLoopResult
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
+from app.ai.runtime.execution_guard import _stream_cancel_check
 from app.ai.runtime.provider import BaseChatProvider, ChatProviderResult
+from app.ai.runtime.single_turn import SingleTurnModelProvider
 from app.ai.runtime.types import provider_control_flow_metadata
 from app.ai.skills.base import SkillContext, SkillResult
 from app.ai.skills.registry import SkillRegistry
 from app.ai.skills.shared import model_name
+from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
 from app.ai.workflows.orchestrator.completion import OrchestratorCompletionGuard
 from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.profiles import profile_state_value
@@ -63,6 +70,24 @@ def usage_logical_operation_id(context: SkillContext) -> str:
     if round_index <= 1:
         return context.run_id
     return f"{context.run_id}:orchestrator:{round_index}"
+
+
+class _CancellableSingleTurnProxy:
+    """Forwards a `SingleTurnModelProvider` while binding stream-chunk cancellation checks."""
+
+    def __init__(self, inner: SingleTurnModelProvider, *, cancel_check=None) -> None:
+        self._inner = inner
+        self._cancel_check = cancel_check
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    def stream_turn(self, request):
+        token = _stream_cancel_check.set(self._cancel_check)
+        try:
+            yield from self._inner.stream_turn(request)
+        finally:
+            _stream_cancel_check.reset(token)
 
 
 class WorkspaceOrchestratorAgent:
@@ -228,51 +253,227 @@ class WorkspaceOrchestratorAgent:
             provider_prefix_message_count = len(prefix_messages)
             provider_stable_prefix_chars = sum(len(message) for message in prefix_messages)
             provider_runtime_payload_chars = len(runtime_payload_text)
-            provider_kwargs = {
-                "system": self.context_assembler.system_prompt(context, state.active_skill_keys),
-                "user": provider_user_input,
-                "tools": gateway.refresh_tools,
-                "tool_handler": gateway.call_tool,
-                "message_handler": handle_message_delta,
-                "max_rounds": max(4, self.max_rounds),
-            }
-            if "tool_preview_handler" in inspect.signature(self.provider.generate_with_tools).parameters:
-                provider_kwargs["tool_preview_handler"] = gateway.preview_tool_call
-            if "trace_recorder" in inspect.signature(self.provider.generate_with_tools).parameters and context.tracer is not None:
-                provider_kwargs["trace_recorder"] = LLMExchangeRecorder(
-                    db=context.db,
-                    family_id=context.family_id,
-                    run_id=context.run_id,
-                    conversation_id=context.conversation_id,
-                    trace_id=context.tracer.trace_id,
-                    user_id=context.user_id,
-                    span_id=orchestrator_span.span_id if orchestrator_span is not None else context.trace_parent_span_id,
-                    binding=getattr(self.provider, "binding", None),
+            raw_provider = getattr(self.provider, "_provider", self.provider)
+            single_turn = (
+                raw_provider
+                if isinstance(raw_provider, SingleTurnModelProvider)
+                else getattr(raw_provider, "single_turn", None)
+            )
+            active_lease = context.db.info.get("ai_execution_lease") if context.db is not None else None
+            use_agent_loop_engine = (
+                isinstance(single_turn, SingleTurnModelProvider)
+                and active_lease is not None
+                and getattr(active_lease, "family_id", None) == context.family_id
+                and getattr(active_lease, "run_id", None) == context.run_id
+            )
+
+            if use_agent_loop_engine:
+                assert isinstance(single_turn, SingleTurnModelProvider)
+                db_bind = context.db.get_bind()
+                static_sqlite = is_sqlite_static_pool(db_bind)
+
+                # Release any outer transaction on `context.db` BEFORE AgentLoopEngine
+                # opens short fenced Tx A / Tx B / Tx C sessions so there is zero
+                # cross-connection InnoDB row-lock contention.
+                if context.db.in_transaction():
+                    if context.db.new or context.db.dirty or context.db.deleted:
+                        context.db.commit()
+                    else:
+                        context.db.rollback()
+
+                parallel_call_ids: set[str] = set()
+
+                def _serial_tool_handler(
+                    name: str,
+                    payload: dict,
+                    progress_event_id: str | None = None,
+                    tool_call_id: str | None = None,
+                ) -> dict:
+                    try:
+                        return gateway.call_tool(
+                            name,
+                            payload,
+                            progress_event_id=progress_event_id,
+                            tool_call_id=tool_call_id,
+                        )
+                    finally:
+                        if context.db.in_transaction():
+                            if context.db.new or context.db.dirty or context.db.deleted:
+                                context.db.commit()
+                            elif not static_sqlite:
+                                context.db.rollback()
+
+                def _parallel_read_handler(item: ToolDispatchItem) -> dict:
+                    parallel_call_ids.add(item.call_id)
+                    read_db = Session(
+                        bind=db_bind,
+                        autoflush=False,
+                        autocommit=False,
+                        expire_on_commit=False,
+                        future=True,
+                    )
+                    try:
+                        read_executor = ToolExecutor(
+                            build_workspace_tool_registry(),
+                            ToolContext(
+                                db=read_db,
+                                family_id=context.family_id,
+                                user_id=context.user_id,
+                                conversation_id=context.conversation_id,
+                                run_id=context.run_id,
+                                current_message_attachments=list(context.current_message_attachments),
+                                generation_contracts=context.generation_contracts,
+                                cancel_check=context.cancel_check,
+                            ),
+                            allowed_tools={item.name},
+                            allowed_side_effects={"read"},
+                        )
+                        return read_executor.call(
+                            item.name,
+                            item.args,
+                            progress_event_id=item.progress_event_id,
+                        )
+                    finally:
+                        read_db.close()
+
+                def _on_after_tx_c(_step_idx: int, ordered_results: list[ToolDispatchResult]) -> None:
+                    for res in ordered_results:
+                        if res.call_id in parallel_call_ids:
+                            gateway.record_parallel_read_output(
+                                name=res.name,
+                                args=res.args,
+                                output=res.output,
+                                status=res.status,
+                                tool_call_id=res.call_id,
+                            )
+
+                exchange_recorder = (
+                    LLMExchangeRecorder(
+                        db=context.db,
+                        family_id=context.family_id,
+                        run_id=context.run_id,
+                        conversation_id=context.conversation_id,
+                        trace_id=context.tracer.trace_id,
+                        user_id=context.user_id,
+                        span_id=orchestrator_span.span_id if orchestrator_span is not None else context.trace_parent_span_id,
+                        binding=getattr(raw_provider, "binding", None),
+                    )
+                    if context.tracer is not None
+                    else None
                 )
-            if "usage_attribution" in inspect.signature(self.provider.generate_with_tools).parameters:
-                provider_kwargs["usage_attribution"] = UsageAttribution(
+                usage_attr = UsageAttribution(
                     family_id=context.family_id,
                     attribution_kind=ModelUsageAttributionKind.USER,
                     actor_user_id=context.user_id,
                     operation_source=ModelUsageOperationSource.INTERACTIVE,
                     logical_operation_id=usage_logical_operation_id(context),
                 )
-            try:
-                provider_result = self.provider.generate_with_tools(**provider_kwargs)
-            except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop, AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
-                # These exceptions are control-flow signals raised by the
-                # tool gateway and must continue to the dedicated handlers
-                # below.  A Provider exception, on the other hand, is a
-                # recoverable model failure and should follow the same typed
-                # result path as a Provider returning ``status=failed``.
-                raise
-            except Exception as exc:
-                provider_result = ChatProviderResult(
-                    text=None,
-                    status="failed",
-                    model=model_name(context),
-                    error=str(exc),
+                stream_cancel_cb = getattr(self.provider, "_cancel_check", None) or context.ensure_active
+                loop_provider = _CancellableSingleTurnProxy(single_turn, cancel_check=stream_cancel_cb)
+                loop_engine = AgentLoopEngine(
+                    session_factory=lambda: Session(
+                        bind=db_bind,
+                        autoflush=False,
+                        autocommit=False,
+                        expire_on_commit=False,
+                        future=True,
+                    ),
+                    provider=loop_provider,  # type: ignore[arg-type]
+                    lease=active_lease,
+                    family_id=context.family_id,
+                    run_id=context.run_id,
+                    conversation_id=context.conversation_id,
+                    system_prompt_builder=lambda _s: self.context_assembler.system_prompt(context, state.active_skill_keys),
+                    user_input_builder=lambda _s: provider_user_input,
+                    tools_provider=lambda _s: gateway.refresh_tools(),
+                    tool_handler=_serial_tool_handler,
+                    parallel_read_handler=None if static_sqlite else _parallel_read_handler,
+                    message_handler=handle_message_delta,
+                    tool_preview_handler=gateway.preview_tool_call,
+                    soft_step_limit=state.budget_config.soft_step_limit,
+                    hard_step_limit=state.budget_config.hard_step_limit,
+                    temperature=0.0 if single_turn.capabilities.supports_temperature else None,
+                    strict_tools=single_turn.capabilities.supports_strict_tools,
+                    trace_recorder=exchange_recorder,
+                    usage_attribution=usage_attr,
+                    on_after_tx_c=_on_after_tx_c,
                 )
+                loop_result: AgentLoopResult = loop_engine.run()
+                if loop_result.status == "cancelled":
+                    raise AIExecutionCancelled("AI run was cancelled")
+                if loop_result.status == "waiting_approval":
+                    result = self.result_assembler.approval_result(
+                        context,
+                        state,
+                        model=loop_result.model or model_name(context),
+                    )
+                    log_turn_completed(result)
+                    return finish_orchestrator_span(result)
+                if loop_result.status == "waiting_input":
+                    result = self.result_assembler.human_input_result(
+                        context,
+                        state,
+                        loop_result.pending_human_input or {},
+                        model=loop_result.model or model_name(context),
+                    )
+                    log_turn_completed(result)
+                    return finish_orchestrator_span(result)
+                if loop_result.status == "failed" and loop_result.error_code == "tool_budget_hard_stop":
+                    result = self.result_assembler.tool_budget_hard_stop_result(
+                        context,
+                        state,
+                        model=loop_result.model or model_name(context),
+                    )
+                    log_turn_completed(result)
+                    return finish_orchestrator_span(result)
+                provider_result = ChatProviderResult(
+                    text=loop_result.text,
+                    status="completed" if loop_result.status == "completed" else "failed",
+                    model=loop_result.model or model_name(context),
+                    error=loop_result.error,
+                    tool_calls=loop_result.tool_calls,
+                )
+            else:
+                provider_kwargs = {
+                    "system": self.context_assembler.system_prompt(context, state.active_skill_keys),
+                    "user": provider_user_input,
+                    "tools": gateway.refresh_tools,
+                    "tool_handler": gateway.call_tool,
+                    "message_handler": handle_message_delta,
+                    "max_rounds": max(4, self.max_rounds),
+                }
+                if "tool_preview_handler" in inspect.signature(self.provider.generate_with_tools).parameters:
+                    provider_kwargs["tool_preview_handler"] = gateway.preview_tool_call
+                if "trace_recorder" in inspect.signature(self.provider.generate_with_tools).parameters and context.tracer is not None:
+                    provider_kwargs["trace_recorder"] = LLMExchangeRecorder(
+                        db=context.db,
+                        family_id=context.family_id,
+                        run_id=context.run_id,
+                        conversation_id=context.conversation_id,
+                        trace_id=context.tracer.trace_id,
+                        user_id=context.user_id,
+                        span_id=orchestrator_span.span_id if orchestrator_span is not None else context.trace_parent_span_id,
+                        binding=getattr(self.provider, "binding", None),
+                    )
+                if "usage_attribution" in inspect.signature(self.provider.generate_with_tools).parameters:
+                    provider_kwargs["usage_attribution"] = UsageAttribution(
+                        family_id=context.family_id,
+                        attribution_kind=ModelUsageAttributionKind.USER,
+                        actor_user_id=context.user_id,
+                        operation_source=ModelUsageOperationSource.INTERACTIVE,
+                        logical_operation_id=usage_logical_operation_id(context),
+                    )
+                try:
+                    provider_result = self.provider.generate_with_tools(**provider_kwargs)
+                except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop, AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
+                    raise
+                except Exception as exc:
+                    provider_result = ChatProviderResult(
+                        text=None,
+                        status="failed",
+                        model=model_name(context),
+                        error=str(exc),
+                    )
             if provider_result.status in {"failed", "fallback"}:
                 result = self.result_assembler.failed_result(
                     provider_result,

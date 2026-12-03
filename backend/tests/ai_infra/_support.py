@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 from fastapi.testclient import TestClient
-from langgraph.checkpoint.base import empty_checkpoint
 from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
@@ -39,13 +38,12 @@ from app.ai.skills.shared import json_object
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
 from app.ai.tools.draft_validation import normalize_inventory_operation_draft
 from app.ai.workspace_service import AIApplicationService
-from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
+from app.ai.harness import WorkspaceHarnessRunner, load_suspended_run_state
 from app.ai.workflows.orchestrator import ContextAssembler, SkillInjectionManager, WorkspaceOrchestratorAgent
 from app.ai.workflows.orchestrator.context_assembler import (
     extract_current_user_text,
     parse_runtime_context,
 )
-from app.ai.workflows.runner import WorkspaceGraphRunner
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.deps import get_current_auth
 from app.core.enums import AiMode, AIConversationVisibility, Difficulty, FamilyModelConfigRevisionStatus, FamilyModelProviderStatus, FoodType, ImageGenerationMode, IngredientExpiryMode, IngredientQuantityTrackingMode, InventoryStatus, MealType, MediaEntityType, MediaSource, MembershipStatus, ModelUsageCapability, UserRole
@@ -57,8 +55,6 @@ from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
     AIConversation,
-    AIGraphCheckpoint,
-    AIGraphWrite,
     AIImageGenerationJob,
     AIMessage,
     AIOperation,
@@ -3018,10 +3014,13 @@ class AIEvalContext:
             )
             after = self._business_snapshot(db)
             spans = list(db.scalars(select(AIRunTraceSpan).where(AIRunTraceSpan.run_id == run_id).order_by(AIRunTraceSpan.started_at, AIRunTraceSpan.id)))
-            checkpoint = SQLAlchemyCheckpointSaver(db).get_tuple(
-                {"configurable": {"thread_id": payload["conversation_id"]}}
+            suspended = load_suspended_run_state(
+                db,
+                family_id=run.family_id,
+                conversation_id=payload["conversation_id"],
+                run_id=run_id,
             )
-            checkpoint_values = checkpoint.checkpoint["channel_values"] if checkpoint is not None else {}
+            checkpoint_values = suspended.values
             run_artifacts = checkpoint_values.get("run_artifacts") if isinstance(checkpoint_values, dict) else []
         summary = run.context_summary if isinstance(run.context_summary, dict) else {}
         routing = summary.get("routing") if isinstance(summary.get("routing"), dict) else {}

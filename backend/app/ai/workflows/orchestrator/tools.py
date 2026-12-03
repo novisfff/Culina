@@ -467,3 +467,40 @@ class OrchestratorToolGateway:
             output=output,
             definition=definition,
         )
+
+    def record_parallel_read_output(
+        self,
+        *,
+        name: str,
+        args: dict[str, Any],
+        output: dict[str, Any],
+        status: str,
+        tool_call_id: str | None = None,
+    ) -> None:
+        """Record a read-only tool call executed on a parallel worker thread back onto main-thread state."""
+        definition = self.state.current_tool_definitions.get(name)
+        if definition is None and self.state.current_scoped_executor is not None:
+            try:
+                definition = self.state.current_scoped_executor.registry.get(name)
+            except KeyError:
+                definition = None
+        if self.state.current_scoped_executor is not None:
+            self.state.current_scoped_executor._records.append(
+                {
+                    "name": name,
+                    "side_effect": "read",
+                    "status": status,
+                    "input": dict(args),
+                    "output": dict(output) if isinstance(output, dict) else {"value": output},
+                }
+            )
+        self._capture_tool_contract_metadata(name, "read", output, definition=definition)
+        self.state.read_outputs.setdefault(name, []).append(output)
+        self.state.trusted_resolution_sources.update(
+            trusted_sources_from_tool_output(
+                tool_name=name,
+                tool_call_id=tool_call_id,
+                output=output,
+                family_id=self.context.family_id,
+            )
+        )

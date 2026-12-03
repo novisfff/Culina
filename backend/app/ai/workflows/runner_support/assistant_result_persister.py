@@ -27,7 +27,7 @@ from app.ai.workflows.runner_support.message_metadata import (
     run_output_payload,
 )
 from app.ai.workflows.runner_support.run_summary import result_context_summary
-from app.ai.workflows.state import WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
 from app.services.ai_operations.run_cancellation import (
@@ -39,7 +39,7 @@ from app.services.serializers import serialize_ai_approval_request, serialize_ai
 from app.ai.workflows.runner_support.run_status import COMPLETED, WAITING_INPUT
 
 if TYPE_CHECKING:
-    from app.ai.workflows.runner import WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
 
 
 @dataclass
