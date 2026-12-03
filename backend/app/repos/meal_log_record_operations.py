@@ -161,15 +161,19 @@ def get_family_record_operation(
     return db.scalar(stmt)
 
 
+ACTIVE_RECORD_OPERATIONS_LIMIT = 50
+
+
 def list_active_record_operations_for_actor(
     db: Session,
     *,
     family_id: str,
     actor_user_id: str,
     now: datetime,
+    limit: int = ACTIVE_RECORD_OPERATIONS_LIMIT,
 ) -> list[MealLogRecordOperation]:
     """Return the actor's APPLIED operations still inside the revert window, newest first."""
-    current = _as_aware(now)
+    current = _as_aware(now).astimezone(timezone.utc)
     operations = list(
         db.scalars(
             select(MealLogRecordOperation)
@@ -177,11 +181,13 @@ def list_active_record_operations_for_actor(
                 MealLogRecordOperation.family_id == family_id,
                 MealLogRecordOperation.created_by == actor_user_id,
                 MealLogRecordOperation.status == MealLogRecordStatus.APPLIED,
+                MealLogRecordOperation.revertible_until >= current,
             )
             .order_by(
                 MealLogRecordOperation.applied_at.desc(),
                 MealLogRecordOperation.id.desc(),
             )
+            .limit(max(1, limit))
         )
     )
     return [item for item in operations if _as_aware(item.revertible_until) >= current]

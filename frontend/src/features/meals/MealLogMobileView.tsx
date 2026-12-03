@@ -129,6 +129,10 @@ type Props = {
   isLoadingMeals?: boolean;
   mealLogsError?: boolean;
   onRetryMealLogs?: () => void;
+  hasMoreMeals?: boolean;
+  isLoadingMoreMeals?: boolean;
+  loadMoreMealsError?: string | null;
+  onLoadMoreMeals?: () => void | Promise<void>;
   onResetFilters?: () => void;
   searchQuery: string;
   mealFilter: MealLogMealFilter;
@@ -363,6 +367,34 @@ export function MealLogMobileView(props: Props) {
             onAction={hasFilters ? props.onResetFilters : undefined}
           />
         )}
+        {!props.mealLogsError && props.hasAnyMeals && (props.hasMoreMeals || props.isLoadingMoreMeals || props.loadMoreMealsError) ? (
+          <div className="paged-list-status">
+            {props.loadMoreMealsError ? (
+              <div className="dashboard-inline-feedback" role="alert">
+                <span>{props.loadMoreMealsError}</span>
+                {props.onLoadMoreMeals ? (
+                  <button
+                    className="paged-list-load-more"
+                    type="button"
+                    onClick={() => void props.onLoadMoreMeals?.()}
+                  >
+                    重试加载更多
+                  </button>
+                ) : null}
+              </div>
+            ) : props.isLoadingMoreMeals ? (
+              <span role="status">正在加载更多历史餐食…</span>
+            ) : props.hasMoreMeals && props.onLoadMoreMeals ? (
+              <button
+                className="paged-list-load-more"
+                type="button"
+                onClick={() => void props.onLoadMoreMeals?.()}
+              >
+                加载更多历史餐食
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </section>
     </main>
   );

@@ -1,4 +1,11 @@
-import { request } from './request';
+import {
+  attachPaginationMeta,
+  attachShoppingPaginationMeta,
+  parsePaginationHeaders,
+  parseShoppingPaginationHeaders,
+  request,
+  requestWithHeaders,
+} from './request';
 import type {
   ConsumeInventoryResponse,
   CorrectInventoryExpiryDateRequest,
@@ -14,6 +21,52 @@ import type {
   SnoozeExpiryAlertsRequest,
   SnoozeExpiryAlertsResponse,
 } from './types';
+
+export type InventoryQueryParams = {
+  q?: string;
+  include_exhausted?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+export type InventoryPage = {
+  items: InventoryItem[];
+  total: number;
+  hasMore: boolean;
+};
+
+export type ShoppingListQueryParams = {
+  status?: 'open' | 'done' | 'all';
+  done_limit?: number;
+  done_offset?: number;
+};
+
+export type ShoppingListPage = {
+  items: ShoppingListItem[];
+  total: number;
+  hasMore: boolean;
+  doneTotal: number;
+  doneHasMore: boolean;
+};
+
+function buildInventoryPath(params: InventoryQueryParams = {}): string {
+  const search = new URLSearchParams();
+  if (params.q?.trim()) search.set('q', params.q.trim());
+  if (params.include_exhausted) search.set('include_exhausted', 'true');
+  if (params.limit !== undefined) search.set('limit', String(params.limit));
+  if (params.offset !== undefined) search.set('offset', String(params.offset));
+  const suffix = search.size > 0 ? `?${search.toString()}` : '';
+  return `/api/inventory${suffix}`;
+}
+
+function buildShoppingListPath(params: ShoppingListQueryParams = {}): string {
+  const search = new URLSearchParams();
+  if (params.status && params.status !== 'all') search.set('status', params.status);
+  if (params.done_limit !== undefined) search.set('done_limit', String(params.done_limit));
+  if (params.done_offset !== undefined) search.set('done_offset', String(params.done_offset));
+  const suffix = search.size > 0 ? `?${search.toString()}` : '';
+  return `/api/shopping-list${suffix}`;
+}
 
 export type UpdateShoppingItemPayload = {
   expected_row_version: number;
@@ -93,11 +146,15 @@ export const ingredientsApi = {
       method: 'POST',
       body: JSON.stringify({ expected_row_version: expectedRowVersion }),
     }),
-  getInventory: (params: { q?: string } = {}) => {
-    const search = new URLSearchParams();
-    if (params.q?.trim()) search.set('q', params.q.trim());
-    const suffix = search.size > 0 ? `?${search.toString()}` : '';
-    return request<InventoryItem[]>(`/api/inventory${suffix}`);
+  getInventoryPage: async (params: InventoryQueryParams = {}): Promise<InventoryPage> => {
+    const { data, headers } = await requestWithHeaders<InventoryItem[]>(buildInventoryPath(params));
+    const meta = parsePaginationHeaders(headers, data.length);
+    attachPaginationMeta(data, meta);
+    return { items: data, ...meta };
+  },
+  getInventory: async (params: InventoryQueryParams = {}): Promise<InventoryItem[]> => {
+    const page = await ingredientsApi.getInventoryPage(params);
+    return page.items;
   },
   getInventoryOverview: (params: { scope?: InventoryOverviewScope; q?: string } = {}) => {
     const search = new URLSearchParams();
@@ -159,7 +216,17 @@ export const ingredientsApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getShoppingList: () => request<ShoppingListItem[]>('/api/shopping-list'),
+  getShoppingListPage: async (params: ShoppingListQueryParams = {}): Promise<ShoppingListPage> => {
+    const { data, headers } = await requestWithHeaders<ShoppingListItem[]>(buildShoppingListPath(params));
+    const fallbackDoneCount = data.filter((item) => item.done).length;
+    const meta = parseShoppingPaginationHeaders(headers, data.length, fallbackDoneCount);
+    attachShoppingPaginationMeta(data, meta);
+    return { items: data, ...meta };
+  },
+  getShoppingList: async (params: ShoppingListQueryParams = {}): Promise<ShoppingListItem[]> => {
+    const page = await ingredientsApi.getShoppingListPage(params);
+    return page.items;
+  },
   createShoppingItem: (payload: {
     title: string;
     quantity?: number | null;

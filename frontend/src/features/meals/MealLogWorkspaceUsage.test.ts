@@ -639,4 +639,53 @@ describe('MealLogWorkspace photo-first timeline', () => {
     const appSource = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8');
     expect(appSource).toMatch(/<AppMealLogWorkspaceRoute[\s\S]*foods=\{foods\}/);
   });
+
+  it('renders load-more meal history control on desktop and mobile with total count and retry', async () => {
+    const user = userEvent.setup();
+    const onLoadMoreMeals = vi.fn();
+    const desktopView = render(
+      createElement(MealLogWorkspace, {
+        isPhoneViewport: false,
+        foodPlanItems: [],
+        members: [member],
+        recentMeals: [mealLog()],
+        totalMealCount: 120,
+        hasMoreMeals: true,
+        onLoadMoreMeals,
+        foods: [food('food-1', '番茄炒蛋')],
+        isUpdatingMeal: false,
+        updateMealLog: vi.fn(async () => undefined),
+        onBackHome: vi.fn(),
+        onBackToEat: vi.fn(),
+      }),
+    );
+
+    expect(screen.getByText('共 120 顿')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '加载更多历史餐食' }));
+    expect(onLoadMoreMeals).toHaveBeenCalledTimes(1);
+    desktopView.unmount();
+
+    const mobileRetry = vi.fn();
+    render(
+      createElement(MealLogWorkspace, {
+        isPhoneViewport: true,
+        foodPlanItems: [],
+        members: [member],
+        recentMeals: [mealLog()],
+        totalMealCount: 120,
+        hasMoreMeals: true,
+        loadMoreMealsError: '加载失败，请重试',
+        onLoadMoreMeals: mobileRetry,
+        foods: [food('food-1', '番茄炒蛋')],
+        isUpdatingMeal: false,
+        updateMealLog: vi.fn(async () => undefined),
+        onBackHome: vi.fn(),
+        onBackToEat: vi.fn(),
+      }),
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('加载失败，请重试');
+    await user.click(screen.getByRole('button', { name: '重试加载更多' }));
+    expect(mobileRetry).toHaveBeenCalledTimes(1);
+  });
 });

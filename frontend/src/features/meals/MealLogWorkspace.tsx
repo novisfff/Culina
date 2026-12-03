@@ -44,6 +44,11 @@ type Props = {
   foodPlanItems: FoodPlanItem[];
   members: Member[];
   recentMeals: MealLog[];
+  totalMealCount?: number;
+  hasMoreMeals?: boolean;
+  isLoadingMoreMeals?: boolean;
+  loadMoreMealsError?: string | null;
+  onLoadMoreMeals?: () => void | Promise<void>;
   foods?: Food[];
   isLoadingMeals?: boolean;
   mealLogsError?: boolean;
@@ -113,6 +118,7 @@ export function MealLogWorkspace(props: Props) {
   const mealEnrichmentFormId = 'meal-log-enrichment-overlay-form';
   const mealCompositionFormId = 'meal-composition-editor-overlay-form';
   const hasAnyMeals = props.recentMeals.length > 0;
+  const displayTotalMealCount = Math.max(props.recentMeals.length, props.totalMealCount ?? props.recentMeals.length);
   const hasFilters = Boolean(searchQuery.trim() || mealFilter !== 'all');
   const isCompositionBusy = props.isUpdatingMeal || compositionFooter.busy;
 
@@ -405,6 +411,34 @@ export function MealLogWorkspace(props: Props) {
               onAction={hasFilters ? resetFilters : undefined}
             />
           )}
+          {!props.mealLogsError && hasAnyMeals && (props.hasMoreMeals || props.isLoadingMoreMeals || props.loadMoreMealsError) ? (
+            <div className="paged-list-status">
+              {props.loadMoreMealsError ? (
+                <div className="dashboard-inline-feedback" role="alert">
+                  <span>{props.loadMoreMealsError}</span>
+                  {props.onLoadMoreMeals ? (
+                    <button
+                      className="paged-list-load-more"
+                      type="button"
+                      onClick={() => void props.onLoadMoreMeals?.()}
+                    >
+                      重试加载更多
+                    </button>
+                  ) : null}
+                </div>
+              ) : props.isLoadingMoreMeals ? (
+                <span role="status">正在加载更多历史餐食…</span>
+              ) : props.hasMoreMeals && props.onLoadMoreMeals ? (
+                <button
+                  className="paged-list-load-more"
+                  type="button"
+                  onClick={() => void props.onLoadMoreMeals?.()}
+                >
+                  加载更多历史餐食
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </section>
 
         <aside className="meal-log-aside" aria-label="用餐概览与家庭记忆">
@@ -412,7 +446,7 @@ export function MealLogWorkspace(props: Props) {
             <section className="meal-log-overview-card" aria-label="近期用餐概览">
               <div className="meal-log-overview-head">
                 <h3>近期用餐</h3>
-                <small>共 {props.recentMeals.length} 顿</small>
+                <small>共 {displayTotalMealCount} 顿</small>
               </div>
               <div className="meal-log-overview-stats">
                 <div className="meal-log-overview-stat">
@@ -475,13 +509,17 @@ export function MealLogWorkspace(props: Props) {
       selectedMeal={viewModel.selectedMeal}
       isDetailOpen={modalMode !== null}
       groupedMeals={viewModel.groupedMeals}
-      totalMealCount={props.recentMeals.length}
+      totalMealCount={displayTotalMealCount}
       todayMealCount={viewModel.todayMeals.length}
       weekMealCount={viewModel.weekRecordCount}
       hasAnyMeals={hasAnyMeals}
       isLoadingMeals={props.isLoadingMeals}
       mealLogsError={props.mealLogsError}
       onRetryMealLogs={props.onRetryMealLogs}
+      hasMoreMeals={props.hasMoreMeals}
+      isLoadingMoreMeals={props.isLoadingMoreMeals}
+      loadMoreMealsError={props.loadMoreMealsError}
+      onLoadMoreMeals={props.onLoadMoreMeals}
       onResetFilters={resetFilters}
       searchQuery={searchQuery}
       mealFilter={mealFilter}

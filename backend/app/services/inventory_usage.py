@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import IngredientQuantityTrackingMode
@@ -63,6 +63,14 @@ def remaining_quantity(item: InventoryItem) -> Decimal:
     return max(
         item.quantity - item.consumed_quantity - getattr(item, "disposed_quantity", Decimal("0")),
         Decimal("0"),
+    )
+
+
+def inventory_has_remaining_clause():
+    """SQL predicate matching InventoryItem batches with positive remaining stock."""
+    return InventoryItem.quantity > (
+        func.coalesce(InventoryItem.consumed_quantity, 0)
+        + func.coalesce(InventoryItem.disposed_quantity, 0)
     )
 
 

@@ -3,23 +3,23 @@ from __future__ import annotations
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.deps import get_current_auth
-from app.core.enums import InventoryTargetType
+from app.core.enums import IngredientQuantityTrackingMode, InventoryTargetType
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, Ingredient, InventoryItem
-from app.services.food_inventory import is_food_stock_managed
+from app.services.food_inventory import READY_LIKE_FOOD_TYPE_VALUES, is_food_stock_managed
 from app.services.ingredient_inventory_state import (
     PresenceStateRequiredError,
     presence_state_required_detail,
 )
-from app.services.inventory_usage import tracks_quantity
+from app.services.inventory_usage import inventory_has_remaining_clause, tracks_quantity
 from app.schemas.inventory import (
     ConsumeInventoryRequest,
     ConsumeInventoryResponse,
@@ -159,26 +159,113 @@ def _filter_visible_inventory_items(
     return visible
 
 
+def _visible_inventory_filters(*, family_id: str, include_exhausted: bool) -> list:
+    filters: list = [
+        InventoryItem.family_id == family_id,
+        or_(
+            and_(
+                InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                InventoryItem.food_id.is_not(None),
+                Food.id.is_not(None),
+                Food.family_id == family_id,
+                Food.archived_at.is_(None),
+                Food.type.in_(READY_LIKE_FOOD_TYPE_VALUES),
+            ),
+            and_(
+                InventoryItem.target_type != InventoryTargetType.FOOD.value,
+                InventoryItem.ingredient_id.is_not(None),
+                or_(
+                    Ingredient.id.is_(None),
+                    and_(
+                        Ingredient.family_id == family_id,
+                        Ingredient.archived_at.is_(None),
+                        Ingredient.quantity_tracking_mode != IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+                    ),
+                ),
+            ),
+        ),
+    ]
+    if not include_exhausted:
+        filters.append(inventory_has_remaining_clause())
+    return filters
+
+
+def _set_inventory_pagination_headers(
+    response: Response,
+    *,
+    total: int,
+    offset: int,
+    page_size: int,
+    limit: int | None,
+) -> None:
+    has_more = limit is not None and (offset + page_size) < total
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Has-More"] = "true" if has_more else "false"
+
+
 @router.get("/api/inventory", response_model=list[InventoryItemOut])
 def list_inventory(
+    response: Response,
     q: str = Query(default="", max_length=100),
+    include_exhausted: bool = Query(default=False),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> list[dict]:
     user, membership = auth
+    family_id = membership.family_id
+    filters = _visible_inventory_filters(
+        family_id=family_id,
+        include_exhausted=include_exhausted,
+    )
+    query = q.strip()
+    if not query:
+        total = int(
+            db.scalar(
+                select(func.count(InventoryItem.id))
+                .select_from(InventoryItem)
+                .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
+                .outerjoin(Food, Food.id == InventoryItem.food_id)
+                .where(*filters)
+            )
+            or 0
+        )
+        statement = (
+            select(InventoryItem)
+            .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
+            .outerjoin(Food, Food.id == InventoryItem.food_id)
+            .where(*filters)
+            .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
+            .order_by(InventoryItem.updated_at.desc(), InventoryItem.id.desc())
+        )
+        if offset > 0:
+            statement = statement.offset(offset)
+        if limit is not None:
+            statement = statement.limit(limit)
+        page_items = _filter_visible_inventory_items(list(db.scalars(statement)), family_id=family_id)
+        _set_inventory_pagination_headers(
+            response,
+            total=total,
+            offset=offset,
+            page_size=len(page_items),
+            limit=limit,
+        )
+        return [serialize_inventory_item(item) for item in page_items]
+
     items = list(
         db.scalars(
             select(InventoryItem)
-            .where(InventoryItem.family_id == membership.family_id)
+            .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
+            .outerjoin(Food, Food.id == InventoryItem.food_id)
+            .where(*filters)
             .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
-            .order_by(InventoryItem.updated_at.desc())
+            .order_by(InventoryItem.updated_at.desc(), InventoryItem.id.desc())
         )
     )
-    visible_items = _filter_visible_inventory_items(items, family_id=membership.family_id)
-    query = q.strip()
-    if not query:
-        return [serialize_inventory_item(item) for item in visible_items]
+    visible_items = _filter_visible_inventory_items(items, family_id=family_id)
     if not visible_items:
+        _set_inventory_pagination_headers(response, total=0, offset=offset, page_size=0, limit=limit)
         return []
 
     visible_ingredient_ids = {
@@ -200,13 +287,14 @@ def list_inventory(
         if ids
     }
     if not allowed_entity_ids_by_scope:
+        _set_inventory_pagination_headers(response, total=0, offset=offset, page_size=0, limit=limit)
         return []
 
     search_limit = max(100, len(visible_ingredient_ids) + len(visible_food_ids))
     if hybrid_search is _default_hybrid_search:
         search_result = hybrid_search(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             user_id=user.id,
             query=query,
             scopes=["ingredient", "food"],
@@ -217,7 +305,7 @@ def list_inventory(
     else:
         search_result = hybrid_search(
             db,
-            family_id=membership.family_id,
+            family_id=family_id,
             user_id=user.id,
             query=query,
             scopes=["ingredient", "food"],
@@ -235,6 +323,7 @@ def list_inventory(
             rank_by_target[key] = rank
 
     if not rank_by_target:
+        _set_inventory_pagination_headers(response, total=0, offset=offset, page_size=0, limit=limit)
         return []
 
     matched_items = [
@@ -255,7 +344,16 @@ def list_inventory(
             )
         ]
     )
-    return [serialize_inventory_item(item) for item in matched_items]
+    total = len(matched_items)
+    paged_items = matched_items[offset : offset + limit] if limit is not None else matched_items[offset:]
+    _set_inventory_pagination_headers(
+        response,
+        total=total,
+        offset=offset,
+        page_size=len(paged_items),
+        limit=limit,
+    )
+    return [serialize_inventory_item(item) for item in paged_items]
 
 
 def _reset_readonly_transaction(db: Session) -> None:

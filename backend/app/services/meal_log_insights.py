@@ -21,6 +21,7 @@ from app.services.serializers import serialize_media
 
 RECENT_WINDOW_DAYS = 30
 MISSED_MAX_DAYS = 180
+INSIGHT_HISTORY_LOOKBACK_DAYS = 365
 FREQUENT_MIN_MEALS = 3
 MISSED_MIN_MEALS = 2
 REPURCHASE_MIN_RATINGS = 2
@@ -310,7 +311,14 @@ def build_meal_log_insights(
     family_id: str,
     today: date,
 ) -> list[MealInsightOut]:
-    occurrences = list_meal_food_occurrences(db, family_id=family_id)
+    occurrences = list_meal_food_occurrences(
+        db,
+        family_id=family_id,
+        active_since=today - timedelta(days=MISSED_MAX_DAYS),
+        history_since=today - timedelta(days=INSIGHT_HISTORY_LOOKBACK_DAYS),
+        date_to=today,
+        exclude_archived=True,
+    )
     if not occurrences:
         return []
 

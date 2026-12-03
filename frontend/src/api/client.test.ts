@@ -684,4 +684,67 @@ describe('paged resource lists', () => {
       [expect.stringContaining('/api/search/index-jobs/job-1/retry'), 'POST'],
     ]);
   });
+
+  it('parses pagination headers for inventory, shopping list, and meal logs pages', async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: 'inv-1' }]), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Total-Count': '42',
+            'X-Has-More': 'true',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: 'shop-done-51', done: true }]), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Total-Count': '120',
+            'X-Has-More': 'true',
+            'X-Done-Total': '120',
+            'X-Done-Has-More': 'true',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: 'meal-51' }]), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Total-Count': '200',
+            'X-Has-More': 'true',
+          },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const invPage = await api.getInventoryPage({ include_exhausted: true, limit: 20, offset: 20 });
+    const shopPage = await api.getShoppingListPage({ status: 'done', done_limit: 50, done_offset: 50 });
+    const mealPage = await api.getMealLogsPage({ date_from: '2026-06-01', limit: 50, offset: 50 });
+
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+      '/api/inventory?include_exhausted=true&limit=20&offset=20',
+    );
+    expect(invPage).toEqual({ items: [{ id: 'inv-1' }], total: 42, hasMore: true });
+
+    expect(String(fetchSpy.mock.calls[1]?.[0])).toContain(
+      '/api/shopping-list?status=done&done_limit=50&done_offset=50',
+    );
+    expect(shopPage).toEqual({
+      items: [{ id: 'shop-done-51', done: true }],
+      total: 120,
+      hasMore: true,
+      doneTotal: 120,
+      doneHasMore: true,
+    });
+
+    expect(String(fetchSpy.mock.calls[2]?.[0])).toContain(
+      '/api/meal-logs?date_from=2026-06-01&limit=50&offset=50',
+    );
+    expect(mealPage).toEqual({ items: [{ id: 'meal-51' }], total: 200, hasMore: true });
+  });
 });

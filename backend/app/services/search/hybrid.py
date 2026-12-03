@@ -410,9 +410,11 @@ def hybrid_search(
     recall_query = profile.normalized_text
 
     settings = get_settings()
-    requested_window = offset + limit
-    keyword_limit = max(80, requested_window * 4)
-    semantic_limit = max(80, requested_window * 4)
+    effective_offset = max(0, min(offset, 200))
+    effective_limit = max(1, limit)
+    requested_window = effective_offset + effective_limit
+    keyword_limit = min(400, max(80, requested_window * 4))
+    semantic_limit = min(400, max(80, requested_window * 4))
     platform_hybrid_enabled = bool(settings.search_hybrid_enabled)
     family_runtime = FamilySearchRuntime(
         family_managed=True,
@@ -638,7 +640,7 @@ def hybrid_search(
             },
         },
     )
-    paged = merged[offset : offset + limit]
+    paged = merged[effective_offset : effective_offset + effective_limit]
     return HybridSearchResponse(
         items=paged,
         total=len(merged),

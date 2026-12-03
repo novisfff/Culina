@@ -28,7 +28,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
     updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
     updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport,
-    handleLogout, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
+    handleLogout, inventoryStates, shoppingItems, doneShoppingTotalCount, hasMoreDoneShopping, isLoadingMoreDoneShopping, loadMoreDoneShoppingError, loadMoreDoneShopping,
+    mealLogsTotalCount, hasMoreMealLogs, isLoadingMoreMealLogs, loadMoreMealLogsError, loadMoreMealLogs, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery,
     dashboardPlanDays, previewCookRecipeMutation, revertRecipeCookLogMutation, businessDateKey, updateShoppingMutation,
     createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation,
     openOperationHistory, recentBannerOperation, handleRevertInventoryOperation,
@@ -348,7 +349,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   isPhoneViewport={isPhoneViewport}
                   foodPlanItems={foodPlanItems}
                   members={members}
-                  recentMeals={recentMeals}
+                  recentMeals={mealLogs}
+                  totalMealCount={mealLogsTotalCount}
+                  hasMoreMeals={hasMoreMealLogs}
+                  isLoadingMoreMeals={isLoadingMoreMealLogs}
+                  loadMoreMealsError={loadMoreMealLogsError}
+                  onLoadMoreMeals={loadMoreMealLogs}
                   foods={foods}
                   isLoadingMeals={Boolean(mealLogsQuery?.isLoading)}
                   mealLogsError={Boolean(mealLogsQuery?.isError && mealLogsQuery?.data === undefined)}
@@ -428,6 +434,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               inventoryItems={inventoryItems}
               inventoryStates={inventoryStates}
               shoppingItems={shoppingItems}
+              doneShoppingTotalCount={doneShoppingTotalCount}
+              hasMoreDoneShopping={hasMoreDoneShopping}
+              isLoadingMoreDoneShopping={isLoadingMoreDoneShopping}
+              loadMoreDoneShoppingError={loadMoreDoneShoppingError}
+              onLoadMoreDoneShopping={loadMoreDoneShopping}
               recipes={recipes}
               recordMeal={(payload) => recordMealMutation.mutateAsync(payload)}
               loadMealCandidates={loadMealCandidates}

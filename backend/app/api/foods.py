@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from sqlalchemy import select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -13,7 +14,7 @@ from app.core.enums import FoodType, MealType
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
-from app.models.domain import Food, MealLog, Recipe
+from app.models.domain import Food, MealLog, MealLogFood, Recipe, RecipeCookLog
 from app.repos.media import get_food_media_map
 from app.schemas.foods import (
     CreateFoodRequest,
@@ -118,7 +119,22 @@ def _normalize_meal_type_value(value: MealType | str) -> str:
     return value.value if isinstance(value, MealType) else value
 
 
-def _resolve_target_meal_type(now: datetime, meal_logs: list[MealLog], meal_type: MealType | None) -> MealType:
+FOOD_RECOMMENDATION_WINDOW_DAYS = 90
+
+
+@dataclass(slots=True)
+class _FoodRecommendationUsage:
+    count_90_days: int = 0
+    last_used: date | None = None
+    rating_sum: float = 0.0
+    rating_count: int = 0
+
+
+def _resolve_target_meal_type_from_slots(
+    now: datetime,
+    logged_meal_slots: set[tuple[date, str]],
+    meal_type: MealType | None,
+) -> MealType:
     if meal_type is not None:
         return meal_type
     current_time = now.time()
@@ -130,7 +146,7 @@ def _resolve_target_meal_type(now: datetime, meal_logs: list[MealLog], meal_type
         target = MealType.DINNER
     else:
         target = MealType.SNACK
-    if any(log.date == now.date() and _normalize_meal_type_value(log.meal_type) == target.value for log in meal_logs):
+    if (now.date(), target.value) in logged_meal_slots:
         return {
             MealType.BREAKFAST: MealType.LUNCH,
             MealType.LUNCH: MealType.DINNER,
@@ -140,11 +156,20 @@ def _resolve_target_meal_type(now: datetime, meal_logs: list[MealLog], meal_type
     return target
 
 
+def _resolve_target_meal_type(now: datetime, meal_logs: list[MealLog], meal_type: MealType | None) -> MealType:
+    logged_meal_slots = {
+        (log.date, _normalize_meal_type_value(log.meal_type))
+        for log in meal_logs
+        if log.date == now.date()
+    }
+    return _resolve_target_meal_type_from_slots(now, logged_meal_slots, meal_type)
+
+
 def _food_usage(food: Food, meal_logs: list[MealLog], today: date) -> tuple[int, int, date | None, bool]:
     count_90_days = 0
     last_used: date | None = None
     eaten_today = False
-    window_start = today - timedelta(days=90)
+    window_start = today - timedelta(days=FOOD_RECOMMENDATION_WINDOW_DAYS)
     for log in meal_logs:
         if not any(entry.food_id == food.id for entry in log.food_entries):
             continue
@@ -156,6 +181,88 @@ def _food_usage(food: Food, meal_logs: list[MealLog], today: date) -> tuple[int,
             eaten_today = True
     days_since = (today - last_used).days if last_used is not None else 999
     return count_90_days, days_since, last_used, eaten_today
+
+
+def _load_food_recommendation_usage(
+    db: Session,
+    *,
+    family_id: str,
+    foods: list[Food],
+    target_date: date,
+) -> dict[str, _FoodRecommendationUsage]:
+    window_start = target_date - timedelta(days=FOOD_RECOMMENDATION_WINDOW_DAYS)
+    usage_by_food_id: dict[str, _FoodRecommendationUsage] = {}
+    rows = db.execute(
+        select(
+            MealLogFood.food_id,
+            func.count(func.distinct(MealLog.id)),
+            func.max(MealLog.date),
+            func.sum(MealLogFood.rating),
+            func.count(MealLogFood.rating),
+        )
+        .join(MealLog, MealLog.id == MealLogFood.meal_log_id)
+        .where(
+            MealLog.family_id == family_id,
+            MealLog.date >= window_start,
+            MealLog.date <= target_date,
+        )
+        .group_by(MealLogFood.food_id)
+    ).all()
+    for food_id, distinct_meals, last_date, rating_sum, rating_count in rows:
+        usage_by_food_id[food_id] = _FoodRecommendationUsage(
+            count_90_days=int(distinct_meals or 0),
+            last_used=last_date,
+            rating_sum=float(rating_sum or 0.0),
+            rating_count=int(rating_count or 0),
+        )
+
+    recipe_to_food_ids: dict[str, list[str]] = {}
+    for food in foods:
+        if food.recipe_id:
+            recipe_to_food_ids.setdefault(food.recipe_id, []).append(food.id)
+
+    if recipe_to_food_ids:
+        rated_same_recipe_meal = exists(
+            select(MealLogFood.id)
+            .join(Food, Food.id == MealLogFood.food_id)
+            .where(
+                MealLogFood.meal_log_id == RecipeCookLog.meal_log_id,
+                Food.family_id == family_id,
+                Food.recipe_id == RecipeCookLog.recipe_id,
+                MealLogFood.rating.is_not(None),
+            )
+        )
+        cook_rows = db.execute(
+            select(
+                RecipeCookLog.recipe_id,
+                func.sum(RecipeCookLog.rating),
+                func.count(RecipeCookLog.rating),
+            )
+            .where(
+                RecipeCookLog.family_id == family_id,
+                RecipeCookLog.recipe_id.in_(list(recipe_to_food_ids.keys())),
+                RecipeCookLog.status != "reverted",
+                RecipeCookLog.rating.is_not(None),
+                RecipeCookLog.cook_date >= window_start,
+                RecipeCookLog.cook_date <= target_date,
+                or_(
+                    RecipeCookLog.meal_log_id.is_(None),
+                    ~rated_same_recipe_meal,
+                ),
+            )
+            .group_by(RecipeCookLog.recipe_id)
+        ).all()
+        for recipe_id, cook_rating_sum, cook_rating_count in cook_rows:
+            add_sum = float(cook_rating_sum or 0.0)
+            add_count = int(cook_rating_count or 0)
+            if add_count <= 0:
+                continue
+            for food_id in recipe_to_food_ids.get(recipe_id, ()):
+                entry = usage_by_food_id.setdefault(food_id, _FoodRecommendationUsage())
+                entry.rating_sum += add_sum
+                entry.rating_count += add_count
+
+    return usage_by_food_id
 
 
 def _days_until(value: date | None, today: date) -> int | None:
@@ -201,7 +308,9 @@ def _reason_text(key: str, *, target_meal_type: MealType, days: int | None = Non
 def _score_food(
     *,
     food: Food,
-    meal_logs: list[MealLog],
+    meal_logs: list[MealLog] | None = None,
+    usage: _FoodRecommendationUsage | None = None,
+    target_meal_missing: bool | None = None,
     target_meal_type: MealType,
     target_date: date,
     recipe_availability_by_id: dict[str, dict],
@@ -225,11 +334,22 @@ def _score_food(
     elif target_meal_type in {MealType.LUNCH, MealType.DINNER} and any(item in {"lunch", "dinner"} for item in suitable_meals):
         add(50, "regular_meal")
 
-    target_meal_missing = not any(log.date == target_date and _normalize_meal_type_value(log.meal_type) == target_meal_type.value for log in meal_logs)
+    if target_meal_missing is None:
+        logs = meal_logs or []
+        target_meal_missing = not any(
+            log.date == target_date and _normalize_meal_type_value(log.meal_type) == target_meal_type.value
+            for log in logs
+        )
     if target_meal_missing:
         add(60, "meal_needed")
 
-    usage_count, days_since, _, eaten_today = _food_usage(food, meal_logs, target_date)
+    if usage is not None:
+        usage_count = usage.count_90_days
+        last_used = usage.last_used
+        days_since = (target_date - last_used).days if last_used is not None else 999
+        eaten_today = last_used == target_date
+    else:
+        usage_count, days_since, _, eaten_today = _food_usage(food, meal_logs or [], target_date)
     if eaten_today:
         add(-220)
     elif days_since <= 1:
@@ -245,12 +365,19 @@ def _score_food(
         add(70, "favorite")
     if usage_count >= 3:
         add(45, "frequent")
-    meal_ratings = collect_food_ratings(food, meal_logs)
-    effective_rating = (
-        sum(meal_ratings) / len(meal_ratings)
-        if meal_ratings
-        else (float(food.rating) if food.rating is not None else None)
-    )
+    if usage is not None:
+        effective_rating = (
+            usage.rating_sum / usage.rating_count
+            if usage.rating_count > 0
+            else (float(food.rating) if food.rating is not None else None)
+        )
+    else:
+        meal_ratings = collect_food_ratings(food, meal_logs or [])
+        effective_rating = (
+            sum(meal_ratings) / len(meal_ratings)
+            if meal_ratings
+            else (float(food.rating) if food.rating is not None else None)
+        )
     if effective_rating is not None and effective_rating >= 4:
         add(55, "high_rating")
     elif effective_rating is not None and effective_rating < 3:
@@ -370,31 +497,35 @@ def recommend_foods(
             .where(Food.family_id == membership.family_id, Food.archived_at.is_(None))
             .options(
                 selectinload(Food.recipe).selectinload(Recipe.ingredient_items),
-                selectinload(Food.recipe).selectinload(Recipe.steps),
-                selectinload(Food.recipe).selectinload(Recipe.cook_logs),
             )
         )
     )
-    meal_logs = list(
-        db.scalars(
-            select(MealLog)
-            .where(MealLog.family_id == membership.family_id)
-            .options(selectinload(MealLog.food_entries))
-            .order_by(MealLog.date.desc(), MealLog.created_at.desc())
-        )
-    )
-    target_meal_type = _resolve_target_meal_type(resolved_now, meal_logs, meal_type)
+    candidate_slot_dates = {resolved_now.date(), resolved_now.date() + timedelta(days=1)}
+    logged_meal_slots = {
+        (row_date, _normalize_meal_type_value(row_meal_type))
+        for row_date, row_meal_type in db.execute(
+            select(MealLog.date, MealLog.meal_type)
+            .where(
+                MealLog.family_id == membership.family_id,
+                MealLog.date.in_(candidate_slot_dates),
+            )
+            .distinct()
+        ).all()
+    }
+    target_meal_type = _resolve_target_meal_type_from_slots(resolved_now, logged_meal_slots, meal_type)
     target_date = resolved_now.date()
     if meal_type is None and target_meal_type == MealType.BREAKFAST and resolved_now.time() >= time(20, 30):
         target_date = target_date + timedelta(days=1)
-    distinct_meal_counts: dict[str, int] = {}
-    for log in meal_logs:
-        seen_food_ids: set[str] = set()
-        for entry in log.food_entries:
-            if entry.food_id in seen_food_ids:
-                continue
-            seen_food_ids.add(entry.food_id)
-            distinct_meal_counts[entry.food_id] = distinct_meal_counts.get(entry.food_id, 0) + 1
+    target_meal_missing = (target_date, target_meal_type.value) not in logged_meal_slots
+    usage_by_food_id = _load_food_recommendation_usage(
+        db,
+        family_id=membership.family_id,
+        foods=foods,
+        target_date=target_date,
+    )
+    distinct_meal_counts = {
+        food_id: item.count_90_days for food_id, item in usage_by_food_id.items()
+    }
 
     stock_summaries = load_food_stock_summaries(
         db,
@@ -457,7 +588,8 @@ def recommend_foods(
     scored = [
         _score_food(
             food=food,
-            meal_logs=meal_logs,
+            usage=usage_by_food_id.get(food.id, _FoodRecommendationUsage()),
+            target_meal_missing=target_meal_missing,
             target_meal_type=target_meal_type,
             target_date=target_date,
             recipe_availability_by_id=recipe_availability_by_id,

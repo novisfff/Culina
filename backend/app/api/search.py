@@ -42,7 +42,7 @@ def search(
     q: str = Query(default="", max_length=100),
     scopes: str = Query(default="recipes,foods,ingredients,meal_plans"),
     limit: int = Query(default=20, ge=1, le=50),
-    offset: int = Query(default=0, ge=0, le=500),
+    offset: int = Query(default=0, ge=0, le=200),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -111,9 +111,11 @@ def search(
             }
         },
     )
+    dropped = max(0, len(search_result.items) - len(items))
+    adjusted_total = max(len(items), search_result.total - dropped)
     return {
         "items": items,
-        "total": search_result.total,
+        "total": adjusted_total,
         "query": search_result.query,
         "search_mode": search_result.search_mode,
         "degraded": search_result.degraded,

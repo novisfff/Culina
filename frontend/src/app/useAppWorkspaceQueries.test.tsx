@@ -5,7 +5,8 @@ import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
-import type { ActivityHighlightsResponse, ActivityLog, FoodPlanItem } from '../api/types';
+import { attachPaginationMeta, attachShoppingPaginationMeta } from '../api/request';
+import type { ActivityHighlightsResponse, ActivityLog, FoodPlanItem, MealLog, ShoppingListItem } from '../api/types';
 import {
   initialNavigationState,
   type AppNavigationState,
@@ -396,5 +397,115 @@ describe('useAppWorkspaceQueries', () => {
     await flushQueries();
     expect(eatPlan.current().foodPlanQuery.isLoading).toBe(true);
     expect(eatPlan.current().isBootLoading).toBe(true);
+  });
+
+  it('loads additional meal log pages, deduplicates, handles errors, and resets on refetch', async () => {
+    const firstPage = attachPaginationMeta(
+      [{ id: 'meal-1' } as MealLog, { id: 'meal-2' } as MealLog],
+      { total: 4, hasMore: true },
+    );
+    vi.mocked(api.getMealLogs).mockResolvedValue(firstPage);
+    const getMealLogsPage = vi
+      .spyOn(api, 'getMealLogsPage')
+      .mockRejectedValueOnce(new Error('网络波动'))
+      .mockResolvedValueOnce({
+        items: [{ id: 'meal-2' } as MealLog, { id: 'meal-3' } as MealLog, { id: 'meal-4' } as MealLog],
+        total: 4,
+        hasMore: false,
+      });
+
+    const harness = renderWorkspaceQueries({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: { baseView: 'history', discoverSection: 'all', task: null },
+    });
+    await flushQueries();
+
+    expect(harness.current().mealLogs.map((item) => item.id)).toEqual(['meal-1', 'meal-2']);
+    expect(harness.current().mealLogsTotalCount).toBe(4);
+    expect(harness.current().hasMoreMealLogs).toBe(true);
+
+    // Failure surfaces inline error without dropping loaded items.
+    await act(async () => {
+      await harness.current().loadMoreMealLogs();
+    });
+    expect(harness.current().loadMoreMealLogsError).toBe('网络波动');
+    expect(harness.current().hasMoreMealLogs).toBe(true);
+
+    // Retry loads next page and deduplicates overlap.
+    await act(async () => {
+      await harness.current().loadMoreMealLogs();
+    });
+    expect(getMealLogsPage).toHaveBeenLastCalledWith({ limit: 50, offset: 2 });
+    expect(harness.current().loadMoreMealLogsError).toBeNull();
+    expect(harness.current().mealLogs.map((item) => item.id)).toEqual([
+      'meal-1',
+      'meal-2',
+      'meal-3',
+      'meal-4',
+    ]);
+    expect(harness.current().hasMoreMealLogs).toBe(false);
+
+    // Refetching page 1 clears extra pages cleanly to avoid ghost deleted items.
+    const refreshedPage = attachPaginationMeta(
+      [{ id: 'meal-1' } as MealLog],
+      { total: 1, hasMore: false },
+    );
+    vi.mocked(api.getMealLogs).mockResolvedValue(refreshedPage);
+    await act(async () => {
+      await harness.current().mealLogsQuery.refetch();
+    });
+    await flushQueries();
+    expect(harness.current().mealLogs.map((item) => item.id)).toEqual(['meal-1']);
+    expect(harness.current().mealLogsTotalCount).toBe(1);
+    expect(harness.current().hasMoreMealLogs).toBe(false);
+  });
+
+  it('loads additional completed shopping items incrementally and resets on shopping refetch', async () => {
+    const firstShopping = attachShoppingPaginationMeta(
+      [
+        { id: 'shop-open-1', done: false } as ShoppingListItem,
+        { id: 'shop-done-1', done: true } as ShoppingListItem,
+      ],
+      { total: 4, hasMore: true, doneTotal: 3, doneHasMore: true },
+    );
+    vi.mocked(api.getShoppingList).mockResolvedValue(firstShopping);
+    const getShoppingListPage = vi.spyOn(api, 'getShoppingListPage').mockResolvedValueOnce({
+      items: [
+        { id: 'shop-done-1', done: true } as ShoppingListItem,
+        { id: 'shop-done-2', done: true } as ShoppingListItem,
+        { id: 'shop-done-3', done: true } as ShoppingListItem,
+      ],
+      total: 3,
+      hasMore: false,
+      doneTotal: 3,
+      doneHasMore: false,
+    });
+
+    const harness = renderWorkspaceQueries(navigationForPrimary('ingredients'));
+    await flushQueries();
+
+    expect(harness.current().shoppingItems.map((item) => item.id)).toEqual([
+      'shop-open-1',
+      'shop-done-1',
+    ]);
+    expect(harness.current().doneShoppingTotalCount).toBe(3);
+    expect(harness.current().hasMoreDoneShopping).toBe(true);
+
+    await act(async () => {
+      await harness.current().loadMoreDoneShopping();
+    });
+    expect(getShoppingListPage).toHaveBeenCalledWith({
+      status: 'done',
+      done_limit: 50,
+      done_offset: 1,
+    });
+    expect(harness.current().shoppingItems.map((item) => item.id)).toEqual([
+      'shop-open-1',
+      'shop-done-1',
+      'shop-done-2',
+      'shop-done-3',
+    ]);
+    expect(harness.current().hasMoreDoneShopping).toBe(false);
   });
 });

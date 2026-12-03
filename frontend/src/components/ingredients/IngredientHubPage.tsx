@@ -227,6 +227,11 @@ export type IngredientHubPageProps = {
   visiblePendingShoppingGroups: ShoppingCardGroupViewModel[];
   completedShoppingCards: ShoppingCardViewModel[];
   visibleCompletedShoppingCards: ShoppingCardViewModel[];
+  doneShoppingTotalCount?: number;
+  hasMoreDoneShopping?: boolean;
+  isLoadingMoreDoneShopping?: boolean;
+  loadMoreDoneShoppingError?: string | null;
+  onLoadMoreDoneShopping?: () => void | Promise<void>;
   activeShoppingOverview: ShoppingOverviewViewModel | null;
   showCompletedShopping: boolean;
   setShowCompletedShopping: Dispatch<SetStateAction<boolean>>;
@@ -418,6 +423,11 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         visiblePendingShoppingGroups={props.visiblePendingShoppingGroups}
         completedShoppingCards={props.completedShoppingCards}
         visibleCompletedShoppingCards={props.visibleCompletedShoppingCards}
+        doneShoppingTotalCount={props.doneShoppingTotalCount}
+        hasMoreDoneShopping={props.hasMoreDoneShopping}
+        isLoadingMoreDoneShopping={props.isLoadingMoreDoneShopping}
+        loadMoreDoneShoppingError={props.loadMoreDoneShoppingError}
+        onLoadMoreDoneShopping={props.onLoadMoreDoneShopping}
         activeShoppingOverview={props.activeShoppingOverview}
         showCompletedShopping={props.showCompletedShopping}
         isUpdatingShopping={props.isUpdatingShopping}
@@ -481,6 +491,11 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
                 mobileShoppingCards={props.mobileShoppingCards}
                 mobileShoppingGroups={props.mobileShoppingGroups}
                 completedShoppingCards={props.completedShoppingCards}
+                doneShoppingTotalCount={props.doneShoppingTotalCount}
+                hasMoreDoneShopping={props.hasMoreDoneShopping}
+                isLoadingMoreDoneShopping={props.isLoadingMoreDoneShopping}
+                loadMoreDoneShoppingError={props.loadMoreDoneShoppingError}
+                onLoadMoreDoneShopping={props.onLoadMoreDoneShopping}
                 showCompletedShopping={props.showCompletedShopping}
                 onToggleCompletedShopping={() => props.setShowCompletedShopping((current) => !current)}
                 onRestoreShopping={handleRestoreShopping}

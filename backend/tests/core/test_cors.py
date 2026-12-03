@@ -9,7 +9,13 @@ from pydantic import SecretStr
 import pytest
 
 from app.core.config import Settings
-from app.main import UnhandledApiExceptionMiddleware, app, cors_allowed_origins, local_dev_origin_regex
+from app.main import (
+    CORS_EXPOSED_HEADERS,
+    UnhandledApiExceptionMiddleware,
+    app,
+    cors_allowed_origins,
+    local_dev_origin_regex,
+)
 
 
 def test_local_environment_allows_dynamic_dev_server_origins() -> None:
@@ -86,3 +92,18 @@ def test_streaming_error_does_not_start_a_second_response() -> None:
         asyncio.run(UnhandledApiExceptionMiddleware(streaming_app)(scope, receive, send))
 
     assert [message["type"] for message in sent] == ["http.response.start"]
+
+
+def test_cors_exposes_pagination_headers() -> None:
+    response = TestClient(app).get(
+        "/api/health",
+        headers={"Origin": "http://localhost:5173"},
+    )
+
+    assert response.status_code == 200
+    exposed = {
+        header.strip()
+        for header in response.headers.get("access-control-expose-headers", "").split(",")
+        if header.strip()
+    }
+    assert set(CORS_EXPOSED_HEADERS).issubset(exposed)

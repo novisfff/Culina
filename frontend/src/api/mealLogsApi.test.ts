@@ -1,16 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockRequest = vi.fn();
+const mockRequestWithHeaders = vi.fn();
 
-vi.mock('./request', () => ({
-  request: (...args: unknown[]) => mockRequest(...args),
-}));
+vi.mock('./request', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./request')>();
+  return {
+    ...actual,
+    request: (...args: unknown[]) => mockRequest(...args),
+    requestWithHeaders: (...args: unknown[]) => mockRequestWithHeaders(...args),
+  };
+});
 
+import { readPaginationMeta } from './request';
 import { mealLogsApi } from './mealLogsApi';
 
 describe('mealLogsApi transport', () => {
   beforeEach(() => {
     mockRequest.mockReset();
+    mockRequestWithHeaders.mockReset();
   });
 
   it('encodes authoritative candidate query parameters', async () => {
@@ -124,9 +132,15 @@ describe('mealLogsApi transport', () => {
   });
 
   it('keeps legacy meal log list and rating update transport', async () => {
-    mockRequest.mockResolvedValueOnce([]);
-    await mealLogsApi.getMealLogs();
-    expect(mockRequest).toHaveBeenCalledWith('/api/meal-logs');
+    const emptyItems: unknown[] = [];
+    mockRequestWithHeaders.mockResolvedValueOnce({
+      data: emptyItems,
+      headers: new Headers({ 'X-Total-Count': '0', 'X-Has-More': 'false' }),
+    });
+    const list = await mealLogsApi.getMealLogs();
+    expect(mockRequestWithHeaders).toHaveBeenCalledWith('/api/meal-logs');
+    expect(list).toBe(emptyItems);
+    expect(readPaginationMeta(list)).toEqual({ total: 0, hasMore: false });
 
     mockRequest.mockResolvedValueOnce({ id: 'meal-1' });
     await mealLogsApi.updateMealLog('meal-1', {
@@ -140,5 +154,24 @@ describe('mealLogsApi transport', () => {
         food_entry_ratings: [{ id: 'entry-1', rating: 4 }],
       }),
     });
+  });
+
+  it('encodes pagination and date window query parameters and parses headers', async () => {
+    const sample = [{ id: 'meal-51' }];
+    mockRequestWithHeaders.mockResolvedValueOnce({
+      data: sample,
+      headers: new Headers({ 'X-Total-Count': '120', 'X-Has-More': 'true' }),
+    });
+    const page = await mealLogsApi.getMealLogsPage({
+      date_from: '2026-06-01',
+      date_to: '2026-07-15',
+      limit: 50,
+      offset: 50,
+    });
+    expect(mockRequestWithHeaders).toHaveBeenCalledWith(
+      '/api/meal-logs?date_from=2026-06-01&date_to=2026-07-15&limit=50&offset=50',
+    );
+    expect(page).toEqual({ items: sample, total: 120, hasMore: true });
+    expect(readPaginationMeta(page.items)).toEqual({ total: 120, hasMore: true });
   });
 });

@@ -1,6 +1,12 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryKeys';
+import { readPaginationMeta, type PaginationMeta } from '../api/request';
+import type { MealLog } from '../api/types';
+
+const MEAL_LOGS_PAGE_SIZE = 50;
+
 export function useEatQueries(args: {
   isAuthenticated: boolean;
   needsRecipes: boolean;
@@ -42,8 +48,90 @@ export function useEatQueries(args: {
     queryFn: () => api.getRecipes({ include_archived: true }),
     enabled: needsArchivedRecipeFallback,
   });
-  const mealLogsQuery = useQuery({ queryKey: queryKeys.mealLogs, queryFn: api.getMealLogs, enabled: args.isAuthenticated && args.needsMealLogs });
-  const mealInsightsQuery = useQuery({ queryKey: queryKeys.mealInsights, queryFn: api.getMealInsights, enabled: args.isAuthenticated && args.needsMealInsights });
+  const mealLogsQuery = useQuery({ queryKey: queryKeys.mealLogs, queryFn: () => api.getMealLogs(), enabled: args.isAuthenticated && args.needsMealLogs });
+  const mealInsightsQuery = useQuery({ queryKey: queryKeys.mealInsights, queryFn: () => api.getMealInsights(), enabled: args.isAuthenticated && args.needsMealInsights });
+
+  const [extraMealLogs, setExtraMealLogs] = useState<MealLog[]>([]);
+  const [extraMealLogsMeta, setExtraMealLogsMeta] = useState<PaginationMeta | null>(null);
+  const [nextMealLogsOffset, setNextMealLogsOffset] = useState<number | null>(null);
+  const [isLoadingMoreMealLogs, setIsLoadingMoreMealLogs] = useState(false);
+  const [loadMoreMealLogsError, setLoadMoreMealLogsError] = useState<string | null>(null);
+  const mealLogsGenerationRef = useRef(0);
+  const loadingMoreMealLogsRef = useRef(false);
+
+  useEffect(() => {
+    mealLogsGenerationRef.current += 1;
+    loadingMoreMealLogsRef.current = false;
+    setExtraMealLogs([]);
+    setExtraMealLogsMeta(null);
+    setNextMealLogsOffset(null);
+    setIsLoadingMoreMealLogs(false);
+    setLoadMoreMealLogsError(null);
+  }, [args.isAuthenticated, mealLogsQuery.dataUpdatedAt]);
+
+  const baseMealLogs = mealLogsQuery.data ?? [];
+  const baseMealLogsMeta = readPaginationMeta(mealLogsQuery.data);
+  const mealLogs = useMemo(() => {
+    if (extraMealLogs.length === 0) {
+      return baseMealLogs;
+    }
+    const seen = new Set(baseMealLogs.map((item) => item.id));
+    return [...baseMealLogs, ...extraMealLogs.filter((item) => !seen.has(item.id))];
+  }, [baseMealLogs, extraMealLogs]);
+
+  const mealLogsTotalCount = Math.max(
+    mealLogs.length,
+    extraMealLogsMeta?.total ?? baseMealLogsMeta?.total ?? mealLogs.length,
+  );
+  const hasMoreMealLogs = extraMealLogsMeta
+    ? extraMealLogsMeta.hasMore
+    : (baseMealLogsMeta?.hasMore ?? false);
+
+  const loadMoreMealLogs = useCallback(async () => {
+    if (!args.isAuthenticated || !hasMoreMealLogs || loadingMoreMealLogsRef.current) {
+      return;
+    }
+    const generation = mealLogsGenerationRef.current;
+    const requestedOffset = nextMealLogsOffset ?? baseMealLogs.length;
+    loadingMoreMealLogsRef.current = true;
+    setIsLoadingMoreMealLogs(true);
+    setLoadMoreMealLogsError(null);
+    try {
+      const page = await api.getMealLogsPage({
+        limit: MEAL_LOGS_PAGE_SIZE,
+        offset: requestedOffset,
+      });
+      if (mealLogsGenerationRef.current !== generation) {
+        return;
+      }
+      setExtraMealLogs((current) => {
+        const seen = new Set([
+          ...baseMealLogs.map((item) => item.id),
+          ...current.map((item) => item.id),
+        ]);
+        const appended = page.items.filter((item) => !seen.has(item.id));
+        return appended.length > 0 ? [...current, ...appended] : current;
+      });
+      setNextMealLogsOffset(requestedOffset + page.items.length);
+      setExtraMealLogsMeta({
+        total: page.total,
+        hasMore: page.hasMore && page.items.length > 0,
+      });
+    } catch (reason) {
+      if (mealLogsGenerationRef.current !== generation) {
+        return;
+      }
+      setLoadMoreMealLogsError(
+        reason instanceof Error ? reason.message : '加载更多用餐记录失败，请重试',
+      );
+    } finally {
+      if (mealLogsGenerationRef.current === generation) {
+        loadingMoreMealLogsRef.current = false;
+        setIsLoadingMoreMealLogs(false);
+      }
+    }
+  }, [args.isAuthenticated, baseMealLogs, hasMoreMealLogs, nextMealLogsOffset]);
+
   return {
     recipesQuery,
     recipeDiscoveryQuery,
@@ -54,6 +142,12 @@ export function useEatQueries(args: {
     needsArchivedFoodFallback,
     needsArchivedRecipeFallback,
     mealLogsQuery,
+    mealLogs,
+    mealLogsTotalCount,
+    hasMoreMealLogs,
+    isLoadingMoreMealLogs,
+    loadMoreMealLogsError,
+    loadMoreMealLogs,
     mealInsightsQuery,
   };
 }
