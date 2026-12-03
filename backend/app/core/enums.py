@@ -11,6 +11,8 @@ class UserRole(str, Enum):
 class MembershipStatus(str, Enum):
     ACTIVE = "active"
     INVITED = "invited"
+    DISABLED = "disabled"
+    REMOVED = "removed"
 
 
 class FoodType(str, Enum):

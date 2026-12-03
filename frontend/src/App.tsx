@@ -30,6 +30,7 @@ import {
 } from './lib/ui';
 import { useMealRecordResultState } from './features/meals/useMealRecordResultState';
 import { useMealCandidateLoader } from './features/meals/useMealCandidateLoader';
+import { ForcePasswordChangeModal } from './features/family/ForcePasswordChangeModal';
 import { useFamilySettingsState } from './features/family/useFamilySettingsState';
 import { useHomeDashboardState } from './features/home/useHomeDashboardState';
 import { useHomeDashboardActions } from './features/home/useHomeDashboardActions';
@@ -74,7 +75,9 @@ function App() {
   const navigation = useAppNavigationState();
   const [selectedRecipePlanDate, setSelectedRecipePlanDate] = useState(todayKey());
   const foodPlanWeekRange = useMemo(() => getWeekRange(selectedRecipePlanDate), [selectedRecipePlanDate]);
-  const sessionBootKey = isAuthenticated
+  const mustChangePassword = Boolean(isAuthenticated && user?.must_change_password);
+  const workspaceQueriesAuthenticated = isAuthenticated && !mustChangePassword;
+  const sessionBootKey = workspaceQueriesAuthenticated
     ? `${user?.id ?? 'auth'}:${membership?.family_id ?? ''}`
     : null;
   const [bootedSessionKey, setBootedSessionKey] = useState<string | null>(null);
@@ -82,7 +85,7 @@ function App() {
   const [homeMealEnrichmentRequest, setHomeMealEnrichmentRequest] = useState<HomeMealEnrichmentOpenRequest | null>(null);
   const [cookResumePromptOpen, setCookResumePromptOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
-  const aiImageJobMonitor = useAiImageJobMonitor(isAuthenticated, { onNotice: showNotice });
+  const aiImageJobMonitor = useAiImageJobMonitor(workspaceQueriesAuthenticated, { onNotice: showNotice });
   useAppNavigationEffects({
     primaryTab: navigation.state.primaryTab,
     eatBaseView: navigation.state.eat.baseView,
@@ -131,7 +134,7 @@ function App() {
     family,
   } = useAppWorkspaceQueries({
     navigationState: navigation.state,
-    isAuthenticated,
+    isAuthenticated: workspaceQueriesAuthenticated,
     foodPlanWeekRange,
   });
   const appNotifications = useAppNotifications({
@@ -404,21 +407,32 @@ function App() {
     familyForm,
     setFamilyForm,
     familyFormError,
+    profileFormError,
+    memberEditFormError,
+    memberLifecycleError,
+    resetPasswordResult,
     openMemberEdit,
     submitInvite,
     submitProfile,
     submitMemberEdit,
+    disableMember,
+    enableMember,
+    removeMember,
+    transferOwnership,
+    resetMemberPassword,
     submitPassword,
     submitFamily,
     isCreatingMember,
     isUpdatingProfile,
     isUpdatingMember,
+    isMutatingMemberLifecycle,
     isUpdatingPassword,
     isUpdatingFamily,
     profileImageControls,
     familyImageControls,
   } = useFamilySettingsState({
     user,
+    membership,
     family,
     membershipRole: membership?.role,
     isOwner: membership?.role === 'Owner',
@@ -802,6 +816,15 @@ function App() {
     return <LoginScreen />;
   }
 
+  if (mustChangePassword) {
+    return (
+      <ForcePasswordChangeModal
+        currentUser={user}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   const isInitialShellLoading = authLoading || (!hasBooted && isShellBootLoading);
   if (isInitialShellLoading) {
     return (
@@ -813,7 +836,7 @@ function App() {
   }
   const isInitialWorkspaceLoading = !hasBooted && isWorkspaceBootLoading;
 
-  const routeContext = { navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members, foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching: mealLogsQuery.isFetching, mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation, updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation, updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport, mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations, dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions, foodRecommendations, homeRecommendationsState, homeWeekPlanState, homeHighlightsViewModel, selectedDashboardPlanDay, selectedPlanSummary, homeBusinessDateKey, recordMeal: (payload: any) => recordMealMutation.mutateAsync(payload), loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation, startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog, openHomePlanAddEmptyDialog, openHomePlanDetail, handleOpenActionGroup, openIngredientsCatalog, openIngredientShopping, openFoodShopping: openHomeFoodShoppingDialog, openIngredientCreate, openIngredientPriority, openShoppingIntake, openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, retryHomeRecommendations, retryHomeFoodPlan, openReconciliation, foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen, user, membership, family, familyQuery, familyQueryError: familyQuery.error, currentUser, familyHeroImageUrl, familyStatCards, currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner, editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm, isCreatingMember, isUpdatingProfile, isUpdatingMember, isUpdatingPassword, isUpdatingFamily, familyFormError, profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation, sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode, setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit, submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect };
+  const routeContext = { navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members, foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching: mealLogsQuery.isFetching, mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation, updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation, updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation, updateMealMutation, foodScenes, foodPlanWeekRange, foodPlanNavigationRequest, isPhoneViewport, mobileNotificationCenter, inventoryAlerts, dashboardStats, desktopRecommendations, mobileRecommendations, dashboardRecommendationItems, homeRequiredActions, hasMoreHomeActions, foodRecommendations, homeRecommendationsState, homeWeekPlanState, homeHighlightsViewModel, selectedDashboardPlanDay, selectedPlanSummary, homeBusinessDateKey, recordMeal: (payload: any) => recordMealMutation.mutateAsync(payload), loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation, startRecommendedRecipe, startPlanRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog, openHomePlanAddEmptyDialog, openHomePlanDetail, handleOpenActionGroup, openIngredientsCatalog, openIngredientShopping, openFoodShopping: openHomeFoodShoppingDialog, openIngredientCreate, openIngredientPriority, openShoppingIntake, openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, retryHomeRecommendations, retryHomeFoodPlan, openReconciliation, foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen, user, membership, family, familyQuery, familyQueryError: familyQuery.error, currentUser, familyHeroImageUrl, familyStatCards, currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner, editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm, isCreatingMember, isUpdatingProfile, isUpdatingMember, isMutatingMemberLifecycle, isUpdatingPassword, isUpdatingFamily, familyFormError, profileFormError, memberEditFormError, memberLifecycleError, resetPasswordResult, profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation, sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode, setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit, submitInvite, submitProfile, submitMemberEdit, disableMember, enableMember, removeMember, transferOwnership, resetMemberPassword, submitPassword, submitFamily, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect };
   Object.assign(routeContext, { handleLogout, showNotice, inventoryStates, shoppingItems, recentMeals, mealInsights, mealInsightsQuery, aiConversations, aiConversationsQuery, dashboardPlanDays, previewCookRecipeMutation, revertRecipeCookLogMutation, businessDateKey, updateShoppingMutation, createFoodSceneMutation, updateFoodSceneMutation, deleteFoodSceneMutation, updateMealCompositionMutation, openOperationHistory, recentBannerOperation, handleRevertInventoryOperation, ingredientNavigationRequest, consumeIngredientNavigationRequest, createIngredientMutation, updateIngredientMutation, transitionIngredientTrackingModeMutation, archiveIngredientMutation, restoreIngredientMutation, archiveFoodMutation, restoreFoodMutation, archiveRecipeMutation, restoreRecipeMutation, createInventoryMutation, upsertInventoryStateMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, deleteShoppingMutation });
   return (
     <AppShell

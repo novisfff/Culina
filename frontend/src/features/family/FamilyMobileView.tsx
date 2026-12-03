@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
 import { DashboardIcon, ShellIcon } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
-import { Avatar } from '../../components/ui-kit';
+import { Avatar, StatusBadge } from '../../components/ui-kit';
 import { formatDateTime } from '../../lib/ui';
 import type { FamilyOverlayMode, FamilyStatCard } from './FamilySettings';
 
@@ -215,9 +215,18 @@ export function FamilyMobileView(props: {
             <article key={member.id} className="mobile-family-member-card">
               <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} large />
               <div>
-                <strong>{member.display_name}</strong>
+                <div className="mobile-family-member-title">
+                  <strong>{member.display_name}</strong>
+                  {member.status === 'disabled' ? (
+                    <StatusBadge tone="warning" size="compact">已停用</StatusBadge>
+                  ) : null}
+                </div>
                 <span>{member.role === 'Owner' ? '主理人' : member.id === props.currentUser?.id ? '这是你' : '成员'} · {member.username}</span>
-                <small>{member.email ?? member.phone ?? '还没有联系方式'}</small>
+                <small>
+                  {(member.food_avoidances?.length ?? 0) > 0
+                    ? `忌口：${member.food_avoidances!.slice(0, 3).join('、')}${member.food_avoidances!.length > 3 ? '…' : ''}`
+                    : member.email ?? member.phone ?? '还没有联系方式'}
+                </small>
               </div>
               {props.isOwner ? (
                 <button type="button" aria-label={`修改 ${member.display_name} 的信息`} onClick={() => props.onMemberEdit(member)}>

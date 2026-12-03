@@ -126,6 +126,7 @@ def serialize_user(user: User, media_map: dict[tuple[str, str], list[MediaAsset]
         "phone": user.phone,
         "avatar_seed": user.avatar_seed,
         "avatar_image": serialize_media(media[0]) if media else None,
+        "must_change_password": bool(getattr(user, "must_change_password", False)),
     }
 
 
@@ -136,6 +137,8 @@ def serialize_membership(membership: Membership) -> dict:
         "user_id": membership.user_id,
         "role": membership.role,
         "status": membership.status.value if hasattr(membership.status, "value") else membership.status,
+        "food_preferences": list(getattr(membership, "food_preferences", None) or []),
+        "food_avoidances": list(getattr(membership, "food_avoidances", None) or []),
     }
 
 
@@ -164,6 +167,8 @@ def serialize_member(user: User, membership: Membership, media_map: dict[tuple[s
         **serialize_user(user, media_map),
         "role": membership.role,
         "status": membership.status.value if hasattr(membership.status, "value") else membership.status,
+        "food_preferences": list(getattr(membership, "food_preferences", None) or []),
+        "food_avoidances": list(getattr(membership, "food_avoidances", None) or []),
     }
 
 

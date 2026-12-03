@@ -32,6 +32,7 @@ from app.schemas.auth import (
 from app.services.auth_sessions import (
     IssuedAuthSession,
     RefreshSessionInvalid,
+    RefreshTokenReuseDetected,
     create_auth_session,
     decode_refresh_token,
     prune_stale_user_sessions,
@@ -204,6 +205,16 @@ def refresh(
     refresh_token = request.cookies.get(REFRESH_COOKIE_NAME, "")
     try:
         issued = rotate_refresh_session(db, refresh_token=refresh_token)
+    except RefreshTokenReuseDetected as exc:
+        # Persist the session revocation BEFORE raising 401 so FastAPI/SQLAlchemy
+        # cleanup does not roll back the security revocation.
+        commit_session(db)
+        raise _auth_error(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code="refresh_token_reuse",
+            message="检测到异常的登录凭据复用，当前会话已吊销，请重新登录",
+            clear_refresh_cookie=True,
+        ) from exc
     except RefreshSessionInvalid as exc:
         raise _auth_error(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -254,6 +265,12 @@ def update_me(
     user.phone = payload.phone.strip() if payload.phone and payload.phone.strip() else None
     user.avatar_seed = (payload.avatar_seed or display_name).strip() or display_name
     user.updated_by = user.id
+    if "food_preferences" in payload.model_fields_set and payload.food_preferences is not None:
+        membership.food_preferences = payload.food_preferences
+        membership.updated_by = user.id
+    if "food_avoidances" in payload.model_fields_set and payload.food_avoidances is not None:
+        membership.food_avoidances = payload.food_avoidances
+        membership.updated_by = user.id
     if "avatar_media_id" in payload.model_fields_set:
         replace_media_assets(
             db,

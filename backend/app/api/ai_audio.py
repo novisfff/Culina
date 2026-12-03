@@ -454,6 +454,9 @@ async def cooking_realtime_session_ws(
     if user is None or membership is None:
         await websocket.close(code=4401)
         return
+    if getattr(user, "must_change_password", False):
+        await websocket.close(code=4403)
+        return
     if membership.family_id != claims.family_id:
         await websocket.close(code=4403)
         return

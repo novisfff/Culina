@@ -18,6 +18,7 @@ export interface UserSummary {
   phone?: string | null;
   avatar_seed: string;
   avatar_image?: MediaAsset | null;
+  must_change_password?: boolean;
 }
 
 export interface MembershipSummary {
@@ -26,6 +27,8 @@ export interface MembershipSummary {
   user_id: string;
   role: UserRole;
   status: string;
+  food_preferences?: string[];
+  food_avoidances?: string[];
 }
 
 export interface FamilyDetail {
@@ -54,6 +57,14 @@ export interface LoginResponse extends AuthSnapshot {
 export interface Member extends UserSummary {
   role: UserRole;
   status: string;
+  food_preferences?: string[];
+  food_avoidances?: string[];
+}
+
+export interface ResetMemberPasswordResponse {
+  member: Member;
+  temporary_password?: string | null;
+  must_change_password: boolean;
 }
 
 export interface ActivityLog {

@@ -8,6 +8,11 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import Difficulty, IngredientQuantityTrackingMode
 from app.models.domain import Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, Recipe
+from app.services.dietary_avoidances import (
+    collect_effective_family_avoidances,
+    load_ingredients_for_avoidance_check,
+    recipe_matches_avoidances,
+)
 from app.services.ingredient_inventory_state import state_is_physically_present
 from app.services.inventory_usage import recipe_availability_summary, remaining_quantity, tracks_quantity
 from app.services.meal_log_writes import collect_recipe_ratings
@@ -183,6 +188,27 @@ def build_recipe_discovery(
     today: date,
     limit: int,
 ) -> dict[str, list[Recipe]]:
+    effective_avoidances = collect_effective_family_avoidances(db, family_id=family_id)
+    if effective_avoidances and recipes:
+        ingredient_lookup = load_ingredients_for_avoidance_check(
+            db,
+            family_id=family_id,
+            ingredient_ids=(
+                item.ingredient_id
+                for recipe in recipes
+                for item in (recipe.ingredient_items or ())
+                if item.ingredient_id
+            ),
+        )
+        recipes = [
+            recipe
+            for recipe in recipes
+            if not recipe_matches_avoidances(
+                recipe,
+                effective_avoidances,
+                ingredient_lookup=ingredient_lookup,
+            )
+        ]
     foods = list(db.scalars(select(Food).where(Food.family_id == family_id)))
     inventory_items = list(
         db.scalars(

@@ -29,7 +29,7 @@ from app.models.domain import (
     AIRunTraceSpan,
     User,
 )
-from app.repos.auth import get_active_membership
+from app.repos.auth import get_active_membership, get_user_by_id
 from app.services.ai_event_broker import get_conversation_event_broker
 from app.services.auth_sessions import get_active_auth_session
 from app.schemas.ai import (
@@ -703,6 +703,9 @@ async def stream_ai_timeline_events(
 
     def _verify_live_auth(short_db: Session) -> None:
         if auth_token_exp is not None and utcnow() >= auth_token_exp:
+            raise PermissionError("登录已失效，请重新登录")
+        active_user = get_user_by_id(short_db, user_id)
+        if active_user is None or getattr(active_user, "must_change_password", False):
             raise PermissionError("登录已失效，请重新登录")
         active_membership = get_active_membership(short_db, user_id)
         if active_membership is None or active_membership.family_id != family_id:

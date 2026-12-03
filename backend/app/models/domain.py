@@ -165,7 +165,7 @@ class Membership(AuditMixin, Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     role: Mapped[UserRole] = mapped_column(SqlEnum(UserRole, native_enum=False), nullable=False)
     status: Mapped[MembershipStatus] = mapped_column(
-        SqlEnum(MembershipStatus, native_enum=False),
+        SqlEnum(MembershipStatus, native_enum=False, length=32),
         default=MembershipStatus.ACTIVE,
         nullable=False,
     )

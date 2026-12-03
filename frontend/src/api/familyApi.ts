@@ -1,5 +1,5 @@
 import { request } from './request';
-import type { FamilyDetail, Member } from './types';
+import type { FamilyDetail, Member, ResetMemberPasswordResponse } from './types';
 
 export const familyApi = {
   getFamily: () => request<FamilyDetail>('/api/family'),
@@ -16,7 +16,10 @@ export const familyApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  getMembers: () => request<Member[]>('/api/members'),
+  getMembers: (options?: { include_removed?: boolean }) => {
+    const query = options?.include_removed ? '?include_removed=true' : '';
+    return request<Member[]>(`/api/members${query}`);
+  },
   createMember: (payload: {
     username: string;
     display_name: string;
@@ -30,10 +33,39 @@ export const familyApi = {
     }),
   updateMember: (
     memberId: string,
-    payload: { display_name: string; email?: string | null; phone?: string | null; avatar_media_id?: string | null; pending_image_job_id?: string | null }
+    payload: {
+      display_name: string;
+      email?: string | null;
+      phone?: string | null;
+      avatar_media_id?: string | null;
+      pending_image_job_id?: string | null;
+      food_preferences?: string[];
+      food_avoidances?: string[];
+    }
   ) =>
     request<Member>(`/api/members/${memberId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  disableMember: (memberId: string) =>
+    request<Member>(`/api/members/${memberId}/disable`, {
+      method: 'POST',
+    }),
+  enableMember: (memberId: string) =>
+    request<Member>(`/api/members/${memberId}/enable`, {
+      method: 'POST',
+    }),
+  removeMember: (memberId: string) =>
+    request<Member>(`/api/members/${memberId}/remove`, {
+      method: 'POST',
+    }),
+  transferOwnership: (memberId: string) =>
+    request<Member>(`/api/members/${memberId}/transfer-ownership`, {
+      method: 'POST',
+    }),
+  resetMemberPassword: (memberId: string, payload?: { new_password?: string | null }) =>
+    request<ResetMemberPasswordResponse>(`/api/members/${memberId}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
     }),
 };

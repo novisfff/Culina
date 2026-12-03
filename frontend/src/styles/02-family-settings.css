@@ -2123,3 +2123,144 @@
     transition-duration: 0.01ms;
   }
 }
+
+.family-member-dietary-meta {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.mobile-family-member-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.member-lifecycle-card {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+}
+
+.member-lifecycle-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.member-lifecycle-head h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: 700;
+}
+
+.member-lifecycle-head p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.member-lifecycle-reset-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.member-lifecycle-reset-row label {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.member-lifecycle-reset-row label span {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.member-lifecycle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-soft);
+}
+
+.family-lifecycle-danger-button {
+  color: var(--danger);
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+}
+
+.family-lifecycle-temp-password-box {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+}
+
+.family-lifecycle-temp-password-box strong {
+  display: block;
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: 700;
+}
+
+.family-lifecycle-temp-password-box p,
+.family-lifecycle-temp-password-box small {
+  margin: var(--space-1) 0 0;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.family-lifecycle-temp-password-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.family-lifecycle-temp-password-code {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.family-lifecycle-inline-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+@media (max-width: 767px) {
+  .member-lifecycle-head {
+    flex-direction: column;
+  }
+
+  .member-lifecycle-reset-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
