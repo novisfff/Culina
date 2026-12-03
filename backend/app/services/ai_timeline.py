@@ -17,6 +17,7 @@ from app.services.ai_contracts.timeline import (
     TimelineIntegrityError,
     reduce_message_snapshot,
 )
+from app.services.ai_event_broker import schedule_broker_publish_on_commit
 
 
 @dataclass(slots=True)
@@ -906,6 +907,12 @@ class AITimelineService:
         )
         self.db.add(event)
         self.db.flush()
+        schedule_broker_publish_on_commit(
+            self.db,
+            family_id=family_id,
+            conversation_id=conversation_id,
+            sequence=sequence,
+        )
         return event
 
     def _mutation_from_row(self, event: AIConversationEvent) -> TimelineMutation:

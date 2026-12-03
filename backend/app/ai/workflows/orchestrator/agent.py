@@ -319,7 +319,25 @@ class WorkspaceOrchestratorAgent:
             )
             log_turn_completed(result)
             return finish_orchestrator_span(result)
-        except (AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
+        except AIExecutionCancelled as exc:
+            if orchestrator_span is not None:
+                orchestrator_span.finish(
+                    status="cancelled",
+                    error_code="cancelled",
+                    error_message=str(exc) or "cancelled",
+                    exception_type=type(exc).__name__,
+                )
+            raise
+        except AutoExecutionBlockRequired as exc:
+            if orchestrator_span is not None:
+                orchestrator_span.finish(
+                    status="waiting",
+                    error_code="auto_execution_block_required",
+                    error_message=str(exc) or "auto execution blocked",
+                    exception_type=type(exc).__name__,
+                )
+            raise
+        except ExecutionLeaseLost:
             raise
         except Exception as exc:
             logger.warning(

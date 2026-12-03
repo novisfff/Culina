@@ -53,6 +53,20 @@ def _compile_empty_json_array_default_mysql(element: _EmptyJsonArrayDefault, com
     return "(JSON_ARRAY())"
 
 
+class _EmptyJsonObjectDefault(ClauseElement):
+    """Dialect-aware empty JSON object server default ('{}' on SQLite, (JSON_OBJECT()) on MySQL)."""
+
+
+@compiles(_EmptyJsonObjectDefault)
+def _compile_empty_json_object_default(element: _EmptyJsonObjectDefault, compiler: Any, **kw: Any) -> str:
+    return "'{}'"
+
+
+@compiles(_EmptyJsonObjectDefault, "mysql")
+def _compile_empty_json_object_default_mysql(element: _EmptyJsonObjectDefault, compiler: Any, **kw: Any) -> str:
+    return "(JSON_OBJECT())"
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -965,6 +979,13 @@ class AIAgentRun(Base):
     input: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     output: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     tool_calls: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    execution_state: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        server_default=_EmptyJsonObjectDefault(),
+        nullable=False,
+    )
+    next_tape_seq: Mapped[int] = mapped_column(sa.BigInteger(), default=0, server_default="0", nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     auto_execution_attempted: Mapped[bool] = mapped_column(
@@ -999,6 +1020,41 @@ class AIRunExecutionLease(Base):
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provider_started: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false(), nullable=False)
+
+
+class AIRunTapeEntry(Base):
+    __tablename__ = "ai_run_tape_entries"
+    __table_args__ = (
+        UniqueConstraint("run_id", "seq", name="uq_ai_run_tape_entries_run_seq"),
+        UniqueConstraint("run_id", "tool_call_id", name="uq_ai_run_tape_entries_run_tool_call_id"),
+        Index("ix_ai_run_tape_entries_family_run_step", "family_id", "run_id", "step_index"),
+        Index("ix_ai_run_tape_entries_conversation_created", "conversation_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("tape"))
+    family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False)
+    run_id: Mapped[str] = mapped_column(ForeignKey("ai_agent_runs.id", ondelete="CASCADE"), nullable=False)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=True
+    )
+    seq: Mapped[int] = mapped_column(sa.BigInteger(), nullable=False)
+    step_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    role: Mapped[str] = mapped_column(String(24), nullable=False)
+    tool_call_id: Mapped[str | None] = mapped_column(
+        String(128).with_variant(mysql.VARCHAR(128, collation="utf8mb4_bin"), "mysql"),
+        nullable=True,
+    )
+    tool_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    content_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    summary_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    token_estimate: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    is_offloadable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql"),
+        default=utcnow,
+        nullable=False,
+    )
 
 
 class AIRunCancelRequest(Base):

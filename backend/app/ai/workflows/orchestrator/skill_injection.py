@@ -145,6 +145,8 @@ class SkillInjectionManager:
             max_business_skills_per_run=base_config.max_business_skills_per_run,
             max_total_tool_calls_per_run=max_total_tool_calls,
             max_same_read_tool_calls_per_run=max_same_read_calls,
+            soft_step_limit=base_config.soft_step_limit,
+            hard_step_limit=base_config.hard_step_limit,
         )
 
     def completion_policy_for(

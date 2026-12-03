@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.ai.tools.base import ToolDefinition
+from app.ai.tools.base import ToolConcurrencyMode, ToolDefinition
 from app.ai.tools.registry import ToolRegistry
 from app.services.ai_contracts.inventory_projections import (
     decimal_text,
@@ -28,8 +28,14 @@ def register_tool(
     followup_hint: str = "",
     output_types: list[str] | None = None,
     draft_types: list[str] | None = None,
+    concurrency_mode: ToolConcurrencyMode | None = None,
 ) -> None:
     resolved_permission = permission or ("family:draft" if side_effect == "draft" else "family:read")
+    resolved_concurrency: ToolConcurrencyMode = (
+        concurrency_mode
+        if concurrency_mode is not None
+        else ("parallel_safe" if side_effect == "read" else "serial_stateful")
+    )
     registry.register(
         ToolDefinition(
             name=name,
@@ -45,6 +51,7 @@ def register_tool(
             followup_hint=followup_hint,
             output_types=output_types or [],
             draft_types=draft_types or [],
+            concurrency_mode=resolved_concurrency,
             handler=handler,
         )
     )

@@ -446,6 +446,7 @@ class OrchestratorToolGateway:
             current_message=self.context.current_message,
             family_id=self.context.family_id,
             trusted_resolution_sources=self.state.trusted_resolution_sources,
+            tool_call_id=tool_call_id,
         )
         if routed_result:
             return {**output, **routed_result}
