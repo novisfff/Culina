@@ -42,6 +42,7 @@ describe('route style loader', () => {
     expect(mainSource).toContain("import('./styles/foundation.css')");
     expect(mainSource).toContain("import('./styles/primitives.css')");
     expect(mainSource).toContain("import('./styles/route-shell.css')");
+    expect(mainSource).toMatch(/import\('\.\/styles\/foundation\.css'\)\.then\(\(\)\s*=>\s*Promise\.all/);
     expect(workspaceEntries).toContain("import('./routeEntries/home')");
     expect(workspaceEntries).toContain("import('./routeEntries/ai')");
   });

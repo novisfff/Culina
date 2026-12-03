@@ -914,13 +914,13 @@
 }
 
 .ui-dropdown-select-option-copy strong {
-  font-weight: 550;
+  font-weight: 500;
   color: inherit;
   transition: font-weight 150ms ease, color 150ms ease;
 }
 
 .ui-dropdown-select-option.is-selected .ui-dropdown-select-option-copy strong {
-  font-weight: 750;
+  font-weight: 700;
 }
 
 .ui-dropdown-select-option-copy small {
@@ -1469,7 +1469,7 @@
   max-width: 48ch;
   color: var(--text-soft);
   font-size: 0.9375rem;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1.5;
 }
 
@@ -2302,7 +2302,7 @@
   padding: 0 12px;
   white-space: nowrap;
   font-size: 0.875rem;
-  font-weight: 760;
+  font-weight: 600;
   line-height: 1.2;
   box-shadow: 0 4px 10px rgba(74, 54, 40, 0.025);
   transition: border-color 160ms ease, background 160ms ease, color 160ms ease, box-shadow 160ms ease;
@@ -2312,6 +2312,7 @@
   border-color: rgba(210, 107, 51, 0.24);
   background: rgba(210, 107, 51, 0.1);
   color: var(--accent-strong);
+  font-weight: 700;
   box-shadow: 0 4px 12px rgba(210, 107, 51, 0.055);
 }
 
