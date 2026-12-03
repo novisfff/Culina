@@ -802,6 +802,7 @@ def record_meal(
                 .where(
                     RecipeCookLog.family_id == family_id,
                     RecipeCookLog.meal_log_id == meal_log.id,
+                    RecipeCookLog.status != "reverted",
                 )
                 .order_by(RecipeCookLog.id.asc())
                 .with_for_update(read=True)

@@ -71,6 +71,7 @@ from app.schemas.recipes import (
     RecipeStatsOut,
     RecipeStepIn,
     RecipeStepOut,
+    RevertRecipeCookLogResponse,
     UpdateFoodPlanItemRequest,
     UpdateFoodSceneRequest,
     UpdateRecipeRequest,

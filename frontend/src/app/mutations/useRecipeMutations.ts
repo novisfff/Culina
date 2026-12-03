@@ -5,8 +5,26 @@ import {
   invalidateAfterFoodPlanChanged,
   invalidateAfterRecipeChanged,
   invalidateAfterRecipeCooked,
+  invalidateAfterRecipeCookReverted,
   invalidateAfterRecipeDeleted,
 } from '../../api/cacheInvalidation';
+
+function extractApiErrorCode(reason: unknown): string | null {
+  if (!isApiError(reason) || !reason.payload || typeof reason.payload !== 'object') {
+    return null;
+  }
+  const payload = reason.payload as { detail?: unknown; code?: unknown };
+  if (typeof payload.code === 'string' && payload.code.trim()) {
+    return payload.code.trim();
+  }
+  if (payload.detail && typeof payload.detail === 'object') {
+    const detail = payload.detail as { code?: unknown };
+    if (typeof detail.code === 'string' && detail.code.trim()) {
+      return detail.code.trim();
+    }
+  }
+  return null;
+}
 
 export function useRecipeMutations() {
   const queryClient = useQueryClient();
@@ -17,6 +35,10 @@ export function useRecipeMutations() {
   };
   const refreshCookOnConflict = async (reason: unknown) => {
     if (isApiError(reason) && reason.status === 409) {
+      if (extractApiErrorCode(reason) === 'recipe_cook_reverted') {
+        await invalidateAfterRecipeCookReverted(queryClient);
+        return;
+      }
       await Promise.all([
         invalidateAfterRecipeChanged(queryClient),
         invalidateAfterFoodPlanChanged(queryClient),
@@ -46,5 +68,22 @@ export function useRecipeMutations() {
     onError: refreshCookOnConflict,
   });
   const previewCookRecipeMutation = useMutation({ mutationFn: ({ recipeId, payload }: { recipeId: string; payload: Parameters<typeof api.previewCookRecipe>[1] }) => api.previewCookRecipe(recipeId, payload) });
-  return { createRecipeMutation, updateRecipeMutation, deleteRecipeMutation, cookRecipeMutation, previewCookRecipeMutation };
+  const revertRecipeCookLogMutation = useMutation({
+    mutationFn: (cookLogId: string) => api.revertRecipeCookLog(cookLogId),
+    retry: false,
+    onSuccess: async () => invalidateAfterRecipeCookReverted(queryClient),
+    onError: async (reason) => {
+      if (isApiError(reason) && reason.status === 409) {
+        await invalidateAfterRecipeCookReverted(queryClient);
+      }
+    },
+  });
+  return {
+    createRecipeMutation,
+    updateRecipeMutation,
+    deleteRecipeMutation,
+    cookRecipeMutation,
+    previewCookRecipeMutation,
+    revertRecipeCookLogMutation,
+  };
 }

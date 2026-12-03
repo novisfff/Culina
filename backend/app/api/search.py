@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session, selectinload
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
+from app.core.enums import UserRole
+from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
@@ -70,7 +72,13 @@ def search(
     )
     hybrid_duration_ms = (perf_counter() - hybrid_started_at) * 1000
     entity_load_started_at = perf_counter()
-    entity_payloads = _load_entities(db, family_id=membership.family_id, user_id=user.id, hits=search_result.items)
+    entity_payloads = _load_entities(
+        db,
+        family_id=membership.family_id,
+        user_id=user.id,
+        user_role=getattr(membership, "role", None),
+        hits=search_result.items,
+    )
     entity_load_duration_ms = (perf_counter() - entity_load_started_at) * 1000
     assembly_started_at = perf_counter()
     items = []
@@ -127,7 +135,14 @@ def _parse_scopes(value: str) -> list[str]:
     return scopes or list(DEFAULT_SCOPES)
 
 
-def _load_entities(db: Session, *, family_id: str, user_id: str, hits: list[HybridSearchResult]) -> dict[tuple[str, str], dict]:
+def _load_entities(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    user_role: UserRole | None = None,
+    hits: list[HybridSearchResult],
+) -> dict[tuple[str, str], dict]:
     ids_by_type: dict[str, list[str]] = {"ingredient": [], "food": [], "recipe": [], "meal_plan": []}
     for hit in hits:
         if hit.entity_id not in ids_by_type.get(hit.entity_type, []):
@@ -187,7 +202,19 @@ def _load_entities(db: Session, *, family_id: str, user_id: str, hits: list[Hybr
             )
         )
         media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[item.id for item in recipes]))
-        payloads.update({("recipe", item.id): serialize_recipe(item, media_map) for item in recipes})
+        now = utcnow()
+        payloads.update(
+            {
+                ("recipe", item.id): serialize_recipe(
+                    item,
+                    media_map,
+                    user_id=user_id,
+                    user_role=user_role,
+                    now=now,
+                )
+                for item in recipes
+            }
+        )
     if ids_by_type["meal_plan"]:
         items = list(
             db.scalars(

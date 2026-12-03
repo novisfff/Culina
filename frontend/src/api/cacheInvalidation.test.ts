@@ -17,6 +17,7 @@ import {
   invalidateAfterFamilyModelSettingsChanged,
   invalidateAfterFamilySearchReplacementChanged,
   invalidateAfterRecipeCooked,
+  invalidateAfterRecipeCookReverted,
   invalidateAfterSearchIndexJobChanged,
   invalidateAfterShoppingChanged,
 } from './cacheInvalidation';
@@ -74,6 +75,34 @@ describe('cacheInvalidation', () => {
       ['meal-logs', 'insights'],
       ['food-plan'],
       ['shopping-list'],
+      ['activity-logs'],
+      ['activity-highlights'],
+    ]);
+  });
+
+  it('invalidates inventory, meal, plan, search and recipe caches after reverting a recipe cook', async () => {
+    const queryClient = fakeQueryClient();
+
+    await invalidateAfterRecipeCookReverted(queryClient);
+
+    expect(invalidatedKeys(queryClient)).toEqual([
+      ['inventory'],
+      ['inventory', 'states'],
+      ['inventory', 'overview'],
+      ['inventory', 'operations'],
+      ['ingredients'],
+      ['recipes'],
+      ['recipe-discovery'],
+      ['recipe-stats'],
+      ['foods'],
+      ['food-recommendations'],
+      ['meal-logs'],
+      ['meal-logs', 'candidates'],
+      ['meal-logs', 'insights'],
+      ['meal-logs', 'record-operations', true],
+      ['food-plan'],
+      ['shopping-list'],
+      ['search'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);

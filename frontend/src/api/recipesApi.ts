@@ -9,6 +9,7 @@ import type {
   RecipeAvailabilitySummary,
   RecipeDiscovery,
   RecipeStats,
+  RevertRecipeCookLogResponse,
   UpdateRecipePayload,
 } from './types';
 
@@ -69,5 +70,9 @@ export const recipesApi = {
     request<CookRecipePreviewResponse>(`/api/recipes/${recipeId}/cook-preview`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  revertRecipeCookLog: (cookLogId: string) =>
+    request<RevertRecipeCookLogResponse>(`/api/recipes/cook-logs/${cookLogId}/revert`, {
+      method: 'POST',
     }),
 };

@@ -169,7 +169,9 @@ export function EatRecipeTaskBody(props: {
   inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
   isUpdatingRecipe?: boolean;
+  isRevertingCookLog?: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
+  revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../../api/types/recipe').RevertRecipeCookLogResponse>;
   onClose: () => void;
   onCook: (foodId: string, recipeId: string) => void;
   onEdit: (recipeId: string) => void;
@@ -261,6 +263,8 @@ export function EatRecipeTaskBody(props: {
           onShopping={() => undefined}
           onEdit={() => props.onEdit(props.recipeId)}
           onDelete={async () => undefined}
+          isRevertingCookLog={props.isRevertingCookLog}
+          onRevertCookLog={props.revertRecipeCookLog}
         />
       </section>
     </div>
