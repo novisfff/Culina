@@ -1454,4 +1454,125 @@ describe('HomeDashboard meal recording ownership', () => {
     expect(calendar?.querySelector('.home-compact-skeleton')).not.toBeNull();
     expect(calendar?.textContent).not.toContain('当日还没有安排餐食');
   });
+
+  it('reports overlay data needs on detail/cook open and resets on unmount, backfilling recipe servings once loaded', () => {
+    const onOverlayDataNeedsChange = vi.fn();
+    const onStartRecommendedRecipe = vi.fn();
+    const food = {
+      ...makeFood(0),
+      recipe_id: 'recipe-backfill-1',
+    };
+    const baseOverrides = {
+      desktopRecommendations: [
+        {
+          recommendation: {
+            food,
+            score: 0.95,
+            reasons: ['今日推荐'],
+            primary_action: 'cook_recipe' as const,
+          },
+          coverUrl: undefined,
+        },
+      ],
+      recommendationCount: 1,
+      foodRecommendations: {
+        target_meal_type: 'dinner' as const,
+        target_date: '2026-07-14',
+        items: [
+          {
+            food,
+            score: 0.95,
+            reasons: ['今日推荐'],
+            primary_action: 'cook_recipe' as const,
+          },
+        ],
+      },
+      onOverlayDataNeedsChange,
+      onStartRecommendedRecipe,
+    };
+
+    const view = renderDashboard({ ...baseOverrides, recipes: [] });
+    expect(onOverlayDataNeedsChange).toHaveBeenLastCalledWith({
+      needsRecipes: false,
+      needsMealLogs: false,
+    });
+
+    const desktop = desktopSurface(view);
+    const cardLink = desktop.querySelector<HTMLButtonElement>('.dashboard-food-card-link');
+    act(() => cardLink?.click());
+    expect(onOverlayDataNeedsChange).toHaveBeenLastCalledWith({
+      needsRecipes: true,
+      needsMealLogs: true,
+    });
+
+    const closeDetail = Array.from(view.querySelectorAll('button')).find((b) =>
+      b.getAttribute('aria-label')?.includes('关闭') || b.textContent?.trim() === '关闭',
+    );
+    act(() => closeDetail?.click());
+    expect(onOverlayDataNeedsChange).toHaveBeenLastCalledWith({
+      needsRecipes: false,
+      needsMealLogs: false,
+    });
+
+    const startButton = Array.from(desktop.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('开始做'),
+    );
+    act(() => startButton?.click());
+    expect(onOverlayDataNeedsChange).toHaveBeenLastCalledWith({
+      needsRecipes: true,
+      needsMealLogs: false,
+    });
+
+    // Recipes arrive asynchronously after dialog opens: servings backfills from 1 to 4.
+    act(() => {
+      root?.render(
+        <HomeDashboard
+          {...buildProps({
+            ...baseOverrides,
+            recipes: [
+              {
+                id: 'recipe-backfill-1',
+                title: '红烧排骨',
+                servings: 4,
+                prep_minutes: 30,
+                difficulty: 'medium',
+                steps: [],
+                ingredient_items: [],
+                images: [],
+                tags: [],
+                row_version: 1,
+              } as never,
+            ],
+          })}
+        />,
+      );
+    });
+
+    const form = view.querySelector('form');
+    expect(form).not.toBeNull();
+    act(() => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(onStartRecommendedRecipe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipeId: 'recipe-backfill-1',
+        servings: 4,
+      }),
+    );
+
+    // Unmounting while detail is open resets overlay data needs.
+    act(() => desktop.querySelector<HTMLButtonElement>('.dashboard-food-card-link')?.click());
+    expect(onOverlayDataNeedsChange).toHaveBeenLastCalledWith({
+      needsRecipes: true,
+      needsMealLogs: true,
+    });
+    act(() => {
+      root?.unmount();
+      root = null;
+    });
+    expect(onOverlayDataNeedsChange).toHaveBeenLastCalledWith({
+      needsRecipes: false,
+      needsMealLogs: false,
+    });
+  });
 });

@@ -4,7 +4,8 @@ import type { HomeInventoryReadState } from './homeInventoryReadState';
 export function HomeInventoryFeedback(props: { state: HomeInventoryReadState; onRetry: () => void }) {
   const { state } = props;
   if (state.canSuggest) return null;
-  const hasCachedData = state.hasInventoryData && state.hasShoppingData;
+  const hasCachedData =
+    state.hasInventoryData && state.hasShoppingData && state.hasFoodsData !== false;
   const isRetrying = state.isFetching && (state.hasError || hasCachedData);
   return (
     <StateBlock

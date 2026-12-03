@@ -73,6 +73,19 @@ function renderWorkspaceQueries(
       if (!latest) throw new Error('workspace query harness not ready');
       return latest;
     },
+    rerender(nextNavigationState: AppNavigationState, nextHomeOverlayNeeds?: HomeOverlayQueryNeeds) {
+      act(() => {
+        root?.render(
+          <QueryClientProvider client={client}>
+            <WorkspaceQueriesHarness
+              navigationState={nextNavigationState}
+              homeOverlayNeeds={nextHomeOverlayNeeds}
+              onState={(state) => { latest = state; }}
+            />
+          </QueryClientProvider>,
+        );
+      });
+    },
     unmount() {
       act(() => root?.unmount());
       root = null;
@@ -414,6 +427,32 @@ describe('useAppWorkspaceQueries', () => {
     expect(mealLogDetailSpy).toHaveBeenCalledWith('meal-99');
     expect(withOverlay.current().mealLogDetail?.id).toBe('meal-99');
     withOverlay.unmount();
+  });
+
+  it('allows retrying mealLogDetail after resetMealLogDetail clears an errored or 404 entry', async () => {
+    const mealLogDetailSpy = vi
+      .spyOn(api, 'getMealLog')
+      .mockRejectedValueOnce(new Error('网络超时'))
+      .mockResolvedValueOnce({ id: 'meal-retry-1' } as MealLog);
+
+    const harness = renderWorkspaceQueries(navigationForPrimary('home'), {
+      detailMealLogId: 'meal-retry-1',
+    });
+    await flushQueries();
+    expect(mealLogDetailSpy).toHaveBeenCalledTimes(1);
+    expect(harness.current().mealLogDetailQuery.isError).toBe(true);
+
+    act(() => {
+      harness.current().resetMealLogDetail('meal-retry-1');
+    });
+    harness.rerender(navigationForPrimary('home'), { detailMealLogId: null });
+    await flushQueries();
+
+    harness.rerender(navigationForPrimary('home'), { detailMealLogId: 'meal-retry-1' });
+    await flushQueries();
+    expect(mealLogDetailSpy).toHaveBeenCalledTimes(2);
+    expect(harness.current().mealLogDetail?.id).toBe('meal-retry-1');
+    harness.unmount();
   });
 
   it('keeps home recommendations and food plan loading out of isBootLoading on home', async () => {

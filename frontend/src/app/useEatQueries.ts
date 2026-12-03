@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryKeys';
 import { isApiError, readPaginationMeta, type PaginationMeta } from '../api/request';
@@ -18,6 +18,7 @@ export function useEatQueries(args: {
   detailRecipeId?: string | null;
   detailMealLogId?: string | null;
 }) {
+  const queryClient = useQueryClient();
   const recipesQuery = useQuery({ queryKey: queryKeys.recipes, queryFn: () => api.getRecipes(), enabled: args.isAuthenticated && args.needsRecipes });
   const recipeDiscoveryQuery = useQuery({ queryKey: queryKeys.recipeDiscovery, queryFn: () => api.getRecipeDiscovery(8), enabled: args.isAuthenticated && args.needsInsights });
   const recipeStatsQuery = useQuery({ queryKey: queryKeys.recipeStats, queryFn: () => api.getRecipeStats(undefined, undefined, 10), enabled: args.isAuthenticated && args.needsInsights });
@@ -159,6 +160,13 @@ export function useEatQueries(args: {
     }
   }, [args.isAuthenticated, baseMealLogs, hasMoreMealLogs, nextMealLogsOffset]);
 
+  const resetMealLogDetail = useCallback(
+    (mealLogId: string) => {
+      queryClient.removeQueries({ queryKey: queryKeys.mealLogDetail(mealLogId), exact: true });
+    },
+    [queryClient],
+  );
+
   return {
     recipesQuery,
     recipeDiscoveryQuery,
@@ -173,6 +181,7 @@ export function useEatQueries(args: {
     needsMealLogDetailFallback,
     mealLogDetailQuery,
     mealLogDetail: mealLogDetailQuery.data ?? null,
+    resetMealLogDetail,
     mealLogsTotalCount,
     hasMoreMealLogs,
     isLoadingMoreMealLogs,
