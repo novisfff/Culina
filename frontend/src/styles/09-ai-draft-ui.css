@@ -421,15 +421,18 @@
 
 .ai-draft-item-card .ai-inventory-dispose-reason textarea.compact-reason-textarea {
   width: 100%;
-  min-height: 6rem;
-  border: 1px solid var(--line-soft);
+  height: var(--control-height);
+  min-height: var(--control-height);
+  border: 1px solid var(--danger-line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  padding: var(--space-3);
+  padding: 8px 12px;
   font: inherit;
-  line-height: 1.5;
-  resize: vertical;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  box-sizing: border-box;
+  resize: none;
 }
 
 .ai-draft-item-card .ai-inventory-dispose-reason textarea.compact-reason-textarea:hover {

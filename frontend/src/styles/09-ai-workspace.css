@@ -3778,7 +3778,8 @@
   margin-top: 2px;
 }
 
-.ai-approval-panel .ai-approval-compare-copy {
+.ai-approval-panel p.ai-approval-compare-copy,
+.ai-error-recovery-part p.ai-approval-compare-copy {
   max-width: none;
   margin: 0;
   border: 1px solid rgba(147, 96, 63, 0.09);
@@ -3848,7 +3849,7 @@
   padding: 10px 12px;
 }
 
-.ai-ingredient-profile-before-after p {
+.ai-draft-impact-note.ai-ingredient-profile-before-after p {
   max-width: none;
   margin: 0;
   color: var(--text-soft);
@@ -4077,7 +4078,7 @@
   font-weight: 900;
 }
 
-.ai-recipe-danger-impact p {
+div.ai-recipe-danger-impact p {
   max-width: none;
   margin: 0;
   color: #6f5148;
@@ -4493,21 +4494,6 @@
   margin-bottom: var(--space-1);
 }
 
-.ai-inventory-dispose-reason textarea.compact-reason-textarea,
-.ai-inventory-dispose-reason input.compact-reason-textarea {
-  height: var(--control-height);
-  min-height: var(--control-height);
-  border: 1px solid var(--danger-line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  padding: 8px 12px;
-  font-size: var(--text-sm);
-  color: var(--text);
-  box-sizing: border-box;
-  resize: none;
-  line-height: 1.4;
-}
-
 .ai-inventory-operation-summary-card {
   display: grid;
   gap: 12px;
@@ -4558,10 +4544,7 @@
 
 .ai-inventory-operation-dispose-impact {
   margin-top: var(--space-3);
-  border: 1px solid rgba(217, 75, 61, 0.14);
-  border-left: 1px solid rgba(217, 75, 61, 0.14);
   border-radius: var(--radius-sm);
-  background: rgba(253, 246, 245, 0.65);
   padding: var(--space-3);
   box-shadow: none;
 }
@@ -7233,33 +7216,11 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   }
 
   .ai-approval-panel {
-    border-radius: 20px;
-    background: #ffffff;
-    box-shadow: 0 10px 24px rgba(74, 54, 40, 0.07);
     max-height: none;
     overflow: clip;
   }
 
-  .ai-approval-head {
-    grid-template-columns: 1fr;
-    gap: 10px;
-    padding: 14px;
-  }
-
-  .ai-approval-panel .ai-approval-status {
-    justify-self: start;
-  }
-
-  .ai-approval-comment-field {
-    margin-inline: 14px;
-  }
-
   .ai-approval-actions {
-    display: grid;
-    grid-template-columns: 1fr;
-    border-top-color: rgba(226, 214, 205, 0.62);
-    background: linear-gradient(180deg, rgba(255, 252, 248, 0.96), rgba(255, 247, 240, 0.92));
-    padding: 12px 14px 14px;
     position: sticky;
     bottom: var(--ai-approval-sticky-bottom, 88px);
     z-index: 4;
@@ -8497,21 +8458,11 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
     border-radius: var(--radius-md);
   }
 
-  .ai-approval-toggle-icon {
-    width: 38px;
-    height: 38px;
-  }
-
-  .ai-approval-panel p {
-    font-size: 0.8125rem;
-  }
-
   .ai-approval-actions {
     gap: 8px;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     padding: var(--space-4) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
-    padding-bottom: 12px;
   }
 
   .ai-approval-actions .ghost-button,
