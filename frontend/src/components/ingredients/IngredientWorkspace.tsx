@@ -1,7 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
 import { invalidateAfterFoodChanged } from '../../api/cacheInvalidation';
 import type {
   ConsumeInventoryResponse,
@@ -112,7 +109,7 @@ import {
 } from './useIngredientFoodStockState';
 import { IngredientFoodStockRecordController } from './IngredientFoodStockRecordController';
 import { useIngredientFoodStockActions } from './useIngredientFoodStockActions';
-import { useIngredientWorkspaceSearch } from './useIngredientWorkspaceSearch';
+import { useArchivedIngredients, useIngredientWorkspaceSearch } from './useIngredientWorkspaceSearch';
 import {
   useIngredientInventoryRefresh,
   useIngredientInventoryOperationInvalidation,
@@ -182,23 +179,20 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
   const [showArchived, setShowArchived] = useState(false);
-  const ingredientsWithArchivedQuery = useQuery({
-    queryKey: queryKeys.ingredientsWithArchived,
-    queryFn: () => api.getIngredients({ include_archived: true }),
-    enabled: showArchived,
-  });
+  const archivedIngredients = useArchivedIngredients(showArchived);
   const effectiveIngredients =
-    showArchived && ingredientsWithArchivedQuery.data
-      ? ingredientsWithArchivedQuery.data
+    showArchived && archivedIngredients.data
+      ? archivedIngredients.data
       : props.ingredients;
   const [ingredientForm, setIngredientForm] = useState<IngredientCreateFormState>(
     () => persistedWorkspaceState.ingredientForm ?? defaultIngredientForm()
   );
   const ingredientOptions = (() => {
-    if (!transientIngredient) {
-      return effectiveIngredients;
+    const activeIngredients = props.ingredients.filter((item) => !item.archived_at);
+    if (!transientIngredient || transientIngredient.archived_at) {
+      return activeIngredients;
     }
-    const others = effectiveIngredients.filter((item) => item.id !== transientIngredient.id);
+    const others = activeIngredients.filter((item) => item.id !== transientIngredient.id);
     // Prefer the local transitioned/saved snapshot so dual-write recovery can update mode/version
     // before query invalidation lands.
     return [transientIngredient, ...others];
@@ -214,6 +208,15 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     [props.foods, transientShoppingFood]
   );
   const { notice, showNotice, clearNotice } = useNotice();
+  useEffect(() => {
+    if (archivedIngredients.isError) {
+      showNotice({
+        tone: 'danger',
+        title: '已归档食材加载失败',
+        message: '暂时无法读取已归档食材，当前仅显示活跃食材，请稍后重试。',
+      });
+    }
+  }, [archivedIngredients.isError, showNotice]);
   const {
     workspaceView,
     setWorkspaceView,

@@ -89,7 +89,12 @@ def update_meal_composition(
 
     for item in request_items:
         food_id = str(getattr(item, "food_id")).strip()
-        servings = Decimal(str(getattr(item, "servings")))
+        servings = Decimal(str(getattr(item, "servings"))).quantize(Decimal("0.01"))
+        if not servings.is_finite() or servings <= 0:
+            raise MealCompositionValidationError(
+                "invalid_meal_log_servings",
+                "份量至少为 0.01",
+            )
         note = _normalize_note(getattr(item, "note", ""))
         entry_id = getattr(item, "id", None)
         entry_id = str(entry_id).strip() if entry_id is not None and str(entry_id).strip() else None
@@ -145,6 +150,14 @@ def update_meal_composition(
             raise MealCompositionValidationError(
                 MEAL_LOG_FOOD_NOT_FOUND_CODE,
                 MEAL_LOG_FOOD_NOT_FOUND_MESSAGE,
+            )
+
+    for created_item in to_create:
+        created_food = locked.foods_by_id[created_item.food_id]
+        if created_food.archived_at is not None:
+            raise MealCompositionValidationError(
+                "food_archived",
+                f"食物“{created_food.name}”已归档，请先恢复后再加入餐食记录",
             )
 
     # Omitted existing IDs are deleted in place (no full rebuild).

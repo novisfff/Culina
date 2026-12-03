@@ -396,7 +396,11 @@ def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> 
         context.db.scalars(
             select(Recipe)
             .options(selectinload(Recipe.ingredient_items))
-            .where(Recipe.family_id == context.family_id, Recipe.id.in_(recipe_ids))
+            .where(
+                Recipe.family_id == context.family_id,
+                Recipe.id.in_(recipe_ids),
+                Recipe.archived_at.is_(None),
+            )
         )
     )
     recipes_by_id = {recipe.id: recipe for recipe in recipes}

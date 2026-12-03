@@ -376,6 +376,7 @@ def execute_meal_log_draft(
                         food_ids=[entry.food_id for entry in meal_log.food_entries],
                         participant_user_ids=explicit_participants,
                         prelocked_foods=locked.foods_by_id,
+                        allow_archived=True,
                     )
                     meal_log.participant_user_ids = list(references.participant_user_ids)
                 else:
@@ -388,6 +389,7 @@ def execute_meal_log_draft(
                         food_ids=[entry.food_id for entry in meal_log.food_entries],
                         participant_user_ids=[user_id],
                         prelocked_foods=locked.foods_by_id,
+                        allow_archived=True,
                     )
             except MealLogReferenceError as exc:
                 raise ValueError(exc.message) from exc
@@ -422,6 +424,7 @@ def execute_meal_log_draft(
                     food_ids=[entry.food_id for entry in meal_log.food_entries],
                     participant_user_ids=[user_id],
                     prelocked_foods=locked.foods_by_id,
+                    allow_archived=True,
                 )
             except MealLogReferenceError as exc:
                 raise ValueError(exc.message) from exc
@@ -500,6 +503,8 @@ def execute_meal_log_draft(
             participant_user_ids=participant_user_ids,
         )
     except MealLogReferenceError as exc:
+        if exc.code == "food_archived":
+            raise AIConflictError(exc.message) from exc
         raise ValueError(exc.message) from exc
 
     deducting_ids = {

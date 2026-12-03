@@ -20,6 +20,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
 }) {
   const {
     navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members,
+    eatTaskRecipes, eatTaskFoods, eatTaskRecipesQuery, eatTaskFoodsQuery,
     foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching,
     mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation,
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
@@ -135,12 +136,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               navigation={navigation}
               taskResolutionArgs={useAppEatTaskResolutionArgs({
                 task: navigation.state.eat.task,
-                recipes,
-                foods,
+                recipes: eatTaskRecipes ?? recipes,
+                foods: eatTaskFoods ?? foods,
                 planDetail: foodPlanDetail,
                 mealLogs,
-                recipesQuery,
-                foodsQuery,
+                recipesQuery: eatTaskRecipesQuery ?? recipesQuery,
+                foodsQuery: eatTaskFoodsQuery ?? foodsQuery,
                 planDetailQuery: foodPlanDetailQuery,
                 mealLogsQuery,
                 mealLogsFetching: mealLogsQuery.isFetching,
@@ -156,13 +157,15 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               onRetryTask={() => {
                 if (foodsQuery.isError) void foodsQuery.refetch();
                 if (recipesQuery.isError) void recipesQuery.refetch();
+                if (eatTaskFoodsQuery?.isError) void eatTaskFoodsQuery.refetch();
+                if (eatTaskRecipesQuery?.isError) void eatTaskRecipesQuery.refetch();
                 if (foodPlanDetailQuery.isError) void foodPlanDetailQuery.refetch();
                 if (mealLogsQuery.isError) void mealLogsQuery.refetch();
               }}
               taskBodyArgs={useAppEatTaskBodyArgs({
                 data: {
-                recipes,
-                foods,
+                recipes: eatTaskRecipes ?? recipes,
+                foods: eatTaskFoods ?? foods,
                 ingredients,
                 inventoryItems,
                 inventoryStates,

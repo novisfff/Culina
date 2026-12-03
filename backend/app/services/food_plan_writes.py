@@ -440,6 +440,12 @@ def update_plan_item(
     next_meal_type = _meal_type_enum(spec.meal_type if spec.meal_type is not None else item.meal_type)
     next_status = spec.status if spec.status is not None else item.status
 
+    if (next_status == "planned" or spec.food_id is not None) and next_food.archived_at is not None:
+        raise FoodPlanConflict(
+            "food_archived",
+            f"食物“{next_food.name}”已归档，请先恢复后再更新或重启菜单计划",
+        )
+
     current_meal_type = _meal_type_enum(item.meal_type)
     slot_changed = (
         next_food_id != item.food_id
@@ -674,6 +680,11 @@ def restore_plan_items_to_planned(
         food = (foods_by_id.get(plan_item.food_id) if foods_by_id else None) or plan_item.food
         if food is None:
             raise FoodPlanConflict("food_plan_food_not_found", "菜单计划关联的食物不存在")
+        if food.archived_at is not None:
+            raise FoodPlanConflict(
+                "food_archived",
+                f"食物“{food.name}”已归档，无法将关联菜单计划恢复为待做",
+            )
         meal_type = _meal_type_enum(plan_item.meal_type)
         slot_key = (plan_item.plan_date, meal_type, food.id)
         if slot_key in seen_slots:

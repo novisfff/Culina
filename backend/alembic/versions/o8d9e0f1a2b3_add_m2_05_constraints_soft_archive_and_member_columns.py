@@ -7,7 +7,7 @@ Revises: n7c8d9e0f1a2
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from typing import Any
 
@@ -30,6 +30,7 @@ CK_MEAL_LOG_FOODS_RATING_RANGE = "ck_meal_log_foods_rating_range"
 
 CK_SHOPPING_QUANTITY_POSITIVE = "ck_shopping_list_items_quantity_positive"
 CK_SHOPPING_XOR_TARGET = "ck_shopping_list_items_xor_target"
+IX_SHOPPING_XOR_TARGET = "ix_shopping_list_items_xor_target"
 IX_SHOPPING_FAMILY_DONE_UPDATED = "ix_shopping_list_items_family_done_updated"
 
 IX_FOOD_PLAN_FAMILY_DATE_STATUS = "ix_food_plan_items_family_date_status"
@@ -45,6 +46,9 @@ SOFT_ARCHIVE_TABLES: tuple[tuple[str, str], ...] = (
 )
 
 QUANTITY_QUANTUM = Decimal("0.01")
+MAX_MEAL_LOG_SERVINGS = Decimal("99999999.99")
+ACTIVITY_ACTION_OLD_LENGTH = 6
+ACTIVITY_ACTION_NEW_LENGTH = 32
 
 
 def _table_exists(bind: sa.Connection, table_name: str) -> bool:
@@ -98,20 +102,54 @@ def _timestamp_sort_value(value: Any) -> str:
     return str(value)
 
 
-def _normalize_json_list(raw: Any) -> list[Any]:
-    if raw is None:
-        return []
+def _is_canonical_empty_json_array(raw: Any) -> bool:
+    """Return True strictly when raw represents the canonical empty JSON array []."""
     if isinstance(raw, list):
-        return raw
+        return len(raw) == 0
     if isinstance(raw, (bytes, bytearray)):
         raw = raw.decode("utf-8", errors="ignore")
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError:
-            return []
-        return parsed if isinstance(parsed, list) else []
-    return []
+            return False
+        return isinstance(parsed, list) and len(parsed) == 0
+    return False
+
+
+def _column_string_length(bind: sa.Connection, table_name: str, column_name: str) -> int | None:
+    if not _table_exists(bind, table_name):
+        return None
+    for col in sa.inspect(bind).get_columns(table_name):
+        if col["name"] == column_name:
+            return getattr(col.get("type"), "length", None)
+    return None
+
+
+def _parse_positive_decimal(raw: Any) -> Decimal | None:
+    if raw is None:
+        return None
+    try:
+        parsed = Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not parsed.is_finite() or parsed <= 0:
+        return None
+    return parsed
+
+
+def _parse_valid_rating(raw: Any) -> Decimal | None:
+    if raw is None:
+        return None
+    try:
+        parsed = Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not parsed.is_finite():
+        return None
+    if Decimal("0.5") <= parsed <= Decimal("5.0"):
+        return parsed
+    return None
 
 
 def _sanitize_memberships(bind: sa.Connection) -> None:
@@ -179,22 +217,22 @@ def _sanitize_memberships(bind: sa.Connection) -> None:
             )
 
 
-def _sanitize_meal_log_foods(bind: sa.Connection) -> None:
+def _preflight_meal_log_foods_merges(bind: sa.Connection) -> list[tuple[str, str, list[Any], Decimal, Decimal | None, str]]:
+    """Compute all duplicate (meal_log_id, food_id) merges before mutating any row.
+
+    Fails closed with a descriptive error if any merged servings total would exceed
+    DECIMAL(10, 2) max (99999999.99) instead of failing mid-upgrade with MySQL 1264.
+    """
     if not _table_exists(bind, "meal_log_foods"):
-        return
-    bind.execute(sa.text("UPDATE meal_log_foods SET servings = 1.00 WHERE servings IS NULL OR servings <= 0"))
-    bind.execute(
-        sa.text(
-            "UPDATE meal_log_foods SET rating = NULL "
-            "WHERE rating IS NOT NULL AND (rating < 0.5 OR rating > 5.0)"
-        )
-    )
+        return []
     dup_pairs = bind.execute(
         sa.text(
             "SELECT meal_log_id, food_id FROM meal_log_foods "
-            "GROUP BY meal_log_id, food_id HAVING COUNT(*) > 1"
+            "GROUP BY meal_log_id, food_id HAVING COUNT(*) > 1 "
+            "ORDER BY meal_log_id ASC, food_id ASC"
         )
     ).fetchall()
+    merge_plan: list[tuple[str, str, list[Any], Decimal, Decimal | None, str]] = []
     for meal_log_id, food_id in dup_pairs:
         rows = bind.execute(
             sa.text(
@@ -209,21 +247,16 @@ def _sanitize_meal_log_foods(bind: sa.Connection) -> None:
             rows,
             key=lambda row: (_timestamp_sort_value(row["created_at"]), str(row["id"])),
         )
-        keeper = ordered[0]
         total_servings = Decimal("0.00")
         ratings: list[Decimal] = []
         notes: list[str] = []
         for row in ordered:
-            raw_servings = row["servings"]
-            if raw_servings is not None:
-                parsed = Decimal(str(raw_servings))
-                if parsed > 0:
-                    total_servings += parsed
-            raw_rating = row["rating"]
-            if raw_rating is not None:
-                parsed_rating = Decimal(str(raw_rating))
-                if Decimal("0.5") <= parsed_rating <= Decimal("5.0"):
-                    ratings.append(parsed_rating)
+            parsed_servings = _parse_positive_decimal(row["servings"])
+            # Rows with non-numeric / NULL / <= 0 servings are sanitized to 1.00 before merge.
+            total_servings += parsed_servings if parsed_servings is not None else Decimal("1.00")
+            parsed_rating = _parse_valid_rating(row["rating"])
+            if parsed_rating is not None:
+                ratings.append(parsed_rating)
             raw_note = str(row["note"] or "").strip()
             if raw_note and raw_note not in notes:
                 notes.append(raw_note)
@@ -231,15 +264,62 @@ def _sanitize_meal_log_foods(bind: sa.Connection) -> None:
             QUANTITY_QUANTUM,
             rounding=ROUND_HALF_UP,
         )
+        if merged_servings > MAX_MEAL_LOG_SERVINGS:
+            raise RuntimeError(
+                f"Cannot upgrade o8d9e0f1a2b3: duplicate meal_log_foods rows for "
+                f"meal_log_id={meal_log_id!r}, food_id={food_id!r} sum to {merged_servings}, "
+                f"which exceeds DECIMAL(10, 2) limit {MAX_MEAL_LOG_SERVINGS}. "
+                "Resolve these rows before retrying migration."
+            )
         merged_rating = max(ratings) if ratings else None
         merged_note = "；".join(notes)[:255]
+        merge_plan.append(
+            (str(meal_log_id), str(food_id), ordered, merged_servings, merged_rating, merged_note)
+        )
+    return merge_plan
+
+
+def _sanitize_meal_log_foods(bind: sa.Connection, *, is_sqlite: bool) -> None:
+    if not _table_exists(bind, "meal_log_foods"):
+        return
+    # Preflight duplicate sums before mutating any row so overflow fails closed cleanly.
+    merge_plan = _preflight_meal_log_foods_merges(bind)
+
+    if is_sqlite:
+        bind.execute(
+            sa.text(
+                "UPDATE meal_log_foods SET servings = 1.00 "
+                "WHERE servings IS NULL OR typeof(servings) NOT IN ('integer', 'real') OR servings <= 0"
+            )
+        )
+        bind.execute(
+            sa.text(
+                "UPDATE meal_log_foods SET rating = NULL "
+                "WHERE rating IS NOT NULL AND ("
+                "typeof(rating) NOT IN ('integer', 'real') OR rating < 0.5 OR rating > 5.0"
+                ")"
+            )
+        )
+    else:
+        bind.execute(
+            sa.text("UPDATE meal_log_foods SET servings = 1.00 WHERE servings IS NULL OR servings <= 0")
+        )
+        bind.execute(
+            sa.text(
+                "UPDATE meal_log_foods SET rating = NULL "
+                "WHERE rating IS NOT NULL AND (rating < 0.5 OR rating > 5.0)"
+            )
+        )
+
+    for _meal_log_id, _food_id, ordered, merged_servings, merged_rating, merged_note in merge_plan:
+        keeper = ordered[0]
         bind.execute(
             sa.text(
                 "UPDATE meal_log_foods "
                 "SET servings = :servings, rating = :rating, note = :note "
                 "WHERE id = :id"
             ).bindparams(
-                sa.bindparam("servings", type_=sa.Numeric(8, 2)),
+                sa.bindparam("servings", type_=sa.Numeric(10, 2)),
                 sa.bindparam("rating", type_=sa.Numeric(3, 1)),
             ),
             {
@@ -256,12 +336,20 @@ def _sanitize_meal_log_foods(bind: sa.Connection) -> None:
             )
 
 
-def _sanitize_shopping_list_items(bind: sa.Connection) -> None:
+def _sanitize_shopping_list_items(bind: sa.Connection, *, is_sqlite: bool) -> None:
     if not _table_exists(bind, "shopping_list_items"):
         return
-    bind.execute(
-        sa.text("UPDATE shopping_list_items SET quantity = 1.00 WHERE quantity IS NULL OR quantity <= 0")
-    )
+    if is_sqlite:
+        bind.execute(
+            sa.text(
+                "UPDATE shopping_list_items SET quantity = 1.00 "
+                "WHERE quantity IS NULL OR typeof(quantity) NOT IN ('integer', 'real') OR quantity <= 0"
+            )
+        )
+    else:
+        bind.execute(
+            sa.text("UPDATE shopping_list_items SET quantity = 1.00 WHERE quantity IS NULL OR quantity <= 0")
+        )
     bind.execute(
         sa.text(
             "UPDATE shopping_list_items SET food_id = NULL "
@@ -274,10 +362,32 @@ def upgrade() -> None:
     bind = op.get_bind()
     is_sqlite = bind.dialect.name == "sqlite"
 
-    # 1. Pre-DDL sanitization of any historical dirty rows before enforcing constraints.
+    # 1. Preflight fail-closed merge overflow BEFORE any mutation, then sanitize dirty legacy rows.
+    _preflight_meal_log_foods_merges(bind)
     _sanitize_memberships(bind)
-    _sanitize_meal_log_foods(bind)
-    _sanitize_shopping_list_items(bind)
+    _sanitize_meal_log_foods(bind, is_sqlite=is_sqlite)
+    _sanitize_shopping_list_items(bind, is_sqlite=is_sqlite)
+
+    # 1b. activity_logs: widen action column from VARCHAR(6) -> VARCHAR(32) so 'ARCHIVE' (7 chars) fits on MySQL 8.4.
+    if _table_exists(bind, "activity_logs") and "action" in _table_columns(bind, "activity_logs"):
+        current_action_len = _column_string_length(bind, "activity_logs", "action")
+        if current_action_len is None or current_action_len < ACTIVITY_ACTION_NEW_LENGTH:
+            if is_sqlite:
+                with op.batch_alter_table("activity_logs") as batch_op:
+                    batch_op.alter_column(
+                        "action",
+                        existing_type=sa.String(length=current_action_len or ACTIVITY_ACTION_OLD_LENGTH),
+                        type_=sa.String(length=ACTIVITY_ACTION_NEW_LENGTH),
+                        existing_nullable=False,
+                    )
+            else:
+                op.alter_column(
+                    "activity_logs",
+                    "action",
+                    existing_type=sa.String(length=current_action_len or ACTIVITY_ACTION_OLD_LENGTH),
+                    type_=sa.String(length=ACTIVITY_ACTION_NEW_LENGTH),
+                    existing_nullable=False,
+                )
 
     # 2. users: must_change_password (pre-reserved for PR-M2-05B)
     if _table_exists(bind, "users"):
@@ -384,12 +494,12 @@ def upgrade() -> None:
                 if CK_MEAL_LOG_FOODS_SERVINGS_POSITIVE not in mlf_checks:
                     batch_op.create_check_constraint(
                         CK_MEAL_LOG_FOODS_SERVINGS_POSITIVE,
-                        "servings > 0",
+                        "typeof(servings) IN ('integer', 'real') AND servings > 0",
                     )
                 if CK_MEAL_LOG_FOODS_RATING_RANGE not in mlf_checks:
                     batch_op.create_check_constraint(
                         CK_MEAL_LOG_FOODS_RATING_RANGE,
-                        "rating IS NULL OR (rating >= 0.5 AND rating <= 5.0)",
+                        "rating IS NULL OR (typeof(rating) IN ('integer', 'real') AND rating >= 0.5 AND rating <= 5.0)",
                     )
         else:
             # Create unique constraint BEFORE dropping old non-unique index so MySQL FKs stay backed.
@@ -424,7 +534,7 @@ def upgrade() -> None:
                 if CK_SHOPPING_QUANTITY_POSITIVE not in shop_checks:
                     batch_op.create_check_constraint(
                         CK_SHOPPING_QUANTITY_POSITIVE,
-                        "quantity > 0",
+                        "typeof(quantity) IN ('integer', 'real') AND quantity > 0",
                     )
                 if CK_SHOPPING_XOR_TARGET not in shop_checks:
                     batch_op.create_check_constraint(
@@ -445,11 +555,17 @@ def upgrade() -> None:
                     "shopping_list_items",
                     "quantity > 0",
                 )
-            if CK_SHOPPING_XOR_TARGET not in shop_checks:
-                op.create_check_constraint(
-                    CK_SHOPPING_XOR_TARGET,
-                    "shopping_list_items",
-                    "NOT (ingredient_id IS NOT NULL AND food_id IS NOT NULL)",
+            # MySQL 8.4 rejects CHECK constraints on ON DELETE SET NULL FK columns (Error 3823)
+            # and blocks CREATE TRIGGER for non-SUPER users with binary logging (Error 1419).
+            # A functional index raising DOUBLE overflow on both-non-NULL enforces XOR natively
+            # while preserving both ON DELETE SET NULL foreign keys without SUPER privileges.
+            if IX_SHOPPING_XOR_TARGET not in shop_idxs:
+                bind.execute(
+                    sa.text(
+                        f"ALTER TABLE shopping_list_items ADD INDEX {IX_SHOPPING_XOR_TARGET} "
+                        "((CASE WHEN ingredient_id IS NOT NULL AND food_id IS NOT NULL "
+                        "THEN EXP(1000) ELSE NULL END))"
+                    )
                 )
             if IX_SHOPPING_FAMILY_DONE_UPDATED not in shop_idxs:
                 op.create_index(
@@ -501,8 +617,9 @@ def downgrade() -> None:
                 )
 
     if _table_exists(bind, "users") and "must_change_password" in _table_columns(bind, "users"):
+        pw_predicate = "must_change_password IS NOT 0" if is_sqlite else "must_change_password <> 0"
         forced_pw_count = bind.execute(
-            sa.text("SELECT COUNT(*) FROM users WHERE must_change_password = TRUE")
+            sa.text(f"SELECT COUNT(*) FROM users WHERE {pw_predicate}")
         ).scalar_one()
         if int(forced_pw_count or 0) > 0:
             raise RuntimeError(
@@ -518,7 +635,7 @@ def downgrade() -> None:
             ).mappings().all()
             for row in rows:
                 for col in select_cols:
-                    if _normalize_json_list(row[col]):
+                    if not _is_canonical_empty_json_array(row[col]):
                         raise RuntimeError(
                             f"Cannot downgrade o8d9e0f1a2b3: memberships.{col} contains non-empty dietary data."
                         )
@@ -527,7 +644,7 @@ def downgrade() -> None:
         new_action_count = bind.execute(
             sa.text(
                 "SELECT COUNT(*) FROM activity_logs "
-                "WHERE LOWER(action) IN ('delete', 'archive')"
+                "WHERE LOWER(action) IN ('delete', 'archive') OR LENGTH(action) > 6"
             )
         ).scalar_one()
         if int(new_action_count or 0) > 0:
@@ -565,6 +682,8 @@ def downgrade() -> None:
                 if CK_SHOPPING_QUANTITY_POSITIVE in shop_checks:
                     batch_op.drop_constraint(CK_SHOPPING_QUANTITY_POSITIVE, type_="check")
         else:
+            if IX_SHOPPING_XOR_TARGET in shop_idxs:
+                op.drop_index(IX_SHOPPING_XOR_TARGET, table_name="shopping_list_items")
             if CK_SHOPPING_XOR_TARGET in shop_checks:
                 op.drop_constraint(CK_SHOPPING_XOR_TARGET, "shopping_list_items", type_="check")
             if CK_SHOPPING_QUANTITY_POSITIVE in shop_checks:
@@ -629,3 +748,24 @@ def downgrade() -> None:
     # Reverse step 2: users
     if _table_exists(bind, "users") and "must_change_password" in _table_columns(bind, "users"):
         op.drop_column("users", "must_change_password")
+
+    # Reverse step 1b: activity_logs.action width back to VARCHAR(6)
+    if _table_exists(bind, "activity_logs") and "action" in _table_columns(bind, "activity_logs"):
+        current_action_len = _column_string_length(bind, "activity_logs", "action")
+        if current_action_len is None or current_action_len > ACTIVITY_ACTION_OLD_LENGTH:
+            if is_sqlite:
+                with op.batch_alter_table("activity_logs") as batch_op:
+                    batch_op.alter_column(
+                        "action",
+                        existing_type=sa.String(length=current_action_len or ACTIVITY_ACTION_NEW_LENGTH),
+                        type_=sa.String(length=ACTIVITY_ACTION_OLD_LENGTH),
+                        existing_nullable=False,
+                    )
+            else:
+                op.alter_column(
+                    "activity_logs",
+                    "action",
+                    existing_type=sa.String(length=current_action_len or ACTIVITY_ACTION_NEW_LENGTH),
+                    type_=sa.String(length=ACTIVITY_ACTION_OLD_LENGTH),
+                    existing_nullable=False,
+                )

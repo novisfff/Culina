@@ -72,6 +72,8 @@ type Props = {
   onArchive?: (food: Food) => Promise<unknown> | void;
   onRestore?: (food: Food) => Promise<unknown> | void;
   isArchiving?: boolean;
+  isRestoreLoading?: boolean;
+  restoreUnavailableMessage?: string | null;
   resolveAssetUrl: (url: string) => string;
   overlayRootClassName?: string;
 };
@@ -181,23 +183,24 @@ export function FoodDetailDrawer(props: Props) {
     <FormActions
       className="food-detail-actions food-detail-actions-footer"
       primaryPlacement="before-extra"
-      primaryLabel={canRestoreFood ? '恢复食物' : '关闭'}
-      primaryDisabled={isBusy}
+      primaryLabel={
+        props.isRestoreLoading
+          ? '加载关联做法中…'
+          : canRestoreFood
+            ? '恢复食物'
+            : '关闭'
+      }
+      primaryDisabled={isBusy || Boolean(props.isRestoreLoading)}
       isSubmitting={isArchiveBusy}
       onPrimary={() => {
+        if (props.isRestoreLoading) return;
         if (canRestoreFood) {
           void handleRestore();
           return;
         }
         props.onClose();
       }}
-    >
-      {props.food.recipe_id ? (
-        <ActionButton tone="secondary" type="button" onClick={() => props.onEditRecipe(props.food)} disabled={isBusy}>
-          查看关联做法
-        </ActionButton>
-      ) : null}
-    </FormActions>
+    />
   ) : (
     <FormActions
       className="food-detail-actions food-detail-actions-footer"
@@ -278,9 +281,9 @@ export function FoodDetailDrawer(props: Props) {
             <Badge>{isArchived ? '已归档' : props.food.favorite ? '已收藏' : props.getRepurchaseLabel(props.food)}</Badge>
           </div>
         </div>
-        {archiveError ? (
-          <div className="dashboard-inline-feedback" role="alert">
-            <span>{archiveError}</span>
+        {archiveError || (isArchived && props.restoreUnavailableMessage) ? (
+          <div className="food-detail-archive-error" role="alert">
+            <span>{archiveError ?? props.restoreUnavailableMessage}</span>
           </div>
         ) : null}
 

@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DDL, Date, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, event
 from sqlalchemy.dialects import mysql
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -205,7 +205,10 @@ class ActivityLog(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("activity"))
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
     actor_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    action: Mapped[ActivityAction] = mapped_column(SqlEnum(ActivityAction, native_enum=False), nullable=False)
+    action: Mapped[ActivityAction] = mapped_column(
+        SqlEnum(ActivityAction, native_enum=False, length=32),
+        nullable=False,
+    )
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
     summary: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -492,10 +495,6 @@ class ShoppingListItem(AuditMixin, Base):
     __tablename__ = "shopping_list_items"
     __table_args__ = (
         CheckConstraint("quantity > 0", name="ck_shopping_list_items_quantity_positive"),
-        CheckConstraint(
-            "NOT (ingredient_id IS NOT NULL AND food_id IS NOT NULL)",
-            name="ck_shopping_list_items_xor_target",
-        ),
         Index("ix_shopping_list_items_family_done_updated", "family_id", "done", "updated_at"),
     )
 
@@ -521,6 +520,42 @@ class ShoppingListItem(AuditMixin, Base):
     food: Mapped["Food | None"] = relationship(back_populates="shopping_items")
 
     __mapper_args__ = {"version_id_col": row_version}
+
+
+# MySQL 8.4 forbids CHECK constraints referencing ON DELETE SET NULL FK columns (Error 3823)
+# and blocks CREATE TRIGGER for non-SUPER users when binary logging is enabled (Error 1419).
+# A functional index raising DOUBLE overflow on (ingredient_id IS NOT NULL AND food_id IS NOT NULL)
+# enforces the XOR invariant on every INSERT/UPDATE on MySQL 8.4 while preserving both
+# ON DELETE SET NULL foreign keys without SUPER privileges; SQLite uses BEFORE INSERT/UPDATE triggers
+# during metadata.create_all() (and CHECK constraint in Alembic migrations).
+event.listen(
+    ShoppingListItem.__table__,
+    "after_create",
+    DDL(
+        "ALTER TABLE shopping_list_items ADD INDEX ix_shopping_list_items_xor_target "
+        "((CASE WHEN ingredient_id IS NOT NULL AND food_id IS NOT NULL THEN EXP(1000) ELSE NULL END))"
+    ).execute_if(dialect="mysql"),
+)
+event.listen(
+    ShoppingListItem.__table__,
+    "after_create",
+    DDL(
+        "CREATE TRIGGER IF NOT EXISTS trg_shopping_list_items_xor_bi "
+        "BEFORE INSERT ON shopping_list_items FOR EACH ROW "
+        "WHEN NEW.ingredient_id IS NOT NULL AND NEW.food_id IS NOT NULL "
+        "BEGIN SELECT RAISE(ABORT, 'ck_shopping_list_items_xor_target'); END;"
+    ).execute_if(dialect="sqlite"),
+)
+event.listen(
+    ShoppingListItem.__table__,
+    "after_create",
+    DDL(
+        "CREATE TRIGGER IF NOT EXISTS trg_shopping_list_items_xor_bu "
+        "BEFORE UPDATE ON shopping_list_items FOR EACH ROW "
+        "WHEN NEW.ingredient_id IS NOT NULL AND NEW.food_id IS NOT NULL "
+        "BEGIN SELECT RAISE(ABORT, 'ck_shopping_list_items_xor_target'); END;"
+    ).execute_if(dialect="sqlite"),
+)
 
 
 class Recipe(AuditMixin, Base):

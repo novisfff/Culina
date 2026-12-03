@@ -233,6 +233,12 @@
   box-shadow: 0 8px 16px rgba(210, 107, 51, 0.08);
 }
 
+.food-clear-filters-button[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .food-clear-filters-button svg {
   width: 14px;
   height: 14px;

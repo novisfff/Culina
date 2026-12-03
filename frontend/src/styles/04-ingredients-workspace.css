@@ -8525,3 +8525,22 @@
   font-weight: 600 !important;
   opacity: 0.85 !important;
 }
+
+.ingredients-catalog-clear-filter[aria-pressed='true'],
+.ingredients-workspace .ingredients-catalog-clear-filter[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.ingredient-detail-archive-error {
+  margin-top: var(--space-3);
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  font-weight: 500;
+}

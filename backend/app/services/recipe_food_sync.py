@@ -198,6 +198,7 @@ def ensure_food_for_recipe(
                     Food.recipe_id.is_(None),
                     Food.type == FoodType.SELF_MADE.value,
                     Food.name == recipe.title,
+                    Food.archived_at.is_(None),
                 )
                 .order_by(Food.updated_at.desc(), Food.id.asc())
                 .limit(1)
@@ -214,6 +215,7 @@ def ensure_food_for_recipe(
                 and candidate.recipe_id is None
                 and candidate.type == FoodType.SELF_MADE.value
                 and candidate.name == recipe.title
+                and candidate.archived_at is None
             ):
                 food = candidate
                 adopted_orphan = True

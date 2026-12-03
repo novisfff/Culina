@@ -4,6 +4,7 @@ from app.models.domain import Food
 from app.services.ai_revert.errors import AIRevertAdapterVersionUnsupported, AIRevertTargetChanged
 from app.services.ai_revert.types import AIRevertContext, AIRevertResult
 from app.services.food_writes import FoodNotFoundError, set_food_favorite
+from app.services.inventory_versions import InventoryConflictError
 
 
 class FoodFavoriteRevertAdapter:
@@ -48,7 +49,7 @@ class FoodFavoriteRevertAdapter:
                 before_update_check=_check_revert_target,
                 activity_summary=lambda food: f"撤销收藏状态变更 {food.name}",
             )
-        except FoodNotFoundError as exc:
+        except (FoodNotFoundError, InventoryConflictError) as exc:
             raise AIRevertTargetChanged() from exc
         return AIRevertResult(
             result_json={"restored": True},

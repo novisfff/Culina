@@ -82,7 +82,11 @@ def execute_food_profile_draft(
             )
         except FoodNotFoundError as exc:
             raise AIConflictError("食物不存在或已被删除") from exc
-        except (InventoryConflictError, StaleDataError) as exc:
+        except InventoryConflictError as exc:
+            if exc.code in {"food_archived", "ingredient_archived"} and str(exc):
+                raise AIConflictError(str(exc)) from exc
+            raise AIConflictError("食物已被其他修改更新，请刷新后重试") from exc
+        except StaleDataError as exc:
             raise AIConflictError("食物已被其他修改更新，请刷新后重试") from exc
         if revert_capture is not None and before_favorite is not bool(food.favorite):
             revert_capture.update(
@@ -111,7 +115,11 @@ def execute_food_profile_draft(
         )
     except FoodNotFoundError as exc:
         raise AIConflictError("食物不存在或已被删除") from exc
-    except (InventoryConflictError, StaleDataError) as exc:
+    except InventoryConflictError as exc:
+        if exc.code in {"food_archived", "ingredient_archived"} and str(exc):
+            raise AIConflictError(str(exc)) from exc
+        raise AIConflictError("食物已被其他修改更新，请刷新后重试") from exc
+    except StaleDataError as exc:
         raise AIConflictError("食物已被其他修改更新，请刷新后重试") from exc
 
 

@@ -471,6 +471,11 @@ def complete_food_plan_item(db: Session, command: CompleteFoodPlanItemCommand) -
         )
 
     food = foods_by_id[plan_item.food_id]
+    if food.archived_at is not None:
+        raise FoodPlanConflict(
+            "food_archived",
+            f"食物“{food.name}”已归档，请先恢复后再完成菜单计划",
+        )
     if food.recipe_id is not None:
         raise FoodPlanConflict(
             "food_plan_recipe_requires_cook",

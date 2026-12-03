@@ -230,7 +230,7 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
       </header>
 
       {archiveError ? (
-        <div className="dashboard-inline-feedback" role="alert">
+        <div className="ingredient-detail-archive-error" role="alert">
           <span>{archiveError}</span>
         </div>
       ) : null}

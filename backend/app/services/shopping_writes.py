@@ -803,30 +803,38 @@ def update_shopping_item(
             )
 
     if not item.done:
-        active_ingredient = (
-            effective_locked.ingredients.get(item.ingredient_id)
-            if effective_locked is not None and item.ingredient_id is not None
-            else None
-        )
-        if active_ingredient is None and item.ingredient_id is not None:
-            active_ingredient = db.get(Ingredient, item.ingredient_id)
-        if active_ingredient is not None and active_ingredient.archived_at is not None:
-            raise InventoryConflictError(
-                f"食材“{active_ingredient.name}”已归档，请先恢复后再加入或重启购物清单",
-                code="ingredient_archived",
+        if item.ingredient_id is not None:
+            active_ingredient = (
+                effective_locked.ingredients.get(item.ingredient_id)
+                if effective_locked is not None
+                else None
             )
-        active_food = (
-            effective_locked.foods.get(item.food_id)
-            if effective_locked is not None and item.food_id is not None
-            else None
-        )
-        if active_food is None and item.food_id is not None:
-            active_food = db.get(Food, item.food_id)
-        if active_food is not None and active_food.archived_at is not None:
-            raise InventoryConflictError(
-                f"食物“{active_food.name}”已归档，请先恢复后再加入或重启购物清单",
-                code="food_archived",
+            if active_ingredient is None:
+                raise InventoryConflictError(
+                    "购物项关联食材已变化，请刷新后重试",
+                    code="shopping_targets_changed",
+                )
+            if active_ingredient.archived_at is not None:
+                raise InventoryConflictError(
+                    f"食材“{active_ingredient.name}”已归档，请先恢复后再加入或重启购物清单",
+                    code="ingredient_archived",
+                )
+        if item.food_id is not None:
+            active_food = (
+                effective_locked.foods.get(item.food_id)
+                if effective_locked is not None
+                else None
             )
+            if active_food is None:
+                raise InventoryConflictError(
+                    "购物项关联食物已变化，请刷新后重试",
+                    code="shopping_targets_changed",
+                )
+            if active_food.archived_at is not None:
+                raise InventoryConflictError(
+                    f"食物“{active_food.name}”已归档，请先恢复后再加入或重启购物清单",
+                    code="food_archived",
+                )
 
     item.updated_by = user_id
     mutation_fields = fields_set - {"expected_row_version"}
@@ -927,30 +935,38 @@ def set_shopping_item_done(
         user_id=user_id,
     )
     if not item.done:
-        active_ingredient = (
-            effective_locked.ingredients.get(item.ingredient_id)
-            if effective_locked is not None and item.ingredient_id is not None
-            else None
-        )
-        if active_ingredient is None and item.ingredient_id is not None:
-            active_ingredient = db.get(Ingredient, item.ingredient_id)
-        if active_ingredient is not None and active_ingredient.archived_at is not None:
-            raise InventoryConflictError(
-                f"食材“{active_ingredient.name}”已归档，请先恢复后再加入或重启购物清单",
-                code="ingredient_archived",
+        if item.ingredient_id is not None:
+            active_ingredient = (
+                effective_locked.ingredients.get(item.ingredient_id)
+                if effective_locked is not None
+                else None
             )
-        active_food = (
-            effective_locked.foods.get(item.food_id)
-            if effective_locked is not None and item.food_id is not None
-            else None
-        )
-        if active_food is None and item.food_id is not None:
-            active_food = db.get(Food, item.food_id)
-        if active_food is not None and active_food.archived_at is not None:
-            raise InventoryConflictError(
-                f"食物“{active_food.name}”已归档，请先恢复后再加入或重启购物清单",
-                code="food_archived",
+            if active_ingredient is None:
+                raise InventoryConflictError(
+                    "购物项关联食材已变化，请刷新后重试",
+                    code="shopping_targets_changed",
+                )
+            if active_ingredient.archived_at is not None:
+                raise InventoryConflictError(
+                    f"食材“{active_ingredient.name}”已归档，请先恢复后再加入或重启购物清单",
+                    code="ingredient_archived",
+                )
+        if item.food_id is not None:
+            active_food = (
+                effective_locked.foods.get(item.food_id)
+                if effective_locked is not None
+                else None
             )
+            if active_food is None:
+                raise InventoryConflictError(
+                    "购物项关联食物已变化，请刷新后重试",
+                    code="shopping_targets_changed",
+                )
+            if active_food.archived_at is not None:
+                raise InventoryConflictError(
+                    f"食物“{active_food.name}”已归档，请先恢复后再加入或重启购物清单",
+                    code="food_archived",
+                )
 
     item.updated_by = user_id
     db.flush()

@@ -351,6 +351,12 @@ def create_recipe(
             user_id=user_id,
             payload=payload,
         )
+    except RecipeConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=recipe_conflict_detail(exc),
+        ) from exc
     except RecipeIngredientReferenceError as exc:
         db.rollback()
         raise HTTPException(
@@ -493,6 +499,11 @@ def preview_cook_recipe(
 ) -> dict:
     _, membership = auth
     recipe = _load_recipe(db, family_id=membership.family_id, recipe_id=recipe_id)
+    if recipe.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "recipe_archived", "message": f"菜谱“{recipe.title}”已归档，请先恢复后再预览做菜"},
+        )
     try:
         consumption_plan, shortages = build_cook_inventory_plan(
             db,
@@ -527,11 +538,12 @@ def _raise_completion_conflict(exc: CompletionConflict) -> None:
 
 
 def _raise_meal_log_reference_error(exc: MealLogReferenceError) -> None:
-    status_code = (
-        status.HTTP_404_NOT_FOUND
-        if exc.code in {"meal_log_food_not_found", "meal_log_participant_not_found"}
-        else status.HTTP_422_UNPROCESSABLE_ENTITY
-    )
+    if exc.code == "food_archived":
+        status_code = status.HTTP_409_CONFLICT
+    elif exc.code in {"meal_log_food_not_found", "meal_log_participant_not_found"}:
+        status_code = status.HTTP_404_NOT_FOUND
+    else:
+        status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
     raise HTTPException(status_code=status_code, detail=meal_log_reference_error_detail(exc)) from exc
 
 

@@ -1,7 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { Food, FoodPlanItem } from '../../api/types/food';
 import type { MealLog } from '../../api/types/meal';
 import {
@@ -77,7 +74,7 @@ import { useFoodSceneState } from './useFoodSceneState';
 import { createFoodShoppingSubmit } from './useFoodShoppingActions';
 import { useFoodWorkspaceData } from './useFoodWorkspaceData';
 import { useFoodWorkspaceDialogState } from './useFoodWorkspaceDialogState';
-import { useFoodWorkspaceSearch } from './useFoodWorkspaceSearch';
+import { useArchivedFoodLibrary, useFoodWorkspaceSearch } from './useFoodWorkspaceSearch';
 import { useFoodWorkspaceState } from './useFoodWorkspaceState';
 
 const FOOD_EDITOR_FORM_ID = 'food-editor-form';
@@ -97,18 +94,9 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   const isPhoneViewport = Boolean(props.isPhoneViewport);
   const isTabletViewport = useTabletViewport(isPhoneViewport ? false : props.isTabletViewport);
   const [showArchived, setShowArchived] = useState(false);
-  const foodsWithArchivedQuery = useQuery({
-    queryKey: queryKeys.foodsWithArchived,
-    queryFn: () => api.getFoods({ include_archived: true }),
-    enabled: showArchived,
-  });
-  const recipesWithArchivedQuery = useQuery({
-    queryKey: queryKeys.recipesWithArchived,
-    queryFn: () => api.getRecipes({ include_archived: true }),
-    enabled: showArchived,
-  });
-  const effectiveFoods = showArchived && foodsWithArchivedQuery.data ? foodsWithArchivedQuery.data : props.foods;
-  const effectiveRecipes = showArchived && recipesWithArchivedQuery.data ? recipesWithArchivedQuery.data : props.recipes;
+  const archivedLibrary = useArchivedFoodLibrary(showArchived);
+  const effectiveFoods = showArchived && archivedLibrary.foodsWithArchived ? archivedLibrary.foodsWithArchived : props.foods;
+  const effectiveRecipes = showArchived && archivedLibrary.recipesWithArchived ? archivedLibrary.recipesWithArchived : props.recipes;
   const {
     view,
     setView,
@@ -157,6 +145,15 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     createFoodScene: props.createFoodScene,
   });
   const { notice, showNotice, clearNotice } = useNotice();
+  useEffect(() => {
+    if (archivedLibrary.isError) {
+      showNotice({
+        tone: 'danger',
+        title: '已归档内容加载失败',
+        message: '暂时无法读取已归档的食物或做法，当前仅显示活跃内容，请稍后重试。',
+      });
+    }
+  }, [archivedLibrary.isError, showNotice]);
   const recipeShopping = useRecipeShoppingState({
     ingredients: props.ingredients,
     createShoppingItem: props.createShoppingItem,
@@ -282,6 +279,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     lensFilter,
     sceneFilter,
     governanceIssueFilter,
+    showArchived,
   });
   const getFoodCookingSummary = (food: Food): FoodCookingSummary | null =>
     buildFoodCookingSummaryFromRecipeCards(food, recipeCards);
@@ -1063,6 +1061,19 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
               showNotice({ tone: 'success', title: '已恢复', message: `「${food.name}」已恢复到食物库。` });
             };
           })(),
+          isRestoreLoading: Boolean(
+            detailFood?.archived_at
+            && detailFood.recipe_id
+            && !effectiveRecipes.some((item) => item.id === detailFood.recipe_id)
+            && archivedLibrary.isRecipesLoading
+          ),
+          restoreUnavailableMessage:
+            detailFood?.archived_at
+            && detailFood.recipe_id
+            && !effectiveRecipes.some((item) => item.id === detailFood.recipe_id)
+            && archivedLibrary.isError
+              ? '关联做法加载失败，请关闭抽屉后重试查看已归档内容。'
+              : null,
           onEditRecipe: handleOpenRecipeEditorDirectly,
           onOpenPlanDialog: (food) => openPlanDialog(food),
           onStartCook: () => {

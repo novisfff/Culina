@@ -12,7 +12,10 @@ export const queryKeys = {
   members: ['members'] as const,
   ingredients: ['ingredients'] as const,
   ingredientsWithArchived: ['ingredients', 'with-archived'] as const,
-  ingredientSearch: (query: string) => ['ingredients', 'search', query.trim()] as const,
+  ingredientSearch: (query: string, includeArchived = false) =>
+    includeArchived
+      ? (['ingredients', 'search', query.trim(), 'with-archived'] as const)
+      : (['ingredients', 'search', query.trim()] as const),
   ingredientPickerSearch: (query: string) => ['ingredients', 'picker-search', query.trim()] as const,
   inventory: ['inventory'] as const,
   inventoryStates: ['inventory', 'states'] as const,
@@ -38,7 +41,10 @@ export const queryKeys = {
   foodScenes: ['food-scenes'] as const,
   foods: ['foods'] as const,
   foodsWithArchived: ['foods', 'with-archived'] as const,
-  foodSearch: (query: string) => ['foods', 'search', query.trim()] as const,
+  foodSearch: (query: string, includeArchived = false) =>
+    includeArchived
+      ? (['foods', 'search', query.trim(), 'with-archived'] as const)
+      : (['foods', 'search', query.trim()] as const),
   foodPickerSearch: (query: string) => ['foods', 'picker-search', query.trim()] as const,
   foodRecommendations: ['food-recommendations'] as const,
   searchRoot: ['search'] as const,

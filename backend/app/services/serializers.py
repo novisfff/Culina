@@ -553,7 +553,13 @@ def serialize_food(
     }
 
 
-def serialize_meal_log(meal_log: MealLog, media_map: dict[tuple[str, str], list[MediaAsset]]) -> dict:
+def serialize_meal_log(
+    meal_log: MealLog,
+    media_map: dict[tuple[str, str], list[MediaAsset]],
+    *,
+    food_media_map: dict[tuple[str, str], list[MediaAsset]] | None = None,
+) -> dict:
+    resolved_food_media = food_media_map if food_media_map is not None else media_map
     return {
         "id": meal_log.id,
         "family_id": meal_log.family_id,
@@ -564,6 +570,11 @@ def serialize_meal_log(meal_log: MealLog, media_map: dict[tuple[str, str], list[
                 "id": entry.id,
                 "food_id": entry.food_id,
                 "food_name": entry.food.name if entry.food else "",
+                "food_cover": (
+                    serialize_media(food_assets[0])
+                    if (food_assets := resolved_food_media.get(("food", entry.food_id), []))
+                    else None
+                ),
                 "servings": _to_float(entry.servings),
                 "note": entry.note,
                 "rating": _to_optional_float(entry.rating),

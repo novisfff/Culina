@@ -131,8 +131,9 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
   return useMemo(() => {
     const referenceDate = args.referenceDate ?? businessDateKey();
     const inventoryStates = args.inventoryStates ?? [];
+    const activeIngredients = args.ingredients.filter((item) => !item.archived_at);
     const inventoryActionGroups = buildIngredientPriorityActionGroups({
-      ingredients: args.ingredients,
+      ingredients: activeIngredients,
       foods: args.foods,
       inventoryItems: args.inventoryItems,
       shoppingItems: args.shoppingItems,
@@ -140,7 +141,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       referenceDate,
     });
     const expiryActionGroups = buildInventoryActionGroups({
-      ingredients: args.ingredients,
+      ingredients: activeIngredients,
       foods: args.foods,
       inventoryItems: args.inventoryItems,
       shoppingItems: args.shoppingItems,
@@ -162,6 +163,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       shoppingItems: args.shoppingItems,
       inventoryStates,
     });
+    const activeSummaries = summaries.filter((item) => !item.ingredient.archived_at);
     const catalogProjection = buildIngredientCatalogViewModel({
       summaries,
       ingredients: args.ingredients,
@@ -178,7 +180,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       statusCounts: rawCatalogStatusCounts,
     } = catalogProjection;
     const inventoryProjection = buildIngredientInventoryViewModel({
-      summaries,
+      summaries: activeSummaries,
       quickFilter: args.inventoryQuickFilter,
       search: args.inventorySearch,
       searchMatchedIngredientIds: args.inventorySearchMatchedIngredientIds,
@@ -194,7 +196,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
     } = inventoryProjection;
     const selectedIngredient =
       summaries.find((item) => item.ingredient.id === args.selectedIngredientId) ?? summaries[0] ?? null;
-    const allAlerts = summaries.flatMap((item) => item.alerts);
+    const allAlerts = activeSummaries.flatMap((item) => item.alerts);
     const shoppingProjection = buildIngredientShoppingViewModel({
       shoppingItems: args.shoppingItems,
       summaries,
@@ -213,7 +215,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       visiblePendingShoppingGroups,
       activeShoppingOverview,
     } = shoppingProjection;
-    const stockedIngredientCount = summaries.filter((item) => item.quantitySummaries.length > 0).length;
+    const stockedIngredientCount = activeSummaries.filter((item) => item.quantitySummaries.length > 0).length;
     const workspaceMetrics = [
       args.foodsReadError
         ? { label: '提醒', value: '—', detail: '成品提醒读取失败，请重试' }
@@ -236,7 +238,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
           : null,
     }));
     const filteredActionNeededIngredientSummaries = args.filterIngredientSummariesByCatalogStatus(
-      catalogProjection.catalogBaseSummaries,
+      catalogProjection.catalogBaseSummaries.filter((item) => !item.ingredient.archived_at),
       'actionNeeded',
     );
     const filteredActionNeededSummaryById = new Map(
@@ -288,7 +290,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
     const mobilePrioritySummaries = mobilePriorityRows
       .map((row) => row.summary)
       .filter((summary): summary is IngredientSummaryViewModel => Boolean(summary));
-    const mobileStorageCards = buildInventoryStorageOverview(summaries).filter((item) =>
+    const mobileStorageCards = buildInventoryStorageOverview(activeSummaries).filter((item) =>
       ['冷藏', '冷冻', '常温'].includes(item.key)
     );
     const mobileCatalogSummaries = filterIngredientMobileCatalogSummaries({
@@ -308,7 +310,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
       args.mobileInventoryEntryFilter !== 'all' ||
       args.mobileStorageFocus !== 'all';
     const quickRestockIngredients = (
-      summaries
+      activeSummaries
         .filter((item) => item.inventoryItems.length > 0 || item.latestPurchaseDate)
         .sort(
           (left, right) =>
@@ -317,7 +319,7 @@ export function useIngredientWorkspaceData(args: UseIngredientWorkspaceDataArgs)
             left.ingredient.name.localeCompare(right.ingredient.name, 'zh-CN')
         )
         .map((item) => item.ingredient)
-        .concat(args.ingredientOptions)
+        .concat(args.ingredientOptions.filter((item) => !item.archived_at))
     )
       .filter((ingredient, index, list) => list.findIndex((entry) => entry.id === ingredient.id) === index)
       .slice(0, 6);

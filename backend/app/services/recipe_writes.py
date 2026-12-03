@@ -219,6 +219,7 @@ def create_recipe(
         db,
         family_id=family_id,
         items=payload.ingredient_items,
+        lock_ingredients=True,
     )
     recipe = Recipe(
         id=create_id("recipe"),
@@ -377,10 +378,17 @@ def update_recipe(
         before_update_check(recipe)
 
     # Validate ingredient references before deleting existing children.
+    existing_ingredient_ids = {
+        item.ingredient_id
+        for item in recipe.ingredient_items
+        if item.ingredient_id
+    }
     normalized_ingredients = normalize_recipe_ingredient_items(
         db,
         family_id=family_id,
         items=payload.ingredient_items,
+        allowed_archived_ingredient_ids=existing_ingredient_ids,
+        lock_ingredients=True,
     )
 
     previous_title = recipe.title

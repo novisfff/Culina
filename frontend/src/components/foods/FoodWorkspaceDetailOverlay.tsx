@@ -33,6 +33,8 @@ export type FoodWorkspaceDetailOverlayProps = {
   todayDate: string;
   isQuickAdding?: boolean;
   isArchiving?: boolean;
+  isRestoreLoading?: boolean;
+  restoreUnavailableMessage?: string | null;
   onClose: DrawerProps['onClose'];
   onEdit: DrawerProps['onEdit'];
   onArchive?: DrawerProps['onArchive'];
@@ -70,6 +72,8 @@ export function FoodWorkspaceDetailOverlay(props: FoodWorkspaceDetailOverlayProp
     isOutsideFood={isOutsideFood(food)}
     isQuickAdding={props.isQuickAdding}
     isArchiving={props.isArchiving}
+    isRestoreLoading={props.isRestoreLoading}
+    restoreUnavailableMessage={props.restoreUnavailableMessage}
     isReadyLikeFood={isReadyLikeFood(food)}
     normalizedType={normalizedType}
     recipe={recipe}

@@ -932,6 +932,11 @@ def dispose_inventory_quantity(
             entity_type="inventory_item",
             entity_id=item.id,
         )
+    if ingredient.archived_at is not None:
+        raise InventoryConflictError(
+            f"食材“{ingredient.name}”已归档，请先恢复后再处理库存",
+            code="ingredient_archived",
+        )
 
     if not tracks_quantity(ingredient):
         raise PresenceStateRequiredError()

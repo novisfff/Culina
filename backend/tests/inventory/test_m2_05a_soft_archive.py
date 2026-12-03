@@ -648,3 +648,362 @@ def test_food_and_recipe_soft_archive_sync_guards_and_history_preservation(
     assert restored_rec.json()["archived_at"] is None
     assert any(r["id"] == recipe_id for r in client.get("/api/recipes").json())
     assert any(f["id"] == synced_food_id and f["archived_at"] is None for f in client.get("/api/foods").json())
+
+
+def test_r1_archive_write_revert_search_fence_and_precision_guards(
+    archive_env: tuple[TestClient, sessionmaker[Session], dict[str, str]],
+) -> None:
+    """Regression suite covering PR #191 Round 1 audit fixes."""
+    client, SessionLocal, ids = archive_env
+
+    # 1. Servings precision: 0.001 is rejected at API schema layer (422), never MySQL 3819
+    food_ok = client.post(
+        "/api/foods",
+        json={
+            "name": "测试牛肉面",
+            "type": "takeout",
+            "category": "面食",
+            "suitable_meal_types": ["lunch"],
+            "flavor_tags": [],
+            "scene_tags": [],
+            "media_ids": [],
+        },
+    ).json()
+    bad_servings = client.post(
+        "/api/meal-logs",
+        json={
+            "date": date.today().isoformat(),
+            "meal_type": "lunch",
+            "food_entries": [{"food_id": food_ok["id"], "servings": 0.001}],
+        },
+    )
+    assert bad_servings.status_code == 422
+
+    # 2. Historical meal created before archiving remains editable (rating/notes),
+    # while creating a NEW meal or adding the archived food via composition returns 409.
+    hist_meal = client.post(
+        "/api/meal-logs",
+        json={
+            "date": date.today().isoformat(),
+            "meal_type": "lunch",
+            "food_entries": [{"food_id": food_ok["id"], "servings": 1}],
+        },
+    )
+    assert hist_meal.status_code == 201, hist_meal.text
+    hist_meal_data = hist_meal.json()
+    assert "food_cover" in hist_meal_data["food_entries"][0]
+
+    other_food = client.post(
+        "/api/foods",
+        json={
+            "name": "酸辣粉",
+            "type": "takeout",
+            "category": "面食",
+            "suitable_meal_types": ["lunch"],
+            "flavor_tags": [],
+            "scene_tags": [],
+            "media_ids": [],
+        },
+    ).json()
+
+    # Archive food_ok
+    arch_resp = client.post(
+        f"/api/foods/{food_ok['id']}/archive",
+        json={"expected_row_version": food_ok["row_version"]},
+    )
+    assert arch_resp.status_code == 200
+
+    # Updating notes/rating on existing historical meal with archived food succeeds
+    patch_hist = client.patch(
+        f"/api/meal-logs/{hist_meal_data['id']}",
+        json={
+            "expected_row_version": hist_meal_data["row_version"],
+            "notes": "好吃的旧记录",
+            "food_entry_ratings": [{"id": hist_meal_data["food_entries"][0]["id"], "rating": 4.5}],
+        },
+    )
+    assert patch_hist.status_code == 200, patch_hist.text
+
+    # Creating a new meal log with archived food returns 409 food_archived
+    new_meal_blocked = client.post(
+        "/api/meal-logs",
+        json={
+            "date": date.today().isoformat(),
+            "meal_type": "dinner",
+            "food_entries": [{"food_id": food_ok["id"], "servings": 1}],
+        },
+    )
+    assert new_meal_blocked.status_code == 409
+
+    # Adding archived food via PATCH /composition returns 409 food_archived
+    other_meal = client.post(
+        "/api/meal-logs",
+        json={
+            "date": date.today().isoformat(),
+            "meal_type": "dinner",
+            "food_entries": [{"food_id": other_food["id"], "servings": 1}],
+        },
+    ).json()
+    comp_blocked = client.patch(
+        f"/api/meal-logs/{other_meal['id']}/composition",
+        json={
+            "expected_row_version": other_meal["row_version"],
+            "food_entries": [
+                {"id": other_meal["food_entries"][0]["id"], "food_id": other_food["id"], "servings": 1},
+                {"food_id": food_ok["id"], "servings": 1},
+            ],
+        },
+    )
+    assert comp_blocked.status_code == 409
+
+    # 3. FoodPlanItem update cannot retarget to archived food
+    plan_item = client.post(
+        "/api/food-plan",
+        json={
+            "food_id": other_food["id"],
+            "plan_date": (date.today() + timedelta(days=2)).isoformat(),
+            "meal_type": "dinner",
+            "note": "",
+        },
+    ).json()
+    retarget_blocked = client.patch(
+        f"/api/food-plan/{plan_item['id']}",
+        json={
+            "expected_row_version": plan_item["row_version"],
+            "food_id": food_ok["id"],
+        },
+    )
+    assert retarget_blocked.status_code == 409
+
+    # 4. Archived ingredient cannot be attached to new recipe, tracking-mode changed,
+    # or reopened by reverting complete_without_inventory shopping intake.
+    ing_resp = client.post(
+        "/api/ingredients",
+        json={
+            "name": "紫苏叶",
+            "category": "蔬菜",
+            "default_unit": "克",
+            "default_storage": "冷藏",
+            "default_expiry_mode": "none",
+            "quantity_tracking_mode": "track_quantity",
+            "notes": "",
+            "media_ids": [],
+        },
+    ).json()
+    shop_item = client.post(
+        "/api/shopping-list",
+        json={
+            "title": "紫苏叶",
+            "ingredient_id": ing_resp["id"],
+            "quantity": 50,
+            "unit": "克",
+        },
+    ).json()
+    intake_resp = client.post(
+        "/api/shopping-list/intakes",
+        json={
+            "client_request_id": "req-r1-complete-no-inv",
+            "purchase_date": date.today().isoformat(),
+            "items": [
+                {
+                    "shopping_item_id": shop_item["id"],
+                    "expected_shopping_item_row_version": shop_item["row_version"],
+                    "action": "complete_without_inventory",
+                    "target_kind": "none",
+                    "target_id": None,
+                }
+            ],
+        },
+    )
+    assert intake_resp.status_code == 200, intake_resp.text
+    intake_op_id = intake_resp.json()["operation_id"]
+
+    # Archive ingredient (allowed because shopping item is now done & stock is 0)
+    arch_ing = client.post(
+        f"/api/ingredients/{ing_resp['id']}/archive",
+        json={"expected_row_version": ing_resp["row_version"]},
+    )
+    assert arch_ing.status_code == 200
+    arch_ing_rv = arch_ing.json()["row_version"]
+
+    # Reverting the intake must NOT reopen the shopping item on archived ingredient (409)
+    revert_intake = client.post(f"/api/inventory/operations/{intake_op_id}/revert")
+    assert revert_intake.status_code == 409
+
+    # Tracking mode transition on archived ingredient returns 409
+    tm_blocked = client.patch(
+        f"/api/ingredients/{ing_resp['id']}/tracking-mode",
+        json={
+            "expected_ingredient_row_version": arch_ing_rv,
+            "target_mode": "not_track_quantity",
+            "presence_resolution": {"availability_level": "absent", "inventory_status": "fresh"},
+        },
+    )
+    assert tm_blocked.status_code == 409
+
+    # Creating a recipe referencing archived ingredient returns 409
+    rec_blocked = client.post(
+        "/api/recipes",
+        json={
+            "title": "紫苏煎蛋",
+            "servings": 2,
+            "prep_minutes": 10,
+            "difficulty": "easy",
+            "ingredient_items": [
+                {"ingredient_id": ing_resp["id"], "ingredient_name": "紫苏叶", "quantity": 10, "unit": "克"}
+            ],
+            "steps": [{"text": "煎熟"}],
+            "media_ids": [],
+        },
+    )
+    assert rec_blocked.status_code == 409, rec_blocked.text
+
+    # 5. Creating a recipe with the same title as an archived orphan selfMade food
+    # must NOT adopt the archived food; it creates a new active synced food.
+    orphan_food_id = "food-archived-orphan-selfmade"
+    with SessionLocal() as db:
+        db.add(
+            Food(
+                id=orphan_food_id,
+                family_id=ids["family_id"],
+                name="家常葱油面",
+                type="selfMade",
+                category="家常菜",
+                suitable_meal_types=["dinner"],
+                flavor_tags=[],
+                scene_tags=[],
+                archived_at=utcnow(),
+                created_by=ids["user_id"],
+                updated_by=ids["user_id"],
+            )
+        )
+        db.commit()
+    noodle_ing = client.post(
+        "/api/ingredients",
+        json={
+            "name": "面条",
+            "category": "主食",
+            "default_unit": "克",
+            "default_storage": "常温",
+            "default_expiry_mode": "none",
+            "notes": "",
+            "media_ids": [],
+        },
+    ).json()
+    new_rec = client.post(
+        "/api/recipes",
+        json={
+            "title": "家常葱油面",
+            "servings": 2,
+            "prep_minutes": 10,
+            "difficulty": "easy",
+            "ingredient_items": [
+                {"ingredient_id": noodle_ing["id"], "ingredient_name": "面条", "quantity": 100, "unit": "克"}
+            ],
+            "steps": [{"text": "拌匀"}],
+            "media_ids": [],
+        },
+    )
+    assert new_rec.status_code == 201, new_rec.text
+    active_foods_after = client.get("/api/foods").json()
+    adopted_active = [f for f in active_foods_after if f["recipe_id"] == new_rec.json()["id"]]
+    assert len(adopted_active) == 1
+    assert adopted_active[0]["id"] != orphan_food_id
+
+    # 6. REST cook-preview rejects archived recipe (409)
+    arch_new_rec = client.post(
+        f"/api/recipes/{new_rec.json()['id']}/archive",
+        json={"expected_row_version": new_rec.json()["row_version"]},
+    )
+    assert arch_new_rec.status_code == 200
+    preview_blocked = client.post(
+        f"/api/recipes/{new_rec.json()['id']}/cook-preview",
+        json={"servings": 2},
+    )
+    assert preview_blocked.status_code == 409
+
+    # 7. Search deletion fence: queued deletion job cancelled to valid contract ("cancelled"/"skipped"),
+    # never "superseded_by_restore"; running deletion job stays intact for in-flight completion repair.
+    from app.models.domain import SearchIndexJob
+    from app.schemas.search import SearchIndexJobResponse
+    from app.services.search.jobs import SEARCH_DOCUMENT_DELETE_PENDING, clear_search_document_deletion_fence
+
+    with SessionLocal() as db:
+        now = utcnow()
+        queued_job = SearchIndexJob(
+            id="sjob-queued-del",
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            status="queued",
+            entity_type="food",
+            entity_id=food_ok["id"],
+            target_name="测试牛肉面",
+            vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
+            created_at=now,
+            updated_at=now,
+        )
+        running_job = SearchIndexJob(
+            id="sjob-running-del",
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            status="running",
+            entity_type="ingredient",
+            entity_id=ing_resp["id"],
+            target_name="紫苏叶",
+            vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add_all([queued_job, running_job])
+        db.commit()
+
+        assert clear_search_document_deletion_fence(
+            db, family_id=ids["family_id"], entity_type="food", entity_id=food_ok["id"]
+        ) is False
+        db.refresh(queued_job)
+        assert queued_job.status == "cancelled"
+        assert queued_job.vector_status == "skipped"
+        # Must validate cleanly against public REST contract
+        SearchIndexJobResponse.model_validate(
+            {
+                "job_id": queued_job.id,
+                "status": queued_job.status,
+                "entity_type": queued_job.entity_type,
+                "entity_id": queued_job.entity_id,
+                "target_name": queued_job.target_name,
+                "vector_status": queued_job.vector_status,
+                "created_at": queued_job.created_at,
+                "completed_at": queued_job.completed_at,
+            }
+        )
+
+        assert clear_search_document_deletion_fence(
+            db, family_id=ids["family_id"], entity_type="ingredient", entity_id=ing_resp["id"]
+        ) is True
+        db.refresh(running_job)
+        assert running_job.status == "running"
+        assert running_job.vector_status == SEARCH_DOCUMENT_DELETE_PENDING
+
+    # 8. FoodFavoriteRevertAdapter maps archived-food InventoryConflictError -> AIRevertTargetChanged (no 500)
+    from types import SimpleNamespace
+    from app.services.ai_revert.adapters.food_favorite import FoodFavoriteRevertAdapter
+    from app.services.ai_revert.errors import AIRevertTargetChanged
+
+    with SessionLocal() as db:
+        adapter = FoodFavoriteRevertAdapter()
+        fake_ctx = SimpleNamespace(
+            db=db,
+            family_id=ids["family_id"],
+            actor_user_id=ids["user_id"],
+            operation=SimpleNamespace(
+                revert_context_json={
+                    "schema_version": 1,
+                    "food_id": food_ok["id"],
+                    "before_favorite": False,
+                    "after_favorite": True,
+                    "after_row_version": 1,
+                }
+            ),
+        )
+        with pytest.raises(AIRevertTargetChanged):
+            adapter.revert(fake_ctx)  # type: ignore[arg-type]

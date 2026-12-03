@@ -18,7 +18,37 @@ export function useAppWorkspaceQueries(args: { navigationState: AppNavigationSta
   const shell = useAppShellQueries({ isAuthenticated: args.isAuthenticated });
   const home = useHomeQueries({ isAuthenticated: args.isAuthenticated, enabled: primary === 'home' || primary === 'ingredients' || primary === 'eat' });
   const ingredients = useIngredientQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsIngredients, needsInventory: scope.needsInventory, needsShopping: scope.needsShopping, includeOperations: primary === 'ingredients' });
-  const eat = useEatQueries({ isAuthenticated: args.isAuthenticated, needsRecipes: scope.needsRecipes, needsInsights: scope.needsRecipeInsights, needsFoods: scope.needsFoods, needsMealLogs: scope.needsMealLogs, needsMealInsights: primary === 'eat' && args.navigationState.eat.baseView === 'history' });
+  const eatTask = args.navigationState.eat.task;
+  const detailFoodId =
+    eatTask?.kind === 'food-detail'
+      ? eatTask.foodId
+      : eatTask?.kind === 'recipe'
+        ? eatTask.foodId
+        : null;
+  const detailRecipeId =
+    eatTask?.kind === 'recipe' || eatTask?.kind === 'recipe-target'
+      ? eatTask.recipeId
+      : null;
+  const eat = useEatQueries({
+    isAuthenticated: args.isAuthenticated,
+    needsRecipes: scope.needsRecipes,
+    needsInsights: scope.needsRecipeInsights,
+    needsFoods: scope.needsFoods,
+    needsMealLogs: scope.needsMealLogs,
+    needsMealInsights: primary === 'eat' && args.navigationState.eat.baseView === 'history',
+    detailFoodId,
+    detailRecipeId,
+  });
+  const activeFoods = eat.foodsQuery.data ?? [];
+  const activeRecipes = eat.recipesQuery.data ?? [];
+  const eatTaskFoods = eat.needsArchivedFoodFallback && eat.foodsWithArchivedQuery.data
+    ? eat.foodsWithArchivedQuery.data
+    : activeFoods;
+  const eatTaskRecipes = eat.needsArchivedRecipeFallback && eat.recipesWithArchivedQuery.data
+    ? eat.recipesWithArchivedQuery.data
+    : activeRecipes;
+  const eatTaskFoodsQuery = eat.needsArchivedFoodFallback ? eat.foodsWithArchivedQuery : eat.foodsQuery;
+  const eatTaskRecipesQuery = eat.needsArchivedRecipeFallback ? eat.recipesWithArchivedQuery : eat.recipesQuery;
   const foodPlan = useFoodPlanQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsFoodPlan, needsDetail: scope.needsFoodPlanDetail, needsScenes: scope.needsFoodScenes, needsRecommendations: scope.needsFoodRecommendations, weekRange: args.foodPlanWeekRange, planDetailId });
   const family = useFamilyQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsActivityLogs });
   const ai = useAiQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsAiConversations });
@@ -44,6 +74,7 @@ export function useAppWorkspaceQueries(args: { navigationState: AppNavigationSta
         .map((query) => query.refetch()),
     ),
     ...shell, ...ingredients, ...eat, ...foodPlan, ...family, ...ai, ...home, isShellBootLoading, isBootLoading,
+    eatTaskFoods, eatTaskRecipes, eatTaskFoodsQuery, eatTaskRecipesQuery,
     members: shell.membersQuery.data ?? [], ingredients: ingredients.ingredientsQuery.data ?? [], inventoryItems: ingredients.inventoryQuery.data ?? [], inventoryStates: ingredients.inventoryStatesQuery.data ?? [], shoppingItems: ingredients.shoppingQuery.data ?? [], inventoryOperations: ingredients.inventoryOperationsQuery.data ?? [], recipes: eat.recipesQuery.data ?? [], recipeDiscovery: eat.recipeDiscoveryQuery.data ?? null, recipeStats: eat.recipeStatsQuery.data ?? null, foodPlanItems: foodPlan.foodPlanQuery.data ?? [], foodPlanDetail: foodPlan.foodPlanDetailQuery.data ?? null, foodScenes: foodPlan.foodScenesQuery.data ?? [], foods: eat.foodsQuery.data ?? [], foodRecommendations: foodPlan.foodRecommendationsQuery.data ?? null, mealLogs: eat.mealLogsQuery.data ?? [], mealInsights: eat.mealInsightsQuery.data ?? [], activeMealRecordOperations: home.activeMealRecordOperationsQuery.data ?? [], aiConversations: ai.aiConversationsQuery.data ?? [], family: shell.familyQuery.data,
   };
 }

@@ -5,14 +5,36 @@ import { queryKeys } from '../../api/queryKeys';
 import type { Food } from '../../api/types/food';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
 
+export function useArchivedFoodLibrary(enabled: boolean) {
+  const foodsWithArchivedQuery = useQuery({
+    queryKey: queryKeys.foodsWithArchived,
+    queryFn: () => api.getFoods({ include_archived: true }),
+    enabled,
+  });
+  const recipesWithArchivedQuery = useQuery({
+    queryKey: queryKeys.recipesWithArchived,
+    queryFn: () => api.getRecipes({ include_archived: true }),
+    enabled,
+  });
+  const retry = useCallback(() => {
+    if (foodsWithArchivedQuery.isError) void foodsWithArchivedQuery.refetch();
+    if (recipesWithArchivedQuery.isError) void recipesWithArchivedQuery.refetch();
+  }, [foodsWithArchivedQuery, recipesWithArchivedQuery]);
+  return {
+    foodsWithArchived: enabled ? foodsWithArchivedQuery.data ?? null : null,
+    recipesWithArchived: enabled ? recipesWithArchivedQuery.data ?? null : null,
+    isRecipesLoading: enabled && recipesWithArchivedQuery.isPending,
+    isError: enabled && (foodsWithArchivedQuery.isError || recipesWithArchivedQuery.isError),
+    retry,
+  };
+}
+
 export function useFoodWorkspaceSearch(search: string, includeArchived = false) {
   const normalizedSearch = search.trim();
   const composition = useSearchCompositionState();
   const debouncedSearch = useDebouncedSearchValue(search, { isComposing: composition.isComposing });
   const query = useQuery({
-    queryKey: includeArchived
-      ? [...queryKeys.foodSearch(debouncedSearch), 'with-archived']
-      : queryKeys.foodSearch(debouncedSearch),
+    queryKey: queryKeys.foodSearch(debouncedSearch, includeArchived),
     queryFn: () =>
       api.getFoods({
         q: debouncedSearch,
@@ -24,22 +46,30 @@ export function useFoodWorkspaceSearch(search: string, includeArchived = false) 
   });
   const [appliedSearch, setAppliedSearch] = useState('');
   const [appliedResults, setAppliedResults] = useState<Food[]>([]);
+  const [appliedIncludeArchived, setAppliedIncludeArchived] = useState(false);
 
   useEffect(() => {
     if (!normalizedSearch) {
       setAppliedSearch('');
       setAppliedResults([]);
+      setAppliedIncludeArchived(includeArchived);
       return;
     }
     if (debouncedSearch && !query.isPlaceholderData && query.data) {
       setAppliedSearch(debouncedSearch);
       setAppliedResults(query.data);
+      setAppliedIncludeArchived(includeArchived);
     }
-  }, [debouncedSearch, normalizedSearch, query.data, query.isPlaceholderData]);
+  }, [debouncedSearch, includeArchived, normalizedSearch, query.data, query.isPlaceholderData]);
+
+  const visibleAppliedResults = useMemo(
+    () => (includeArchived ? appliedResults : appliedResults.filter((food) => !food.archived_at)),
+    [appliedResults, includeArchived],
+  );
 
   const matchedFoodIds = useMemo(
-    () => (appliedSearch ? Array.from(new Set(appliedResults.map((food) => food.id))) : []),
-    [appliedResults, appliedSearch],
+    () => (appliedSearch ? Array.from(new Set(visibleAppliedResults.map((food) => food.id))) : []),
+    [visibleAppliedResults, appliedSearch],
   );
 
   const hasCurrentSearchError = Boolean(
@@ -57,9 +87,9 @@ export function useFoodWorkspaceSearch(search: string, includeArchived = false) 
 
   return {
     appliedSearch,
-    appliedResults,
+    appliedResults: visibleAppliedResults,
     matchedFoodIds,
-    searchAwareFoods: appliedSearch ? appliedResults : null,
+    searchAwareFoods: appliedSearch ? visibleAppliedResults : null,
     composition: {
       onCompositionStart: composition.onCompositionStart,
       onCompositionEnd: composition.onCompositionEnd,
@@ -67,7 +97,7 @@ export function useFoodWorkspaceSearch(search: string, includeArchived = false) 
     isFetching: Boolean(normalizedSearch)
       && !composition.isComposing
       && !hasCurrentSearchError
-      && (appliedSearch !== normalizedSearch || query.isFetching),
+      && (appliedSearch !== normalizedSearch || appliedIncludeArchived !== includeArchived || query.isFetching),
     isError: hasCurrentSearchError,
     errorMessage,
     retry,

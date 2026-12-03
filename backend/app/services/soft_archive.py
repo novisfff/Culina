@@ -354,20 +354,20 @@ def restore_ingredient(
         entity_id=ingredient.id,
         summary=f"恢复食材 {ingredient.name}",
     )
-    clear_search_document_deletion_fence(
+    if not clear_search_document_deletion_fence(
         db,
         family_id=family_id,
         entity_type="ingredient",
         entity_id=ingredient.id,
-    )
-    enqueue_search_index_job(
-        db,
-        family_id=family_id,
-        user_id=actor_user_id,
-        entity_type="ingredient",
-        entity_id=ingredient.id,
-        target_name=ingredient.name,
-    )
+    ):
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=actor_user_id,
+            entity_type="ingredient",
+            entity_id=ingredient.id,
+            target_name=ingredient.name,
+        )
     return ingredient
 
 
@@ -502,20 +502,20 @@ def restore_food(
         entity_id=food.id,
         summary=f"恢复食物 {food.name}",
     )
-    clear_search_document_deletion_fence(
+    if not clear_search_document_deletion_fence(
         db,
         family_id=family_id,
         entity_type="food",
         entity_id=food.id,
-    )
-    enqueue_search_index_job(
-        db,
-        family_id=family_id,
-        user_id=actor_user_id,
-        entity_type="food",
-        entity_id=food.id,
-        target_name=food.name,
-    )
+    ):
+        enqueue_search_index_job(
+            db,
+            family_id=family_id,
+            user_id=actor_user_id,
+            entity_type="food",
+            entity_id=food.id,
+            target_name=food.name,
+        )
     return food
 
 
@@ -686,33 +686,33 @@ def restore_recipe(
         entity_id=recipe.id,
         summary=f"恢复菜谱 {recipe.title}",
     )
-    clear_search_document_deletion_fence(
+    if not clear_search_document_deletion_fence(
         db,
         family_id=family_id,
         entity_type="recipe",
         entity_id=recipe.id,
-    )
-    enqueue_search_index_job(
-        db,
-        family_id=family_id,
-        user_id=actor_user_id,
-        entity_type="recipe",
-        entity_id=recipe.id,
-        target_name=recipe.title,
-    )
-    for food in linked_foods:
-        clear_search_document_deletion_fence(
-            db,
-            family_id=family_id,
-            entity_type="food",
-            entity_id=food.id,
-        )
+    ):
         enqueue_search_index_job(
             db,
             family_id=family_id,
             user_id=actor_user_id,
+            entity_type="recipe",
+            entity_id=recipe.id,
+            target_name=recipe.title,
+        )
+    for food in linked_foods:
+        if not clear_search_document_deletion_fence(
+            db,
+            family_id=family_id,
             entity_type="food",
             entity_id=food.id,
-            target_name=food.name,
-        )
+        ):
+            enqueue_search_index_job(
+                db,
+                family_id=family_id,
+                user_id=actor_user_id,
+                entity_type="food",
+                entity_id=food.id,
+                target_name=food.name,
+            )
     return recipe

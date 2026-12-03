@@ -151,6 +151,7 @@ def search_exact_name_documents(
         if scope == "ingredient":
             stmt = select(Ingredient.id).where(
                 Ingredient.family_id == family_id,
+                Ingredient.archived_at.is_(None),
                 func.lower(func.trim(Ingredient.name)) == normalized_query,
             )
             if allowed_ids is not None:
@@ -169,6 +170,7 @@ def search_exact_name_documents(
         elif scope == "food":
             stmt = select(Food.id).where(
                 Food.family_id == family_id,
+                Food.archived_at.is_(None),
                 func.lower(func.trim(Food.name)) == normalized_query,
             )
             if allowed_ids is not None:
@@ -187,6 +189,7 @@ def search_exact_name_documents(
         elif scope == "recipe":
             stmt = select(Recipe.id).where(
                 Recipe.family_id == family_id,
+                Recipe.archived_at.is_(None),
                 func.lower(func.trim(Recipe.title)) == normalized_query,
             )
             if allowed_ids is not None:

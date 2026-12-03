@@ -19,6 +19,22 @@ type Args = {
   includeArchived?: boolean;
 };
 
+export function useArchivedIngredients(enabled: boolean) {
+  const query = useQuery({
+    queryKey: queryKeys.ingredientsWithArchived,
+    queryFn: () => api.getIngredients({ include_archived: true }),
+    enabled,
+  });
+  return {
+    data: enabled ? query.data ?? null : null,
+    isLoading: enabled && query.isPending,
+    isError: enabled && query.isError,
+    retry: () => {
+      void query.refetch();
+    },
+  };
+}
+
 export function useIngredientWorkspaceSearch(args: Args) {
   const includeArchived = Boolean(args.includeArchived);
   const normalizedCatalogSearch = args.catalogSearch.trim();
@@ -28,9 +44,7 @@ export function useIngredientWorkspaceSearch(args: Args) {
   const inventorySearchValue = useDebouncedSearchValue(args.inventorySearch, { isComposing: inventorySearchComposition.isComposing });
   const catalogSearchValue = useDebouncedSearchValue(args.catalogSearch, { isComposing: catalogSearchComposition.isComposing });
   const catalogSearchQuery = useQuery({
-    queryKey: includeArchived
-      ? [...queryKeys.ingredientSearch(catalogSearchValue), 'with-archived']
-      : queryKeys.ingredientSearch(catalogSearchValue),
+    queryKey: queryKeys.ingredientSearch(catalogSearchValue, includeArchived),
     queryFn: () =>
       api.getIngredients({
         q: catalogSearchValue,
@@ -53,19 +67,22 @@ export function useIngredientWorkspaceSearch(args: Args) {
   });
   const [appliedCatalogSearch, setAppliedCatalogSearch] = useState('');
   const [appliedCatalogResults, setAppliedCatalogResults] = useState<Ingredient[]>([]);
+  const [appliedCatalogIncludeArchived, setAppliedCatalogIncludeArchived] = useState(false);
   const [appliedInventorySearch, setAppliedInventorySearch] = useState('');
   const [appliedInventoryResults, setAppliedInventoryResults] = useState<InventoryItem[]>([]);
   useEffect(() => {
     if (!normalizedCatalogSearch) {
       setAppliedCatalogSearch('');
       setAppliedCatalogResults([]);
+      setAppliedCatalogIncludeArchived(includeArchived);
       return;
     }
     if (catalogSearchValue && !catalogSearchQuery.isPlaceholderData && catalogSearchQuery.data) {
       setAppliedCatalogSearch(catalogSearchValue);
       setAppliedCatalogResults(catalogSearchQuery.data);
+      setAppliedCatalogIncludeArchived(includeArchived);
     }
-  }, [catalogSearchQuery.data, catalogSearchQuery.isPlaceholderData, catalogSearchValue, normalizedCatalogSearch]);
+  }, [catalogSearchQuery.data, catalogSearchQuery.isPlaceholderData, catalogSearchValue, includeArchived, normalizedCatalogSearch]);
   useEffect(() => {
     if (!normalizedInventorySearch) {
       setAppliedInventorySearch('');
@@ -84,7 +101,14 @@ export function useIngredientWorkspaceSearch(args: Args) {
         : [],
     [appliedInventoryResults, appliedInventorySearch],
   );
-  const catalogSearchMatchedIngredientIds = useMemo(() => appliedCatalogSearch ? Array.from(new Set(appliedCatalogResults.map((item) => item.id))) : [], [appliedCatalogResults, appliedCatalogSearch]);
+  const visibleAppliedCatalogResults = useMemo(
+    () => (includeArchived ? appliedCatalogResults : appliedCatalogResults.filter((item) => !item.archived_at)),
+    [appliedCatalogResults, includeArchived],
+  );
+  const catalogSearchMatchedIngredientIds = useMemo(
+    () => (appliedCatalogSearch ? Array.from(new Set(visibleAppliedCatalogResults.map((item) => item.id))) : []),
+    [visibleAppliedCatalogResults, appliedCatalogSearch],
+  );
   const unifiedInventoryItems: InventoryOverviewItem[] = inventoryOverviewQuery.data?.items ?? [];
   const entryFilterBaseUnifiedInventoryItems = useMemo(() => filterUnifiedInventoryItems(unifiedInventoryItems, { source: args.inventorySourceFilter, entry: 'all', quick: args.inventoryQuickFilter, storage: args.inventoryStorageFocus, search: appliedInventorySearch }), [appliedInventorySearch, args.inventoryQuickFilter, args.inventorySourceFilter, args.inventoryStorageFocus, unifiedInventoryItems]);
   const filteredUnifiedInventoryItems = useMemo(() => filterUnifiedInventoryItems(entryFilterBaseUnifiedInventoryItems, { source: args.inventorySourceFilter, entry: args.inventoryEntryFilter, quick: args.inventoryQuickFilter, storage: args.inventoryStorageFocus, search: appliedInventorySearch }), [appliedInventorySearch, entryFilterBaseUnifiedInventoryItems, args.inventoryEntryFilter, args.inventoryQuickFilter, args.inventorySourceFilter, args.inventoryStorageFocus]);
@@ -97,7 +121,7 @@ export function useIngredientWorkspaceSearch(args: Args) {
     appliedCatalogSearch, appliedInventorySearch, catalogSearchMatchedIngredientIds, inventorySearchMatchedIngredientIds,
     unifiedInventoryItems, entryFilterBaseUnifiedInventoryItems,
     filteredUnifiedInventoryItems, unifiedInventoryGroups, unifiedInventorySummary, unifiedInventoryEntrySummary, mobileFoodStockItems,
-    isCatalogSearchFetching: Boolean(normalizedCatalogSearch) && !catalogSearchComposition.isComposing && (appliedCatalogSearch !== normalizedCatalogSearch || catalogSearchQuery.isFetching),
+    isCatalogSearchFetching: Boolean(normalizedCatalogSearch) && !catalogSearchComposition.isComposing && (appliedCatalogSearch !== normalizedCatalogSearch || appliedCatalogIncludeArchived !== includeArchived || catalogSearchQuery.isFetching),
     isInventorySearchFetching: Boolean(normalizedInventorySearch) && !inventorySearchComposition.isComposing && (appliedInventorySearch !== normalizedInventorySearch || inventorySearchQuery.isFetching),
   };
 }

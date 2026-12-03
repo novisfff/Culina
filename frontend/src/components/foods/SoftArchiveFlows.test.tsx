@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Food, Ingredient, Recipe } from '../../api/types';
 import { ApiError } from '../../api/request';
 import { FoodDetailDrawer } from './FoodDetailDrawer';
+import { buildFoodWorkspaceData } from './useFoodWorkspaceData';
 import { IngredientDetailView } from '../ingredients/IngredientDetailView';
 import { buildIngredientSummaries } from '../ingredients/workspaceModel';
 import { RecipeDetailView } from '../recipes/RecipeDetailView';
@@ -133,16 +134,53 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('该食物仍有待完成菜单计划，无法归档');
     });
+    expect(screen.getByRole('alert')).toHaveClass('food-detail-archive-error');
     expect(onArchive).toHaveBeenCalledTimes(1);
 
-    rerender(<FoodDetailDrawer {...baseProps} food={makeFood({ archived_at: '2026-07-02T08:00:00Z' })} />);
+    rerender(
+      <FoodDetailDrawer
+        {...baseProps}
+        food={makeFood({ type: 'selfMade', recipe_id: 'rec-1', archived_at: '2026-07-02T08:00:00Z' })}
+        normalizedType="selfMade"
+        onRestore={undefined}
+        isRestoreLoading
+      />,
+    );
     expect(screen.getAllByText('已归档').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '加入餐食计划' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '查看关联做法' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '加载关联做法中…' })).toBeDisabled();
 
+    rerender(<FoodDetailDrawer {...baseProps} food={makeFood({ archived_at: '2026-07-02T08:00:00Z' })} />);
     fireEvent.click(screen.getByRole('button', { name: '恢复食物' }));
     await waitFor(() => {
       expect(onRestore).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('excludes archived foods from repeatFoods, repeatFoodCount, and needsInfo lens while updating resetKey', () => {
+    const activeFood = makeFood({ id: 'food-active', name: '红烧肉', favorite: true, archived_at: null });
+    const archivedFav = makeFood({ id: 'food-arch', name: '归档甜点', favorite: true, archived_at: '2026-07-02T08:00:00Z', category: '', source_name: '', suitable_meal_types: [] });
+    const result = buildFoodWorkspaceData({
+      foods: [activeFood, archivedFav],
+      searchAwareFoods: [activeFood, archivedFav],
+      recipes: [],
+      ingredients: [],
+      inventoryItems: [],
+      mealLogs: [],
+      appliedFoodSearch: '',
+      matchedFoodIds: [],
+      typeFilter: 'all',
+      mealFilter: 'all',
+      lensFilter: 'needsInfo',
+      sceneFilter: 'all',
+      governanceIssueFilter: 'all',
+      showArchived: true,
+    });
+    expect(result.repeatFoodCount).toBe(1);
+    expect(result.repeatFoods.map((item) => item.food.id)).toEqual(['food-active']);
+    expect(result.filteredFoods.map((item) => item.id)).not.toContain('food-arch');
+    expect(result.foodCardResetKey).toContain('archived');
   });
 
   it('confirms ingredient archive, surfaces 409 error, and supports restoring archived ingredient', async () => {
@@ -185,6 +223,7 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('该食材仍有可用库存，无法归档');
     });
+    expect(screen.getByRole('alert')).toHaveClass('ingredient-detail-archive-error');
 
     rerender(
       <IngredientDetailView

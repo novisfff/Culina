@@ -16,7 +16,7 @@ from alembic.operations import Operations
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import create_engine
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.pool import NullPool, StaticPool
 
 
@@ -469,6 +469,18 @@ def test_sqlite_m2_05a_upgrade_sanitizes_enforces_constraints_and_fails_closed_d
         with pytest.raises(IntegrityError):
             with conn.begin_nested():
                 conn.execute(
+                    sa.text("UPDATE meal_log_foods SET servings = 'not-a-number' WHERE id = 'mlf-1'")
+                )
+
+        with pytest.raises(IntegrityError):
+            with conn.begin_nested():
+                conn.execute(
+                    sa.text("UPDATE shopping_list_items SET quantity = 'not-a-number' WHERE id = 'shop-dirty'")
+                )
+
+        with pytest.raises(IntegrityError):
+            with conn.begin_nested():
+                conn.execute(
                     sa.text(
                         "UPDATE shopping_list_items SET ingredient_id = 'ing-m205a', food_id = 'food-m205a' "
                         "WHERE id = 'shop-dirty'"
@@ -487,10 +499,21 @@ def test_sqlite_m2_05a_upgrade_sanitizes_enforces_constraints_and_fails_closed_d
             conn.execute(sa.text("UPDATE users SET must_change_password = 1 WHERE id = 'user-dup-1'"))
             with pytest.raises(RuntimeError, match="must_change_password=TRUE"):
                 migration.downgrade()
+            conn.execute(sa.text("UPDATE users SET must_change_password = 2 WHERE id = 'user-dup-1'"))
+            with pytest.raises(RuntimeError, match="must_change_password=TRUE"):
+                migration.downgrade()
             conn.execute(sa.text("UPDATE users SET must_change_password = 0 WHERE id = 'user-dup-1'"))
 
             conn.execute(
                 sa.text("UPDATE memberships SET food_avoidances = '[\"香菜\"]' WHERE id = 'mem-active-member'")
+            )
+            with pytest.raises(RuntimeError, match="memberships.food_avoidances"):
+                migration.downgrade()
+            conn.execute(
+                sa.text(
+                    "UPDATE memberships SET food_avoidances = '{\"allergens\":[\"peanuts\"]}' "
+                    "WHERE id = 'mem-active-member'"
+                )
             )
             with pytest.raises(RuntimeError, match="memberships.food_avoidances"):
                 migration.downgrade()
@@ -514,6 +537,75 @@ def test_sqlite_m2_05a_upgrade_sanitizes_enforces_constraints_and_fails_closed_d
         for table_name in ("foods", "ingredients", "recipes"):
             assert "archived_at" not in {c["name"] for c in insp.get_columns(table_name)}
         assert "ix_meal_log_foods_log_food" in {idx["name"] for idx in insp.get_indexes("meal_log_foods")}
+
+
+def test_sqlite_m2_05a_sanitizes_nonnumeric_text_and_preflights_servings_overflow() -> None:
+    migration = _load_migration_module()
+
+    # Part A: non-numeric text in SQLite servings & shopping quantity is sanitized cleanly
+    engine_text = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    with engine_text.begin() as conn:
+        _create_m6b7_sqlite_tables(conn)
+        now = datetime(2026, 7, 1, 8, 0, tzinfo=UTC)
+        conn.execute(sa.text("INSERT INTO families (id, name) VALUES ('fam-txt', '家庭')"))
+        conn.execute(sa.text("INSERT INTO foods (id, family_id, name) VALUES ('food-txt', 'fam-txt', '菜')"))
+        conn.execute(sa.text("INSERT INTO meal_logs (id, family_id, date) VALUES ('meal-txt', 'fam-txt', :d)"), {"d": date(2026, 7, 1)})
+        conn.execute(
+            sa.text(
+                "INSERT INTO meal_log_foods (id, meal_log_id, food_id, servings, rating, note, created_at) VALUES "
+                "('mlf-t1', 'meal-txt', 'food-txt', 'not-a-number', 'bad-rating', '', :t), "
+                "('mlf-t2', 'meal-txt', 'food-txt', 1.50, 4.0, '', :t)"
+            ),
+            {"t": now},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO shopping_list_items (id, family_id, ingredient_id, food_id, title, quantity, unit, done, updated_at) "
+                "VALUES ('shop-txt', 'fam-txt', NULL, NULL, '纸巾', 'not-a-number', '包', 0, :t)"
+            ),
+            {"t": now},
+        )
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            migration.upgrade()
+        mlf_row = conn.execute(sa.text("SELECT servings, rating FROM meal_log_foods WHERE id = 'mlf-t1'")).mappings().one()
+        assert Decimal(str(mlf_row["servings"])) == Decimal("2.50")
+        assert Decimal(str(mlf_row["rating"])) == Decimal("4.0")
+        shop_qty = conn.execute(sa.text("SELECT quantity FROM shopping_list_items WHERE id = 'shop-txt'")).scalar_one()
+        assert Decimal(str(shop_qty)) == Decimal("1.00")
+
+    # Part B: duplicate meal_log_foods whose merged servings exceed DECIMAL(10,2) fail closed before any mutation
+    engine_overflow = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    with engine_overflow.begin() as conn:
+        _create_m6b7_sqlite_tables(conn)
+        now = datetime(2026, 7, 1, 8, 0, tzinfo=UTC)
+        conn.execute(sa.text("INSERT INTO families (id, name) VALUES ('fam-ovf', '家庭')"))
+        conn.execute(sa.text("INSERT INTO foods (id, family_id, name) VALUES ('food-ovf', 'fam-ovf', '菜')"))
+        conn.execute(sa.text("INSERT INTO meal_logs (id, family_id, date) VALUES ('meal-ovf', 'fam-ovf', :d)"), {"d": date(2026, 7, 1)})
+        conn.execute(
+            sa.text(
+                "INSERT INTO meal_log_foods (id, meal_log_id, food_id, servings, rating, note, created_at) VALUES "
+                "('mlf-o1', 'meal-ovf', 'food-ovf', 60000000.00, NULL, '', :t), "
+                "('mlf-o2', 'meal-ovf', 'food-ovf', 60000000.00, NULL, '', :t)"
+            ),
+            {"t": now},
+        )
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            with pytest.raises(RuntimeError, match="meal-ovf.*food-ovf.*DECIMAL"):
+                migration.upgrade()
+        count = conn.execute(sa.text("SELECT COUNT(*) FROM meal_log_foods")).scalar_one()
+        assert count == 2
 
 
 @pytest.mark.mysql
@@ -576,25 +668,77 @@ def test_mysql_alembic_m2_05a_upgrade_dedup_constraints_and_downgrade() -> None:
                 assert shop["food_id"] is None
                 assert Decimal(str(shop["quantity"])) == Decimal("1.00")
 
-                # Enforce MySQL 8.4 CHECK & UNIQUE constraints
-                with pytest.raises(IntegrityError):
+                # Enforce MySQL 8.4 CHECK, functional XOR index & UNIQUE constraints
+                with pytest.raises((IntegrityError, OperationalError)):
                     with conn.begin_nested():
                         conn.execute(
                             sa.text(
                                 "UPDATE shopping_list_items SET food_id = 'food-m205a' WHERE id = 'shop-dirty'"
                             )
                         )
-                with pytest.raises(IntegrityError):
+                with pytest.raises((IntegrityError, OperationalError)):
                     with conn.begin_nested():
                         conn.execute(
                             sa.text("UPDATE meal_log_foods SET servings = 0 WHERE id = 'mlf-1'")
                         )
-                with pytest.raises(IntegrityError):
+                with pytest.raises((IntegrityError, OperationalError)):
                     with conn.begin_nested():
                         conn.execute(
                             sa.text("UPDATE meal_log_foods SET rating = 0.0 WHERE id = 'mlf-1'")
                         )
 
+                # Verify activity_logs.action accepts 7-char 'ARCHIVE' and 6-char 'DELETE' on MySQL 8.4
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO activity_logs (
+                            id, family_id, actor_id, action, entity_type, entity_id, summary, created_at
+                        ) VALUES
+                            ('act-arch-1', 'fam-m205a', 'user-dup-1', 'ARCHIVE', 'Food', 'food-m205a', '归档食物', NOW()),
+                            ('act-del-1', 'fam-m205a', 'user-dup-1', 'DELETE', 'Food', 'food-m205a', '删除食物', NOW())
+                        """
+                    )
+                )
+                # Verify ON DELETE SET NULL on shopping_list_items still works with XOR functional index
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO ingredients (
+                            id, family_id, name, category, default_unit, unit_conversions,
+                            quantity_tracking_mode, default_storage, default_expiry_mode,
+                            notes, row_version, created_at, updated_at
+                        ) VALUES (
+                            'ing-setnull', 'fam-m205a', '临时葱', '蔬菜', '根', JSON_ARRAY(),
+                            'TRACK_QUANTITY', '常温', 'NONE', '', 1, NOW(), NOW()
+                        )
+                        """
+                    )
+                )
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO shopping_list_items (
+                            id, family_id, ingredient_id, food_id, title, quantity, unit,
+                            quantity_mode, reason, done, row_version, created_at, updated_at
+                        ) VALUES (
+                            'shop-setnull', 'fam-m205a', 'ing-setnull', NULL, '临时葱', 2.00, '根',
+                            'TRACK_QUANTITY', '', 0, 1, NOW(), NOW()
+                        )
+                        """
+                    )
+                )
+                conn.execute(sa.text("DELETE FROM ingredients WHERE id = 'ing-setnull'"))
+                null_check = conn.execute(
+                    sa.text("SELECT ingredient_id FROM shopping_list_items WHERE id = 'shop-setnull'")
+                ).scalar_one()
+                assert null_check is None
+
+                # Fail-closed downgrade check with ARCHIVE/DELETE activity logs
+            with pytest.raises(RuntimeError, match="activity_logs contains delete/archive"):
+                command.downgrade(alembic_cfg, "n7c8d9e0f1a2")
+
+            with engine.begin() as conn:
+                conn.execute(sa.text("DELETE FROM activity_logs WHERE id IN ('act-arch-1', 'act-del-1')"))
                 # Fail-closed downgrade check with archived row
                 conn.execute(
                     sa.text("UPDATE foods SET archived_at = NOW() WHERE id = 'food-m205a'")
