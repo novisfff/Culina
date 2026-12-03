@@ -154,7 +154,11 @@ class ProgressiveDraftPublisher:
                     for part in message.parts or []
                     if isinstance(part, dict) and str(part.get("id") or "") in part_ids
                 )
-            _update_published_outcome(draft, outcome)
+            _update_published_outcome(
+                draft,
+                outcome,
+                source_tool_call_id=str(draft_payload.get("source_tool_call_id") or "") or None,
+            )
             self.db.flush()
             checkpoint_status = WAITING_APPROVAL if outcome.status == "waiting_approval" else outcome.status
             if not self.commit_stream_checkpoint(state, run_status=checkpoint_status):
@@ -277,9 +281,16 @@ class ProgressiveDraftPublisher:
                 )
 
 
-def _update_published_outcome(draft: Any, outcome: DraftRouteOutcome) -> None:
+def _update_published_outcome(
+    draft: Any,
+    outcome: DraftRouteOutcome,
+    *,
+    source_tool_call_id: str | None = None,
+) -> None:
     metadata = dict(draft.ai_metadata or {})
     stored = dict(metadata.get("routeOutcome") or {})
     stored["publishedPartIds"] = list(outcome.published_part_ids)
     metadata["routeOutcome"] = stored
+    if source_tool_call_id:
+        metadata["sourceToolCallId"] = source_tool_call_id
     draft.ai_metadata = metadata

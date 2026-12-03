@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Food, FoodPlanItem, MealType } from '../../api/types';
 import type { FoodPlanDetailFormState } from '../../components/foods/FoodPlanDetailModal';
-import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
+import { getActionGroupTargetKey, type InventoryActionGroup } from '../inventory/inventoryActionModel';
 import { todayKey } from '../../lib/ui';
 import { advanceRecommendationCursor } from './homeDashboardModel';
 import { resolveFoodPlanDate } from '../../components/foods/foodPlanDateOptions';
@@ -17,6 +17,7 @@ export type HomeActionCompletionSummary = {
   message: string;
   secondaryActionLabel?: string;
   secondaryActionIngredientId?: string;
+  secondaryActionFoodId?: string;
 };
 
 export type ActionDialogConflictState = 'none' | 'review_again';
@@ -101,8 +102,12 @@ export function useHomeDashboardState(input: {
   const [selectedActionGroupId, setSelectedActionGroupId] = useState<string | null>(null);
   const [completionSummary, setCompletionSummary] = useState<HomeActionCompletionSummary | null>(null);
   const [completedIngredientId, setCompletedIngredientId] = useState<string | null>(null);
+  const [completedTargetKey, setCompletedTargetKey] = useState<string | null>(null);
+  const [allowContinueSameTarget, setAllowContinueSameTarget] = useState(false);
   const [nextGroupId, setNextGroupId] = useState<string | null>(null);
   const [groupsKeyAtCompletion, setGroupsKeyAtCompletion] = useState<string | null>(null);
+  const [initialGroupsKeyAtCompletion, setInitialGroupsKeyAtCompletion] = useState<string | null>(null);
+  const [awaitingRefreshAfterCompletion, setAwaitingRefreshAfterCompletion] = useState(false);
   const [actionDialogBusy, setActionDialogBusy] = useState(false);
   const [actionDialogError, setActionDialogError] = useState<string | null>(null);
   const [actionDialogConflict, setActionDialogConflict] = useState<ActionDialogConflictState>('none');
@@ -127,18 +132,58 @@ export function useHomeDashboardState(input: {
     setMobileRecommendationCursor(0);
   }, [input.recommendationIdSignature]);
 
+  function selectNextAfterCompletion(
+    groups: InventoryActionGroup[],
+    targetKey: string,
+    includeSameTarget: boolean,
+  ): InventoryActionGroup | null {
+    if (includeSameTarget) {
+      const remainingSameTarget = groups.find(
+        (group) => group.kind === 'expiry' && getActionGroupTargetKey(group) === targetKey,
+      );
+      if (remainingSameTarget) {
+        return remainingSameTarget;
+      }
+    }
+    return groups.find((group) => getActionGroupTargetKey(group) !== targetKey) ?? null;
+  }
+
   useEffect(() => {
-    if (!completedIngredientId || groupsKeyAtCompletion === null) {
+    if (!completedTargetKey || groupsKeyAtCompletion === null) {
       return;
     }
-    // Offer next only after query invalidation produces a refreshed projection.
-    if (groupsKey === groupsKeyAtCompletion) {
-      setNextGroupId(null);
+    if (awaitingRefreshAfterCompletion) {
+      // Offer next only after query invalidation produces a refreshed projection.
+      if (groupsKey === groupsKeyAtCompletion) {
+        setNextGroupId(null);
+        return;
+      }
+      setAwaitingRefreshAfterCompletion(false);
+      setGroupsKeyAtCompletion(groupsKey);
+      setInitialGroupsKeyAtCompletion(groupsKey);
+      const next = selectNextAfterCompletion(eligibleGroups, completedTargetKey, allowContinueSameTarget);
+      setNextGroupId(next?.id ?? null);
       return;
     }
-    const next = eligibleGroups.find((group) => group.ingredientId !== completedIngredientId) ?? null;
+    // Already computed nextGroupId from refreshedGroups: preserve it when React Query's
+    // current groupsKey matches either the refreshed projection or the pre-refetch render.
+    // Recompute only if a subsequent projection change arrives.
+    if (groupsKey === groupsKeyAtCompletion || groupsKey === initialGroupsKeyAtCompletion) {
+      return;
+    }
+    setGroupsKeyAtCompletion(groupsKey);
+    setInitialGroupsKeyAtCompletion(groupsKey);
+    const next = selectNextAfterCompletion(eligibleGroups, completedTargetKey, allowContinueSameTarget);
     setNextGroupId(next?.id ?? null);
-  }, [completedIngredientId, eligibleGroups, groupsKey, groupsKeyAtCompletion]);
+  }, [
+    allowContinueSameTarget,
+    awaitingRefreshAfterCompletion,
+    completedTargetKey,
+    eligibleGroups,
+    groupsKey,
+    groupsKeyAtCompletion,
+    initialGroupsKeyAtCompletion,
+  ]);
 
   function openActionGroup(groupId: string) {
     setSelectedActionGroupId(groupId);
@@ -156,25 +201,38 @@ export function useHomeDashboardState(input: {
 
   function completeActionGroup(args: {
     ingredientId: string;
+    targetKey?: string;
+    allowContinueSameTarget?: boolean;
     summary: HomeActionCompletionSummary;
     /** When provided, compute next immediately from the post-mutation projection. */
     refreshedGroups?: InventoryActionGroup[];
   }) {
+    const resolvedTargetKey = args.targetKey ?? `ingredient:${args.ingredientId}`;
+    const shouldContinueSameTarget = Boolean(args.allowContinueSameTarget);
     setSelectedActionGroupId(null);
     setActionDialogBusy(false);
     setActionDialogError(null);
     setActionDialogConflict('none');
-    setCompletedIngredientId(args.ingredientId);
+    setCompletedIngredientId(args.ingredientId || null);
+    setCompletedTargetKey(resolvedTargetKey);
+    setAllowContinueSameTarget(shouldContinueSameTarget);
     setCompletionSummary(args.summary);
     if (args.refreshedGroups) {
       const refreshedKey = groupsKeyOf(args.refreshedGroups);
+      setAwaitingRefreshAfterCompletion(false);
       setGroupsKeyAtCompletion(refreshedKey);
-      const next =
-        args.refreshedGroups.find((group) => group.ingredientId !== args.ingredientId) ?? null;
+      setInitialGroupsKeyAtCompletion(groupsKey);
+      const next = selectNextAfterCompletion(
+        args.refreshedGroups,
+        resolvedTargetKey,
+        shouldContinueSameTarget,
+      );
       setNextGroupId(next?.id ?? null);
       return;
     }
+    setAwaitingRefreshAfterCompletion(true);
     setGroupsKeyAtCompletion(groupsKey);
+    setInitialGroupsKeyAtCompletion(groupsKey);
     // nextGroupId is chosen only after query invalidation produces a refreshed projection.
     setNextGroupId(null);
   }
@@ -191,7 +249,11 @@ export function useHomeDashboardState(input: {
     const group = eligibleGroups.find((item) => item.id === nextGroupId) ?? null;
     setCompletionSummary(null);
     setCompletedIngredientId(null);
+    setCompletedTargetKey(null);
+    setAllowContinueSameTarget(false);
+    setAwaitingRefreshAfterCompletion(false);
     setGroupsKeyAtCompletion(null);
+    setInitialGroupsKeyAtCompletion(null);
     setNextGroupId(null);
     setActionDialogBusy(false);
     setActionDialogError(null);
@@ -208,7 +270,11 @@ export function useHomeDashboardState(input: {
   function dismissCompletionSummary() {
     setCompletionSummary(null);
     setCompletedIngredientId(null);
+    setCompletedTargetKey(null);
+    setAllowContinueSameTarget(false);
+    setAwaitingRefreshAfterCompletion(false);
     setGroupsKeyAtCompletion(null);
+    setInitialGroupsKeyAtCompletion(null);
     setNextGroupId(null);
   }
 
@@ -296,6 +362,7 @@ export function useHomeDashboardState(input: {
     setSelectedActionGroupId,
     completionSummary,
     completedIngredientId,
+    completedTargetKey,
     nextGroupId,
     actionDialogBusy,
     actionDialogError,

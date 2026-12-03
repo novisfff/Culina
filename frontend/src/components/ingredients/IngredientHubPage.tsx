@@ -7,7 +7,7 @@ import type {
   RefObject,
   SetStateAction,
 } from 'react';
-import type { InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/types';
 import type { OverlayLayerProps } from './IngredientWorkspaceOverlayTypes';
 import { IngredientHubView } from './IngredientHubView';
 import { IngredientMobileView } from './IngredientMobileView';
@@ -31,6 +31,7 @@ import type {
   ShoppingOverviewViewModel,
   StorageGroupViewModel,
 } from './workspaceModel';
+import type { ActionNeededCatalogItem } from './useIngredientWorkspaceData';
 import type {
   CatalogStatusFilter,
   InventoryQuickFilter,
@@ -115,7 +116,12 @@ export type IngredientHubPageProps = {
   setMobileInventoryEntryFilter: (value: InventoryEntryFilter) => void;
   mobileStorageFocus: InventoryStorageFocus;
   setMobileStorageFocus: (value: InventoryStorageFocus | ((current: InventoryStorageFocus) => InventoryStorageFocus)) => void;
-  mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null }>;
+  mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null; food?: Food | null }>;
+  foodPriorityRows?: Array<PrioritySurfaceRow & { food?: Food | null }>;
+  actionNeededCatalogItems?: ActionNeededCatalogItem[];
+  visibleActionNeededItems?: ActionNeededCatalogItem[];
+  foodsReadError?: boolean;
+  onRetryFoodsRead?: () => void;
   mobilePrioritySummaries?: IngredientSummaryViewModel[];
   mobileFoodStockItems: InventoryOverviewItem[];
   mobileStorageCards: InventoryStorageOverviewViewModel[];
@@ -135,8 +141,8 @@ export type IngredientHubPageProps = {
   openShoppingIntake?: (args?: { selectedItemId?: string }) => void;
   openReconciliation?: (args?: { scope?: 'suggested' | 'refrigerated' | 'frozen' | 'room_temperature' | 'all' }) => void;
   operationBanner?: ReactNode;
-  openFoodStockMeal: (foodId: string) => void;
-  openFoodStockEditor: (foodId: string) => void;
+  openFoodStockMeal: (foodId: string, item?: InventoryOverviewItem) => void;
+  openFoodStockEditor: (foodId: string, item?: InventoryOverviewItem) => void;
   openFoodShopping: (foodId: string) => void;
   buildPriorityStatus: (summary: IngredientSummaryViewModel) => InventoryCardStatusViewModel;
   buildCatalogStatus: (summary: IngredientSummaryViewModel) => {
@@ -282,6 +288,13 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
             : props.openDetailView(summary.ingredient.id)
         }
         onOpenDetailView={props.openDetailView}
+        foodPriorityRows={props.foodPriorityRows}
+        actionNeededCatalogItems={props.actionNeededCatalogItems}
+        visibleActionNeededItems={props.visibleActionNeededItems}
+        foodsReadError={props.foodsReadError}
+        onRetryFoodsRead={props.onRetryFoodsRead}
+        onOpenFoodPriorityExpiry={props.openDestroyExpiredOverlay}
+        onOpenFoodPriorityShopping={props.openFoodShopping}
         catalogMeasureRef={props.catalogMeasureRef}
         ScrollableChipRail={props.ScrollableChipRail}
         IngredientWorkspaceIcon={({ name }) => props.renderIcon(name as IngredientWorkspaceIconName)}
@@ -386,6 +399,8 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
               mobileStorageFocus={props.mobileStorageFocus}
               setMobileStorageFocus={props.setMobileStorageFocus}
               mobilePriorityRows={props.mobilePriorityRows}
+              foodsReadError={props.foodsReadError}
+              onRetryFoodsRead={props.onRetryFoodsRead}
               mobilePrioritySummaries={props.mobilePrioritySummaries}
               mobileFoodStockItems={props.mobileFoodStockItems}
               mobileStorageCards={props.mobileStorageCards}

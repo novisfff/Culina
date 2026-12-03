@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -15,6 +15,7 @@ from app.core.enums import (
     IngredientQuantityTrackingMode,
     InventoryAvailabilityLevel,
     InventoryStatus,
+    InventoryTargetType,
 )
 from app.models.domain import (
     Base,
@@ -26,14 +27,17 @@ from app.models.domain import (
     ShoppingListItem,
     User,
 )
-from app.services.food_stock import apply_food_stock_consume, apply_food_stock_dispose, apply_food_stock_restock
+from app.services.food_inventory import load_food_stock_summary
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     lock_inventory_targets,
 )
 from app.services.inventory_operations import (
+    consume_food_inventory,
     consume_ingredient_inventory,
+    create_food_inventory_batch,
     create_inventory_batch,
+    dispose_food_inventory_quantity,
     dispose_inventory_quantity,
 )
 from app.services.inventory_versions import (
@@ -97,10 +101,28 @@ def db() -> Iterator[Session]:
             scene="",
             notes="",
             routine_note="",
-            stock_quantity=Decimal("2"),
-            stock_unit="盒",
-            storage_location="冷藏",
+            default_unit="盒",
+            default_storage="冷藏",
             favorite=False,
+            created_by=user.id,
+            updated_by=user.id,
+        )
+        food_batch = InventoryItem(
+            id="inv-food-yogurt-init",
+            family_id=family.id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=food.id,
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=date(2026, 7, 10),
+            expiry_date=date(2026, 7, 18),
+            storage_location="冷藏",
+            notes="",
+            low_stock_threshold=Decimal("0"),
             created_by=user.id,
             updated_by=user.id,
         )
@@ -119,7 +141,7 @@ def db() -> Iterator[Session]:
             created_by=user.id,
             updated_by=user.id,
         )
-        session.add_all([family, user, ingredient, food, shopping])
+        session.add_all([family, user, ingredient, food, food_batch, shopping])
         session.commit()
         yield session
 
@@ -236,7 +258,7 @@ def test_food_stock_mutations_advance_food_row_version(db: Session) -> None:
     assert food is not None
     assert food.row_version == 1
 
-    apply_food_stock_restock(
+    create_food_inventory_batch(
         db,
         family_id="family-version",
         user_id="user-version",
@@ -246,24 +268,26 @@ def test_food_stock_mutations_advance_food_row_version(db: Session) -> None:
         expiry_date=date(2026, 7, 20),
         purchase_source="盒马",
         storage_location="冷藏",
+        purchase_date=date(2026, 7, 10),
     )
     db.refresh(food)
-    assert food.stock_quantity == Decimal("3")
+    assert load_food_stock_summary(db, family_id="family-version", food=food, today=date(2026, 7, 10)).total_quantity == Decimal("3")
     assert food.row_version == 2
 
-    apply_food_stock_consume(
+    consume_food_inventory(
         db,
         family_id="family-version",
         user_id="user-version",
         food=food,
         quantity=Decimal("1"),
         unit="盒",
+        today=date(2026, 7, 10),
     )
     db.refresh(food)
-    assert food.stock_quantity == Decimal("2")
+    assert load_food_stock_summary(db, family_id="family-version", food=food, today=date(2026, 7, 10)).total_quantity == Decimal("2")
     assert food.row_version == 3
 
-    apply_food_stock_dispose(
+    dispose_food_inventory_quantity(
         db,
         family_id="family-version",
         user_id="user-version",
@@ -271,9 +295,10 @@ def test_food_stock_mutations_advance_food_row_version(db: Session) -> None:
         quantity=Decimal("1"),
         unit="盒",
         reason="破损",
+        today=date(2026, 7, 10),
     )
     db.refresh(food)
-    assert food.stock_quantity == Decimal("1")
+    assert load_food_stock_summary(db, family_id="family-version", food=food, today=date(2026, 7, 10)).total_quantity == Decimal("1")
     assert food.row_version == 4
 
 
@@ -323,6 +348,70 @@ def test_lock_inventory_targets_orders_and_rejects_missing(db: Session) -> None:
             family_id="family-version",
             inventory_item_ids=[item.id, "inventory-missing"],
         )
+
+
+def test_lock_inventory_targets_does_not_reselect_locked_parents(db: Session) -> None:
+    """Locking InventoryItem rows must reuse already-locked parents without secondary selectinload SELECTs."""
+    ingredient = _reload_ingredient(db)
+    ingredient_item = create_inventory_batch(
+        db,
+        family_id="family-version",
+        user_id="user-version",
+        ingredient=ingredient,
+        quantity=Decimal("3"),
+        unit="个",
+        status=InventoryStatus.FRESH,
+        purchase_date=date(2026, 7, 1),
+        expiry_date=None,
+        storage_location="冷藏",
+    )
+    food_item = InventoryItem(
+        id="inventory-food-lock-check",
+        family_id="family-version",
+        target_type=InventoryTargetType.FOOD.value,
+        ingredient_id=None,
+        food_id="food-yogurt",
+        quantity=Decimal("4"),
+        consumed_quantity=Decimal("0"),
+        disposed_quantity=Decimal("0"),
+        unit="杯",
+        entered_quantity=Decimal("4"),
+        entered_unit="杯",
+        status=InventoryStatus.FRESH,
+        purchase_date=date(2026, 7, 1),
+        expiry_date=None,
+        storage_location="冷藏",
+        created_by="user-version",
+        updated_by="user-version",
+    )
+    db.add(food_item)
+    db.commit()
+
+    statements: list[str] = []
+
+    def _record_sql(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", _record_sql)
+    try:
+        locked = lock_inventory_targets(
+            db,
+            family_id="family-version",
+            ingredient_ids=[ingredient.id],
+            food_ids=["food-yogurt"],
+            inventory_item_ids=[ingredient_item.id, food_item.id],
+        )
+        assert locked.inventory_items[ingredient_item.id].ingredient is locked.ingredients[ingredient.id]
+        assert locked.inventory_items[food_item.id].food is locked.foods["food-yogurt"]
+        assert not db.dirty
+    finally:
+        event.remove(engine, "before_cursor_execute", _record_sql)
+
+    ingredient_selects = [stmt for stmt in statements if "FROM ingredients" in stmt]
+    food_selects = [stmt for stmt in statements if "FROM foods" in stmt]
+    assert len(ingredient_selects) == 1, ingredient_selects
+    assert len(food_selects) == 1, food_selects
 
 
 def test_lock_inventory_targets_allows_optional_missing_state_and_returns_existing_state(

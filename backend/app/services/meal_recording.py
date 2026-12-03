@@ -9,28 +9,58 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
-from app.core.enums import ActivityAction, ActivityHighlightKind, MealLogRecordStatus, MealLogRecordTargetKind, MealType
+from app.core.enums import (
+    ActivityAction,
+    ActivityHighlightKind,
+    InventoryTargetType,
+    MealLogRecordStatus,
+    MealLogRecordTargetKind,
+    MealType,
+)
 from app.core.utils import create_id
-from app.models.domain import FoodPlanItem, MealLog, MealLogRecordOperation
+from app.models.domain import (
+    Food,
+    FoodPlanItem,
+    InventoryItem,
+    MealLog,
+    MealLogRecordOperation,
+    RecipeCookLog,
+)
 from app.repos.meal_log_record_operations import (
     MealRecordIdempotencyError,
     claim_record_operation,
 )
 from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.schemas.meal_recording import (
+    RecordMealEntryIn,
     RecordMealRequest,
     RecordMealResponse,
     RecordMealTargetExisting,
 )
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
+from app.services.food_inventory import (
+    food_canonical_unit,
+    is_food_stock_managed,
+    lock_food_inventory_batches,
+)
 from app.services.food_plan_locking import (
     FoodPlanConflict,
     require_expected_food_plan_item_version,
 )
 from app.services.food_plan_writes import mark_plan_items_cooked
+from app.services.ingredient_inventory_state import PresenceStateRequiredError
+from app.services.inventory_operation_locking import (
+    InventoryTargetNotFoundError,
+    LockedInventoryTargets,
+    lock_inventory_targets,
+)
+from app.services.inventory_operations import apply_inventory_quantity_operations
+from app.services.inventory_usage import tracks_quantity
+from app.services.inventory_versions import InventoryConflictError
 from app.services.meal_log_foods import create_minimal_meal_food
 from app.services.meal_log_references import (
     MealLogReferenceError,
@@ -39,15 +69,18 @@ from app.services.meal_log_references import (
 from app.services.meal_log_versions import (
     MEAL_LOG_DATE_MISMATCH_CODE,
     MEAL_LOG_DATE_MISMATCH_MESSAGE,
+    MEAL_LOG_STALE_RECOVERY_HINT,
+    MEAL_LOG_TARGETS_CHANGED_CODE,
+    MEAL_LOG_TARGETS_CHANGED_MESSAGE,
     MealLogConflictError,
     bump_meal_log_collection,
+    discover_meal_log_entry_food_ids,
     load_meal_log_for_serialization,
     lock_meal_log_write_targets,
     require_meal_log_version,
 )
 from app.services.meal_log_writes import MealEntryWrite, append_meal_log_entries, create_meal_log_with_entries
 from app.services.serializers import serialize_food, serialize_meal_log
-from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
 
 MEAL_TYPE_LABELS = {
     "breakfast": "早餐",
@@ -99,6 +132,26 @@ def _normalize_for_hash(value: Any) -> Any:
     return value
 
 
+def _entry_payload_for_hash(entry: RecordMealEntryIn) -> dict[str, Any]:
+    raw = entry.model_dump(mode="python")
+    # Preserve the legacy hash layout when stock deduction is not requested so
+    # in-flight non-deducting idempotency replays never falsely fail.
+    if (
+        not entry.deduct_food_stock
+        and not entry.deduct_linked_ingredient
+        and entry.deduct_quantity is None
+        and entry.deduct_unit is None
+    ):
+        for key in (
+            "deduct_food_stock",
+            "deduct_quantity",
+            "deduct_unit",
+            "deduct_linked_ingredient",
+        ):
+            raw.pop(key, None)
+    return raw
+
+
 def canonical_record_request_hash(request: RecordMealRequest) -> str:
     """SHA-256 of normalized business payload excluding client_request_id."""
     payload: dict[str, Any] = {
@@ -106,7 +159,7 @@ def canonical_record_request_hash(request: RecordMealRequest) -> str:
         "meal_type": request.meal_type,
         "target": request.target,
         "new_foods": request.new_foods,
-        "entries": request.entries,
+        "entries": [_entry_payload_for_hash(entry) for entry in request.entries],
         "plan_item_completions": request.plan_item_completions,
         "notes": request.notes,
         "mood": request.mood,
@@ -133,11 +186,12 @@ def _build_operation_out(operation: MealLogRecordOperation, *, now: datetime) ->
     return {
         "id": operation.id,
         "status": operation.status.value if hasattr(operation.status, "value") else operation.status,
-        "revertible_until": operation.revertible_until,
+        "revertible_until": _as_aware(operation.revertible_until),
         "can_revert": _compute_can_revert(operation, now=now),
         "created_entry_ids": [
             str(item) for item in (operation.created_entry_ids_json or []) if str(item).strip()
         ],
+        "inventory_operation_id": operation.inventory_operation_id,
     }
 
 
@@ -174,13 +228,19 @@ def _meal_type_label(meal_type: MealType | str) -> str:
 def _serialize_created_foods(db: Session, *, family_id: str, foods: list[Any]) -> list[dict[str, Any]]:
     if not foods:
         return []
+    from app.services.food_inventory import load_food_stock_summaries
+
     media_map = get_food_media_map(
         db,
         family_id=family_id,
         food_ids=[food.id for food in foods],
         foods=foods,
     )
-    return [serialize_food(food, media_map) for food in foods]
+    stock_summaries = load_food_stock_summaries(db, family_id=family_id, foods=foods)
+    return [
+        serialize_food(food, media_map, stock_summary=stock_summaries.get(food.id))
+        for food in foods
+    ]
 
 
 def _serialize_meal_log_payload(db: Session, *, family_id: str, meal_log_id: str) -> dict[str, Any]:
@@ -285,6 +345,7 @@ def _complete_requested_plan_items(
     request: RecordMealRequest,
     meal_log: MealLog,
     included_food_ids: set[str],
+    locked_foods: dict[str, Food],
     now: datetime,
 ) -> list[str]:
     if not request.plan_item_completions:
@@ -302,7 +363,6 @@ def _complete_requested_plan_items(
                 FoodPlanItem.family_id == family_id,
                 FoodPlanItem.id.in_(ordered_ids),
             )
-            .options(selectinload(FoodPlanItem.food))
             .order_by(FoodPlanItem.id.asc())
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -315,6 +375,8 @@ def _complete_requested_plan_items(
     validated_plan_items: list[FoodPlanItem] = []
     for item_id in ordered_ids:
         plan_item = items_by_id[item_id]
+        if plan_item.food_id in locked_foods:
+            set_committed_value(plan_item, "food", locked_foods[plan_item.food_id])
         reference = refs_by_id[item_id]
         require_expected_food_plan_item_version(
             plan_item,
@@ -347,6 +409,86 @@ def _complete_requested_plan_items(
         activity_summary="完成菜单计划",
         highlight_summary="完成本餐计划",
     )
+
+
+def _discover_linked_ingredient_ids(
+    db: Session,
+    *,
+    family_id: str,
+    food_ids: list[str],
+) -> list[str]:
+    if not food_ids:
+        return []
+    rows = db.scalars(
+        select(Food.linked_ingredient_id).where(
+            Food.family_id == family_id,
+            Food.id.in_(sorted(set(food_ids))),
+            Food.linked_ingredient_id.is_not(None),
+        )
+    )
+    return sorted({str(value) for value in rows if value})
+
+
+def _prepare_meal_deduction_operations(
+    *,
+    entries: list[RecordMealEntryIn],
+    locked_targets: LockedInventoryTargets,
+    family_today: date,
+    meal_log_id: str,
+) -> list[dict[str, Any]]:
+    deduction_ops: list[dict[str, Any]] = []
+    for entry in entries:
+        if not entry.deduct_food_stock and not entry.deduct_linked_ingredient:
+            continue
+        assert entry.food_id is not None
+        food = locked_targets.foods[entry.food_id]
+        qty = Decimal(str(entry.deduct_quantity if entry.deduct_quantity is not None else entry.servings))
+        if entry.deduct_food_stock:
+            if not is_food_stock_managed(food):
+                raise MealRecordValidationError(
+                    "food_stock_not_managed",
+                    f"{food.name} 不是成品、速食或包装食品，不能随记餐扣减成品库存",
+                )
+            unit = entry.deduct_unit or food_canonical_unit(food) or "份"
+            deduction_ops.append(
+                {
+                    "operation_type": "consume",
+                    "target_type": "food",
+                    "food_id": food.id,
+                    "quantity": qty,
+                    "unit": unit,
+                    "today": family_today,
+                    "note": f"餐食记录 {meal_log_id}",
+                    "enforce_one_decimal": False,
+                }
+            )
+        if entry.deduct_linked_ingredient:
+            linked_id = food.linked_ingredient_id
+            if not linked_id:
+                raise MealRecordValidationError(
+                    "food_linked_ingredient_missing",
+                    f"{food.name} 未关联食材，无法同步扣减关联食材库存",
+                )
+            linked_ingredient = locked_targets.ingredients.get(linked_id)
+            if linked_ingredient is None:
+                raise InventoryConflictError(
+                    "关联食材已变化，请刷新后重试",
+                    code="inventory_targets_changed",
+                )
+            if not tracks_quantity(linked_ingredient):
+                raise PresenceStateRequiredError()
+            ing_unit = entry.deduct_unit or linked_ingredient.default_unit
+            deduction_ops.append(
+                {
+                    "operation_type": "consume",
+                    "target_type": "ingredient",
+                    "ingredient_id": linked_ingredient.id,
+                    "quantity": qty,
+                    "unit": ing_unit,
+                    "today": family_today,
+                }
+            )
+    return deduction_ops
 
 
 def record_meal(
@@ -386,8 +528,115 @@ def record_meal(
         return replay_record_operation(operation, now=now)
 
     existing_food_ids = _request_existing_food_ids(request)
+    deduct_food_ids = sorted(
+        {
+            entry.food_id
+            for entry in request.entries
+            if entry.food_id is not None and entry.deduct_food_stock
+        }
+    )
+    deduct_linked_food_ids = sorted(
+        {
+            entry.food_id
+            for entry in request.entries
+            if entry.food_id is not None and entry.deduct_linked_ingredient
+        }
+    )
+    has_stock_deduction = bool(deduct_food_ids or deduct_linked_food_ids)
+    family_today = today_for_family(family_id)
 
     try:
+        locked_inventory_targets: LockedInventoryTargets | None = None
+        locked_foods: dict[str, Food] = {}
+
+        if has_stock_deduction:
+            discovered_ingredient_ids = _discover_linked_ingredient_ids(
+                db,
+                family_id=family_id,
+                food_ids=deduct_linked_food_ids,
+            )
+            discovered_meal_food_ids = (
+                list(
+                    discover_meal_log_entry_food_ids(
+                        db,
+                        family_id=family_id,
+                        meal_log_id=request.target.meal_log_id,
+                    )
+                )
+                if isinstance(request.target, RecordMealTargetExisting)
+                else []
+            )
+            all_food_ids = sorted({*existing_food_ids, *discovered_meal_food_ids})
+            try:
+                locked_inventory_targets = lock_inventory_targets(
+                    db,
+                    family_id=family_id,
+                    ingredient_ids=discovered_ingredient_ids,
+                    food_ids=all_food_ids,
+                )
+            except InventoryTargetNotFoundError as exc:
+                present_food_ids = (
+                    set(
+                        db.scalars(
+                            select(Food.id).where(
+                                Food.family_id == family_id,
+                                Food.id.in_(all_food_ids),
+                            )
+                        )
+                    )
+                    if all_food_ids
+                    else set()
+                )
+                missing_request_foods = set(existing_food_ids) - present_food_ids
+                missing_discovered_foods = set(discovered_meal_food_ids) - present_food_ids
+                if missing_request_foods and not missing_discovered_foods:
+                    raise MealRecordValidationError(
+                        MEAL_LOG_FOOD_NOT_FOUND_CODE,
+                        MEAL_LOG_FOOD_NOT_FOUND_MESSAGE,
+                    ) from exc
+                if missing_discovered_foods:
+                    raise MealLogConflictError(
+                        MEAL_LOG_TARGETS_CHANGED_CODE,
+                        MEAL_LOG_TARGETS_CHANGED_MESSAGE,
+                        recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
+                    ) from exc
+                raise InventoryConflictError(
+                    "关联食材已变化，请刷新后重试",
+                    code="inventory_targets_changed",
+                ) from exc
+
+            locked_foods = dict(locked_inventory_targets.foods)
+            # Validate post-lock invariants and pre-lock all candidate InventoryItem
+            # rows strictly BEFORE locking MealLog / FoodPlanItem (global lock order).
+            deduction_ops = _prepare_meal_deduction_operations(
+                entries=request.entries,
+                locked_targets=locked_inventory_targets,
+                family_today=family_today,
+                meal_log_id=operation.meal_log_id,
+            )
+            if discovered_ingredient_ids:
+                for batch in db.scalars(
+                    select(InventoryItem)
+                    .where(
+                        InventoryItem.family_id == family_id,
+                        InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
+                        InventoryItem.ingredient_id.in_(discovered_ingredient_ids),
+                    )
+                    .order_by(InventoryItem.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                ):
+                    locked_inventory_targets.inventory_items[batch.id] = batch
+            if deduct_food_ids:
+                for batch in lock_food_inventory_batches(
+                    db,
+                    family_id=family_id,
+                    food_ids=deduct_food_ids,
+                ):
+                    locked_inventory_targets.inventory_items[batch.id] = batch
+        else:
+            deduction_ops = []
+
         if isinstance(request.target, RecordMealTargetExisting):
             if request.participant_user_ids is not None:
                 raise MealRecordValidationError(
@@ -400,6 +649,7 @@ def record_meal(
                     family_id=family_id,
                     meal_log_id=request.target.meal_log_id,
                     additional_food_ids=existing_food_ids,
+                    prelocked_foods=locked_foods if has_stock_deduction else None,
                 )
             except InventoryTargetNotFoundError as exc:
                 # Request-only missing/cross-family Food (not entry-set race).
@@ -408,6 +658,7 @@ def record_meal(
                     MEAL_LOG_FOOD_NOT_FOUND_MESSAGE,
                 ) from exc
             meal_log = locked.meal_log
+            locked_foods.update(locked.foods_by_id)
             _validate_existing_target(
                 meal_log,
                 request=request,
@@ -427,6 +678,8 @@ def record_meal(
                 actor_user_id=actor_user_id,
                 request=request,
             )
+            for food in created_foods:
+                locked_foods[food.id] = food
             entry_writes = _resolve_entry_writes(request, client_to_food_id=client_to_food_id)
             created_entries = append_meal_log_entries(db, meal_log=meal_log, entries=entry_writes)
             bump_meal_log_collection(meal_log, user_id=actor_user_id)
@@ -446,7 +699,7 @@ def record_meal(
             else:
                 resolved_participants = [actor_user_id]
 
-            if existing_food_ids:
+            if existing_food_ids and not has_stock_deduction:
                 try:
                     locked_foods = lock_inventory_targets(
                         db,
@@ -470,6 +723,8 @@ def record_meal(
                 actor_user_id=actor_user_id,
                 request=request,
             )
+            for food in created_foods:
+                locked_foods[food.id] = food
             entry_writes = _resolve_entry_writes(request, client_to_food_id=client_to_food_id)
             meal_log, created_entries = create_meal_log_with_entries(
                 db,
@@ -485,7 +740,7 @@ def record_meal(
             )
             outcome = "created"
             action = ActivityAction.CREATE
-            day_label = "今天" if request.date == today_for_family(family_id) else request.date.isoformat()
+            day_label = "今天" if request.date == family_today else request.date.isoformat()
             summary = f"记录了{day_label}的{_meal_type_label(request.meal_type)}"
 
         completed_plan_item_ids = _complete_requested_plan_items(
@@ -495,8 +750,23 @@ def record_meal(
             request=request,
             meal_log=meal_log,
             included_food_ids={item.food_id for item in entry_writes},
+            locked_foods=locked_foods,
             now=now,
         )
+
+        if deduction_ops:
+            assert locked_inventory_targets is not None
+            ledger = apply_inventory_quantity_operations(
+                db,
+                family_id=family_id,
+                actor_user_id=actor_user_id,
+                operations=deduction_ops,
+                client_request_id=f"meal-record:{operation.id}",
+                now=now,
+                revertible_until=operation.revertible_until,
+                lock_and_validate=lambda: locked_inventory_targets,
+            )
+            operation.inventory_operation_id = ledger.id
 
         operation.created_entry_ids_json = [entry.id for entry in created_entries]
         operation.created_food_ids_json = [food.id for food in created_foods]
@@ -507,6 +777,37 @@ def record_meal(
 
         meal_log_payload = _serialize_meal_log_payload(db, family_id=family_id, meal_log_id=meal_log.id)
         created_foods_payload = _serialize_created_foods(db, family_id=family_id, foods=created_foods)
+        completed_plan_set = set(completed_plan_item_ids)
+        # Capture post_state_refs via FOR SHARE current reads (in ascending PK
+        # order after MealLog is already locked) so MySQL REPEATABLE READ never
+        # persists a pre-lock stale FoodPlanItem row_version or misses cook logs.
+        existing_other_plan_versions = {
+            str(plan.id): int(plan.row_version)
+            for plan in db.scalars(
+                select(FoodPlanItem)
+                .where(
+                    FoodPlanItem.family_id == family_id,
+                    FoodPlanItem.meal_log_id == meal_log.id,
+                )
+                .order_by(FoodPlanItem.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+            if plan.id not in completed_plan_set
+        }
+        existing_cook_log_ids = sorted(
+            str(cook_id)
+            for cook_id in db.scalars(
+                select(RecipeCookLog.id)
+                .where(
+                    RecipeCookLog.family_id == family_id,
+                    RecipeCookLog.meal_log_id == meal_log.id,
+                )
+                .order_by(RecipeCookLog.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
         response_payload = {
             "meal_log": meal_log_payload,
             "created_foods": created_foods_payload,
@@ -514,7 +815,12 @@ def record_meal(
             "operation": _build_operation_out(operation, now=now),
             "completed_plan_item_ids": completed_plan_item_ids,
         }
-        operation.result_json = jsonable_encoder(response_payload)
+        stored_result_json = jsonable_encoder(response_payload)
+        stored_result_json["post_state_refs"] = {
+            "other_plan_versions": existing_other_plan_versions,
+            "cook_log_ids": existing_cook_log_ids,
+        }
+        operation.result_json = stored_result_json
 
         log_activity(
             db,

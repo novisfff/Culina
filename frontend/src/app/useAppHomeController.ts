@@ -15,6 +15,12 @@ export function buildHomeShoppingController(args: Args) {
       args.setForm(buildShoppingForm(ingredient, '库存不足'));
       args.setOpen(true);
     },
+    openForFood(foodId: string, showNotice: (notice: Notice) => void) {
+      const food = args.foods.find((item) => item.id === foodId);
+      if (!food) { showNotice({ tone: 'warning', title: '食物暂不可用', message: '没有找到对应成品食物，请刷新后再试。' }); return; }
+      args.setForm(buildShoppingForm(undefined, '库存不足', food));
+      args.setOpen(true);
+    },
     async submit(event: FormEvent<HTMLFormElement>, showNotice: (notice: Notice) => void) {
       event.preventDefault();
       const resolution = resolveShoppingFormSubmission({ form: args.form, ingredients: args.ingredients, foods: args.foods });

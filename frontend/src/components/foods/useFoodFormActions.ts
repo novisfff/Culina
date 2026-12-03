@@ -1,15 +1,19 @@
 import type { FormEvent } from 'react';
-import type { Food, FoodPayload, Ingredient, Recipe, UpdateRecipePayload } from '../../api/types';
+import type { FoodPayload, Ingredient, Recipe, UpdateRecipePayload } from '../../api/types';
 import { getMediaIds, getPendingImageJobId } from '../../lib/aiImages';
-import { parseOptionalFoodStockQuantity } from '../../lib/foodStockQuantity';
 import { buildRecipePayload, type RecipeDraftIngredient, type RecipeFormState } from '../recipes/RecipeWorkspaceModel';
-import { buildFoodPayloadFromForm, type FoodFormState } from './FoodWorkspaceModel';
+import {
+  buildFoodPayloadFromForm,
+  parseOptionalFoodThreshold,
+  validateFoodDefaultUnitAgainstConversions,
+  type FoodFormState,
+} from './FoodWorkspaceModel';
 import { resolveErrorMessage } from '../recipes/RecipeWorkspaceModel';
 
 type Args = {
   event: FormEvent<HTMLFormElement>;
   canSubmit: boolean;
-  form: Pick<FoodFormState, 'type' | 'stockQuantity' | 'recipeId' | 'name'> & FoodFormState;
+  form: Pick<FoodFormState, 'type' | 'defaultLowStockThreshold' | 'recipeId' | 'name'> & FoodFormState;
   isReadyLike: boolean;
   isSelfMade: boolean;
   recipeForm: RecipeFormState;
@@ -32,9 +36,17 @@ export async function submitFoodFormAction(args: Args) {
   args.event.preventDefault();
   if (!args.canSubmit) return;
   if (args.isReadyLike) {
-    const stockQuantity = parseOptionalFoodStockQuantity(args.form.stockQuantity, '剩余数量');
-    if (stockQuantity.error) {
-      args.showNotice({ tone: 'warning', title: '库存数量格式不对', message: stockQuantity.error });
+    const unitError = validateFoodDefaultUnitAgainstConversions(
+      args.form.defaultUnit ?? '',
+      args.form.unitConversions ?? [],
+    );
+    if (unitError) {
+      args.showNotice({ tone: 'warning', title: '默认单位与换算规则冲突', message: unitError });
+      return;
+    }
+    const threshold = parseOptionalFoodThreshold(args.form.defaultLowStockThreshold ?? '');
+    if (threshold.error) {
+      args.showNotice({ tone: 'warning', title: '低库存提醒值格式不对', message: threshold.error });
       return;
     }
   }

@@ -8,14 +8,14 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 ## 用户目标
 
 - 查询家庭库存概览、可用库存、临期、过期和低库存。
-- 对已有食材执行消耗和销毁的可确认草稿。
+- 对已有食材和成品/速食/包装食品执行消耗和销毁的可确认草稿。
 - 所有库存增加（小票、采购文本、冰箱照片、赠送、盘点、额外购买、买到了）统一进入一份 `inventory_intake` 正式草稿；部分采购（如“实际只买了 1 盒，剩下继续待买”）也走本 Skill，不得回落到购物清单草稿。
-- 库存查询同时覆盖食材 `InventoryItem` 与成品/速食 Food 的 `stock_quantity`、`stock_unit`、`expiry_date`；低库存只覆盖食材。
+- 库存查询同时覆盖食材 `InventoryItem` 与成品/速食食物 `InventoryItem`；低库存覆盖已配置阈值的食材与成品/速食食物。
 
 ## 不适用范围
 
 - 不制定餐食计划、不回答“今天吃什么”，也不创建购物清单。
-- 成品、速食、包装食品的资料创建/字段更新属于 `food_profile`；已有 ready-like Food 的直接入库仍由本 Skill 负责。
+- 成品、速食、包装食品的档案资料创建、默认单位/换算/默认存放位置和低库存阈值更新属于 `food_profile`；所有成品库存查询、入库、消耗和销毁统一由本 Skill 负责。
 - 食材定义、默认单位、支持单位、保质期和低库存阈值属于 `ingredient_profile`。
 - Food 库存不能当作菜谱原料，也不能替代真实 Ingredient ID。
 - 不输出入库候选卡，不调用任何 preview intake Tool，也不新增 intake 专用 resolver Tool。
@@ -38,14 +38,14 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 5. 只有 `status=exact` 可自动绑定。`candidate`/`ambiguous` 必须 `human.request_input`；`missing` 必须资料 handoff、明确非食品忽略，或 skip。
 6. 唯一 exact 目标且没有适用 pending 时，默认 `sourceKind=direct, action=stock_only`。额外购买永不创建 ShoppingListItem。
 7. 仅当批量候选/pending 输出缺少决策所需细节时，才调用 `ingredient.read_by_id`、`food.read_by_id` 或 `shopping.read_by_id`。Draft 规范化仍是版本号与 before 快照的最终来源。
-8. 比较录入单位与候选 `defaultUnit/supportedUnits` 或 Food `stockUnit`。不支持单位走现有 `human.request_input`；选择一次性换算后必须再问一次正数目标数量。
+8. 比较录入单位与候选 `defaultUnit/supportedUnits`（含食材和成品食物）。不支持单位走现有 `human.request_input`；选择一次性换算后必须再问一次正数目标数量。
 9. 全部行解决后，调用一次 `inventory.create_intake_draft`，提交可执行/skip 行和只读忽略行。绝不渲染候选卡，也不发明第二次确认步骤。
 
 ## 前置条件
 
 - 所有名称、数量、单位、状态和到期日期来自当前家庭工具结果，不编造阈值、日期或业务 ID。
-- 用户明确写操作时先读取真实食材/食物或库存；统一入库必须有真实目标或已解决的 ignore/skip 决策，`dispose` 必须有真实批次，`consume` 必须有真实食材。
-- `unit` 优先使用 `supportedUnits` 或 Food `stockUnit`。不支持的单位先澄清一次性换算，不能调用普通库存草稿试错。
+- 用户明确写操作时先读取真实食材/食物或库存；统一入库必须有真实目标或已解决的 ignore/skip 决策，`dispose` 必须有真实批次，`consume` 必须有真实食材（`ingredientId`）或受库存管理的成品食物（`targetType: "food"` + `foodId`）。
+- `unit` 优先使用 `defaultUnit/supportedUnits`（食材和成品食物均已支持副单位换算）。不支持的单位先澄清一次性换算，不能调用普通库存草稿试错。
 - 单位换算追问使用 `resumeHint.questionType=inventory_intake_resolution` 或 `unit_conversion`，并在 `resumeHint.state` 中携带完整 `InventoryIntakeContinuationState`（见下方 typed continuation 规则）。
 - `itemKind=non_inventory` 只是模型证据，从不绕过 `purchasable.resolve_candidates`。出现 exact Ingredient/Food 候选时，不得静默忽略该行。
 - 明确赠送/非采购输入一律直接入库，即使存在同名 pending 项。
@@ -82,9 +82,9 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 ## 审批规则
 
 - 统一入库只通过 `inventory.create_intake_draft` 生成 `inventory_intake.v1`。
-- 普通食材消耗/销毁只通过 `inventory.create_operation_draft`；库存增加不得再走 `inventory_operation.restock`。
+- 普通食材或成品食物的消耗/销毁只通过 `inventory.create_operation_draft`；成品食物需填写 `"targetType": "food"` 与真实 `foodId`（销毁同样必须指定真实 `inventoryItemId`）；库存增加不得再走 `inventory_operation.restock`。
 - 草稿必须是完整对象，不提交空壳。
-- 最小完整 `inventory_operation` 结构示例：
+- 最小完整 `inventory_operation` 结构示例（食材用 `ingredientId`，成品食物用 `"targetType": "food"` + `foodId`）：
 
   ```json
   {

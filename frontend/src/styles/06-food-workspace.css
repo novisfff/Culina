@@ -2086,9 +2086,7 @@
 }
 
 .food-repurchase-panel-grid label,
-.food-repurchase-choice-field,
-.food-editor-date-field,
-.food-editor-stock-field {
+.food-repurchase-choice-field {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -2098,22 +2096,8 @@
   grid-column: 1 / -1;
 }
 
-.food-editor-stock-field .ui-quantity-unit-control-group {
-  min-height: 44px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-
-.food-editor-stock-field .ui-quantity-unit-control-group:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--focus-ring);
-}
-
 .food-repurchase-panel-grid label > span,
-.food-repurchase-choice-field > span,
-.food-editor-date-field > span,
-.food-editor-stock-field > span {
+.food-repurchase-choice-field > span {
   color: var(--text);
   font-size: var(--text-meta);
   font-weight: 600;
@@ -2891,6 +2875,17 @@
   background: rgba(255, 250, 240, 0.96);
   color: #8d6134;
   font-size: 0.84rem;
+}
+
+.food-editor-focus-panel .workspace-inline-note {
+  grid-column: 1 / -1;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
 .food-editor-summary .workspace-rail-actions .solid-button,

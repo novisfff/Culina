@@ -19,5 +19,7 @@ def format_food_stock_quantity(value: Decimal | None, unit: str, fallback: str =
     if value is None:
         return fallback
     normalized = normalize_food_stock_quantity(value)
+    if value > 0 and normalized <= 0:
+        normalized = value.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
     text = format(normalized.normalize(), "f")
     return f"{text}{unit or '份'}"

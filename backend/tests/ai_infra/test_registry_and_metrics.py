@@ -749,12 +749,15 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertEqual(
                 skills["inventory_analysis"]["completion_policy"]["followupRequiredTools"],
                 {
+                    "kitchen.read_planning_snapshot": "读取规划快照后必须结合当前库存与待买缺口继续分析、请求补充信息或生成库存处理草稿。",
                     "ingredient.search": "食材检索后必须说明候选库存处理对象、请求用户选择，或继续读取食材/库存并生成库存处理草稿。",
                     "ingredient.read_by_id": "读取食材档案后必须说明当前库存处理依据、请求补充信息，或生成库存处理草稿。",
                     "ingredient.resolve_candidates": "批量解析后必须把 exact 候选交给后续入库处理，把 missing 逐项进入食材档案 handoff，并对 ambiguous 请求用户选择。",
+                    "ingredient.batch_resolve": "按名称批量解析食材后仅 exact 可直接绑定，ambiguous/candidate 需请求用户选择，missing 进入食材档案 handoff。",
                     "purchasable.resolve_candidates": "批量解析后必须逐项处理：exact 可继续；candidate 或 ambiguous 必须请求用户选择；missing 必须进入资料 handoff、明确非食品忽略或 skip。所有原始行解决后才可创建 inventory_intake 草稿；不得把 Tool 结果显示为候选卡或视为用户已经确认。",
                     "food.search": "食物检索后必须说明可入库的成品、速食或包装食品候选，请求用户选择，或继续生成入库草稿。",
                     "food.read_by_id": "读取食物资料后必须说明当前库存处理依据、请求补充信息，或生成库存处理草稿。",
+                    "food.batch_resolve": "按名称批量解析食物后仅 exact 可直接绑定，ambiguous/candidate 需请求用户选择，missing 进入食物资料 handoff。",
                     "shopping.read_pending": "读取待采购清单后必须用于采购关联匹配，或继续请求补充信息/生成统一入库草稿；不得把读取结果当作已确认入库。",
                     "shopping.read_by_id": "读取购物项详情后必须继续匹配、请求补充信息，或生成统一入库草稿。",
                     "workspace.read_artifact": "读取历史 artifact 后必须说明可复用内容、请求补充信息，或继续生成/调整库存处理草稿。",
@@ -812,9 +815,11 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertFalse(skills["recipe_cook"]["completion_policy"]["requiresTerminalOutput"])
             self.assertTrue(skills["recipe_cook"]["completion_policy"]["terminalTextAllowed"])
             self.assertEqual(skills["meal_log"]["runner"], "toolcall")
-            self.assertEqual(skills["meal_log"]["context_policy"], ["foods", "meal_logs"])
+            self.assertEqual(skills["meal_log"]["context_policy"], ["foods", "meal_logs", "meal_plan"])
             self.assertIn("meal_log.create_draft", skills["meal_log"]["tools"])
             self.assertIn("meal_log.read_by_id", skills["meal_log"]["tools"])
+            self.assertIn("meal_plan.read_existing", skills["meal_log"]["tools"])
+            self.assertIn("meal_plan.read_by_id", skills["meal_log"]["tools"])
             self.assertIn("ingredient.search", skills["inventory_analysis"]["tools"])
             self.assertIn("ingredient.read_by_id", skills["inventory_analysis"]["tools"])
             self.assertIn("inventory.create_intake_draft", skills["inventory_analysis"]["tools"])

@@ -50,11 +50,22 @@ backend/app/ai/
   evals/           # 确定性 Skill 评测用例、评分和阈值模型
   workspace_service.py  # AIApplicationService 应用门面
 
+backend/app/services/ai_contracts/
+  errors / draft_contracts / draft_validation / run_status / occ
+  attachments / human_input / resume_claims / timeline / locks
+  image_requests / access / inventory_projections
+
 backend/app/services/ai_operations/
   approvals / drafts / executor / recovery / messages / artifacts
   inventory / recipe_cook / recipes / meal_plans / shopping / meal_logs
   foods / ingredients / composite
 ```
+
+分层红线（由 `backend/tests/ai_infra/test_layer_boundaries.py` AST 守卫永久约束）：
+
+- `app.services.ai_contracts` 仅承载纯契约、错误类型、版本校验、状态枚举、草稿归一化与共享访问/投影辅助，禁止导入 `app.ai`、`app.services.ai_operations`、`app.services.ai_auto_execution` 或 `app.services.ai_revert`。
+- `app.services.ai_operations`、`app.services.ai_auto_execution`、`app.services.ai_revert`、`app.services.ai_timeline`、`app.services.ai_client_projection`、`app.services.ai_image_enqueue` 禁止任何指向 `app.ai` 的顶层或延迟导入。
+- `app.ai.harness` 禁止直接导入业务领域 ORM 模型，所有业务读取通过 Tool，所有业务写入通过 `app.services.ai_operations`。
 
 `observability/` 负责记录可审计的运行事实、错误码和脱敏后的诊断信息；追踪写入不得改变业务提交结果或泄露家庭数据。`evals/` 负责确定性 Skill 评测的数据加载、评分和阈值判断；评测 case、报告和阈值是发布门禁的一部分，不属于 Provider 的线上业务逻辑。
 
@@ -383,7 +394,7 @@ Script 约束：
 
 ### 8.5 一小时 AI 撤销合同
 
-支持的 AI Operation 在 commit 时记录不可变 revert adapter key、版本化 revert context 和 `revertible_until = committed_at + 1 小时`。边界为 inclusive：`now == revertible_until` 仍可撤销，只有 `now > revertible_until` 才返回过期。该窗口只属于统一 AI Operation 撤销；普通页面的领域 undo 仍为 15 分钟，不得借 AI 一小时规则延长页面 undo。
+支持的 AI Operation 在 commit 时记录不可变 revert adapter key、版本化 revert context 和 `revertible_until = committed_at + 1 小时`。边界为 inclusive：`now == revertible_until` 仍可撤销，只有 `now > revertible_until` 才返回过期。普通页面的库存与餐食快速记录领域 undo 同样统一使用 `DOMAIN_REVERT_WINDOW = 1 小时`（历史已写入记录保留各自持久化的 `revertible_until`）。
 
 撤销 API 只能读取当前家庭中的 Operation，并在锁下重新读取当前有效 membership。允许原执行人或当前 Owner；请求传入或缓存的角色不构成授权，跨家庭、已离开家庭、普通 Member 撤销他人操作均拒绝。`client_request_id` 是全局幂等键：同键同 Operation 重放已保存的公开结果并返回 `replayed=true`，同键指向不同 Operation 必须冲突，不能第二次执行 adapter。
 
@@ -485,7 +496,7 @@ continuation 只恢复能力和上下文，Runtime 不得自动生成或提交�
 9. 后端和前端卡片、草稿类型契约保持一致。
 10. 库存查询不创建草稿；入库、消耗和销毁必须生成 `inventory_operation` 草稿并等待确认。
 11. 库存操作只能引用当前家庭真实食材和库存批次，消费量与销毁量分开记录。
-12. 家庭库存查询可以同时展示食材库存和成品/速食食物库存；食材库存写操作仍走 `inventory_operation`，成品/速食库存字段属于 `food_profile`，包括 `stock_quantity`、`stock_unit`、`expiry_date` 和 `storage_location`，不能把食物库存伪装成食材库存批次。
+12. 家庭库存查询和写操作统一覆盖食材 `InventoryItem(target_type='ingredient')` 与成品/速食/包装食品 `InventoryItem(target_type='food')`；入库统一走 `inventory_intake`，消耗/销毁统一走 `inventory_operation`，`food_profile` 只维护食物档案及默认配置（`default_unit`、`unit_conversions`、`default_storage`、`default_low_stock_threshold`、`linked_ingredient_id`），不能通过食物资料直接改写库存批次或把食物库存伪装成食材库存批次。
 
 推荐命令：
 

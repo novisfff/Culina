@@ -52,6 +52,8 @@ FOOD_READ_ITEM_OUTPUT = {
     **FOOD_ITEM_OUTPUT,
     "required": [
         *FOOD_ITEM_OUTPUT["required"],
+        "default_unit",
+        "default_storage",
         "stock_quantity",
         "stock_unit",
         "expiry_date",
@@ -59,6 +61,20 @@ FOOD_READ_ITEM_OUTPUT = {
     ],
     "properties": {
         **FOOD_ITEM_OUTPUT["properties"],
+        "default_unit": {"type": "string"},
+        "default_storage": {"type": "string"},
+        "linked_ingredient_id": {"type": ["string", "null"]},
+        "default_low_stock_threshold": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "unit_conversions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "unit": {"type": "string"},
+                    "ratio_to_default": {"type": "number", "exclusiveMinimum": 0},
+                },
+            },
+        },
         "stock_quantity": {"type": ["number", "null"], "minimum": 0},
         "stock_unit": {"type": ["string", "null"]},
         "expiry_date": {"type": ["string", "null"], "format": "date"},
@@ -151,15 +167,22 @@ def food_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str, 
             "食物不存在或不属于当前家庭",
             code="unknown_entity_id" if owner_family_id is None else "family_scope_violation",
         )
+    from app.services.food_inventory import load_food_stock_summary
+
     media_map = get_food_media_map(
         context.db,
         family_id=context.family_id,
         food_ids=[food.id],
         foods=[food],
     )
+    stock_summary = load_food_stock_summary(
+        context.db,
+        family_id=context.family_id,
+        food=food,
+    )
     return {
         "item": {
-            **jsonable_encoder(serialize_food(food, media_map)),
+            **jsonable_encoder(serialize_food(food, media_map, stock_summary=stock_summary)),
             "rowVersion": row_version_int(food.row_version),
         }
     }

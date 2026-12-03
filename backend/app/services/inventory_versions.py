@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models.domain import Ingredient
+from app.models.domain import Food, Ingredient
 
 STALE_VERSION_CODE = "stale_version"
 STALE_INVENTORY_DETAIL = "库存批次已被其他成员更新，请刷新后重试"
@@ -58,9 +58,15 @@ def bump_ingredient_collection(ingredient: Ingredient, *, user_id: str) -> None:
     ingredient.updated_by = user_id
 
 
+def bump_food_collection(food: Food, *, user_id: str) -> None:
+    """Advance the parent Food collection token for child inventory mutations."""
+    food.row_version = int(food.row_version) + 1
+    food.updated_by = user_id
+
+
 def conflict_detail(error: InventoryConflictError) -> dict[str, Any] | str:
-    """HTTP-safe conflict payload; keep legacy string detail when no structured conflicts."""
-    if not error.conflicts:
+    """HTTP-safe conflict payload; keep legacy string detail only for bare stale_version."""
+    if not error.conflicts and error.code == STALE_VERSION_CODE:
         return error.message or STALE_INVENTORY_DETAIL
     return {
         "code": error.code,

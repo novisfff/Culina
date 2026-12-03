@@ -41,7 +41,10 @@ from app.models.domain import (
     AIRunTraceSpan,
     AITaskDraft,
 )
-from app.services.family_model_settings.network_policy import ProviderNetworkPolicy
+from app.services.family_model_settings.network_policy import (
+    ProviderNetworkPolicy,
+    parse_and_normalize_provider_url,
+)
 from app.services.family_model_settings.transport import ProviderTransport
 from app.services.family_model_settings.types import (
     DispatchCredential,
@@ -157,13 +160,18 @@ def build_real_benchmark_provider(
             api_key=config.api_key,
         )
 
+    settings = get_settings()
+    policy = ProviderNetworkPolicy.from_settings(settings)
+    transport = ProviderTransport.from_settings(settings, policy=policy)
+
     if config.adapter_kind == "dashscope":
+        normalized = parse_and_normalize_provider_url(effective_url)
         endpoint = ResolvedProviderEndpoint(
-            normalized_url=effective_url.rstrip("/"),
-            scheme="https" if parsed.scheme == "https" else "http",
-            host=host,
-            port=parsed.port or (443 if parsed.scheme == "https" else 80),
-            base_path=parsed.path.rstrip("/") or "/",
+            normalized_url=normalized.normalized_url.rstrip("/"),
+            scheme=normalized.scheme,
+            host=normalized.host,
+            port=normalized.port,
+            base_path=normalized.base_path.rstrip("/") or "/",
             resolved_addresses=(),
             private_target=False,
         )
@@ -185,14 +193,12 @@ def build_real_benchmark_provider(
         )
         provider: BaseChatProvider = DashScopeChatProvider(
             binding=binding,
+            transport=transport,
             resolve_dispatch_credential=resolve_credential,
             usage_session_factory=session_factory,
         )
     else:
-        settings = get_settings()
-        policy = ProviderNetworkPolicy.from_settings(settings)
         endpoint = policy.authorize(effective_url, protocol="http")
-        transport = ProviderTransport.from_settings(settings, policy=policy)
         binding = ResolvedCapabilityBinding(
             family_id=BENCHMARK_FAMILY_ID,
             config_revision_id="bench-config-revision",
@@ -245,18 +251,9 @@ class DryRunBenchmarkProvider(BaseChatProvider):
 
     @staticmethod
     def _extract_current_message(user: ProviderUserContent) -> str:
-        raw = user.text if isinstance(user, ProviderUserInput) else str(user)
-        import json
+        from app.ai.workflows.orchestrator.context_assembler import extract_current_user_text
 
-        try:
-            parsed = json.loads(raw)
-        except Exception:
-            return raw
-        if isinstance(parsed, dict):
-            current = parsed.get("currentMessage")
-            if isinstance(current, str) and current.strip():
-                return current
-        return raw
+        return extract_current_user_text(user)
 
     def _record_exchange(
         self,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from sqlalchemy import bindparam, func, or_, select, text
+from sqlalchemy import and_, bindparam, func, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.elements import TextClause
 from sqlalchemy.orm import Session
@@ -36,6 +36,22 @@ class _SearchTextProjection:
     detail_text: str
 
 
+def _allowed_entity_document_clause(
+    scopes: list[str],
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None,
+):
+    if allowed_entity_ids_by_scope is None:
+        return SearchDocument.entity_type.in_(scopes)
+    clauses = []
+    for scope in scopes:
+        ids = allowed_entity_ids_by_scope.get(scope)
+        if ids:
+            clauses.append(and_(SearchDocument.entity_type == scope, SearchDocument.entity_id.in_(ids)))
+    if not clauses:
+        return None
+    return or_(*clauses)
+
+
 def search_keyword_documents(
     db: Session,
     *,
@@ -44,10 +60,15 @@ def search_keyword_documents(
     query: str,
     scopes: list[str],
     limit: int = 80,
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
 ) -> list[KeywordSearchHit]:
     normalized_query = _normalize_query(query)
     normalized_user_id = user_id or None
     if not normalized_query or not scopes or limit <= 0:
+        return []
+    if allowed_entity_ids_by_scope is not None and not any(
+        allowed_entity_ids_by_scope.get(scope) for scope in scopes
+    ):
         return []
     if db.get_bind().dialect.name == "mysql":
         try:
@@ -58,6 +79,7 @@ def search_keyword_documents(
                 query=normalized_query,
                 scopes=scopes,
                 limit=limit,
+                allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
             )
             if _should_use_substring_fallback(normalized_query):
                 substring_hits = _search_like_documents(
@@ -67,6 +89,7 @@ def search_keyword_documents(
                     query=normalized_query,
                     scopes=scopes,
                     limit=limit,
+                    allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
                 )
                 compact_hits = _search_compact_documents(
                     db,
@@ -75,6 +98,7 @@ def search_keyword_documents(
                     query=normalized_query,
                     scopes=scopes,
                     limit=limit,
+                    allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
                 )
                 return _merge_keyword_hits([*fulltext_hits, *substring_hits], compact_hits, limit=limit)
             return fulltext_hits
@@ -87,6 +111,7 @@ def search_keyword_documents(
         query=normalized_query,
         scopes=scopes,
         limit=limit,
+        allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
     )
     if not _should_use_substring_fallback(normalized_query):
         return like_hits
@@ -97,6 +122,7 @@ def search_keyword_documents(
         query=normalized_query,
         scopes=scopes,
         limit=limit,
+        allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
     )
     return _merge_keyword_hits(like_hits, compact_hits, limit=limit)
 
@@ -109,6 +135,7 @@ def search_exact_name_documents(
     query: str,
     scopes: list[str],
     limit: int = 80,
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
 ) -> list[KeywordSearchHit]:
     normalized_query = _normalize_query(query)
     if not normalized_query or not scopes or limit <= 0:
@@ -118,16 +145,17 @@ def search_exact_name_documents(
         if len(hits) >= limit:
             break
         remaining = limit - len(hits)
+        allowed_ids = allowed_entity_ids_by_scope.get(scope) if allowed_entity_ids_by_scope is not None else None
+        if allowed_entity_ids_by_scope is not None and not allowed_ids:
+            continue
         if scope == "ingredient":
-            rows = db.scalars(
-                select(Ingredient.id)
-                .where(
-                    Ingredient.family_id == family_id,
-                    func.lower(func.trim(Ingredient.name)) == normalized_query,
-                )
-                .order_by(Ingredient.updated_at.desc(), Ingredient.id.asc())
-                .limit(remaining)
+            stmt = select(Ingredient.id).where(
+                Ingredient.family_id == family_id,
+                func.lower(func.trim(Ingredient.name)) == normalized_query,
             )
+            if allowed_ids is not None:
+                stmt = stmt.where(Ingredient.id.in_(allowed_ids))
+            rows = db.scalars(stmt.order_by(Ingredient.updated_at.desc(), Ingredient.id.asc()).limit(remaining))
             hits.extend(
                 KeywordSearchHit(
                     entity_type="ingredient",
@@ -139,15 +167,13 @@ def search_exact_name_documents(
                 for ingredient_id in rows
             )
         elif scope == "food":
-            rows = db.scalars(
-                select(Food.id)
-                .where(
-                    Food.family_id == family_id,
-                    func.lower(func.trim(Food.name)) == normalized_query,
-                )
-                .order_by(Food.updated_at.desc(), Food.id.asc())
-                .limit(remaining)
+            stmt = select(Food.id).where(
+                Food.family_id == family_id,
+                func.lower(func.trim(Food.name)) == normalized_query,
             )
+            if allowed_ids is not None:
+                stmt = stmt.where(Food.id.in_(allowed_ids))
+            rows = db.scalars(stmt.order_by(Food.updated_at.desc(), Food.id.asc()).limit(remaining))
             hits.extend(
                 KeywordSearchHit(
                     entity_type="food",
@@ -159,15 +185,13 @@ def search_exact_name_documents(
                 for food_id in rows
             )
         elif scope == "recipe":
-            rows = db.scalars(
-                select(Recipe.id)
-                .where(
-                    Recipe.family_id == family_id,
-                    func.lower(func.trim(Recipe.title)) == normalized_query,
-                )
-                .order_by(Recipe.updated_at.desc(), Recipe.id.asc())
-                .limit(remaining)
+            stmt = select(Recipe.id).where(
+                Recipe.family_id == family_id,
+                func.lower(func.trim(Recipe.title)) == normalized_query,
             )
+            if allowed_ids is not None:
+                stmt = stmt.where(Recipe.id.in_(allowed_ids))
+            rows = db.scalars(stmt.order_by(Recipe.updated_at.desc(), Recipe.id.asc()).limit(remaining))
             hits.extend(
                 KeywordSearchHit(
                     entity_type="recipe",
@@ -179,19 +203,17 @@ def search_exact_name_documents(
                 for recipe_id in rows
             )
         elif scope == "meal_plan":
-            rows = db.scalars(
-                select(FoodPlanItem.id)
-                .where(
-                    FoodPlanItem.family_id == family_id,
-                    or_(
-                        func.lower(func.trim(FoodPlanItem.note)) == normalized_query,
-                        FoodPlanItem.food.has(func.lower(func.trim(Food.name)) == normalized_query),
-                        FoodPlanItem.food.has(Food.recipe.has(func.lower(func.trim(Recipe.title)) == normalized_query)),
-                    ),
-                )
-                .order_by(FoodPlanItem.updated_at.desc(), FoodPlanItem.id.asc())
-                .limit(remaining)
+            stmt = select(FoodPlanItem.id).where(
+                FoodPlanItem.family_id == family_id,
+                or_(
+                    func.lower(func.trim(FoodPlanItem.note)) == normalized_query,
+                    FoodPlanItem.food.has(func.lower(func.trim(Food.name)) == normalized_query),
+                    FoodPlanItem.food.has(Food.recipe.has(func.lower(func.trim(Recipe.title)) == normalized_query)),
+                ),
             )
+            if allowed_ids is not None:
+                stmt = stmt.where(FoodPlanItem.id.in_(allowed_ids))
+            rows = db.scalars(stmt.order_by(FoodPlanItem.updated_at.desc(), FoodPlanItem.id.asc()).limit(remaining))
             hits.extend(
                 KeywordSearchHit(
                     entity_type="meal_plan",
@@ -213,13 +235,17 @@ def _search_like_documents(
     query: str,
     scopes: list[str],
     limit: int,
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
 ) -> list[KeywordSearchHit]:
+    target_clause = _allowed_entity_document_clause(scopes, allowed_entity_ids_by_scope)
+    if target_clause is None:
+        return []
     like_pattern = f"%{query}%"
     statement = (
         select(SearchDocument)
         .where(
             SearchDocument.family_id == family_id,
-            SearchDocument.entity_type.in_(scopes),
+            target_clause,
             or_(
                 SearchDocument.title_text.ilike(like_pattern),
                 SearchDocument.keyword_text.ilike(like_pattern),
@@ -253,9 +279,13 @@ def _search_compact_documents(
     query: str,
     scopes: list[str],
     limit: int,
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
 ) -> list[KeywordSearchHit]:
     compact_query = _compact_query(query)
     if not compact_query:
+        return []
+    target_clause = _allowed_entity_document_clause(scopes, allowed_entity_ids_by_scope)
+    if target_clause is None:
         return []
     scan_limit = max(limit * 10, 300)
     statement = (
@@ -268,7 +298,7 @@ def _search_compact_documents(
         )
         .where(
             SearchDocument.family_id == family_id,
-            SearchDocument.entity_type.in_(scopes),
+            target_clause,
         )
         .order_by(SearchDocument.updated_at.desc(), SearchDocument.entity_id.asc())
         .limit(scan_limit)
@@ -302,18 +332,46 @@ def _search_mysql_fulltext_documents(
     query: str,
     scopes: list[str],
     limit: int,
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
 ) -> list[KeywordSearchHit]:
-    statement = _mysql_fulltext_statement().bindparams(bindparam("scopes", expanding=True))
-    rows = db.execute(
-        statement,
-        {
+    if allowed_entity_ids_by_scope is not None:
+        scoped_entries = [
+            (scope, sorted(allowed_entity_ids_by_scope.get(scope) or ()))
+            for scope in scopes
+            if allowed_entity_ids_by_scope.get(scope)
+        ]
+        if not scoped_entries:
+            return []
+        scope_clauses = [
+            f"(entity_type = :allowed_scope_{idx} AND entity_id IN :allowed_ids_{idx})"
+            for idx in range(len(scoped_entries))
+        ]
+        statement = _mysql_fulltext_statement(
+            extra_target_sql=f"AND ({' OR '.join(scope_clauses)})"
+        ).bindparams(
+            bindparam("scopes", expanding=True),
+            *(bindparam(f"allowed_ids_{idx}", expanding=True) for idx in range(len(scoped_entries))),
+        )
+        params: dict[str, object] = {
             "family_id": family_id,
             "user_id": user_id,
             "scopes": scopes,
             "query": query,
             "limit": limit,
-        },
-    ).mappings()
+        }
+        for idx, (scope, ids) in enumerate(scoped_entries):
+            params[f"allowed_scope_{idx}"] = scope
+            params[f"allowed_ids_{idx}"] = ids
+    else:
+        statement = _mysql_fulltext_statement().bindparams(bindparam("scopes", expanding=True))
+        params = {
+            "family_id": family_id,
+            "user_id": user_id,
+            "scopes": scopes,
+            "query": query,
+            "limit": limit,
+        }
+    rows = db.execute(statement, params).mappings()
     hits: list[KeywordSearchHit] = []
     for row in rows:
         matched_fields = _fulltext_matched_fields(
@@ -374,9 +432,9 @@ def _merge_keyword_hits(
     return sorted(by_key.values(), key=lambda item: (-item.keyword_score, item.entity_type, item.entity_id))[:limit]
 
 
-def _mysql_fulltext_statement() -> TextClause:
+def _mysql_fulltext_statement(*, extra_target_sql: str = "") -> TextClause:
     return text(
-        """
+        f"""
         SELECT
             entity_type,
             entity_id,
@@ -387,6 +445,7 @@ def _mysql_fulltext_statement() -> TextClause:
         FROM search_documents
         WHERE family_id = :family_id
           AND entity_type IN :scopes
+          {extra_target_sql}
           AND (
             MATCH(title_text) AGAINST (:query IN NATURAL LANGUAGE MODE) > 0
             OR MATCH(keyword_text) AGAINST (:query IN NATURAL LANGUAGE MODE) > 0

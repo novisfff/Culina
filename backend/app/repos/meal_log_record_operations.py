@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -9,12 +9,13 @@ from sqlalchemy.orm import Session
 from app.core.enums import MealLogRecordStatus, MealLogRecordTargetKind
 from app.core.utils import create_id
 from app.models.domain import MealLogRecordOperation
+from app.services.revert_window import DOMAIN_REVERT_WINDOW
 
 IDEMPOTENCY_KEY_REUSED_CODE = "idempotency_key_reused"
 IDEMPOTENCY_KEY_REUSED_MESSAGE = "相同请求标识已用于不同内容，请使用新的请求标识"
 RECORD_OPERATION_REVERTED_CODE = "record_operation_reverted"
 RECORD_OPERATION_REVERTED_MESSAGE = "该快速记录已被撤销，请重新发起记录"
-RECORD_REVERT_WINDOW = timedelta(minutes=15)
+RECORD_REVERT_WINDOW = DOMAIN_REVERT_WINDOW
 
 
 def _as_aware(value: datetime) -> datetime:

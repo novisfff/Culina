@@ -1,83 +1,141 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+from contextlib import contextmanager
+import json
+from typing import Any
 
 from app.ai.runtime.dashscope_chat import DashScopeChatProvider
 from app.ai.runtime.types import ProviderImageInput, ProviderUserInput
-from app.services.family_model_settings.types import DispatchCredential
+from app.services.family_model_settings.streaming import ProviderStreamResponse
+from app.services.family_model_settings.transport import ProviderResponse
+from app.services.family_model_settings.types import (
+    DispatchCredential,
+    ResolvedCapabilityBinding,
+    ResolvedProviderEndpoint,
+)
 
 
-def _binding(*, supports_vision: bool = False):
-    return SimpleNamespace(
+def _binding(
+    *,
+    supports_vision: bool = False,
+    url: str = "https://dashscope.aliyuncs.com/api/v1",
+) -> ResolvedCapabilityBinding:
+    return ResolvedCapabilityBinding(
+        family_id="family-ds",
+        config_revision_id="rev-ds",
+        provider_profile_id="prof-ds",
+        provider_profile_version_id="pver-ds",
+        adapter_kind="dashscope",
+        auth_mode="api_key",
+        endpoint=ResolvedProviderEndpoint(
+            normalized_url=url,
+            scheme="https",
+            host="dashscope.aliyuncs.com",
+            port=443,
+            base_path="/api/v1" if url.endswith("/api/v1") else "/compatible-mode/v1",
+            resolved_addresses=("93.184.216.34",),
+            private_target=False,
+        ),
+        websocket_endpoint=None,
         requested_model="qwen-plus",
+        billing_model="qwen-plus",
+        capability="llm",
+        variant_key="primary",
+        billing_scheme_key="llm-split-v1",
         options={"supports_vision": supports_vision, "max_output_tokens": 128},
     )
 
 
-def test_dashscope_generation_response_is_normalized(monkeypatch) -> None:
-    seen: dict[str, object] = {}
+def _credential(api_key: str = "sk-dashscope-test"):
+    def _resolve(binding: ResolvedCapabilityBinding, secret_version: str | None) -> DispatchCredential:
+        return DispatchCredential(
+            family_id=binding.family_id,
+            provider_profile_id=binding.provider_profile_id,
+            secret_version_id=secret_version,
+            api_key=api_key,
+        )
 
-    class _Completions:
-        def create(self, **kwargs):
-            seen.update(kwargs)
-            return {
-                "id": "req-1",
-                "model": "qwen-plus",
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "你好"}}],
-                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
-            }
+    return _resolve
 
-    class _Client:
-        def __init__(self, **kwargs):
-            seen["client_kwargs"] = kwargs
-            self.chat = type("_Chat", (), {"completions": _Completions()})()
 
-        def __enter__(self):
-            return self
+class _RecordingTransport:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._payload = payload
+        self.calls: list[dict[str, Any]] = []
 
-        def __exit__(self, *_):
-            return False
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: object | None = None,
+    ) -> ProviderResponse:
+        self.calls.append({"method": method, "url": url, "headers": dict(headers), "json": json})
+        return ProviderResponse(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            content=__import__("json").dumps(self._payload, ensure_ascii=False).encode("utf-8"),
+        )
 
-    monkeypatch.setattr("app.ai.runtime.dashscope_chat.openai.OpenAI", _Client)
-    provider = DashScopeChatProvider(binding=_binding())
+    @contextmanager
+    def stream_request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        json: object | None = None,
+    ):
+        response = self.request(method, url, headers=headers, json=json)
+        yield ProviderStreamResponse(
+            status_code=response.status_code,
+            headers=response.headers,
+            chunks=iter([response.content]),
+            max_bytes=1024 * 1024,
+            abort=lambda: None,
+        )
+
+
+def test_dashscope_generation_response_is_normalized_over_provider_transport() -> None:
+    transport = _RecordingTransport(
+        {
+            "id": "req-1",
+            "model": "qwen-plus",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "你好"}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+        }
+    )
+    provider = DashScopeChatProvider(
+        binding=_binding(),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential("sk-ds-1"),
+    )
 
     result = provider.generate(system="你是助手", user="介绍一下自己")
 
     assert result.text == "你好"
-    assert seen["client_kwargs"] == {
-        "api_key": None,
-        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "max_retries": 0,
-    }
-    assert seen["model"] == "qwen-plus"
-    assert seen["messages"][-1]["content"] == "介绍一下自己"
+    assert len(transport.calls) == 1
+    call = transport.calls[0]
+    assert call["url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    assert call["headers"]["Authorization"] == "Bearer sk-ds-1"
+    assert call["json"]["model"] == "qwen-plus"
+    assert call["json"]["messages"][-1]["content"] == "介绍一下自己"
 
 
-def test_dashscope_multimodal_uses_same_openai_compatible_path(monkeypatch) -> None:
-    seen: dict[str, object] = {}
-
-    class _Completions:
-        def create(self, **kwargs):
-            seen.update(kwargs)
-            return {
-                "id": "req-2",
-                "model": "qwen-plus",
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "图"}}],
-            }
-
-    class _Client:
-        def __init__(self, **kwargs):
-            seen["client_kwargs"] = kwargs
-            self.chat = type("_Chat", (), {"completions": _Completions()})()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-    monkeypatch.setattr("app.ai.runtime.dashscope_chat.openai.OpenAI", _Client)
-    provider = DashScopeChatProvider(binding=_binding(supports_vision=True))
+def test_dashscope_multimodal_uses_same_provider_transport_compatible_path() -> None:
+    transport = _RecordingTransport(
+        {
+            "id": "req-2",
+            "model": "qwen-plus",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "图"}}],
+        }
+    )
+    provider = DashScopeChatProvider(
+        binding=_binding(supports_vision=True),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential("sk-ds-vision"),
+    )
 
     result = provider.generate(
         system="识别图片",
@@ -88,12 +146,11 @@ def test_dashscope_multimodal_uses_same_openai_compatible_path(monkeypatch) -> N
     )
 
     assert result.text == "图"
-    assert seen["client_kwargs"] == {
-        "api_key": None,
-        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "max_retries": 0,
-    }
-    messages = seen["messages"]
+    assert len(transport.calls) == 1
+    call = transport.calls[0]
+    assert call["url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    assert call["headers"]["Authorization"] == "Bearer sk-ds-vision"
+    messages = call["json"]["messages"]
     assert isinstance(messages, list)
     assert any(
         part.get("type") == "image_url"
@@ -103,42 +160,33 @@ def test_dashscope_multimodal_uses_same_openai_compatible_path(monkeypatch) -> N
     )
 
 
-def test_dashscope_resolves_one_dispatch_key_for_sdk_call(monkeypatch) -> None:
-    seen: dict[str, object] = {}
+def test_dashscope_resolves_one_dispatch_key_without_retaining_secret() -> None:
+    seen_secrets: list[str | None] = []
+    transport = _RecordingTransport(
+        {
+            "id": "req-3",
+            "model": "qwen-plus",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}}],
+        }
+    )
 
-    def call(**kwargs):
-        seen.update(kwargs)
-        return {"output": {"text": "ok"}}
-
-    class _Client:
-        def __init__(self, **kwargs):
-            seen["client_kwargs"] = kwargs
-            self.chat = type(
-                "_Chat",
-                (),
-                {"completions": type("_Completions", (), {"create": staticmethod(call)})()},
-            )()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-    monkeypatch.setattr("app.ai.runtime.dashscope_chat.openai.OpenAI", _Client)
-    provider = DashScopeChatProvider(
-        binding=_binding(),
-        resolve_dispatch_credential=lambda binding, secret_version: DispatchCredential(
-            family_id="f",
-            provider_profile_id="p",
+    def resolve_once(binding: ResolvedCapabilityBinding, secret_version: str | None) -> DispatchCredential:
+        seen_secrets.append(secret_version)
+        return DispatchCredential(
+            family_id=binding.family_id,
+            provider_profile_id=binding.provider_profile_id,
             secret_version_id=secret_version,
             api_key="sk-one-key",
-        ),
+        )
+
+    provider = DashScopeChatProvider(
+        binding=_binding(url="https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=resolve_once,
     )
-    provider.generate(system="", user="hi")
-    assert seen["client_kwargs"] == {
-        "api_key": "sk-one-key",
-        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "max_retries": 0,
-    }
-    assert seen["messages"][-1]["content"] == "hi"
+    result = provider.generate(system="", user="hi")
+    assert result.text == "ok"
+    assert seen_secrets == [None]
+    assert transport.calls[0]["headers"]["Authorization"] == "Bearer sk-one-key"
+    assert transport.calls[0]["url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    assert "sk-one-key" not in repr(provider.__dict__)

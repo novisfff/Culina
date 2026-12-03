@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     ai_run_lease_seconds: int = 90
     ai_run_heartbeat_seconds: int = 15
     ai_run_recovery_interval_seconds: int = 10
+    ai_worker_max_concurrency: int = 6
+    ai_read_tool_global_max_concurrency: int = 4
+    ai_read_tool_per_run_max_concurrency: int = 3
+    ai_tape_retention_days: int = 7
+    ai_trace_batch_size: int = 8
     ai_trace_enabled: bool = True
     ai_trace_capture_llm_exchanges: bool = False
     ai_trace_capture_message_content: bool = False
@@ -121,6 +126,18 @@ class Settings(BaseSettings):
             raise ValueError("DB_POOL_TIMEOUT_SECONDS must be positive")
         if self.db_pool_recycle_seconds <= 0:
             raise ValueError("DB_POOL_RECYCLE_SECONDS must be positive")
+        if self.ai_worker_max_concurrency <= 0:
+            raise ValueError("AI_WORKER_MAX_CONCURRENCY must be positive")
+        if self.ai_read_tool_global_max_concurrency <= 0:
+            raise ValueError("AI_READ_TOOL_GLOBAL_MAX_CONCURRENCY must be positive")
+        if self.ai_read_tool_per_run_max_concurrency <= 0:
+            raise ValueError("AI_READ_TOOL_PER_RUN_MAX_CONCURRENCY must be positive")
+        if self.ai_read_tool_per_run_max_concurrency > self.ai_read_tool_global_max_concurrency:
+            raise ValueError("AI_READ_TOOL_PER_RUN_MAX_CONCURRENCY must not exceed AI_READ_TOOL_GLOBAL_MAX_CONCURRENCY")
+        if self.ai_tape_retention_days < 0:
+            raise ValueError("AI_TAPE_RETENTION_DAYS must be non-negative (0 disables tape pruning)")
+        if self.ai_trace_batch_size <= 0:
+            raise ValueError("AI_TRACE_BATCH_SIZE must be positive")
         if self.access_token_expire_minutes <= 0:
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be positive")
         if not 1 <= self.refresh_session_expire_days <= 30:

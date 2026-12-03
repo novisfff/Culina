@@ -8,7 +8,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/types';
+import { getActionGroupTargetName } from '../../features/inventory/inventoryActionModel';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import {
@@ -17,6 +18,7 @@ import {
   EmptyState,
   OptionChipGroup,
   SearchField,
+  StatusBadge,
 } from '../ui-kit';
 import {
   getUnifiedInventorySourceLabel,
@@ -25,14 +27,18 @@ import {
   type UnifiedInventoryQuickFilter,
   type UnifiedInventoryGroup,
 } from './inventoryOverviewModel';
-import type {
-  IngredientSummaryViewModel,
-  InventoryStorageOverviewViewModel,
-  ShoppingCardFocus,
-  ShoppingCardGroupViewModel,
-  ShoppingCardViewModel,
-  StorageGroupViewModel,
+import {
+  buildPriorityGroupStatus,
+  getPriorityGroupPrimaryLabel,
+  type IngredientSummaryViewModel,
+  type InventoryStorageOverviewViewModel,
+  type PrioritySurfaceRow,
+  type ShoppingCardFocus,
+  type ShoppingCardGroupViewModel,
+  type ShoppingCardViewModel,
+  type StorageGroupViewModel,
 } from './workspaceModel';
+import type { ActionNeededCatalogItem } from './useIngredientWorkspaceData';
 import type { InventoryStorageFocus, InventorySortMode } from './ingredientWorkspaceForms';
 import type { CatalogStatusFilter, InventorySourceFilter } from './useIngredientWorkspaceState';
 
@@ -134,6 +140,13 @@ type CatalogPanelProps = {
   onOpenShoppingForSummary: (summary: IngredientSummaryViewModel) => void;
   onOpenHandleAlert: (summary: IngredientSummaryViewModel) => void;
   onOpenDetailView: (ingredientId: string) => void;
+  foodPriorityRows?: Array<PrioritySurfaceRow & { food?: Food | null }>;
+  actionNeededCatalogItems?: ActionNeededCatalogItem[];
+  visibleActionNeededItems?: ActionNeededCatalogItem[];
+  foodsReadError?: boolean;
+  onRetryFoodsRead?: () => void;
+  onOpenFoodPriorityExpiry?: (groupId: string) => void;
+  onOpenFoodPriorityShopping?: (foodId: string) => void;
   catalogMeasureRef: RefObject<HTMLDivElement>;
   ScrollableChipRail: ComponentType<{
     ariaLabel: string;
@@ -216,49 +229,202 @@ export function IngredientCatalogPanel(props: CatalogPanelProps) {
           </div>
         </div>
       </section>
+      {props.catalogStatusFilter === 'actionNeeded' && props.foodsReadError ? (
+        <div className="dashboard-inline-feedback" role="alert">
+          <span>成品提醒读取失败，当前仅显示食材提醒。</span>
+          {props.onRetryFoodsRead ? (
+            <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryFoodsRead}>
+              重试加载
+            </ActionButton>
+          ) : null}
+        </div>
+      ) : null}
       <div id="ingredient-priority-list" ref={props.catalogMeasureRef} className="ingredient-grid ingredient-grid-catalog ingredients-catalog-grid" style={props.catalogGridStyle} tabIndex={-1}>
-        {props.filteredSummaries.length > 0 ? (
-          <>
-          {props.visibleFilteredSummaries.map((summary) => (
-            <props.IngredientCatalogCard
-              key={summary.ingredient.id}
-              summary={summary}
-              expanded={props.expandedCatalogIngredientId === summary.ingredient.id}
-              onToggle={() => props.onToggleCatalogCard(summary.ingredient.id)}
-              onRestock={() => props.onOpenInventoryOverlay(summary.ingredient.id)}
-              onConsume={() => props.onOpenConsumeOverlay(summary.ingredient.id)}
-              onAddShopping={() => props.onOpenShoppingForSummary(summary)}
-              onHandleAlert={() => props.onOpenHandleAlert(summary)}
-              onDetail={() => props.onOpenDetailView(summary.ingredient.id)}
+        {(() => {
+          const isUnifiedActionNeeded =
+            props.catalogStatusFilter === 'actionNeeded' && props.actionNeededCatalogItems !== undefined;
+          const actionNeededItems = props.visibleActionNeededItems ?? props.actionNeededCatalogItems ?? [];
+          const hasCatalogItems = isUnifiedActionNeeded
+            ? (props.actionNeededCatalogItems?.length ?? 0) > 0
+            : props.filteredSummaries.length > 0;
+
+          const renderFoodPriorityCard = (row: PrioritySurfaceRow & { food?: Food | null }) => {
+            const group = row.group;
+            const food = row.food ?? null;
+            const targetName = getActionGroupTargetName(group);
+            const status = buildPriorityGroupStatus(group);
+            const primaryLabel = getPriorityGroupPrimaryLabel(group);
+            const coverAsset = food?.images?.[0] ?? null;
+            const hasCustomImage = Boolean(coverAsset?.url);
+            const storageLabel =
+              group.kind === 'expiry'
+                ? group.storageLocations[0] || food?.default_storage || food?.storage_location || '常温'
+                : food?.default_storage || food?.storage_location || '常温';
+            const metaLine = ['成品', food?.category || '未分类', storageLabel].join(' · ');
+            const stockLine =
+              group.kind === 'expiry'
+                ? group.quantityLabels.join(' · ') || group.detail
+                : `${group.availableQuantity} ${group.unit}`;
+            const statusToneClass = status.tone === 'danger' ? 'tone-danger' : 'tone-warning';
+            const alertToneClass = status.tone === 'danger' ? 'ingredient-work-card-has-danger' : 'ingredient-work-card-has-warning';
+            const handlePrimaryAction = () => {
+              if (group.kind === 'low_stock') {
+                if (group.foodId) {
+                  props.onOpenFoodPriorityShopping?.(group.foodId);
+                }
+                return;
+              }
+              props.onOpenFoodPriorityExpiry?.(group.id);
+            };
+            return (
+              <article
+                key={group.id}
+                className={`ingredient-card ingredient-card-interactive ingredient-visual-card ingredient-visual-card-catalog ingredient-work-card ${alertToneClass}`}
+                data-testid="desktop-food-priority-card"
+                data-action-group-id={group.id}
+              >
+                <div className="ingredient-work-card-primary">
+                  <div className="ingredient-work-card-toggle">
+                    <button
+                      type="button"
+                      className="ingredient-visual-media ingredient-visual-media-button"
+                      onClick={handlePrimaryAction}
+                      aria-label={
+                        group.kind === 'low_stock'
+                          ? `为${targetName}加入采购清单`
+                          : `处理${targetName}的到期提醒`
+                      }
+                    >
+                      <div
+                        className={
+                          hasCustomImage
+                            ? 'ingredient-visual-canvas'
+                            : 'ingredient-visual-canvas ingredient-visual-canvas-placeholder'
+                        }
+                      >
+                        <MediaWithPlaceholder
+                          className="ingredient-visual-cover-frame"
+                          imageClassName="ingredient-visual-cover"
+                          src={resolveMediaUrl(coverAsset, 'card')}
+                          srcSet={coverAsset ? buildMediaSrcSet(coverAsset) : undefined}
+                          sizes={buildMediaSizes('card')}
+                          alt={targetName}
+                        />
+                      </div>
+                      <span
+                        className={`ingredient-visual-corner ingredient-visual-corner-${status.tone === 'danger' ? 'danger' : 'warning'}`}
+                      >
+                        成品
+                      </span>
+                    </button>
+                    <div className="ingredient-visual-body">
+                      <div className="ingredient-visual-title-row">
+                        <h3>{targetName}</h3>
+                        <Badge>成品</Badge>
+                      </div>
+                      <p className="ingredient-visual-meta" title={metaLine}>
+                        {metaLine}
+                      </p>
+                      <div className={`ingredient-catalog-status ${statusToneClass}`}>
+                        <div className="ingredient-catalog-status-head">
+                          <StatusBadge tone={status.tone === 'danger' ? 'danger' : 'warning'}>
+                            {status.label}
+                          </StatusBadge>
+                        </div>
+                        <p>{stockLine}</p>
+                        <strong>{group.detail}</strong>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="ingredient-work-card-actions">
+                    <ActionButton
+                      type="button"
+                      tone={group.kind === 'low_stock' ? 'secondary' : 'primary'}
+                      size="compact"
+                      className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
+                      onClick={handlePrimaryAction}
+                    >
+                      {primaryLabel}
+                    </ActionButton>
+                  </div>
+                </div>
+              </article>
+            );
+          };
+
+          if (hasCatalogItems) {
+            return (
+              <>
+                {isUnifiedActionNeeded
+                  ? actionNeededItems.map((entry) =>
+                      entry.kind === 'food' ? (
+                        renderFoodPriorityCard(entry.row)
+                      ) : (
+                        <props.IngredientCatalogCard
+                          key={entry.summary.ingredient.id}
+                          summary={entry.summary}
+                          expanded={props.expandedCatalogIngredientId === entry.summary.ingredient.id}
+                          onToggle={() => props.onToggleCatalogCard(entry.summary.ingredient.id)}
+                          onRestock={() => props.onOpenInventoryOverlay(entry.summary.ingredient.id)}
+                          onConsume={() => props.onOpenConsumeOverlay(entry.summary.ingredient.id)}
+                          onAddShopping={() => props.onOpenShoppingForSummary(entry.summary)}
+                          onHandleAlert={() => props.onOpenHandleAlert(entry.summary)}
+                          onDetail={() => props.onOpenDetailView(entry.summary.ingredient.id)}
+                        />
+                      ),
+                    )
+                  : props.visibleFilteredSummaries.map((summary) => (
+                      <props.IngredientCatalogCard
+                        key={summary.ingredient.id}
+                        summary={summary}
+                        expanded={props.expandedCatalogIngredientId === summary.ingredient.id}
+                        onToggle={() => props.onToggleCatalogCard(summary.ingredient.id)}
+                        onRestock={() => props.onOpenInventoryOverlay(summary.ingredient.id)}
+                        onConsume={() => props.onOpenConsumeOverlay(summary.ingredient.id)}
+                        onAddShopping={() => props.onOpenShoppingForSummary(summary)}
+                        onHandleAlert={() => props.onOpenHandleAlert(summary)}
+                        onDetail={() => props.onOpenDetailView(summary.ingredient.id)}
+                      />
+                    ))}
+                <div className="paged-list-status" ref={props.catalogLoadMoreRef}>
+                  {props.isLoadingMoreCatalogSummaries ? (
+                    <span role="status">正在加载更多…</span>
+                  ) : props.hasMoreCatalogSummaries ? (
+                    <button className="paged-list-load-more" type="button" onClick={props.onLoadMoreCatalogSummaries}>
+                      加载更多
+                    </button>
+                  ) : (
+                    <span>{isUnifiedActionNeeded ? '已加载全部待处理项' : '已加载全部食材'}</span>
+                  )}
+                </div>
+              </>
+            );
+          }
+
+          return (
+            <EmptyState
+              title={
+                props.catalogStatusFilter === 'actionNeeded'
+                  ? '当前没有需要处理的库存'
+                  : props.summariesCount === 0
+                    ? '还没有食材'
+                    : '没有找到匹配的食材'
+              }
+              description={
+                props.catalogStatusFilter === 'actionNeeded'
+                  ? '调整关键词或切换筛选看看，或去库存页查看全部记录。'
+                  : props.summariesCount === 0
+                    ? '先添加几种常用食材，后面补货、记录用量和采购都会更方便。'
+                    : '换个关键词试试，或者直接新增食材。'
+              }
+              action={
+                <button className="solid-button" type="button" onClick={props.onOpenCreateView}>
+                  新增食材
+                </button>
+              }
             />
-          ))}
-          <div className="paged-list-status" ref={props.catalogLoadMoreRef}>
-            {props.isLoadingMoreCatalogSummaries ? (
-              <span role="status">正在加载更多食材…</span>
-            ) : props.hasMoreCatalogSummaries ? (
-              <button className="paged-list-load-more" type="button" onClick={props.onLoadMoreCatalogSummaries}>
-                加载更多食材
-              </button>
-            ) : (
-              <span>已加载全部食材</span>
-            )}
-          </div>
-          </>
-        ) : (
-          <EmptyState
-            title={props.summariesCount === 0 ? '还没有食材' : '没有找到匹配的食材'}
-            description={
-              props.summariesCount === 0
-                ? '先添加几种常用食材，后面补货、记录用量和采购都会更方便。'
-                : '换个关键词试试，或者直接新增食材。'
-            }
-            action={
-              <button className="solid-button" type="button" onClick={props.onOpenCreateView}>
-                新增食材
-              </button>
-            }
-          />
-        )}
+          );
+        })()}
       </div>
     </div>
   );
@@ -324,8 +490,8 @@ type UnifiedInventoryPanelContextValue = {
   unifiedInventorySummary: UnifiedInventorySummary;
   unifiedInventoryEntrySummary: UnifiedInventorySummary;
   isInventoryOverviewFetching?: boolean;
-  onOpenFoodStock: (foodId: string) => void;
-  onRecordFoodStockMeal: (foodId: string) => void;
+  onOpenFoodStock: (foodId: string, item?: InventoryOverviewItem) => void;
+  onRecordFoodStockMeal: (foodId: string, item?: InventoryOverviewItem) => void;
   onAddFoodShopping: (foodId: string) => void;
 };
 
@@ -748,8 +914,8 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
                     <UnifiedInventoryFoodCard
                       key={card.key}
                       item={card.item}
-                      onRecordMeal={() => unifiedContext?.onRecordFoodStockMeal(card.item.source_id)}
-                      onEditStock={() => unifiedContext?.onOpenFoodStock(card.item.source_id)}
+                      onRecordMeal={() => unifiedContext?.onRecordFoodStockMeal(card.item.source_id, card.item)}
+                      onEditStock={() => unifiedContext?.onOpenFoodStock(card.item.source_id, card.item)}
                       onAddShopping={() => unifiedContext?.onAddFoodShopping(card.item.source_id)}
                     />
                   ) : (

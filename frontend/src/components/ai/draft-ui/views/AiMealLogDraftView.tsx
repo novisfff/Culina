@@ -284,7 +284,7 @@ export function AiMealLogDraftView(props: {
             const currentStock = Number(stockCurrentQuantity);
             const requestedStock = Number(asText(food.stockQuantity));
             const afterStock = Number.isFinite(currentStock) && Number.isFinite(requestedStock)
-              ? String(Number(Math.max(0, currentStock - requestedStock).toFixed(1)))
+              ? String(Number(Math.max(0, currentStock - requestedStock).toFixed(2)))
               : '';
 
             return (

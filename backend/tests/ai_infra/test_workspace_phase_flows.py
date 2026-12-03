@@ -38,7 +38,7 @@ class SourceOwnedFoodPlanContinuationProvider(BaseChatProvider):
         max_rounds: int = 8,
     ) -> ChatProviderResult:
         del system, max_rounds
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         self.active_calls += 1
         if self.active_calls == 1:
             tool_handler(
@@ -274,6 +274,17 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(metrics.get("continuationCompletedCount", 0), 0)
 
         def test_food_profile_continuation_budget_failure_keeps_business_commit(self) -> None:
+            from dataclasses import replace as dc_replace
+            from app.ai.workflows.orchestrator.profiles import (
+                MAIN_WORKSPACE_PROFILE,
+                OrchestratorBudgetConfig,
+                OrchestratorProfileRegistry,
+            )
+
+            capped_profile = dc_replace(
+                MAIN_WORKSPACE_PROFILE,
+                budget_config=OrchestratorBudgetConfig(max_business_skills_per_run=4),
+            )
             provider = SourceOwnedFoodPlanContinuationProvider(
                 initial_skills=[
                     "food_profile",
@@ -282,7 +293,10 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                     "shopping_list",
                 ]
             )
-            with patch_ai_workspace_provider(provider):
+            with (
+                patch.object(OrchestratorProfileRegistry, "resolve", return_value=capped_profile),
+                patch_ai_workspace_provider(provider),
+            ):
                 response = self.client.post(
                     "/api/ai/chat",
                     json={"message": "新增盒装牛奶并安排为今天晚餐"},
@@ -418,10 +432,8 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                         "price": None,
                         "rating": None,
                         "repurchase": None,
-                        "expiry_date": None,
-                        "stock_quantity": None,
-                        "stock_unit": "",
-                        "storage_location": "",
+                        "default_unit": "",
+                        "default_storage": "",
                         "favorite": False,
                         "recipe_id": None,
                         "media_ids": [],

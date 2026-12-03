@@ -527,12 +527,8 @@ def m2_01_env() -> Iterator[tuple[sessionmaker[Session], TestClient, dict[str, s
             name="巴氏鲜奶",
             type=FoodType.PACKAGED.value,
             category="乳品",
-            stock_quantity=Decimal("2.00"),
-            stock_unit="盒",
-            storage_location="冷藏",
             default_unit="盒",
             default_storage="冷藏",
-            expiry_date=date(2026, 12, 5),
             created_by=owner.id,
             updated_by=owner.id,
         )
@@ -764,13 +760,13 @@ def test_orm_check_constraints_enforce_target_xor_and_quantities(
                     id, family_id, name, type, category,
                     flavor_tags, scene_tags, suitable_meal_types,
                     source_name, purchase_source, scene, notes, routine_note,
-                    stock_unit, storage_location, favorite, row_version,
+                    favorite, row_version,
                     created_at, updated_at
                 ) VALUES (
                     'food-orm-default-check', :fam_id, '默认换算测试', 'packaged', '零食',
                     '[]', '[]', '[]',
                     '', '', '', '', '',
-                    '包', '常温', 0, 1,
+                    0, 1,
                     :now, :now
                 )
                 """
@@ -788,13 +784,25 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
 ) -> None:
     factory, client, ids = m2_01_env
 
-    # 1. GET /api/inventory returns only ingredient batches without ValidationError.
+    # 1. GET /api/inventory returns both ingredient and stock-managed food batches cleanly
+    # with explicit target_type and nullable ingredient_id without ValidationError.
     resp = client.get("/api/inventory")
     assert resp.status_code == 200
     body = resp.json()
-    assert [row["id"] for row in body] == [ids["ing_batch_id"]]
+    by_id = {row["id"]: row for row in body}
+    assert set(by_id.keys()) == {
+        ids["ing_batch_id"],
+        ids["food_batch_id"],
+        "inv-m2-01-food-expired",
+    }
+    assert by_id[ids["ing_batch_id"]]["target_type"] == "ingredient"
+    assert by_id[ids["ing_batch_id"]]["ingredient_id"] == ids["ingredient_id"]
+    assert by_id[ids["food_batch_id"]]["target_type"] == "food"
+    assert by_id[ids["food_batch_id"]]["ingredient_id"] is None
+    assert by_id[ids["food_batch_id"]]["food_id"] is not None
 
-    # 2. Inventory overview, AI kitchen context, and all AI inventory read tools ignore food batches cleanly.
+    # 2. Inventory overview, AI kitchen context, and AI inventory read tools surface unified
+    # ingredient + food batches cleanly without misclassifying food batches as ingredients.
     with factory() as db:
         overview = build_inventory_overview(
             db,
@@ -809,6 +817,12 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
             if row["source_type"] == "ingredient"
         ]
         assert ingredient_row_ids == [ids["ing_batch_id"]]
+        food_row_ids = {
+            row["inventory_item_id"]
+            for row in overview["items"]
+            if row["source_type"] == "food"
+        }
+        assert ids["food_batch_id"] in food_row_ids
 
         agent_ctx = load_agent_context(
             db,
@@ -818,7 +832,11 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
             include_inventory=True,
             include_meal_logs=False,
         )
-        assert [item.id for item in agent_ctx.inventory_items] == [ids["ing_batch_id"]]
+        assert {item.id for item in agent_ctx.inventory_items} == {
+            ids["ing_batch_id"],
+            ids["food_batch_id"],
+            "inv-m2-01-food-expired",
+        }
 
         tool_ctx = ToolContext(
             db=db,
@@ -827,7 +845,11 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
             conversation_id="conv-m2-01",
             run_id="run-m2-01",
         )
-        assert [item.id for item in read_inventory(tool_ctx)] == [ids["ing_batch_id"]]
+        assert {item.id for item in read_inventory(tool_ctx)} == {
+            ids["ing_batch_id"],
+            ids["food_batch_id"],
+            "inv-m2-01-food-expired",
+        }
 
         with patch("app.ai.tools.catalog.inventory.today_for_family", return_value=date(2026, 12, 2)):
             avail = inventory_read_available_items(tool_ctx, {"limit": 20})
@@ -841,18 +863,22 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
                 if rec["sourceType"] == "ingredient":
                     assert rec["inventoryItemId"] != ids["food_batch_id"]
                     assert rec["ingredientId"] is not None
+                elif rec["sourceType"] == "food":
+                    assert rec["foodId"] is not None
+                    assert rec["ingredientId"] is None
 
-        # 3. Ingredient-only batch mutations cleanly reject food batch IDs instead of crashing on None ingredient_id.
-        with pytest.raises(ValueError, match="库存批次不存在或不属于当前家庭"):
-            correct_inventory_expiry_date(
-                db,
-                family_id=ids["family_id"],
-                user_id=ids["user_id"],
-                actor_display_name="主厨",
-                inventory_item_id=ids["food_batch_id"],
-                expiry_date=date(2026, 12, 10),
-                expected_row_version=1,
-            )
+        # 3. Generalized expiry correction supports food batches cleanly, while
+        # ingredient-only batch mutations still reject food batch IDs instead of crashing on None ingredient_id.
+        corrected_food_batch = correct_inventory_expiry_date(
+            db,
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            actor_display_name="主厨",
+            inventory_item_id=ids["food_batch_id"],
+            expiry_date=date(2026, 12, 10),
+            expected_row_version=1,
+        )
+        assert corrected_food_batch.expiry_date == date(2026, 12, 10)
         food_batch_obj = db.get(InventoryItem, ids["food_batch_id"])
         assert food_batch_obj is not None
         with pytest.raises(ValueError, match="库存批次不存在或不属于当前家庭"):
@@ -916,15 +942,15 @@ def test_food_api_supports_new_profile_fields_and_preserves_them_on_legacy_patch
     assert after_legacy["default_low_stock_threshold"] == 2.0
     assert after_legacy["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 12.0}]
 
-    # 3. Changing stock_unit to collide with existing unit_conversions is rejected (400).
+    # 3. Changing default_unit to collide with existing unit_conversions is rejected (400).
     collision_resp = client.patch(
         f"/api/foods/{created['id']}",
         json={
             "name": "有机鲜牛奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_unit": "箱",
-            "storage_location": "冷藏",
+            "default_unit": "箱",
+            "default_storage": "冷藏",
             "expected_row_version": after_legacy["row_version"],
         },
     )
@@ -1093,7 +1119,7 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
     assert patched_body["stock_unit"] == "盒"
     assert patched_body["unit_conversions"] == [{"unit": "箱", "ratio_to_default": 6.0}]
 
-    # 3. preserve_ready_storage_when_blank keeps trimmed default_storage even when storage_location is whitespace.
+    # 3. preserve_ready_storage_when_blank keeps trimmed default_storage even when default_storage is whitespace.
     with sessions() as db:
         food_row = db.get(Food, food_id)
         assert food_row is not None
@@ -1111,17 +1137,16 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
                 name="纯牛奶",
                 type=FoodType.PACKAGED,
                 category="乳制品",
-                storage_location="   ",
+                default_storage="   ",
                 expected_row_version=current_version,
             ),
             preserve_ready_storage_when_blank=True,
         )
         db.commit()
-        assert updated_row.storage_location == "冷藏"
         assert updated_row.default_storage == "冷藏"
 
         # 4. AI food_profile create & update drafts conform to FOOD_PROFILE_DRAFT_SCHEMA
-        # (additionalProperties=False) and do not wipe existing M2-01 fields on update.
+        # (additionalProperties=False), accept profile default_* fields, and do not wipe omitted M2 fields on update.
         create_draft = normalize_food_profile_draft_for_tools(
             db,
             family_id=ids["family_id"],
@@ -1129,18 +1154,18 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
                 "name": "燕麦奶",
                 "type": "readyMade",
                 "category": "饮品",
-                "storage_location": "冷藏",
+                "default_storage": "冷藏",
             },
         )
         validate_json_value(create_draft, FOOD_PROFILE_DRAFT_SCHEMA, location="food_profile.create")
-        for m2_field in (
+        assert create_draft["default_storage"] == "冷藏"
+        for omitted_field in (
             "default_unit",
-            "default_storage",
             "linked_ingredient_id",
             "default_low_stock_threshold",
             "unit_conversions",
         ):
-            assert m2_field not in create_draft
+            assert omitted_field not in create_draft
 
         update_draft = normalize_food_profile_draft_for_tools(
             db,
@@ -1181,26 +1206,35 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
         assert committed_food.default_unit == "盒"
         assert committed_food.default_storage == "冷藏"
 
-    # 5. Legacy client editing only notes on a food whose stock_unit/storage_location differ from
-    # its profile default_unit/default_storage (e.g. stock_unit='箱', default_unit='盒', 1箱=12盒)
-    # must NOT overwrite independent profile defaults or raise 400 on duplicate conversion unit.
+    # 5. Pure profile POST/PATCH ignores legacy stock fields without overwriting independent profile defaults
+    # or mutating live inventory batches created via /stock/restock.
     dual_resp = client.post(
         "/api/foods",
         json={
             "name": "整箱酸奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_quantity": 1,
-            "stock_unit": "箱",
-            "storage_location": "常温",
             "default_unit": "盒",
             "default_storage": "冷藏",
             "unit_conversions": [{"unit": "箱", "ratio_to_default": 12}],
         },
     )
     assert dual_resp.status_code == 201, dual_resp.text
-    dual = dual_resp.json()
-    assert dual["stock_unit"] == "箱"
+    dual_created = dual_resp.json()
+    dual_restock = client.post(
+        f"/api/foods/{dual_created['id']}/stock/restock",
+        json={
+            "expected_row_version": dual_created["row_version"],
+            "quantity": 1,
+            "unit": "箱",
+            "storage_location": "常温",
+        },
+    )
+    assert dual_restock.status_code == 200, dual_restock.text
+    dual = dual_restock.json()
+    # Initial 1 箱 converts into canonical default_unit 盒 (12 盒) on InventoryItem(target_type='food').
+    assert dual["stock_quantity"] == 12
+    assert dual["stock_unit"] == "盒"
     assert dual["default_unit"] == "盒"
     assert dual["storage_location"] == "常温"
     assert dual["default_storage"] == "冷藏"
@@ -1212,8 +1246,8 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
             "name": "整箱酸奶",
             "type": "packaged",
             "category": "乳制品",
-            "stock_quantity": 1,
-            "stock_unit": "箱",
+            "stock_quantity": 12,
+            "stock_unit": "盒",
             "storage_location": "常温",
             "notes": "仅修改备注",
             "expected_row_version": dual["row_version"],
@@ -1222,7 +1256,8 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
     assert legacy_note_edit.status_code == 200, legacy_note_edit.text
     edited_dual = legacy_note_edit.json()
     assert edited_dual["notes"] == "仅修改备注"
-    assert edited_dual["stock_unit"] == "箱"
+    assert edited_dual["stock_quantity"] == 12
+    assert edited_dual["stock_unit"] == "盒"
     assert edited_dual["default_unit"] == "盒"
     assert edited_dual["storage_location"] == "常温"
     assert edited_dual["default_storage"] == "冷藏"
@@ -1249,8 +1284,8 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
             "name": "无换算双字段食物",
             "type": "packaged",
             "category": "零食",
-            "stock_unit": "箱",
-            "storage_location": "常温",
+            "stock_unit": "盒",
+            "storage_location": "冷藏",
             "notes": "只改备注不覆盖默认值",
             "expected_row_version": no_conv_dual["row_version"],
         },
@@ -1463,19 +1498,15 @@ def test_mysql_alembic_m2_01_upgrade_backfill_constraints_and_downgrade() -> Non
                     db.flush()
                 db.rollback()
 
-                db.add(
-                    Food(
-                        id="bad-mysql-threshold",
-                        family_id="fam-mysql-m201",
-                        name="负阈值",
-                        type=FoodType.PACKAGED.value,
-                        default_low_stock_threshold=Decimal("-1.00"),
-                    )
-                )
                 with pytest.raises(
                     (IntegrityError, OperationalError),
                     match="ck_foods_default_low_stock_threshold_non_negative",
                 ):
+                    db.execute(
+                        sa.text(
+                            "UPDATE foods SET default_low_stock_threshold = -1.00 WHERE id = 'food-mysql-m201'"
+                        )
+                    )
                     db.flush()
                 db.rollback()
 

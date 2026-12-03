@@ -13,6 +13,7 @@ import {
   getInventoryRemainingQuantity,
 } from '../../lib/ingredientUnits';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
+import { isIngredientInventoryItem } from '../../features/inventory/inventoryActionModel';
 import { formatNumericString } from './ingredientWorkspaceForms';
 
 export type {
@@ -344,7 +345,7 @@ export function buildIngredientSummaries(args: {
       // Exact ingredients remain batch-derived. Presence ignores legacy placeholder InventoryItems.
       const ingredientInventory = tracksQuantity
         ? inventoryItems
-            .filter((item) => item.ingredient_id === ingredient.id)
+            .filter((item) => isIngredientInventoryItem(item) && item.ingredient_id === ingredient.id)
             .sort((left, right) => right.updated_at.localeCompare(left.updated_at))
         : [];
       const availableInventory = tracksQuantity
@@ -539,7 +540,7 @@ export function buildInventoryBatchGroups(args: {
   const grouped = new Map<string, InventoryBatchItemViewModel[]>();
 
   for (const item of inventoryItems) {
-    if (!isRemainingInventory(item)) {
+    if (!isIngredientInventoryItem(item) || !isRemainingInventory(item)) {
       continue;
     }
     const ingredient = ingredients.find((entry) => entry.id === item.ingredient_id);

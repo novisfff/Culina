@@ -47,7 +47,7 @@ function ItemHero({ item, label, className = '' }: { item: InventoryOverviewItem
 }
 
 function QuantityInput({ value, unit, disabled, onChange }: { value: string; unit: string; disabled: boolean; onChange: (value: string) => void }) {
-  return <div className="ingredients-food-stock-inline-input"><input className="text-input" type="number" min="0.1" step="0.1" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} /><em>{unit || '份'}</em></div>;
+  return <div className="ingredients-food-stock-inline-input"><input className="text-input" type="number" min="0.01" step="any" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} /><em>{unit || '份'}</em></div>;
 }
 
 export function IngredientFoodStockDialogs(props: IngredientFoodStockDialogsProps) {

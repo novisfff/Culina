@@ -60,7 +60,14 @@ def upsert_ingredient_search_document(db: Session, ingredient: Ingredient) -> Se
 
 
 def upsert_food_search_document(db: Session, food: Food) -> SearchDocument:
-    return upsert_search_document(db, build_food_search_document(food))
+    from app.services.food_inventory import is_food_stock_managed, load_food_stock_summary
+
+    stock_summary = (
+        load_food_stock_summary(db, family_id=food.family_id, food=food)
+        if is_food_stock_managed(food)
+        else None
+    )
+    return upsert_search_document(db, build_food_search_document(food, stock_summary=stock_summary))
 
 
 def upsert_recipe_search_document(db: Session, recipe: Recipe) -> SearchDocument:

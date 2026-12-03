@@ -623,7 +623,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     max_rounds: int = 8,
                 ) -> ChatProviderResult:
                     del system, message_handler, max_rounds
-                    payload = json.loads(user)
+                    payload = decode_provider_user_payload(user)
                     tool_handler("skill.inject", {"skills": ["inventory_analysis"], "reason": "需要确认库存单位换算"})
                     tools()
                     human_input_result = next(
@@ -731,7 +731,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     max_rounds: int = 8,
                 ) -> ChatProviderResult:
                     del system, tools, tool_handler, message_handler, max_rounds
-                    payload = json.loads(user)
+                    payload = decode_provider_user_payload(user)
                     assert "pending" + "Clarification" not in payload
                     return ChatProviderResult(
                         text="今晚可以优先安排一道清淡快手菜。",
@@ -958,6 +958,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
             self.assertEqual(len(output["card"]["data"]["items"]), 3)
 
         def test_inventory_summary_includes_ready_food_stock(self) -> None:
+            today = today_for_family(self.family.id)
             with self.SessionLocal() as db:
                 db.add(
                     Food(
@@ -974,10 +975,31 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                         scene="",
                         notes="",
                         routine_note="",
-                        stock_quantity=Decimal("2"),
-                        stock_unit="盒",
-                        expiry_date=today_for_family(self.family.id),
+                        default_unit="盒",
+                        default_storage="冷藏",
                         favorite=False,
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    )
+                )
+                db.flush()
+                db.add(
+                    InventoryItem(
+                        id="inv-ai-stock-yogurt",
+                        family_id=self.family.id,
+                        target_type="food",
+                        ingredient_id=None,
+                        food_id="food-ai-stock-yogurt",
+                        quantity=Decimal("2"),
+                        consumed_quantity=Decimal("0"),
+                        disposed_quantity=Decimal("0"),
+                        unit="盒",
+                        entered_quantity=Decimal("2"),
+                        entered_unit="盒",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=today,
+                        expiry_date=today,
+                        storage_location="冷藏",
                         created_by=self.user.id,
                         updated_by=self.user.id,
                     )
@@ -1003,7 +1025,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 ]
                 self.assertEqual(len(food_items), 1)
                 self.assertEqual(food_items[0]["name"], "蓝莓酸奶")
-                self.assertEqual(food_items[0]["quantity"], "2盒")
+                self.assertEqual(food_items[0]["quantity"], "2")
+                self.assertEqual(food_items[0]["unit"], "盒")
                 self.assertNotIn("suggestedAction", food_items[0])
                 self.assertEqual(summary["card"]["data"]["foodStockCount"], 1)
 
@@ -1026,9 +1049,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                             scene="",
                             notes="",
                             routine_note="",
-                            stock_quantity=Decimal("3"),
-                            stock_unit="包",
-                            expiry_date=today + timedelta(days=5),
+                            default_unit="包",
+                            default_storage="冷藏",
                             favorite=False,
                             created_by=self.user.id,
                             updated_by=self.user.id,
@@ -1047,9 +1069,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                             scene="",
                             notes="",
                             routine_note="",
-                            stock_quantity=Decimal("1"),
-                            stock_unit="份",
-                            expiry_date=today + timedelta(days=1),
+                            default_unit="份",
+                            default_storage="冷藏",
                             favorite=False,
                             created_by=self.user.id,
                             updated_by=self.user.id,
@@ -1068,10 +1089,71 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                             scene="",
                             notes="",
                             routine_note="",
-                            stock_quantity=Decimal("2"),
-                            stock_unit="个",
-                            expiry_date=today - timedelta(days=1),
+                            default_unit="个",
+                            default_storage="冷藏",
                             favorite=False,
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                    ]
+                )
+                db.flush()
+                db.add_all(
+                    [
+                        InventoryItem(
+                            id="inv-ai-stock-available",
+                            family_id=self.family.id,
+                            target_type="food",
+                            ingredient_id=None,
+                            food_id="food-ai-stock-available",
+                            quantity=Decimal("3"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="包",
+                            entered_quantity=Decimal("3"),
+                            entered_unit="包",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=5),
+                            storage_location="冷藏",
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                        InventoryItem(
+                            id="inv-ai-stock-expiring",
+                            family_id=self.family.id,
+                            target_type="food",
+                            ingredient_id=None,
+                            food_id="food-ai-stock-expiring",
+                            quantity=Decimal("1"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="份",
+                            entered_quantity=Decimal("1"),
+                            entered_unit="份",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=1),
+                            storage_location="冷藏",
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                        InventoryItem(
+                            id="inv-ai-stock-expired",
+                            family_id=self.family.id,
+                            target_type="food",
+                            ingredient_id=None,
+                            food_id="food-ai-stock-expired",
+                            quantity=Decimal("2"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="个",
+                            entered_quantity=Decimal("2"),
+                            entered_unit="个",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today - timedelta(days=3),
+                            expiry_date=today - timedelta(days=1),
+                            storage_location="冷藏",
                             created_by=self.user.id,
                             updated_by=self.user.id,
                         ),
@@ -1097,21 +1179,23 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 available_food = next(item for item in available["items"] if item["foodId"] == "food-ai-stock-available")
                 self.assertEqual(available_food["sourceType"], "food")
                 self.assertIsNone(available_food["ingredientId"])
-                self.assertEqual(available_food["quantity"], "3包")
+                self.assertEqual(available_food["quantity"], "3")
+                self.assertEqual(available_food["unit"], "包")
 
                 expiring_food = next(item for item in expiring["items"] if item["foodId"] == "food-ai-stock-expiring")
                 self.assertEqual(expiring_food["sourceType"], "food")
                 self.assertEqual(expiring_food["displayStatus"], "expiring")
-                self.assertNotIn("suggestedAction", expiring_food)
+                self.assertEqual(expiring_food["suggestedAction"], "consume")
 
                 expired_food = next(item for item in expired["items"] if item["foodId"] == "food-ai-stock-expired")
                 self.assertEqual(expired_food["sourceType"], "food")
                 self.assertEqual(expired_food["displayStatus"], "expired")
-                self.assertNotIn("suggestedAction", expired_food)
+                self.assertEqual(expired_food["suggestedAction"], "dispose")
 
                 self.assertFalse(any(item["sourceType"] == "food" for item in low_stock["items"]))
 
         def test_inventory_summary_preserves_low_stock_count_and_priority_for_ingredients(self) -> None:
+            today = today_for_family(self.family.id)
             with self.SessionLocal() as db:
                 item = db.get(InventoryItem, "inventory-tomato")
                 assert item is not None
@@ -1132,10 +1216,31 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                         scene="",
                         notes="",
                         routine_note="",
-                        stock_quantity=Decimal("2"),
-                        stock_unit="盒",
-                        expiry_date=today_for_family(self.family.id) + timedelta(days=2),
+                        default_unit="盒",
+                        default_storage="冷藏",
                         favorite=False,
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    )
+                )
+                db.flush()
+                db.add(
+                    InventoryItem(
+                        id="inv-ai-stock-milk",
+                        family_id=self.family.id,
+                        target_type="food",
+                        ingredient_id=None,
+                        food_id="food-ai-stock-milk",
+                        quantity=Decimal("2"),
+                        consumed_quantity=Decimal("0"),
+                        disposed_quantity=Decimal("0"),
+                        unit="盒",
+                        entered_quantity=Decimal("2"),
+                        entered_unit="盒",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=today,
+                        expiry_date=today + timedelta(days=2),
+                        storage_location="冷藏",
                         created_by=self.user.id,
                         updated_by=self.user.id,
                     )
@@ -1156,8 +1261,15 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
 
                 self.assertEqual(summary["lowStockCount"], 1)
                 self.assertEqual(summary["card"]["data"]["lowStockCount"], 1)
-                self.assertEqual(summary["items"][0]["sourceType"], "ingredient")
-                self.assertEqual(summary["items"][0]["inventoryItemId"], "inventory-tomato")
+                self.assertEqual(summary["items"][0]["sourceType"], "food")
+                self.assertEqual(summary["items"][0]["foodId"], "food-ai-stock-milk")
+                self.assertTrue(
+                    any(
+                        item.get("sourceType") == "ingredient"
+                        and item.get("inventoryItemId") == "inventory-tomato"
+                        for item in summary["items"]
+                    )
+                )
 
         def test_inventory_summary_counts_low_stock_beyond_card_item_limit(self) -> None:
             with self.SessionLocal() as db:

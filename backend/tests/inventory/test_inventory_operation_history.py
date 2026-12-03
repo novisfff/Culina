@@ -127,9 +127,8 @@ def db() -> Iterator[Session]:
             scene="",
             notes="not inventory",
             routine_note="",
-            stock_quantity=Decimal("2"),
-            stock_unit="盒",
-            storage_location="冷藏",
+            default_unit="盒",
+            default_storage="冷藏",
             favorite=False,
             created_by=user.id,
             updated_by=user.id,
@@ -254,7 +253,9 @@ def test_snapshots_are_whitelist_only(db: Session) -> None:
     assert set(item_snap) == {
         "id",
         "family_id",
+        "target_type",
         "ingredient_id",
+        "food_id",
         "quantity",
         "consumed_quantity",
         "disposed_quantity",
@@ -302,13 +303,8 @@ def test_snapshots_are_whitelist_only(db: Session) -> None:
     assert set(food_snap) == {
         "id",
         "family_id",
-        "stock_quantity",
-        "stock_unit",
-        "storage_location",
-        "expiry_date",
-        "inventory_last_confirmed_at",
-        "inventory_last_confirmed_by",
-        "inventory_confirmation_source",
+        "default_unit",
+        "default_storage",
         "row_version",
     }
     assert set(shopping_snap) == {
@@ -349,7 +345,7 @@ def test_claim_same_request_same_hash_returns_existing(db: Session) -> None:
     assert created is True
     assert first.status == InventoryOperationStatus.APPLIED
     assert first.summary_json["title"] == "采购入库"
-    assert first.revertible_until - first.applied_at == timedelta(minutes=15)
+    assert first.revertible_until - first.applied_at == timedelta(hours=1)
 
     second, created_again = claim_inventory_operation(
         db,
@@ -489,7 +485,7 @@ def test_start_operation_sets_applied_window_without_commit(db: Session, monkeyp
     )
     assert operation.status == InventoryOperationStatus.APPLIED
     assert operation.applied_at is not None
-    assert operation.revertible_until == operation.applied_at + timedelta(minutes=15)
+    assert operation.revertible_until == operation.applied_at + timedelta(hours=1)
     assert operation.summary_json["confirmed_count"] == 2
     assert commits == []
     assert db.get(InventoryOperation, operation.id) is not None

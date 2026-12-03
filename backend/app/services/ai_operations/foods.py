@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.models.domain import Food
 from app.repos.media import get_food_media_map
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
@@ -106,7 +106,7 @@ def execute_food_profile_draft(
             food_id=target_id,
             payload=food_in,
             before_update_check=_check_row_version,
-            preserve_ready_storage_when_blank=True,
+            preserve_ready_storage_when_blank=False,
             activity_summary=lambda food: f"AI 更新食物资料 {food.name}",
         )
     except FoodNotFoundError as exc:
@@ -143,8 +143,16 @@ def execute_food_profile_draft_receipt(context: DraftExecuteContext) -> DraftExe
         and type(favorite_payload.get("favorite")) is bool
         and bool(revert_context)
     )
+    from app.services.food_inventory import load_food_stock_summary
+
+    stock_summary = load_food_stock_summary(
+        context.db,
+        family_id=context.family_id,
+        food=food,
+        current_read=True,
+    )
     return DraftExecutionReceipt(
-        business_entity=serialize_food(food, media_map),
+        business_entity=serialize_food(food, media_map, stock_summary=stock_summary),
         entity_ids=(food.id,),
         cache_scopes=("food", "ai_conversation"),
         revert_adapter_key="food.favorite.v1" if eligible else None,

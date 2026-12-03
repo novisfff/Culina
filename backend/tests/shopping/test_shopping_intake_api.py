@@ -22,6 +22,7 @@ from app.core.enums import (
     InventoryConfirmationSource,
     InventoryOperationType,
     InventoryStatus,
+    InventoryTargetType,
     MembershipStatus,
     UserRole,
 )
@@ -41,7 +42,8 @@ from app.models.domain import (
     ShoppingListItem,
     User,
 )
-from app.services.food_stock import apply_food_stock_intake, apply_food_stock_restock, merge_food_intake_expiry
+from app.services.food_inventory import load_food_stock_summary
+from app.services.inventory_operations import create_food_inventory_batch
 from tests._transaction_failure import fail_next_commit
 
 
@@ -165,10 +167,27 @@ def intake_api_context() -> Iterator[IntakeApiContext]:
             name="卤牛肉",
             type=FoodType.READY_MADE.value,
             category="熟食",
-            stock_quantity=Decimal("2"),
-            stock_unit="份",
-            storage_location="冷藏",
+            default_unit="份",
+            default_storage="冷藏",
+            created_by=user.id,
+            updated_by=user.id,
+        )
+        food_batch = InventoryItem(
+            id="inv-food-braised-beef-init",
+            family_id=family.id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=food.id,
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="份",
+            status=InventoryStatus.FRESH,
+            purchase_date=date(2026, 7, 10),
             expiry_date=date(2026, 7, 15),
+            storage_location="冷藏",
+            notes="",
+            low_stock_threshold=Decimal("0"),
             created_by=user.id,
             updated_by=user.id,
         )
@@ -178,9 +197,27 @@ def intake_api_context() -> Iterator[IntakeApiContext]:
             name="其他酸奶",
             type=FoodType.READY_MADE.value,
             category="乳品",
-            stock_quantity=Decimal("1"),
-            stock_unit="盒",
+            default_unit="盒",
+            default_storage="冷藏",
+            created_by=other_user.id,
+            updated_by=other_user.id,
+        )
+        other_food_batch = InventoryItem(
+            id="inv-other-food-yogurt-init",
+            family_id=other_family.id,
+            target_type=InventoryTargetType.FOOD.value,
+            ingredient_id=None,
+            food_id=other_food.id,
+            quantity=Decimal("1"),
+            consumed_quantity=Decimal("0"),
+            disposed_quantity=Decimal("0"),
+            unit="盒",
+            status=InventoryStatus.FRESH,
+            purchase_date=date(2026, 7, 10),
+            expiry_date=None,
             storage_location="冷藏",
+            notes="",
+            low_stock_threshold=Decimal("0"),
             created_by=other_user.id,
             updated_by=other_user.id,
         )
@@ -262,7 +299,9 @@ def intake_api_context() -> Iterator[IntakeApiContext]:
                 manual,
                 other_ingredient,
                 food,
+                food_batch,
                 other_food,
+                other_food_batch,
                 exact_shopping,
                 presence_shopping,
                 food_shopping,
@@ -404,7 +443,7 @@ def test_exact_partial_purchase_reduces_planned_quantity(intake_api_context: Int
         assert shopping.done is False
         assert shopping.quantity == Decimal("4.00")
         assert shopping.unit == "个"
-        batches = list(db.scalars(select(InventoryItem)))
+        batches = list(db.scalars(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)))
         assert len(batches) == 1
         assert batches[0].quantity == Decimal("2.00")
 
@@ -419,7 +458,7 @@ def test_exact_over_purchase_stocks_full_actual_and_completes(intake_api_context
     with intake_api_context.SessionLocal() as db:
         shopping = db.get(ShoppingListItem, intake_api_context.exact_shopping_id)
         assert shopping is not None and shopping.done is True
-        batch = db.scalar(select(InventoryItem))
+        batch = db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value))
         assert batch is not None and batch.quantity == Decimal("10.00")
 
 
@@ -428,7 +467,7 @@ def test_actual_zero_rejected_as_empty_or_invalid(intake_api_context: IntakeApiC
     response = intake_api_context.client.post("/api/shopping-list/intakes", json=payload)
     assert response.status_code == 422
     with intake_api_context.SessionLocal() as db:
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         shopping = db.get(ShoppingListItem, intake_api_context.exact_shopping_id)
         assert shopping is not None and shopping.done is False
 
@@ -461,7 +500,7 @@ def test_presence_purchase_updates_state_without_inventory_item(intake_api_conte
     assert response.json()["items"][0]["state_id"]
 
     with intake_api_context.SessionLocal() as db:
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         state = db.scalar(select(IngredientInventoryState))
         assert state is not None
         assert state.availability_level == InventoryAvailabilityLevel.SUFFICIENT
@@ -498,11 +537,12 @@ def test_food_purchase_merges_expiry_and_adds_stock(intake_api_context: IntakeAp
     with intake_api_context.SessionLocal() as db:
         food = db.get(Food, intake_api_context.food_id)
         assert food is not None
-        assert food.stock_quantity == Decimal("5.00")
-        assert food.stock_unit == "份"
-        assert food.storage_location == "冷冻"
-        assert food.expiry_date == date(2026, 7, 15)  # min(current, incoming)
-        assert food.inventory_confirmation_source == InventoryConfirmationSource.SHOPPING_INTAKE
+        summary = load_food_stock_summary(db, family_id=intake_api_context.family_id, food=food, today=date(2026, 7, 12))
+        assert summary.total_quantity == Decimal("5.00")
+        assert summary.unit == "份"
+        assert summary.primary_storage_location == "冷冻"
+        assert summary.earliest_expiry_date == date(2026, 7, 15)  # min(current, incoming)
+        assert summary.last_confirmation_source == InventoryConfirmationSource.SHOPPING_INTAKE
         shopping = db.get(ShoppingListItem, intake_api_context.food_shopping_id)
         assert shopping is not None and shopping.done is True
 
@@ -545,7 +585,7 @@ def test_food_partial_purchase_keeps_remaining_shopping_quantity(
     with intake_api_context.SessionLocal() as db:
         food = db.get(Food, intake_api_context.food_id)
         shopping = db.get(ShoppingListItem, intake_api_context.food_shopping_id)
-        assert food is not None and food.stock_quantity == Decimal("4.00")
+        assert food is not None and load_food_stock_summary(db, family_id=intake_api_context.family_id, food=food, today=date(2026, 7, 12)).total_quantity == Decimal("4.00")
         assert shopping is not None
         assert shopping.done is False
         assert shopping.quantity == Decimal("4.00")
@@ -594,8 +634,8 @@ def test_food_quantity_precision_is_rejected_before_any_intake_mutation(
         food = db.get(Food, intake_api_context.food_id)
         assert exact_shopping is not None and exact_shopping.done is False
         assert food_shopping is not None and food_shopping.done is False
-        assert food is not None and food.stock_quantity == Decimal("2.00")
-        assert db.scalar(select(InventoryItem)) is None
+        assert food is not None and load_food_stock_summary(db, family_id=intake_api_context.family_id, food=food, today=date(2026, 7, 12)).total_quantity == Decimal("2.00")
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         assert db.scalar(select(InventoryOperation)) is None
 
 
@@ -640,7 +680,7 @@ def test_shopping_intake_schema_errors_use_the_structured_detail_contract(
         shopping = db.get(ShoppingListItem, intake_api_context.food_shopping_id)
         food = db.get(Food, intake_api_context.food_id)
         assert shopping is not None and shopping.done is False
-        assert food is not None and food.stock_quantity == Decimal("2.00")
+        assert food is not None and load_food_stock_summary(db, family_id=intake_api_context.family_id, food=food, today=date(2026, 7, 12)).total_quantity == Decimal("2.00")
         assert db.scalar(select(InventoryOperation)) is None
 
 
@@ -694,8 +734,8 @@ def test_food_current_stock_unit_is_validated_before_any_intake_mutation(
         food = db.get(Food, intake_api_context.food_id)
         assert exact_shopping is not None and exact_shopping.done is False
         assert food_shopping is not None and food_shopping.done is False
-        assert food is not None and food.stock_quantity == Decimal("2.00")
-        assert db.scalar(select(InventoryItem)) is None
+        assert food is not None and load_food_stock_summary(db, family_id=intake_api_context.family_id, food=food, today=date(2026, 7, 12)).total_quantity == Decimal("2.00")
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         assert db.scalar(select(InventoryOperation)) is None
 
 
@@ -744,36 +784,15 @@ def test_free_text_link_rejects_incompatible_units_atomically(
         assert shopping.quantity == Decimal("2.00")
         assert shopping.unit == "袋"
         assert shopping.ingredient_id is None
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         assert db.scalar(select(InventoryOperation)) is None
-
-
-@pytest.mark.parametrize(
-    ("current_qty", "current_expiry", "incoming", "expected"),
-    [
-        (Decimal("0"), date(2026, 7, 10), date(2026, 7, 20), date(2026, 7, 20)),
-        (Decimal("2"), date(2026, 7, 10), date(2026, 7, 20), date(2026, 7, 10)),
-        (Decimal("2"), None, date(2026, 7, 20), date(2026, 7, 20)),
-        (Decimal("2"), date(2026, 7, 10), None, date(2026, 7, 10)),
-        (Decimal("2"), None, None, None),
-    ],
-)
-def test_merge_food_intake_expiry_matrix(current_qty, current_expiry, incoming, expected) -> None:
-    assert (
-        merge_food_intake_expiry(
-            current_quantity=current_qty,
-            current_expiry=current_expiry,
-            incoming_expiry=incoming,
-        )
-        == expected
-    )
 
 
 def test_ordinary_food_restock_preserves_earliest_expiry(intake_api_context: IntakeApiContext) -> None:
     with intake_api_context.SessionLocal() as db:
         food = db.get(Food, intake_api_context.food_id)
         assert food is not None
-        apply_food_stock_restock(
+        create_food_inventory_batch(
             db,
             family_id=intake_api_context.family_id,
             user_id=intake_api_context.user_id,
@@ -783,20 +802,32 @@ def test_ordinary_food_restock_preserves_earliest_expiry(intake_api_context: Int
             expiry_date=date(2026, 8, 1),
             purchase_source=None,
             storage_location="冷藏",
+            purchase_date=date(2026, 7, 12),
         )
         db.commit()
-        db.refresh(food)
-        assert food.expiry_date == date(2026, 7, 15)
+        summary = load_food_stock_summary(
+            db,
+            family_id=intake_api_context.family_id,
+            food=food,
+            today=date(2026, 7, 12),
+        )
+        assert summary.earliest_expiry_date == date(2026, 7, 15)
 
 
 def test_food_intake_zero_stock_uses_incoming_expiry(intake_api_context: IntakeApiContext) -> None:
     with intake_api_context.SessionLocal() as db:
         food = db.get(Food, intake_api_context.food_id)
         assert food is not None
-        food.stock_quantity = Decimal("0")
-        food.expiry_date = date(2026, 7, 1)
+        for batch in db.scalars(
+            select(InventoryItem).where(
+                InventoryItem.family_id == intake_api_context.family_id,
+                InventoryItem.food_id == food.id,
+            )
+        ):
+            batch.consumed_quantity = batch.quantity
+            batch.expiry_date = date(2026, 7, 1)
         db.commit()
-        apply_food_stock_intake(
+        create_food_inventory_batch(
             db,
             family_id=intake_api_context.family_id,
             user_id=intake_api_context.user_id,
@@ -805,11 +836,17 @@ def test_food_intake_zero_stock_uses_incoming_expiry(intake_api_context: IntakeA
             unit="份",
             expiry_date=date(2026, 7, 25),
             storage_location="冷藏",
+            purchase_date=date(2026, 7, 12),
         )
         db.commit()
-        db.refresh(food)
-        assert food.stock_quantity == Decimal("2.00")
-        assert food.expiry_date == date(2026, 7, 25)
+        summary = load_food_stock_summary(
+            db,
+            family_id=intake_api_context.family_id,
+            food=food,
+            today=date(2026, 7, 12),
+        )
+        assert summary.total_quantity == Decimal("2.00")
+        assert summary.earliest_expiry_date == date(2026, 7, 25)
 
 
 def test_free_text_complete_without_inventory(intake_api_context: IntakeApiContext) -> None:
@@ -864,7 +901,7 @@ def test_complete_without_inventory_rejects_inventory_target_fields(
         assert db.scalar(select(InventoryOperation)) is None
         assert shopping.ingredient_id is None
         assert shopping.food_id is None
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
 
 
 def test_free_text_bind_to_ingredient_in_same_transaction(intake_api_context: IntakeApiContext) -> None:
@@ -906,7 +943,7 @@ def test_free_text_bind_to_ingredient_in_same_transaction(intake_api_context: In
         assert shopping.food_id is None
         assert shopping.title == "鸡蛋"
         assert shopping.done is True
-        assert db.scalar(select(InventoryItem)) is not None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is not None
 
 
 def test_cross_family_target_fails_atomically(intake_api_context: IntakeApiContext) -> None:
@@ -917,7 +954,7 @@ def test_cross_family_target_fails_atomically(intake_api_context: IntakeApiConte
     with intake_api_context.SessionLocal() as db:
         shopping = db.get(ShoppingListItem, intake_api_context.exact_shopping_id)
         assert shopping is not None and shopping.done is False
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         assert db.scalar(select(InventoryOperation)) is None
         assert _highlight_rows(db, family_id=intake_api_context.family_id) == []
 
@@ -931,7 +968,7 @@ def test_incompatible_unit_fails(intake_api_context: IntakeApiContext) -> None:
     detail = response.json()["detail"]
     assert detail["code"] == "incompatible_unit"
     with intake_api_context.SessionLocal() as db:
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
 
 
 def test_missing_manual_expiry_fails(intake_api_context: IntakeApiContext) -> None:
@@ -992,7 +1029,7 @@ def test_stale_version_fails(intake_api_context: IntakeApiContext) -> None:
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "stale_version"
     with intake_api_context.SessionLocal() as db:
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         assert _highlight_rows(db, family_id=intake_api_context.family_id) == []
 
 
@@ -1013,7 +1050,7 @@ def test_second_completion_fails_atomically(intake_api_context: IntakeApiContext
     )
     assert second.status_code == 409
     with intake_api_context.SessionLocal() as db:
-        assert len(list(db.scalars(select(InventoryItem)))) == 1
+        assert len(list(db.scalars(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)))) == 1
         assert len(list(db.scalars(select(InventoryOperation)))) == 1
 
 
@@ -1026,7 +1063,7 @@ def test_same_request_id_and_hash_replays_without_duplicate_stock(intake_api_con
     assert second.json()["operation_id"] == first.json()["operation_id"]
     assert second.json()["items"][0]["inventory_item_id"] == first.json()["items"][0]["inventory_item_id"]
     with intake_api_context.SessionLocal() as db:
-        assert len(list(db.scalars(select(InventoryItem)))) == 1
+        assert len(list(db.scalars(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)))) == 1
         assert len(list(db.scalars(select(InventoryOperation)))) == 1
 
 
@@ -1108,7 +1145,7 @@ def test_same_request_id_different_payload_returns_409(intake_api_context: Intak
     assert second.status_code == 409
     assert second.json()["detail"]["code"] == "idempotency_key_reused"
     with intake_api_context.SessionLocal() as db:
-        assert len(list(db.scalars(select(InventoryItem)))) == 1
+        assert len(list(db.scalars(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)))) == 1
 
 
 def test_forced_commit_failure_leaves_no_partial_write(intake_api_context: IntakeApiContext) -> None:
@@ -1119,7 +1156,7 @@ def test_forced_commit_failure_leaves_no_partial_write(intake_api_context: Intak
                 json=_exact_payload(intake_api_context, client_request_id="req-rollback"),
             )
     with intake_api_context.SessionLocal() as db:
-        assert db.scalar(select(InventoryItem)) is None
+        assert db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value)) is None
         shopping = db.get(ShoppingListItem, intake_api_context.exact_shopping_id)
         assert shopping is not None and shopping.done is False
         assert db.scalar(select(InventoryOperation)) is None
@@ -1224,7 +1261,7 @@ def test_duplicate_food_target_rejected(intake_api_context: IntakeApiContext) ->
     with intake_api_context.SessionLocal() as db:
         food = db.get(Food, intake_api_context.food_id)
         assert food is not None
-        assert food.stock_quantity == Decimal("2.00")
+        assert load_food_stock_summary(db, family_id=intake_api_context.family_id, food=food, today=date(2026, 7, 12)).total_quantity == Decimal("2.00")
         shopping = db.get(ShoppingListItem, intake_api_context.food_shopping_id)
         assert shopping is not None and shopping.done is False
         assert db.scalar(select(InventoryOperation)) is None
@@ -1330,7 +1367,7 @@ def test_free_text_exact_partial_preserves_planned_unit(intake_api_context: Inta
         assert shopping.unit == "个"
         assert shopping.ingredient_id == intake_api_context.exact_ingredient_id
         assert shopping.title == "鸡蛋"
-        batch = db.scalar(select(InventoryItem))
+        batch = db.scalar(select(InventoryItem).where(InventoryItem.target_type == InventoryTargetType.INGREDIENT.value))
         assert batch is not None
         assert batch.quantity == Decimal("2.00")
         assert batch.unit == "个"
@@ -1382,7 +1419,7 @@ def test_free_text_food_link_with_matching_unit_stocks_and_preserves_partial_pla
         assert shopping.title == "卤牛肉"
         assert shopping.quantity == Decimal("4.00")
         assert shopping.unit == "份"
-        assert food.stock_quantity == Decimal("4.00")
+        assert load_food_stock_summary(db, family_id=intake_api_context.family_id, food=food, today=date(2026, 7, 12)).total_quantity == Decimal("4.00")
 
 
 def test_stale_presence_state_version_fails(intake_api_context: IntakeApiContext) -> None:

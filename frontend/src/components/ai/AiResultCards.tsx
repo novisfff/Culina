@@ -111,19 +111,25 @@ function InventoryCard({
                   </p>
                 )}
               </div>
-              {item.sourceType === 'ingredient' && item.suggestedAction && (
+              {((item.sourceType === 'ingredient' && Boolean(item.suggestedAction))
+                || (item.sourceType === 'food'
+                  && Boolean(item.suggestedAction)
+                  && (item.suggestedAction === 'restock'
+                    ? Boolean(item.foodId)
+                    : Boolean(item.inventoryItemId)))) && (
                 <div className="ai-query-inventory-actions" aria-label={`${item.name}建议操作`}>
                   <button
                     className={`ghost-button action-${item.suggestedAction}`}
                     type="button"
-                    disabled={
-                      isInventoryActionPending
-                      || !onInventoryAction
-                      || (item.suggestedAction !== 'restock' && Number(item.quantity) <= 0)
-                    }
+                    disabled={(() => {
+                      if (isInventoryActionPending || !onInventoryAction) return true;
+                      if (item.suggestedAction === 'restock') return false;
+                      const numericQuantity = Number.parseFloat(String(item.quantity ?? ''));
+                      return Number.isFinite(numericQuantity) && numericQuantity <= 0;
+                    })()}
                     onClick={() => onInventoryAction?.(item, item.suggestedAction!, card)}
                   >
-                    {INVENTORY_ACTION_LABELS[item.suggestedAction]}
+                    {INVENTORY_ACTION_LABELS[item.suggestedAction!]}
                   </button>
                 </div>
               )}

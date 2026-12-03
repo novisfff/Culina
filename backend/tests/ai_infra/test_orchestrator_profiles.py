@@ -19,7 +19,7 @@ from app.ai.workflows.orchestrator.profiles import (
     profile_with_skill_route_hints,
     validate_orchestrator_profile_registry,
 )
-from app.ai.workflows.orchestrator.payloads import OrchestratorPromptPayloadBuilder
+from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.tools import SkillInjectionManager
 from app.ai.skills import CatalogSkill, SkillManifest, SkillRegistry, build_workspace_skill_registry
 
@@ -298,6 +298,8 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                     "maxBusinessSkillsPerRun": 2,
                     "maxTotalToolCallsPerRun": 9,
                     "maxSameReadToolCallsPerRun": 1,
+                    "softStepLimit": 24,
+                    "hardStepLimit": 40,
                 },
             )
 
@@ -623,7 +625,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ),
             )
 
-            with self.assertRaisesRegex(ValueError, "base tools must be control tools"):
+            with self.assertRaisesRegex(ValueError, "base tools must be control or allowlisted read tools"):
                 SkillInjectionManager(build_workspace_skill_registry()).tool_definitions(
                     [],
                     context,
@@ -631,7 +633,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 )
 
         def test_payload_builder_accepts_snake_case_profile_state(self) -> None:
-            builder = OrchestratorPromptPayloadBuilder(
+            builder = ContextAssembler(
                 SkillInjectionManager(build_workspace_skill_registry())
             )
             profile_state = {
@@ -692,7 +694,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             self.assertIn("外部做菜助手 profile。", prompt)
 
         def test_orchestrator_payload_contains_family_local_time(self) -> None:
-            builder = OrchestratorPromptPayloadBuilder(
+            builder = ContextAssembler(
                 SkillInjectionManager(build_workspace_skill_registry())
             )
             context = SkillContext(
@@ -717,23 +719,23 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             )
 
             with patch(
-                "app.ai.workflows.orchestrator.payloads.now_for_family",
-                return_value=datetime.fromisoformat("2026-07-10T18:30:00+08:00"),
+                "app.ai.workflows.orchestrator.context_assembler.now_for_family",
+                return_value=datetime.fromisoformat("2026-07-10T18:30:42+08:00"),
             ):
-                payload = builder.user_payload(context, [], [])
+                payload = builder.runtime_context(context, [], [])
 
             self.assertEqual(
                 payload["timeContext"],
                 {
                     "timezone": "Asia/Shanghai",
                     "localDate": "2026-07-10",
-                    "localDateTime": "2026-07-10T18:30:00+08:00",
+                    "localTimeMinute": "2026-07-10T18:30:00+08:00",
                     "suggestedMealType": "dinner",
                 },
             )
 
         def test_dynamic_profile_catalog_records_respect_allowed_skill_keys(self) -> None:
-            builder = OrchestratorPromptPayloadBuilder(
+            builder = ContextAssembler(
                 SkillInjectionManager(build_workspace_skill_registry())
             )
             profile_state = MAIN_WORKSPACE_PROFILE.to_state()
@@ -796,7 +798,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ) -> ChatProviderResult:
                     del tool_handler, max_rounds
                     self.system = system
-                    self.user_payload = json.loads(user)
+                    self.user_payload = decode_provider_user_payload(user)
                     self.tool_names = sorted(tool.name for tool in tools())
                     text = "这里只能做普通解释，不能调用业务能力。"
                     if message_handler is not None:
@@ -904,7 +906,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ) -> ChatProviderResult:
                     del tool_handler, max_rounds
                     self.system = system
-                    self.user_payload = json.loads(user)
+                    self.user_payload = decode_provider_user_payload(user)
                     tool_list = tools() if callable(tools) else tools
                     self.tool_names = sorted(tool.name for tool in tool_list)
                     text = "这一步先把鸡蛋炒到刚凝固就盛出。"
@@ -1019,7 +1021,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ) -> ChatProviderResult:
                     del tool_handler, max_rounds
                     self.system = system
-                    self.user_payload = json.loads(user)
+                    self.user_payload = decode_provider_user_payload(user)
                     self.tool_names = sorted(tool.name for tool in tools())
                     text = "继续做菜页当前步骤。"
                     if message_handler is not None:
@@ -1164,9 +1166,12 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ],
             )
 
-            payload = agent.prompt_payload_builder.user_payload(context, ["cooking_assistant"], [])
+            _prefix, messages, payload = agent.context_assembler.assemble_messages(context, ["cooking_assistant"], [])
 
-            self.assertEqual(payload["conversation"][0]["artifacts"][0]["type"], "inventory_summary")
+            self.assertEqual(len(messages), 2)
+            self.assertEqual(messages[0]["role"], "assistant")
+            self.assertIn("inventory_summary", messages[0]["content"])
+            self.assertNotIn("draft-recipe-1", messages[0]["content"])
             self.assertEqual([artifact["type"] for artifact in payload["artifacts"]], ["inventory_summary", "human.input_result", "today_recommendation"])
             self.assertEqual([artifact["type"] for artifact in payload["currentRunArtifacts"]], ["human.input_result"])
             self.assertEqual(payload["previousResults"][0]["drafts"], [])
@@ -1218,7 +1223,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ),
             )
 
-            user_input = agent.prompt_payload_builder.provider_user_input(
+            user_input = agent.context_assembler.provider_user_input(
                 context,
                 ["cooking_assistant"],
                 [],
@@ -1228,7 +1233,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             assert isinstance(user_input, ProviderUserInput)
             self.assertEqual(len(user_input.prefix_messages), 1)
             stable_payload = json.loads(user_input.prefix_messages[0])
-            runtime_payload = json.loads(user_input.text)
+            runtime_payload = decode_provider_user_payload(user_input)
             stable_text = json.dumps(stable_payload, ensure_ascii=False)
             runtime_text = json.dumps(runtime_payload, ensure_ascii=False)
             self.assertEqual(stable_payload["type"], "stableSubject")

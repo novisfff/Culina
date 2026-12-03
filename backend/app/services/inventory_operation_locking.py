@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.pool import NullPool, QueuePool
 
 from app.models.domain import (
@@ -149,6 +150,10 @@ def lock_inventory_targets(
 
     inventory_items: dict[str, InventoryItem] = {}
     if ordered_inventory_item_ids:
+        # Never eager-load parent Ingredient/Food via selectinload on a locking
+        # populate_existing=True query: SQLAlchemy propagates populate_existing to
+        # the non-locking selectinload SELECT, which under MySQL REPEATABLE READ
+        # overwrites already-locked parent rows with a stale snapshot.
         locked_items = list(
             db.scalars(
                 select(InventoryItem)
@@ -157,10 +162,6 @@ def lock_inventory_targets(
                     InventoryItem.family_id == family_id,
                     InventoryItem.id.in_(ordered_inventory_item_ids),
                 )
-                .options(
-                    selectinload(InventoryItem.ingredient),
-                    selectinload(InventoryItem.food),
-                )
                 .order_by(InventoryItem.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)
@@ -168,6 +169,11 @@ def lock_inventory_targets(
         )
         if len(locked_items) != len(ordered_inventory_item_ids):
             raise InventoryTargetNotFoundError("库存批次不存在或不属于当前家庭")
+        for item in locked_items:
+            if item.ingredient_id and item.ingredient_id in ingredients:
+                set_committed_value(item, "ingredient", ingredients[item.ingredient_id])
+            if item.food_id and item.food_id in foods:
+                set_committed_value(item, "food", foods[item.food_id])
         inventory_items = {item.id: item for item in locked_items}
 
     shopping_items: dict[str, ShoppingListItem] = {}

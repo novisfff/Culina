@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIConflictError, AutoExecutionBlockRequired
+from app.services.ai_contracts.errors import AIConflictError, AutoExecutionBlockRequired
 from app.core.enums import ActivityAction
 from app.core.utils import utcnow
 from app.models.domain import (
@@ -81,6 +81,7 @@ from app.services.ai_operations.run_blocking import (
     auto_execution_blocked_record,
     persist_run_auto_execution_blocked_after_rollback,
 )
+from app.services.revert_window import DOMAIN_REVERT_WINDOW
 from app.services.serializers import (
     serialize_ai_approval_request,
     serialize_ai_operation,
@@ -104,7 +105,7 @@ NON_DEGRADABLE_CONFLICT_CODES = frozenset(
     }
 )
 NON_DEGRADABLE_CONFLICT_RECOVERY_HINT = "请重新生成新的草稿后再提交"
-REVERT_WINDOW = timedelta(hours=1)
+REVERT_WINDOW = DOMAIN_REVERT_WINDOW
 TRANSIENT_DATABASE_ERROR_MESSAGE = "数据库暂时不可用，请重试原草稿"
 DATABASE_CONNECTION_FAILURE_CODES = {2006, 2013, 2055}
 DATABASE_CONNECTION_FAILURE_MARKERS = (

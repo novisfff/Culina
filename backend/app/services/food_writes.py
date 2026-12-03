@@ -8,22 +8,28 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, FoodType
 from app.core.utils import create_id
-from app.models.domain import Food, Ingredient
+from app.models.domain import Food, Ingredient, InventoryItem, ShoppingListItem
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.activity import log_activity
-from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
-from app.services.food_stock_quantity import (
-    normalize_food_stock_quantity,
-    validate_food_stock_quantity_precision,
+from app.services.food_inventory import (
+    food_canonical_unit,
+    is_food_stock_managed,
+    lock_food_inventory_batches,
 )
+from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.ingredient_units import (
     UnitConversionError,
+    convert_quantity_to_default_unit,
+    get_supported_units,
+    normalize_unit_label,
     validate_unit_conversions,
 )
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     lock_inventory_targets,
+    probe_committed_mysql_ids,
 )
+from app.services.inventory_usage import remaining_quantity
 from app.services.inventory_versions import require_expected_version
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
@@ -83,17 +89,6 @@ def validate_synced_food_update_payload(
         raise FoodWriteValidationError(SYNCED_SELF_MADE_MESSAGE)
 
 
-def resolve_food_stock_quantity(value: float | Decimal | None) -> Decimal | None:
-    if value is None:
-        return None
-    quantity = Decimal(str(value))
-    try:
-        validate_food_stock_quantity_precision(quantity, field_label="剩余数量")
-    except ValueError as exc:
-        raise FoodWriteValidationError(str(exc)) from exc
-    return normalize_food_stock_quantity(quantity)
-
-
 def _normalize_optional_id(value: str | None) -> str | None:
     if value is None:
         return None
@@ -116,96 +111,6 @@ def _resolve_food_threshold(value: float | Decimal | None) -> Decimal | None:
     if quantized > Decimal("99999999.99"):
         raise FoodWriteValidationError("默认低库存提醒值超出合法范围")
     return quantized
-
-
-def _sync_expand_profile_field(
-    prev_default: str,
-    prev_legacy: str,
-    *,
-    has_default: bool,
-    raw_default: str | None,
-    has_legacy: bool,
-    raw_legacy: str,
-    is_create: bool,
-    preserve_when_blank: bool = False,
-) -> tuple[str, str]:
-    """Synchronize an Expand-phase profile default column with its legacy stock column.
-
-    Preserves independent profile defaults (e.g. default_unit='盒' while current stock_unit='箱')
-    when a legacy client echoes back unchanged stock fields, while keeping legacy-only and
-    spread-payload updates synchronized when both fields were previously aligned.
-    """
-    existing_default = (prev_default or "").strip()
-    existing_legacy = (prev_legacy or "").strip()
-    existing_fallback = existing_default or existing_legacy
-    explicit_default = has_default and raw_default is not None
-    new_default = raw_default.strip() if explicit_default else ""
-    new_legacy = raw_legacy.strip() if has_legacy else ""
-
-    if is_create:
-        if explicit_default and has_legacy:
-            resolved_default = new_default or new_legacy
-            resolved_legacy = raw_legacy if new_legacy else resolved_default
-            return resolved_default, resolved_legacy
-        if explicit_default:
-            return new_default, new_default
-        return new_legacy, raw_legacy
-
-    if explicit_default and has_legacy:
-        default_changed = new_default != existing_default
-        legacy_changed = new_legacy != existing_legacy
-        if legacy_changed and not default_changed:
-            if preserve_when_blank and not new_legacy and existing_fallback:
-                return existing_default or existing_fallback, existing_legacy or existing_fallback
-            next_default = (
-                new_legacy
-                if (not existing_default or existing_default == existing_legacy)
-                else existing_default
-            )
-            return next_default, raw_legacy
-        if default_changed and not legacy_changed:
-            if preserve_when_blank and not new_default and existing_fallback:
-                return existing_default or existing_fallback, existing_legacy or existing_fallback
-            next_legacy = (
-                new_default
-                if (not existing_legacy or existing_legacy == existing_default)
-                else prev_legacy
-            )
-            return new_default, next_legacy
-        if default_changed and legacy_changed:
-            if preserve_when_blank and not new_default and not new_legacy and existing_fallback:
-                return existing_default or existing_fallback, existing_legacy or existing_fallback
-            next_default = new_default or new_legacy
-            next_legacy = raw_legacy if new_legacy else next_default
-            return next_default, next_legacy
-        if not existing_default and existing_legacy:
-            return existing_legacy, prev_legacy
-        return prev_default, prev_legacy
-
-    if explicit_default:
-        if preserve_when_blank and not new_default and existing_fallback:
-            return existing_default or existing_fallback, existing_legacy or existing_fallback
-        next_legacy = (
-            new_default
-            if (not existing_legacy or existing_legacy == existing_default)
-            else prev_legacy
-        )
-        return new_default, next_legacy
-
-    if has_legacy:
-        if preserve_when_blank and not new_legacy and existing_fallback:
-            return existing_default or existing_fallback, existing_legacy or existing_fallback
-        if new_legacy == existing_legacy:
-            next_default = existing_default or existing_legacy
-        elif not existing_default or existing_default == existing_legacy:
-            next_default = new_legacy
-        else:
-            next_default = existing_default
-        return next_default, raw_legacy
-
-    if not existing_default and existing_legacy:
-        return existing_legacy, prev_legacy
-    return prev_default, prev_legacy
 
 
 def _apply_food_payload(
@@ -236,28 +141,22 @@ def _apply_food_payload(
     food.price = Decimal(str(payload.price)) if payload.price is not None else None
     food.rating = payload.rating
     food.repurchase = payload.repurchase
-    food.expiry_date = payload.expiry_date
-    food.stock_quantity = resolve_food_stock_quantity(payload.stock_quantity)
 
-    food.default_unit, food.stock_unit = _sync_expand_profile_field(
-        food.default_unit or "",
-        food.stock_unit or "",
-        has_default="default_unit" in fields_set,
-        raw_default=payload.default_unit,
-        has_legacy="stock_unit" in fields_set,
-        raw_legacy=payload.stock_unit,
-        is_create=is_create,
-    )
-    food.default_storage, food.storage_location = _sync_expand_profile_field(
-        food.default_storage or "",
-        food.storage_location or "",
-        has_default="default_storage" in fields_set,
-        raw_default=payload.default_storage,
-        has_legacy="storage_location" in fields_set,
-        raw_legacy=payload.storage_location,
-        is_create=is_create,
-        preserve_when_blank=preserve_ready_storage_when_blank and next_type in READY_LIKE_TYPES,
-    )
+    if is_create:
+        food.default_unit = normalize_unit_label(payload.default_unit)
+        food.default_storage = (payload.default_storage or "").strip()
+    else:
+        if "default_unit" in fields_set and payload.default_unit is not None:
+            food.default_unit = normalize_unit_label(payload.default_unit)
+        if "default_storage" in fields_set and payload.default_storage is not None:
+            next_storage = payload.default_storage.strip()
+            if not (
+                preserve_ready_storage_when_blank
+                and next_type in READY_LIKE_TYPES
+                and not next_storage
+                and (food.default_storage or "").strip()
+            ):
+                food.default_storage = next_storage
 
     if is_create or "linked_ingredient_id" in fields_set:
         food.linked_ingredient_id = _normalize_optional_id(payload.linked_ingredient_id)
@@ -277,7 +176,6 @@ def _apply_food_payload(
         else:
             food.unit_conversions = []
     elif food.unit_conversions:
-        # Revalidate existing conversions if default_unit changed under a legacy payload.
         try:
             food.unit_conversions = validate_unit_conversions(food.default_unit, food.unit_conversions)
         except UnitConversionError as exc:
@@ -367,6 +265,115 @@ def _resolve_activity_summary(
     return activity_summary(food) if callable(activity_summary) else activity_summary
 
 
+def _lock_food_batches(db: Session, *, family_id: str, food_id: str) -> list[InventoryItem]:
+    return lock_food_inventory_batches(
+        db,
+        family_id=family_id,
+        food_ids=[food_id],
+    )
+
+
+def _assert_food_open_shopping_units_safe(
+    db: Session,
+    *,
+    family_id: str,
+    food: Food,
+) -> None:
+    canonical_unit = food_canonical_unit(food)
+    supported_units = (
+        set(get_supported_units(canonical_unit, food.unit_conversions or []))
+        if canonical_unit
+        else set()
+    )
+    candidate_stmt = select(ShoppingListItem.id).where(
+        ShoppingListItem.family_id == family_id,
+        ShoppingListItem.food_id == food.id,
+        ShoppingListItem.done.is_(False),
+    )
+    probed_ok, probed_ids = probe_committed_mysql_ids(db, candidate_stmt)
+    if probed_ok:
+        candidate_ids = sorted(
+            {
+                *(str(value) for value in db.scalars(candidate_stmt) if value),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return
+        open_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .with_hint(ShoppingListItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.id.in_(candidate_ids),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    else:
+        open_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.food_id == food.id,
+                    ShoppingListItem.done.is_(False),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    active_open_items = [item for item in open_items if item.food_id == food.id and not item.done]
+    if not canonical_unit:
+        if any(normalize_unit_label(item.unit) for item in active_open_items):
+            raise FoodWriteValidationError("当前待买清单仍关联该食物，请先处理待买清单或保留默认单位")
+        return
+    orphaned = sorted(
+        {
+            normalize_unit_label(item.unit)
+            for item in active_open_items
+            if normalize_unit_label(item.unit)
+            and normalize_unit_label(item.unit) not in supported_units
+        }
+    )
+    if orphaned:
+        joined = "、".join(orphaned)
+        raise FoodWriteValidationError(
+            f"当前待买清单仍包含单位「{joined}」，请先处理待买清单后再修改单位"
+        )
+
+
+def _validate_active_food_batches_convertible(
+    *,
+    food: Food,
+    active_batches: list[InventoryItem],
+    canonical_unit: str,
+) -> None:
+    if not canonical_unit:
+        if active_batches:
+            raise FoodWriteValidationError("当前食物仍有在库批次，默认单位不能为空")
+        return
+    for batch in active_batches:
+        batch_unit = normalize_unit_label(batch.unit)
+        if not batch_unit or batch_unit == canonical_unit:
+            continue
+        try:
+            convert_quantity_to_default_unit(
+                Decimal("1"),
+                canonical_unit,
+                food.unit_conversions or [],
+                batch_unit,
+            )
+        except UnitConversionError as exc:
+            raise FoodWriteValidationError(
+                f"当前在库批次单位 {batch_unit} 无法换算为新的默认单位 {canonical_unit}"
+            ) from exc
+
+
 def create_food(
     db: Session,
     *,
@@ -375,7 +382,7 @@ def create_food(
     payload: CreateFoodRequest,
     activity_summary: str | Callable[[Food], str] | None = None,
 ) -> Food:
-    """Create a non-synced Food, bind media/jobs, log activity, and enqueue search indexing."""
+    """Create a non-synced Food profile, bind media/jobs, log activity, and enqueue search indexing."""
     validate_non_synced_food_payload(payload.type, payload.recipe_id)
     linked_ingredient_id = _normalize_optional_id(payload.linked_ingredient_id)
     _lock_linked_ingredient_if_present(
@@ -438,7 +445,7 @@ def update_food(
     preserve_ready_storage_when_blank: bool = False,
     activity_summary: str | Callable[[Food], str] | None = None,
 ) -> Food:
-    """Lock, validate, update a Food (protecting synced selfMade fields/media), log, and index."""
+    """Lock, validate, update a Food profile (protecting synced selfMade fields/media), log, and index."""
     requested_linked_ingredient_id = (
         _normalize_optional_id(payload.linked_ingredient_id)
         if "linked_ingredient_id" in payload.model_fields_set
@@ -479,12 +486,31 @@ def update_food(
         food.updated_by = user_id
     else:
         validate_non_synced_food_payload(payload.type, payload.recipe_id)
+        existing_batches = _lock_food_batches(db, family_id=family_id, food_id=food.id)
+        active_batches = [batch for batch in existing_batches if remaining_quantity(batch) > 0]
+        prev_canonical_unit = food_canonical_unit(food)
+        prev_unit_conversions = list(food.unit_conversions or [])
         _apply_food_payload(
             food,
             payload,
             is_create=False,
             preserve_ready_storage_when_blank=preserve_ready_storage_when_blank,
         )
+        if not is_food_stock_managed(food) and active_batches:
+            raise FoodWriteValidationError("该食物仍有在库批次，请先清空库存后再切换类型")
+        canonical_unit = food_canonical_unit(food)
+        if canonical_unit != prev_canonical_unit or list(food.unit_conversions or []) != prev_unit_conversions:
+            _assert_food_open_shopping_units_safe(
+                db,
+                family_id=family_id,
+                food=food,
+            )
+            if active_batches:
+                _validate_active_food_batches_convertible(
+                    food=food,
+                    active_batches=active_batches,
+                    canonical_unit=canonical_unit,
+                )
         food.updated_by = user_id
         replace_media_assets(
             db,

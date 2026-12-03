@@ -834,6 +834,8 @@ def provider_network_constructor_inventory(root: Path | None = None) -> list[str
                 "requests.request",
                 "OpenAI",
                 "AsyncOpenAI",
+                "openai.OpenAI",
+                "openai.AsyncOpenAI",
             }:
                 violations.append(f"{relative}:{rendered}")
     return sorted(violations)

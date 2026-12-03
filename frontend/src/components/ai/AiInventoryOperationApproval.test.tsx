@@ -457,4 +457,84 @@ describe('inventory operation approval', () => {
     expect(container.querySelector('.ai-draft-item-card.ai-inventory-operation-resolved-item')).not.toBeNull();
     expect(container.querySelector('.ai-inventory-operation-item')).toBeNull();
   });
+
+  it('renders and submits food inventory_operation drafts while preserving targetType and expectedFoodRowVersion', async () => {
+    const onDecision = vi.fn().mockResolvedValue(undefined);
+    const approval: AiApprovalRequest = {
+      id: 'approval-food-inventory-op',
+      conversation_id: 'conversation-1',
+      message_id: 'message-1',
+      run_id: 'run-1',
+      draft_id: 'draft-food-inventory-op',
+      draft_version: 1,
+      draft_schema_version: 'inventory_operation.v1',
+      approval_type: 'inventory.operation',
+      status: 'pending',
+      title: '确认消耗成品库存',
+      instruction: '确认后会正式修改家庭库存。',
+      approve_label: '确认消耗',
+      reject_label: '暂不处理',
+      require_reject_comment: false,
+      field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
+      initial_values: {
+        draft: {
+          draftType: 'inventory_operation',
+          schemaVersion: 'inventory_operation.v1',
+          operations: [{
+            action: 'consume',
+            targetType: 'food',
+            ingredientId: null,
+            ingredientName: null,
+            foodId: 'food-milk',
+            foodName: '低温鲜奶',
+            quantityTrackingMode: 'track_quantity',
+            expectedIngredientRowVersion: null,
+            expectedFoodRowVersion: 5,
+            stateId: null,
+            expectedStateRowVersion: null,
+            inventoryItemId: null,
+            expectedInventoryItemRowVersion: null,
+            quantity: 2,
+            unit: '盒',
+            reason: '',
+            image: null,
+            remainingQuantity: null,
+            batchOptions: [{
+              id: 'inv-milk-early',
+              label: '到期 2026-06-16 · 冷藏',
+              remainingQuantity: 2,
+              unit: '盒',
+              expiryDate: '2026-06-16',
+              rowVersion: 3,
+            }],
+          }],
+        },
+      },
+      submitted_values: {},
+      created_at: '2026-06-14T10:00:00Z',
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<ApprovalPanel approval={approval} onDecision={onDecision} />);
+    });
+
+    expect(container.textContent).toContain('低温鲜奶');
+    expect(container.textContent).toContain('涉及成品');
+
+    const approveButton = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === '确认消耗',
+    );
+    expect(approveButton).toBeTruthy();
+    await act(async () => approveButton?.click());
+
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    const submitted = onDecision.mock.calls[0][2] as {
+      draft: { operations: Array<Record<string, unknown>> };
+    };
+    expect(submitted.draft.operations[0].targetType).toBe('food');
+    expect(submitted.draft.operations[0].foodId).toBe('food-milk');
+    expect(submitted.draft.operations[0].expectedFoodRowVersion).toBe(5);
+  });
 });

@@ -74,6 +74,10 @@ export interface FoodDraft extends ShoppingIntakeDraftBase {
   storageLocation: string;
   plannedQuantity: number;
   plannedUnit: string;
+  /** Supported units of the bound food (default_unit + unit_conversions) for intake unit selection. */
+  supportedUnits?: string[];
+  /** Unit conversion table of the bound food for cross-unit purchase summaries. */
+  unitConversionBase?: Pick<Ingredient, 'default_unit' | 'unit_conversions'>;
 }
 
 export interface FreeTextDraft extends ShoppingIntakeDraftBase {
@@ -123,7 +127,7 @@ export type FreeTextLinkTarget =
 
 export type FreeTextLinkCandidate =
   | { kind: 'ingredient'; id: string; name: string; quantityTrackingMode: Ingredient['quantity_tracking_mode'] }
-  | { kind: 'food'; id: string; name: string; stockUnit: string };
+  | { kind: 'food'; id: string; name: string; stockUnit: string; supportedUnits?: string[] };
 
 const STOCKABLE_FOOD_TYPES = new Set<Food['type']>(['readyMade', 'instant', 'packaged']);
 
@@ -206,6 +210,27 @@ export function findExactTitleFood(foods: Food[], title: string): Food | null {
   return matches.length === 1 ? matches[0] : null;
 }
 
+function getFoodSupportedUnits(food: Food): string[] {
+  const defaultUnit = food.default_unit?.trim() || food.stock_unit?.trim() || '';
+  const units: string[] = [];
+  if (defaultUnit) units.push(defaultUnit);
+  for (const conversion of food.unit_conversions ?? []) {
+    const unit = conversion.unit?.trim();
+    if (unit && !units.includes(unit)) {
+      units.push(unit);
+    }
+  }
+  return units;
+}
+
+function getFoodUnitConversionBase(food: Food): Pick<Ingredient, 'default_unit' | 'unit_conversions'> {
+  const defaultUnit = food.default_unit?.trim() || food.stock_unit?.trim() || '';
+  return {
+    default_unit: defaultUnit,
+    unit_conversions: food.unit_conversions ?? [],
+  };
+}
+
 /**
  * Title matching may suggest exact-name candidates but never auto-binds free text.
  */
@@ -229,11 +254,13 @@ export function suggestFreeTextLinkCandidates(args: {
   }
   for (const food of args.foods) {
     if (STOCKABLE_FOOD_TYPES.has(food.type) && normalizeName(food.name) === normalized) {
+      const supportedUnits = getFoodSupportedUnits(food);
       candidates.push({
         kind: 'food',
         id: food.id,
         name: food.name,
-        stockUnit: food.stock_unit?.trim() || '份',
+        stockUnit: supportedUnits[0] || '份',
+        supportedUnits,
       });
     }
   }
@@ -257,12 +284,16 @@ export function buildFreeTextLinkOptions(args: {
     })),
     ...args.foods
       .filter((food) => STOCKABLE_FOOD_TYPES.has(food.type))
-      .map<FreeTextLinkCandidate>((food) => ({
-        kind: 'food',
-        id: food.id,
-        name: food.name,
-        stockUnit: food.stock_unit?.trim() || '份',
-      })),
+      .map<FreeTextLinkCandidate>((food) => {
+        const supportedUnits = getFoodSupportedUnits(food);
+        return {
+          kind: 'food',
+          id: food.id,
+          name: food.name,
+          stockUnit: supportedUnits[0] || '份',
+          supportedUnits,
+        };
+      }),
   ];
 }
 
@@ -278,18 +309,22 @@ export function filterFreeTextLinkOptions(
   return matching.slice(0, Math.max(0, limit));
 }
 
-/** Food has no unit-conversion table, so an explicit non-placeholder free-text
- * purchase unit must match the Food stock unit; system placeholder "份" adopts
- * the target Food stock unit. */
+/** An explicit non-placeholder free-text purchase unit must match one of the Food's
+ * supported units (default_unit + unit_conversions); placeholder "份" adopts default_unit. */
 export function isFreeTextLinkCandidateUnitCompatible(
   candidate: FreeTextLinkCandidate,
   plannedUnit: string,
 ): boolean {
   if (candidate.kind !== 'food') return true;
   if (isFreeTextPlaceholderUnit(plannedUnit)) return true;
-  const normalizedStockUnit = normalizeName(candidate.stockUnit);
-  if (!normalizedStockUnit) return true;
-  return normalizeName(plannedUnit) === normalizedStockUnit;
+  const supported = (candidate.supportedUnits && candidate.supportedUnits.length > 0
+    ? candidate.supportedUnits
+    : [candidate.stockUnit]
+  )
+    .map(normalizeName)
+    .filter(Boolean);
+  if (supported.length === 0) return true;
+  return supported.includes(normalizeName(plannedUnit));
 }
 
 function buildExactIngredientDraft(args: {
@@ -380,12 +415,22 @@ function buildFoodDraft(args: {
   selected: boolean;
   fromFreeTextLink?: boolean;
 }): FoodDraft {
+  const supportedUnits = getFoodSupportedUnits(args.food);
+  const defaultUnit = supportedUnits[0] || FREE_TEXT_PLACEHOLDER_UNIT;
   const rawShoppingUnit = args.shoppingItem.unit?.trim() || '';
-  const unit = args.food.stock_unit?.trim() || rawShoppingUnit || FREE_TEXT_PLACEHOLDER_UNIT;
-  const plannedUnit =
-    args.fromFreeTextLink && isFreeTextPlaceholderUnit(rawShoppingUnit)
-      ? unit
-      : (rawShoppingUnit || unit);
+  const shouldAdoptDefaultUnit =
+    Boolean(args.fromFreeTextLink)
+    && isFreeTextPlaceholderUnit(rawShoppingUnit)
+    && !supportedUnits.includes(rawShoppingUnit);
+  const unit = shouldAdoptDefaultUnit
+    ? defaultUnit
+    : (rawShoppingUnit && (supportedUnits.includes(rawShoppingUnit) || supportedUnits.length === 0)
+        ? rawShoppingUnit
+        : defaultUnit);
+  const plannedUnit = shouldAdoptDefaultUnit ? unit : (rawShoppingUnit || unit);
+  const unitChoices = supportedUnits.includes(unit)
+    ? supportedUnits
+    : [unit, ...supportedUnits].filter(Boolean);
   return {
     kind: 'food',
     shoppingItemId: args.shoppingItem.id,
@@ -398,9 +443,11 @@ function buildFoodDraft(args: {
     unit,
     // Food has no reliable default expiry rule; leave empty rather than guessing.
     expiryDate: null,
-    storageLocation: args.food.storage_location?.trim() || '常温',
+    storageLocation: args.food.default_storage?.trim() || args.food.storage_location?.trim() || '常温',
     plannedQuantity: args.shoppingItem.quantity,
     plannedUnit,
+    supportedUnits: unitChoices,
+    unitConversionBase: getFoodUnitConversionBase(args.food),
   };
 }
 
@@ -963,7 +1010,7 @@ export function validateShoppingIntakeDraft(draft: ShoppingIntakeDraft): Shoppin
         plannedQuantity: item.plannedQuantity,
         unit: item.unit,
         plannedUnit: item.plannedUnit,
-        unitConversionBase: item.kind === 'exact_ingredient' ? item.unitConversionBase : undefined,
+        unitConversionBase: item.unitConversionBase,
       });
       if (summary.kind === 'invalid') {
         errors.push({
@@ -1148,7 +1195,7 @@ export function collectReviewExceptions(draft: ShoppingIntakeDraft): ShoppingInt
         plannedQuantity: item.plannedQuantity,
         unit: item.unit,
         plannedUnit: item.plannedUnit,
-        unitConversionBase: item.kind === 'exact_ingredient' ? item.unitConversionBase : undefined,
+        unitConversionBase: item.unitConversionBase,
       });
       if (summary.kind !== 'full') {
         return true;

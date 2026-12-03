@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { VersionedInventoryItemRef } from '../../api/types/inventory';
 import {
   ActionButton,
@@ -11,7 +11,12 @@ import {
 } from '../../components/ui-kit';
 import { addCalendarDaysToDateKey } from '../../lib/date';
 import { formatDate, formatDateTime } from '../../lib/ui';
-import type { ExpiryInventoryActionGroup, InventoryActionBatch } from './inventoryActionModel';
+import {
+  getActionGroupTargetName,
+  getActionGroupTargetType,
+  type ExpiryInventoryActionGroup,
+  type InventoryActionBatch,
+} from './inventoryActionModel';
 
 export type InventoryActionDialogMode =
   | { kind: 'review'; focus: 'default' | 'dispose' }
@@ -152,6 +157,15 @@ function selectionAudienceForMode(
   return hasExpired ? 'expired' : 'upcoming';
 }
 
+function buildBatchSignatureMap(group: ExpiryInventoryActionGroup): Map<string, string> {
+  return new Map(
+    group.batches.map((batch) => [
+      batch.inventoryItemId,
+      `${batch.rowVersion}:${batch.expiryDate}:${batch.remainingQuantity}`,
+    ]),
+  );
+}
+
 export function InventoryActionDialog(props: InventoryActionDialogProps) {
   const busy = Boolean(props.busy);
   const group = props.group;
@@ -163,6 +177,21 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
   const [customSnoozeDate, setCustomSnoozeDate] = useState('');
   const [correctedExpiryDate, setCorrectedExpiryDate] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const selectedIdsRef = useRef<string[]>(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const sessionRef = useRef<{
+    open: boolean;
+    groupId: string | null;
+    referenceDate: string;
+    conflictState: 'none' | 'review_again';
+    batchSignatures: Map<string, string>;
+  }>({
+    open: false,
+    groupId: null,
+    referenceDate: '',
+    conflictState: 'none',
+    batchSignatures: new Map(),
+  });
 
   const tomorrowKey = useMemo(
     () => addCalendarDaysToDateKey(props.referenceDate, 1),
@@ -179,14 +208,94 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
 
   useEffect(() => {
     if (!props.open) {
+      sessionRef.current = {
+        open: false,
+        groupId: null,
+        referenceDate: '',
+        conflictState: 'none',
+        batchSignatures: new Map(),
+      };
       return;
     }
-    setMode({ kind: 'review', focus: 'default' });
-    setSelectedIds(defaultSelectedIds(group));
-    setSnoozePreset('tomorrow');
-    setCustomSnoozeDate('');
-    setCorrectedExpiryDate('');
-    setLocalError(null);
+
+    const nextBatchSignatures = buildBatchSignatureMap(group);
+    const prev = sessionRef.current;
+
+    // After an explicit 409 conflict refresh, clear selection so the user explicitly
+    // re-confirms which surviving batches to act on instead of silently widening scope.
+    if (conflictState === 'review_again') {
+      sessionRef.current = {
+        open: true,
+        groupId: group.id,
+        referenceDate: props.referenceDate,
+        conflictState,
+        batchSignatures: nextBatchSignatures,
+      };
+      setMode({ kind: 'review', focus: 'default' });
+      setSelectedIds([]);
+      setSnoozePreset('tomorrow');
+      setCustomSnoozeDate('');
+      setCorrectedExpiryDate('');
+      setLocalError(null);
+      return;
+    }
+
+    const isFreshSession =
+      !prev.open ||
+      prev.groupId !== group.id ||
+      prev.referenceDate !== props.referenceDate ||
+      prev.conflictState === 'review_again';
+
+    if (isFreshSession) {
+      sessionRef.current = {
+        open: true,
+        groupId: group.id,
+        referenceDate: props.referenceDate,
+        conflictState,
+        batchSignatures: nextBatchSignatures,
+      };
+      setMode({ kind: 'review', focus: 'default' });
+      setSelectedIds(defaultSelectedIds(group));
+      setSnoozePreset('tomorrow');
+      setCustomSnoozeDate('');
+      setCorrectedExpiryDate('');
+      setLocalError(null);
+      return;
+    }
+
+    // Ordinary background refresh for the SAME open target:
+    // preserve user's checked/unchecked choices; if any currently selected batch disappeared
+    // or changed version/expiry/quantity, drop the changed batch and revoke confirmation.
+    const currentSelected = selectedIdsRef.current;
+    const retained: string[] = [];
+    let selectedMutated = false;
+    for (const id of currentSelected) {
+      const nextSig = nextBatchSignatures.get(id);
+      const prevSig = prev.batchSignatures.get(id);
+      if (nextSig !== undefined && nextSig === prevSig) {
+        retained.push(id);
+      } else {
+        selectedMutated = true;
+      }
+    }
+
+    sessionRef.current = {
+      open: true,
+      groupId: group.id,
+      referenceDate: props.referenceDate,
+      conflictState,
+      batchSignatures: nextBatchSignatures,
+    };
+
+    if (selectedMutated) {
+      setSelectedIds(retained);
+      setMode((currentMode) =>
+        currentMode.kind === 'dispose_confirm'
+          ? { kind: 'review', focus: 'default' }
+          : currentMode,
+      );
+      setLocalError('所选批次刚刚有更新，请重新确认勾选后再提交。');
+    }
   }, [props.open, group, props.referenceDate, conflictState]);
 
   if (!props.open) {
@@ -332,21 +441,24 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
     }
   }
 
+  const targetName = getActionGroupTargetName(group);
+  const isFoodGroup = getActionGroupTargetType(group) === 'food';
+
   const title =
     mode.kind === 'dispose_confirm'
-      ? (isPresenceGroup(group) ? `确认${group.ingredientName}没有库存` : `确认丢弃${group.ingredientName}`)
+      ? (isPresenceGroup(group) ? `确认${targetName}没有库存` : `确认丢弃${targetName}`)
       : mode.kind === 'correct_date'
-        ? `更正${group.ingredientName}到期日`
+        ? `更正${targetName}到期日`
         : mode.kind === 'snooze'
           ? mode.audience === 'expired'
-            ? `暂时保留${group.ingredientName}`
-            : `稍后提醒${group.ingredientName}`
+            ? `暂时保留${targetName}`
+            : `稍后提醒${targetName}`
           : group.title;
 
   const description =
     mode.kind === 'dispose_confirm'
       ? isPresenceGroup(group)
-        ? `会把${group.ingredientName}标记为没有库存。此操作不可撤销。`
+        ? `会把${targetName}标记为没有库存。此操作不可撤销。`
         : `会丢弃 ${selectedValidCount} 批库存（${selectedQuantityLabels.join('、') || '未填写数量'}）。此操作不可撤销。`
       : mode.kind === 'correct_date'
         ? '只会修改这批库存的到期日，并清除之前的延后提醒。'
@@ -388,11 +500,11 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
       {mode.kind === 'dispose_confirm' ? (
         <p>
           {isPresenceGroup(group)
-            ? `${group.ingredientName} · 确认没有库存`
-            : `${group.ingredientName} · ${selectedValidCount} 批库存 · ${selectedQuantityLabels.join('、') || '未填写数量'}`}
+            ? `${targetName} · 确认没有库存`
+            : `${targetName} · ${selectedValidCount} 批库存 · ${selectedQuantityLabels.join('、') || '未填写数量'}`}
         </p>
       ) : (
-        <p>{group.ingredientName}</p>
+        <p>{targetName}</p>
       )}
     </>
   );
@@ -514,8 +626,8 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
             <>
               <section className="card inventory-action-summary-card">
                 <div className="inventory-action-summary-copy">
-                  <p className="eyebrow">正在更新的食材</p>
-                  <h4>{group.ingredientName}</h4>
+                  <p className="eyebrow">{isFoodGroup ? '正在更新的成品' : '正在更新的食材'}</p>
+                  <h4>{targetName}</h4>
                   <p className="subtle">{group.detail}</p>
                 </div>
                 <div className="inventory-action-summary-metrics">
@@ -793,7 +905,7 @@ function CorrectDatePanel(props: {
       <div className="card inventory-action-summary-card">
         <div>
           <p className="eyebrow">更正库存</p>
-          <h4>{props.group.ingredientName}</h4>
+          <h4>{getActionGroupTargetName(props.group)}</h4>
           <p className="subtle">
             {formatQuantityValue(target.remainingQuantity)} {target.unit} · {target.storageLocation || '未填写存放位置'}
           </p>

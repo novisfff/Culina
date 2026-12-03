@@ -2403,6 +2403,193 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
+  it('migrates legacy food profile draft keys, warns about legacy stock, validates decimal thresholds, and displays before/after profile fields', async () => {
+    const pending = foodProfileApproval();
+    pending.initial_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile.v1',
+        action: 'update',
+        targetId: 'food-yogurt',
+        expectedRowVersion: 2,
+        before: {
+          name: '燕麦酸奶',
+          default_unit: '盒',
+          default_storage: '常温',
+          default_low_stock_threshold: 2,
+          linked_ingredient_id: 'ing-milk',
+          linked_ingredient_name: '鲜牛奶',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+        },
+        payload: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          flavor_tags: ['酸甜'],
+          suitable_meal_types: ['breakfast'],
+          stock_unit: '瓶',
+          storage_location: '冷藏',
+          stock_quantity: 4,
+          expiry_date: '2026-12-30',
+          default_low_stock_threshold: 1,
+          linked_ingredient_id: 'ing-milk',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 12 }],
+        },
+      },
+    };
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const rendered = await renderWithQuery(<ApprovalPanel approval={pending} onDecision={decideSpy} />);
+
+    // Displays legacy stock non-write warning and before/after profile diffs + resolved ingredient name
+    expect(rendered.container.textContent).toContain('旧版库存字段不会写入');
+    expect(rendered.container.textContent).toContain('瓶（原：盒）');
+    expect(rendered.container.textContent).toContain('冷藏（原：常温）');
+    expect(rendered.container.textContent).toContain('鲜牛奶');
+    expect(rendered.container.textContent).toContain('1 箱 = 12 瓶');
+
+    // Invalid threshold (0) shows inline error and blocks submit
+    const thresholdField = Array.from(rendered.container.querySelectorAll<HTMLLabelElement>('.ai-food-profile-draft-editor label.ai-resource-field'))
+      .find((label) => label.textContent?.includes('默认低库存提醒'))
+      ?.querySelector<HTMLInputElement>('input');
+    expect(thresholdField).toBeTruthy();
+    changeInput(thresholdField as HTMLInputElement, '0');
+    expect(rendered.container.textContent).toContain('默认低库存提醒值必须大于 0');
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).not.toHaveBeenCalled();
+
+    // Valid fractional threshold (< 1) succeeds and submits normalized profile keys without legacy stock keys
+    changeInput(thresholdField as HTMLInputElement, '0.5');
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    const submittedPayload = (decideSpy.mock.calls[0][2] as { draft: { payload: Record<string, unknown> } }).draft.payload;
+    expect(submittedPayload).toMatchObject({
+      default_unit: '瓶',
+      default_storage: '冷藏',
+      default_low_stock_threshold: 0.5,
+    });
+    for (const legacyKey of ['stock_quantity', 'stock_unit', 'expiry_date', 'storage_location']) {
+      expect(submittedPayload).not.toHaveProperty(legacyKey);
+    }
+    rendered.unmount();
+  });
+
+  it('preserves historical legacy stock_unit on resolved food profile drafts', async () => {
+    const resolved = foodProfileApproval();
+    resolved.status = 'approved';
+    resolved.decision = 'approved';
+    resolved.submitted_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile.v1',
+        name: '盒装牛奶',
+        type: 'readyMade',
+        category: '饮品',
+        default_unit: '盒',
+        default_storage: '冷藏',
+        stock_quantity: 1,
+        stock_unit: '箱',
+      },
+    };
+    const rendered = await renderWithQuery(<ApprovalPanel approval={resolved} onDecision={() => undefined} />);
+    expect(rendered.container.textContent).toContain('1 箱');
+    expect(rendered.container.textContent).not.toContain('1 盒');
+    rendered.unmount();
+  });
+
+  it('uses before.default_unit when update draft omits default_unit, blocks conflicts against before.unit_conversions, resolves linked_ingredient via loader, and preserves legacy stock warning while editing', async () => {
+    // 1. Update draft omits default_unit while updating unit_conversions -> succeeds via before.default_unit
+    const pendingUpdate = foodProfileApproval();
+    pendingUpdate.initial_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile_operation.v1',
+        action: 'update',
+        targetId: 'food-yogurt',
+        expectedRowVersion: 2,
+        before: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          default_unit: '盒',
+          default_storage: '冷藏',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+        },
+        payload: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 12 }],
+          linked_ingredient_id: 'ing-loaded',
+          stock_quantity: 2,
+        },
+      },
+    };
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const loader = vi.fn().mockResolvedValue([{ id: 'ing-loaded', label: '有机鲜奶' }]);
+    const rendered = await renderWithQuery(
+      <ApprovalPanel approval={pendingUpdate} resourceOptionLoader={loader} onDecision={decideSpy} />,
+    );
+    await flushAsync();
+    // Newly linked ingredient resolves via resourceOptionLoader instead of raw ID
+    expect(rendered.container.textContent).toContain('有机鲜奶');
+    expect(rendered.container.textContent).toContain('旧版库存字段不会写入');
+
+    // Editing notes preserves the legacy-stock warning banner
+    const noteField = Array.from(rendered.container.querySelectorAll<HTMLTextAreaElement>('.ai-food-profile-draft-editor textarea.text-input')).at(-1);
+    changeInput(noteField as HTMLTextAreaElement, '只改备注');
+    expect(rendered.container.textContent).toContain('旧版库存字段不会写入');
+
+    // Clicking approve succeeds (no false "默认单位不能为空" error)
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    rendered.unmount();
+
+    // 2. Reverse conflict: payload changes default_unit to match before.unit_conversions -> blocked before submit
+    const conflictDraft = foodProfileApproval();
+    conflictDraft.initial_values = {
+      draft: {
+        draftType: 'food_profile',
+        schemaVersion: 'food_profile_operation.v1',
+        action: 'update',
+        targetId: 'food-yogurt',
+        expectedRowVersion: 2,
+        before: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          default_unit: '盒',
+          unit_conversions: [{ unit: '箱', ratio_to_default: 6 }],
+        },
+        payload: {
+          name: '燕麦酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          default_unit: '箱',
+        },
+      },
+    };
+    const conflictSpy = vi.fn().mockResolvedValue(undefined);
+    const conflictRendered = await renderWithQuery(
+      <ApprovalPanel approval={conflictDraft} onDecision={conflictSpy} />,
+    );
+    await act(async () => {
+      conflictRendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(conflictRendered.container.querySelector('[role="alert"]')?.textContent).toContain('不能与现有换算单位重复');
+    expect(conflictSpy).not.toHaveBeenCalled();
+    conflictRendered.unmount();
+  });
+
   it('renders ingredient profile updates with structured before/after fields', async () => {
     const pending = approval({
       approval_type: 'ingredient.update',

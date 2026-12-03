@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.deps import get_current_auth
 from app.core.enums import FoodType, MealType
+from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, MealLog, Recipe
@@ -23,8 +24,12 @@ from app.schemas.foods import (
     UpdateFoodFavoriteRequest,
     UpdateFoodRequest,
 )
-from app.services.clock import now_for_family
-from app.services.food_stock import apply_food_stock_consume, apply_food_stock_dispose, apply_food_stock_restock
+from app.services.clock import now_for_family, today_for_family
+from app.services.food_inventory import (
+    FoodStockSummary,
+    load_food_stock_summaries,
+    load_food_stock_summary,
+)
 from app.services.food_writes import (
     FoodMediaJobNotFoundError,
     FoodNotFoundError,
@@ -34,7 +39,12 @@ from app.services.food_writes import (
     set_food_favorite as set_food_favorite_record,
     update_food as update_food_record,
 )
-from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.inventory_operation_locking import InventoryTargetNotFoundError
+from app.services.inventory_operations import (
+    consume_food_inventory_with_ledger,
+    dispose_food_inventory_with_ledger,
+    restock_food_inventory_with_ledger,
+)
 from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError, conflict_detail, require_expected_version
 from app.services.ingredient_units import UnitConversionError
 from app.services.inventory_usage import load_available_inventory_by_ingredient, recipe_availability_summary
@@ -139,7 +149,11 @@ def _days_until(value: date | None, today: date) -> int | None:
     return None if value is None else (value - today).days
 
 
-def _food_has_missing_decision_info(food: Food) -> bool:
+def _food_has_missing_decision_info(
+    food: Food,
+    *,
+    stock_summary: FoodStockSummary | None = None,
+) -> bool:
     food_type = food.type.value if hasattr(food.type, "value") else food.type
     if not food.suitable_meal_types:
         return True
@@ -147,8 +161,16 @@ def _food_has_missing_decision_info(food: Food) -> bool:
         return True
     if not food.routine_note.strip() and not food.notes.strip() and not food.scene.strip() and not (food.scene_tags or []):
         return True
-    if food_type in READY_LIKE_TYPES and (food.stock_quantity is None or food.stock_quantity <= 0 or not food.stock_unit.strip() or food.expiry_date is None):
-        return True
+    if food_type in READY_LIKE_TYPES:
+        if (
+            stock_summary is None
+            or not stock_summary.has_batches
+            or stock_summary.total_quantity is None
+            or stock_summary.total_quantity <= 0
+            or not stock_summary.unit.strip()
+            or stock_summary.earliest_expiry_date is None
+        ):
+            return True
     return False
 
 
@@ -170,6 +192,7 @@ def _score_food(
     target_meal_type: MealType,
     target_date: date,
     recipe_availability_by_id: dict[str, dict],
+    stock_summary: FoodStockSummary | None = None,
 ) -> dict:
     food_type = food.type.value if hasattr(food.type, "value") else food.type
     target_meal_value = target_meal_type.value
@@ -224,9 +247,19 @@ def _score_food(
     elif food.repurchase is False:
         add(-140)
 
+    effective_expiry = (
+        stock_summary.earliest_usable_expiry_date
+        if stock_summary is not None and stock_summary.has_batches
+        else None
+    )
+    effective_qty = (
+        stock_summary.total_quantity
+        if stock_summary is not None and stock_summary.has_batches
+        else None
+    )
     if food_type in READY_LIKE_TYPES:
-        days = _days_until(food.expiry_date, target_date)
-        if food.stock_quantity is not None and food.stock_quantity <= 0:
+        days = _days_until(effective_expiry, target_date)
+        if effective_qty is not None and effective_qty <= 0:
             add(-180)
         if days is not None:
             if days == 0:
@@ -250,7 +283,7 @@ def _score_food(
             if food.recipe.prep_minutes <= 20:
                 add(35, "quick_recipe")
 
-    if _food_has_missing_decision_info(food):
+    if _food_has_missing_decision_info(food, stock_summary=stock_summary):
         add(-35)
 
     primary_action = (
@@ -262,6 +295,7 @@ def _score_food(
     )
     reasons = [reason for _, reason in sorted(reason_scores, key=lambda item: item[0], reverse=True)]
     deduped_reasons = list(dict.fromkeys(reasons))[:3] or ["可作为备选"]
+    expiry_days = _days_until(effective_expiry, target_date)
     return {
         "food": food,
         "score": score,
@@ -269,7 +303,7 @@ def _score_food(
         "primary_action": primary_action,
         "recipe_availability": recipe_availability,
         "food_type": food_type,
-        "is_expiring": food_type in READY_LIKE_TYPES and (_days_until(food.expiry_date, target_date) is not None and 0 <= (_days_until(food.expiry_date, target_date) or 0) <= 7),
+        "is_expiring": food_type in READY_LIKE_TYPES and (expiry_days is not None and 0 <= expiry_days <= 7),
     }
 
 
@@ -349,10 +383,21 @@ def recommend_foods(
             seen_food_ids.add(entry.food_id)
             distinct_meal_counts[entry.food_id] = distinct_meal_counts.get(entry.food_id, 0) + 1
 
+    stock_summaries = load_food_stock_summaries(
+        db,
+        family_id=membership.family_id,
+        foods=foods,
+        today=target_date,
+    )
     eligible_foods = [
         food
         for food in foods
-        if is_food_recommendation_eligible(food, distinct_meal_counts.get(food.id, 0), target_date=target_date)
+        if is_food_recommendation_eligible(
+            food,
+            distinct_meal_counts.get(food.id, 0),
+            target_date=target_date,
+            stock_summary=stock_summaries.get(food.id),
+        )
     ]
     recipes = [food.recipe for food in eligible_foods if food.recipe is not None]
     ingredient_ids = [item.ingredient_id for recipe in recipes for item in recipe.ingredient_items if item.ingredient_id]
@@ -377,6 +422,7 @@ def recommend_foods(
             target_meal_type=target_meal_type,
             target_date=target_date,
             recipe_availability_by_id=recipe_availability_by_id,
+            stock_summary=stock_summaries.get(food.id),
         )
         for food in eligible_foods
     ]
@@ -394,7 +440,11 @@ def recommend_foods(
         "target_date": target_date,
         "items": [
             {
-                "food": serialize_food(item["food"], media_map),
+                "food": serialize_food(
+                    item["food"],
+                    media_map,
+                    stock_summary=stock_summaries.get(item["food"].id),
+                ),
                 "score": item["score"],
                 "reasons": item["reasons"],
                 "primary_action": item["primary_action"],
@@ -441,7 +491,11 @@ def list_foods(
             food_ids=[food.id for food in foods],
             foods=foods,
         )
-        return [serialize_food(food, media_map) for food in foods]
+        stock_summaries = load_food_stock_summaries(db, family_id=membership.family_id, foods=foods)
+        return [
+            serialize_food(food, media_map, stock_summary=stock_summaries.get(food.id))
+            for food in foods
+        ]
 
     statement = select(Food).where(Food.family_id == membership.family_id)
     statement = statement.order_by(Food.updated_at.desc(), Food.id)
@@ -454,7 +508,106 @@ def list_foods(
         food_ids=[food.id for food in foods],
         foods=foods,
     )
-    return [serialize_food(food, media_map) for food in foods]
+    stock_summaries = load_food_stock_summaries(db, family_id=membership.family_id, foods=foods)
+    return [
+        serialize_food(food, media_map, stock_summary=stock_summaries.get(food.id))
+        for food in foods
+    ]
+
+
+def _reject_legacy_food_stock_create_intent(payload: CreateFoodRequest) -> None:
+    extra = payload.model_extra or {}
+    if extra.get("stock_quantity") is not None or extra.get("expiry_date") not in (None, ""):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="食物资料接口不再写入库存数量或到期日，请先保存食物资料后再前往库存入库",
+        )
+    legacy_unit = str(extra.get("stock_unit") or "").strip()
+    if legacy_unit and "default_unit" not in payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请使用 default_unit 设置食物默认单位，不再通过旧字段 stock_unit 写入",
+        )
+    legacy_storage = str(extra.get("storage_location") or "").strip()
+    if legacy_storage and "default_storage" not in payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请使用 default_storage 设置食物默认存放位置，不再通过旧字段 storage_location 写入",
+        )
+
+
+def _reject_legacy_food_stock_update_intent(
+    db: Session,
+    *,
+    family_id: str,
+    food: Food,
+    payload: UpdateFoodRequest,
+) -> None:
+    extra = payload.model_extra or {}
+    has_qty_key = "stock_quantity" in extra
+    has_expiry_key = "expiry_date" in extra
+    has_unit_key = "stock_unit" in extra and "default_unit" not in payload.model_fields_set
+    has_storage_key = "storage_location" in extra and "default_storage" not in payload.model_fields_set
+    if not (has_qty_key or has_expiry_key or has_unit_key or has_storage_key):
+        return
+    current_summary = load_food_stock_summary(
+        db,
+        family_id=family_id,
+        food=food,
+        current_read=True,
+    )
+    if has_qty_key:
+        raw_qty = extra["stock_quantity"]
+        current_qty = (
+            current_summary.total_quantity.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if current_summary.has_batches and current_summary.total_quantity is not None
+            else None
+        )
+        if raw_qty is None:
+            if current_qty is not None:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+        else:
+            try:
+                submitted_qty = Decimal(str(raw_qty)).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作") from exc
+            if current_qty is None or submitted_qty != current_qty:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+    if has_expiry_key:
+        raw_exp = extra["expiry_date"]
+        current_exp = (
+            current_summary.earliest_expiry_date.isoformat()
+            if current_summary.has_batches and current_summary.earliest_expiry_date is not None
+            else None
+        )
+        if raw_exp in (None, ""):
+            if current_exp is not None:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+        else:
+            submitted_exp = raw_exp.isoformat() if hasattr(raw_exp, "isoformat") else str(raw_exp).strip()[:10]
+            if submitted_exp != current_exp:
+                raise FoodWriteValidationError("食物资料接口不再修改库存数量或到期日，请前往库存页操作")
+    if has_unit_key:
+        submitted_unit = str(extra.get("stock_unit") or "").strip()
+        current_unit = (
+            current_summary.unit or (food.default_unit or "")
+            if current_summary.has_batches
+            else (food.default_unit or "")
+        ).strip()
+        if submitted_unit != current_unit:
+            raise FoodWriteValidationError("食物资料接口不再通过旧字段 stock_unit 修改单位，请使用 default_unit 或前往库存页操作")
+    if has_storage_key:
+        submitted_storage = str(extra.get("storage_location") or "").strip()
+        current_storage = (
+            current_summary.primary_storage_location or (food.default_storage or "")
+            if current_summary.has_batches
+            else (food.default_storage or "")
+        ).strip()
+        if submitted_storage != current_storage:
+            raise FoodWriteValidationError("食物资料接口不再通过旧字段 storage_location 修改位置，请使用 default_storage 或前往库存页操作")
 
 
 @router.post("/api/foods", response_model=FoodOut, status_code=status.HTTP_201_CREATED)
@@ -464,6 +617,7 @@ def create_food(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
+    _reject_legacy_food_stock_create_intent(payload)
     try:
         food = create_food_record(
             db,
@@ -477,7 +631,8 @@ def create_food(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     commit_session(db)
     media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    return serialize_food(food, media_map)
+    stock_summary = load_food_stock_summary(db, family_id=membership.family_id, food=food)
+    return serialize_food(food, media_map, stock_summary=stock_summary)
 
 
 @router.patch("/api/foods/{food_id}", response_model=FoodOut)
@@ -507,6 +662,12 @@ def update_food(
             food_id=food_id,
             payload=payload,
             expected_row_version=payload.expected_row_version,
+            before_update_check=lambda locked_food: _reject_legacy_food_stock_update_intent(
+                db,
+                family_id=family_id,
+                food=locked_food,
+                payload=payload,
+            ),
         )
     except FoodNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
@@ -518,7 +679,8 @@ def update_food(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     _commit_food_session(db)
     media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
-    return serialize_food(food, media_map)
+    stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
+    return serialize_food(food, media_map, stock_summary=stock_summary)
 
 
 @router.patch("/api/foods/{food_id}/favorite", response_model=FoodOut)
@@ -544,18 +706,8 @@ def update_food_favorite(
         raise _food_conflict_http(exc) from exc
     _commit_food_session(db)
     media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    return serialize_food(food, media_map)
-
-
-def _require_food_for_stock(db: Session, *, family_id: str, food_id: str) -> Food:
-    try:
-        return lock_inventory_targets(
-            db,
-            family_id=family_id,
-            food_ids=[food_id],
-        ).foods[food_id]
-    except (InventoryTargetNotFoundError, KeyError):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found")
+    stock_summary = load_food_stock_summary(db, family_id=membership.family_id, food=food)
+    return serialize_food(food, media_map, stock_summary=stock_summary)
 
 
 @router.post("/api/foods/{food_id}/stock/restock", response_model=FoodStockChangeOut)
@@ -566,26 +718,38 @@ def restock_food_stock(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    food = _require_food_for_stock(db, family_id=membership.family_id, food_id=food_id)
-    _require_expected_food_version(food, payload.expected_row_version)
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
-        apply_food_stock_restock(
+        response_payload, _ledger = restock_food_inventory_with_ledger(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            food=food,
+            family_id=family_id,
+            user_id=user_id,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
+            purchase_date=today_for_family(family_id),
             expiry_date=payload.expiry_date,
             purchase_source=payload.purchase_source,
             storage_location=payload.storage_location,
-            note=payload.note,
+            notes=payload.note,
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    return serialize_food(food, media_map)
+    return response_payload
 
 
 @router.post("/api/foods/{food_id}/stock/consume", response_model=FoodStockChangeOut)
@@ -596,23 +760,35 @@ def consume_food_stock(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    food = _require_food_for_stock(db, family_id=membership.family_id, food_id=food_id)
-    _require_expected_food_version(food, payload.expected_row_version)
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
-        apply_food_stock_consume(
+        response_payload, _ledger = consume_food_inventory_with_ledger(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            food=food,
+            family_id=family_id,
+            user_id=user_id,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
+            today=today_for_family(family_id),
             note=payload.note,
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    return serialize_food(food, media_map)
+    return response_payload
 
 
 @router.post("/api/foods/{food_id}/stock/dispose", response_model=FoodStockChangeOut)
@@ -623,20 +799,32 @@ def dispose_food_stock(
     db: Session = Depends(get_db),
 ) -> dict:
     user, membership = auth
-    food = _require_food_for_stock(db, family_id=membership.family_id, food_id=food_id)
-    _require_expected_food_version(food, payload.expected_row_version)
+    user_id = user.id
+    family_id = membership.family_id
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
     try:
-        apply_food_stock_dispose(
+        response_payload, _ledger = dispose_food_inventory_with_ledger(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
-            food=food,
+            family_id=family_id,
+            user_id=user_id,
+            food_id=food_id,
+            expected_row_version=payload.expected_row_version,
             quantity=Decimal(str(payload.quantity)),
             unit=payload.unit,
             reason=payload.reason,
+            today=today_for_family(family_id),
+            client_request_id=payload.client_request_id,
+            now=utcnow(),
         )
+    except InventoryTargetNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _commit_food_session(db)
-    media_map = get_food_media_map(db, family_id=membership.family_id, food_ids=[food.id], foods=[food])
-    return serialize_food(food, media_map)
+    return response_payload

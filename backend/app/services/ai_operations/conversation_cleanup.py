@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
+from app.services.ai_operations.checkpoint_cleanup import delete_graph_checkpoints_for_thread
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
@@ -14,6 +14,7 @@ from app.models.domain import (
     AIOperation,
     AIRunEvent,
     AIRunLLMExchange,
+    AIRunTapeEntry,
     AIRunTraceSpan,
     AITaskDraft,
     AIUserApproval,
@@ -118,6 +119,15 @@ def purge_ai_conversation_user_data(
             event_scope,
         )
     )
+    tape_scope = AIRunTapeEntry.conversation_id == conversation_id
+    if run_ids:
+        tape_scope = or_(tape_scope, AIRunTapeEntry.run_id.in_(run_ids))
+    db.execute(
+        delete(AIRunTapeEntry).where(
+            AIRunTapeEntry.family_id == family_id,
+            tape_scope,
+        )
+    )
     # Delete AIMessage rows BEFORE detaching ai_message MediaAssets so the lock
     # order (AIMessage -> MediaAsset) matches MediaGarbageCollector's re-attach
     # path and guarantees no asset can be re-attached to a just-deleted message.
@@ -149,6 +159,8 @@ def purge_ai_conversation_user_data(
         run.input = {}
         run.output = {}
         run.tool_calls = []
+        run.execution_state = {}
+        run.next_tape_seq = 0
         run.error = None
 
     if run_ids:
@@ -190,6 +202,6 @@ def purge_ai_conversation_user_data(
             )
         )
 
-    SQLAlchemyCheckpointSaver(db).delete_thread(conversation_id)
+    delete_graph_checkpoints_for_thread(db, conversation_id)
     db.delete(conversation)
     return True

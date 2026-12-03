@@ -152,7 +152,7 @@ def policy_seed(model_usage_db: Session) -> PolicySeed:
             name=f"可采购{food_type.value}",
             type=food_type.value,
             category="成品",
-            stock_unit="盒",
+            default_unit="盒",
             created_by=actor.id,
             updated_by=actor.id,
         )

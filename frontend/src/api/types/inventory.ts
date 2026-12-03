@@ -30,8 +30,11 @@ export interface Ingredient {
 export interface InventoryItem {
   id: string;
   family_id: string;
-  ingredient_id: string;
+  target_type?: 'ingredient' | 'food';
+  ingredient_id: string | null;
   ingredient_name: string;
+  food_id?: string | null;
+  food_name?: string | null;
   quantity_tracking_mode?: IngredientQuantityTrackingMode;
   quantity: number;
   consumed_quantity?: number;
@@ -189,9 +192,19 @@ export interface InventoryOperationDisplaySummary {
   partial_count: number;
 }
 
+export type InventoryOperationType =
+  | 'reconciliation'
+  | 'shopping_intake'
+  | 'consume'
+  | 'dispose'
+  | 'batch_create'
+  | 'restock'
+  | 'expiry_adjust'
+  | 'adjustment';
+
 export interface InventoryOperationResult {
   operation_id: string;
-  operation_type: 'reconciliation' | 'shopping_intake';
+  operation_type: InventoryOperationType;
   status: 'applied' | 'reverted';
   applied_at: string;
   revertible_until: string;
@@ -283,6 +296,10 @@ export interface FoodReconciliationGroup {
   storage_location: string | null;
   confirmation_status: InventoryConfirmationStatus;
   last_confirmed_at: string | null;
+  default_unit?: string;
+  unit_conversions?: IngredientUnitConversion[];
+  batches?: ReconciliationBatch[];
+  pending_shopping_item_id?: string | null;
 }
 
 export type InventoryReconciliationGroup =
@@ -357,6 +374,15 @@ export type InventoryReconciliationGroupRequest =
       stock_unit: string | null;
       expiry_date: string | null;
       storage_location: string | null;
+    }
+  | {
+      kind: 'food';
+      food_id: string;
+      expected_row_version: number;
+      action: 'confirm_all' | 'set_absent' | 'adjust_batches';
+      observed_batches: VersionedObservedBatchRequest[];
+      updates: InventoryBatchUpdateRequest[];
+      creates: InventoryBatchCreateRequest[];
     };
 
 export interface InventoryReconciliationRequest {
@@ -418,6 +444,7 @@ export interface FoodStockChangePayload {
   storage_location?: string | null;
   note?: string;
   reason?: string;
+  client_request_id?: string;
 }
 
 export interface ShoppingListItem {
@@ -490,22 +517,42 @@ export type IngredientTrackingModeTransitionRequest = {
   exact_resolution?: ExactTransitionResolution | null;
 };
 
-export type DisposeExpiredInventoryRequest = {
-  ingredient_id: string;
-  items: VersionedInventoryItemRef[];
-};
+export type DisposeExpiredInventoryRequest =
+  | {
+      ingredient_id: string;
+      food_id?: never;
+      items: VersionedInventoryItemRef[];
+      client_request_id?: string;
+    }
+  | {
+      food_id: string;
+      ingredient_id?: never;
+      items: VersionedInventoryItemRef[];
+      client_request_id?: string;
+    };
 
 export type SnoozeExpiryAlertsAction = 'retain_expired' | 'snooze_upcoming';
 
-export type SnoozeExpiryAlertsRequest = {
-  action: SnoozeExpiryAlertsAction;
-  ingredient_id: string;
-  items: VersionedInventoryItemRef[];
-  snoozed_until: string;
-};
+export type SnoozeExpiryAlertsRequest =
+  | {
+      action: SnoozeExpiryAlertsAction;
+      ingredient_id: string;
+      food_id?: never;
+      items: VersionedInventoryItemRef[];
+      snoozed_until: string;
+    }
+  | {
+      action: SnoozeExpiryAlertsAction;
+      food_id: string;
+      ingredient_id?: never;
+      items: VersionedInventoryItemRef[];
+      snoozed_until: string;
+    };
 
 export type SnoozeExpiryAlertsResponse = {
-  ingredient_id: string;
+  target_type?: 'ingredient' | 'food';
+  ingredient_id: string | null;
+  food_id?: string | null;
   snoozed_item_ids: string[];
   snoozed_count: number;
   reviewed_expired_count: number;
@@ -515,10 +562,13 @@ export type SnoozeExpiryAlertsResponse = {
 export type CorrectInventoryExpiryDateRequest = {
   expiry_date: string;
   expected_row_version: number;
+  client_request_id?: string;
 };
 
 export interface DisposeExpiredInventoryResponse {
-  ingredient_id: string;
+  target_type?: 'ingredient' | 'food';
+  ingredient_id: string | null;
+  food_id?: string | null;
   disposed_item_ids: string[];
   disposed_count: number;
 }

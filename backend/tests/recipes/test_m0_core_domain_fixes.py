@@ -167,17 +167,26 @@ class M0CoreDomainFixesTestCase(RecipeApiTestCase):
                 "name": "纯牛奶",
                 "type": "packaged",
                 "category": "乳制品",
-                "stock_quantity": 1,
-                "stock_unit": "盒",
-                "expiry_date": "2026-11-10",
-                "storage_location": "冷藏",
+                "default_unit": "盒",
+                "default_storage": "冷藏",
                 "suitable_meal_types": ["breakfast"],
                 "favorite": False,
                 "media_ids": [],
             },
         )
         self.assertEqual(created.status_code, 201, created.text)
-        food = created.json()
+        restocked = self.client.post(
+            f"/api/foods/{created.json()['id']}/stock/restock",
+            json={
+                "quantity": 1,
+                "unit": "盒",
+                "expiry_date": "2026-11-10",
+                "storage_location": "冷藏",
+                "expected_row_version": created.json()["row_version"],
+            },
+        )
+        self.assertEqual(restocked.status_code, 200, restocked.text)
+        food = restocked.json()
 
         consumed = self.client.post(
             f"/api/foods/{food['id']}/stock/consume",
@@ -191,17 +200,15 @@ class M0CoreDomainFixesTestCase(RecipeApiTestCase):
         self.assertEqual(consumed.json()["stock_quantity"], 0)
         self.assertIsNone(consumed.json()["expiry_date"])
 
-        # Also create an already-zero food that still carries a legacy expiry_date.
+        # Also create an already-zero food (no active stock batches).
         legacy_empty = self.client.post(
             "/api/foods",
             json={
                 "name": "旧酸奶",
                 "type": "packaged",
                 "category": "乳制品",
-                "stock_quantity": 0,
-                "stock_unit": "杯",
-                "expiry_date": "2026-11-10",
-                "storage_location": "冷藏",
+                "default_unit": "杯",
+                "default_storage": "冷藏",
                 "suitable_meal_types": ["breakfast"],
                 "favorite": False,
                 "media_ids": [],
@@ -243,9 +250,8 @@ class M0CoreDomainFixesTestCase(RecipeApiTestCase):
                 "name": "盒装牛奶",
                 "type": "packaged",
                 "category": "乳制品",
-                "stock_quantity": 2,
-                "stock_unit": "盒",
-                "storage_location": "冷藏",
+                "default_unit": "盒",
+                "default_storage": "冷藏",
                 "suitable_meal_types": ["breakfast"],
                 "favorite": False,
                 "media_ids": [],

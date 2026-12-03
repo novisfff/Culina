@@ -36,6 +36,9 @@ import {
   getFoodFormCompletionItems,
   getFoodImagePayload,
   getFoodPlanDateParts,
+  isReadyLikeType,
+  parseOptionalFoodThreshold,
+  validateFoodDefaultUnitAgainstConversions,
   type FoodFormState,
 } from '../../../components/foods/FoodWorkspaceModel';
 import { MEAL_OPTIONS } from '../../../components/foods/FoodWorkspaceOptions';
@@ -218,6 +221,18 @@ export function EatFoodTaskBody(props: {
     event.preventDefault();
     if (hasStaleEditDraft) return;
     setSaveError(null);
+    if (isReadyLikeType(form.type)) {
+      const unitError = validateFoodDefaultUnitAgainstConversions(form.defaultUnit, form.unitConversions);
+      if (unitError) {
+        setSaveError(unitError);
+        return;
+      }
+      const threshold = parseOptionalFoodThreshold(form.defaultLowStockThreshold);
+      if (threshold.error) {
+        setSaveError(threshold.error);
+        return;
+      }
+    }
     try {
       const payload = buildFoodPayloadFromForm(
         form,
@@ -309,7 +324,7 @@ export function EatFoodTaskBody(props: {
         >
           <WorkspaceModal
             title="编辑食物"
-            description="补充名称、库存和日常信息。"
+            description="补充名称、默认存放配置和日常信息。"
             eyebrow="食物信息"
             size="large"
             className="food-editor-modal"

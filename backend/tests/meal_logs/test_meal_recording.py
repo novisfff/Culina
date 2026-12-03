@@ -104,7 +104,7 @@ def seed() -> Iterator[RecordingSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -123,7 +123,7 @@ def seed() -> Iterator[RecordingSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=owner.id,
             updated_by=owner.id,
@@ -142,7 +142,7 @@ def seed() -> Iterator[RecordingSeed]:
             scene="",
             notes="",
             routine_note="",
-            stock_unit="",
+            default_unit="",
             favorite=False,
             created_by=other_user.id,
             updated_by=other_user.id,
@@ -269,7 +269,7 @@ def test_record_preserves_optional_details_and_keeps_default_revert_window(seed:
         assert operation is not None
         applied_at = operation.applied_at.replace(tzinfo=timezone.utc) if operation.applied_at.tzinfo is None else operation.applied_at
         deadline = operation.revertible_until.replace(tzinfo=timezone.utc) if operation.revertible_until.tzinfo is None else operation.revertible_until
-        assert deadline == applied_at + timedelta(minutes=15)
+        assert deadline == applied_at + timedelta(hours=1)
         entry = db.get(MealLogFood, body["meal_log"]["food_entries"][0]["id"])
         assert entry is not None
         assert entry.servings == Decimal("1.50")

@@ -48,7 +48,7 @@ def _food_kwargs(food_id: str, family_id: str, name: str, food_type: FoodType, o
         "scene": "",
         "notes": "",
         "routine_note": "",
-        "stock_unit": "",
+        "default_unit": "",
         "favorite": False,
         "created_by": owner_id,
         "updated_by": owner_id,

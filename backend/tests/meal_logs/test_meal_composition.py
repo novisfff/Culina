@@ -78,7 +78,7 @@ def _make_food(
         scene="",
         notes="",
         routine_note="",
-        stock_unit="",
+        default_unit="",
         favorite=False,
         created_by=user_id,
         updated_by=user_id,
@@ -448,11 +448,34 @@ def test_invalid_servings_rejected(seed: CompositionSeed) -> None:
 
 
 def test_delete_add_update_without_stock_or_plan_compensation(seed: CompositionSeed) -> None:
+    from app.core.enums import InventoryStatus, InventoryTargetType
+    from app.services.food_inventory import load_food_stock_summary
+
     with seed.SessionLocal() as db:
         food = db.get(Food, seed.food_keep_id)
         assert food is not None
-        food.stock_quantity = Decimal("3")
-        food.stock_unit = "份"
+        food.type = FoodType.READY_MADE
+        food.default_unit = "份"
+        db.add(
+            InventoryItem(
+                id="inv-comp-food-keep",
+                family_id=seed.family_id,
+                target_type=InventoryTargetType.FOOD.value,
+                ingredient_id=None,
+                food_id=food.id,
+                quantity=Decimal("3"),
+                consumed_quantity=Decimal("0"),
+                disposed_quantity=Decimal("0"),
+                unit="份",
+                status=InventoryStatus.FRESH,
+                purchase_date=date(2026, 7, 14),
+                storage_location="冷藏",
+                notes="",
+                low_stock_threshold=Decimal("0"),
+                created_by=seed.user_id,
+                updated_by=seed.user_id,
+            )
+        )
         plan_item = FoodPlanItem(
             id="plan-1",
             family_id=seed.family_id,
@@ -468,7 +491,7 @@ def test_delete_add_update_without_stock_or_plan_compensation(seed: CompositionS
         )
         db.add(plan_item)
         db.commit()
-        before_stock = food.stock_quantity
+        before_stock = load_food_stock_summary(db, family_id=seed.family_id, food=food, today=date(2026, 7, 14)).total_quantity
         before_inventory_count = _count(db, InventoryItem)
         before_plan_status = plan_item.status
         before_plan_meal_log_id = plan_item.meal_log_id
@@ -499,7 +522,7 @@ def test_delete_add_update_without_stock_or_plan_compensation(seed: CompositionS
         food = db.get(Food, seed.food_keep_id)
         plan_item = db.get(FoodPlanItem, "plan-1")
         assert food is not None and plan_item is not None
-        assert food.stock_quantity == before_stock
+        assert load_food_stock_summary(db, family_id=seed.family_id, food=food, today=date(2026, 7, 14)).total_quantity == before_stock
         assert _count(db, InventoryItem) == before_inventory_count
         assert plan_item.status == before_plan_status
         assert plan_item.meal_log_id == before_plan_meal_log_id

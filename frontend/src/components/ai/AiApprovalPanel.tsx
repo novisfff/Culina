@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AiApprovalRequest, AiGeneratedRecipeDraft, Food, Ingredient } from '../../api/types';
 import { resolveMediaUrl } from '../../lib/assets';
 import { parseFoodStockQuantity } from '../../lib/foodStockQuantity';
+import {
+  parseOptionalFoodThreshold,
+  validateFoodDefaultUnitAgainstConversions,
+} from '../foods/FoodWorkspaceModel';
 import type { AiResourceKind, AiResourceOption, AiResourceOptionLoader } from './AiApprovalFields';
 import { inventoryOperationDraftFromRecord, validateInventoryOperationDraftForSubmit } from './aiInventoryOperationDraftModel';
 import { asDraftArray, asNumber, asText, draftNumberFromInput, draftNumberInputValue, nullableDraftNumberFromInput } from './aiDraftValueUtils';
@@ -457,8 +461,52 @@ function validateShoppingListDraftForSubmit(draft: Record<string, unknown>) {
   return '';
 }
 
+const LEGACY_FOOD_STOCK_DRAFT_KEYS = [
+  'stock_quantity',
+  'stockQuantity',
+  'stock_unit',
+  'stockUnit',
+  'expiry_date',
+  'expiryDate',
+  'storage_location',
+  'storageLocation',
+] as const;
+
+function hasOwn(value: Record<string, unknown>, key: string) {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 function foodProfileRecord(value: Record<string, unknown>, fallback: Record<string, unknown> = {}) {
   const type = asText(value.type) || asText(fallback.type) || 'readyMade';
+  const defaultUnit = hasOwn(value, 'default_unit') || hasOwn(value, 'defaultUnit')
+    ? asText(value.default_unit ?? value.defaultUnit).trim()
+    : hasOwn(value, 'stock_unit') || hasOwn(value, 'stockUnit')
+      ? asText(value.stock_unit ?? value.stockUnit).trim()
+      : hasOwn(fallback, 'default_unit') || hasOwn(fallback, 'defaultUnit')
+        ? asText(fallback.default_unit ?? fallback.defaultUnit).trim()
+        : (asText(fallback.stock_unit) || asText(fallback.stockUnit)).trim();
+  const defaultStorage = hasOwn(value, 'default_storage') || hasOwn(value, 'defaultStorage')
+    ? asText(value.default_storage ?? value.defaultStorage).trim()
+    : hasOwn(value, 'storage_location') || hasOwn(value, 'storageLocation')
+      ? asText(value.storage_location ?? value.storageLocation).trim()
+      : hasOwn(fallback, 'default_storage') || hasOwn(fallback, 'defaultStorage')
+        ? asText(fallback.default_storage ?? fallback.defaultStorage).trim()
+        : (asText(fallback.storage_location) || asText(fallback.storageLocation)).trim();
+  const defaultLowStockThreshold = hasOwn(value, 'default_low_stock_threshold') || hasOwn(value, 'defaultLowStockThreshold')
+    ? (value.default_low_stock_threshold ?? value.defaultLowStockThreshold ?? null)
+    : (fallback.default_low_stock_threshold ?? fallback.defaultLowStockThreshold ?? null);
+  const rawConversions = hasOwn(value, 'unit_conversions') || hasOwn(value, 'unitConversions')
+    ? (value.unit_conversions ?? value.unitConversions)
+    : (fallback.unit_conversions ?? fallback.unitConversions);
+  const unitConversions = Array.isArray(rawConversions)
+    ? rawConversions
+        .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null && !Array.isArray(entry))
+        .map((entry) => ({
+          unit: asText(entry.unit).trim(),
+          ratio_to_default: Number(entry.ratio_to_default ?? entry.ratioToDefault),
+        }))
+        .filter((entry) => Boolean(entry.unit) && Number.isFinite(entry.ratio_to_default) && entry.ratio_to_default > 0)
+    : [];
   return {
     ...fallback,
     ...value,
@@ -469,28 +517,55 @@ function foodProfileRecord(value: Record<string, unknown>, fallback: Record<stri
     flavorTags: normalizeAiDraftTagValues(value.flavor_tags ?? value.flavorTags ?? fallback.flavor_tags ?? fallback.flavorTags),
     sourceName: asText(value.source_name) || asText(value.sourceName) || asText(fallback.source_name) || asText(fallback.sourceName),
     notes: asText(value.notes) || asText(fallback.notes),
-    stockQuantity: value.stock_quantity ?? value.stockQuantity ?? fallback.stock_quantity ?? fallback.stockQuantity ?? null,
-    stockUnit: asText(value.stock_unit) || asText(value.stockUnit) || asText(fallback.stock_unit) || asText(fallback.stockUnit),
-    storageLocation: asText(value.storage_location) || asText(value.storageLocation) || asText(fallback.storage_location) || asText(fallback.storageLocation),
+    defaultUnit,
+    defaultStorage,
+    defaultLowStockThreshold,
+    unitConversions,
     favorite: Boolean(value.favorite ?? fallback.favorite),
   };
 }
 
-function validateFoodProfilePayloadForSubmit(payload: Record<string, unknown>) {
-  const record = foodProfileRecord(payload);
+function validateFoodProfilePayloadForSubmit(
+  payload: Record<string, unknown>,
+  before: Record<string, unknown> = {},
+) {
+  const record = foodProfileRecord(payload, before);
   if (!record.name.trim()) return '食物名称不能为空';
   if (!FOOD_TYPE_OPTIONS.some((option) => option.value === record.type)) {
     return '请选择食物类型';
   }
   const invalidMealType = record.suitableMealTypes.find((mealType) => !MEAL_TYPE_OPTIONS.some((option) => option.value === mealType));
   if (invalidMealType) return '请选择有效的餐别';
+  if (record.defaultLowStockThreshold != null && record.defaultLowStockThreshold !== '') {
+    const parsedThreshold = parseOptionalFoodThreshold(String(record.defaultLowStockThreshold));
+    if (parsedThreshold.error) return parsedThreshold.error;
+  }
+  const unitError = validateFoodDefaultUnitAgainstConversions(record.defaultUnit, record.unitConversions);
+  if (unitError) return unitError;
   return '';
 }
 
 function normalizeFoodProfilePayload(payload: Record<string, unknown>) {
   const record = foodProfileRecord(payload);
+  const cleaned: Record<string, unknown> = { ...payload };
+  for (const legacyKey of LEGACY_FOOD_STOCK_DRAFT_KEYS) {
+    delete cleaned[legacyKey];
+  }
+  delete cleaned.defaultUnit;
+  delete cleaned.defaultStorage;
+  delete cleaned.defaultLowStockThreshold;
+
+  const hasUnitInput = hasOwn(payload, 'default_unit') || hasOwn(payload, 'defaultUnit') || Boolean(asText(payload.stock_unit) || asText(payload.stockUnit));
+  const hasStorageInput = hasOwn(payload, 'default_storage') || hasOwn(payload, 'defaultStorage') || Boolean(asText(payload.storage_location) || asText(payload.storageLocation));
+  const hasThresholdInput = hasOwn(payload, 'default_low_stock_threshold') || hasOwn(payload, 'defaultLowStockThreshold');
+  const normalizedThreshold = hasThresholdInput
+    ? (record.defaultLowStockThreshold == null || record.defaultLowStockThreshold === ''
+        ? null
+        : parseOptionalFoodThreshold(String(record.defaultLowStockThreshold)).value)
+    : undefined;
+
   return {
-    ...payload,
+    ...cleaned,
     name: record.name,
     type: record.type,
     category: record.category,
@@ -498,6 +573,9 @@ function normalizeFoodProfilePayload(payload: Record<string, unknown>) {
     flavor_tags: record.flavorTags,
     source_name: record.sourceName,
     notes: record.notes,
+    ...(hasUnitInput ? { default_unit: record.defaultUnit } : {}),
+    ...(hasStorageInput ? { default_storage: record.defaultStorage } : {}),
+    ...(hasThresholdInput ? { default_low_stock_threshold: normalizedThreshold } : {}),
   };
 }
 
@@ -508,7 +586,8 @@ function validateFoodProfileDraftForSubmit(draft: Record<string, unknown>) {
     return typeof payload.favorite === 'boolean' ? '' : '请选择是否收藏';
   }
   const payload = action ? (typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {}) : draft;
-  return validateFoodProfilePayloadForSubmit(payload);
+  const before = typeof draft.before === 'object' && draft.before !== null && !Array.isArray(draft.before) ? (draft.before as Record<string, unknown>) : {};
+  return validateFoodProfilePayloadForSubmit(payload, before);
 }
 
 function mealLogFoodsFromDraft(value: unknown) {
@@ -555,9 +634,13 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
     if (!food.deductStock) continue;
     if (!READY_LIKE_FOOD_TYPES.has(food.foodType)) return '只有成品、速食或包装食品可以在记录餐食时扣减库存';
     if (!food.stockUnit) return `${food.name}未设置库存单位，请先补充。`;
-    const parsed = parseFoodStockQuantity(food.stockQuantity, `${food.name}扣减数量`);
-    if (parsed.error) return parsed.error;
     const currentQuantity = Number(food.stockCurrentQuantity);
+    const parsed = parseFoodStockQuantity(
+      food.stockQuantity,
+      `${food.name}扣减数量`,
+      Number.isFinite(currentQuantity) && currentQuantity > 0 ? currentQuantity : null,
+    );
+    if (parsed.error) return parsed.error;
     if (parsed.quantity !== null && Number.isFinite(currentQuantity) && parsed.quantity > currentQuantity) {
       return `${food.name}当前最多只能扣减 ${food.stockCurrentQuantity} ${food.stockUnit}`;
     }
@@ -886,7 +969,10 @@ export function ApprovalPanel({
           setError(foodProfileError);
           return;
         }
-        if (asText(structuredDraft.action) && typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload)) {
+        const foodAction = asText(structuredDraft.action);
+        if (foodAction === 'set_favorite') {
+          values = { draft: structuredDraft };
+        } else if (foodAction && typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload)) {
           values = {
             draft: {
               ...structuredDraft,

@@ -438,6 +438,8 @@ _MEAL_LOG_FOOD_ITEM_PROPERTIES: dict[str, Any] = {
     "deductStock": {"type": "boolean", "default": False},
     "stockQuantity": {"type": "string"},
     "stockUnit": {"type": "string", "minLength": 1, "maxLength": 32},
+    "stockDefaultUnit": {"type": "string", "minLength": 1, "maxLength": 32},
+    "stockConversionRatio": {"type": "string"},
     "stockCurrentQuantity": {"type": "string"},
     "stockAfterQuantity": {"type": "string"},
 }
@@ -808,7 +810,7 @@ _FOOD_PROFILE_FIELD_PROPERTIES: dict[str, Any] = {
     "type": {
         "type": "string",
         "enum": FOOD_TYPE_VALUES,
-        "description": "自制=selfMade，外卖=takeout，堂食=diningOut，即食/盒装=readyMade，速食=instant，包装=packaged。",
+        "description": "selfMade/takeout/diningOut/readyMade/instant/packaged。",
     },
     "category": {"type": "string", "minLength": 1, "maxLength": 80},
     "flavor_tags": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 40}},
@@ -822,10 +824,23 @@ _FOOD_PROFILE_FIELD_PROPERTIES: dict[str, Any] = {
     "price": {"type": ["number", "null"], "minimum": 0},
     "rating": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
     "repurchase": {"type": ["boolean", "null"]},
-    "expiry_date": {"type": ["string", "null"]},
-    "stock_quantity": {"type": ["number", "null"], "minimum": 0, "multipleOf": 0.1},
-    "stock_unit": {"type": "string", "maxLength": 20},
-    "storage_location": {"type": "string", "enum": ["冷藏", "冷冻", "常温", ""]},
+    "default_unit": {"type": "string", "maxLength": 20},
+    "default_storage": {"type": "string", "enum": ["冷藏", "冷冻", "常温", ""]},
+    "linked_ingredient_id": {"type": ["string", "null"]},
+    "default_low_stock_threshold": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "unit_conversions": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["unit", "ratio_to_default"],
+            "properties": {
+                "unit": {"type": "string", "minLength": 1, "maxLength": 20},
+                "ratio_to_default": {"type": "number", "exclusiveMinimum": 0},
+            },
+        },
+    },
     "favorite": {"type": "boolean"},
     "recipe_id": {"type": ["string", "null"]},
     "media_ids": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
@@ -859,7 +874,11 @@ FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = {
 
 INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
-    "description": "库存消耗/销毁草稿：consume 可省略 inventoryItemId 由后端按批次扣减；dispose 必填真实 inventoryItemId；版本与 batchOptions 由后端固化。",
+    "description": (
+        "库存消耗/销毁草稿：支持食材（targetType='ingredient'+ingredientId）或成品/速食/包装食品"
+        "（targetType='food'+foodId）；consume 可省略 inventoryItemId 由后端按批次扣减；"
+        "dispose 必填真实 inventoryItemId；版本与 batchOptions 由后端固化。"
+    ),
     "additionalProperties": False,
     "required": ["draftType", "schemaVersion", "operations"],
     "properties": {
@@ -873,18 +892,23 @@ INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["action", "ingredientId"],
+                "required": ["action"],
                 "properties": {
                     "action": {"type": "string", "enum": ["consume", "dispose"]},
-                    "ingredientId": {"type": "string", "minLength": 1, "maxLength": 64},
-                    "ingredientName": {"type": "string", "maxLength": 120},
+                    "targetType": {"type": "string", "enum": ["ingredient", "food"]},
+                    "ingredientId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "ingredientName": {"type": ["string", "null"], "maxLength": 120},
+                    "foodId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "foodName": {"type": ["string", "null"], "maxLength": 120},
                     "quantityTrackingMode": {"type": "string", "enum": ["track_quantity", "not_track_quantity"]},
-                    "expectedIngredientRowVersion": {"type": "integer", "minimum": 1},
+                    "expectedIngredientRowVersion": {"type": ["integer", "null"], "minimum": 1},
+                    "expectedFoodRowVersion": {"type": ["integer", "null"], "minimum": 1},
                     "stateId": {"type": ["string", "null"], "maxLength": 64},
                     "expectedStateRowVersion": {"type": ["integer", "null"], "minimum": 1},
                     "inventoryItemId": {"type": ["string", "null"], "maxLength": 64},
                     "expectedInventoryItemRowVersion": {"type": ["integer", "null"], "minimum": 1},
                     "quantity": {"type": ["number", "null"], "exclusiveMinimum": 0},
+                    "disposeAll": {"type": "boolean"},
                     "unit": {"type": "string", "minLength": 1, "maxLength": 32},
                     "reason": {"type": "string", "maxLength": 255},
                     "image": {"type": ["object", "null"]},
@@ -911,20 +935,28 @@ INVENTORY_OPERATION_DRAFT_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["action", "ingredientId"],
+                "required": ["action"],
                 "properties": {
                     "action": {"type": "string", "enum": ["consume", "dispose"]},
-                    "ingredientId": {"type": "string", "minLength": 1, "maxLength": 64},
-                    "ingredientName": {"type": "string", "maxLength": 120},
+                    "targetType": {"type": "string", "enum": ["ingredient", "food"]},
+                    "ingredientId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "ingredientName": {"type": ["string", "null"], "maxLength": 120},
+                    "foodId": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
+                    "foodName": {"type": ["string", "null"], "maxLength": 120},
                     "quantityTrackingMode": {
                         "type": "string",
                         "enum": ["track_quantity", "not_track_quantity"],
-                        "description": "后端归一化草稿时固化的食材数量记录方式；模型不需要自行填写。",
+                        "description": "后端归一化草稿时固化的数量记录方式；模型不需要自行填写。",
                     },
                     "expectedIngredientRowVersion": {
-                        "type": "integer",
+                        "type": ["integer", "null"],
                         "minimum": 1,
                         "description": "后端归一化草稿时固化的食材库存集合版本；模型不需要自行填写。",
+                    },
+                    "expectedFoodRowVersion": {
+                        "type": ["integer", "null"],
+                        "minimum": 1,
+                        "description": "后端归一化草稿时固化的成品食物库存集合版本；模型不需要自行填写。",
                     },
                     "stateId": {
                         "type": ["string", "null"],
@@ -950,6 +982,7 @@ INVENTORY_OPERATION_DRAFT_SCHEMA: dict[str, Any] = {
                         "description": "后端归一化显式批次草稿时固化的库存批次版本。",
                     },
                     "quantity": {"type": ["number", "null"], "exclusiveMinimum": 0},
+                    "disposeAll": {"type": "boolean"},
                     "unit": {"type": "string", "minLength": 1, "maxLength": 32},
                     "reason": {"type": "string", "maxLength": 255},
                     "image": {"type": ["object", "null"]},

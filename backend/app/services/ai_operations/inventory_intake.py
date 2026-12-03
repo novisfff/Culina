@@ -21,6 +21,12 @@ from app.core.utils import create_id
 from app.models.domain import Food, Ingredient, IngredientInventoryState, Membership, ShoppingListItem
 from app.schemas.inventory_intake import InventoryIntakeItemRequest, InventoryIntakeRequest
 from app.services.ai_operations.registry_types import DraftExecuteContext, DraftNormalizeContext
+from app.services.food_inventory import (
+    FoodStockSummary,
+    food_canonical_storage,
+    food_canonical_unit,
+    load_food_stock_summary,
+)
 from app.services.inventory_intake import apply_inventory_intake
 from app.services.inventory_overview import is_ready_like_food
 
@@ -227,15 +233,22 @@ def _ingredient_before(ingredient: Ingredient) -> dict[str, Any]:
     }
 
 
-def _food_before(food: Food) -> dict[str, Any]:
+def _food_before(food: Food, *, stock_summary: FoodStockSummary | None = None) -> dict[str, Any]:
     food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
+    qty = stock_summary.total_quantity if stock_summary is not None else None
+    unit = stock_summary.unit if stock_summary is not None else food_canonical_unit(food)
+    storage = (
+        stock_summary.primary_storage_location
+        if stock_summary is not None
+        else food_canonical_storage(food)
+    )
     return {
         "id": food.id,
         "name": food.name,
         "type": food_type,
-        "stockQuantity": _decimal_text(Decimal(str(food.stock_quantity))) if food.stock_quantity is not None else None,
-        "stockUnit": food.stock_unit,
-        "storageLocation": food.storage_location,
+        "stockQuantity": _decimal_text(Decimal(str(qty))) if qty is not None else None,
+        "stockUnit": unit,
+        "storageLocation": storage,
         "rowVersion": food.row_version,
     }
 
@@ -649,12 +662,20 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
                 raise ValueError("采购项与可入库的成品食物不一致")
             if not record.get("title"):
                 record["title"] = food.name
+            stock_summary = load_food_stock_summary(
+                context.db,
+                family_id=context.family_id,
+                food=food,
+                today=intake_date,
+            )
             record["expectedFoodRowVersion"] = food.row_version
-            record["before"]["food"] = _food_before(food)
+            record["before"]["food"] = _food_before(food, stock_summary=stock_summary)
             # food inventory_status is not used by service
             record["inventoryStatus"] = None
             if not record.get("storageLocation"):
-                record["storageLocation"] = food.storage_location
+                record["storageLocation"] = (
+                    stock_summary.primary_storage_location or food_canonical_storage(food)
+                )
         else:
             raise ValueError("入库目标类型不正确")
 

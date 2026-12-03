@@ -8,6 +8,7 @@ type Args = {
     fetchInventory: () => Promise<import('../api/types').InventoryItem[]>;
     fetchStates: () => Promise<import('../api/types').IngredientInventoryState[]>;
     fetchIngredients: () => Promise<import('../api/types').Ingredient[]>;
+    fetchFoods?: () => Promise<import('../api/types').Food[]>;
     fetchShopping: () => Promise<import('../api/types').ShoppingListItem[]>;
   };
   referenceDate: string;

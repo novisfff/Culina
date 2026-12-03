@@ -106,8 +106,8 @@ def shopping_api_context() -> Iterator[ShoppingApiContext]:
             name="希腊酸奶",
             type=FoodType.READY_MADE.value,
             category="乳品",
-            stock_unit="盒",
-            storage_location="冷藏",
+            default_unit="盒",
+            default_storage="冷藏",
             created_by=user.id,
             updated_by=user.id,
         )
@@ -117,8 +117,8 @@ def shopping_api_context() -> Iterator[ShoppingApiContext]:
             name="燕麦杯",
             type=FoodType.PACKAGED.value,
             category="早餐",
-            stock_unit="",
-            storage_location="常温",
+            default_unit="",
+            default_storage="常温",
             created_by=user.id,
             updated_by=user.id,
         )
@@ -128,8 +128,8 @@ def shopping_api_context() -> Iterator[ShoppingApiContext]:
             name="自制南瓜汤",
             type=FoodType.SELF_MADE.value,
             category="汤",
-            stock_unit="份",
-            storage_location="冷藏",
+            default_unit="份",
+            default_storage="冷藏",
             created_by=user.id,
             updated_by=user.id,
         )
@@ -139,8 +139,8 @@ def shopping_api_context() -> Iterator[ShoppingApiContext]:
             name="其他家庭酸奶",
             type=FoodType.READY_MADE.value,
             category="乳品",
-            stock_unit="盒",
-            storage_location="冷藏",
+            default_unit="盒",
+            default_storage="冷藏",
             created_by=other_user.id,
             updated_by=other_user.id,
         )

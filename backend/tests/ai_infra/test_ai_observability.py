@@ -23,7 +23,12 @@ from app.models.domain import AIRunLLMExchange, AIRunTraceSpan
 from app.ai.workspace_service import AIApplicationService
 from app.services.ai_operations.trace_retention import prune_ai_trace_records
 
-from ._support import AIAgentInfraTestCase, patch_ai_workspace_provider
+from ._support import (
+    AIAgentInfraTestCase,
+    make_transport_chat_provider,
+    make_transport_responses_provider,
+    patch_ai_workspace_provider,
+)
 
 
 class AIObservabilityTestCase(AIAgentInfraTestCase):
@@ -86,51 +91,14 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
 
     def test_openai_compatible_provider_defers_transport_until_a_family_binding_dispatches(self) -> None:
         provider = OpenAICompatibleChatProvider(
-            api_base="https://example.invalid/v1",
-            api_key="test-key",
             model_name="debug-model",
         )
 
         self.assertFalse(hasattr(provider, "client"))
-        self.assertIsNone(provider.openai_client)
+        self.assertFalse(hasattr(provider, "openai_client"))
         self.assertIsNone(provider._deferred_transport)
 
     def test_streaming_tool_usage_chunk_is_recorded_on_exchange(self) -> None:
-        class FakeCompletions:
-            request: dict | None = None
-
-            def create(self, **kwargs):
-                self.request = kwargs
-                return iter(
-                    [
-                        {
-                            "choices": [
-                                {
-                                    "delta": {
-                                        "content": "补货建议已整理。",
-                                        "tool_calls": None,
-                                    }
-                                }
-                            ],
-                            "usage": None,
-                        },
-                        {
-                            "choices": [],
-                            "usage": {
-                                "input_tokens": 41,
-                                "output_tokens": 9,
-                                "total_tokens": 50,
-                                "input_token_details": {"cache_read": 7},
-                            },
-                        },
-                    ]
-                )
-
-        class FakeOpenAIClient:
-            def __init__(self) -> None:
-                self.completions = FakeCompletions()
-                self.chat = SimpleNamespace(completions=self.completions)
-
         response = self.client.post(
             "/api/ai/chat",
             json={"message": "随便聊聊", "client_run_id": "agent_run-observability-stream-usage"},
@@ -140,13 +108,31 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         run_id = data["run"]["id"]
         conversation_id = data["conversation_id"]
 
-        provider = OpenAICompatibleChatProvider(
-            api_base="https://example.invalid/v1",
-            api_key="test-key",
+        provider, transport = make_transport_chat_provider(
+            lambda _req: [
+                {
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": "补货建议已整理。",
+                                "tool_calls": None,
+                            }
+                        }
+                    ],
+                    "usage": None,
+                },
+                {
+                    "choices": [],
+                    "usage": {
+                        "input_tokens": 41,
+                        "output_tokens": 9,
+                        "total_tokens": 50,
+                        "input_token_details": {"cache_read": 7},
+                    },
+                },
+            ],
             model_name="debug-model",
         )
-        fake_openai_client = FakeOpenAIClient()
-        provider.openai_client = fake_openai_client
 
         with self.SessionLocal() as db:
             recorder = LLMExchangeRecorder(
@@ -168,7 +154,7 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
             db.commit()
 
         self.assertEqual(result.text, "补货建议已整理。")
-        self.assertEqual(fake_openai_client.completions.request["stream_options"], {"include_usage": True})
+        self.assertEqual(transport.requests[0]["stream_options"], {"include_usage": True})
         exchange_response = self.client.get(f"/api/ai/runs/{run_id}/llm-exchanges")
         self.assertEqual(exchange_response.status_code, 200, exchange_response.text)
         exchange = exchange_response.json()["exchanges"][-1]
@@ -179,41 +165,6 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         self.assertEqual(exchange["cachedTokens"], 7)
 
     def test_openai_sdk_stream_usage_chunk_is_recorded_on_exchange(self) -> None:
-        class FakeCompletions:
-            request: dict | None = None
-
-            def create(self, **kwargs):
-                self.request = kwargs
-                return iter(
-                    [
-                        {
-                            "choices": [
-                                {
-                                    "delta": {
-                                        "content": "补货建议已整理。",
-                                        "tool_calls": None,
-                                    }
-                                }
-                            ],
-                            "usage": None,
-                        },
-                        {
-                            "choices": [],
-                            "usage": {
-                                "prompt_tokens": 61,
-                                "completion_tokens": 13,
-                                "total_tokens": 74,
-                                "prompt_tokens_details": {"cached_tokens": 5},
-                            },
-                        },
-                    ]
-                )
-
-        class FakeOpenAIClient:
-            def __init__(self) -> None:
-                self.completions = FakeCompletions()
-                self.chat = SimpleNamespace(completions=self.completions)
-
         response = self.client.post(
             "/api/ai/chat",
             json={"message": "随便聊聊", "client_run_id": "agent_run-observability-openai-sdk-stream-usage"},
@@ -223,13 +174,31 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         run_id = data["run"]["id"]
         conversation_id = data["conversation_id"]
 
-        provider = OpenAICompatibleChatProvider(
-            api_base="https://example.invalid/v1",
-            api_key="test-key",
+        provider, transport = make_transport_chat_provider(
+            lambda _req: [
+                {
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": "补货建议已整理。",
+                                "tool_calls": None,
+                            }
+                        }
+                    ],
+                    "usage": None,
+                },
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": 61,
+                        "completion_tokens": 13,
+                        "total_tokens": 74,
+                        "prompt_tokens_details": {"cached_tokens": 5},
+                    },
+                },
+            ],
             model_name="debug-model",
         )
-        fake_openai_client = FakeOpenAIClient()
-        provider.openai_client = fake_openai_client
 
         with self.SessionLocal() as db:
             recorder = LLMExchangeRecorder(
@@ -251,7 +220,7 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
             db.commit()
 
         self.assertEqual(result.text, "补货建议已整理。")
-        self.assertEqual(fake_openai_client.completions.request["stream_options"], {"include_usage": True})
+        self.assertEqual(transport.requests[0]["stream_options"], {"include_usage": True})
         exchange_response = self.client.get(f"/api/ai/runs/{run_id}/llm-exchanges")
         self.assertEqual(exchange_response.status_code, 200, exchange_response.text)
         exchange = exchange_response.json()["exchanges"][-1]
@@ -262,29 +231,6 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         self.assertEqual(exchange["cachedTokens"], 5)
 
     def test_openai_responses_usage_and_cache_options_are_recorded_on_exchange(self) -> None:
-        class FakeResponses:
-            request: dict | None = None
-
-            def create(self, **kwargs):
-                self.request = kwargs
-                return iter(
-                    [
-                        SimpleNamespace(type="response.output_text.delta", delta="补货建议已整理。"),
-                        SimpleNamespace(
-                            type="response.completed",
-                            response=SimpleNamespace(
-                                output=[],
-                                usage={
-                                    "input_tokens": 71,
-                                    "output_tokens": 11,
-                                    "total_tokens": 82,
-                                    "input_tokens_details": {"cached_tokens": 17},
-                                },
-                            ),
-                        ),
-                    ]
-                )
-
         response = self.client.post(
             "/api/ai/chat",
             json={"message": "随便聊聊", "client_run_id": "agent_run-observability-responses-usage"},
@@ -294,11 +240,24 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         run_id = data["run"]["id"]
         conversation_id = data["conversation_id"]
 
-        fake_responses = FakeResponses()
-        provider = OpenAIResponsesChatProvider.__new__(OpenAIResponsesChatProvider)
-        provider.model_name = "gpt-5-mini"
-        provider.supports_vision = False
-        provider.client = SimpleNamespace(responses=fake_responses)
+        provider, transport = make_transport_responses_provider(
+            lambda _req: [
+                {"type": "response.output_text.delta", "delta": "补货建议已整理。"},
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "output": [],
+                        "usage": {
+                            "input_tokens": 71,
+                            "output_tokens": 11,
+                            "total_tokens": 82,
+                            "input_tokens_details": {"cached_tokens": 17},
+                        },
+                    },
+                },
+            ],
+            model_name="gpt-5-mini",
+        )
 
         with self.SessionLocal() as db:
             recorder = LLMExchangeRecorder(
@@ -320,8 +279,7 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
             db.commit()
 
         self.assertEqual(result.text, "补货建议已整理。")
-        assert fake_responses.request is not None
-        self.assertEqual(fake_responses.request["prompt_cache_retention"], "24h")
+        self.assertEqual(transport.requests[0]["prompt_cache_retention"], "24h")
         exchange_response = self.client.get(f"/api/ai/runs/{run_id}/llm-exchanges")
         self.assertEqual(exchange_response.status_code, 200, exchange_response.text)
         exchange = exchange_response.json()["exchanges"][-1]
@@ -556,7 +514,10 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                         attempt_index=1,
                         mode="stream",
                         model=self.model_name,
-                        request_messages=[SystemMessage(content=system), HumanMessage(content=user)],
+                        request_messages=[
+                            SystemMessage(content=system),
+                            HumanMessage(content=user.text if isinstance(user, ProviderUserInput) else str(user)),
+                        ],
                         request_tools=[],
                         request_options={"mode": "stream"},
                     )
@@ -956,12 +917,10 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         run_id = data["run"]["id"]
         conversation_id = data["conversation_id"]
 
-        provider = OpenAICompatibleChatProvider(
-            api_base="https://example.invalid/v1",
-            api_key="test-key",
+        provider, _transport = make_transport_chat_provider(
+            lambda _req: [{"choices": [{"delta": {"content": ""}}]}],
             model_name="debug-model",
         )
-        provider.openai_client = FakeOpenAIClient()
 
         with self.SessionLocal() as db:
             recorder = LLMExchangeRecorder(
@@ -987,14 +946,6 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         self.assertEqual(exchange["errorMessage"], "empty model response")
 
     def test_stream_generate_failure_is_recorded_without_blocking_fallback(self) -> None:
-        class FakeCompletions:
-            def create(self, **_kwargs):
-                raise RuntimeError("stream transport closed")
-
-        class FakeOpenAIClient:
-            def __init__(self) -> None:
-                self.chat = SimpleNamespace(completions=FakeCompletions())
-
         response = self.client.post(
             "/api/ai/chat",
             json={"message": "随便聊聊", "client_run_id": "agent_run-observability-stream-fallback"},
@@ -1004,12 +955,13 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         run_id = data["run"]["id"]
         conversation_id = data["conversation_id"]
 
-        provider = OpenAICompatibleChatProvider(
-            api_base="https://example.invalid/v1",
-            api_key="test-key",
+        def _raise_stream_closed(_req):
+            raise RuntimeError("stream transport closed")
+
+        provider, _transport = make_transport_chat_provider(
+            _raise_stream_closed,
             model_name="debug-model",
         )
-        provider.openai_client = FakeOpenAIClient()
 
         with self.SessionLocal() as db:
             recorder = LLMExchangeRecorder(
@@ -1021,10 +973,10 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                 user_id=self.user.id,
                 span_id="ai_span-stream-fallback",
             )
-            chunks = list(provider.stream_generate(system="系统", user="用户", trace_recorder=recorder))
+            with self.assertRaisesRegex(RuntimeError, "stream transport closed"):
+                list(provider.stream_generate(system="系统", user="用户", trace_recorder=recorder))
             db.commit()
 
-        self.assertEqual(chunks, [])
         exchange_response = self.client.get(f"/api/ai/runs/{run_id}/llm-exchanges")
         self.assertEqual(exchange_response.status_code, 200, exchange_response.text)
         exchanges = [item for item in exchange_response.json()["exchanges"] if item["traceId"] == "ai_trace-stream-fallback"]
@@ -1136,7 +1088,10 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                         attempt_index=1,
                         mode="stream",
                         model=self.model_name,
-                        request_messages=[SystemMessage(content=system), HumanMessage(content=user)],
+                        request_messages=[
+                            SystemMessage(content=system),
+                            HumanMessage(content=user.text if isinstance(user, ProviderUserInput) else str(user)),
+                        ],
                         request_tools=[{"name": tool.name} for tool in available_tools],
                         request_options={"mode": "stream"},
                     )

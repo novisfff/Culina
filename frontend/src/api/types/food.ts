@@ -97,10 +97,6 @@ export interface FoodPayload {
   price?: number | null;
   rating?: number | null;
   repurchase?: boolean | null;
-  expiry_date?: string | null;
-  stock_quantity?: number | null;
-  stock_unit: string;
-  storage_location: string;
   default_unit?: string | null;
   default_storage?: string | null;
   linked_ingredient_id?: string | null;

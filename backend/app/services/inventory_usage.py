@@ -450,6 +450,8 @@ def build_ingredient_consumption_plan(
         ingredient.unit_conversions,
         unit,
     )
+    if requested_quantity > 0 and requested_quantity_in_default <= 0:
+        raise ValueError("扣减数量换算后小于最小计量精度（0.01），请调整数量或单位")
     available_items: list[tuple[InventoryItem, Decimal]] = []
     for item in items:
         if item.expiry_date is not None and item.expiry_date < today:
@@ -475,6 +477,10 @@ def build_ingredient_consumption_plan(
         if deduction_in_default <= 0:
             continue
         deduction_in_item_unit = convert_default_to_item_unit(deduction_in_default, item, ingredient)
+        if deduction_in_item_unit <= 0:
+            continue
         deductions.append(InventoryDeduction(item=item, quantity=deduction_in_item_unit, quantity_in_default=deduction_in_default))
         remaining_to_consume -= deduction_in_default
+    if requested_quantity_in_default > 0 and (not deductions or remaining_to_consume > 0):
+        raise ValueError("扣减数量换算后小于批次最小计量精度（0.01），请调整数量或单位")
     return requested_quantity_in_default, available_total, deductions

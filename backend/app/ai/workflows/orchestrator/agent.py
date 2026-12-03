@@ -18,7 +18,7 @@ from app.ai.skills.base import SkillContext, SkillResult
 from app.ai.skills.registry import SkillRegistry
 from app.ai.skills.shared import model_name
 from app.ai.workflows.orchestrator.completion import OrchestratorCompletionGuard
-from app.ai.workflows.orchestrator.payloads import OrchestratorPromptPayloadBuilder
+from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.profiles import profile_state_value
 from app.ai.workflows.orchestrator.results import OrchestratorResultAssembler
 from app.ai.workflows.orchestrator.signatures import historical_tool_signatures
@@ -33,14 +33,15 @@ from app.ai.workflows.orchestrator.tools import (
 from app.ai.workflows.runner_support.run_summary import record_route_selection
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.core.utils import create_id
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.services.model_usage.types import UsageAttribution
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ContextAssembler",
     "DEFAULT_ORCHESTRATOR_BASE_TOOL_NAMES",
     "OrchestratorCompletionGuard",
-    "OrchestratorPromptPayloadBuilder",
     "OrchestratorRunState",
     "OrchestratorResultAssembler",
     "OrchestratorToolGateway",
@@ -74,7 +75,7 @@ class WorkspaceOrchestratorAgent:
     ) -> None:
         self.provider = provider
         self.injection_manager = SkillInjectionManager(skill_registry)
-        self.prompt_payload_builder = OrchestratorPromptPayloadBuilder(self.injection_manager)
+        self.context_assembler = ContextAssembler(self.injection_manager)
         self.result_assembler = OrchestratorResultAssembler(self.injection_manager)
         self.max_rounds = max_rounds
 
@@ -86,9 +87,9 @@ class WorkspaceOrchestratorAgent:
     ) -> SkillResult:
         context.ensure_active()
         root_tool_executor = context.tool_executor
-        profile_state = self.prompt_payload_builder.profile_state(context)
-        capability_policy = self.prompt_payload_builder.capability_policy(profile_state)
-        base_budget_config = self.prompt_payload_builder.budget_config(profile_state, capability_policy)
+        profile_state = self.context_assembler.profile_state(context)
+        capability_policy = self.context_assembler.capability_policy(profile_state)
+        base_budget_config = self.context_assembler.budget_config(profile_state, capability_policy)
         requested_initial_skill_keys = [
             key
             for key in injected_skill_keys or []
@@ -212,7 +213,7 @@ class WorkspaceOrchestratorAgent:
                 state.streamed_text.append(delta)
                 emit_visible_delta(context, state, delta)
 
-            provider_user_input = self.prompt_payload_builder.provider_user_input(
+            provider_user_input = self.context_assembler.provider_user_input(
                 context,
                 state.active_skill_keys,
                 state.injection_history,
@@ -228,7 +229,7 @@ class WorkspaceOrchestratorAgent:
             provider_stable_prefix_chars = sum(len(message) for message in prefix_messages)
             provider_runtime_payload_chars = len(runtime_payload_text)
             provider_kwargs = {
-                "system": self.prompt_payload_builder.system_prompt(context, state.active_skill_keys),
+                "system": self.context_assembler.system_prompt(context, state.active_skill_keys),
                 "user": provider_user_input,
                 "tools": gateway.refresh_tools,
                 "tool_handler": gateway.call_tool,
@@ -258,7 +259,7 @@ class WorkspaceOrchestratorAgent:
                 )
             try:
                 provider_result = self.provider.generate_with_tools(**provider_kwargs)
-            except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop, AIExecutionCancelled, AutoExecutionBlockRequired):
+            except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop, AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
                 # These exceptions are control-flow signals raised by the
                 # tool gateway and must continue to the dedicated handlers
                 # below.  A Provider exception, on the other hand, is a
@@ -318,7 +319,25 @@ class WorkspaceOrchestratorAgent:
             )
             log_turn_completed(result)
             return finish_orchestrator_span(result)
-        except (AIExecutionCancelled, AutoExecutionBlockRequired):
+        except AIExecutionCancelled as exc:
+            if orchestrator_span is not None:
+                orchestrator_span.finish(
+                    status="cancelled",
+                    error_code="cancelled",
+                    error_message=str(exc) or "cancelled",
+                    exception_type=type(exc).__name__,
+                )
+            raise
+        except AutoExecutionBlockRequired as exc:
+            if orchestrator_span is not None:
+                orchestrator_span.finish(
+                    status="waiting",
+                    error_code="auto_execution_block_required",
+                    error_message=str(exc) or "auto execution blocked",
+                    exception_type=type(exc).__name__,
+                )
+            raise
+        except ExecutionLeaseLost:
             raise
         except Exception as exc:
             logger.warning(

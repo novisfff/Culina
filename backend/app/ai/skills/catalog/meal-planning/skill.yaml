@@ -11,6 +11,7 @@ context_policy:
 - meal_plan
 allowed_tools:
 - family.read_context
+- kitchen.read_planning_snapshot
 - inventory.read_expiring_items
 - inventory.read_available_items
 - human.request_input
@@ -18,8 +19,10 @@ allowed_tools:
 - meal_log.read_recent
 - food.search
 - food.read_by_id
+- food.batch_resolve
 - recipe.search
 - recipe.read_by_id
+- recipe.batch_preview_cook
 - meal_plan.read_existing
 - meal_plan.read_by_id
 - meal_plan.recommend_today
@@ -43,6 +46,8 @@ route_hints:
 - meal_plan
 - meal_planning
 - today_recommendation
+- 安排外卖晚餐
+- 外卖安排
 approval_policy: draft_then_policy
 tool_budget:
   max_tool_calls: 28
@@ -53,13 +58,16 @@ completion_policy:
     meal_plan.propose_from_inventory: 当本轮 Food 和 Recipe 搜索都返回空结果时，库存餐食想法卡可作为当前轮终态输出。
   followup_required_tools:
     family.read_context: 读取家庭饮食偏好后必须继续结合当前任务生成推荐、请求补充信息或生成计划草稿。
+    kitchen.read_planning_snapshot: 读取家庭规划快照后必须结合临期库存、近期避重与已有计划继续筛选候选、追问或生成推荐/计划草稿。
     inventory.read_expiring_items: 临期库存读取后必须说明计划影响、请求补充信息，或生成 meal_plan 草稿。
     inventory.read_available_items: 可用库存读取后必须说明可安排方向、请求补充信息，或生成推荐/计划草稿。
     meal_log.read_recent: 近期用餐读取后必须说明避重/偏好依据、请求补充信息，或生成 meal_plan 草稿。
     food.search: 食物检索后必须说明候选、请求用户选择，或生成 meal_plan 草稿。
     food.read_by_id: 读取食物资料后必须说明如何用于计划、请求补充信息，或生成 meal_plan 草稿。
+    food.batch_resolve: 批量解析食物后仅 exact 可直接绑定，ambiguous 需请用户确认，missing 进入食物建档 handoff。
     recipe.search: 菜谱检索后必须说明候选、请求用户选择，或生成 meal_plan 草稿。
     recipe.read_by_id: 读取菜谱后必须说明如何安排、请求补充信息，或生成 meal_plan 草稿。
+    recipe.batch_preview_cook: 批量做菜预览后必须结合临期优先分与缺料情况完成筛选、说明缺料或生成计划草稿。
     meal_plan.read_existing: 读取已有计划后必须总结冲突/空档、请求补充信息，或生成 meal_plan 草稿。
     meal_plan.read_by_id: 读取计划详情后必须说明可调整项、请求补充信息，或生成 meal_plan 草稿。
     workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容、请求补充信息，或生成/调整 meal_plan 草稿。
@@ -76,6 +84,8 @@ examples:
 - 删除明天午餐计划。
 - 这周末午晚餐都安排清淡一点。
 - 家里还没建菜谱，先按现有库存给一个可以整理成菜谱的想法。
+- 把棒约翰意面安排为今天晚餐
+- 把这个外卖安排为今天晚餐并记录已吃
 routing:
   modes: [query, create, update]
   include_examples:
@@ -88,6 +98,8 @@ routing:
   - 删除明天午餐计划。
   - 这周末午晚餐都安排清淡一点。
   - 家里还没建菜谱，先按现有库存给一个可以整理成菜谱的想法。
+  - 把棒约翰意面安排为今天晚餐
+  - 把这个外卖安排为今天晚餐并记录已吃
   exclude_examples:
   - 记录昨晚吃了番茄炒蛋。
   - 新增盒装牛奶食物资料。
@@ -99,6 +111,9 @@ routing:
   - with: recipe_cook
     when: 用户要执行计划中的菜并产生库存扣减
     route_to: recipe_cook
+  - with: food_profile
+    when: 用户只维护或新建食物资料，不涉及安排餐食计划
+    route_to: food_profile
 handoffs:
   missing_food:
     target_skill: food_profile

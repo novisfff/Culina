@@ -8,6 +8,7 @@ context_policy:
 allowed_tools:
 - food.search
 - food.read_by_id
+- food.batch_resolve
 - human.request_input
 - workspace.read_artifact
 - food_profile.create_draft
@@ -23,8 +24,6 @@ draft_contract:
 route_hints:
 - food
 - food_profile
-- 安排外卖晚餐
-- 外卖安排
 approval_policy: draft_then_policy
 tool_budget:
   max_tool_calls: 10
@@ -33,12 +32,12 @@ completion_policy:
   followup_required_tools:
     food.search: 食物检索后必须说明候选、请求用户选择，或生成 food_profile 草稿。
     food.read_by_id: 读取食物资料后必须总结现有资料、请求补充信息，或生成更新草稿。
+    food.batch_resolve: 批量解析食物后必须说明已存在/缺失项，再请求补充信息或生成 food_profile 草稿。
     workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容、请求补充信息，或生成/调整 food_profile 草稿。
 examples:
 - 新增食物资料：盒装牛奶，类型成品，适合早餐。
 - 整理蓝莓酸奶的食物资料。
-- 把棒约翰意面安排为今天晚餐
-- 把这个外卖安排为今天晚餐并记录已吃
+- 新建外卖食物资料：棒约翰意面，然后继续安排为今天晚餐。
 - 把盒装牛奶改成适合早餐并收藏。
 - 取消收藏这个食物。
 - 查询蓝莓酸奶的食物资料。
@@ -47,21 +46,26 @@ routing:
   include_examples:
   - 新增食物资料：盒装牛奶，类型成品，适合早餐。
   - 整理蓝莓酸奶的食物资料。
-  - 把棒约翰意面安排为今天晚餐
-  - 把这个外卖安排为今天晚餐并记录已吃
+  - 新建外卖食物资料：棒约翰意面，然后继续安排为今天晚餐。
   - 把盒装牛奶改成适合早餐并收藏。
   - 取消收藏这个食物。
   - 查询蓝莓酸奶的食物资料。
   exclude_examples:
   - 新增鸡胸肉食材档案，默认单位克。
+  - 盒装牛奶入库 2 盒，冷藏。
+  - 消耗掉 1 盒盒装牛奶。
   - 安排三天晚餐。
+  - 把棒约翰意面安排为今天晚餐。
   - 记录昨晚吃了番茄炒蛋。
   conflict_rules:
   - with: ingredient_profile
     when: 用户管理的是可计量原料、调料或食材单位
     route_to: ingredient_profile
+  - with: inventory_analysis
+    when: 用户查询成品、速食或包装食品库存，或执行入库、补货、消耗、销毁与到期批次处理
+    route_to: inventory_analysis
   - with: meal_plan
-    when: 目标 Food 已存在且用户只要求安排餐食
+    when: 用户单纯要求安排餐食或把外卖安排为某餐计划，未明确要求先新建食物资料（目标 Food 缺失时由 meal_plan 经 missing_food handoff 转入建档）
     route_to: meal_plan
 handoffs:
   plan_after_create:

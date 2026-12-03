@@ -1572,8 +1572,8 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         name="希腊酸奶",
                         type=FoodType.READY_MADE.value,
                         category="乳品",
-                        stock_unit="盒",
-                        storage_location="冷藏",
+                        default_unit="盒",
+                        default_storage="冷藏",
                         created_by=self.user.id,
                         updated_by=self.user.id,
                     )
@@ -2609,8 +2609,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     scene="",
                     notes="",
                     routine_note="",
-                    stock_quantity=Decimal("4"),
-                    stock_unit="片",
+                    default_unit="片",
                     favorite=False,
                     created_by=self.user.id,
                     updated_by=self.user.id,
@@ -2699,8 +2698,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     scene="",
                     notes="",
                     routine_note="",
-                    stock_quantity=Decimal("2"),
-                    stock_unit="片",
+                    default_unit="片",
                     favorite=False,
                     created_by=self.user.id,
                     updated_by=self.user.id,
@@ -2806,8 +2804,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     scene="",
                     notes="",
                     routine_note="",
-                    stock_quantity=Decimal("4"),
-                    stock_unit="片",
+                    default_unit="片",
                     favorite=False,
                     created_by=self.user.id,
                     updated_by=self.user.id,
@@ -2824,6 +2821,26 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     updated_by=self.user.id,
                 )
                 db.add_all([bread, meal_log])
+                db.flush()
+                bread_batch = InventoryItem(
+                    id="inv-bread-composition-execute",
+                    family_id=self.family.id,
+                    target_type="food",
+                    ingredient_id=None,
+                    food_id=bread.id,
+                    quantity=Decimal("4"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="片",
+                    entered_quantity=Decimal("4"),
+                    entered_unit="片",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=date.today(),
+                    storage_location="常温",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                db.add(bread_batch)
                 db.flush()
                 entry = MealLogFood(
                     id="meal-log-composition-execute-entry",
@@ -2874,7 +2891,12 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(len(result["food_entries"]), 2)
                 self.assertEqual(entry.servings, Decimal("0.5"))
                 self.assertEqual(entry.rating, Decimal("4.5"))
-                self.assertEqual(bread.stock_quantity, Decimal("4"))
+                from app.services.food_inventory import load_food_stock_summary
+
+                self.assertEqual(
+                    load_food_stock_summary(db, family_id=self.family.id, food=bread, today=date.today()).total_quantity,
+                    Decimal("4"),
+                )
 
         def test_meal_log_rate_food_bumps_row_version_once(self) -> None:
             with self.SessionLocal() as db:
@@ -3069,7 +3091,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     scene="早餐",
                     notes="旧备注",
                     routine_note="",
-                    storage_location="冷藏",
+                    default_storage="冷藏",
                     favorite=False,
                     created_by=self.user.id,
                     updated_by=self.user.id,
@@ -3125,9 +3147,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                                 "price": 16,
                                 "rating": 5,
                                 "repurchase": True,
-                                "expiry_date": None,
-                                "stock_quantity": 2,
-                                "stock_unit": "瓶",
+                                "default_unit": "瓶",
                                 "favorite": True,
                                 "recipe_id": None,
                                 "media_ids": [],
@@ -3151,7 +3171,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(food.category, "乳品")
                 self.assertTrue(food.favorite)
                 self.assertEqual(food.source_name, "新品牌")
-                self.assertEqual(food.storage_location, "冷藏")
+                self.assertEqual(food.default_storage, "冷藏")
 
         def test_food_profile_set_favorite_operation_updates_existing_food(self) -> None:
             with self.SessionLocal() as db:

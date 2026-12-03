@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from functools import wraps
 import logging
 from queue import Queue
-from threading import Thread
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +18,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.ai.errors import AIExecutionCancelled
+from app.ai.harness.worker_pool import get_ai_run_worker_pool
 from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.services.ai_operations.execution_scope import RunExecutionScope
 from app.services.ai_operations.execution_lease import ExecutionLeaseLost
@@ -731,6 +731,18 @@ class WorkspaceGraphRunner:
                 raise
         return execute
 
+    def _llm_tier_for_run(
+        self,
+        *,
+        quick_task: str | None,
+        subject: dict[str, Any] | None,
+    ) -> str:
+        profile = ORCHESTRATOR_PROFILE_REGISTRY.resolve(
+            quick_task=quick_task,
+            subject=subject,
+        )
+        return "fast" if profile.key == "recipe_cook_page" else "primary"
+
     def _bind_provider_for_run(self, *, family_id: str, run_id: str) -> None:
         """Resolve the provider from the run's durable family revision."""
 
@@ -761,6 +773,12 @@ class WorkspaceGraphRunner:
                 and selection.config_revision_id != run.config_revision_id
             ):
                 raise FamilyModelSettingsError("family_model_run_revision_mismatch")
+        run_input = run.input if isinstance(run.input, dict) else {}
+        tier = self._llm_tier_for_run(
+            quick_task=run_input.get("quickTask") if isinstance(run_input.get("quickTask"), str) else None,
+            subject=run_input.get("subject") if isinstance(run_input.get("subject"), dict) else None,
+        )
+        selected_provider = selection.provider_for_tier(tier)  # type: ignore[arg-type]
         # Poll only user cancellation here. The dispatch guard mutates the
         # lease/commits a transaction and must never run on every network chunk.
         def check_stream_cancelled() -> None:
@@ -769,9 +787,9 @@ class WorkspaceGraphRunner:
             self.flush_pending_stream_deltas(only_if_due=True)
 
         self.provider = (
-            GuardedChatProvider(selection.primary, self._execution.before_dispatch,
+            GuardedChatProvider(selected_provider, self._execution.before_dispatch,
                                 cancel_check=check_stream_cancelled)
-            if self._execution is not None else selection.primary
+            if self._execution is not None else selected_provider
         )
         self.approval_followup_streamer.provider = self.provider
         self.runtime_failure_persister.provider = self.provider
@@ -1686,35 +1704,91 @@ class WorkspaceGraphRunner:
                 data=data,
             )
 
-        worker = Thread(
-            target=consume_stream_graph_worker,
-            name="ai-workspace-stream",
-            daemon=True,
-            kwargs={
-                "db_bind": db_bind,
+        def _fail_unstarted_run_if_unclaimed(exc: BaseException) -> None:
+            context = perf_context or {}
+            ctx_family_id = context.get("family_id")
+            ctx_conversation_id = context.get("conversation_id")
+            ctx_run_id = context.get("run_id")
+            ctx_user_id = context.get("user_id")
+            if not (ctx_family_id and ctx_conversation_id and ctx_run_id and db_bind is not None):
+                return
+            from app.models.domain import AIRunExecutionLease
+
+            cleanup_db = Session(
+                bind=db_bind,
+                autoflush=False,
+                autocommit=False,
+                expire_on_commit=False,
+                future=True,
+            )
+            try:
+                lease_row = cleanup_db.scalar(
+                    select(AIRunExecutionLease).where(
+                        AIRunExecutionLease.run_id == ctx_run_id,
+                        AIRunExecutionLease.family_id == ctx_family_id,
+                    )
+                )
+                # Only clean up if no worker ever claimed a lease for this run.
+                if lease_row is not None and lease_row.worker_id is not None:
+                    return
+                temp_runner = WorkspaceGraphRunner(cleanup_db, self.service)
+                temp_runner.runtime_failure_persister.mark_failed(
+                    run_id=ctx_run_id,
+                    conversation_id=ctx_conversation_id,
+                    family_id=ctx_family_id,
+                    user_id=ctx_user_id,
+                    error=exc,
+                    clear_resume_claim=True,
+                )
+                cleanup_db.commit()
+            except Exception:
+                cleanup_db.rollback()
+                logger.warning(
+                    "Failed to clean up unstarted AI run after pool rejection/cancel run_id=%s",
+                    ctx_run_id,
+                    exc_info=True,
+                )
+            finally:
+                cleanup_db.close()
+
+        try:
+            worker_future = get_ai_run_worker_pool().submit(
+                consume_stream_graph_worker,
+                db_bind=db_bind,
                 # A worker must rebuild its provider from the persisted run
                 # snapshot. Passing a request-thread provider here would turn
                 # it into a fixed test provider and silently bypass that
                 # boundary after a family publishes a new revision.
-                "provider_factory": getattr(
+                provider_factory=getattr(
                     getattr(self, "service", None),
                     "provider_factory",
                     None,
                 ),
-                "event_queue": event_queue,
-                "graph_stream": graph_stream,
-                "handle_update": handle_update,
-                "enqueue": enqueue,
-                "is_disconnected": is_disconnected,
-                "before_graph": before_graph,
-                "after_graph": after_graph,
-                "on_worker_exception": on_worker_exception,
-                "runner_factory": runner_factory,
-                "perf_context": perf_context,
-                "stream_done_marker": _STREAM_DONE,
-            },
-        )
-        worker.start()
+                event_queue=event_queue,
+                graph_stream=graph_stream,
+                handle_update=handle_update,
+                enqueue=enqueue,
+                is_disconnected=is_disconnected,
+                before_graph=before_graph,
+                after_graph=after_graph,
+                on_worker_exception=on_worker_exception,
+                runner_factory=runner_factory,
+                perf_context=perf_context,
+                stream_done_marker=_STREAM_DONE,
+            )
+        except Exception as submit_exc:
+            _fail_unstarted_run_if_unclaimed(submit_exc)
+            raise
+
+        def _on_worker_future_done(fut) -> None:
+            if fut.cancelled():
+                cancel_exc = RuntimeError("ai_run_worker_pool_shutting_down")
+                _fail_unstarted_run_if_unclaimed(cancel_exc)
+                if not is_disconnected():
+                    event_queue.put(cancel_exc)
+                event_queue.put(_STREAM_DONE)
+
+        worker_future.add_done_callback(_on_worker_future_done)
         try:
             while True:
                 item = event_queue.get()
@@ -1731,7 +1805,10 @@ class WorkspaceGraphRunner:
             raise
         finally:
             if not disconnected:
-                worker.join(timeout=1)
+                try:
+                    worker_future.result(timeout=1)
+                except Exception:
+                    pass
 
     def _optional_stream_writer(self):
         try:

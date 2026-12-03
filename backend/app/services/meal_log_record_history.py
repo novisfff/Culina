@@ -5,10 +5,18 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
-from app.core.enums import ActivityAction, ActivityHighlightKind, MealLogRecordStatus, UserRole
+from app.core.enums import (
+    ActivityAction,
+    ActivityHighlightKind,
+    InventoryOperationStatus,
+    MealLogRecordStatus,
+    MealLogRecordTargetKind,
+    UserRole,
+)
 from app.models.domain import (
     Food,
     FoodPlanItem,
@@ -18,6 +26,7 @@ from app.models.domain import (
     MediaAsset,
     RecipeCookLog,
 )
+from app.repos.inventory_operations import get_family_operation_with_lines
 from app.repos.meal_log_record_operations import (
     get_family_record_operation,
     list_active_record_operations_for_actor,
@@ -30,11 +39,23 @@ from app.schemas.meal_recording import (
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.food_plan_locking import FoodPlanConflict
 from app.services.food_plan_writes import restore_plan_items_to_planned
-from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
+from app.services.inventory_operation_history import (
+    InventoryOperationNotFoundError,
+    InventoryOperationPermissionError,
+    _collect_lock_ids as collect_inventory_operation_lock_ids,
+    revert_inventory_operation,
+)
+from app.services.inventory_operation_locking import (
+    InventoryTargetNotFoundError,
+    lock_inventory_targets,
+    probe_committed_mysql_ids,
+)
+from app.services.inventory_versions import InventoryConflictError
 from app.services.meal_log_foods import can_delete_record_created_food
 from app.services.meal_log_versions import (
     bump_meal_log_collection,
     load_meal_log_for_serialization,
+    lock_meal_log_entries_by_pk,
 )
 from app.services.media import replace_media_assets
 from app.services.search.jobs import enqueue_search_index_job
@@ -141,6 +162,77 @@ def _discover_effect_entry_food_ids(
         )
     )
     return _unique_sorted_ids(food_ids)
+
+
+def _read_committed_food_names(
+    db: Session,
+    *,
+    family_id: str,
+    food_ids: list[str],
+) -> dict[str, str]:
+    if not food_ids:
+        return {}
+    names: dict[str, str] = {
+        str(food.id): str(food.name)
+        for food in db.scalars(
+            select(Food).where(Food.family_id == family_id, Food.id.in_(food_ids))
+        )
+    }
+    missing = [fid for fid in food_ids if fid not in names]
+    if not missing:
+        return names
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    if getattr(getattr(engine, "dialect", None), "name", None) == "mysql":
+        try:
+            with engine.connect() as probe_conn:
+                try:
+                    rows = probe_conn.execute(
+                        select(Food.id, Food.name).where(
+                            Food.family_id == family_id,
+                            Food.id.in_(missing),
+                        )
+                    ).all()
+                    for row_id, row_name in rows:
+                        names[str(row_id)] = str(row_name)
+                finally:
+                    probe_conn.rollback()
+        except Exception:
+            pass
+    return names
+
+
+def _serialize_locked_meal_log_payload(
+    db: Session,
+    *,
+    family_id: str,
+    meal_log: MealLog,
+    remaining_entries: list[MealLogFood],
+    locked_foods: dict[str, Food],
+) -> dict[str, Any]:
+    missing_food_ids = sorted(
+        {entry.food_id for entry in remaining_entries if entry.food_id and entry.food_id not in locked_foods}
+    )
+    fallback_names = _read_committed_food_names(db, family_id=family_id, food_ids=missing_food_ids)
+    for entry in remaining_entries:
+        if entry.food_id not in locked_foods:
+            set_committed_value(entry, "food", None)
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=family_id,
+            entity_type="meal_log",
+            entity_ids=[meal_log.id],
+        )
+    )
+    # Build directly from freshly locked remaining_entries without expiring meal_log or
+    # running a non-locking selectinload that would fall back to an older REPEATABLE READ view.
+    serialized = serialize_meal_log(meal_log, media_map)
+    if fallback_names:
+        for entry_payload in serialized.get("food_entries") or []:
+            if not entry_payload.get("food_name"):
+                entry_payload["food_name"] = fallback_names.get(str(entry_payload.get("food_id") or ""), "")
+    return serialized
 
 
 def _serialize_meal_log_payload(
@@ -293,8 +385,28 @@ def list_active_record_operations(
         actor_user_id=actor_user_id,
         now=now,
     )
+    meal_log_ids = sorted({operation.meal_log_id for operation in operations if operation.meal_log_id})
+    current_meal_versions: dict[str, int] = {}
+    if meal_log_ids:
+        for row_id, row_version in db.execute(
+            select(MealLog.id, MealLog.row_version).where(
+                MealLog.family_id == family_id,
+                MealLog.id.in_(meal_log_ids),
+            )
+        ):
+            current_meal_versions[str(row_id)] = int(row_version)
+
     summaries: list[MealLogRecordOperationSummaryOut] = []
     for operation in operations:
+        saved_result = operation.result_json if isinstance(operation.result_json, dict) else {}
+        saved_meal = saved_result.get("meal_log") if isinstance(saved_result.get("meal_log"), dict) else None
+        if saved_meal is not None:
+            saved_version = saved_meal.get("row_version")
+            current_version = current_meal_versions.get(operation.meal_log_id)
+            if current_version is None:
+                continue
+            if saved_version is not None and current_version != int(saved_version):
+                continue
         foods, preview_media = _build_summary_foods(db, family_id=family_id, operation=operation)
         summaries.append(
             MealLogRecordOperationSummaryOut.model_validate(
@@ -303,7 +415,7 @@ def list_active_record_operations(
                     "meal_log_id": operation.meal_log_id,
                     "foods": foods,
                     "preview_media": preview_media,
-                    "revertible_until": operation.revertible_until,
+                    "revertible_until": _as_aware(operation.revertible_until),
                     "can_revert": _compute_can_revert(
                         operation,
                         user_id=actor_user_id,
@@ -359,6 +471,8 @@ def _response_from_saved_revert(
         saved["removed_food_ids"] = []
     if "meal_log" not in saved:
         saved["meal_log"] = None
+    if "reverted_inventory_operation_id" not in saved:
+        saved["reverted_inventory_operation_id"] = None
     return RevertMealRecordResponse.model_validate(saved)
 
 
@@ -368,14 +482,56 @@ def _decimal_or_none(value: object) -> str | None:
     return format(Decimal(str(value)).normalize(), "f")
 
 
+def _discover_meal_log_related_ids(
+    db: Session,
+    *,
+    family_id: str,
+    meal_log_id: str,
+) -> tuple[bool, list[str], list[str], list[str]]:
+    """Discover linked FoodPlanItem/RecipeCookLog/MediaAsset PKs without empty-range gap locks."""
+    plan_stmt = select(FoodPlanItem.id).where(
+        FoodPlanItem.family_id == family_id,
+        FoodPlanItem.meal_log_id == meal_log_id,
+    )
+    cook_stmt = select(RecipeCookLog.id).where(
+        RecipeCookLog.family_id == family_id,
+        RecipeCookLog.meal_log_id == meal_log_id,
+    )
+    media_stmt = select(MediaAsset.id).where(
+        MediaAsset.family_id == family_id,
+        MediaAsset.entity_type == "meal_log",
+        MediaAsset.entity_id == meal_log_id,
+    )
+
+    plan_probed_ok, probed_plan_ids = probe_committed_mysql_ids(db, plan_stmt)
+    cook_probed_ok, probed_cook_ids = probe_committed_mysql_ids(db, cook_stmt)
+    media_probed_ok, probed_media_ids = probe_committed_mysql_ids(db, media_stmt)
+    all_probed_ok = plan_probed_ok and cook_probed_ok and media_probed_ok
+
+    session_plan_ids = [str(v) for v in db.scalars(plan_stmt) if v]
+    session_cook_ids = [str(v) for v in db.scalars(cook_stmt) if v]
+    session_media_ids = [str(v) for v in db.scalars(media_stmt) if v]
+
+    return (
+        all_probed_ok,
+        _unique_sorted_ids([*session_plan_ids, *probed_plan_ids]),
+        _unique_sorted_ids([*session_cook_ids, *probed_cook_ids]),
+        _unique_sorted_ids([*session_media_ids, *probed_media_ids]),
+    )
+
+
 def _assert_pristine_record_target(
     db: Session,
     *,
     family_id: str,
     operation: MealLogRecordOperation,
     meal_log: MealLog | None,
+    other_plans: list[FoodPlanItem],
+    cook_logs: list[RecipeCookLog],
+    current_media_ids: set[str],
 ) -> None:
-    """Validate the saved domain result before a compensating AI revert mutates anything."""
+    """Validate the saved post-operation MealLog snapshot before revert mutates anything."""
+    del db, family_id
     saved_result = operation.result_json if isinstance(operation.result_json, dict) else {}
     saved_meal = saved_result.get("meal_log")
     if meal_log is None or not isinstance(saved_meal, dict):
@@ -384,38 +540,94 @@ def _assert_pristine_record_target(
             RECORD_OPERATION_TARGET_CHANGED_MESSAGE,
         )
 
-    dependent_plan = db.scalar(
-        select(FoodPlanItem.id).where(
-            FoodPlanItem.family_id == family_id,
-            FoodPlanItem.meal_log_id == meal_log.id,
-        ).order_by(FoodPlanItem.id.asc()).limit(1).with_for_update()
-    )
-    dependent_cook = db.scalar(
-        select(RecipeCookLog.id).where(
-            RecipeCookLog.family_id == family_id,
-            RecipeCookLog.meal_log_id == meal_log.id,
-        ).order_by(RecipeCookLog.id.asc()).limit(1).with_for_update()
-    )
-    dependent_media = db.scalar(
-        select(MediaAsset.id).where(
-            MediaAsset.family_id == family_id,
-            MediaAsset.entity_type == "meal_log",
-            MediaAsset.entity_id == meal_log.id,
-        ).order_by(MediaAsset.id.asc()).limit(1).with_for_update()
-    )
-    expected_entry_ids = set(_effect_entry_ids(operation))
+    saved_entries = {
+        str(item.get("id") or ""): item
+        for item in (saved_meal.get("food_entries") or [])
+        if isinstance(item, dict) and str(item.get("id") or "")
+    }
+    effect_entry_ids = set(_effect_entry_ids(operation))
+    expected_entry_ids = set(saved_entries)
+    saved_photo_ids = {
+        str(photo.get("id") or "")
+        for photo in (saved_meal.get("photos") or [])
+        if isinstance(photo, dict) and str(photo.get("id") or "")
+    }
+    # Only NEW operations delete MealLog; EXISTING appends always keep MealLog alive.
+    will_delete_meal = operation.target_kind == MealLogRecordTargetKind.NEW
+    op_created_at = _as_aware(operation.created_at) if operation.created_at is not None else None
+    post_state_refs = saved_result.get("post_state_refs")
+
+    dependent_plan = False
+    plan_target_changed = False
+    dependent_cook = False
+    cook_target_changed = False
+
+    if will_delete_meal:
+        dependent_plan = bool(other_plans)
+        dependent_cook = bool(cook_logs)
+    elif isinstance(post_state_refs, dict):
+        raw_plan_versions = post_state_refs.get("other_plan_versions")
+        saved_plan_versions = (
+            {str(k): int(v) for k, v in raw_plan_versions.items()}
+            if isinstance(raw_plan_versions, dict)
+            else {}
+        )
+        raw_cook_ids = post_state_refs.get("cook_log_ids")
+        saved_cook_ids = (
+            {str(v) for v in raw_cook_ids if v}
+            if isinstance(raw_cook_ids, list)
+            else set()
+        )
+        current_other_plan_ids = {plan.id for plan in other_plans}
+        if current_other_plan_ids - set(saved_plan_versions):
+            dependent_plan = True
+        elif current_other_plan_ids != set(saved_plan_versions) or any(
+            int(plan.row_version) != saved_plan_versions[plan.id]
+            for plan in other_plans
+        ):
+            plan_target_changed = True
+
+        current_cook_ids = {cook_log.id for cook_log in cook_logs}
+        if current_cook_ids - saved_cook_ids:
+            dependent_cook = True
+        elif current_cook_ids != saved_cook_ids:
+            cook_target_changed = True
+    else:
+        # Backward-compatible fallback for pre-M2-04A rows recorded without post_state_refs.
+        dependent_plan = any(
+            op_created_at is not None
+            and plan.updated_at is not None
+            and _as_aware(plan.updated_at) > op_created_at
+            for plan in other_plans
+        )
+        dependent_cook = any(
+            op_created_at is not None
+            and cook_log.created_at is not None
+            and _as_aware(cook_log.created_at) > op_created_at
+            for cook_log in cook_logs
+        )
+
+    added_media_ids = current_media_ids - saved_photo_ids
+    removed_media_ids = saved_photo_ids - current_media_ids
+
     current_entry_ids = {entry.id for entry in meal_log.food_entries}
     if (
-        dependent_plan is not None
-        or dependent_cook is not None
-        or dependent_media is not None
-        or current_entry_ids - expected_entry_ids
+        dependent_plan
+        or dependent_cook
+        or added_media_ids
+        or (current_entry_ids - expected_entry_ids)
     ):
         raise MealRecordHistoryError(
             RECORD_OPERATION_DEPENDENCY_EXISTS_CODE,
             RECORD_OPERATION_DEPENDENCY_EXISTS_MESSAGE,
         )
-    if current_entry_ids != expected_entry_ids:
+    if (
+        plan_target_changed
+        or cook_target_changed
+        or current_entry_ids != expected_entry_ids
+        or removed_media_ids
+        or not effect_entry_ids.issubset(expected_entry_ids)
+    ):
         raise MealRecordHistoryError(
             RECORD_OPERATION_TARGET_CHANGED_CODE,
             RECORD_OPERATION_TARGET_CHANGED_MESSAGE,
@@ -432,12 +644,7 @@ def _assert_pristine_record_target(
         and str(saved_meal.get("mood") or "") == meal_log.mood
         and int(saved_meal.get("row_version") or 0) == int(meal_log.row_version)
     )
-    saved_entries = {
-        str(item.get("id") or ""): item
-        for item in (saved_meal.get("food_entries") or [])
-        if isinstance(item, dict) and str(item.get("id") or "")
-    }
-    entries_match = set(saved_entries) == expected_entry_ids and all(
+    entries_match = all(
         str(saved_entries[entry.id].get("food_id") or "") == entry.food_id
         and _decimal_or_none(saved_entries[entry.id].get("servings")) == _decimal_or_none(entry.servings)
         and str(saved_entries[entry.id].get("note") or "") == entry.note
@@ -576,7 +783,8 @@ def revert_record_operation(
     created_food_ids = _created_food_ids(operation)
     completed_plan_item_ids = _completed_plan_item_ids(operation)
 
-    # Pre-read effect entry and completed plan Food IDs without row locks, then lock Foods then MealLog.
+    # Pre-read effect entry and completed plan Food IDs without row locks, then lock in
+    # strict global order: MealLogRecordOperation → InventoryOperation → Ingredient → Food → InventoryItem → MealLog → FoodPlanItem.
     effect_food_ids = _discover_effect_entry_food_ids(db, entry_ids=effect_entry_ids)
     plan_food_ids = (
         list(
@@ -590,7 +798,37 @@ def revert_record_operation(
         if completed_plan_item_ids
         else []
     )
-    ordered_food_ids = _unique_sorted_ids([*effect_food_ids, *created_food_ids, *plan_food_ids])
+
+    linked_inv_op_id = operation.inventory_operation_id
+    inv_ingredient_ids: set[str] = set()
+    inv_food_ids: set[str] = set()
+    if linked_inv_op_id:
+        inv_op = get_family_operation_with_lines(
+            db,
+            family_id=family_id,
+            operation_id=linked_inv_op_id,
+            for_update=True,
+        )
+        if inv_op is not None and inv_op.status == InventoryOperationStatus.APPLIED:
+            inv_ingredient_ids, inv_food_ids, _state_ids, _item_ids, _shop_ids = (
+                collect_inventory_operation_lock_ids(list(inv_op.lines))
+            )
+
+    if inv_ingredient_ids:
+        try:
+            lock_inventory_targets(
+                db,
+                family_id=family_id,
+                ingredient_ids=sorted(inv_ingredient_ids),
+            )
+        except InventoryTargetNotFoundError as exc:
+            raise MealRecordHistoryError(
+                "meal_record_inventory_changed",
+                "关联库存对象已不存在，无法安全撤销",
+                status_code=409,
+            ) from exc
+
+    ordered_food_ids = _unique_sorted_ids([*effect_food_ids, *created_food_ids, *plan_food_ids, *inv_food_ids])
 
     locked_foods: dict[str, Food] = {}
     if ordered_food_ids:
@@ -600,38 +838,200 @@ def revert_record_operation(
             food_ids=ordered_food_ids,
         )
 
+    reverted_inventory_operation_id: str | None = None
+    if linked_inv_op_id:
+        resolved_role = user_role if isinstance(user_role, UserRole) else UserRole(user_role)
+        try:
+            revert_inventory_operation(
+                db,
+                family_id=family_id,
+                user_id=actor_user_id,
+                user_role=resolved_role,
+                operation_id=linked_inv_op_id,
+                now=now,
+            )
+            reverted_inventory_operation_id = linked_inv_op_id
+        except InventoryOperationPermissionError as exc:
+            raise MealRecordHistoryPermissionError(str(exc)) from exc
+        except InventoryOperationNotFoundError as exc:
+            raise MealRecordHistoryError(
+                "meal_record_inventory_changed",
+                "关联库存操作已不存在，无法撤销本次餐食记录",
+                status_code=409,
+            ) from exc
+        except InventoryConflictError as exc:
+            raise MealRecordHistoryError(
+                exc.code or "meal_record_inventory_changed",
+                exc.message or "关联库存已变化，无法撤销本次餐食记录",
+                status_code=409,
+            ) from exc
+
     meal_log = db.scalar(
         select(MealLog)
         .where(MealLog.id == operation.meal_log_id, MealLog.family_id == family_id)
-        .options(
-            selectinload(MealLog.food_entries).selectinload(MealLogFood.food),
-        )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
+    if meal_log is not None:
+        locked_entries = lock_meal_log_entries_by_pk(db, meal_log_id=meal_log.id)
+        for entry in locked_entries:
+            if entry.food_id in locked_foods:
+                set_committed_value(entry, "food", locked_foods[entry.food_id])
+        set_committed_value(meal_log, "food_entries", locked_entries)
 
-    completed_plan_items = (
-        list(
-            db.scalars(
-                select(FoodPlanItem)
-                .where(
-                    FoodPlanItem.family_id == family_id,
+    completed_plan_id_set = set(completed_plan_item_ids)
+    other_plans: list[FoodPlanItem] = []
+    cook_logs: list[RecipeCookLog] = []
+    current_media_ids: set[str] = set()
+
+    if require_pristine_target and meal_log is not None:
+        # Lock ALL FoodPlanItem rows (completed + linked) in ONE ascending-PK
+        # FORCE INDEX (PRIMARY) query to preserve global lock order and avoid
+        # MySQL secondary-index empty-range gap locks.
+        probed_ok, discovered_plan_ids, discovered_cook_ids, discovered_media_ids = (
+            _discover_meal_log_related_ids(db, family_id=family_id, meal_log_id=meal_log.id)
+        )
+        if probed_ok:
+            all_plan_ids = _unique_sorted_ids([*completed_plan_item_ids, *discovered_plan_ids])
+            locked_plans = (
+                list(
+                    db.scalars(
+                        select(FoodPlanItem)
+                        .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                        .where(
+                            FoodPlanItem.family_id == family_id,
+                            FoodPlanItem.id.in_(all_plan_ids),
+                        )
+                        .order_by(FoodPlanItem.id.asc())
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                if all_plan_ids
+                else []
+            )
+            cook_logs = (
+                list(
+                    db.scalars(
+                        select(RecipeCookLog)
+                        .with_hint(RecipeCookLog, "FORCE INDEX (PRIMARY)", "mysql")
+                        .where(
+                            RecipeCookLog.family_id == family_id,
+                            RecipeCookLog.id.in_(discovered_cook_ids),
+                        )
+                        .order_by(RecipeCookLog.id.asc())
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                if discovered_cook_ids
+                else []
+            )
+            cook_logs = [log for log in cook_logs if log.meal_log_id == meal_log.id]
+            current_media_ids = (
+                set(
+                    db.scalars(
+                        select(MediaAsset.id)
+                        .with_hint(MediaAsset, "FORCE INDEX (PRIMARY)", "mysql")
+                        .where(
+                            MediaAsset.family_id == family_id,
+                            MediaAsset.id.in_(discovered_media_ids),
+                            MediaAsset.entity_type == "meal_log",
+                            MediaAsset.entity_id == meal_log.id,
+                        )
+                        .order_by(MediaAsset.id.asc())
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                if discovered_media_ids
+                else set()
+            )
+        else:
+            # Pool-saturated MySQL fallback: lock all completed and linked plans
+            # in ONE ascending-PK query so lock order is never inverted.
+            fallback_condition = (
+                or_(
+                    FoodPlanItem.meal_log_id == meal_log.id,
                     FoodPlanItem.id.in_(completed_plan_item_ids),
                 )
-                .options(selectinload(FoodPlanItem.food))
-                .order_by(FoodPlanItem.id.asc())
-                .with_for_update()
-                .execution_options(populate_existing=True)
+                if completed_plan_item_ids
+                else (FoodPlanItem.meal_log_id == meal_log.id)
             )
+            locked_plans = list(
+                db.scalars(
+                    select(FoodPlanItem)
+                    .where(
+                        FoodPlanItem.family_id == family_id,
+                        fallback_condition,
+                    )
+                    .order_by(FoodPlanItem.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            cook_logs = list(
+                db.scalars(
+                    select(RecipeCookLog)
+                    .where(
+                        RecipeCookLog.family_id == family_id,
+                        RecipeCookLog.meal_log_id == meal_log.id,
+                    )
+                    .order_by(RecipeCookLog.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            current_media_ids = set(
+                db.scalars(
+                    select(MediaAsset.id)
+                    .where(
+                        MediaAsset.family_id == family_id,
+                        MediaAsset.entity_type == "meal_log",
+                        MediaAsset.entity_id == meal_log.id,
+                    )
+                    .order_by(MediaAsset.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+        completed_plan_items = [plan for plan in locked_plans if plan.id in completed_plan_id_set]
+        other_plans = [
+            plan
+            for plan in locked_plans
+            if plan.id not in completed_plan_id_set and plan.meal_log_id == meal_log.id
+        ]
+    else:
+        completed_plan_items = (
+            list(
+                db.scalars(
+                    select(FoodPlanItem)
+                    .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                    .where(
+                        FoodPlanItem.family_id == family_id,
+                        FoodPlanItem.id.in_(completed_plan_item_ids),
+                    )
+                    .order_by(FoodPlanItem.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if completed_plan_item_ids
+            else []
         )
-        if completed_plan_item_ids
-        else []
-    )
+
+    for plan_item in completed_plan_items:
+        if plan_item.food_id in locked_foods:
+            set_committed_value(plan_item, "food", locked_foods[plan_item.food_id])
     if require_pristine_target:
         _assert_pristine_record_target(
             db,
             family_id=family_id,
             operation=operation,
             meal_log=meal_log,
+            other_plans=other_plans,
+            cook_logs=cook_logs,
+            current_media_ids=current_media_ids,
         )
     if len(completed_plan_items) != len(completed_plan_item_ids):
         raise MealRecordHistoryError(
@@ -684,13 +1084,15 @@ def revert_record_operation(
         db.flush()
 
         remaining_entries = list(meal_log.food_entries)
-        if remaining_entries:
+        if remaining_entries or operation.target_kind == MealLogRecordTargetKind.EXISTING:
             bump_meal_log_collection(meal_log, user_id=actor_user_id)
             db.flush()
-            remaining_meal_log_payload = _serialize_meal_log_payload(
+            remaining_meal_log_payload = _serialize_locked_meal_log_payload(
                 db,
                 family_id=family_id,
-                meal_log_id=meal_log.id,
+                meal_log=meal_log,
+                remaining_entries=remaining_entries,
+                locked_foods=locked_foods,
             )
         else:
             _unbind_meal_log_media(db, family_id=family_id, meal_log_id=meal_log.id)
@@ -716,6 +1118,7 @@ def revert_record_operation(
         "meal_log": remaining_meal_log_payload,
         "removed_food_ids": removed_food_ids,
         "replayed": False,
+        "reverted_inventory_operation_id": reverted_inventory_operation_id,
     }
     operation.status = MealLogRecordStatus.REVERTED
     operation.reverted_at = current

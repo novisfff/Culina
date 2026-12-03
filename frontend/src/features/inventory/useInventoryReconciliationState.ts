@@ -171,7 +171,10 @@ export function batchGroupKeysNeedingExpansion(
 ): string[] {
   const keys = new Set<string>();
   for (const error of fieldErrors) {
-    if (!error.targetKey || !error.targetKey.startsWith('exact_ingredient:')) {
+    if (
+      !error.targetKey ||
+      (!error.targetKey.startsWith('exact_ingredient:') && !error.targetKey.startsWith('food:'))
+    ) {
       continue;
     }
     if (
@@ -185,7 +188,7 @@ export function batchGroupKeysNeedingExpansion(
     }
   }
   if (focusFieldKey && (focusFieldKey.includes(':batch:') || focusFieldKey.includes(':create:'))) {
-    const match = focusFieldKey.match(/^(exact_ingredient:[^:]+)/);
+    const match = focusFieldKey.match(/^((?:exact_ingredient|food):[^:]+)/);
     if (match) {
       keys.add(match[1]);
     }

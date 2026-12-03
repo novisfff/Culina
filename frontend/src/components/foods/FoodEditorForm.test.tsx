@@ -42,10 +42,11 @@ function buildForm(): FoodFormState {
     price: '',
     rating: '',
     repurchase: 'unknown',
-    expiryDate: '',
-    stockQuantity: '',
-    stockUnit: '份',
-    storageLocation: '',
+    defaultUnit: '份',
+    defaultStorage: '',
+    defaultLowStockThreshold: '',
+    linkedIngredientId: '',
+    unitConversions: [],
     favorite: false,
     recipeId: '',
     images: {},
@@ -156,9 +157,10 @@ describe('FoodEditorForm', () => {
     expect(fill?.style.width).toBe('');
   });
 
-  it('shows storage location choices for ready-like stock only', () => {
-    const { view: readyView } = renderForm({ form: { ...buildForm(), type: 'instant', storageLocation: '常温' } });
-    expect(readyView.textContent).toContain('存放位置');
+  it('shows default storage choices and inventory notice for ready-like foods only', () => {
+    const { view: readyView } = renderForm({ form: { ...buildForm(), type: 'instant', defaultStorage: '常温' } });
+    expect(readyView.textContent).toContain('默认存放位置');
+    expect(readyView.textContent).toContain('当前库存数量与到期批次统一在库存页入库、消耗或盘点管理');
     expect(findButton(readyView, '冷藏')).not.toBeUndefined();
     expect(findButton(readyView, '冷冻')).not.toBeUndefined();
     expect(findButton(readyView, '常温')).not.toBeUndefined();
@@ -169,7 +171,7 @@ describe('FoodEditorForm', () => {
     container = null;
 
     const { view: takeoutView } = renderForm({ form: { ...buildForm(), type: 'takeout' } });
-    expect(takeoutView.textContent).not.toContain('存放位置');
+    expect(takeoutView.textContent).not.toContain('默认存放位置');
   });
 
   it('shows one recipe summary with a dedicated recipe action', () => {
@@ -193,5 +195,22 @@ describe('FoodEditorForm', () => {
     expect(view.querySelector('form')?.id).toBe('food-editor-form');
     expect(findButton(view, '保存食物')).toBeUndefined();
     expect(findButton(view, '返回食物库')).toBeUndefined();
+  });
+
+  it('passes native HTML5 form validity when defaultLowStockThreshold carries a decimal value', () => {
+    const { view } = renderForm({
+      form: {
+        ...buildForm(),
+        type: 'readyMade',
+        defaultUnit: '升',
+        defaultStorage: '冷藏',
+        defaultLowStockThreshold: '0.25',
+      },
+    });
+    const form = view.querySelector<HTMLFormElement>('form');
+    const thresholdInput = view.querySelector<HTMLInputElement>('input[type="number"]');
+    expect(thresholdInput?.value).toBe('0.25');
+    expect(thresholdInput?.validity.stepMismatch).toBe(false);
+    expect(form?.checkValidity()).toBe(true);
   });
 });

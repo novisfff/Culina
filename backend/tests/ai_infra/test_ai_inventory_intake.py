@@ -11,7 +11,7 @@ from app.ai.workspace_service import AIApplicationService
 from sqlalchemy import func, select
 
 from app.models.domain import Food, Ingredient, InventoryItem, InventoryOperation, ShoppingListItem
-from app.core.enums import FoodType, IngredientExpiryMode
+from app.core.enums import FoodType, IngredientExpiryMode, InventoryStatus
 from app.services.ai_operations.drafts import normalize_ai_draft_payload
 from app.services.ai_operations.executor import execute_ai_operation_draft
 from app.services.ai_operations.registry import draft_operation_registry
@@ -63,14 +63,34 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
             name=name,
             type=FoodType.READY_MADE,
             category="熟食",
-            stock_quantity=Decimal("1"),
-            stock_unit="份",
-            storage_location="冷藏",
+            default_unit="份",
+            default_storage="冷藏",
             flavor_tags=[],
             scene="",
             notes="",
         )
         db.add(food)
+        db.flush()
+        db.add(
+            InventoryItem(
+                id=f"inv-{food_id}",
+                family_id=self.family.id,
+                target_type="food",
+                ingredient_id=None,
+                food_id=food_id,
+                quantity=Decimal("1"),
+                consumed_quantity=Decimal("0"),
+                disposed_quantity=Decimal("0"),
+                unit="份",
+                entered_quantity=Decimal("1"),
+                entered_unit="份",
+                status=InventoryStatus.FRESH,
+                purchase_date=date.today(),
+                storage_location="冷藏",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+        )
         db.flush()
         return food
 

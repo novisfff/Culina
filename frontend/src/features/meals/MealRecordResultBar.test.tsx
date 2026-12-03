@@ -256,4 +256,31 @@ describe('MealRecordResultBar', () => {
     await user.click(screen.getByRole('button', { name: '关闭' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps undo available at exact revertible_until boundary and distinguishes modified vs expired copy', () => {
+    const exactNow = new Date('2026-07-15T11:15:00.000Z');
+    const { rerender, props } = renderBar({
+      now: exactNow,
+      result: result({
+        revertibleUntil: '2026-07-15T11:15:00.000Z',
+        canRevert: true,
+      }),
+    });
+    expect(screen.getByRole('button', { name: '撤销' })).toBeVisible();
+
+    rerender(
+      <MealRecordResultBar
+        {...props}
+        now={new Date('2026-07-15T11:05:00.000Z')}
+        result={result({
+          revertibleUntil: '2026-07-15T11:15:00.000Z',
+          canRevert: false,
+          revertBlockedReason: 'changed',
+        })}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '撤销' })).not.toBeInTheDocument();
+    expect(screen.getByText('餐食或关联库存已变化，无法撤销')).toBeVisible();
+    expect(screen.queryByText('已超过可撤销时间')).not.toBeInTheDocument();
+  });
 });

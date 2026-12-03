@@ -294,6 +294,12 @@ describe('IngredientWorkspaceOverlays inventory action dialog', () => {
     expect(view.textContent).toContain('重新确认');
     expect(view.textContent).toContain('家人刚刚改动了这条库存记录');
 
+    // review_again clears prior selection until the user explicitly re-checks surviving batches.
+    const checkboxes = [...view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checkboxes.every((box) => !box.checked)).toBe(true);
+    for (const box of checkboxes) {
+      act(() => box.click());
+    }
     clickButton(view, '丢弃所选库存');
     await act(async () => {
       clickButton(view, '确认丢弃');
@@ -876,6 +882,165 @@ describe('useIngredientActionState Food shopping quantities', () => {
       tone: 'warning',
       title: '待买数量无效',
       message: '待买数量最多保留 1 位小数。',
+    });
+  });
+
+  it('keeps food expiry dialog open in useIngredientOverlayState and reports low-stock transition on 409', async () => {
+    const foodExpiryGroup: ExpiryInventoryActionGroup = {
+      kind: 'expiry',
+      id: 'expiry:food:food-4th',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '丁豆乳',
+      foodId: 'food-4th',
+      targetName: '丁豆乳',
+      severity: 'expired',
+      batches: [
+        {
+          inventoryItemId: 'inv-food-4th-1',
+          rowVersion: 2,
+          remainingQuantity: 1,
+          unit: '盒',
+          storageLocation: '冷藏',
+          purchaseDate: '2026-07-01',
+          expiryDate: '2026-07-09',
+          daysLeft: -2,
+          expiryAlertSnoozedUntil: null,
+          expiryReviewedAt: null,
+          expiryReviewedBy: null,
+          target: {
+            targetKind: 'inventory_item',
+            inventoryItemId: 'inv-food-4th-1',
+            expectedRowVersion: 2,
+          },
+        },
+      ],
+      expiredBatchCount: 1,
+      todayBatchCount: 0,
+      soonBatchCount: 0,
+      laterBatchCount: 0,
+      totalBatchCount: 1,
+      quantityLabels: ['1 盒'],
+      storageLocations: ['冷藏'],
+      earliestExpiryDate: '2026-07-09',
+      earliestDaysLeft: -2,
+      title: '丁豆乳需要处理',
+      detail: '1 项库存已过期',
+      primaryAction: 'manage_expiry',
+      targetKind: 'inventory_item',
+    };
+
+    const { useIngredientOverlayState } = await import('./useIngredientOverlayState');
+    let latestState: ReturnType<typeof useIngredientOverlayState> | null = null;
+    function Harness() {
+      latestState = useIngredientOverlayState({
+        ingredientOptions: [],
+        foodOptions: [],
+        summaries: [],
+        inventoryActionGroups: [foodExpiryGroup],
+        referenceDate: '2026-07-11',
+        onRequireCreate: vi.fn(),
+      });
+      return null;
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const localRoot = createRoot(host);
+    try {
+      await act(async () => {
+        localRoot.render(<Harness />);
+      });
+      await act(async () => {
+        latestState!.openDestroyExpiredOverlay(foodExpiryGroup.id);
+      });
+      // Cleanup effect must NOT close the dialog just because summaries[] has no matching ingredient.
+      expect(latestState!.overlayMode).toBe('inventoryAction');
+      expect(latestState!.inventoryActionGroup?.id).toBe('expiry:food:food-4th');
+    } finally {
+      await act(async () => {
+        localRoot.unmount();
+      });
+      host.remove();
+    }
+
+    // 409 conflict transitioning to low_stock in Ingredient Workspace reports restock guidance.
+    const showNotice = vi.fn();
+    const closeOverlay = vi.fn();
+    const actions = useIngredientActionState({
+      ingredientOptions: [],
+      foodOptions: [],
+      summaries: [],
+      inventoryForm: emptyInventoryForm,
+      setInventoryForm: vi.fn(),
+      setInventoryAdvancedOpen: vi.fn(),
+      consumeForm: emptyConsumeForm,
+      shoppingForm: emptyShoppingForm,
+      setShoppingForm: vi.fn(),
+      editingShoppingItemId: null,
+      editingShoppingItemRowVersion: null,
+      inventoryActionIngredientId: foodExpiryGroup.id,
+      inventoryActionGroup: foodExpiryGroup,
+      selectedInventoryIngredient: null,
+      setSelectedIngredientId: vi.fn(),
+      closeOverlay,
+      setInventoryActionBusy: vi.fn(),
+      setInventoryActionError: vi.fn(),
+      setInventoryActionConflict: vi.fn(),
+      createInventory: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      upsertInventoryState: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      consumeInventory: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      disposeExpiredInventory: vi.fn(async () => {
+        throw new ApiError({
+          status: 409,
+          detail: '库存已变化',
+          path: '/api/inventory/dispose-expired',
+          payload: { detail: '库存已变化' },
+        });
+      }),
+      snoozeInventoryExpiryAlerts: vi.fn(async () => undefined),
+      correctInventoryExpiryDate: vi.fn(async () => undefined),
+      refreshInventoryActionGroup: vi.fn(async () => ({
+        expiryGroup: null,
+        lowStockGroup: {
+          kind: 'low_stock' as const,
+          id: 'low_stock:food:food-4th',
+          targetType: 'food' as const,
+          ingredientId: '',
+          ingredientName: '丁豆乳',
+          foodId: 'food-4th',
+          targetName: '丁豆乳',
+          availableQuantity: 0,
+          unit: '盒',
+          threshold: 2,
+          title: '丁豆乳库存不足',
+          detail: '当前 0 盒，低于提醒值 2 盒',
+          primaryAction: 'add_shopping' as const,
+        },
+      })),
+      createShoppingItem: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      updateShoppingItem: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      showNotice,
+      resolveErrorMessage: (reason, fallback) =>
+        reason instanceof Error && reason.message.trim() ? reason.message : fallback,
+    });
+    await actions.disposeSelectedInventoryBatches([
+      { inventory_item_id: 'inv-food-4th-1', expected_row_version: 2 },
+    ]);
+    expect(closeOverlay).toHaveBeenCalledTimes(1);
+    expect(showNotice).toHaveBeenCalledWith({
+      tone: 'success',
+      title: '库存已由家人处理',
+      message: '丁豆乳的过期批次已由家人处理，当前库存偏低仍需补货。',
     });
   });
 });

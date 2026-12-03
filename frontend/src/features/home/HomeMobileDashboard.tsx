@@ -5,7 +5,7 @@ import { DashboardIcon, ShellIcon } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { Badge, StateBlock } from '../../components/ui-kit';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
-import type { InventoryActionGroup } from '../inventory/inventoryActionModel';
+import { getActionGroupTargetType, type InventoryActionGroup } from '../inventory/inventoryActionModel';
 import {
   type DashboardPlanDay,
   type DashboardRecommendation,
@@ -200,6 +200,7 @@ export type HomeMobileDashboardProps = {
   onOpenActionGroup: (group: InventoryActionGroup) => void;
   onOpenIngredientsCatalog?: () => void;
   onOpenIngredientShopping: (ingredientId: string) => void;
+  onOpenFoodShopping?: (foodId: string) => void;
   onOpenIngredientCreate: () => void;
   onOpenIngredientPriority: () => void;
   onOpenShoppingIntake: () => void;
@@ -226,6 +227,10 @@ export function HomeMobileDashboard(props: HomeMobileDashboardProps) {
 
   function handleOpenInventoryAction(group: InventoryActionGroup) {
     if (group.kind === 'low_stock') {
+      if (getActionGroupTargetType(group) === 'food' && group.foodId) {
+        props.onOpenFoodShopping?.(group.foodId);
+        return;
+      }
       props.onOpenIngredientShopping(group.ingredientId);
       return;
     }

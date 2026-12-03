@@ -11,6 +11,7 @@ from app.ai.workflows.orchestrator.profiles import OrchestratorBudgetConfig, Orc
 
 
 DEFAULT_ORCHESTRATOR_BASE_TOOL_NAMES = {"skill.inject", "human.request_input"}
+ALLOWED_BASE_READ_TOOL_NAMES = frozenset({"kitchen.read_planning_snapshot"})
 
 
 @dataclass(slots=True)
@@ -74,7 +75,7 @@ class SkillInjectionManager:
             draft_types=list(manifest.draft_types),
             draft_contract={draft_type: dict(contract) for draft_type, contract in manifest.draft_contract.items()},
             tool_budget=dict(manifest.tool_budget),
-            completion_policy=manifest.completion_policy.to_catalog_record(),
+            completion_policy=manifest.completion_policy.to_record(),
             approval_policy=manifest.approval_policy,
         )
 
@@ -144,6 +145,8 @@ class SkillInjectionManager:
             max_business_skills_per_run=base_config.max_business_skills_per_run,
             max_total_tool_calls_per_run=max_total_tool_calls,
             max_same_read_tool_calls_per_run=max_same_read_calls,
+            soft_step_limit=base_config.soft_step_limit,
+            hard_step_limit=base_config.hard_step_limit,
         )
 
     def completion_policy_for(
@@ -172,8 +175,15 @@ class SkillInjectionManager:
         base_tool_names = set(capability_policy.base_tools)
         for name in sorted(self.allowed_tool_names(skill_keys, capability_policy)):
             definition = context.tool_executor.registry.get(name)
-            if name in base_tool_names and definition.side_effect != "control":
-                raise ValueError(f"Orchestrator base tools must be control tools: {name}")
+            if name in base_tool_names:
+                is_allowed_base_read = (
+                    name in ALLOWED_BASE_READ_TOOL_NAMES
+                    and definition.side_effect == "read"
+                    and not definition.output_types
+                    and not definition.draft_types
+                )
+                if definition.side_effect != "control" and not is_allowed_base_read:
+                    raise ValueError(f"Orchestrator base tools must be control or allowlisted read tools: {name}")
             if definition.side_effect == "write":
                 raise ValueError(f"Injected skills must not expose write tool: {name}")
             owner_keys = [
@@ -197,6 +207,7 @@ class SkillInjectionManager:
                     raise ValueError(f"Duplicate injected script tool: {definition.name}")
                 script_executors[definition.name] = executor
                 definitions.append(self._with_skill_completion_policy(definition, [key], capability_policy))
+        definitions.sort(key=lambda item: item.name)
         return definitions, script_executors
 
     def _with_skill_completion_policy(

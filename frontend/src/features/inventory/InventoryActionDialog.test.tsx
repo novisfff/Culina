@@ -160,23 +160,26 @@ function renderDialog(options: RenderOptions = {}) {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  act(() => {
-    root?.render(
-      <InventoryActionDialog
-        open
-        group={options.group ?? mixedGroup}
-        referenceDate={REFERENCE_DATE}
-        busy={options.busy ?? false}
-        errorMessage={options.errorMessage ?? null}
-        conflictState={options.conflictState ?? 'none'}
-        onClose={onClose}
-        onDispose={onDispose}
-        onSnooze={onSnooze}
-        onCorrectExpiry={onCorrectExpiry}
-      />,
-    );
-  });
-  return { onClose, onDispose, onSnooze, onCorrectExpiry, view: container };
+  const renderWith = (next: RenderOptions) => {
+    act(() => {
+      root?.render(
+        <InventoryActionDialog
+          open
+          group={next.group ?? options.group ?? mixedGroup}
+          referenceDate={REFERENCE_DATE}
+          busy={next.busy ?? options.busy ?? false}
+          errorMessage={next.errorMessage === undefined ? (options.errorMessage ?? null) : next.errorMessage}
+          conflictState={next.conflictState ?? options.conflictState ?? 'none'}
+          onClose={onClose}
+          onDispose={next.onDispose ?? onDispose}
+          onSnooze={next.onSnooze ?? onSnooze}
+          onCorrectExpiry={next.onCorrectExpiry ?? onCorrectExpiry}
+        />,
+      );
+    });
+  };
+  renderWith(options);
+  return { onClose, onDispose, onSnooze, onCorrectExpiry, view: container, rerender: renderWith };
 }
 
 function selectedIds(view: HTMLElement) {
@@ -435,7 +438,7 @@ describe('InventoryActionDialog', () => {
     expect(view.textContent).not.toContain('user-linran');
   });
 
-  it('keeps the dialog open and shows conflict/review-again state after ApiError 409', async () => {
+  it('clears selection on conflict/review-again and only submits explicitly re-selected batches', async () => {
     const onDispose = vi.fn(async () => {
       throw new ApiError({
         status: 409,
@@ -454,12 +457,25 @@ describe('InventoryActionDialog', () => {
     expect(view.textContent).toContain('家人刚刚改动了这批库存');
     expect(view.querySelector('.workspace-overlay-root')).not.toBeNull();
 
+    // Must start with zero batches checked so conflict recovery never silently widens disposal scope.
+    const checkboxes = Array.from(view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(checkboxes.length).toBeGreaterThanOrEqual(2);
+    expect(checkboxes.every((box) => !box.checked)).toBe(true);
+    const primaryBeforeSelect = Array.from(view.querySelectorAll<HTMLButtonElement>('button')).find((btn) =>
+      btn.textContent?.includes('丢弃所选库存'),
+    );
+    expect(primaryBeforeSelect?.disabled).toBe(true);
+
+    // Explicitly re-check only the first expired batch and submit.
+    await act(async () => {
+      checkboxes[0]!.click();
+    });
     clickButton(view, '丢弃所选库存');
     await act(async () => {
       clickButton(view, '确认丢弃');
     });
 
-    expect(onDispose).toHaveBeenCalled();
+    expect(onDispose).toHaveBeenCalledWith([{ inventory_item_id: 'expired-a', expected_row_version: 1 }]);
     expect(onClose).not.toHaveBeenCalled();
     expect(view.querySelector('.workspace-overlay-root')).not.toBeNull();
   });
@@ -528,6 +544,136 @@ describe('InventoryActionDialog', () => {
       disposeButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(container?.textContent).toContain('会把盐标记为没有库存');
+  });
+
+  it('renders food expiry group with 正在更新的成品 eyebrow and submits versioned food batches', async () => {
+    const foodGroup: ExpiryInventoryActionGroup = {
+      kind: 'expiry',
+      id: 'expiry:food:food-milk',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '巴氏鲜牛奶',
+      foodId: 'food-milk',
+      targetName: '巴氏鲜牛奶',
+      severity: 'expired',
+      batches: [
+        batch({
+          inventoryItemId: 'inv-food-milk-1',
+          rowVersion: 3,
+          daysLeft: -1,
+          expiryDate: '2026-07-10',
+          remainingQuantity: 2,
+          unit: '盒',
+          storageLocation: '冷藏',
+        }),
+      ],
+      expiredBatchCount: 1,
+      todayBatchCount: 0,
+      soonBatchCount: 0,
+      laterBatchCount: 0,
+      totalBatchCount: 1,
+      quantityLabels: ['2 盒'],
+      storageLocations: ['冷藏'],
+      earliestExpiryDate: '2026-07-10',
+      earliestDaysLeft: -1,
+      title: '巴氏鲜牛奶需要处理',
+      detail: '1 项库存已过期',
+      primaryAction: 'manage_expiry',
+      targetKind: 'inventory_item',
+    };
+    const onDispose = vi.fn(async () => undefined);
+    renderDialog({ group: foodGroup, onDispose });
+    expect(container?.textContent).toContain('正在更新的成品');
+    expect(container?.textContent).toContain('巴氏鲜牛奶');
+    const primary = container?.querySelector<HTMLButtonElement>('button.ui-form-actions-primary');
+    await act(async () => {
+      primary?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const confirm = container?.querySelector<HTMLButtonElement>('button.ui-form-actions-primary');
+    await act(async () => {
+      confirm?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onDispose).toHaveBeenCalledWith([{ inventory_item_id: 'inv-food-milk-1', expected_row_version: 3 }]);
+  });
+
+  it('preserves unchecked batches on ordinary background refresh and revokes confirmation when a selected batch version changes', async () => {
+    const makeTwoExpiredGroup = (versionA = 1, versionB = 1): ExpiryInventoryActionGroup => ({
+      kind: 'expiry',
+      id: 'expiry:food:food-yogurt',
+      targetType: 'food',
+      ingredientId: '',
+      ingredientName: '无糖酸奶',
+      foodId: 'food-yogurt',
+      targetName: '无糖酸奶',
+      severity: 'expired',
+      batches: [
+        batch({
+          inventoryItemId: 'expired-a',
+          rowVersion: versionA,
+          daysLeft: -2,
+          expiryDate: '2026-07-09',
+          remainingQuantity: 1,
+          unit: '盒',
+          storageLocation: '冷藏',
+        }),
+        batch({
+          inventoryItemId: 'expired-b',
+          rowVersion: versionB,
+          daysLeft: -1,
+          expiryDate: '2026-07-10',
+          remainingQuantity: 1,
+          unit: '盒',
+          storageLocation: '冷藏',
+        }),
+      ],
+      expiredBatchCount: 2,
+      todayBatchCount: 0,
+      soonBatchCount: 0,
+      laterBatchCount: 0,
+      totalBatchCount: 2,
+      quantityLabels: ['2 盒'],
+      storageLocations: ['冷藏'],
+      earliestExpiryDate: '2026-07-09',
+      earliestDaysLeft: -2,
+      title: '无糖酸奶需要处理',
+      detail: '2 项库存已过期',
+      primaryAction: 'manage_expiry',
+      targetKind: 'inventory_item',
+    });
+
+    const onDispose = vi.fn(async () => undefined);
+    const { view, rerender } = renderDialog({ group: makeTwoExpiredGroup(1, 1), onDispose });
+
+    // Uncheck batch B so only batch A remains selected.
+    const boxes = Array.from(view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(boxes.map((b) => b.checked)).toEqual([true, true]);
+    await act(async () => {
+      boxes[1]!.click();
+    });
+    expect(
+      Array.from(view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).map((b) => b.checked),
+    ).toEqual([true, false]);
+
+    // Simulate an ordinary background refetch creating a fresh group object with identical batch versions.
+    rerender({ group: makeTwoExpiredGroup(1, 1) });
+    expect(
+      Array.from(view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).map((b) => b.checked),
+    ).toEqual([true, false]);
+
+    // Submitting must only include batch A, never silently re-selecting batch B.
+    clickButton(view, '丢弃所选库存');
+    await act(async () => {
+      clickButton(view, '确认丢弃');
+    });
+    expect(onDispose).toHaveBeenCalledTimes(1);
+    expect(onDispose).toHaveBeenCalledWith([{ inventory_item_id: 'expired-a', expected_row_version: 1 }]);
+
+    // Now test selected-batch mutation during confirmation: revokes confirm, drops mutated A, keeps B unchecked.
+    rerender({ group: makeTwoExpiredGroup(2, 1) });
+    expect(view.textContent).toContain('所选批次刚刚有更新');
+    expect(
+      Array.from(view.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).map((b) => b.checked),
+    ).toEqual([false, false]);
   });
 
 });

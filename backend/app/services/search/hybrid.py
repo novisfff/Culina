@@ -396,6 +396,7 @@ def hybrid_search(
     scopes: list[str],
     limit: int,
     offset: int,
+    allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
     embedding_client: EmbeddingClient | None = None,
     vector_store: VectorStore | None = None,
     rerank_client: RerankClient | None = None,
@@ -466,6 +467,7 @@ def hybrid_search(
         query=recall_query,
         scopes=scopes,
         limit=keyword_limit,
+        allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
     )
     exact_duration_ms = (perf_counter() - exact_started_at) * 1000
     semantic_future: Future[list[VectorSearchHit]] | None = None
@@ -518,6 +520,7 @@ def hybrid_search(
         query=recall_query,
         scopes=scopes,
         limit=keyword_limit,
+        allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
     )
     keyword_duration_ms = (perf_counter() - keyword_started_at) * 1000
 
@@ -584,6 +587,12 @@ def hybrid_search(
         if search_request_id is not None
         else None
     )
+    if allowed_entity_ids_by_scope is not None:
+        semantic_hits = [
+            hit
+            for hit in semantic_hits
+            if hit.entity_id in (allowed_entity_ids_by_scope.get(hit.entity_type) or ())
+        ]
     merge_started_at = perf_counter()
     local_results, documents_by_key, diagnostics = _merge_and_rank_hits(
         db,
@@ -1315,18 +1324,32 @@ def _load_food_business_signals(
                 )
             except UnitConversionError:
                 continue
+    from app.services.food_inventory import load_food_stock_summaries
+
+    stock_summaries = load_food_stock_summaries(
+        db,
+        family_id=family_id,
+        foods=foods,
+        today=today,
+    )
     signals = {}
     for food in foods:
         last_used = last_used_by_food_id.get(food.id)
         days_since_used = (today - last_used).days if last_used is not None else None
         availability = recipe_availability_by_id.get(food.recipe.id, {}).get("availability") if food.recipe is not None else None
+        stock_summary = stock_summaries.get(food.id)
+        effective_expiry = (
+            stock_summary.earliest_expiry_date
+            if stock_summary is not None and stock_summary.has_batches
+            else None
+        )
         signals[("food", food.id)] = SearchBusinessSignals(
             availability=str(availability) if availability else None,
             days_since_used=days_since_used,
             never_used=days_since_used is None,
             target_meal_type=target_meal_type,
-            inventory_available=_food_inventory_available(food),
-            days_until_expiry=(food.expiry_date - today).days if food.expiry_date is not None else None,
+            inventory_available=_food_inventory_available(food, stock_summary=stock_summary),
+            days_until_expiry=(effective_expiry - today).days if effective_expiry is not None else None,
         )
     return signals
 
@@ -1420,13 +1443,13 @@ def _has_low_stock_item(ingredient: Ingredient, items: list[InventoryItem]) -> b
     return False
 
 
-def _food_inventory_available(food: Food) -> bool | None:
+def _food_inventory_available(food: Food, *, stock_summary=None) -> bool | None:
     food_type = food.type.value if hasattr(food.type, "value") else str(food.type)
     if food_type not in {FoodType.READY_MADE.value, FoodType.INSTANT.value, FoodType.PACKAGED.value}:
         return None
-    if food.stock_quantity is None:
-        return None
-    return food.stock_quantity > 0
+    if stock_summary is not None and stock_summary.has_batches:
+        return stock_summary.usable_quantity > 0
+    return None
 
 
 def _target_meal_type_from_logged_types(logged_today: set[str]) -> str:

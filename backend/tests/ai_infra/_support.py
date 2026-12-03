@@ -40,7 +40,11 @@ from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registr
 from app.ai.tools.draft_validation import normalize_inventory_operation_draft
 from app.ai.workspace_service import AIApplicationService
 from app.ai.workflows.checkpoint import SQLAlchemyCheckpointSaver
-from app.ai.workflows.orchestrator import SkillInjectionManager, WorkspaceOrchestratorAgent
+from app.ai.workflows.orchestrator import ContextAssembler, SkillInjectionManager, WorkspaceOrchestratorAgent
+from app.ai.workflows.orchestrator.context_assembler import (
+    extract_current_user_text,
+    parse_runtime_context,
+)
 from app.ai.workflows.runner import WorkspaceGraphRunner
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.deps import get_current_auth
@@ -230,6 +234,16 @@ def configure_family_image_generation(
     db.flush()
 
 
+def decode_provider_user_payload(user: Any) -> dict[str, Any]:
+    """Decode structured test view from ContextAssembler's native multi-turn ProviderUserInput."""
+    payload = dict(parse_runtime_context(user))
+    if "currentMessage" not in payload:
+        payload["currentMessage"] = extract_current_user_text(user)
+    if isinstance(user, ProviderUserInput) and user.messages and "conversation" not in payload:
+        payload["conversation"] = [dict(message) for message in user.messages[:-1]]
+    return payload
+
+
 def prompt_contract_metadata(system_prompt: str) -> dict[str, Any]:
     marker = "Prompt contract metadata:\n"
     if marker not in system_prompt:
@@ -249,7 +263,7 @@ class FakeChatProvider(BaseChatProvider):
 
     def generate(self, *, system: str, user: str) -> ChatProviderResult:
         if "餐食计划 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             message = str(payload.get("currentMessage") or "")
             artifacts = [
                 artifact
@@ -321,7 +335,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
             )
         if "购物清单 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             artifacts = payload.get("availableArtifacts", [])
             plans = [artifact for artifact in artifacts if artifact.get("type") == "meal_plan"]
             source_id = plans[-1]["id"] if plans else None
@@ -347,7 +361,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
             )
         if "餐食记录 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             message = str(payload.get("currentMessage") or "")
             foods = payload.get("foods", [])
             matched = next((food for food in foods if food.get("name") and food["name"] in message), None)
@@ -391,7 +405,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
             )
         if "食物资料 Skill" in system:
-            payload = json.loads(user)
+            payload = decode_provider_user_payload(user)
             message = str(payload.get("currentMessage") or "")
             foods = payload.get("foods", [])
             name = message
@@ -419,9 +433,8 @@ class FakeChatProvider(BaseChatProvider):
                             "price": None,
                             "rating": None,
                             "repurchase": None,
-                            "expiry_date": None,
-                            "stock_quantity": None,
-                            "stock_unit": "",
+                            "default_unit": "",
+                            "default_storage": "",
                             "favorite": False,
                             "recipe_id": None,
                         },
@@ -449,9 +462,8 @@ class FakeChatProvider(BaseChatProvider):
                         "price": None,
                         "rating": None,
                         "repurchase": None,
-                        "expiry_date": None,
-                        "stock_quantity": None,
-                        "stock_unit": "",
+                        "default_unit": "",
+                        "default_storage": "",
                         "favorite": False,
                         "recipe_id": matched.get("recipeId") if matched else None,
                     },
@@ -486,7 +498,7 @@ class FakeChatProvider(BaseChatProvider):
                 model=self.model_name,
                 tool_calls=[{"name": "recipe.create_draft", "args": {"draft": draft}, "output": output}],
             )
-        payload = json.loads(user)
+        payload = decode_provider_user_payload(user)
         message = str(payload.get("currentMessage") or "")
         quick_task = payload.get("quickTask")
         tool_names: list[str] = []
@@ -752,9 +764,8 @@ class FakeChatProvider(BaseChatProvider):
                 "price": None,
                 "rating": None,
                 "repurchase": None,
-                "expiry_date": None,
-                "stock_quantity": None,
-                "stock_unit": "",
+                "default_unit": "",
+                "default_storage": "",
                 "favorite": False,
                 "recipe_id": matched.get("recipeId") if matched else None,
             }
@@ -1133,7 +1144,7 @@ class CapturingGeneralChatProvider(BaseChatProvider):
         raise AssertionError("general chat should use stream_generate")
 
     def stream_generate(self, *, system: str, user: str):
-        self.general_payloads.append(json.loads(user))
+        self.general_payloads.append(decode_provider_user_payload(user))
         yield "收到，我会接着前文回答。"
 
     def generate_with_tools(
@@ -1175,7 +1186,7 @@ class CapturingToolSubjectProvider(FakeChatProvider):
         message_handler=None,
         max_rounds: int = 8,
     ) -> ChatProviderResult:
-        self.tool_payloads.append(json.loads(user))
+        self.tool_payloads.append(decode_provider_user_payload(user))
         return super().generate_with_tools(
             system=system,
             user=user,
@@ -1703,7 +1714,7 @@ class AIEvalContext:
         "app.ai.tools.catalog.meal_ideas.today_for_family",
         "app.ai.tools.catalog.meal_plan.today_for_family",
         "app.ai.tools.catalog.recipe.today_for_family",
-        "app.ai.tools.draft_validation.today_for_family",
+        "app.services.ai_contracts.draft_validation.today_for_family",
         "app.services.ai_operations.experience.today_for_family",
         "app.services.ai_operations.inventory.today_for_family",
         "app.services.ai_operations.recipe_cook.today_for_family",
@@ -1799,8 +1810,8 @@ class AIEvalContext:
                 flavor_tags=[],
                 scene="晚餐",
                 notes="",
-                stock_quantity=Decimal("2"),
-                stock_unit="袋",
+                default_unit="袋",
+                default_storage="冷冻",
                 created_by=self.owner.user.id,
                 updated_by=self.owner.user.id,
             )
@@ -1813,8 +1824,8 @@ class AIEvalContext:
                 flavor_tags=[],
                 scene="",
                 notes="",
-                stock_quantity=Decimal("0"),
-                stock_unit="盒",
+                default_unit="盒",
+                default_storage="冷藏",
                 created_by=self.owner.user.id,
                 updated_by=self.owner.user.id,
             )
@@ -1999,8 +2010,10 @@ class AIEvalContext:
             db.add_all([
                 InventoryItem(id="inventory-egg-eval", family_id=self.owner.family.id, ingredient_id=egg.id, quantity=Decimal("4"), consumed_quantity=Decimal("0"), unit="个", status=InventoryStatus.FRESH, purchase_date=self.EVAL_TODAY, storage_location="冷藏", low_stock_threshold=Decimal("5")),
                 InventoryItem(id="inventory-salmon-eval", family_id=self.owner.family.id, ingredient_id=salmon.id, quantity=Decimal("1"), consumed_quantity=Decimal("0"), unit="块", status=InventoryStatus.FRESH, purchase_date=self.EVAL_TODAY, storage_location="冷藏"),
+                InventoryItem(id="inventory-dumpling-eval", family_id=self.owner.family.id, target_type="food", ingredient_id=None, food_id=dumpling.id, quantity=Decimal("2"), consumed_quantity=Decimal("0"), disposed_quantity=Decimal("0"), unit="袋", entered_quantity=Decimal("2"), entered_unit="袋", status=InventoryStatus.FRESH, purchase_date=self.EVAL_TODAY, storage_location="冷冻"),
                 RecipeIngredient(id="recipe-eval-tomato", recipe_id=recipe.id, ingredient_id="ingredient-tomato", ingredient_name="番茄", quantity=Decimal("2"), unit="个", note="", sort_order=0),
                 RecipeIngredient(id="recipe-eval-egg", recipe_id=recipe.id, ingredient_id=egg.id, ingredient_name="鸡蛋", quantity=Decimal("2"), unit="个", note="", sort_order=1),
+                FoodPlanItem(id="plan-eval-yesterday-dinner", family_id=self.owner.family.id, food_id="food-tomato", plan_date=self.EVAL_TODAY - timedelta(days=1), meal_type=MealType.DINNER, status="planned"),
             ])
             db.commit()
             self.aliases = {
@@ -2109,10 +2122,15 @@ class AIEvalContext:
             "inventory.read_expiring_items": {"days": 7},
             "ingredient.search": {"query": "番茄", "limit": 10},
             "ingredient.resolve_candidates": {"items": [{"clientKey": "tomato", "name": "番茄"}], "limitPerItem": 5},
-            "food.search": {"query": "速冻饺子", "limit": 10},
+            "food.search": {"query": "番茄" if case.id == "meal.log_linked_to_plan" else "速冻饺子", "limit": 10},
             "recipe.read_by_id": {"id": subject.get("recipeId") or self.aliases["tomato_egg_recipe"]},
             "food.read_by_id": {"id": subject.get("foodId") or self.aliases["dumpling"]},
             "meal_log.read_by_id": {"id": subject.get("mealLogId") or self.aliases["meal_log"]},
+            "meal_plan.read_existing": {
+                "planDate": (self.EVAL_TODAY - timedelta(days=1)).isoformat() if case.id == "meal.log_linked_to_plan" else today,
+                "mealType": "dinner",
+                "limit": 10,
+            },
             "ingredient.read_by_id": {"id": subject.get("ingredientId") or self.aliases["tomato"]},
             "recipe.preview_cook": {"recipeId": subject.get("recipeId") or self.aliases["tomato_egg_recipe"], "servings": 2},
             "human.request_input": {"question": "请选择具体食物", "inputMode": "choice", "options": [{"id": self.aliases["dumpling"], "label": "速冻饺子"}], "required": True},
@@ -2709,17 +2727,23 @@ class AIEvalContext:
                 }
                 if deduct_stock:
                     food_entry.update({"stockQuantity": "1", "stockUnit": "袋"})
-                payload = {
-                    "draft": {
-                        "draftType": "meal_log",
-                        "schemaVersion": "meal_log.v1",
-                        "date": today,
-                        "mealType": "dinner",
-                        "participantUserIds": [self.owner.user.id],
-                        "foods": [food_entry],
-                        "notes": "评估",
-                    }
+                meal_draft: dict[str, Any] = {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log.v1",
+                    "date": (self.EVAL_TODAY - timedelta(days=1)).isoformat() if case.id == "meal.log_linked_to_plan" else today,
+                    "mealType": "dinner",
+                    "participantUserIds": [self.owner.user.id],
+                    "foods": [food_entry],
+                    "notes": "评估",
                 }
+                if case.id == "meal.log_linked_to_plan":
+                    with self.owner.SessionLocal() as db:
+                        plan_item = db.get(FoodPlanItem, "plan-eval-yesterday-dinner")
+                    if plan_item is None:
+                        raise AssertionError(f"{case.id}: yesterday plan fixture is missing")
+                    meal_draft["planItemId"] = plan_item.id
+                    meal_draft["expectedPlanItemRowVersion"] = int(plan_item.row_version)
+                payload = {"draft": meal_draft}
         elif name == "food_profile.create_draft":
             if case.id in {"food.favorite_explicit", "food.favorite_inferred"}:
                 food_id = str(subject.get("foodId") or self.aliases["tomato_egg_food"])
@@ -2737,9 +2761,10 @@ class AIEvalContext:
                         "payload": {"favorite": True},
                     }
                 }
-            elif case.id == "shopping.complete_to_food_stock":
+            elif case.id == "food.profile_defaults_update":
+                food_id = str(subject.get("foodId") or self.aliases["dumpling"])
                 with self.owner.SessionLocal() as db:
-                    food = db.get(Food, self.aliases["dumpling"])
+                    food = db.get(Food, food_id)
                 if food is None:
                     raise AssertionError(f"{case.id}: food fixture is missing")
                 payload = {
@@ -2753,8 +2778,9 @@ class AIEvalContext:
                             "name": food.name,
                             "type": food.type.value if hasattr(food.type, "value") else str(food.type),
                             "category": food.category,
-                            "stock_quantity": float(Decimal(str(food.stock_quantity or 0)) + Decimal("1")),
-                            "stock_unit": "袋",
+                            "default_unit": "袋",
+                            "default_storage": "冷冻",
+                            "default_low_stock_threshold": 2,
                         },
                     }
                 }
@@ -2767,23 +2793,41 @@ class AIEvalContext:
         elif name == "ui.propose_actions":
             return {"surface": "recipe_cook_page", "recipeId": self.aliases["tomato_egg_recipe"], "actions": [{"type": "go_next_step"}]}
         elif name == "inventory.create_operation_draft":
-            payload = {
-                "draft": {
-                    "draftType": "inventory_operation",
-                    "schemaVersion": "inventory_operation.v1",
-                    "operations": [
-                        {
-                            "action": "dispose",
-                            "ingredientId": self.aliases["tomato"],
-                            "ingredientName": "番茄",
-                            "inventoryItemId": self.aliases.get("tomato_inventory", "inventory-tomato"),
-                            "quantity": 1,
-                            "unit": "个",
-                            "reason": "评估销毁",
-                        }
-                    ],
+            if case.id == "inventory.food_consume_stock":
+                payload = {
+                    "draft": {
+                        "draftType": "inventory_operation",
+                        "schemaVersion": "inventory_operation.v1",
+                        "operations": [
+                            {
+                                "action": "consume",
+                                "targetType": "food",
+                                "foodId": self.aliases["dumpling"],
+                                "quantity": 1,
+                                "unit": "袋",
+                                "reason": "评估成品消耗",
+                            }
+                        ],
+                    }
                 }
-            }
+            else:
+                payload = {
+                    "draft": {
+                        "draftType": "inventory_operation",
+                        "schemaVersion": "inventory_operation.v1",
+                        "operations": [
+                            {
+                                "action": "dispose",
+                                "ingredientId": self.aliases["tomato"],
+                                "ingredientName": "番茄",
+                                "inventoryItemId": self.aliases.get("tomato_inventory", "inventory-tomato"),
+                                "quantity": 1,
+                                "unit": "个",
+                                "reason": "评估销毁",
+                            }
+                        ],
+                    }
+                }
         else:
             raise AssertionError(f"missing eval arguments for {case.id}: {name}")
         if case.id in {
@@ -3074,3 +3118,181 @@ class AIEvalContext:
             ),
             errorCode=error_code,
         )
+
+
+def _serialize_test_wire_value(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _serialize_test_wire_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_serialize_test_wire_value(item) for item in value]
+    if hasattr(value, "model_dump"):
+        try:
+            return _serialize_test_wire_value(value.model_dump())
+        except Exception:
+            pass
+    if hasattr(value, "__dict__") and not isinstance(value, (str, bytes, bytearray)):
+        return {
+            key: _serialize_test_wire_value(item)
+            for key, item in vars(value).items()
+            if not key.startswith("_")
+        }
+    return value
+
+
+class CallableProviderTransport:
+    """In-memory `ProviderTransport` test double for chat & responses unit tests."""
+
+    def __init__(self, handler, *, append_done: bool = True) -> None:
+        self._handler = handler
+        self._append_done = append_done
+        self.requests: list[dict] = []
+
+    def request(self, method: str, url: str, *, headers: dict[str, str], json: object | None = None):
+        from app.services.family_model_settings.transport import ProviderResponse
+
+        del method, url, headers
+        payload = dict(json) if isinstance(json, dict) else {}
+        self.requests.append(payload)
+        result = self._handler(payload)
+        return ProviderResponse(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            content=json_lib.dumps(
+                _serialize_test_wire_value(result),
+                ensure_ascii=False,
+                default=str,
+            ).encode("utf-8"),
+        )
+
+    def stream_request(self, method: str, url: str, *, headers: dict[str, str], json: object | None = None):
+        from contextlib import contextmanager
+        from app.services.family_model_settings.streaming import ProviderStreamResponse
+
+        del method, url, headers
+        payload = dict(json) if isinstance(json, dict) else {}
+        self.requests.append(payload)
+        items = list(self._handler(payload))
+        chunks = [
+            f"data: {json_lib.dumps(_serialize_test_wire_value(item), ensure_ascii=False, default=str)}\n\n".encode("utf-8")
+            for item in items
+        ]
+        if self._append_done:
+            chunks.append(b"data: [DONE]\n\n")
+
+        @contextmanager
+        def _cm():
+            yield ProviderStreamResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                chunks=iter([b"".join(chunks)]),
+                max_bytes=4 * 1024 * 1024,
+                abort=lambda: None,
+            )
+
+        return _cm()
+
+
+json_lib = json
+
+
+def _test_llm_binding(
+    *,
+    model_name: str,
+    supports_vision: bool = False,
+    prompt_cache_enabled: bool = True,
+    max_output_tokens: int = 1024,
+    runtime_protocol: str = "chat",
+):
+    from app.services.family_model_settings.types import (
+        ResolvedCapabilityBinding,
+        ResolvedProviderEndpoint,
+    )
+
+    return ResolvedCapabilityBinding(
+        family_id="family-test",
+        config_revision_id="rev-test",
+        provider_profile_id="prof-test",
+        provider_profile_version_id="pver-test",
+        adapter_kind="openai_compatible_http",
+        auth_mode="no_auth",
+        endpoint=ResolvedProviderEndpoint(
+            normalized_url="https://provider.example/v1",
+            scheme="https",
+            host="provider.example",
+            port=443,
+            base_path="/v1",
+            resolved_addresses=("93.184.216.34",),
+            private_target=False,
+        ),
+        websocket_endpoint=None,
+        requested_model=model_name,
+        billing_model=model_name,
+        capability="llm",
+        variant_key="primary",
+        billing_scheme_key="llm-split-v1",
+        options={
+            "supports_vision": supports_vision,
+            "prompt_cache_enabled": prompt_cache_enabled,
+            "max_output_tokens": max_output_tokens,
+            "runtime_protocol": runtime_protocol,
+        },
+    )
+
+
+def _test_no_auth_credential(binding, secret_version_id):
+    from app.services.family_model_settings.types import DispatchCredential
+
+    return DispatchCredential(
+        family_id=binding.family_id,
+        provider_profile_id=binding.provider_profile_id,
+        secret_version_id=secret_version_id,
+        api_key=None,
+    )
+
+
+def make_transport_chat_provider(
+    handler,
+    *,
+    model_name: str = "compatible-model",
+    supports_vision: bool = False,
+    prompt_cache_enabled: bool = True,
+    max_output_tokens: int = 1024,
+):
+    transport = CallableProviderTransport(handler, append_done=True)
+    provider = OpenAICompatibleChatProvider(
+        binding=_test_llm_binding(
+            model_name=model_name,
+            supports_vision=supports_vision,
+            prompt_cache_enabled=prompt_cache_enabled,
+            max_output_tokens=max_output_tokens,
+            runtime_protocol="chat",
+        ),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_test_no_auth_credential,
+    )
+    return provider, transport
+
+
+def make_transport_responses_provider(
+    handler,
+    *,
+    model_name: str = "gpt-5-mini",
+    supports_vision: bool = False,
+    prompt_cache_enabled: bool = True,
+    max_output_tokens: int = 1024,
+):
+    from app.ai.runtime.openai_responses import OpenAIResponsesChatProvider
+
+    transport = CallableProviderTransport(handler, append_done=False)
+    provider = OpenAIResponsesChatProvider(
+        binding=_test_llm_binding(
+            model_name=model_name,
+            supports_vision=supports_vision,
+            prompt_cache_enabled=prompt_cache_enabled,
+            max_output_tokens=max_output_tokens,
+            runtime_protocol="responses",
+        ),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_test_no_auth_credential,
+    )
+    return provider, transport

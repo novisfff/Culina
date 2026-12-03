@@ -40,7 +40,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     recordMeal, loadMealCandidates, showNextDesktopRecommendations, showNextMobileRecommendation,
     startRecommendedRecipe, setSelectedDashboardPlanDate, openHomePlanAddDialog,
     openHomePlanAddEmptyDialog, openHomePlanDetail, handleOpenActionGroup,
-    openIngredientsCatalog, openIngredientShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake,
+    openIngredientsCatalog, openIngredientShopping, openFoodShopping, openIngredientCreate, openIngredientPriority, openShoppingIntake,
     openFamilyActivity, openFoodPlanWeek, retryHomeHighlights, retryHomeRecommendations, retryHomeFoodPlan, openReconciliation,
     foodPlanWeekNavigation, startRecipeCook, startCookWithFood, setCookResumePromptOpen, cookResumePromptOpen,
     user, membership, family, familyQuery, familyQueryError, currentUser, familyHeroImageUrl, familyStatCards,
@@ -113,6 +113,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onOpenActionGroup={handleOpenActionGroup}
             onOpenIngredientsCatalog={openIngredientsCatalog}
             onOpenIngredientShopping={openIngredientShopping}
+            onOpenFoodShopping={openFoodShopping}
             onOpenIngredientCreate={openIngredientCreate}
             onOpenIngredientPriority={openIngredientPriority}
             onOpenShoppingIntake={() => openShoppingIntake()}
@@ -355,6 +356,10 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             <AppIngredientWorkspaceRoute
               ingredients={ingredients}
               foods={foods}
+              foodsReadError={Boolean(foodsQuery?.isError && foodsQuery?.data === undefined)}
+              onRetryFoodsRead={() => {
+                void foodsQuery?.refetch();
+              }}
               inventoryItems={inventoryItems}
               inventoryStates={inventoryStates}
               shoppingItems={shoppingItems}

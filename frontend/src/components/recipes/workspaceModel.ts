@@ -16,6 +16,7 @@ import type {
 } from '../../api/types/meal';
 import { getIngredientAvailableQuantityInDefault, convertQuantityToDefaultUnit } from '../../lib/ingredientUnits';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
+import { isIngredientInventoryItem } from '../../features/inventory/inventoryActionModel';
 import { addDateKeyDays, daysBetweenDateKeys, getWeekRange, parseDateKey, todayKey } from '../../lib/date';
 
 export type RecipeWorkspaceView = 'library' | 'cookable' | 'detail' | 'create' | 'edit' | 'cook';
@@ -174,7 +175,7 @@ function buildIngredientAvailability(
       const hasPresence = presenceState
         ? presenceState.availability_level !== 'absent' && (!presenceState.expiry_date || presenceState.expiry_date >= today)
         : inventoryItems.some((inventory) => {
-            if (inventory.ingredient_id !== ingredient.id) {
+            if (!isIngredientInventoryItem(inventory) || inventory.ingredient_id !== ingredient.id) {
               return false;
             }
             if (inventory.expiry_date && inventory.expiry_date < today) {
@@ -197,7 +198,7 @@ function buildIngredientAvailability(
     const requiredInDefault = convertQuantityToDefaultUnit(ingredient, item.quantity, item.unit);
     const availableInDefault = getIngredientAvailableQuantityInDefault(
       ingredient,
-      inventoryItems.filter((inventory) => inventory.ingredient_id === ingredient.id),
+      inventoryItems.filter((inventory) => isIngredientInventoryItem(inventory) && inventory.ingredient_id === ingredient.id),
       { excludeExpiredAt: todayKey() }
     );
     if (requiredInDefault === null) {

@@ -4,7 +4,11 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.ai.tools.draft_validation import normalize_recipe_cook_draft, normalize_recipe_draft_for_tools
+from app.services.ai_contracts.attachments import validate_submitted_attachment_subset
+from app.services.ai_contracts.draft_validation import (
+    normalize_recipe_cook_draft,
+    normalize_recipe_draft_for_tools,
+)
 from app.core.enums import ActivityHighlightKind
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.activity import ActivityHighlight
@@ -23,7 +27,6 @@ from app.services.ai_operations.registry_types import (
 )
 from app.services.serializers import serialize_recipe
 from app.services.ai_operations.draft_specs.common import _base_config, _spec, _validate_single_target_operation_value
-from app.ai.workflows.runner_support.attachments import validate_submitted_attachment_subset
 
 
 RECIPE_COOK_APPROVAL_PROTECTED_FIELDS = (

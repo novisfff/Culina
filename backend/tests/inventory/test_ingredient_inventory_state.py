@@ -260,8 +260,8 @@ def test_versioned_entities_default_row_version_to_one(db: Session) -> None:
         scene="",
         notes="",
         routine_note="",
-        stock_unit="份",
-        storage_location="冷藏",
+        default_unit="份",
+        default_storage="冷藏",
     )
     shopping = ShoppingListItem(
         id="shopping-1",
@@ -295,9 +295,6 @@ def test_versioned_entities_default_row_version_to_one(db: Session) -> None:
     assert item.last_confirmed_at is None
     assert item.last_confirmed_by is None
     assert item.last_confirmation_source is None
-    assert food.inventory_last_confirmed_at is None
-    assert food.inventory_last_confirmed_by is None
-    assert food.inventory_confirmation_source is None
 
 
 def test_activity_action_includes_revert() -> None:
