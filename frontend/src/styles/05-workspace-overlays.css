@@ -2027,6 +2027,27 @@
   object-fit: cover;
 }
 
+.recipe-shopping-media .media-placeholder svg {
+  width: 34px;
+  height: 34px;
+  max-width: none;
+  max-height: none;
+}
+
+.recipe-shopping-candidate-media .media-placeholder svg {
+  width: 26px;
+  height: 26px;
+  max-width: none;
+  max-height: none;
+}
+
+.recipe-shopping-custom-section .ui-searchable-resource-select-option-media .media-placeholder svg {
+  width: 24px;
+  height: 24px;
+  max-width: none;
+  max-height: none;
+}
+
 .recipe-shopping-draft-main {
   display: grid;
   gap: 8px;
@@ -2235,22 +2256,22 @@
   border-radius: var(--radius-xs);
 }
 
-.recipe-shopping-candidate-row strong,
-.recipe-shopping-candidate-row span {
+.recipe-shopping-candidate-row > div:nth-child(2) > strong,
+.recipe-shopping-candidate-row > div:nth-child(2) > span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.recipe-shopping-candidate-row strong {
+.recipe-shopping-candidate-row > div:nth-child(2) > strong {
   color: var(--text);
   font-size: var(--text-body);
   font-weight: 700;
   line-height: 1.35;
 }
 
-.recipe-shopping-candidate-row span {
+.recipe-shopping-candidate-row > div:nth-child(2) > span {
   margin-top: 2px;
   color: var(--text-soft);
   font-size: var(--text-xs);
