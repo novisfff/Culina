@@ -1,17 +1,31 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { invalidateAfterShoppingChanged } from '../../api/cacheInvalidation';
+import { isApiError } from '../../api/request';
 
 export function useShoppingMutations() {
   const queryClient = useQueryClient();
-  const createShoppingMutation = useMutation({ mutationFn: api.createShoppingItem, onSuccess: async () => invalidateAfterShoppingChanged(queryClient) });
+  const refreshShopping = async () => invalidateAfterShoppingChanged(queryClient);
+  const refreshOnConflict = async (reason: unknown) => {
+    if (isApiError(reason) && reason.status === 409) {
+      await invalidateAfterShoppingChanged(queryClient);
+    }
+  };
+  const createShoppingMutation = useMutation({
+    mutationFn: api.createShoppingItem,
+    onSuccess: refreshShopping,
+  });
   const updateShoppingMutation = useMutation({
     mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.updateShoppingItem>[1] }) => api.updateShoppingItem(itemId, payload),
-    onSuccess: async () => invalidateAfterShoppingChanged(queryClient),
+    retry: false,
+    onSuccess: refreshShopping,
+    onError: refreshOnConflict,
   });
   const deleteShoppingMutation = useMutation({
     mutationFn: ({ itemId, expectedRowVersion }: { itemId: string; expectedRowVersion: number }) => api.deleteShoppingItem(itemId, expectedRowVersion),
-    onSuccess: async () => invalidateAfterShoppingChanged(queryClient),
+    retry: false,
+    onSuccess: refreshShopping,
+    onError: refreshOnConflict,
   });
   return { createShoppingMutation, updateShoppingMutation, deleteShoppingMutation };
 }

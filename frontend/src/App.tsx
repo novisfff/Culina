@@ -104,7 +104,12 @@ function App() {
       : null;
   const [cookResumePromptOpen, setCookResumePromptOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
-  const aiImageJobMonitor = useAiImageJobMonitor(workspaceQueriesAuthenticated, { onNotice: showNotice });
+  const aiImageJobMonitor = useAiImageJobMonitor(workspaceQueriesAuthenticated, {
+    onNotice: showNotice,
+    sessionScope: user?.id || membership?.family_id
+      ? { userId: user?.id ?? null, familyId: membership?.family_id ?? null }
+      : null,
+  });
   useAppNavigationEffects({
     primaryTab: navigation.state.primaryTab,
     eatBaseView: navigation.state.eat.baseView,
@@ -115,6 +120,7 @@ function App() {
     navigationState: navigation.state,
     isAuthenticated: workspaceQueriesAuthenticated,
     isOwner: membership?.role === 'Owner',
+    familyId: membership?.family_id ?? null,
     foodPlanWeekRange,
     homeOverlayNeeds: {
       needsRecipes: homeDashboardOverlayNeeds.needsRecipes || homePlanOverlayNeedsRecipes,
@@ -289,6 +295,7 @@ function App() {
   const mealRecordResultState = useMealRecordResultState({
     activeOperations: activeMealRecordOperations,
     foods,
+    sessionScopeKey: sessionBootKey,
     revertOperation: (operationId) => revertMealRecordMutation.mutateAsync(operationId),
     rateMeal: (mealLogId, payload) =>
       updateMealMutation.mutateAsync({ mealLogId, payload }),

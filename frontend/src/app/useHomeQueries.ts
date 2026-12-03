@@ -1,11 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 
-export function useHomeQueries({ isAuthenticated, enabled }: { isAuthenticated: boolean; enabled: boolean }) {
+export function useHomeQueries({
+  isAuthenticated,
+  enabled,
+  familyId,
+}: {
+  isAuthenticated: boolean;
+  enabled: boolean;
+  familyId?: string | null;
+}) {
+  const familyScope = useFamilyIdScope(familyId);
   return {
     activeMealRecordOperationsQuery: useQuery({
-      queryKey: queryKeys.mealRecordOperations(true),
+      queryKey: scopeFamilyQueryKey(familyScope, queryKeys.mealRecordOperations(true)),
       queryFn: () => api.getActiveMealRecordOperations(true),
       enabled: isAuthenticated && enabled,
     }),

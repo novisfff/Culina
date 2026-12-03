@@ -662,4 +662,144 @@ describe('useMealRecordResultState', () => {
     expect(result.current.result?.rowVersion).toBe(4);
     expect(result.current.result?.foods[0]?.cover?.id).toBe('cover-1');
   });
+
+  it('clears immediate, dismissed, and blocked state when sessionScopeKey changes or clears', async () => {
+    const revertOperation = vi.fn(async () => {
+      throw new ApiError({
+        status: 409,
+        detail: '餐食记录已变化，无法撤销',
+        path: '/api/meal-logs/record-operations/op-1/revert',
+        payload: { detail: '餐食记录已变化，无法撤销' },
+      });
+    });
+
+    const { result, rerender } = renderHook(
+      ({ scopeKey, activeOperations }: { scopeKey: string | null; activeOperations: MealLogRecordOperationSummary[] }) =>
+        useMealRecordResultState({
+          activeOperations,
+          revertOperation,
+          sessionScopeKey: scopeKey,
+        }),
+      {
+        initialProps: {
+          scopeKey: 'user-a:family-a' as string | null,
+          activeOperations: [] as MealLogRecordOperationSummary[],
+        },
+      },
+    );
+
+    act(() => {
+      result.current.publishRecordResult(recordResponse());
+    });
+    await act(async () => {
+      await result.current.revert();
+    });
+    expect(result.current.result?.operationId).toBe('op-1');
+    expect(result.current.result?.canRevert).toBe(false);
+    expect(result.current.revertError).toBe('餐食记录已变化，无法撤销');
+
+    // Switching to another user/family wipes immediate result, error, and blocked state.
+    rerender({
+      scopeKey: 'user-b:family-b',
+      activeOperations: [summary({ id: 'op-1', can_revert: true })],
+    });
+    expect(result.current.revertError).toBeNull();
+    expect(result.current.result?.source).toBe('restored');
+    expect(result.current.result?.canRevert).toBe(true);
+
+    // Logging out (null scope + empty operations) leaves no residual bar.
+    rerender({
+      scopeKey: null,
+      activeOperations: [],
+    });
+    expect(result.current.result).toBeNull();
+  });
+
+  it('ignores in-flight revert and rate completions after sessionScopeKey changes', async () => {
+    let rejectRevertA: ((reason: unknown) => void) | undefined;
+    let resolveRateA: ((meal: MealLog) => void) | undefined;
+    const revertOperation = vi.fn(
+      () =>
+        new Promise<RevertMealRecordResponse>((_resolve, reject) => {
+          rejectRevertA = reject;
+        }),
+    );
+    const rateMeal = vi.fn(
+      () =>
+        new Promise<MealLog>((resolve) => {
+          resolveRateA = resolve;
+        }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ scopeKey, activeOperations }: { scopeKey: string | null; activeOperations: MealLogRecordOperationSummary[] }) =>
+        useMealRecordResultState({
+          activeOperations,
+          revertOperation,
+          rateMeal,
+          sessionScopeKey: scopeKey,
+        }),
+      {
+        initialProps: {
+          scopeKey: 'user-a:family-a' as string | null,
+          activeOperations: [] as MealLogRecordOperationSummary[],
+        },
+      },
+    );
+
+    // Start in-flight revert in Family A, then switch to Family B before it rejects with 409.
+    act(() => {
+      result.current.publishRecordResult(recordResponse());
+    });
+    let revertPromise: Promise<void> | undefined;
+    act(() => {
+      revertPromise = result.current.revert();
+    });
+    expect(result.current.isReverting).toBe(true);
+
+    rerender({
+      scopeKey: 'user-b:family-b',
+      activeOperations: [summary({ id: 'op-1', can_revert: true })],
+    });
+    expect(result.current.isReverting).toBe(false);
+
+    await act(async () => {
+      rejectRevertA?.(
+        new ApiError({
+          status: 409,
+          detail: 'Family A 冲突',
+          path: '/api/meal-logs/record-operations/op-1/revert',
+          payload: { detail: 'Family A 冲突' },
+        }),
+      );
+      await revertPromise;
+    });
+    expect(result.current.revertError).toBeNull();
+    expect(result.current.result?.canRevert).toBe(true);
+
+    // Start in-flight rate in Family B, switch to Family C, then resolve Family B's rate.
+    act(() => {
+      result.current.publishRecordResult(recordResponse({ operation: { id: 'op-b', status: 'applied', revertible_until: new Date(Date.now() + 60_000).toISOString(), can_revert: true } }));
+    });
+    let ratePromise: Promise<boolean> | undefined;
+    act(() => {
+      ratePromise = result.current.rate(5);
+    });
+    expect(result.current.isRating).toBe(true);
+
+    rerender({
+      scopeKey: 'user-c:family-c',
+      activeOperations: [summary({ id: 'op-b', can_revert: true })],
+    });
+    expect(result.current.isRating).toBe(false);
+
+    let rateReturn: boolean | undefined;
+    await act(async () => {
+      resolveRateA?.(mealLog({ row_version: 99 }));
+      rateReturn = await ratePromise;
+    });
+    expect(rateReturn).toBe(false);
+    expect(result.current.rateError).toBeNull();
+    expect(result.current.result?.canRevert).toBe(true);
+  });
 });

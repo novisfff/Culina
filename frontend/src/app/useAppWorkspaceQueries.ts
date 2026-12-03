@@ -21,15 +21,16 @@ export function useAppWorkspaceQueries(args: {
   navigationState: AppNavigationState;
   isAuthenticated: boolean;
   isOwner?: boolean;
+  familyId?: string | null;
   foodPlanWeekRange: WeekRange;
   homeOverlayNeeds?: HomeOverlayQueryNeeds;
 }) {
   const scope = deriveAppQueryScope(args.navigationState, { isOwner: args.isOwner });
   const primary = args.navigationState.primaryTab;
   const planDetailId = args.navigationState.eat.task?.kind === 'plan-detail' ? args.navigationState.eat.task.foodPlanItemId : args.navigationState.eat.task?.kind === 'meal-create' && args.navigationState.eat.task.source.kind === 'plan' ? args.navigationState.eat.task.source.foodPlanItemId : null;
-  const shell = useAppShellQueries({ isAuthenticated: args.isAuthenticated });
-  const home = useHomeQueries({ isAuthenticated: args.isAuthenticated, enabled: primary === 'home' || primary === 'ingredients' || primary === 'eat' });
-  const ingredients = useIngredientQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsIngredients, needsInventory: scope.needsInventory, needsShopping: scope.needsShopping, includeOperations: primary === 'ingredients' });
+  const shell = useAppShellQueries({ isAuthenticated: args.isAuthenticated, familyId: args.familyId });
+  const home = useHomeQueries({ isAuthenticated: args.isAuthenticated, enabled: primary === 'home' || primary === 'ingredients' || primary === 'eat', familyId: args.familyId });
+  const ingredients = useIngredientQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsIngredients, needsInventory: scope.needsInventory, needsShopping: scope.needsShopping, includeOperations: primary === 'ingredients', familyId: args.familyId });
   const eatTask = args.navigationState.eat.task;
   const detailFoodId =
     eatTask?.kind === 'food-detail'
@@ -55,6 +56,7 @@ export function useAppWorkspaceQueries(args: {
     detailFoodId,
     detailRecipeId,
     detailMealLogId,
+    familyId: args.familyId,
   });
   const activeFoods = eat.foodsQuery.data ?? [];
   const activeRecipes = eat.recipesQuery.data ?? [];
@@ -66,8 +68,8 @@ export function useAppWorkspaceQueries(args: {
     : activeRecipes;
   const eatTaskFoodsQuery = eat.needsArchivedFoodFallback ? eat.foodsWithArchivedQuery : eat.foodsQuery;
   const eatTaskRecipesQuery = eat.needsArchivedRecipeFallback ? eat.recipesWithArchivedQuery : eat.recipesQuery;
-  const foodPlan = useFoodPlanQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsFoodPlan, needsDetail: scope.needsFoodPlanDetail, needsScenes: scope.needsFoodScenes, needsRecommendations: scope.needsFoodRecommendations, weekRange: args.foodPlanWeekRange, planDetailId });
-  const family = useFamilyQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsActivityLogs });
+  const foodPlan = useFoodPlanQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsFoodPlan, needsDetail: scope.needsFoodPlanDetail, needsScenes: scope.needsFoodScenes, needsRecommendations: scope.needsFoodRecommendations, weekRange: args.foodPlanWeekRange, planDetailId, familyId: args.familyId });
+  const family = useFamilyQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsActivityLogs, familyId: args.familyId });
   const ai = useAiQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsAiConversations });
   const isShellBootLoading = shell.familyQuery.isLoading || shell.membersQuery.isLoading;
   const isHomePrimary = primary === 'home';

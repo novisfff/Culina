@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import type { Food, MealType } from '../../api/types/meal';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { useMealCandidateData } from './useMealCandidateData';
@@ -20,11 +21,12 @@ const SEARCH_DEBOUNCE_MS = 300;
  * Candidate refresh is independent of Food search.
  */
 export function useMealComposerData(args: UseMealComposerDataArgs) {
+  const familyScope = useFamilyIdScope();
   const debouncedQuery = useDebouncedValue(args.searchQuery.trim(), SEARCH_DEBOUNCE_MS);
   const foodSearchEnabled = args.open && debouncedQuery.length > 0;
 
   const foodQuery = useQuery({
-    queryKey: queryKeys.foodPickerSearch(debouncedQuery),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodPickerSearch(debouncedQuery)),
     queryFn: () => api.getFoods({ q: debouncedQuery, limit: FOOD_PICKER_LIMIT }),
     enabled: foodSearchEnabled,
   });
