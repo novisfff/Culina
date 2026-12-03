@@ -213,12 +213,31 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   }
 
   function renderSummaryStrip() {
+    const stockSummaryTitle = props.isCookPreviewLoading
+      ? '正在核对库存…'
+      : props.cookPreviewError
+        ? '库存预览失败'
+        : !props.cookPreview
+          ? '等待库存核对'
+          : previewItems.length > 0
+            ? `将扣减 ${previewItems.length} 项库存`
+            : '没有可扣减库存';
+    const stockSummaryDetail = props.isCookPreviewLoading
+      ? '核对完成后即可确认'
+      : props.cookPreviewError
+        ? '暂无法计算扣减'
+        : !props.cookPreview
+          ? '稍候自动更新'
+          : shortages.length > 0
+            ? `${shortages.length} 项食材不足，会保留提醒`
+            : '库存充足';
+
     return (
       <div className="recipe-cook-finish-summary-grid">
         <article>
           <span>库存扣减</span>
-          <strong>{previewItems.length > 0 ? `将扣减 ${previewItems.length} 项库存` : '没有可扣减库存'}</strong>
-          <small>{shortages.length > 0 ? `${shortages.length} 项食材不足，会保留提醒` : '库存充足'}</small>
+          <strong>{stockSummaryTitle}</strong>
+          <small>{stockSummaryDetail}</small>
         </article>
         <article>
           <span>餐食记录</span>

@@ -134,6 +134,7 @@ export function useRecipeCookState(args: {
   const [cookPreview, setCookPreview] = useState<CookRecipePreviewResponse | null>(null);
   const [cookPreviewError, setCookPreviewError] = useState<string | null>(null);
   const [isCookPreviewLoading, setIsCookPreviewLoading] = useState(false);
+  const [cookPreviewRequestVersion, setCookPreviewRequestVersion] = useState(0);
   const [cookSession, setCookSession] = useState<RecipeCookSessionState | RecipeCookSessionRuntime | null>(null);
   const [wasCookSessionRestored, setWasCookSessionRestored] = useState(false);
   const [isCookFinishOpen, setIsCookFinishOpen] = useState(false);
@@ -268,7 +269,7 @@ export function useRecipeCookState(args: {
       ignore = true;
       window.clearTimeout(timer);
     };
-  }, [activeCookCard?.recipe.id, cookSession?.servings]);
+  }, [activeCookCard?.recipe.id, cookSession?.servings, cookPreviewRequestVersion]);
 
   useEffect(() => {
     if (args.view !== 'cook' || !activeCookCard || !cookSession) return;
@@ -413,6 +414,7 @@ export function useRecipeCookState(args: {
       setCookCompletionResult(null);
       setCookPreview(null);
       setCookPreviewError(null);
+      setCookPreviewRequestVersion((current) => current + 1);
       setCookResumePrompt(null);
       args.setView('cook');
       window.requestAnimationFrame(() => {
@@ -430,6 +432,7 @@ export function useRecipeCookState(args: {
     setIsCookFinishOpen(false);
     setCookPreview(null);
     setCookPreviewError(null);
+    setCookPreviewRequestVersion((current) => current + 1);
     args.setView('cook');
     window.requestAnimationFrame(() => {
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
