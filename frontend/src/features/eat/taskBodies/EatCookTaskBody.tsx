@@ -15,6 +15,7 @@ import type {
   CookRecipeResponse,
 } from '../../../api/types/recipe';
 import type { CookLaunchContext } from '../../../app/appNavigationModel';
+import { FoodWorkspaceNotice } from '../../../components/foods/FoodWorkspaceNotice';
 import { RecipeCookFinishDialog } from '../../../components/recipes/RecipeCookFinishDialog';
 import { RecipeShoppingDialog } from '../../../components/recipes/RecipeShoppingDialog';
 import { RecipeTaskSurface } from '../../../components/recipes/RecipeTaskSurface';
@@ -24,6 +25,7 @@ import { useRecipeCookState } from '../../../components/recipes/useRecipeCookSta
 import { useRecipeShoppingState } from '../../../components/recipes/useRecipeShoppingState';
 import { buildRecipeCards, type RecipeWorkspaceView } from '../../../components/recipes/workspaceModel';
 import { ConfirmDialog, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../../components/ui-kit';
+import { useNotice } from '../../../hooks/useNotice';
 
 export function EatCookTaskBody(props: {
   food: Food;
@@ -73,11 +75,19 @@ export function EatCookTaskBody(props: {
   const [launchSeeded, setLaunchSeeded] = useState(false);
   // Only auto-start cook once; cards refresh must not re-open the session.
   const [startRecipeId, setStartRecipeId] = useState<string | null>(props.recipe.id);
+  const { notice, showNotice, clearNotice } = useNotice();
+  const notifyCook = (nextNotice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => {
+    if (props.onNotify) {
+      props.onNotify(nextNotice);
+      return;
+    }
+    showNotice(nextNotice);
+  };
 
   const shopping = useRecipeShoppingState({
     ingredients: props.ingredients,
     createShoppingItem: props.createShoppingItem,
-    showRecipeNotice: () => undefined,
+    showRecipeNotice: notifyCook,
   });
 
   const cookState = useRecipeCookState({
@@ -97,13 +107,7 @@ export function EatCookTaskBody(props: {
     revertRecipeCookLog: props.revertRecipeCookLog,
     isCookingRecipe: props.isCookingRecipe,
     isRevertingCookLog: props.isRevertingCookLog,
-    showRecipeNotice: (notice) => {
-      props.onNotify?.({
-        tone: notice.tone,
-        title: notice.title,
-        message: notice.message,
-      });
-    },
+    showRecipeNotice: notifyCook,
     sessionScope: props.sessionScope ?? null,
     launchContext: props.launchContext,
     foodPlanItems: props.foodPlanItems,
@@ -172,6 +176,7 @@ export function EatCookTaskBody(props: {
 
   return (
     <div className="eat-cook-task-body recipe-task-surface-cook" data-testid="eat-cook-task-body">
+      <FoodWorkspaceNotice notice={notice} onClose={clearNotice} />
       <RecipeTaskSurface
         mode="cook"
         recipe={cookState.activeCookCard.recipe}

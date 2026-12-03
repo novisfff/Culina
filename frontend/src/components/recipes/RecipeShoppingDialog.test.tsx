@@ -262,4 +262,19 @@ describe('RecipeShoppingDialog', () => {
     const opened = renderDialog({ isIngredientPickerOpen: true });
     expect(opened.view.querySelector('.recipe-shopping-custom-section [role="listbox"]')).not.toBeNull();
   });
+
+  it('exposes accessible aria-labels on candidate ingredient add buttons', () => {
+    const notAdded = renderDialog({ drafts: [] });
+    const addButton = notAdded.view.querySelector<HTMLButtonElement>('.recipe-shopping-candidate-row button');
+    expect(addButton?.getAttribute('aria-label')).toBe('将番茄加入采购清单');
+
+    act(() => root?.unmount());
+    notAdded.view.remove();
+    root = null;
+    container = null;
+
+    const alreadyAdded = renderDialog();
+    const addedButton = alreadyAdded.view.querySelector<HTMLButtonElement>('.recipe-shopping-candidate-row button');
+    expect(addedButton?.getAttribute('aria-label')).toBe('番茄已加入采购清单');
+  });
 });

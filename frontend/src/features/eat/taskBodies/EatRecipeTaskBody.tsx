@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   Food,
   Ingredient,
   InventoryItem,
+  Member,
   Recipe,
 } from '../../../api/types/food';
 import type { MealLog } from '../../../api/types/meal';
@@ -16,11 +17,19 @@ import {
 } from '../../../components/recipes/RecipeWorkspaceModel';
 import { useRecipeEditorState } from '../../../components/recipes/useRecipeEditorState';
 import { buildRecipeCards } from '../../../components/recipes/workspaceModel';
-import { ActionButton, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../../components/ui-kit';
+import { ActionButton, ConfirmDialog, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../../components/ui-kit';
 import { useImageComposer } from '../../../hooks/useImageComposer';
 import { getPendingImageJobId } from '../../../lib/aiImages';
 import { resolveAssetUrl } from '../../../lib/assets';
 import { getImagePreview, splitTags } from '../../../lib/ui';
+
+const DESKTOP_SIDE_PANEL_QUERY = '(min-width: 1024px)';
+
+function getIsDesktopSidePanel() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(DESKTOP_SIDE_PANEL_QUERY).matches
+    : false;
+}
 
 function resolveUrl(url: string) {
   return resolveAssetUrl(url) ?? url;
@@ -33,19 +42,57 @@ function resolveErrorMessage(reason: unknown, fallback: string) {
   return fallback;
 }
 
+function buildEditSnapshot(editor: ReturnType<typeof useRecipeEditorState>) {
+  return JSON.stringify({
+    form: editor.form,
+    ingredientRows: editor.ingredientRows,
+  });
+}
+
 function EatRecipeEditTaskBody(props: {
   foodId: string;
   recipeId: string;
   selectedCard: NonNullable<ReturnType<typeof buildRecipeCards>[number]>;
   editor: ReturnType<typeof useRecipeEditorState>;
+  recipes: Recipe[];
+  foods: Food[];
   ingredients: Ingredient[];
   isUpdatingRecipe?: boolean;
+  isModalOverlay: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
   saveError: string | null;
   setSaveError: (value: string | null) => void;
   onClose: () => void;
 }) {
   const { editor, selectedCard } = props;
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const initialSnapshotRef = useRef<string | null>(null);
+  const lastRecipeIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (lastRecipeIdRef.current !== props.recipeId) {
+      lastRecipeIdRef.current = props.recipeId;
+      initialSnapshotRef.current = null;
+      setConfirmDiscard(false);
+    }
+    if (editor.selectedRecipeId === props.recipeId && initialSnapshotRef.current === null) {
+      initialSnapshotRef.current = buildEditSnapshot(editor);
+    }
+  }, [editor, props.recipeId]);
+
+  const isDirty = Boolean(
+    initialSnapshotRef.current !== null && buildEditSnapshot(editor) !== initialSnapshotRef.current,
+  );
+
+  function requestClose() {
+    if (props.isUpdatingRecipe) return;
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    props.onClose();
+  }
+
   const recipeImageComposer = useImageComposer({
     value: editor.form.images,
     payload: buildRecipeImagePayload(editor.form, editor.ingredientRows, props.ingredients),
@@ -59,6 +106,16 @@ function EatRecipeEditTaskBody(props: {
   ).length;
   const editorStepCount = editor.form.steps.filter((step) => step.text.trim()).length;
   const editorSceneTags = splitTags(editor.form.sceneTags);
+  const familySceneOptions = useMemo(() => {
+    const names = new Set<string>(editorSceneTags);
+    props.recipes.forEach((recipe) => (recipe.scene_tags ?? []).forEach((tag) => {
+      if (tag.trim()) names.add(tag.trim());
+    }));
+    props.foods.forEach((food) => (food.scene_tags ?? []).forEach((tag) => {
+      if (tag.trim()) names.add(tag.trim());
+    }));
+    return Array.from(names).sort((left, right) => left.localeCompare(right, 'zh-CN'));
+  }, [editorSceneTags, props.foods, props.recipes]);
   const editorCoverAsset = getImagePreview(editor.form.images) ?? selectedCard.recipe.images[0];
   const editorCoverUrl = editorCoverAsset?.url ? resolveUrl(editorCoverAsset.url) : undefined;
   const editorCompletionItems = [
@@ -71,7 +128,7 @@ function EatRecipeEditTaskBody(props: {
     (editorCompletionItems.filter((item) => item.done).length / editorCompletionItems.length) * 100,
   );
 
-  return (
+  const editorContent = (
     <div className="eat-recipe-task-body" data-testid="eat-recipe-task-body" data-mode="edit">
       <RecipeEditorView
         isEditing
@@ -83,7 +140,7 @@ function EatRecipeEditTaskBody(props: {
         ingredients={props.ingredients}
         sceneTagDraft={editor.sceneTagDraft}
         setSceneTagDraft={editor.setSceneTagDraft}
-        sceneSelectOptions={editorSceneTags}
+        sceneSelectOptions={familySceneOptions}
         editorSceneTags={editorSceneTags}
         visibleStepTips={editor.visibleStepTips}
         editorCoverUrl={editorCoverUrl}
@@ -104,7 +161,7 @@ function EatRecipeEditTaskBody(props: {
         entityLabel="做法"
         submitLabel="保存做法"
         backLabel="关闭"
-        onBack={props.onClose}
+        onBack={requestClose}
         onSubmit={(event) => {
           event.preventDefault();
           const expectedRowVersion =
@@ -114,6 +171,7 @@ function EatRecipeEditTaskBody(props: {
             props.setSaveError('菜谱版本信息缺失，请刷新后重试');
             return;
           }
+          props.setSaveError(null);
           const payload = buildRecipePayload(
             editor.form,
             editor.ingredientRows,
@@ -125,7 +183,10 @@ function EatRecipeEditTaskBody(props: {
               ...payload,
               expected_row_version: expectedRowVersion,
             })
-            .then(() => props.onClose())
+            .then(() => {
+              setConfirmDiscard(false);
+              props.onClose();
+            })
             .catch((reason) => {
               props.setSaveError(resolveErrorMessage(reason, '保存做法失败'));
             });
@@ -156,6 +217,49 @@ function EatRecipeEditTaskBody(props: {
       />
     </div>
   );
+
+  return (
+    <>
+      {props.isModalOverlay ? (
+        <WorkspaceOverlayFrame
+          rootClassName="eat-task-body-overlay-root"
+          onClose={requestClose}
+          closeOnBackdrop={!props.isUpdatingRecipe && !confirmDiscard}
+          busy={Boolean(props.isUpdatingRecipe)}
+        >
+          <WorkspaceModal
+            title={`编辑做法：${selectedCard.recipe.title}`}
+            description="修改名称、用料、步骤或封面图，保存后将同步更新菜谱。"
+            eyebrow="做法"
+            size="large"
+            className="eat-recipe-overlay-modal"
+            busy={Boolean(props.isUpdatingRecipe)}
+            onClose={requestClose}
+          >
+            {editorContent}
+          </WorkspaceModal>
+        </WorkspaceOverlayFrame>
+      ) : (
+        editorContent
+      )}
+
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="放弃未保存的做法修改？"
+        description="关闭后当前编辑的用料、步骤和备注将不会保存。"
+        confirmLabel="放弃修改"
+        cancelLabel="继续编辑"
+        tone="danger"
+        rootClassName="eat-task-body-overlay-root"
+        onCancel={() => setConfirmDiscard(false)}
+        onClose={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          props.onClose();
+        }}
+      />
+    </>
+  );
 }
 
 export function EatRecipeTaskBody(props: {
@@ -168,6 +272,7 @@ export function EatRecipeTaskBody(props: {
   inventoryItems: InventoryItem[];
   inventoryStates?: import('../../../api/types/inventory').IngredientInventoryState[];
   mealLogs: MealLog[];
+  members?: Member[];
   isUpdatingRecipe?: boolean;
   isRevertingCookLog?: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
@@ -176,6 +281,18 @@ export function EatRecipeTaskBody(props: {
   onCook: (foodId: string, recipeId: string) => void;
   onEdit: (recipeId: string) => void;
 }) {
+  const [isDesktopSidePanel, setIsDesktopSidePanel] = useState(getIsDesktopSidePanel);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia(DESKTOP_SIDE_PANEL_QUERY);
+    const handleChange = () => setIsDesktopSidePanel(mediaQuery.matches);
+    handleChange();
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  const isModalOverlay = !isDesktopSidePanel;
   const cards = useMemo(
     () => buildRecipeCards(props.recipes, props.ingredients, props.inventoryItems, props.mealLogs, props.foods, props.inventoryStates ?? []),
     [props.foods, props.ingredients, props.inventoryItems, props.inventoryStates, props.mealLogs, props.recipes],
@@ -203,7 +320,7 @@ export function EatRecipeTaskBody(props: {
   if (!selectedCard) {
     return (
       <WorkspaceOverlayFrame rootClassName="eat-task-body-overlay-root" onClose={props.onClose}>
-          <WorkspaceModal title="做法" description="正在加载做法详情。" onClose={props.onClose}>
+        <WorkspaceModal title="做法" description="正在加载做法详情。" onClose={props.onClose}>
           <StateBlock status="loading" title="请稍候" description="正在整理做法内容。" />
         </WorkspaceModal>
       </WorkspaceOverlayFrame>
@@ -217,8 +334,11 @@ export function EatRecipeTaskBody(props: {
         recipeId={props.recipeId}
         selectedCard={selectedCard}
         editor={editor}
+        recipes={props.recipes}
+        foods={props.foods}
         ingredients={props.ingredients}
         isUpdatingRecipe={props.isUpdatingRecipe}
+        isModalOverlay={isModalOverlay}
         updateRecipe={props.updateRecipe}
         saveError={saveError}
         setSaveError={setSaveError}
@@ -231,18 +351,20 @@ export function EatRecipeTaskBody(props: {
   const selectedIngredientCount = selectedCard.ingredientAvailability.length;
   const selectedShortageCount = selectedCard.shortages.length;
 
-  return (
+  const detailBody = (
     <div className="eat-recipe-task-body" data-testid="eat-recipe-task-body" data-mode="view">
       <section className="recipe-task-surface recipe-task-surface-view" aria-label="做法">
-        <header className="eat-recipe-task-header">
-          <div>
-            <p className="eyebrow">做法</p>
-            <h2 className="eat-recipe-task-title">{selectedCard.recipe.title}</h2>
-          </div>
-          <ActionButton tone="secondary" size="compact" type="button" onClick={props.onClose}>
-            关闭
-          </ActionButton>
-        </header>
+        {!isModalOverlay ? (
+          <header className="eat-recipe-task-header">
+            <div>
+              <p className="eyebrow">做法</p>
+              <h2 className="eat-recipe-task-title">{selectedCard.recipe.title}</h2>
+            </div>
+            <ActionButton tone="secondary" size="compact" type="button" onClick={props.onClose}>
+              关闭
+            </ActionButton>
+          </header>
+        ) : null}
         <RecipeDetailView
           selectedCard={selectedCard}
           selectedReadyCount={selectedReadyCount}
@@ -250,6 +372,7 @@ export function EatRecipeTaskBody(props: {
           selectedShortageCount={selectedShortageCount}
           selectedRecentCookLog={selectedCard.recipe.cook_logs[0] ?? null}
           selectedRecipePlanItems={[]}
+          members={props.members}
           showPlanAction={false}
           showShoppingAction={false}
           showEditAction
@@ -269,4 +392,27 @@ export function EatRecipeTaskBody(props: {
       </section>
     </div>
   );
+
+  if (isModalOverlay) {
+    return (
+      <WorkspaceOverlayFrame
+        rootClassName="eat-task-body-overlay-root"
+        onClose={props.onClose}
+        closeOnBackdrop
+      >
+        <WorkspaceModal
+          title={selectedCard.recipe.title}
+          description={`${selectedCard.recipe.prep_minutes} 分钟 · ${selectedCard.recipe.servings} 人份 · ${selectedCard.availabilityLabel}`}
+          eyebrow="做法"
+          size="large"
+          className="eat-recipe-overlay-modal"
+          onClose={props.onClose}
+        >
+          {detailBody}
+        </WorkspaceModal>
+      </WorkspaceOverlayFrame>
+    );
+  }
+
+  return detailBody;
 }

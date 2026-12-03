@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { Ingredient, RecipeIngredient } from '../../api/types/recipe';
 import { resolveMediaUrl } from '../../lib/assets';
 import { resolvePreferredIngredientUnit } from '../../lib/ingredientUnits';
@@ -49,6 +50,7 @@ export function RecipeShoppingDialog(props: RecipeShoppingDialogProps) {
   });
   const isCreatingShopping = Boolean(props.isCreatingShopping);
   const validDraftCount = buildShoppingPayloadsFromDrafts(props.drafts).length;
+  const availabilityMap = useMemo(() => buildRecipeIngredientAvailabilityMap(props.card), [props.card]);
 
   function closeIfAllowed() {
     if (!isCreatingShopping) {
@@ -179,7 +181,7 @@ export function RecipeShoppingDialog(props: RecipeShoppingDialogProps) {
             </div>
             <div className="recipe-shopping-candidate-list">
               {props.card.recipe.ingredient_items.map((item) => {
-                const availability = buildRecipeIngredientAvailabilityMap(props.card).get(item.id);
+                const availability = availabilityMap.get(item.id);
                 const alreadyAdded = props.drafts.some((draft) => draft.recipeIngredientId === item.id);
                 const requirement = getRecipeShoppingRequirement(item);
                 const linkedIngredient = item.ingredient_id ? props.ingredients.find((ingredient) => ingredient.id === item.ingredient_id) ?? null : null;
@@ -207,7 +209,12 @@ export function RecipeShoppingDialog(props: RecipeShoppingDialogProps) {
                               : '还没有库存信息'}
                       </span>
                     </div>
-                    <button type="button" disabled={isCreatingShopping || alreadyAdded || !canAddIngredient} onClick={() => props.onAddRecipeIngredient(item)}>
+                    <button
+                      type="button"
+                      aria-label={alreadyAdded ? `${item.ingredient_name}已加入采购清单` : canAddIngredient ? `将${item.ingredient_name}加入采购清单` : `请先创建${item.ingredient_name}食材`}
+                      disabled={isCreatingShopping || alreadyAdded || !canAddIngredient}
+                      onClick={() => props.onAddRecipeIngredient(item)}
+                    >
                       {alreadyAdded ? '已加入' : canAddIngredient ? <RecipeUiIcon name="plus" /> : '先创建食材'}
                     </button>
                   </article>

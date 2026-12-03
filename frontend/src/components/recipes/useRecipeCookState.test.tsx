@@ -690,6 +690,58 @@ describe('useRecipeCookState scoped v3', () => {
     );
   });
 
+  it('refetches cook preview when re-opening or restarting the same recipe with unchanged servings', async () => {
+    const recipe = makeRecipe({ id: 'r-preview-refresh' });
+    const card = makeCard(recipe);
+    const previewCookRecipe = vi.fn(async () => ({
+      recipe_id: recipe.id,
+      preview_items: [],
+      shortages: [],
+    }));
+
+    const { result } = renderHook(
+      () =>
+        useRecipeCookState({
+          cards: [card],
+          selectedCard: card,
+          view: 'cook',
+          setView: vi.fn(),
+          setSelectedRecipeId: vi.fn(),
+          previewCookRecipe,
+          cookRecipe: vi.fn(),
+          showRecipeNotice: vi.fn(),
+          sessionScope: SCOPE,
+          foodId: 'food-1',
+          ownershipVerified: true,
+          launchContext: {
+            date: '2026-07-12',
+            mealType: 'dinner',
+            servings: 2,
+            source: { kind: 'direct' },
+          },
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.openCook(card);
+    });
+    await waitFor(() => expect(previewCookRecipe).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(result.current.cookPreview).not.toBeNull());
+
+    // Re-open with the same recipe + servings (triggers resume prompt -> restartSavedCook).
+    act(() => {
+      result.current.openCook(card);
+    });
+    act(() => {
+      result.current.restartSavedCook();
+    });
+
+    await waitFor(() => expect(previewCookRecipe).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.cookPreview).not.toBeNull());
+    expect(result.current.cookSubmitDisabled).toBe(false);
+  });
+
   it('reverts a completed cook via onCookReverted without calling onCookFinished and emits notice', async () => {
     const recipe = makeRecipe();
     const card = makeCard(recipe);

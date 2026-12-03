@@ -597,7 +597,7 @@ export function handleCookResult(
   return 'success';
 }
 
-export type CookFinishStepId = 'inventory' | 'meal' | 'feedback' | 'summary';
+export type CookFinishStepId = 'confirm' | 'feedback';
 export type CookFinishStepStatus = 'completed' | 'skipped' | 'attention' | 'pending';
 
 export function getCookFinishStepStatus(args: {
@@ -609,7 +609,7 @@ export function getCookFinishStepStatus(args: {
   if (args.skippedStepIds.includes(args.stepId)) {
     return 'skipped';
   }
-  if (args.stepId === 'inventory' && args.hasInventoryAttention) {
+  if (args.stepId === 'confirm' && args.hasInventoryAttention) {
     return 'attention';
   }
   if (args.completedStepIds.includes(args.stepId)) {
