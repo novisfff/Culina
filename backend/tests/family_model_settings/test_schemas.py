@@ -164,3 +164,25 @@ def test_llm_output_budget_rejects_values_beyond_application_limit():
         FamilyModelConfigDraftPayload.model_validate({'bindings': [{
             'capability': 'llm', 'variant_key': 'primary', 'enabled': False, 'max_output_tokens': 131073,
         }]})
+
+
+def test_llm_binding_schema_accepts_fast_variant_and_rejects_unknown():
+    payload = FamilyModelConfigDraftPayload.model_validate({'bindings': [{
+        'capability': 'llm',
+        'variant_key': 'fast',
+        'enabled': True,
+        'provider_profile_id': 'profile-fast',
+        'requested_model': 'qwen-turbo',
+        'max_output_tokens': 8192,
+        'runtime_protocol': 'chat_completions',
+    }]})
+    assert payload.bindings[0].variant_key == 'fast'
+    assert payload.bindings[0].requested_model == 'qwen-turbo'
+
+    with pytest.raises(ValidationError):
+        FamilyModelConfigDraftPayload.model_validate({'bindings': [{
+            'capability': 'llm',
+            'variant_key': 'turbo',
+            'enabled': False,
+            'max_output_tokens': 1024,
+        }]})

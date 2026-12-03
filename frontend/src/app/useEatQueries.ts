@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 import { isApiError, readPaginationMeta, type PaginationMeta } from '../api/request';
 import type { MealLog } from '../api/types';
 
@@ -17,11 +18,30 @@ export function useEatQueries(args: {
   detailFoodId?: string | null;
   detailRecipeId?: string | null;
   detailMealLogId?: string | null;
+  familyId?: string | null;
 }) {
-  const recipesQuery = useQuery({ queryKey: queryKeys.recipes, queryFn: () => api.getRecipes(), enabled: args.isAuthenticated && args.needsRecipes });
-  const recipeDiscoveryQuery = useQuery({ queryKey: queryKeys.recipeDiscovery, queryFn: () => api.getRecipeDiscovery(8), enabled: args.isAuthenticated && args.needsInsights });
-  const recipeStatsQuery = useQuery({ queryKey: queryKeys.recipeStats, queryFn: () => api.getRecipeStats(undefined, undefined, 10), enabled: args.isAuthenticated && args.needsInsights });
-  const foodsQuery = useQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods(), enabled: args.isAuthenticated && args.needsFoods });
+  const queryClient = useQueryClient();
+  const familyScope = useFamilyIdScope(args.familyId);
+  const recipesQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.recipes),
+    queryFn: () => api.getRecipes(),
+    enabled: args.isAuthenticated && args.needsRecipes,
+  });
+  const recipeDiscoveryQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.recipeDiscovery),
+    queryFn: () => api.getRecipeDiscovery(8),
+    enabled: args.isAuthenticated && args.needsInsights,
+  });
+  const recipeStatsQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.recipeStats),
+    queryFn: () => api.getRecipeStats(undefined, undefined, 10),
+    enabled: args.isAuthenticated && args.needsInsights,
+  });
+  const foodsQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foods),
+    queryFn: () => api.getFoods(),
+    enabled: args.isAuthenticated && args.needsFoods,
+  });
   const activeFoods = foodsQuery.data ?? [];
   const activeRecipes = recipesQuery.data ?? [];
   const needsArchivedFoodFallback = Boolean(
@@ -40,22 +60,26 @@ export function useEatQueries(args: {
     )
   );
   const foodsWithArchivedQuery = useQuery({
-    queryKey: queryKeys.foodsWithArchived,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodsWithArchived),
     queryFn: () => api.getFoods({ include_archived: true }),
     enabled: needsArchivedFoodFallback,
   });
   const recipesWithArchivedQuery = useQuery({
-    queryKey: queryKeys.recipesWithArchived,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.recipesWithArchived),
     queryFn: () => api.getRecipes({ include_archived: true }),
     enabled: needsArchivedRecipeFallback,
   });
   const mealLogsQuery = useQuery({
-    queryKey: queryKeys.mealLogs,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.mealLogs),
     queryFn: () => api.getMealLogs(),
     enabled: args.isAuthenticated && args.needsMealLogs,
     structuralSharing: false,
   });
-  const mealInsightsQuery = useQuery({ queryKey: queryKeys.mealInsights, queryFn: () => api.getMealInsights(), enabled: args.isAuthenticated && args.needsMealInsights });
+  const mealInsightsQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.mealInsights),
+    queryFn: () => api.getMealInsights(),
+    enabled: args.isAuthenticated && args.needsMealInsights,
+  });
 
   const [extraMealLogs, setExtraMealLogs] = useState<MealLog[]>([]);
   const [extraMealLogsMeta, setExtraMealLogsMeta] = useState<PaginationMeta | null>(null);
@@ -92,7 +116,7 @@ export function useEatQueries(args: {
     && (!args.needsMealLogs || mealLogsQuery.isSuccess || mealLogsQuery.isError)
   );
   const mealLogDetailQuery = useQuery({
-    queryKey: queryKeys.mealLogDetail(args.detailMealLogId ?? ''),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.mealLogDetail(args.detailMealLogId ?? '')),
     queryFn: async () => {
       try {
         return await api.getMealLog(args.detailMealLogId!);
@@ -159,6 +183,16 @@ export function useEatQueries(args: {
     }
   }, [args.isAuthenticated, baseMealLogs, hasMoreMealLogs, nextMealLogsOffset]);
 
+  const resetMealLogDetail = useCallback(
+    (mealLogId: string) => {
+      queryClient.removeQueries({
+        queryKey: scopeFamilyQueryKey(familyScope, queryKeys.mealLogDetail(mealLogId)),
+        exact: true,
+      });
+    },
+    [familyScope, queryClient],
+  );
+
   return {
     recipesQuery,
     recipeDiscoveryQuery,
@@ -173,6 +207,7 @@ export function useEatQueries(args: {
     needsMealLogDetailFallback,
     mealLogDetailQuery,
     mealLogDetail: mealLogDetailQuery.data ?? null,
+    resetMealLogDetail,
     mealLogsTotalCount,
     hasMoreMealLogs,
     isLoadingMoreMealLogs,

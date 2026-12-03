@@ -94,7 +94,7 @@ _ACTIVE_BINDING_OPTION_FIELDS: Mapping[ModelUsageCapability, frozenset[str]] = {
 }
 
 _ACTIVE_BINDING_VARIANTS: Mapping[ModelUsageCapability, frozenset[str]] = {
-    ModelUsageCapability.LLM: frozenset({"primary", "fallback"}),
+    ModelUsageCapability.LLM: frozenset({"primary", "fast", "fallback"}),
     ModelUsageCapability.IMAGE_GENERATION: frozenset({"text", "reference"}),
     ModelUsageCapability.STT: frozenset({"default"}),
     ModelUsageCapability.TTS: frozenset({"default"}),
@@ -1344,11 +1344,12 @@ def _append_unique_issue(
 
 
 def _identity_sort_key(identity: tuple[str, str]) -> tuple[str, int, str]:
-    """Keep dependent LLM variants deterministic: primary precedes fallback."""
+    """Keep dependent LLM variants deterministic: primary precedes fast and fallback."""
 
     capability, variant = identity
     if capability == ModelUsageCapability.LLM.value:
-        return capability, 0 if variant == "primary" else 1, variant
+        order = {"primary": 0, "fast": 1, "fallback": 2}
+        return capability, order.get(variant, 3), variant
     return capability, 0, variant
 
 

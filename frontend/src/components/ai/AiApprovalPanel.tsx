@@ -21,6 +21,7 @@ import { validateInventoryIntakeDraftForSubmit } from './AiInventoryIntakeApprov
 import { validateIngredientTrackingTransitionForSubmit, validateMealCompositionCorrectionForSubmit } from './AiSpecializedApprovalEditors';
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftRenderer } from './draft-ui/AiDraftRenderer';
+import { validateFamilyMemoryDraftForSubmit } from './draft-ui/views/AiFamilyMemoryDraftView';
 import { normalizeAiDraftTagValues } from './draft-ui/AiDraftTagInput';
 import { RECIPE_DIFFICULTY_OPTIONS as DIFFICULTY_OPTIONS, recipeDraftFromRecord } from './draft-ui/views/aiRecipeDraftViewModel';
 import {
@@ -131,6 +132,7 @@ function getDraftType(approval: AiApprovalRequest, draft: Record<string, unknown
   if (approval.approval_type.startsWith('food_profile.')) return 'food_profile';
   if (approval.approval_type.startsWith('ingredient.')) return 'ingredient_profile';
   if (approval.approval_type.startsWith('inventory.')) return 'inventory_operation';
+  if (approval.approval_type.startsWith('family_memory.')) return 'family_memory';
   return '';
 }
 
@@ -883,7 +885,7 @@ export function ApprovalPanel({
   const draftType = changesetApproval ? 'changeset_bundle' : getDraftType(currentApproval, structuredDraft);
   const recipeCookSchemaVersion = draftType === 'recipe_cook' ? resolveRecipeCookSchemaVersion(currentApproval, structuredDraft) : 'unknown';
   const recipeCookRequiresRegeneration = draftType === 'recipe_cook' && recipeCookSchemaVersion !== 'recipe_cook_operation.v2';
-  const usesStructuredDraftEditor = ['recipe', 'recipe_cook', 'meal_plan', 'shopping_list', 'inventory_intake', 'meal_log', 'food_profile', 'ingredient_profile', 'inventory_operation'].includes(draftType);
+  const usesStructuredDraftEditor = ['recipe', 'recipe_cook', 'meal_plan', 'shopping_list', 'inventory_intake', 'meal_log', 'food_profile', 'ingredient_profile', 'inventory_operation', 'family_memory'].includes(draftType);
   const inventoryOperationDraft = useMemo(() => inventoryOperationDraftFromRecord(structuredDraft), [structuredDraft]);
   const isDestructiveConfirmation = !readonly && (
     (usesStructuredDraftEditor && draftContainsDestructiveAction(structuredDraft))
@@ -942,6 +944,7 @@ export function ApprovalPanel({
     if (childDraftType === 'shopping_list') return validateShoppingListDraftForSubmit(payload);
     if (childDraftType === 'inventory_intake') return validateInventoryIntakeDraftForSubmit(payload);
     if (childDraftType === 'food_profile') return validateFoodProfileDraftForSubmit(payload);
+    if (childDraftType === 'family_memory') return validateFamilyMemoryDraftForSubmit(payload);
     return '';
   }, []);
 
@@ -1042,6 +1045,13 @@ export function ApprovalPanel({
         const inventoryIntakeError = validateInventoryIntakeDraftForSubmit(structuredDraft);
         if (inventoryIntakeError) {
           setError(inventoryIntakeError);
+          return;
+        }
+      }
+      if (draftType === 'family_memory') {
+        const memoryError = validateFamilyMemoryDraftForSubmit(structuredDraft);
+        if (memoryError) {
+          setError(memoryError);
           return;
         }
       }

@@ -25,6 +25,7 @@ type CookTimerPickerState = {
 };
 
 type RecipeCookViewProps = {
+  isPhoneViewport?: boolean;
   activeCookCard: RecipeCardViewModel;
   cookSession: RecipeCookSessionState;
   cookSteps: RecipeStep[];
@@ -76,6 +77,7 @@ type RecipeCookViewProps = {
 };
 
 export function RecipeCookView({
+  isPhoneViewport = false,
   activeCookCard,
   cookSession,
   cookSteps,
@@ -190,7 +192,7 @@ export function RecipeCookView({
       visualViewport?.removeEventListener('scroll', syncAssistantTopClearance);
       page.style.removeProperty('--recipe-cook-ai-safe-top');
     };
-  }, []);
+  }, [isPhoneViewport]);
 
   useEffect(() => {
     setActiveMobileTab('step');
@@ -245,7 +247,7 @@ export function RecipeCookView({
           <h2>{activeCookCard.recipe.title}</h2>
           <p>{activeCookCard.recipe.prep_minutes} 分钟 · {activeCookCard.recipe.servings} 人份 · {DIFFICULTY_LABELS[activeCookCard.recipe.difficulty]}</p>
         </div>
-        {(wasCookSessionRestored || Boolean(cookPreview?.shortages.length)) ? (
+        {(!isPhoneViewport && (wasCookSessionRestored || Boolean(cookPreview?.shortages.length))) ? (
           <div className="recipe-cook-header-status" aria-label="本次烹饪状态">
             {cookPreview?.shortages.length ? (
               <div className="recipe-cook-header-status-row warning">
@@ -281,41 +283,43 @@ export function RecipeCookView({
         </div>
       </header>
 
-      <div className="recipe-cook-mobile-nav" role="tablist" aria-label="做菜视图切换">
-        <button
-          className={`recipe-cook-mobile-tab ${activeMobileTab === 'step' ? 'active' : ''}`}
-          type="button"
-          role="tab"
-          aria-selected={activeMobileTab === 'step'}
-          onClick={() => setActiveMobileTab('step')}
-        >
-          步骤详情{stepTabSuffix}
-        </button>
-        <button
-          className={`recipe-cook-mobile-tab ${activeMobileTab === 'ingredients' && activeSidebarTab === 'ingredients' ? 'active' : ''}`}
-          type="button"
-          role="tab"
-          aria-selected={activeMobileTab === 'ingredients' && activeSidebarTab === 'ingredients'}
-          onClick={() => {
-            setActiveSidebarTab('ingredients');
-            setActiveMobileTab('ingredients');
-          }}
-        >
-          用料 ({cookSession.checkedIngredientIds.length}/{activeCookCard.recipe.ingredient_items.length})
-        </button>
-        <button
-          className={`recipe-cook-mobile-tab ${activeMobileTab === 'ingredients' && activeSidebarTab === 'steps' ? 'active' : ''}`}
-          type="button"
-          role="tab"
-          aria-selected={activeMobileTab === 'ingredients' && activeSidebarTab === 'steps'}
-          onClick={() => {
-            setActiveSidebarTab('steps');
-            setActiveMobileTab('ingredients');
-          }}
-        >
-          全部步骤 ({cookSteps.length})
-        </button>
-      </div>
+      {isPhoneViewport ? (
+        <div className="recipe-cook-mobile-nav" role="tablist" aria-label="做菜视图切换">
+          <button
+            className={`recipe-cook-mobile-tab ${activeMobileTab === 'step' ? 'active' : ''}`}
+            type="button"
+            role="tab"
+            aria-selected={activeMobileTab === 'step'}
+            onClick={() => setActiveMobileTab('step')}
+          >
+            步骤详情{stepTabSuffix}
+          </button>
+          <button
+            className={`recipe-cook-mobile-tab ${activeMobileTab === 'ingredients' && activeSidebarTab === 'ingredients' ? 'active' : ''}`}
+            type="button"
+            role="tab"
+            aria-selected={activeMobileTab === 'ingredients' && activeSidebarTab === 'ingredients'}
+            onClick={() => {
+              setActiveSidebarTab('ingredients');
+              setActiveMobileTab('ingredients');
+            }}
+          >
+            用料 ({cookSession.checkedIngredientIds.length}/{activeCookCard.recipe.ingredient_items.length})
+          </button>
+          <button
+            className={`recipe-cook-mobile-tab ${activeMobileTab === 'ingredients' && activeSidebarTab === 'steps' ? 'active' : ''}`}
+            type="button"
+            role="tab"
+            aria-selected={activeMobileTab === 'ingredients' && activeSidebarTab === 'steps'}
+            onClick={() => {
+              setActiveSidebarTab('steps');
+              setActiveMobileTab('ingredients');
+            }}
+          >
+            全部步骤 ({cookSteps.length})
+          </button>
+        </div>
+      ) : null}
 
       <div className="recipe-cook-layout">
         <section className="recipe-cook-step-stage">
@@ -379,16 +383,7 @@ export function RecipeCookView({
             </div>
           </article>
 
-          <div className="recipe-cook-step-actions mobile-only-actions">
-            <ActionButton tone="secondary" type="button" onClick={() => moveCookStep(-1)} disabled={cookSession.currentStepIndex <= 0}>
-              ‹ 上一步
-            </ActionButton>
-            <ActionButton tone="primary" type="button" onClick={completeCurrentCookStepAndContinue}>
-              {cookSession.currentStepIndex >= cookSteps.length - 1 ? '完成本步并结束烹饪' : '完成本步，进入下一步'}
-            </ActionButton>
-          </div>
-
-          <div className="recipe-cook-step-actions desktop-only-actions">
+          <div className="recipe-cook-step-actions">
             <ActionButton tone="secondary" type="button" onClick={() => moveCookStep(-1)} disabled={cookSession.currentStepIndex <= 0}>
               ‹ 上一步
             </ActionButton>
@@ -399,7 +394,7 @@ export function RecipeCookView({
         </section>
 
         <aside className="recipe-cook-side-panel">
-          {cookPreview?.shortages.length ? (
+          {isPhoneViewport && cookPreview?.shortages.length ? (
             <section className="recipe-cook-status-card recipe-cook-status-mobile recipe-cook-shortage-status">
               <div className="recipe-cook-status-row warning">
                 <span><RecipeUiIcon name="warning" /></span>
@@ -691,7 +686,7 @@ export function RecipeCookView({
             </div>
           </section>
 
-          {wasCookSessionRestored ? (
+          {isPhoneViewport && wasCookSessionRestored ? (
             <section className="recipe-cook-status-card recipe-cook-status-mobile recipe-cook-restored-status">
               <div className="recipe-cook-status-row">
                 <span><RecipeUiIcon name="clock" /></span>

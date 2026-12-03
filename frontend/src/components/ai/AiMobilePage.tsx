@@ -65,6 +65,7 @@ type Props = {
   onBackHome?: () => void;
   onOpenMobileHistory: () => void;
   onCloseMobileHistory: () => void;
+  onOpenMemories?: () => void;
   onStartNewConversation: () => void;
   onSelectConversation: (conversationId: string) => void;
   onChangeVisibility: (conversation: AiConversation, visibility: AiConversationVisibility) => void;
@@ -255,6 +256,7 @@ export function AiMobilePage(props: Props) {
         onBackHome={props.onBackHome}
         onOpenMobileHistory={props.onOpenMobileHistory}
         onCloseMobileHistory={props.onCloseMobileHistory}
+        onOpenMemories={props.onOpenMemories}
         onStartNewConversation={props.onStartNewConversation}
         onSelectConversation={props.onSelectConversation}
         onChangeVisibility={props.onChangeVisibility}

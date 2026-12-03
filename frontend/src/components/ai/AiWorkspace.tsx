@@ -71,6 +71,7 @@ import { useAiAttachmentState } from './useAiAttachmentState';
 import { NEW_AI_CONVERSATION_SCOPE, useAiConversationComposerState } from './useAiConversationComposerState';
 import { useAiInventoryDraftAction } from './useAiInventoryDraftAction';
 import { AiOperationRevertProvider } from '../../features/ai-auto-execution/useAiOperationRevert';
+import { FamilyMemoriesModal } from '../../features/family-memories/FamilyMemoriesModal';
 import { useAiConversationStreams } from './useAiConversationStreams';
 import { useAiThinkingState } from './useAiThinkingState';
 import { useAiRunCancellation } from '../../hooks/useAiRunCancellation';
@@ -297,6 +298,7 @@ export function AiWorkspace({
     setSteerError('');
   }, [activeConversationKey]);
   const [isQualityModalOpen, setIsQualityModalOpen] = useState(false);
+  const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
   const [debugRunId, setDebugRunId] = useState<string | null>(null);
   const inventoryDraftAction = useAiInventoryDraftAction({
     setLocalMessages: (updater) => {
@@ -1953,6 +1955,10 @@ export function AiWorkspace({
           isAiUnavailable={isAiUnavailable}
           isVisionUnavailableForAttachments={isVisionUnavailableForAttachments}
           onOpenQualityDiagnostics={() => setIsQualityModalOpen(true)}
+          onOpenMemories={() => {
+            setIsMobileHistoryOpen(false);
+            setIsMemoriesModalOpen(true);
+          }}
           currentUser={currentUser}
           resourceOptionLoader={loadResourceOptions}
           messages={displayedMessages}
@@ -2051,9 +2057,19 @@ export function AiWorkspace({
                   )}
                   <span>AI 厨房助手</span>
                 </div>
-                <div className="ai-workspace-header-actions"><button className={`ai-ready-pill ai-quality-trigger ${isAiUnavailable ? 'is-disabled' : ''}`} type="button" onClick={() => setIsQualityModalOpen(true)} aria-label="查看 AI 使用情况" title="查看 AI 使用情况">
-                  <span />{aiStatusLabel}
-                </button></div>
+                <div className="ai-workspace-header-actions">
+                  <button
+                    className="ai-workspace-memory-trigger"
+                    type="button"
+                    onClick={() => setIsMemoriesModalOpen(true)}
+                    aria-label="管理小灶记住的事"
+                  >
+                    小灶记住的事
+                  </button>
+                  <button className={`ai-ready-pill ai-quality-trigger ${isAiUnavailable ? 'is-disabled' : ''}`} type="button" onClick={() => setIsQualityModalOpen(true)} aria-label="查看 AI 使用情况" title="查看 AI 使用情况">
+                    <span />{aiStatusLabel}
+                  </button>
+                </div>
               </div>
             </div>
             <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
@@ -2227,6 +2243,11 @@ export function AiWorkspace({
           onRetry={() => void aiQualityMetricsQuery.refetch()} onClose={() => setIsQualityModalOpen(false)}
         />
       )}
+      <FamilyMemoriesModal
+        open={isMemoriesModalOpen}
+        familyId={familyId}
+        onClose={() => setIsMemoriesModalOpen(false)}
+      />
       <AiDebugHost open={Boolean(debugRunId)}>
         <LazyAiDebugEntry
           runId={debugRunId}

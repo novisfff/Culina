@@ -1,7 +1,8 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
+import { keepPreviousDataForFamily, queryKeys } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import type { ActivityLog, Member } from '../../api/types/shell';
 import { DashboardIcon } from '../../app/shellIcons';
 import { DatePickerField, DropdownSelect, EmptyState, FormActions, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
@@ -212,14 +213,19 @@ function FamilyActivityTimeline(props: {
 }
 
 function useFamilyActivityViewerData(previewQuery: FamilyActivityQueryState, familyId?: string) {
+  const familyScope = useFamilyIdScope(familyId);
+  const keepFamilyPreviousData = useMemo(
+    () => keepPreviousDataForFamily(familyScope),
+    [familyScope],
+  );
   const [filters, setFilters] = useState<FamilyActivityFilters>(DEFAULT_FAMILY_ACTIVITY_FILTERS);
   const [limit, setLimit] = useState(FAMILY_ACTIVITY_PAGE_SIZE);
   const query = useMemo(() => buildFamilyActivityQuery(filters, limit), [filters, limit]);
   const hasFilters = hasFamilyActivityFilters(filters);
   const activityQuery = useQuery({
-    queryKey: queryKeys.activityLogList({ ...query, family_id: familyId }),
+    queryKey: queryKeys.activityLogList({ ...query, family_id: familyScope ?? undefined }),
     queryFn: () => api.getActivityLogs(query),
-    placeholderData: keepPreviousData,
+    placeholderData: keepFamilyPreviousData,
   });
   const queryData = activityQuery.data;
   const seedData = previewQuery.data?.slice(0, limit);

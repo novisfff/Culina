@@ -45,6 +45,7 @@ export const FAMILY_MODEL_METER_LABELS: Partial<Record<ModelUsageMeter, string>>
 
 export const FAMILY_MODEL_VARIANT_LABELS: Record<string, string> = {
   primary: '主用',
+  fast: '快速',
   fallback: '备用',
   text: '文字生成',
   reference: '参考图',

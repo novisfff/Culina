@@ -289,6 +289,7 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
             "inventory_operation",
             "recipe",
             "recipe_cook",
+            "family_memory",
         }
         self.assertEqual(set(DRAFT_CONTRACT_REGISTRY.keys()), expected_draft_types)
 
@@ -299,8 +300,8 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
             self.assertNotIn("$defs", str(exported), f"{draft_type} leaked unresolved $defs")
 
         audit = collect_tool_catalog_audit()
-        self.assertEqual(audit.draftToolCount, 9)
-        self.assertLessEqual(audit.draftSchemaChars, 25408)
+        self.assertEqual(audit.draftToolCount, 10)
+        self.assertLessEqual(audit.draftSchemaChars, 26800)
 
         valid = validate_draft_envelope(
             "meal_plan",

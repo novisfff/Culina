@@ -1,12 +1,28 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 
-export function useAppShellQueries({ isAuthenticated }: { isAuthenticated: boolean }) {
-  const familyQuery = useQuery({ queryKey: queryKeys.family, queryFn: api.getFamily, enabled: isAuthenticated });
-  const membersQuery = useQuery({ queryKey: queryKeys.members, queryFn: () => api.getMembers(), enabled: isAuthenticated });
+export function useAppShellQueries({
+  isAuthenticated,
+  familyId,
+}: {
+  isAuthenticated: boolean;
+  familyId?: string | null;
+}) {
+  const familyScope = useFamilyIdScope(familyId);
+  const familyQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.family),
+    queryFn: api.getFamily,
+    enabled: isAuthenticated,
+  });
+  const membersQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.members),
+    queryFn: () => api.getMembers(),
+    enabled: isAuthenticated,
+  });
   const activityHighlightsQuery = useQuery({
-    queryKey: queryKeys.activityHighlightList(5),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.activityHighlightList(5)),
     queryFn: () => api.getActivityHighlights(5),
     enabled: isAuthenticated,
   });

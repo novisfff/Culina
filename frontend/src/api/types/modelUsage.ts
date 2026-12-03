@@ -221,7 +221,7 @@ interface FamilyModelBindingDraftBase<C extends FamilyModelCapability, V extends
 }
 
 export interface FamilyModelLlmBindingDraft
-  extends FamilyModelBindingDraftBase<'llm', 'primary' | 'fallback'> {
+  extends FamilyModelBindingDraftBase<'llm', 'primary' | 'fast' | 'fallback'> {
   billing_scheme_key: 'llm-split-v1';
   max_output_tokens: number;
   supports_vision: boolean;

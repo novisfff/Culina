@@ -136,6 +136,11 @@ def verifiable_tool_progress_message(
         if count is not None:
             return f"已读取当前待买清单 {count} 项"
 
+    if tool_name == "family_memory.read":
+        count = _count_or_list_len(output, count_keys=("count",), list_keys=("items",))
+        if count is not None:
+            return f"已读取有效记忆 {count} 条"
+
     if tool_name == "workspace.read_tape_entry":
         seq = output.get("tapeSeq")
         if isinstance(seq, int):

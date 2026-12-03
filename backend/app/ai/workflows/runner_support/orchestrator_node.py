@@ -66,6 +66,8 @@ class OrchestratorNode:
                         provider=runner.provider,
                         current_run_artifacts=execution_context.current_run_artifacts,
                         conversation_summary=execution_context.conversation_summary,
+                        audience_scope=execution_context.audience_scope,
+                        family_memories=execution_context.family_memories,
                         plan_state=execution_context.plan_state,
                         active_changeset=execution_context.active_changeset,
                         stream_writer=stream_writer,

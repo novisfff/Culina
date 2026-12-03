@@ -1,23 +1,48 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 import { readShoppingPaginationMeta, type ShoppingPaginationMeta } from '../api/request';
 import type { ShoppingListItem } from '../api/types';
 
 const DONE_SHOPPING_PAGE_SIZE = 50;
 
-export function useIngredientQueries(args: { isAuthenticated: boolean; enabled: boolean; needsInventory: boolean; needsShopping: boolean; includeOperations: boolean }) {
-  const ingredientsQuery = useQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients(), enabled: args.isAuthenticated && args.enabled });
-  const inventoryQuery = useQuery({ queryKey: queryKeys.inventory, queryFn: () => api.getInventory(), enabled: args.isAuthenticated && args.needsInventory });
-  const inventoryStatesQuery = useQuery({ queryKey: queryKeys.inventoryStates, queryFn: () => api.listInventoryStates(), enabled: args.isAuthenticated && args.needsInventory });
+export function useIngredientQueries(args: {
+  isAuthenticated: boolean;
+  enabled: boolean;
+  needsInventory: boolean;
+  needsShopping: boolean;
+  includeOperations: boolean;
+  familyId?: string | null;
+}) {
+  const familyScope = useFamilyIdScope(args.familyId);
+  const ingredientsQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.ingredients),
+    queryFn: () => api.getIngredients(),
+    enabled: args.isAuthenticated && args.enabled,
+  });
+  const inventoryQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventory),
+    queryFn: () => api.getInventory(),
+    enabled: args.isAuthenticated && args.needsInventory,
+  });
+  const inventoryStatesQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventoryStates),
+    queryFn: () => api.listInventoryStates(),
+    enabled: args.isAuthenticated && args.needsInventory,
+  });
   const shoppingQuery = useQuery({
-    queryKey: queryKeys.shoppingList,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.shoppingList),
     queryFn: () => api.getShoppingList(),
     enabled: args.isAuthenticated && args.needsShopping,
     structuralSharing: false,
   });
-  const inventoryOperationsQuery = useQuery({ queryKey: queryKeys.inventoryOperationList(20), queryFn: () => api.listInventoryOperations({ limit: 20 }), enabled: args.isAuthenticated && args.includeOperations });
+  const inventoryOperationsQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventoryOperationList(20)),
+    queryFn: () => api.listInventoryOperations({ limit: 20 }),
+    enabled: args.isAuthenticated && args.includeOperations,
+  });
 
   const [extraDoneShoppingItems, setExtraDoneShoppingItems] = useState<ShoppingListItem[]>([]);
   const [extraDoneShoppingMeta, setExtraDoneShoppingMeta] = useState<ShoppingPaginationMeta | null>(null);

@@ -17,9 +17,13 @@ from app.ai.tools.catalog.inventory import (
     overview_inventory_record,
 )
 from app.ai.tools.registry import ToolRegistry
-from app.core.enums import AIConversationVisibility
-from app.models.domain import AIConversation, Food, FoodPlanItem, Ingredient, MealLog, MealLogFood, Recipe, ShoppingListItem
+from app.models.domain import Food, FoodPlanItem, Ingredient, MealLog, MealLogFood, Recipe, ShoppingListItem
 from app.services.clock import today_for_family
+from app.services.family_memories import (
+    HouseholdMemoryService,
+    compact_memory_for_ai,
+    resolve_conversation_audience,
+)
 from app.services.inventory_overview import build_inventory_overview
 
 
@@ -41,6 +45,7 @@ KITCHEN_PLANNING_SNAPSHOT_OUTPUT = {
         "audienceScope",
         "today",
         "family",
+        "familyMemories",
         "inventory",
         "recentMeals",
         "upcomingPlans",
@@ -50,6 +55,7 @@ KITCHEN_PLANNING_SNAPSHOT_OUTPUT = {
         "audienceScope": {"type": "string", "enum": ["family", "private"]},
         "today": {"type": "string"},
         "family": {"type": "object"},
+        "familyMemories": {"type": "array", "items": {"type": "object"}},
         "inventory": {
             "type": "object",
             "required": [
@@ -89,22 +95,12 @@ KITCHEN_PLANNING_SNAPSHOT_OUTPUT = {
 
 def _resolve_audience_scope(context: ToolContext) -> str:
     """Resolve safe audience scope for this conversation (fail-closed to 'family')."""
-    if not context.conversation_id:
-        return "family"
-    conversation = context.db.scalar(
-        select(AIConversation).where(
-            AIConversation.family_id == context.family_id,
-            AIConversation.id == context.conversation_id,
-        )
-    )
-    if (
-        conversation is not None
-        and conversation.visibility == AIConversationVisibility.PRIVATE
-        and conversation.owner_user_id is not None
-        and conversation.owner_user_id == context.user_id
-    ):
-        return "private"
-    return "family"
+    return resolve_conversation_audience(
+        context.db,
+        family_id=context.family_id,
+        conversation_id=context.conversation_id,
+        user_id=context.user_id,
+    ).scope
 
 
 def _compact_inventory_item(
@@ -159,8 +155,24 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
     item_limit = int(payload.get("itemLimit") or 20)
 
     today = today_for_family(context.family_id)
-    audience_scope = _resolve_audience_scope(context)
+    audience = resolve_conversation_audience(
+        context.db,
+        family_id=context.family_id,
+        conversation_id=context.conversation_id,
+        user_id=context.user_id,
+    )
+    audience_scope = audience.scope
     family_context = execute_family_read_context(context, {})
+    family_memories = [
+        compact_memory_for_ai(row)
+        for row in HouseholdMemoryService.list_effective_memories_for_audience(
+            context.db,
+            family_id=context.family_id,
+            audience_scope=audience.scope,
+            subject_user_id=audience.subject_user_id,
+            limit=item_limit,
+        )
+    ]
 
     overview = build_inventory_overview(
         context.db,
@@ -316,6 +328,7 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
         "audienceScope": audience_scope,
         "today": today.isoformat(),
         "family": family_context,
+        "familyMemories": family_memories,
         "inventory": {
             "availableCount": len(non_expired_rows),
             "expiringCount": len(expiring_rows),

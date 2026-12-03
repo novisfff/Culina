@@ -15,6 +15,7 @@
 @import './components/foods/food-route.css' layer(domain);
 @import './components/ai/ai-route.css' layer(domain);
 @import './features/family/family-route.css' layer(domain);
+@import './styles/08-family-memories.css' layer(domain);
 @import './features/family-model-settings/family-model-settings-route.css' layer(domain);
 @import './features/model-usage/model-usage-route.css' layer(domain);
 @import './features/inventory/inventory-route.css' layer(domain);

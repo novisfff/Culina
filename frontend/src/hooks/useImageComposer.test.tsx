@@ -2,7 +2,10 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { api } from '../api/client';
+import { queryKeys } from '../api/queryKeys';
 import type { ImageInputValue, MediaAsset } from '../api/types';
 import { useImageComposer, type ImageGenerationUiState } from './useImageComposer';
 
@@ -37,23 +40,38 @@ function ComposerHarness(props: {
   props.onState(composer.state);
 
   return (
-    <button
-      type="button"
-      onClick={() => composer.setState({ isGenerating: true, errorMessage: null, jobId: 'image-job-1' })}
-    >
-      mark generating
-    </button>
+    <div>
+      <button
+        type="button"
+        onClick={() => composer.setState({ isGenerating: true, errorMessage: null, jobId: 'image-job-1' })}
+      >
+        mark generating
+      </button>
+      <button
+        type="button"
+        onClick={() => void composer.generate('text')}
+      >
+        generate text
+      </button>
+    </div>
   );
 }
 
-function renderHarness(props: Parameters<typeof ComposerHarness>[0]) {
+function renderHarness(props: Parameters<typeof ComposerHarness>[0], queryClient?: QueryClient) {
   if (!container) {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
   }
+  const tree = queryClient ? (
+    <QueryClientProvider client={queryClient}>
+      <ComposerHarness {...props} />
+    </QueryClientProvider>
+  ) : (
+    <ComposerHarness {...props} />
+  );
   act(() => {
-    root?.render(<ComposerHarness {...props} />);
+    root?.render(tree);
   });
   return container;
 }
@@ -101,5 +119,42 @@ describe('useImageComposer', () => {
 
     expect(states.at(-1)?.isGenerating).toBe(false);
     expect(states.at(-1)?.jobId).toBeNull();
+  });
+
+  it('wakes aiImageJobs polling when a render submission returns a queued pendingJob', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+    const renderSpy = vi.spyOn(api, 'renderAiImage').mockResolvedValue({
+      job_id: 'image-job-queued-1',
+      status: 'queued',
+      generation_mode: 'text',
+      can_retry: false,
+    });
+    const onChange = vi.fn();
+
+    try {
+      const view = renderHarness(
+        {
+          value: {},
+          onChange,
+          onState: () => undefined,
+        },
+        queryClient,
+      );
+      const buttons = view.querySelectorAll('button');
+      await act(async () => {
+        buttons[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await Promise.resolve();
+      });
+
+      expect(renderSpy).toHaveBeenCalledTimes(1);
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.aiImageJobs });
+    } finally {
+      renderSpy.mockRestore();
+      invalidateSpy.mockRestore();
+      queryClient.clear();
+    }
   });
 });

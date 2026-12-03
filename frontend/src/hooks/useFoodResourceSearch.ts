@@ -1,7 +1,8 @@
-import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
+import { keepPreviousDataForFamily, queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
+import { useFamilyIdScope } from '../auth/AuthContext';
 import type { Food } from '../api/types';
 import { useDebouncedSearchValue, useSearchCompositionState } from './useDebouncedValue';
 
@@ -27,16 +28,21 @@ export function useFoodResourceSearch(
   const normalizedQuery = query.trim();
   const searchComposition = useSearchCompositionState();
   const searchValue = useDebouncedSearchValue(query, { isComposing: searchComposition.isComposing });
+  const familyScope = useFamilyIdScope();
+  const keepFamilyPreviousData = useMemo(
+    () => keepPreviousDataForFamily(familyScope),
+    [familyScope],
+  );
   const isFetchingNextPageRef = useRef(false);
   const foodQuery = useInfiniteQuery({
-    queryKey: queryKeys.foodPickerSearch(searchValue),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodPickerSearch(searchValue)),
     queryFn: ({ pageParam }) => api.getFoods({ q: searchValue, limit: pageSize, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (lastPage, allPages) => (
       lastPage.length === pageSize ? allPages.length * pageSize : undefined
     ),
     enabled: enabled && !searchComposition.isComposing,
-    placeholderData: keepPreviousData,
+    placeholderData: keepFamilyPreviousData,
   });
   const [appliedSearch, setAppliedSearch] = useState<AppliedFoodSearchState>({
     query: '',

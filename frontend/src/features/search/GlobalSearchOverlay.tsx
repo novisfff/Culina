@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import type { SearchEntityType, SearchResultItem } from '../../api/types/search';
 import { messageFromApiError } from '../../app/appErrorModel';
 import { DashboardIcon } from '../../app/shellIcons';
@@ -116,8 +117,9 @@ function GlobalSearchDialog(props: {
     onClose: props.onClose,
   });
 
+  const familyScope = useFamilyIdScope();
   const searchQuery = useQuery({
-    queryKey: queryKeys.search(searchValue, GLOBAL_SEARCH_SCOPES, GLOBAL_SEARCH_LIMIT, 0),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.search(searchValue, GLOBAL_SEARCH_SCOPES, GLOBAL_SEARCH_LIMIT, 0)),
     queryFn: () =>
       api.search({
         q: searchValue,

@@ -17,6 +17,7 @@ from app.services.ai_contracts.drafts.base import (
     to_strict_json_schema,
     try_compile_strict_json_schema,
 )
+from app.services.ai_contracts.drafts.family_memories import FamilyMemoryDraftModel
 from app.services.ai_contracts.drafts.inventory import (
     InventoryIntakeDraftModel,
     InventoryIntakeIgnoredItemDraftModel,
@@ -50,6 +51,7 @@ DRAFT_CONTRACT_REGISTRY: dict[str, type[BaseModel]] = {
     "inventory_operation": InventoryOperationDraftModel,
     "recipe": RecipeToolDraftModel,
     "recipe_cook": RecipeCookDraftModel,
+    "family_memory": FamilyMemoryDraftModel,
 }
 
 # Explicit field allowlists shared between schema definitions and auto-execution policy checks.
@@ -108,6 +110,7 @@ __all__ = [
     "DRAFT_CONTRACT_REGISTRY",
     "OPENAI_STRICT_UNSUPPORTED_KEYWORDS",
     "DraftContractModel",
+    "FamilyMemoryDraftModel",
     "FoodProfileDraftModel",
     "IngredientProfileDraftModel",
     "InventoryIntakeDraftModel",

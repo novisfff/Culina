@@ -50,6 +50,7 @@ _CAPABILITY_LABELS = {
 }
 _VARIANT_LABELS = {
     "primary": "主要模型",
+    "fast": "快速模型",
     "fallback": "备用模型",
     "text": "文字生成",
     "reference": "参考图生成",

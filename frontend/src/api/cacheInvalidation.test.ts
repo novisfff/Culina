@@ -9,6 +9,7 @@ import {
   invalidateAfterFoodPlanChanged,
   invalidateAfterFoodPlanCompleted,
   invalidateAfterIngredientArchived,
+  invalidateAfterIngredientChanged,
   invalidateAfterInventoryChanged,
   invalidateAfterInventoryOperation,
   invalidateAfterMealCompositionChanged,
@@ -19,8 +20,10 @@ import {
   invalidateAfterFamilyModelSettingsChanged,
   invalidateAfterFamilySearchReplacementChanged,
   invalidateAfterRecipeArchived,
+  invalidateAfterRecipeChanged,
   invalidateAfterRecipeCooked,
   invalidateAfterRecipeCookReverted,
+  invalidateAfterRecipeDeleted,
   invalidateAfterSearchIndexJobChanged,
   invalidateAfterShoppingChanged,
 } from './cacheInvalidation';
@@ -52,6 +55,7 @@ describe('cacheInvalidation', () => {
       ['recipes'],
       ['recipe-discovery'],
       ['recipe-stats'],
+      ['food-plan'],
       ['foods'],
       ['food-recommendations'],
       ['activity-logs'],
@@ -78,6 +82,8 @@ describe('cacheInvalidation', () => {
       ['meal-logs', 'insights'],
       ['food-plan'],
       ['shopping-list'],
+      ['search'],
+      ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -106,6 +112,7 @@ describe('cacheInvalidation', () => {
       ['food-plan'],
       ['shopping-list'],
       ['search'],
+      ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -117,12 +124,16 @@ describe('cacheInvalidation', () => {
 
     expect(invalidatedKeys(foodQueryClient)).toEqual([
       ['foods'],
+      ['food-plan'],
       ['inventory'],
       ['inventory', 'overview'],
       ['inventory', 'operations'],
+      ['recipe-discovery'],
       ['food-recommendations'],
       ['meal-logs', 'insights'],
+      ['search'],
       ['activity-logs'],
+      ['search-index-jobs'],
     ]);
   });
 
@@ -153,8 +164,11 @@ describe('cacheInvalidation', () => {
       ['inventory', 'overview'],
       ['inventory', 'operations'],
       ['foods'],
+      ['recipes'],
+      ['recipe-discovery'],
       ['food-recommendations'],
       ['search'],
+      ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -175,8 +189,11 @@ describe('cacheInvalidation', () => {
       ['inventory', 'overview'],
       ['inventory', 'operations'],
       ['foods'],
+      ['recipes'],
+      ['recipe-discovery'],
       ['food-recommendations'],
       ['search'],
+      ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -192,6 +209,8 @@ describe('cacheInvalidation', () => {
       ['ai-pending-approvals', 'conversation-1'],
       ['ai-conversations'],
       ['ai-quality-metrics'],
+      ['ai-image-jobs'],
+      ['ingredients'],
       ['inventory'],
       ['inventory', 'states'],
       ['inventory', 'overview'],
@@ -206,6 +225,9 @@ describe('cacheInvalidation', () => {
       ['meal-logs', 'insights'],
       ['foods'],
       ['food-recommendations'],
+      ['family-memories'],
+      ['search'],
+      ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -241,8 +263,10 @@ describe('cacheInvalidation', () => {
       ['shopping-list'],
       ['food-plan'],
       ['food-recommendations'],
+      ['recipes'],
       ['recipe-discovery'],
       ['search'],
+      ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
     ]);
@@ -477,6 +501,7 @@ describe('cacheInvalidation', () => {
       queryKeys.familySearchReplacementCurrent('family-a'),
       queryKeys.familyModelSettings('family-a'),
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.aiStatus('family-a'),
     ]);
     expect(invalidatedKeys(queryClient)).not.toContainEqual(queryKeys.familyModelSettings('family-b'));
@@ -541,10 +566,13 @@ describe('cacheInvalidation', () => {
       queryKeys.shoppingList,
       queryKeys.foodPlanRoot,
       queryKeys.foodRecommendations,
+      queryKeys.recipes,
       queryKeys.recipeDiscovery,
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.activityLogs,
       queryKeys.activityHighlights,
+      queryKeys.aiImageJobs,
     ]);
   });
 
@@ -568,11 +596,14 @@ describe('cacheInvalidation', () => {
     await invalidateAfterFoodArchived(foodClient);
     expect(invalidatedKeys(foodClient)).toEqual([
       queryKeys.foods,
+      queryKeys.foodPlanRoot,
       queryKeys.inventory,
       queryKeys.inventoryOverviewRoot,
+      queryKeys.recipeDiscovery,
       queryKeys.foodRecommendations,
       queryKeys.mealInsights,
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.activityLogs,
     ]);
 
@@ -584,7 +615,9 @@ describe('cacheInvalidation', () => {
       queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
       queryKeys.recipeDiscovery,
+      queryKeys.foodRecommendations,
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.activityLogs,
     ]);
 
@@ -594,11 +627,104 @@ describe('cacheInvalidation', () => {
       queryKeys.recipes,
       queryKeys.recipeDiscovery,
       queryKeys.recipeStats,
+      queryKeys.foodPlanRoot,
       queryKeys.foods,
       queryKeys.foodRecommendations,
       queryKeys.mealInsights,
       queryKeys.searchRoot,
+      queryKeys.searchIndexJobs,
       queryKeys.activityLogs,
     ]);
+  });
+
+  it('closes cross-domain invalidation gaps across ingredient, recipe, plan, and meal stock flows', async () => {
+    const ingredientClient = fakeQueryClient();
+    await invalidateAfterIngredientChanged(ingredientClient);
+    const ingredientKeys = invalidatedKeys(ingredientClient);
+    expect(containsKey(ingredientKeys, queryKeys.inventory)).toBe(true);
+    expect(containsKey(ingredientKeys, queryKeys.inventoryStates)).toBe(true);
+    expect(containsKey(ingredientKeys, queryKeys.inventoryOverviewRoot)).toBe(true);
+    expect(containsKey(ingredientKeys, queryKeys.recipeDiscovery)).toBe(true);
+    expect(containsKey(ingredientKeys, queryKeys.foodRecommendations)).toBe(true);
+    expect(containsKey(ingredientKeys, queryKeys.searchRoot)).toBe(true);
+
+    const recipeClient = fakeQueryClient();
+    await invalidateAfterRecipeChanged(recipeClient);
+    const recipeKeys = invalidatedKeys(recipeClient);
+    expect(containsKey(recipeKeys, queryKeys.foodPlanRoot)).toBe(true);
+    expect(containsKey(recipeKeys, queryKeys.searchRoot)).toBe(true);
+
+    const deletedRecipeClient = fakeQueryClient();
+    await invalidateAfterRecipeDeleted(deletedRecipeClient);
+    const deletedRecipeKeys = invalidatedKeys(deletedRecipeClient);
+    expect(containsKey(deletedRecipeKeys, queryKeys.foodPlanRoot)).toBe(true);
+    expect(containsKey(deletedRecipeKeys, queryKeys.mealInsights)).toBe(true);
+    expect(containsKey(deletedRecipeKeys, queryKeys.searchRoot)).toBe(true);
+
+    const planClient = fakeQueryClient();
+    await invalidateAfterFoodPlanChanged(planClient);
+    const planKeys = invalidatedKeys(planClient);
+    expect(containsKey(planKeys, queryKeys.foodRecommendations)).toBe(true);
+    expect(containsKey(planKeys, queryKeys.searchRoot)).toBe(true);
+
+    const recordWithFoodClient = fakeQueryClient();
+    await invalidateAfterMealRecorded(recordWithFoodClient, { createdFood: true, deductedStock: false });
+    expect(containsKey(invalidatedKeys(recordWithFoodClient), queryKeys.searchRoot)).toBe(true);
+
+    const recordWithStockClient = fakeQueryClient();
+    await invalidateAfterMealRecorded(recordWithStockClient, { createdFood: false, deductedStock: true });
+    expect(containsKey(invalidatedKeys(recordWithStockClient), queryKeys.inventoryStates)).toBe(true);
+    expect(containsKey(invalidatedKeys(recordWithStockClient), queryKeys.searchRoot)).toBe(true);
+
+    const revertWithFoodClient = fakeQueryClient();
+    await invalidateAfterMealRecordReverted(revertWithFoodClient, { removedFood: true, revertedStock: false });
+    expect(containsKey(invalidatedKeys(revertWithFoodClient), queryKeys.searchRoot)).toBe(true);
+
+    const revertWithStockClient = fakeQueryClient();
+    await invalidateAfterMealRecordReverted(revertWithStockClient, { removedFood: false, revertedStock: true });
+    expect(containsKey(invalidatedKeys(revertWithStockClient), queryKeys.inventoryStates)).toBe(true);
+    expect(containsKey(invalidatedKeys(revertWithStockClient), queryKeys.searchRoot)).toBe(true);
+  });
+
+  it('wakes searchIndexJobs and aiImageJobs on search- and image-producing writes without double-invalidating on job completion', async () => {
+    const createdClient = fakeQueryClient();
+    await invalidateAfterMealRecorded(createdClient, { createdFood: false });
+    expect(containsKey(invalidatedKeys(createdClient), queryKeys.searchIndexJobs)).toBe(true);
+
+    const removedClient = fakeQueryClient();
+    await invalidateAfterMealRecordReverted(removedClient, { removedFood: false });
+    expect(containsKey(invalidatedKeys(removedClient), queryKeys.searchIndexJobs)).toBe(true);
+
+    const planClient = fakeQueryClient();
+    await invalidateAfterFoodPlanChanged(planClient);
+    expect(containsKey(invalidatedKeys(planClient), queryKeys.searchIndexJobs)).toBe(true);
+
+    const planCompleteClient = fakeQueryClient();
+    await invalidateAfterFoodPlanCompleted(planCompleteClient);
+    expect(containsKey(invalidatedKeys(planCompleteClient), queryKeys.searchIndexJobs)).toBe(true);
+
+    const aiFoodOpClient = fakeQueryClient();
+    await invalidateAfterAiOperationSettled(aiFoodOpClient, {
+      conversationId: 'conv-1',
+      cacheScopes: ['food', 'recipe', 'inventory'],
+    });
+    const aiImageCalls = invalidatedKeys(aiFoodOpClient).filter(
+      (key) => JSON.stringify(key) === JSON.stringify(queryKeys.aiImageJobs),
+    );
+    expect(aiImageCalls).toHaveLength(1);
+
+    const aiPlanOpClient = fakeQueryClient();
+    await invalidateAfterAiOperationSettled(aiPlanOpClient, {
+      conversationId: 'conv-1',
+      cacheScopes: ['meal_plan', 'ai_conversation'],
+    });
+    expect(containsKey(invalidatedKeys(aiPlanOpClient), queryKeys.aiImageJobs)).toBe(false);
+
+    const jobDoneClient = fakeQueryClient();
+    await invalidateAfterSearchIndexJobChanged(jobDoneClient, { entity_type: 'food', entity_id: 'food-1' });
+    const searchJobCalls = invalidatedKeys(jobDoneClient).filter(
+      (key) => JSON.stringify(key) === JSON.stringify(queryKeys.searchIndexJobs),
+    );
+    expect(searchJobCalls).toHaveLength(1);
   });
 });

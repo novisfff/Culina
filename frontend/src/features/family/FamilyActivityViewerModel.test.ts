@@ -7,6 +7,7 @@ import {
   familyActivityActionLabel,
   familyActivityEmptyDescription,
   familyActivityEntityLabel,
+  familyActivityIconName,
   groupFamilyActivitiesByDate,
   hasFamilyActivityFilters,
   resolveFamilyActivityViewerPhase,
@@ -108,6 +109,8 @@ describe('FamilyActivityViewerModel', () => {
   it('maps known labels and detects active filters', () => {
     expect(familyActivityActionLabel('create')).toBe('新增');
     expect(familyActivityEntityLabel('ShoppingListItem')).toBe('采购清单');
+    expect(familyActivityEntityLabel('family_memory')).toBe('小灶记住的事');
+    expect(familyActivityIconName({ entity_type: 'family_memory', action: 'create' })).toBe('list');
     expect(familyActivityActionLabel('delete')).toBe('删除');
     expect(familyActivityActionLabel('archive')).toBe('归档');
     expect(familyActivityActionLabel('revert')).toBe('撤销');

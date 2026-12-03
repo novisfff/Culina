@@ -27,6 +27,7 @@ import {
 import { FamilyMobileView } from './FamilyMobileView';
 import { FamilyActivityMobilePage, FamilyActivityModal } from './FamilyActivityViewer';
 import { familyActivityIconName, type FamilyActivityQueryState } from './FamilyActivityViewerModel';
+import { FamilyMemoriesModal } from '../family-memories/FamilyMemoriesModal';
 
 export type FamilyOverlayMode =
   | 'invite'
@@ -35,6 +36,7 @@ export type FamilyOverlayMode =
   | 'family'
   | 'member'
   | 'activity'
+  | 'memories'
   | null;
 
 export type FamilyStatCard = {
@@ -421,6 +423,21 @@ export function FamilySettings(props: FamilySettingsProps) {
           </section>
         ) : null}
 
+        <section className="card family-memories-entry-card" aria-labelledby="family-memories-entry-heading">
+          <div className="family-memories-entry-copy">
+            <h2 id="family-memories-entry-heading">小灶记住的事</h2>
+            <p>管理厨具条件、做饭习惯与临时约束，自由选择仅我可见或共享给全家。</p>
+          </div>
+          <button
+            className="ghost-button button-compact family-memories-entry-button"
+            type="button"
+            onClick={() => props.onOverlayChange('memories')}
+          >
+            <DashboardIcon name="list" />
+            管理记忆
+          </button>
+        </section>
+
         <section className="family-section">
           <div className="family-section-head">
             <h2>家庭成员</h2>
@@ -637,6 +654,12 @@ export function FamilySettings(props: FamilySettingsProps) {
           onClose={() => props.onOverlayChange(null)}
         />
       )}
+
+      <FamilyMemoriesModal
+        open={props.overlayMode === 'memories'}
+        familyId={props.family.id}
+        onClose={() => props.onOverlayChange(null)}
+      />
     </>
   );
 }

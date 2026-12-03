@@ -18,6 +18,7 @@ export function AiMobileChrome(props: {
   onBackHome?: () => void;
   onOpenMobileHistory: () => void;
   onCloseMobileHistory: () => void;
+  onOpenMemories?: () => void;
   onStartNewConversation: () => void;
   onSelectConversation: (conversationId: string) => void;
   onChangeVisibility: (conversation: AiConversation, visibility: AiConversationVisibility) => void;
@@ -60,9 +61,21 @@ export function AiMobileChrome(props: {
                 ×
               </button>
             </div>
-            <button className="ai-mobile-new-chat" type="button" onClick={props.onStartNewConversation}>
-              新会话
-            </button>
+            <div className="ai-mobile-history-actions">
+              <button className="ai-mobile-new-chat" type="button" onClick={props.onStartNewConversation}>
+                新会话
+              </button>
+              {props.onOpenMemories ? (
+                <button
+                  className="ai-mobile-memory-trigger"
+                  type="button"
+                  onClick={props.onOpenMemories}
+                >
+                  <span>小灶记住的事</span>
+                  <small>厨具、习惯与临时约束</small>
+                </button>
+              ) : null}
+            </div>
             <div className="ai-mobile-conversation-list">
               {props.isLoading ? (
                 <p className="subtle">正在加载会话…</p>

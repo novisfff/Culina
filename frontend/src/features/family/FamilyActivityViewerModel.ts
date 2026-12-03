@@ -74,6 +74,7 @@ export const FAMILY_ACTIVITY_ENTITY_LABELS: Record<string, string> = {
   FoodPlanItem: '餐食计划',
   MealLog: '餐食记录',
   Food: '食物',
+  family_memory: '小灶记住的事',
 };
 
 export function familyActivityActionLabel(action: string) {
@@ -88,6 +89,7 @@ export function familyActivityIconName(log: Pick<ActivityLog, 'entity_type' | 'a
   if (log.entity_type === 'ShoppingListItem') return 'cart';
   if (log.entity_type === 'Ingredient' || log.entity_type === 'InventoryItem') return 'leaf';
   if (log.entity_type === 'FoodPlanItem') return 'calendar';
+  if (log.entity_type === 'family_memory') return 'list';
   if (log.action === 'invite') return 'user-plus';
   if (log.action === 'create') return 'plus';
   return 'edit';
