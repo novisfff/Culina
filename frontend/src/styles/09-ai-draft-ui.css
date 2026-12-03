@@ -1158,31 +1158,39 @@
 }
 
 .ai-ingredient-unit-combobox {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 10px;
-  align-items: center;
-  padding-inline-end: var(--space-3);
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  padding-inline-end: 0;
+}
+
+.ai-ingredient-unit-combobox > input {
+  min-height: 0;
+  height: 100%;
+  padding-inline-end: var(--space-5);
+}
+
+.ai-ingredient-unit-combobox::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--text-faint);
+  border-bottom: 1.5px solid var(--text-faint);
+  pointer-events: none;
+  transform: translateY(-65%) rotate(45deg);
+  transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease;
+}
+
+.ai-ingredient-unit-combobox:focus-within::after {
+  border-color: var(--accent);
 }
 
 .ai-ingredient-quantity-control {
   min-height: var(--ai-draft-control-height);
   height: var(--ai-draft-control-height);
-}
-
-.ai-ingredient-unit-chevron {
-  width: 7px;
-  height: 7px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  color: var(--text-faint);
-  pointer-events: none;
-  transform: rotate(45deg) translateY(-1px);
-  transition: color var(--motion-fast) ease, transform var(--motion-fast) ease;
-}
-
-.ai-ingredient-unit-combobox.is-open .ai-ingredient-unit-chevron {
-  color: var(--accent);
-  transform: rotate(225deg) translate(-1px, -1px);
 }
 
 .ai-ingredient-remove-button {

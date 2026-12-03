@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { aiChangesetCommitConflictFromError } from '../../api/aiApi';
 import type {
   AiApprovalRequest,
@@ -1214,18 +1214,26 @@ export function ApprovalPanel({
   const briefSummaryParts = Array.isArray(briefSummary) ? briefSummary : briefSummary ? [briefSummary] : [];
   const isIngredientProfileBrief = draftType === 'ingredient_profile' && Array.isArray(briefSummary);
   const ingredientProfileBriefPartClasses = ['part-name', 'part-action', 'part-category', 'part-unit'];
+  const headingTitleId = useId();
+  const headingInstructionId = useId();
 
   return (
     <section className={`ai-approval-panel${isExpanded ? ' is-expanded' : ' is-collapsed'}`}>
-      <button
-        className="ai-approval-head"
-        type="button"
-        aria-expanded={isExpanded}
-        onClick={() => setIsExpanded((current) => !current)}
-      >
+      <div className="ai-approval-head-shell">
         <div className="ai-approval-head-copy">
           <div className="ai-approval-title-row">
-            <h3>{displayApprovalTitle}</h3>
+            <h3 className="ai-approval-heading">
+              <button
+                id={headingTitleId}
+                className="ai-approval-head"
+                type="button"
+                aria-expanded={isExpanded}
+                aria-describedby={approvalInstruction ? headingInstructionId : undefined}
+                onClick={() => setIsExpanded((current) => !current)}
+              >
+                {displayApprovalTitle}
+              </button>
+            </h3>
             {briefSummaryParts.length > 0 && (
               <div className={`ai-approval-brief-badges${isIngredientProfileBrief ? ' draft-ingredient-profile' : ''}`}>
                 {briefSummaryParts
@@ -1242,7 +1250,7 @@ export function ApprovalPanel({
               </div>
             )}
           </div>
-          <p>{approvalInstruction}</p>
+          <p id={headingInstructionId}>{approvalInstruction}</p>
         </div>
         <div className="ai-approval-head-actions">
           <span className={`ai-approval-status status-${currentApproval.status}`}>{readonly ? approvalStatusText(currentApproval.status) : '待确认'}</span>
@@ -1252,7 +1260,7 @@ export function ApprovalPanel({
             </svg>
           </span>
         </div>
-      </button>
+      </div>
       <div
         ref={bodyWrapperRef}
         className="ai-approval-body-wrapper"

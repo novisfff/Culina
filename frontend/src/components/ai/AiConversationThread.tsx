@@ -237,11 +237,15 @@ function RunActivityInline({
 }) {
   const activityEntries = collapseRunActivityEntries(entries ?? []);
   const skillEntries = activityEntries.filter(({ event }) => event.type === 'skill');
-  const displayedSkillEntry = includeCompletedSkill && !isLive
-    ? skillEntries[skillEntries.length - 1]
-    : [...skillEntries].reverse().find(({ event }) => event.status !== 'completed') ?? (includeCompletedSkill ? skillEntries[skillEntries.length - 1] : undefined);
+  const displayedSkillEntry = includeCompletedSkill
+    ? undefined
+    : [...skillEntries].reverse().find(({ event }) => event.status !== 'completed');
   const visibleActivityItems: RunActivityItem[] = activityEntries
-    .filter(({ event, key }) => event.type !== 'skill' || (displayedSkillEntry?.key === key && (includeCompletedSkill || event.status !== 'completed')))
+    .filter(({ event, key }) => (
+      event.type !== 'skill'
+      || includeCompletedSkill
+      || (displayedSkillEntry?.key === key && event.status !== 'completed')
+    ))
     .map(({ event, key }) => ({
       key,
       event,

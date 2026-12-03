@@ -651,6 +651,8 @@ export function appendDeltaToMessageParts(
   return [{ id: effectivePartId, type: 'text' as const, text: delta }];
 }
 
+const EMPTY_RUN_EVENTS: AiRunEvent[] = [];
+
 export function resolveMessageBubbleState(args: {
   message: AiMessage;
   latestAssistantMessageId: string | null;
@@ -677,10 +679,10 @@ export function resolveMessageBubbleState(args: {
     message.run_id && message.run_id === activeRunForStream
       ? streamProgress
       : message.run_id
-        ? runEventsById[message.run_id] ?? (message.id.startsWith('local-') ? streamProgress : [])
+        ? runEventsById[message.run_id] ?? (message.id.startsWith('local-') ? streamProgress : EMPTY_RUN_EVENTS)
         : message.id.startsWith('local-')
           ? streamProgress
-          : [];
+          : EMPTY_RUN_EVENTS;
 
   const isThinking = Boolean(
     (message.run_id && thinkingRunIds.has(message.run_id))

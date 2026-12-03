@@ -25,7 +25,7 @@ import type {
 } from '../../api/types';
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
 import { resolveMediaUrl } from '../../lib/assets';
-import { abortAiStream } from '../../lib/aiStreamAbort';
+import { abortAiStream, isAiStreamAbortReason } from '../../lib/aiStreamAbort';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
 import {
   AiDesktopConversationHistory,
@@ -402,6 +402,17 @@ export function AiWorkspace({
   const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [pendingDeleteConversation, setPendingDeleteConversation] = useState<AiConversation | null>(null);
   const [isMobileHistoryOpen, setIsMobileHistoryOpen] = useState(false);
+  useEffect(() => {
+    setVoiceInputStatusByComposer((current) => (
+      current.desktop === 'idle' && current.mobile === 'idle'
+        ? current
+        : { desktop: 'idle', mobile: 'idle' }
+    ));
+    submitAfterVoiceRecognitionRef.current = false;
+    if (!effectiveIsPhoneViewport) {
+      setIsMobileHistoryOpen(false);
+    }
+  }, [effectiveIsPhoneViewport]);
   useEffect(() => {
     const serverConversationByRunId = new Map<string, AiConversation>();
     for (const conversation of conversations) {
@@ -1204,7 +1215,14 @@ export function AiWorkspace({
     if (!runId) return false;
     const cachedMessages = queryClient.getQueryCache()
       .findAll({ queryKey: ['ai-messages'] })
-      .flatMap((query) => Array.isArray(query.state.data) ? query.state.data as AiMessage[] : []);
+      .flatMap((query) => {
+        const data = query.state.data;
+        if (Array.isArray(data)) return data as AiMessage[];
+        if (data && typeof data === 'object' && 'messages' in data && Array.isArray((data as AiConversationSnapshot).messages)) {
+          return (data as AiConversationSnapshot).messages;
+        }
+        return [];
+      });
     const candidates = [
       ...displayedMessages,
       ...messages,
@@ -1218,6 +1236,8 @@ export function AiWorkspace({
       return hasSuccessfulOperationResult(message);
     });
   }
+  const hasSuccessfulOperationResultForRunRef = useRef(hasSuccessfulOperationResultForRun);
+  hasSuccessfulOperationResultForRunRef.current = hasSuccessfulOperationResultForRun;
   function streamFailureMessage(error: unknown) {
     return error instanceof Error && error.message.trim() ? error.message : 'AI 处理失败，请稍后重试。';
   }
@@ -1623,6 +1643,7 @@ export function AiWorkspace({
       moveComposerScope(sourceComposerScope, conversationKey);
       moveAttachmentScope(sourceComposerScope, conversationKey);
     }
+    activeConversationKeyRef.current = conversationKey;
     setActiveConversationKey(conversationKey);
     setIsStartingNewConversation(false);
     if (!options?.preserveDraft) setDraft('');
@@ -1640,11 +1661,17 @@ export function AiWorkspace({
       });
       attachmentState.discardHiddenAttachments(sendableAttachments, sendAttachmentScope);
     } catch (reason) {
-      attachmentState.restoreHiddenAttachments(sendableAttachments, sendAttachmentScope);
-      const isAbort = reason instanceof DOMException && reason.name === 'AbortError';
-      if (!isAbort && !options?.preserveDraft && text && activeConversationKeyRef.current === sendAttachmentScope && !draftRef.current.trim()) {
-        setDraft(text);
-        setPlanFeedback('消息发送失败，已保留你的输入内容，可直接重试。', 'danger');
+      const isExpectedAbort = isAiStreamAbortReason(reason);
+      const isInaccessible = isApiError(reason) && reason.status === 404;
+      const hasPersistedResult = hasSuccessfulOperationResultForRunRef.current(clientRunId);
+      if (isExpectedAbort || isInaccessible || hasPersistedResult) {
+        attachmentState.discardHiddenAttachments(sendableAttachments, sendAttachmentScope);
+      } else {
+        attachmentState.restoreHiddenAttachments(sendableAttachments, sendAttachmentScope);
+        if (!options?.preserveDraft && text && activeConversationKeyRef.current === sendAttachmentScope && !draftRef.current.trim()) {
+          setDraft(text);
+          setPlanFeedback('消息发送失败，已保留你的输入内容，可直接重试。', 'danger');
+        }
       }
       // Keep request failures out of the form event promise; message-level state already carries visible run feedback.
     }
@@ -1832,9 +1859,60 @@ export function AiWorkspace({
     forceScrollKey: latestUserMessageScrollKey(displayedMessages),
     enabled: !effectiveIsPhoneViewport,
   });
+  const bubbleActionsRef = useRef({
+    submitApprovalDecision,
+    submitHumanInputResponse,
+    openRecommendationPlan,
+    createInventoryOperationDraft,
+    submitComposerMessage,
+    replaceOperationResultCard,
+  });
+  bubbleActionsRef.current = {
+    submitApprovalDecision,
+    submitHumanInputResponse,
+    openRecommendationPlan,
+    createInventoryOperationDraft,
+    submitComposerMessage,
+    replaceOperationResultCard,
+  };
+  const stableSubmitApprovalDecision = useCallback<AiApprovalDecisionSubmit>(
+    (approval, decision, values, comment) => bubbleActionsRef.current.submitApprovalDecision(approval, decision, values, comment),
+    [],
+  );
+  const stableSubmitHumanInputResponse = useCallback<AiHumanInputResponseSubmit>(
+    (message, request, response) => bubbleActionsRef.current.submitHumanInputResponse(message, request, response),
+    [],
+  );
+  const stableOpenRecommendationPlan = useCallback(
+    (item: AiTodayRecommendationItem, card: AiResultCard, messageId: string, partId: string) => {
+      bubbleActionsRef.current.openRecommendationPlan(item, card, messageId, partId);
+    },
+    [],
+  );
+  const stableCreateInventoryOperationDraft = useCallback(
+    (item: AiInventoryResultItem, action: AiInventoryCardAction, card: AiResultCard, messageId: string, partId: string) => {
+      bubbleActionsRef.current.createInventoryOperationDraft(item, action, card, messageId, partId);
+    },
+    [],
+  );
+  const stableOnPromptAction = useCallback((prompt: string) => {
+    void bubbleActionsRef.current.submitComposerMessage(prompt, { includeAttachments: false, preserveDraft: true });
+  }, []);
+  const stableOnProductLoopPrompt = useCallback((prompt: AiProductLoopPrompt) => {
+    void bubbleActionsRef.current.submitComposerMessage(prompt.message, {
+      includeAttachments: false,
+      preserveDraft: true,
+      quick_task: prompt.quick_task,
+      subject: prompt.subject,
+    });
+  }, []);
+  const stableReplaceOperationResultCard = useCallback((card: AiResultCard, messageId: string) => {
+    bubbleActionsRef.current.replaceOperationResultCard(card, messageId);
+  }, []);
+
   return (
     <AiWorkspaceRoute>
-    <AiResultCardReplacementProvider onResultCard={replaceOperationResultCard}>
+    <AiResultCardReplacementProvider onResultCard={stableReplaceOperationResultCard}>
     <AiOperationRevertProvider>
     <main className={`ai-workspace-shell ${isSidebarCollapsed ? 'is-collapsed' : ''}`}>
       {planFeedback && (
@@ -1930,18 +2008,13 @@ export function AiWorkspace({
           onDropFiles={handleComposerDrop}
           onPickSuggestion={setDraft}
           onSubmit={sendMessage}
-          onApprovalDecision={submitApprovalDecision}
-          onHumanInputResponse={submitHumanInputResponse}
-          onAddRecommendationToPlan={openRecommendationPlan}
-          onInventoryAction={createInventoryOperationDraft}
+          onApprovalDecision={stableSubmitApprovalDecision}
+          onHumanInputResponse={stableSubmitHumanInputResponse}
+          onAddRecommendationToPlan={stableOpenRecommendationPlan}
+          onInventoryAction={stableCreateInventoryOperationDraft}
           isInventoryActionPending={inventoryDraftAction.isPending}
-          onPromptAction={(prompt) => void submitComposerMessage(prompt, { includeAttachments: false, preserveDraft: true })}
-          onProductLoopPrompt={(prompt) => void submitComposerMessage(prompt.message, {
-            includeAttachments: false,
-            preserveDraft: true,
-            quick_task: prompt.quick_task,
-            subject: prompt.subject,
-          })}
+          onPromptAction={stableOnPromptAction}
+          onProductLoopPrompt={stableOnProductLoopPrompt}
           onCancelSending={cancelStreamingChat}
           onOpenRunDebug={setDebugRunId}
           onNavigate={onNavigate}
@@ -2019,22 +2092,17 @@ export function AiWorkspace({
                         activeStreamRunId={activeStreamRunId}
                         submittingApprovalId={submittingApprovalId}
                         isAssistantResponseActive={bubbleState.isAssistantResponseActive}
-                        onApprovalDecision={submitApprovalDecision}
-                        onHumanInputResponse={submitHumanInputResponse}
-                        onAddRecommendationToPlan={openRecommendationPlan}
-                        onInventoryAction={createInventoryOperationDraft}
+                        onApprovalDecision={stableSubmitApprovalDecision}
+                        onHumanInputResponse={stableSubmitHumanInputResponse}
+                        onAddRecommendationToPlan={stableOpenRecommendationPlan}
+                        onInventoryAction={stableCreateInventoryOperationDraft}
                         isInventoryActionPending={inventoryDraftAction.isPending}
-                        onPromptAction={(prompt) => void submitComposerMessage(prompt, { includeAttachments: false, preserveDraft: true })}
-                        onProductLoopPrompt={(prompt) => void submitComposerMessage(prompt.message, {
-                          includeAttachments: false,
-                          preserveDraft: true,
-                          quick_task: prompt.quick_task,
-                          subject: prompt.subject,
-                        })}
+                        onPromptAction={stableOnPromptAction}
+                        onProductLoopPrompt={stableOnProductLoopPrompt}
                         isPromptActionPending={isAssistantBusy || isLocalAssistantBusy}
                         onOpenRunDebug={setDebugRunId}
                         onNavigate={onNavigate}
-                        onResultCard={replaceOperationResultCard}
+                        onResultCard={stableReplaceOperationResultCard}
                       />
                     );
                   })}

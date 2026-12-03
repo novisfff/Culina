@@ -123,7 +123,6 @@ export function AiMobileChrome(props: {
           ‹
         </button>
         <div className="ai-mobile-title">
-          <strong>AI 厨房助手</strong>
           {props.onOpenQualityDiagnostics ? (
             <button
               type="button"
@@ -131,14 +130,20 @@ export function AiMobileChrome(props: {
               aria-label={`查看 AI 使用情况（${statusLabel}）`}
               onClick={props.onOpenQualityDiagnostics}
             >
-              <i aria-hidden="true" />
-              <span>{statusLabel}</span>
+              <strong>AI 厨房助手</strong>
+              <span className="ai-mobile-status-line">
+                <i aria-hidden="true" />
+                <span className="ai-mobile-status-text">{statusLabel}</span>
+              </span>
             </button>
           ) : (
-            <span className={props.isAiUnavailable ? 'is-disabled' : undefined}>
-              <i aria-hidden="true" />
-              {statusLabel}
-            </span>
+            <>
+              <strong>AI 厨房助手</strong>
+              <span className={props.isAiUnavailable ? 'is-disabled' : undefined}>
+                <i aria-hidden="true" />
+                {statusLabel}
+              </span>
+            </>
           )}
         </div>
         <div className="ai-mobile-actions">

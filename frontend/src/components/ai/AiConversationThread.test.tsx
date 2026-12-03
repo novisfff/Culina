@@ -1485,4 +1485,59 @@ describe('MessageBubble error recovery rendering', () => {
     expect(rendered.container.querySelectorAll('.ai-message-image-grid img')).toHaveLength(2);
     rendered.unmount();
   });
+
+  it('preserves multiple consecutive skill entries when adjacent run_activity parts are grouped', async () => {
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'message-multi-skill',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '已综合整理计划与购物清单。',
+          content_type: 'parts',
+          parts: [
+            {
+              id: 'act-1',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-skill-1',
+                run_id: 'run-multi',
+                type: 'skill',
+                internal_code: 'meal_plan',
+                user_message: '餐食计划',
+                status: 'completed',
+                created_at: '2026-12-03T12:00:00Z',
+              },
+            },
+            {
+              id: 'act-2',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-skill-2',
+                run_id: 'run-multi',
+                type: 'skill',
+                internal_code: 'shopping_list',
+                user_message: '购物清单',
+                status: 'completed',
+                created_at: '2026-12-03T12:00:01Z',
+              },
+            },
+            { id: 'txt-1', type: 'text', text: '已综合整理计划与购物清单。' },
+          ],
+          run_id: 'run-multi',
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-12-03T12:00:02Z',
+        }}
+        user={testUser}
+        onApprovalDecision={() => undefined}
+      />,
+    );
+    await flushAsync();
+
+    const rows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-row')).map((row) => row.textContent);
+    expect(rows.some((text) => text?.includes('餐食计划'))).toBe(true);
+    expect(rows.some((text) => text?.includes('购物清单'))).toBe(true);
+    rendered.unmount();
+  });
 });

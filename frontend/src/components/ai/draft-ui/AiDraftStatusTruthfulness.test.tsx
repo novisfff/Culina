@@ -329,4 +329,58 @@ describe('AI draft status truthfulness across all 14 views and 5 states', () => 
     expect(compositionPending.querySelector('.ai-draft-section')).not.toBeNull();
     expect(compositionPending.querySelector('.ai-draft-item-card')).not.toBeNull();
   });
+
+  it('shows pending-locked copy instead of 变更结果 when inventory_operation is readonly while pending', () => {
+    const inventoryCase = DRAFT_CASES.find((item) => item.name === 'inventory_operation')!;
+    const approval: AiApprovalRequest = {
+      id: 'approval-inventory-locked',
+      conversation_id: 'conv-1',
+      run_id: 'run-1',
+      draft_id: 'draft-1',
+      draft_version: 1,
+      draft_schema_version: 'v1',
+      approval_type: inventoryCase.draftType,
+      title: '库存变更',
+      instruction: '请确认',
+      approve_label: '确认',
+      reject_label: '拒绝',
+      require_reject_comment: false,
+      status: 'pending',
+      field_schema: [],
+      initial_values: {},
+      submitted_values: {},
+      created_at: '2026-12-03T10:00:00Z',
+    };
+    if (!container || !root) {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+    }
+    act(() => {
+      root?.render(
+        <AiDraftRenderer
+          approval={approval}
+          draftType={inventoryCase.draftType}
+          recipeApproval={false}
+          changesetApproval={false}
+          changesetBundle={null}
+          recipe={emptyRecipe}
+          structuredDraft={inventoryCase.structuredDraft}
+          readonly
+          foodOptions={[]}
+          foodCategoryOptions={[]}
+          ingredientOptions={[]}
+          ingredients={[]}
+          recipeCookSchemaVersion="recipe_cook_operation.v2"
+          recipeCookRequiresRegeneration={false}
+          onRecipeChange={vi.fn()}
+          onStructuredDraftChange={vi.fn()}
+          onChangesetBundleChange={vi.fn()}
+          onLoadResourceOptions={vi.fn(async () => [])}
+        />,
+      );
+    });
+    expect(container.textContent).toContain('待确认变更内容');
+    expect(container.textContent).not.toContain('变更结果');
+  });
 });

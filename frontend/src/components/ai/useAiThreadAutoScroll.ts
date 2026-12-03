@@ -49,6 +49,10 @@ type UseAiThreadAutoScrollArgs = {
   enabled?: boolean;
 };
 
+function hasScrollableOverflow(node: HTMLElement) {
+  return node.scrollHeight - node.clientHeight > BOTTOM_FOLLOW_THRESHOLD;
+}
+
 export function useAiThreadAutoScroll({
   contentKey,
   resetKey,
@@ -124,7 +128,7 @@ export function useAiThreadAutoScroll({
       setIsPinnedToBottom(isNearBottom);
     };
     const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0) {
+      if (event.deltaY < 0 && hasScrollableOverflow(node)) {
         pauseAutoScroll();
       }
     };
@@ -134,7 +138,7 @@ export function useAiThreadAutoScroll({
     const handleTouchMove = (event: TouchEvent) => {
       const currentY = event.touches[0]?.clientY ?? null;
       const previousY = lastTouchYRef.current;
-      if (currentY !== null && previousY !== null && currentY > previousY + 2) {
+      if (currentY !== null && previousY !== null && currentY > previousY + 2 && hasScrollableOverflow(node)) {
         pauseAutoScroll();
       }
       lastTouchYRef.current = currentY;

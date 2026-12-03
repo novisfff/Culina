@@ -3394,8 +3394,11 @@ describe('ApprovalPanel', () => {
       comment: '',
     });
     const rendered = await renderWithQuery(<ApprovalPanel approval={resolved} isLatest={false} onDecision={() => undefined} />);
-    const head = rendered.container.querySelector('button.ai-approval-head');
+    const heading = rendered.container.querySelector('h3.ai-approval-heading');
+    const head = heading?.querySelector('button.ai-approval-head');
+    expect(heading).not.toBeNull();
     expect(head).not.toBeNull();
+    expect(head?.querySelector('div, h3, p')).toBeNull();
     expect(head?.getAttribute('aria-expanded')).toBe('false');
     const wrapper = rendered.container.querySelector('.ai-approval-body-wrapper');
     expect(wrapper?.hasAttribute('inert')).toBe(true);

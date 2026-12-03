@@ -128,8 +128,12 @@ export function AiInventoryOperationEditor({
     const resultCards = (
       <div className="ai-inventory-operation-result-list">
         <div className="ai-inventory-operation-result-copy">
-          <h4>{isResolved && !isApproved ? '原计划变更内容' : '变更结果'}</h4>
-          <p>{isResolved && !isApproved ? '原建议的变更数量、库存和备注（未执行）' : '每项变更的数量、库存和备注'}</p>
+          <h4>{isResolved ? (isApproved ? '变更结果' : '原计划变更内容') : '待确认变更内容'}</h4>
+          <p>
+            {isResolved
+              ? (isApproved ? '每项变更的数量、库存和备注' : '原建议的变更数量、库存和备注（未执行）')
+              : '请先处理上一条待确认内容，再核对以下库存变更'}
+          </p>
         </div>
         {operations.map((item, index) => {
           const action = item.action || 'consume';

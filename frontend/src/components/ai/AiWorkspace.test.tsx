@@ -2842,4 +2842,55 @@ describe('AiWorkspace pending approval restore', () => {
     expect(feedback?.textContent).toContain('消息发送失败');
     rendered.unmount();
   });
+
+  it('does not restore draft or show send failure when stream aborts with cancel_accepted reason', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, options) => {
+      const reason = { type: 'cancel_accepted' as const, runId: 'run-cancelled-1' };
+      return new Promise((_resolve, reject) => {
+        if (options?.signal?.aborted) {
+          reject(options.signal.reason ?? reason);
+          return;
+        }
+        queueMicrotask(() => reject(reason));
+      });
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '帮我做个计划');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input')?.value).toBe('');
+    expect(rendered.container.querySelector('.ai-plan-feedback.tone-danger')).toBeNull();
+    rendered.unmount();
+  });
+
+  it('restores draft text when sending the first message in a new conversation fails immediately', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('gateway timeout'));
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '新会话首条消息');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input')?.value).toBe('新会话首条消息');
+    expect(rendered.container.querySelector('.ai-plan-feedback.tone-danger')?.textContent).toContain('消息发送失败');
+    rendered.unmount();
+  });
 });
