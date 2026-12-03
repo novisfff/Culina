@@ -18,6 +18,6 @@ describe('IngredientWorkspace food-stock action ownership', () => {
     expect(workspaceSource).not.toContain('api.restockFoodStock');
     expect(actionSource).toContain('api.consumeFoodStock');
     expect(actionSource).toContain('api.restockFoodStock');
-    expect(actionSource).toContain('invalidateAfterFoodChanged');
+    expect(actionSource).toContain('await invalidateAfterFoodChanged(queryClient)');
   });
 });

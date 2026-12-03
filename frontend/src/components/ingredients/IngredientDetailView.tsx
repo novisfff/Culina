@@ -9,12 +9,15 @@ import {
   getInventoryRemainingQuantity,
 } from '../../lib/ingredientUnits';
 import {
+  ActionButton,
   Badge,
   EmptyState,
+  OptionChipGroup,
   SectionHeading,
   WorkspaceSubpageShell,
 } from '../ui-kit';
 import { formatDate, formatDateTime, formatRelativeDays, INVENTORY_STATUS_LABELS } from '../../lib/ui';
+import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { formatNumericString } from './ingredientWorkspaceForms';
 import type { IngredientSummaryViewModel } from './workspaceModel';
 
@@ -25,21 +28,42 @@ type DetailMetricItem = {
   icon: string;
 };
 
+type PresenceQuickAvailability = 'sufficient' | 'low' | 'absent';
+
 type IngredientDetailViewProps = {
   activePanelBackLabel: string;
   detailStorageLabel: string;
   detailMetricItems: DetailMetricItem[];
   selectedIngredient: IngredientSummaryViewModel;
   recipes: Recipe[];
+  inMobileDrawer?: boolean;
   goBackToWorkspace: () => void;
   openInventoryOverlay: (ingredientId?: string) => void;
   openConsumeOverlay: (ingredientId: string) => void;
   openShoppingOverlay: (options?: { ingredient?: Ingredient; reason?: string }) => void;
   openEditView: (ingredient: Ingredient) => void;
+  onHandleAlert?: (ingredientId: string) => void;
+  onUpdatePresenceAvailability?: (availability: PresenceQuickAvailability) => Promise<void>;
+  isUpdatingPresence?: boolean;
   renderIcon: (name: string) => ReactNode;
   formatExpiryRuleLabel: (ingredient: Ingredient) => string;
   formatLowStockRuleLabel: (ingredient: Ingredient) => string;
 };
+
+const PRESENCE_QUICK_OPTIONS: Array<{ value: PresenceQuickAvailability; label: string }> = [
+  { value: 'sufficient', label: '充足' },
+  { value: 'low', label: '少量' },
+  { value: 'absent', label: '用完' },
+];
+
+function resolvePresenceQuickValue(summary: IngredientSummaryViewModel): PresenceQuickAvailability {
+  const level = summary.inventoryState?.availability_level;
+  if (level === 'low') return 'low';
+  if (level === 'absent' || (!summary.inventoryState && summary.inventoryItems.length === 0)) {
+    return 'absent';
+  }
+  return 'sufficient';
+}
 
 function inventoryBatchPresentation(item: Pick<InventoryItem, 'expiry_date' | 'status'>) {
   if (item.expiry_date && item.expiry_date < businessDateKey()) {
@@ -52,42 +76,47 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
   const { selectedIngredient } = props;
   const ingredient = selectedIngredient.ingredient;
   const imageUrl = resolveAssetUrl(ingredient.image?.url);
+  const tracksQuantity = tracksIngredientQuantity(ingredient);
   const activeBatchesCount = selectedIngredient.availableInventoryItems.length;
   const totalBatchesCount = selectedIngredient.inventoryItems.length;
   const isOutOfStock = activeBatchesCount === 0;
+  const hasExpiryAlert = selectedIngredient.alerts.some((alert) => alert.kind === 'expiry');
   const alertBannerTone = selectedIngredient.alerts.some((alert) => alert.tone === 'danger')
     ? 'danger'
     : 'warning';
+  const currentPresenceValue = resolvePresenceQuickValue(selectedIngredient);
 
   return (
-    <WorkspaceSubpageShell className="ingredients-workspace-subpage ingredients-detail-page">
+    <WorkspaceSubpageShell className={['ingredients-workspace-subpage ingredients-detail-page', props.inMobileDrawer ? 'is-mobile-drawer' : ''].filter(Boolean).join(' ')}>
       {/* 1. Header Navigation & Title Row */}
       <header className="ingredient-detail-header">
-        <div className="ingredient-detail-titleblock">
-          <button
-            className="workspace-back-link ingredient-detail-back"
-            type="button"
-            onClick={props.goBackToWorkspace}
-            aria-label="返回食材库"
-          >
-            <span className="ingredient-detail-back-arrow" aria-hidden="true">←</span>
-            <span className="ingredient-detail-back-label">{props.activePanelBackLabel}</span>
-          </button>
+        {!props.inMobileDrawer ? (
+          <div className="ingredient-detail-titleblock">
+            <button
+              className="workspace-back-link ingredient-detail-back"
+              type="button"
+              onClick={props.goBackToWorkspace}
+              aria-label="返回食材库"
+            >
+              <span className="ingredient-detail-back-arrow" aria-hidden="true">←</span>
+              <span className="ingredient-detail-back-label">{props.activePanelBackLabel}</span>
+            </button>
 
-          <div className="ingredient-detail-title-line">
-            <h2>{ingredient.name}</h2>
-            <span className="ingredient-detail-category-chip">
-              {ingredient.category || '未分类食材'}
-            </span>
-            <span className="ingredient-detail-storage-chip">
-              {selectedIngredient.primaryStorage || ingredient.default_storage || '常温'}
-            </span>
+            <div className="ingredient-detail-title-line">
+              <h2>{ingredient.name}</h2>
+              <span className="ingredient-detail-category-chip">
+                {ingredient.category || '未分类食材'}
+              </span>
+              <span className="ingredient-detail-storage-chip">
+                {selectedIngredient.primaryStorage || ingredient.default_storage || '常温'}
+              </span>
+            </div>
+
+            <p className="subtle ingredient-detail-desktop-summary">
+              默认单位：<strong>{ingredient.default_unit || '个'}</strong> · 默认存放位置：<strong>{ingredient.default_storage || '常温'}</strong>
+            </p>
           </div>
-
-          <p className="subtle ingredient-detail-desktop-summary">
-            默认单位：<strong>{ingredient.default_unit || '个'}</strong> · 默认存放位置：<strong>{ingredient.default_storage || '常温'}</strong>
-          </p>
-        </div>
+        ) : null}
 
         <div className="ingredient-detail-header-side">
           <div className="ingredient-detail-primary-actions">
@@ -110,20 +139,22 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
               <span className="ingredient-detail-button-icon" aria-hidden="true">
                 {props.renderIcon('plus')}
               </span>
-              补货
+              {tracksQuantity ? '补货' : '更新库存'}
             </button>
 
-            <button
-              className="ghost-button ingredient-detail-consume-action"
-              type="button"
-              onClick={() => props.openConsumeOverlay(ingredient.id)}
-              disabled={isOutOfStock}
-            >
-              <span className="ingredient-detail-button-icon" aria-hidden="true">
-                {props.renderIcon('check')}
-              </span>
-              快速记录用量
-            </button>
+            {tracksQuantity ? (
+              <button
+                className="ghost-button ingredient-detail-consume-action"
+                type="button"
+                onClick={() => props.openConsumeOverlay(ingredient.id)}
+                disabled={isOutOfStock}
+              >
+                <span className="ingredient-detail-button-icon" aria-hidden="true">
+                  {props.renderIcon('check')}
+                </span>
+                快速记录用量
+              </button>
+            ) : null}
 
             <button
               className="tertiary-button ingredient-detail-shopping-action"
@@ -159,7 +190,9 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
 
         <div className="ingredient-detail-copy">
           <div className="ingredient-detail-note-card">
-            <span className="ingredient-detail-note-icon" aria-hidden="true">💡</span>
+            <span className="ingredient-detail-note-icon" aria-hidden="true">
+              {props.renderIcon('status')}
+            </span>
             <p className="ingredient-detail-note-text">
               {ingredient.notes || '还没有备注。'}
             </p>
@@ -193,6 +226,17 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
               <h3>有 {selectedIngredient.alerts.length} 条库存提醒需要处理</h3>
               <p>及时补货或处理过期库存，减少食材浪费。</p>
             </div>
+            {hasExpiryAlert && props.onHandleAlert ? (
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                type="button"
+                className="ingredient-detail-alert-action"
+                onClick={() => props.onHandleAlert?.(ingredient.id)}
+              >
+                处理到期提醒
+              </ActionButton>
+            ) : null}
           </div>
           <div className="ingredient-detail-alert-pills">
             {selectedIngredient.alerts.map((alert) => (
@@ -211,13 +255,37 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
         <section className="card ingredient-detail-section ingredient-detail-section-batches">
           <SectionHeading
             title="库存"
-            description={`共 ${totalBatchesCount} 批库存（${activeBatchesCount} 批可用）`}
+            description={
+              tracksQuantity
+                ? `共 ${totalBatchesCount} 批库存（${activeBatchesCount} 批可用）`
+                : '这类常备调料仅记录家里有没有，可直接切换状态。'
+            }
           />
+          {!tracksQuantity && props.onUpdatePresenceAvailability ? (
+            <div className="ingredient-detail-presence-switcher">
+              <div className="ingredient-detail-presence-head">
+                <strong>当前库存状态</strong>
+                <span className="subtle">点一下即可更新家里还有多少</span>
+              </div>
+              <OptionChipGroup
+                ariaLabel="切换调料库存状态"
+                value={currentPresenceValue}
+                options={PRESENCE_QUICK_OPTIONS.map((option) => ({
+                  ...option,
+                  disabled: Boolean(props.isUpdatingPresence),
+                }))}
+                onChange={(nextValue) => {
+                  void props.onUpdatePresenceAvailability?.(nextValue);
+                }}
+              />
+            </div>
+          ) : null}
           <div className="stack-list">
             {totalBatchesCount > 0 ? (
               selectedIngredient.inventoryItems.map((item) => {
                 const presentation = inventoryBatchPresentation(item);
                 const isItemAvailable = presentation.tone !== 'expired';
+                const canHandleBatchExpiry = presentation.tone === 'expired' || presentation.tone === 'expiring';
 
                 return (
                   <article key={item.id} className={`inventory-card inventory-card-rich tone-${presentation.tone}`}>
@@ -292,21 +360,32 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
                       </p>
                     </div>
 
-                    {isItemAvailable && (
+                    {(isItemAvailable && tracksQuantity) || (canHandleBatchExpiry && props.onHandleAlert) ? (
                       <div className="inventory-card-rich-footer">
-                        <button
-                          type="button"
-                          className="inventory-card-quick-consume-btn"
-                          onClick={() => props.openConsumeOverlay(ingredient.id)}
-                        >
-                          ⚡️ 记录用量
-                        </button>
+                        {isItemAvailable && tracksQuantity ? (
+                          <button
+                            type="button"
+                            className="inventory-card-quick-consume-btn"
+                            onClick={() => props.openConsumeOverlay(ingredient.id)}
+                          >
+                            记录用量
+                          </button>
+                        ) : null}
+                        {canHandleBatchExpiry && props.onHandleAlert ? (
+                          <button
+                            type="button"
+                            className="inventory-card-handle-expiry-btn"
+                            onClick={() => props.onHandleAlert?.(ingredient.id)}
+                          >
+                            处理到期批次
+                          </button>
+                        ) : null}
                       </div>
-                    )}
+                    ) : null}
                   </article>
                 );
               })
-            ) : (
+            ) : !tracksQuantity ? null : (
               <EmptyState
                 title="还没有库存"
                 description="加入库存后，就能记录保质期和日常用量。"

@@ -128,7 +128,18 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
     }
   };
 
+  function setInventoryFormAndClearError(next: OverlayLayerProps['inventoryForm']) {
+    props.clearOverlayFormError?.();
+    props.setInventoryForm(next);
+  }
+
+  function setShoppingFormAndClearError(next: OverlayLayerProps['shoppingForm']) {
+    props.clearOverlayFormError?.();
+    props.setShoppingForm(next);
+  }
+
   function syncInventoryIngredient(ingredient: Ingredient | null, ingredientQuery = ingredient?.name ?? '') {
+    props.clearOverlayFormError?.();
     props.setInventoryForm(
       buildInventoryForm(props.ingredients, ingredient?.id, {
         ingredientQuery,
@@ -143,6 +154,7 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
   }
 
   function updateConsumeUnit(unit: string) {
+    props.clearOverlayFormError?.();
     const nextUnit = consumeUnitOptions.find((item) => item.unit === unit) ?? null;
     if (!nextUnit) {
       props.setConsumeForm({ ...props.consumeForm, unit });
@@ -157,6 +169,7 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
   }
 
   function updateConsumeQuantity(value: number) {
+    props.clearOverlayFormError?.();
     props.setConsumeForm({
       ...props.consumeForm,
       unit: selectedConsumeUnit?.unit ?? props.consumeForm.unit,
@@ -165,6 +178,7 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
   }
 
   function updateConsumeQuantityInput(value: string) {
+    props.clearOverlayFormError?.();
     if (!value.trim()) {
       props.setConsumeForm({
         ...props.consumeForm,
@@ -213,9 +227,11 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
         ingredients={props.ingredients}
         foods={props.foods}
         shoppingForm={props.shoppingForm}
-        setShoppingForm={props.setShoppingForm}
+        setShoppingForm={setShoppingFormAndClearError}
         submitShopping={props.submitShopping}
         isCreatingShopping={props.isCreatingShopping}
+        isEditing={props.isEditingShopping}
+        errorMessage={props.overlayFormError}
       />
     );
   }
@@ -224,13 +240,14 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
     <WorkspaceOverlayFrame
       rootClassName={INGREDIENT_WORKSPACE_OVERLAY_ROOT_CLASS}
       closeOnBackdrop={!isOverlayBusy}
+      busy={isOverlayBusy}
       onClose={closeIfAllowed}
     >
       {isInventoryOverlay && (
         <IngredientInventoryOverlay
           closeOverlay={closeIfAllowed}
           inventoryForm={props.inventoryForm}
-          setInventoryForm={props.setInventoryForm}
+          setInventoryForm={setInventoryFormAndClearError}
           inventoryAdvancedOpen={props.inventoryAdvancedOpen}
           setInventoryAdvancedOpen={props.setInventoryAdvancedOpen}
           quickRestockIngredients={props.quickRestockIngredients}
@@ -245,6 +262,7 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
           syncInventoryIngredient={syncInventoryIngredient}
           submitInventory={props.submitInventory}
           isCreatingInventory={props.isCreatingInventory}
+          errorMessage={props.overlayFormError}
         />
       )}
 
@@ -272,6 +290,7 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
           updateConsumeQuantityInput={updateConsumeQuantityInput}
           submitConsume={props.submitConsume}
           isConsumingInventory={props.isConsumingInventory}
+          errorMessage={props.overlayFormError}
         />
       )}
 

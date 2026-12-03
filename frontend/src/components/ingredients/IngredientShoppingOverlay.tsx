@@ -26,6 +26,8 @@ type IngredientShoppingOverlayProps = {
   shoppingQuantityQuickValues: number[];
   submitShopping: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   isCreatingShopping?: boolean;
+  isEditing?: boolean;
+  errorMessage?: string | null;
 };
 
 export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps) {
@@ -88,8 +90,8 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
 
   return (
     <WorkspaceModal
-      title="新增采购内容"
-      description="可从已有食材或成品速食中选择，也可以直接添加其他采购。"
+      title={props.isEditing ? '修改待买内容' : '新增采购内容'}
+      description={props.isEditing ? '调整数量、单位或备注后即可保存。' : '可从已有食材或成品速食中选择，也可以直接添加其他采购。'}
       closeLabel="关闭"
       closeAriaLabel="关闭"
       className="workspace-modal-wide shopping-quick-modal"
@@ -98,7 +100,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
       footerActions={
         <FormActions
           className="shopping-quick-actions"
-          primaryLabel="加入采购清单"
+          primaryLabel={props.isEditing ? '保存修改' : '加入采购清单'}
           primaryType="submit"
           primaryForm={shoppingFormId}
           primaryDisabled={!canSubmit}
@@ -120,9 +122,14 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
       >
         <OperationLoadingOverlay
           active={Boolean(props.isCreatingShopping)}
-          title="正在加入采购清单"
+          title={props.isEditing ? '正在保存修改' : '正在加入采购清单'}
         />
         <div className="shopping-quick-scroll">
+          {props.errorMessage ? (
+            <div className="ingredient-overlay-inline-error" role="alert">
+              {props.errorMessage}
+            </div>
+          ) : null}
           {selectedTarget ? (
             <section className="ingredients-restock-identity-card">
               <div className="ingredients-restock-identity-media">

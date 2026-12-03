@@ -16,6 +16,7 @@ type Args = {
   inventoryEntryFilter: InventoryEntryFilter;
   inventoryQuickFilter: InventoryQuickFilter;
   inventoryStorageFocus: InventoryStorageFocus;
+  enableInventoryOverview?: boolean;
 };
 
 export function useIngredientWorkspaceSearch(args: Args) {
@@ -40,6 +41,7 @@ export function useIngredientWorkspaceSearch(args: Args) {
   const inventoryOverviewQuery = useQuery({
     queryKey: queryKeys.inventoryOverview(args.inventorySourceFilter, inventorySearchValue),
     queryFn: () => api.getInventoryOverview({ scope: args.inventorySourceFilter, q: inventorySearchValue }),
+    enabled: args.enableInventoryOverview ?? true,
     placeholderData: (previous) => previous,
   });
   const [appliedCatalogSearch, setAppliedCatalogSearch] = useState('');
@@ -83,12 +85,29 @@ export function useIngredientWorkspaceSearch(args: Args) {
   const unifiedInventorySummary = useMemo(() => buildUnifiedInventorySummary(filteredUnifiedInventoryItems), [filteredUnifiedInventoryItems]);
   const unifiedInventoryEntrySummary = useMemo(() => buildUnifiedInventorySummary(entryFilterBaseUnifiedInventoryItems), [entryFilterBaseUnifiedInventoryItems]);
   const mobileFoodStockItems = useMemo(() => unifiedInventoryItems.filter((item) => item.source_type === 'food'), [unifiedInventoryItems]);
+  const isCatalogSearchPendingDebounce = Boolean(normalizedCatalogSearch) && normalizedCatalogSearch !== catalogSearchValue;
+  const isInventorySearchPendingDebounce = Boolean(normalizedInventorySearch) && normalizedInventorySearch !== inventorySearchValue;
+  const catalogSearchError = Boolean(catalogSearchValue) && catalogSearchQuery.isError;
+  const inventorySearchError = Boolean(inventorySearchValue) && inventorySearchQuery.isError;
+  const inventoryOverviewError = Boolean(args.enableInventoryOverview ?? true) && inventoryOverviewQuery.isError;
   return {
     catalogSearchComposition, inventorySearchComposition, inventoryOverviewQuery,
     appliedCatalogSearch, appliedInventorySearch, catalogSearchMatchedIngredientIds, inventorySearchMatchedIngredientIds,
     unifiedInventoryItems, entryFilterBaseUnifiedInventoryItems,
     filteredUnifiedInventoryItems, unifiedInventoryGroups, unifiedInventorySummary, unifiedInventoryEntrySummary, mobileFoodStockItems,
-    isCatalogSearchFetching: Boolean(normalizedCatalogSearch) && !catalogSearchComposition.isComposing && (appliedCatalogSearch !== normalizedCatalogSearch || catalogSearchQuery.isFetching),
-    isInventorySearchFetching: Boolean(normalizedInventorySearch) && !inventorySearchComposition.isComposing && (appliedInventorySearch !== normalizedInventorySearch || inventorySearchQuery.isFetching),
+    isCatalogSearchFetching: Boolean(normalizedCatalogSearch) && !catalogSearchComposition.isComposing && (isCatalogSearchPendingDebounce || catalogSearchQuery.isFetching),
+    isInventorySearchFetching: Boolean(normalizedInventorySearch) && !inventorySearchComposition.isComposing && (isInventorySearchPendingDebounce || inventorySearchQuery.isFetching),
+    catalogSearchError,
+    inventorySearchError,
+    inventoryOverviewError,
+    retryCatalogSearch: () => {
+      void catalogSearchQuery.refetch();
+    },
+    retryInventorySearch: () => {
+      void inventorySearchQuery.refetch();
+    },
+    retryInventoryOverview: () => {
+      void inventoryOverviewQuery.refetch();
+    },
   };
 }

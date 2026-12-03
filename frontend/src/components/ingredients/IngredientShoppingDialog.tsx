@@ -22,6 +22,8 @@ type IngredientShoppingDialogProps = {
   setShoppingForm: (next: ShoppingDialogFormState) => void;
   submitShopping: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   isCreatingShopping?: boolean;
+  isEditing?: boolean;
+  errorMessage?: string | null;
 };
 
 export function IngredientShoppingDialog(props: IngredientShoppingDialogProps) {
@@ -98,6 +100,8 @@ export function IngredientShoppingDialog(props: IngredientShoppingDialogProps) {
         shoppingQuantityQuickValues={shoppingQuantityQuickValues}
         submitShopping={props.submitShopping}
         isCreatingShopping={props.isCreatingShopping}
+        isEditing={props.isEditing}
+        errorMessage={props.errorMessage}
       />
     </WorkspaceOverlayFrame>
   );

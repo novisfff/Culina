@@ -46,7 +46,7 @@ export function filterUnifiedInventoryItems(items: InventoryOverviewItem[], filt
       !search ||
       item.title.includes(search) ||
       item.category.includes(search) ||
-      item.storage_location.includes(search) ||
+      itemStorage.includes(search) ||
       item.search_text.includes(search);
     return sourceMatches && entryMatches && quickMatches && storageMatches && searchMatches;
   });

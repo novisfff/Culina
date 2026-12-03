@@ -1,10 +1,19 @@
-import { useMemo, useState, type CompositionEventHandler, type KeyboardEvent, type ReactNode } from 'react';
+import { useMemo, useState, type CompositionEventHandler, type ReactNode } from 'react';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import type { Food, InventoryOverviewItem, ShoppingListItem } from '../../api/types';
 import { getActionGroupTargetName, getActionGroupTargetType } from '../../features/inventory/inventoryActionModel';
-import { chunkMobilePagedItems, useMobilePagedScroller } from '../../hooks/useMobilePagedScroller';
+import { usePagedList } from '../../hooks/usePagedList';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { OptionChipGroup, SearchField, WorkspaceDrawer, WorkspaceOverlayFrame, type OptionChip } from '../ui-kit';
+import {
+  ActionButton,
+  ConfirmDialog,
+  OptionChipGroup,
+  SearchField,
+  StateBlock,
+  WorkspaceDrawer,
+  WorkspaceOverlayFrame,
+  type OptionChip,
+} from '../ui-kit';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { focusMobileInput } from '../../lib/mobileFocus';
 import type {
@@ -21,7 +30,11 @@ import {
 } from './workspaceModel';
 import type { InventoryStorageFocus } from './ingredientWorkspaceForms';
 import type { MobileIngredientFilter } from './useIngredientWorkspaceState';
-import { isPendingInventoryOverviewItem, type InventoryEntryFilter } from './inventoryOverviewModel';
+import {
+  filterUnifiedInventoryItems,
+  isPendingInventoryOverviewItem,
+  type InventoryEntryFilter,
+} from './inventoryOverviewModel';
 
 type CatalogCardStatus = {
   label: string;
@@ -51,26 +64,6 @@ const MOBILE_INVENTORY_QUICK_FILTER_OPTIONS: readonly OptionChip<MobileIngredien
 
 function focusMobileIngredientSearch() {
   focusMobileInput('mobile-ingredient-search', { containerSelector: '.mobile-ingredient-library-filters' });
-}
-
-function matchesFoodStockQuickFilter(item: InventoryOverviewItem, filter: MobileIngredientFilter) {
-  if (filter === 'ingredient') {
-    return false;
-  }
-  if (filter === 'food') {
-    return true;
-  }
-  if (filter === 'alerted') {
-    return item.tone === 'warning' || item.tone === 'danger';
-  }
-  if (filter === 'expiring') {
-    return item.days_until_expiry != null && item.days_until_expiry <= 7 && (item.tone === 'warning' || item.tone === 'danger');
-  }
-  if (filter === 'seasoning') {
-    const searchText = `${item.title} ${item.category} ${item.search_text}`;
-    return ['调料', '调味', '酱料', '香料', '佐料'].some((keyword) => searchText.includes(keyword));
-  }
-  return true;
 }
 
 function compactMobileActionLabel(label: string): string {
@@ -110,6 +103,14 @@ type IngredientMobileViewProps = {
   mobilePriorityRows: Array<PrioritySurfaceRow & { summary: IngredientSummaryViewModel | null; food?: Food | null }>;
   foodsReadError?: boolean;
   onRetryFoodsRead?: () => void;
+  ingredientsReadError?: boolean;
+  inventoryReadError?: boolean;
+  shoppingReadError?: boolean;
+  onRetryWorkspaceRead?: () => void;
+  catalogSearchError?: boolean;
+  onRetryCatalogSearch?: () => void;
+  inventoryOverviewError?: boolean;
+  onRetryInventoryOverview?: () => void;
   /** @deprecated prefer mobilePriorityRows; kept for transitional callers */
   mobilePrioritySummaries?: IngredientSummaryViewModel[];
   mobileFoodStockItems: InventoryOverviewItem[];
@@ -118,6 +119,11 @@ type IngredientMobileViewProps = {
   mobileCatalogResetKey: string;
   mobileShoppingCards: ShoppingCardViewModel[];
   mobileShoppingGroups: ShoppingCardGroupViewModel[];
+  completedShoppingCards?: ShoppingCardViewModel[];
+  showCompletedShopping?: boolean;
+  onToggleCompletedShopping?: () => void;
+  onRestoreShopping?: (item: ShoppingListItem) => Promise<void> | void;
+  onMarkShoppingPurchasedOnly?: (item: ShoppingListItem) => Promise<void> | void;
   mobileHasCatalogFilters: boolean;
   notificationCenter?: ReactNode;
   openDetailView: (ingredientId: string) => void;
@@ -146,30 +152,20 @@ type IngredientMobileViewProps = {
 
 export function IngredientMobileView(props: IngredientMobileViewProps) {
   const [selectedShoppingCardId, setSelectedShoppingCardId] = useState<string | null>(null);
+  const [shoppingDrawerError, setShoppingDrawerError] = useState<string | null>(null);
+  const [pendingDeleteCard, setPendingDeleteCard] = useState<ShoppingCardViewModel | null>(null);
   const priorityRows = props.mobilePriorityRows;
   const priorityItemCount = priorityRows.length;
   const hasPriorityItems = priorityItemCount > 0;
   const stockedFoodCount = props.mobileFoodStockItems.filter((item) => !isPendingFoodStockItem(item)).length;
   const visibleFoodStockItems = useMemo(
     () =>
-      props.mobileFoodStockItems.filter((item) => {
-        const storageLocation = item.storage_location || '常温';
-        const storageMatches = props.mobileStorageFocus === 'all' || storageLocation === props.mobileStorageFocus;
-        const search = props.catalogSearch.trim();
-        const searchMatches =
-          !search ||
-          item.title.includes(search) ||
-          item.category.includes(search) ||
-          storageLocation.includes(search) ||
-          item.search_text.includes(search);
-        const filterMatches =
-          props.mobileIngredientFilter === 'all' ||
-          matchesFoodStockQuickFilter(item, props.mobileIngredientFilter);
-        const entryMatches =
-          props.mobileInventoryEntryFilter === 'all' ||
-          (props.mobileInventoryEntryFilter === 'stocked' && !isPendingFoodStockItem(item)) ||
-          (props.mobileInventoryEntryFilter === 'pending' && isPendingFoodStockItem(item));
-        return storageMatches && searchMatches && filterMatches && entryMatches;
+      filterUnifiedInventoryItems(props.mobileFoodStockItems, {
+        source: 'food',
+        entry: props.mobileInventoryEntryFilter,
+        quick: props.mobileIngredientFilter,
+        storage: props.mobileStorageFocus,
+        search: props.catalogSearch,
       }),
     [
       props.catalogSearch,
@@ -186,21 +182,24 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
     ],
     [props.mobileCatalogSummaries, visibleFoodStockItems]
   );
-  const catalogPager = useMobilePagedScroller({
+  const catalogPager = usePagedList({
     itemCount: mobileInventoryItems.length,
     resetKey: props.mobileCatalogResetKey,
   });
-  const mobileCatalogPages = chunkMobilePagedItems(mobileInventoryItems, catalogPager.visiblePageCount);
+  const visibleMobileInventoryItems = mobileInventoryItems.slice(0, catalogPager.visibleCount);
   const selectedShoppingCard =
     selectedShoppingCardId
       ? props.mobileShoppingCards.find((card) => card.shoppingItem.id === selectedShoppingCardId) ?? null
       : null;
 
   function openShoppingCard(card: ShoppingCardViewModel) {
+    setShoppingDrawerError(null);
     setSelectedShoppingCardId(card.shoppingItem.id);
   }
 
   function closeShoppingCard() {
+    setShoppingDrawerError(null);
+    setPendingDeleteCard(null);
     setSelectedShoppingCardId(null);
   }
 
@@ -208,12 +207,6 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
     if (!props.isUpdatingShopping) {
       closeShoppingCard();
     }
-  }
-
-  function handleShoppingCardKeyDown(event: KeyboardEvent<HTMLElement>, card: ShoppingCardViewModel) {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    openShoppingCard(card);
   }
 
   function editShoppingCard(card: ShoppingCardViewModel) {
@@ -226,10 +219,28 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
     props.openInventoryFromShopping(card.shoppingItem);
   }
 
-  function deleteShoppingCard(card: ShoppingCardViewModel) {
-    void props.onDeleteShoppingItem(card.shoppingItem.id, card.shoppingItem.row_version)
-      .then(closeShoppingCard)
-      .catch(() => undefined);
+  async function markShoppingCardPurchasedOnly(card: ShoppingCardViewModel) {
+    if (!props.onMarkShoppingPurchasedOnly) return;
+    setShoppingDrawerError(null);
+    try {
+      await props.onMarkShoppingPurchasedOnly(card.shoppingItem);
+      closeShoppingCard();
+    } catch (reason) {
+      setShoppingDrawerError(reason instanceof Error && reason.message ? reason.message : '标记已买失败，请稍后重试。');
+    }
+  }
+
+  async function confirmDeleteShoppingCard() {
+    if (!pendingDeleteCard) return;
+    const card = pendingDeleteCard;
+    setShoppingDrawerError(null);
+    try {
+      await props.onDeleteShoppingItem(card.shoppingItem.id, card.shoppingItem.row_version);
+      closeShoppingCard();
+    } catch (reason) {
+      setPendingDeleteCard(null);
+      setShoppingDrawerError(reason instanceof Error && reason.message ? reason.message : '删除待买内容失败，请稍后重试。');
+    }
   }
 
   function getFoodStockExpiryLine(item: InventoryOverviewItem) {
@@ -599,12 +610,31 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
             onChange={handleMobileQuickFilterChange}
           />
         </div>
+        {props.catalogSearchError ? (
+          <div className="dashboard-inline-feedback" role="alert">
+            <span>搜索失败，当前显示已加载的本地内容。</span>
+            {props.onRetryCatalogSearch ? (
+              <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryCatalogSearch}>
+                重试搜索
+              </ActionButton>
+            ) : null}
+          </div>
+        ) : null}
+        {props.inventoryOverviewError ? (
+          <div className="dashboard-inline-feedback" role="alert">
+            <span>成品库存读取失败，当前仅显示食材库存。</span>
+            {props.onRetryInventoryOverview ? (
+              <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryInventoryOverview}>
+                重试加载
+              </ActionButton>
+            ) : null}
+          </div>
+        ) : null}
         {mobileInventoryItems.length > 0 ? (
           <>
-            <div className="mobile-ingredient-library-scroller" aria-label="库存列表" onScroll={catalogPager.handleScroll}>
-              {mobileCatalogPages.map((page, pageIndex) => (
-                <div className="mobile-ingredient-library-grid" key={`ingredient-library-page-${pageIndex}`}>
-                  {page.map((inventoryItem) => {
+            <div className="mobile-ingredient-library-list" aria-label="库存列表">
+              <div className="mobile-ingredient-library-grid">
+                {visibleMobileInventoryItems.map((inventoryItem) => {
                     if (inventoryItem.type === 'food') {
                       const item = inventoryItem.item;
                       const isPending = isPendingFoodStockItem(item);
@@ -761,11 +791,29 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                         </div>
                       </article>
                     );
-                  })}
-                </div>
-              ))}
+                })}
+              </div>
+              <div className="paged-list-status" ref={catalogPager.sentinelRef}>
+                {catalogPager.isLoadingMore ? (
+                  <span role="status">正在加载更多…</span>
+                ) : catalogPager.hasMore ? (
+                  <button className="paged-list-load-more" type="button" onClick={catalogPager.loadMore}>
+                    加载更多
+                  </button>
+                ) : (
+                  <span>已显示全部 {mobileInventoryItems.length} 项</span>
+                )}
+              </div>
             </div>
           </>
+        ) : (props.ingredientsReadError || props.inventoryReadError) ? (
+          <StateBlock
+            status="error"
+            title="库存读取失败"
+            description="请检查网络连接后重试加载食材和库存。"
+            actionLabel={props.onRetryWorkspaceRead ? '重试加载' : undefined}
+            onAction={props.onRetryWorkspaceRead}
+          />
         ) : (
           <div className="mobile-ingredient-empty">
             <strong>{props.summariesCount === 0 && props.mobileFoodStockItems.length === 0 ? '还没有库存' : '没有匹配的库存'}</strong>
@@ -819,31 +867,31 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                     <article
                       key={card.shoppingItem.id}
                       className={`mobile-ingredient-shopping-card tone-${card.statusTone}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`查看待买内容：${card.title}`}
-                      onClick={() => openShoppingCard(card)}
-                      onKeyDown={(event) => handleShoppingCardKeyDown(event, card)}
                     >
-                      <span className="mobile-ingredient-shopping-cover">
-                        <MediaWithPlaceholder
-                          src={imageUrl}
-                          srcSet={buildMediaSrcSet(shoppingImage)}
-                          sizes={buildMediaSizes('thumb')}
-                          alt={card.title}
-                        />
-                      </span>
-                      <div className="mobile-ingredient-shopping-copy">
-                        <strong>{card.title}</strong>
-                        <small>{card.quantityLabel} · {card.reasonLabel}</small>
-                      </div>
                       <button
                         type="button"
+                        className="mobile-ingredient-shopping-card-trigger"
+                        aria-label={`查看待买内容：${card.title}`}
+                        onClick={() => openShoppingCard(card)}
+                      >
+                        <span className="mobile-ingredient-shopping-cover">
+                          <MediaWithPlaceholder
+                            src={imageUrl}
+                            srcSet={buildMediaSrcSet(shoppingImage)}
+                            sizes={buildMediaSizes('thumb')}
+                            alt={card.title}
+                          />
+                        </span>
+                        <span className="mobile-ingredient-shopping-copy">
+                          <strong>{card.title}</strong>
+                          <small>{card.quantityLabel} · {card.reasonLabel}</small>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mobile-ingredient-shopping-card-action"
                         disabled={props.isUpdatingShopping || props.isCreatingInventory}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          props.openInventoryFromShopping(card.shoppingItem);
-                        }}
+                        onClick={() => props.openInventoryFromShopping(card.shoppingItem)}
                       >
                         加库存
                       </button>
@@ -853,12 +901,54 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
               </section>
             ))}
           </div>
+        ) : props.shoppingReadError ? (
+          <StateBlock
+            status="error"
+            title="采购清单读取失败"
+            description="请检查网络连接后重试加载采购清单。"
+            actionLabel={props.onRetryWorkspaceRead ? '重试加载' : undefined}
+            onAction={props.onRetryWorkspaceRead}
+          />
         ) : (
           <div className="mobile-ingredient-empty">
             <strong>当前没有待买内容</strong>
             <span>可以从低库存食材一键加入采购清单，或手动添加。</span>
           </div>
         )}
+        {(props.completedShoppingCards?.length ?? 0) > 0 && props.onToggleCompletedShopping ? (
+          <div className="mobile-ingredient-shopping-history">
+            <button
+              type="button"
+              className="mobile-ingredient-shopping-history-toggle"
+              aria-expanded={Boolean(props.showCompletedShopping)}
+              onClick={props.onToggleCompletedShopping}
+            >
+              <span>已购买记录（{props.completedShoppingCards!.length} 项）</span>
+              <span>{props.showCompletedShopping ? '收起' : '展开'}</span>
+            </button>
+            {props.showCompletedShopping ? (
+              <div className="mobile-ingredient-shopping-history-list">
+                {props.completedShoppingCards!.map((card) => (
+                  <article key={card.shoppingItem.id} className="mobile-ingredient-shopping-history-row">
+                    <div className="mobile-ingredient-shopping-history-copy">
+                      <strong>{card.title}</strong>
+                      <small>{card.quantityLabel} · {card.reasonLabel}</small>
+                    </div>
+                    {props.onRestoreShopping ? (
+                      <button
+                        type="button"
+                        disabled={props.isUpdatingShopping}
+                        onClick={() => void props.onRestoreShopping?.(card.shoppingItem)}
+                      >
+                        再次加入
+                      </button>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       {selectedShoppingCard && (
@@ -866,6 +956,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
           rootClassName="ingredient-workspace-overlay-root mobile-ingredient-shopping-drawer-root"
           backdropClassName="mobile-ingredient-shopping-drawer-backdrop"
           closeOnBackdrop={!props.isUpdatingShopping}
+          busy={Boolean(props.isUpdatingShopping)}
           onClose={closeShoppingCardIfAllowed}
         >
           <WorkspaceDrawer
@@ -875,8 +966,63 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
             closeLabel="关闭"
             closeAriaLabel="关闭待买内容详情"
             className={`mobile-ingredient-shopping-drawer tone-${selectedShoppingCard.statusTone}`}
+            busy={Boolean(props.isUpdatingShopping)}
             onClose={closeShoppingCardIfAllowed}
+            footerActions={
+              <div className="mobile-ingredient-shopping-drawer-actions">
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={props.isUpdatingShopping || props.isCreatingInventory}
+                  onClick={() => restockShoppingCard(selectedShoppingCard)}
+                >
+                  加库存
+                </button>
+                {props.onMarkShoppingPurchasedOnly ? (
+                  <button
+                    type="button"
+                    disabled={props.isUpdatingShopping}
+                    onClick={() => void markShoppingCardPurchasedOnly(selectedShoppingCard)}
+                  >
+                    只标记已买
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={props.isUpdatingShopping}
+                  onClick={() => editShoppingCard(selectedShoppingCard)}
+                >
+                  修改
+                </button>
+                {selectedShoppingCard.linkedSummary ? (
+                  <button
+                    type="button"
+                    disabled={props.isUpdatingShopping}
+                    onClick={() => {
+                      closeShoppingCard();
+                      props.openDetailView(selectedShoppingCard.linkedSummary!.ingredient.id);
+                    }}
+                  >
+                    详情
+                  </button>
+                ) : null}
+                <button
+                  className="danger"
+                  type="button"
+                  disabled={props.isUpdatingShopping}
+                  onClick={() => setPendingDeleteCard(selectedShoppingCard)}
+                >
+                  删除
+                </button>
+              </div>
+            }
           >
+            {shoppingDrawerError ? (
+              <div className="ingredient-overlay-inline-error" role="alert">
+                {shoppingDrawerError}
+              </div>
+            ) : null}
+
             <div className="mobile-ingredient-shopping-drawer-summary">
               <span className="mobile-ingredient-shopping-drawer-cover">
                 <MediaWithPlaceholder
@@ -914,42 +1060,26 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                 <span key={`${selectedShoppingCard.shoppingItem.id}-${tag}`}>{compactMobileTag(tag)}</span>
               ))}
             </div>
-
-            <div className="mobile-ingredient-shopping-drawer-actions">
-              <button type="button" onClick={() => editShoppingCard(selectedShoppingCard)}>
-                修改
-              </button>
-              {selectedShoppingCard.linkedSummary && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeShoppingCard();
-                    props.openDetailView(selectedShoppingCard.linkedSummary!.ingredient.id);
-                  }}
-                >
-                  详情
-                </button>
-              )}
-              <button
-                className="primary"
-                type="button"
-                disabled={props.isUpdatingShopping || props.isCreatingInventory}
-                onClick={() => restockShoppingCard(selectedShoppingCard)}
-              >
-                加库存
-              </button>
-              <button
-                className="danger"
-                type="button"
-                disabled={props.isUpdatingShopping}
-                onClick={() => deleteShoppingCard(selectedShoppingCard)}
-              >
-                删除
-              </button>
-            </div>
           </WorkspaceDrawer>
         </WorkspaceOverlayFrame>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteCard)}
+        title="确认删除待买内容"
+        description={
+          pendingDeleteCard
+            ? `删除后将从采购清单移除“${pendingDeleteCard.title}”，不会改动已有库存。`
+            : ''
+        }
+        confirmLabel="确认删除"
+        cancelLabel="保留"
+        tone="danger"
+        isSubmitting={Boolean(props.isUpdatingShopping)}
+        rootClassName="ingredient-workspace-overlay-root"
+        onConfirm={() => void confirmDeleteShoppingCard()}
+        onCancel={() => setPendingDeleteCard(null)}
+      />
     </section>
   );
 }

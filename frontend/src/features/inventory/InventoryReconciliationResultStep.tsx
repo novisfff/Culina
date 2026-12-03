@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { InventoryOperationResult } from '../../api/types/inventory';
 import { ActionButton } from '../../components/ui-kit';
 import { formatDateTime } from '../../lib/ui';
@@ -10,10 +11,30 @@ function compactTimeLabel(iso: string) {
 export function InventoryReconciliationResultStep(props: {
   result: InventoryOperationResult;
   busy?: boolean;
+  now?: () => number;
   onRevertResult?: (operationId: string) => void;
   onViewResult?: (operationId: string) => void;
 }) {
-  const canRevert = isOperationStillRevertible(props.result, Date.now());
+  const nowFn = props.now ?? Date.now;
+  const [nowMs, setNowMs] = useState(() => nowFn());
+
+  useEffect(() => {
+    const current = nowFn();
+    setNowMs(current);
+    if (!isOperationStillRevertible(props.result, current)) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      const next = nowFn();
+      setNowMs(next);
+      if (!isOperationStillRevertible(props.result, next)) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [nowFn, props.result]);
+
+  const canRevert = isOperationStillRevertible(props.result, nowMs);
   const applied = props.result.status === 'applied';
   return (
     <section className="inventory-maintenance-result inventory-reconciliation-result" aria-label="盘点结果">

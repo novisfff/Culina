@@ -89,6 +89,41 @@ describe('Ingredient catalog view model', () => {
     })).toEqual([summary]);
   });
 
+  it('returns no ingredient summaries when quickFilter is food', () => {
+    const summaries = [
+      {
+        ingredient: { id: 'i-1', name: '番茄' },
+        inventoryItems: [],
+        availableInventoryItems: [],
+        inventoryState: null,
+        alerts: [],
+        primaryStorage: '冷藏',
+        storageLocations: ['冷藏'],
+        quantitySummaries: [{ value: 1 }],
+        hasMultipleUnits: false,
+        recipeReferences: [],
+        latestPurchaseDate: null,
+        latestUpdatedAt: '',
+        confirmationStatus: 'current',
+        confirmationLabel: '',
+        confirmationTone: 'current',
+        lastConfirmedAt: null,
+      },
+    ] as unknown as IngredientSummaryViewModel[];
+    const model = buildIngredientInventoryViewModel({
+      summaries,
+      quickFilter: 'food',
+      search: '',
+      storageFocus: 'all',
+      sortMode: 'default',
+      actionableIngredientIds: new Set(),
+      filterForSearch: (items) => items,
+    });
+
+    expect(model.sourceSummaries).toEqual([]);
+    expect(model.focusedInventorySummaries).toEqual([]);
+  });
+
   it('projects detail metrics from the selected ingredient summary', () => {
     const selected = {
       ingredient: { id: 'i-1', name: '番茄', default_unit: '个', default_storage: '冷藏' },

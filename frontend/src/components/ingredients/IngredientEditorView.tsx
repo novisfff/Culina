@@ -171,7 +171,6 @@ type IngredientEditorViewProps = {
   embedded?: boolean;
   renderIcon: (name: string) => ReactNode;
   renderStorageIcon: (storage: string) => ReactNode;
-  ScrollableChipRail: (props: { ariaLabel: string; railClassName: string; children: ReactNode }) => ReactNode;
 };
 
 export function IngredientEditorView(props: IngredientEditorViewProps) {

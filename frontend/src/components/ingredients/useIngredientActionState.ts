@@ -59,6 +59,7 @@ type UseIngredientActionStateArgs = {
   setInventoryActionBusy: (busy: boolean) => void;
   setInventoryActionError: (message: string | null) => void;
   setInventoryActionConflict: (state: InventoryActionConflictState) => void;
+  setOverlayFormError?: (message: string | null) => void;
   createInventory: (payload: {
     ingredient_id: string;
     quantity?: number | null;
@@ -128,12 +129,14 @@ function messageOf(reason: unknown, fallback: string) {
 export function useIngredientActionState(args: UseIngredientActionStateArgs) {
   async function submitShopping(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    args.setOverlayFormError?.(null);
     const resolution = resolveShoppingFormSubmission({
       form: args.shoppingForm,
       ingredients: args.ingredientOptions,
       foods: args.foodOptions,
     });
     if (!resolution.ok) {
+      args.setOverlayFormError?.(resolution.message);
       args.showNotice({
         tone: 'warning',
         title: resolution.title,
@@ -145,7 +148,9 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       const payload = resolution.payload satisfies Parameters<typeof args.createShoppingItem>[0];
       if (args.editingShoppingItemId) {
         if (args.editingShoppingItemRowVersion === null) {
-          args.showNotice({ tone: 'warning', title: '采购清单已更新', message: '请刷新采购清单后再编辑。' });
+          const message = '请刷新采购清单后再编辑。';
+          args.setOverlayFormError?.(message);
+          args.showNotice({ tone: 'warning', title: '采购清单已更新', message });
           return;
         }
         await args.updateShoppingItem({
@@ -158,43 +163,62 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       } else {
         await args.createShoppingItem(payload);
       }
+      args.setOverlayFormError?.(null);
       args.setShoppingForm(buildShoppingForm());
       args.closeOverlay();
     } catch (reason) {
+      const message = args.resolveErrorMessage(
+        reason,
+        args.editingShoppingItemId ? '修改待买内容失败' : '加入采购清单失败',
+      );
+      args.setOverlayFormError?.(message);
       args.showNotice({
         tone: 'danger',
         title: args.editingShoppingItemId ? '修改待买内容失败' : '加入采购清单失败',
-        message: args.resolveErrorMessage(reason, args.editingShoppingItemId ? '修改待买内容失败' : '加入采购清单失败'),
+        message,
       });
     }
   }
 
   async function submitInventory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    args.setOverlayFormError?.(null);
     if (!args.inventoryForm.ingredientId) {
-      args.showNotice({ tone: 'warning', title: '暂时无法加入库存', message: '先选择这次补充的食材，再保存库存。' });
+      const message = '先选择这次补充的食材，再保存库存。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '暂时无法加入库存', message });
       return;
     }
     const tracksQuantity = tracksIngredientQuantity(args.selectedInventoryIngredient);
     const quantity = tracksQuantity ? parsePositiveNumber(args.inventoryForm.quantity) : null;
     if (tracksQuantity && quantity === null) {
-      args.showNotice({ tone: 'warning', title: '库存数量无效', message: '数量必须大于 0，才能保存这份库存。' });
+      const message = '数量必须大于 0，才能保存这份库存。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '库存数量无效', message });
       return;
     }
     if (!args.inventoryForm.purchaseDate) {
-      args.showNotice({ tone: 'warning', title: '缺少购买日期', message: '请确认这份库存的购买日期。' });
+      const message = '请确认这份库存的购买日期。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '缺少购买日期', message });
       return;
     }
     if (!args.inventoryForm.storageLocation.trim()) {
-      args.showNotice({ tone: 'warning', title: '缺少存放位置', message: '请确认这份库存放在哪里，后面的提醒才会更准确。' });
+      const message = '请确认这份库存放在哪里，后面的提醒才会更准确。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '缺少存放位置', message });
       return;
     }
     if (args.inventoryForm.expiryInputMode === 'days' && parsePositiveNumber(args.inventoryForm.expiryDays) === null) {
-      args.showNotice({ tone: 'warning', title: '缺少保质期信息', message: '请填写这份库存预计几天后到期，系统才能自动计算到期日。' });
+      const message = '请填写这份库存预计几天后到期，系统才能自动计算到期日。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '缺少保质期信息', message });
       return;
     }
     if (args.inventoryForm.expiryInputMode === 'manual_date' && !args.inventoryForm.expiryDate) {
-      args.showNotice({ tone: 'warning', title: '缺少到期日', message: '请填写包装上的到期日，系统才能继续帮你监控临期。' });
+      const message = '请填写包装上的到期日，系统才能继续帮你监控临期。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '缺少到期日', message });
       return;
     }
     try {
@@ -228,29 +252,39 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
           notes: args.inventoryForm.notes.trim(),
         });
       }
+      args.setOverlayFormError?.(null);
       args.setSelectedIngredientId(args.inventoryForm.ingredientId);
       args.setInventoryForm(buildInventoryForm(args.ingredientOptions, args.inventoryForm.ingredientId));
       args.setInventoryAdvancedOpen(false);
       args.closeOverlay();
     } catch (reason) {
-      args.showNotice({ tone: 'danger', title: '保存库存失败', message: args.resolveErrorMessage(reason, '保存库存失败') });
+      const message = args.resolveErrorMessage(reason, '保存库存失败');
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'danger', title: '保存库存失败', message });
     }
   }
 
   async function submitConsume(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    args.setOverlayFormError?.(null);
     if (!args.consumeForm.ingredientId) {
-      args.showNotice({ tone: 'warning', title: '还不能记录用量', message: '先确认要记录哪种食材。' });
+      const message = '先确认要记录哪种食材。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '还不能记录用量', message });
       return;
     }
 
     const selectedSummary = args.summaries.find((item) => item.ingredient.id === args.consumeForm.ingredientId) ?? null;
     if (!selectedSummary) {
-      args.showNotice({ tone: 'warning', title: '食材不可用', message: '这份食材暂时不可用，请稍后再试。' });
+      const message = '这份食材暂时不可用，请稍后再试。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '食材不可用', message });
       return;
     }
     if (!tracksIngredientQuantity(selectedSummary.ingredient)) {
-      args.showNotice({ tone: 'warning', title: '无需记录数量', message: '这类食材只记录家里有没有，做菜时不会按数量扣减。' });
+      const message = '这类食材只记录家里有没有，做菜时不会按数量扣减。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '无需记录数量', message });
       return;
     }
 
@@ -261,21 +295,27 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     );
     const selectedUnitOption = unitOptions.find((item) => item.unit === args.consumeForm.unit) ?? unitOptions[0] ?? null;
     if (!selectedUnitOption) {
-      args.showNotice({ tone: 'warning', title: '没有可用库存', message: '这份食材当前没有可记录用量的库存。' });
+      const message = '这份食材当前没有可记录用量的库存。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '没有可用库存', message });
       return;
     }
 
     const quantity = parsePositiveNumber(args.consumeForm.quantity);
     if (quantity === null) {
-      args.showNotice({ tone: 'warning', title: '用量无效', message: '请确认这次实际用了多少。' });
+      const message = '请确认这次实际用了多少。';
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'warning', title: '用量无效', message });
       return;
     }
 
     if (quantity - selectedUnitOption.available > 0.0001) {
+      const message = `当前最多还能记录 ${formatNumericString(selectedUnitOption.available)} ${selectedUnitOption.unit}。`;
+      args.setOverlayFormError?.(message);
       args.showNotice({
         tone: 'warning',
         title: '超过可用库存',
-        message: `当前最多还能记录 ${formatNumericString(selectedUnitOption.available)} ${selectedUnitOption.unit}。`,
+        message,
       });
       return;
     }
@@ -286,10 +326,13 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
         quantity,
         unit: selectedUnitOption.unit,
       });
+      args.setOverlayFormError?.(null);
       args.setSelectedIngredientId(args.consumeForm.ingredientId);
       args.closeOverlay();
     } catch (reason) {
-      args.showNotice({ tone: 'danger', title: '记录用量失败', message: args.resolveErrorMessage(reason, '记录用量失败') });
+      const message = args.resolveErrorMessage(reason, '记录用量失败');
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'danger', title: '记录用量失败', message });
     }
   }
 

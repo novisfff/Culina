@@ -745,15 +745,6 @@
   min-height: 44px;
 }
 
-.inventory-maintenance-mobile-actions {
-  display: none;
-}
-
-.inventory-maintenance-desktop-actions {
-  display: block;
-  width: 100%;
-}
-
 .inventory-maintenance-review-layout {
   display: grid;
   gap: 12px;
@@ -1750,7 +1741,7 @@
   gap: 3px;
   padding: 11px 12px;
   border: 1px solid rgba(47, 37, 30, 0.08);
-  border-radius: 13px;
+  border-radius: var(--radius-sm);
   background: var(--surface-muted);
 }
 
@@ -2193,7 +2184,7 @@
 
 
 
-@media (min-width: 900px) {
+@media (min-width: 1024px) {
 .inventory-shopping-review-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2248,7 +2239,7 @@
   }
 }
 
-@media (min-width: 768px) and (max-width: 899px) {
+@media (min-width: 768px) and (max-width: 1023px) {
   .inventory-operation-history-modal.workspace-modal.is-compact {
     width: min(680px, calc(100vw - 32px));
   }
@@ -2429,12 +2420,7 @@
     padding-top: 8px;
   }
 
-  .inventory-maintenance-desktop-actions {
-    display: none;
-  }
-
-  .inventory-maintenance-mobile-actions {
-    display: block;
+  .inventory-maintenance-actions {
     width: 100%;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -2741,7 +2727,7 @@
   .inventory-reconciliation-batch-row {
     gap: 8px;
     padding: 10px;
-    border-radius: 13px;
+    border-radius: var(--radius-sm);
   }
 
   .inventory-reconciliation-batch-fields {
@@ -2770,8 +2756,7 @@
     background: transparent;
   }
 
-  .inventory-reconciliation-modal .inventory-maintenance-mobile-actions,
-  .inventory-reconciliation-modal .mobile-action-bar {
+  .inventory-reconciliation-modal .workspace-overlay-footer-actions {
     pointer-events: auto;
   }
 

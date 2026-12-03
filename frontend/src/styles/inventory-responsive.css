@@ -1,35 +1,5 @@
 /* Responsive rules owned by inventory; migrated from 07-mobile.css. */
 @media (max-width: 767px) {
-
-  .workspace-overlay-root .destroy-expired-modal,
-  .workspace-overlay-root .destroy-expired-modal * {
-    transition: none;
-  }
-
-  .workspace-overlay-root .destroy-expired-modal > .workspace-overlay-body {
-    display: flex;
-    min-height: 0;
-    overflow: hidden;
-    touch-action: pan-y;
-  }
-
-  .workspace-overlay-root .destroy-expired-modal .destroy-expired-form {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .workspace-overlay-root .destroy-expired-modal .destroy-expired-scroll {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    -webkit-overflow-scrolling: touch;
-  }
   .workspace-overlay-root .inventory-action-modal.workspace-modal {
     max-height: calc(100dvh - 12px);
   }

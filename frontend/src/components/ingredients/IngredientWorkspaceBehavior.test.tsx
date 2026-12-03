@@ -241,4 +241,107 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
     expect(view.container.textContent).toContain('剩余 1000 克');
     expect(view.container.textContent).toContain('加入时 1 只');
   });
+
+  it('stops the search spinner and exposes retryable alert when catalog search fails', async () => {
+    const chicken = makeIngredient({ id: 'ing-chicken', name: '三黄鸡' });
+    vi.spyOn(api, 'getIngredients').mockRejectedValue(new Error('network error'));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <IngredientWorkspace {...makeWorkspaceProps({ ingredients: [chicken], inventoryItems: [] })} />
+      </QueryClientProvider>,
+    );
+
+    const searchInput = view.container.querySelector('.ingredients-catalog-search-input-shell input') as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: '番茄' } });
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain('搜索食材失败');
+    });
+    expect(view.container.querySelector('.ingredients-catalog-search-input-shell .ui-search-spinner')).toBeNull();
+  });
+
+  it('renders single mobile tree with vertical inventory list and shopping delete ConfirmDialog', async () => {
+    const chicken = makeIngredient({ id: 'ing-chicken', name: '三黄鸡' });
+    const baseProps = makeWorkspaceProps({ ingredients: [chicken], inventoryItems: [] });
+    const deleteShoppingItem = vi.fn().mockResolvedValue(undefined);
+    const updateShoppingItem = vi.fn().mockResolvedValue({ id: 's-1', done: true });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <IngredientWorkspace
+          {...baseProps}
+          isPhoneViewport={true}
+          shoppingItems={[
+            {
+              id: 's-1',
+              family_id: 'family-1',
+              title: '鸡蛋',
+              quantity: 6,
+              unit: '个',
+              done: false,
+              reason: '快吃完了',
+              ingredient_id: null,
+              food_id: null,
+              quantity_mode: 'exact',
+              display_label: null,
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-01T00:00:00Z',
+              row_version: 3,
+            } as never,
+            {
+              id: 's-2',
+              family_id: 'family-1',
+              title: '鲜奶',
+              quantity: 1,
+              unit: '盒',
+              done: true,
+              reason: '补货',
+              ingredient_id: null,
+              food_id: null,
+              quantity_mode: 'exact',
+              display_label: null,
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-01T00:00:00Z',
+              row_version: 2,
+            } as never,
+          ]}
+          updateShoppingItem={updateShoppingItem}
+          deleteShoppingItem={deleteShoppingItem}
+        />
+      </QueryClientProvider>,
+    );
+
+    // Single-tree mobile rendering: desktop view is not mounted at all
+    expect(view.container.querySelector('.ingredients-desktop-view')).toBeNull();
+    // Vertical library list instead of horizontal scroller
+    expect(view.container.querySelector('.mobile-ingredient-library-list')).not.toBeNull();
+    expect(view.container.querySelector('.mobile-ingredient-library-scroller')).toBeNull();
+    // Collapsible completed shopping history
+    const historyToggle = view.container.querySelector<HTMLButtonElement>('.mobile-ingredient-shopping-history-toggle');
+    expect(historyToggle?.textContent).toContain('已购买记录（1 项）');
+
+    // Open mobile shopping drawer via trigger button (not nested interactive article)
+    const trigger = view.container.querySelector<HTMLButtonElement>('.mobile-ingredient-shopping-card-trigger');
+    expect(trigger).not.toBeNull();
+    fireEvent.click(trigger!);
+
+    const deleteBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.mobile-ingredient-shopping-drawer-actions button.danger'))[0];
+    expect(deleteBtn).toBeDefined();
+    fireEvent.click(deleteBtn!);
+
+    // ConfirmDialog appears instead of immediate delete
+    expect(deleteShoppingItem).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('确认删除待买内容');
+    const confirmDeleteBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.trim() === '确认删除',
+    );
+    expect(confirmDeleteBtn).toBeDefined();
+    await act(async () => {
+      confirmDeleteBtn!.click();
+    });
+    expect(deleteShoppingItem).toHaveBeenCalledWith('s-1', 3);
+  });
 });

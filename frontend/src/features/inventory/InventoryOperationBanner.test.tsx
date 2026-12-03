@@ -181,4 +181,16 @@ describe('InventoryOperationBanner', () => {
     expect(container!.textContent).toContain('家人的盘点已完成');
     expect(container!.textContent).not.toContain('撤销本次变更');
   });
+
+  it('does not schedule background ticks when the operation cannot be reverted', () => {
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    renderBanner({
+      operation: {
+        ...applied,
+        can_revert: false,
+      },
+      now: () => Date.parse('2026-07-11T08:05:00.000Z'),
+    });
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+  });
 });

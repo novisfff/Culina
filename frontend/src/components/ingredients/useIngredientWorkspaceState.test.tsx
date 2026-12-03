@@ -82,4 +82,23 @@ describe('useIngredientWorkspaceState quick detail ownership', () => {
     expect(result.current.catalogSearch).toBe('');
     expect(result.current.inventorySearch).toBe('');
   });
+
+  it('defaults inventoryStorageFocus to all and resets to all when entering inventory', () => {
+    const { result } = renderHook(() =>
+      useIngredientWorkspaceState({
+        persistedWorkspaceState: {},
+        ingredientIds: ['ingredient-milk'],
+        editingIngredientId: null,
+        ingredientForm: defaultIngredientForm(),
+      }),
+    );
+
+    expect(result.current.inventoryStorageFocus).toBe('all');
+
+    act(() => result.current.setInventoryStorageFocus('冷冻'));
+    expect(result.current.inventoryStorageFocus).toBe('冷冻');
+
+    act(() => result.current.openWorkspacePanel('inventory'));
+    expect(result.current.inventoryStorageFocus).toBe('all');
+  });
 });

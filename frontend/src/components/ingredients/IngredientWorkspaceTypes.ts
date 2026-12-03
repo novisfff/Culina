@@ -19,10 +19,15 @@ import type {
 } from '../../api/types';
 
 export type IngredientWorkspaceProps = {
+  isPhoneViewport?: boolean;
   ingredients: Ingredient[];
   foods: Food[];
   foodsReadError?: boolean;
   onRetryFoodsRead?: () => void;
+  ingredientsReadError?: boolean;
+  inventoryReadError?: boolean;
+  shoppingReadError?: boolean;
+  onRetryWorkspaceRead?: () => void;
   inventoryItems: InventoryItem[];
   inventoryStates?: IngredientInventoryState[];
   recipes: Recipe[];

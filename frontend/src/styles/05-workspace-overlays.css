@@ -3217,7 +3217,7 @@
   position: fixed;
   right: 28px;
   top: 28px;
-  z-index: var(--z-notification);
+  z-index: calc(var(--z-mobile-notification, 1500) - 10);
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 34px;
   gap: 12px;

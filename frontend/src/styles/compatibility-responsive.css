@@ -578,14 +578,6 @@
     -webkit-overflow-scrolling: touch;
   }
 
-  .workspace-overlay-root .destroy-expired-modal :is(
-    .destroy-expired-summary-metric,
-    .destroy-expired-row,
-    .ingredients-restock-identity-card
-  ) {
-    box-shadow: none;
-  }
-
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-body {
     min-height: 0;
     min-width: 0;
@@ -647,8 +639,7 @@
   .workspace-overlay-root :is(
     .ingredients-restock-scroll,
     .shopping-quick-scroll,
-    .consume-quick-scroll,
-    .destroy-expired-scroll
+    .consume-quick-scroll
   ) {
     flex: 0 0 auto;
     min-height: auto;
@@ -657,7 +648,7 @@
     -webkit-overflow-scrolling: auto;
   }
 
-  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal.workspace-modal, .ingredient-workspace-overlay-root .destroy-expired-modal.workspace-modal {
+  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal.workspace-modal {
     box-sizing: border-box;
     width: 100%;
     max-width: none;
@@ -668,17 +659,18 @@
     overflow-x: hidden;
   }
 
-  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal .workspace-overlay-head, :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal .workspace-overlay-body, .ingredient-workspace-overlay-root .destroy-expired-modal .workspace-overlay-head, .ingredient-workspace-overlay-root .destroy-expired-modal .workspace-overlay-body {
+  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal .workspace-overlay-head,
+  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal .workspace-overlay-body {
     box-sizing: border-box;
     width: 100%;
     max-width: 100%;
   }
 
-  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal .workspace-overlay-body, .ingredient-workspace-overlay-root .destroy-expired-modal .workspace-overlay-body {
+  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .inventory-restock-modal .workspace-overlay-body {
     overflow: hidden;
   }
 
-  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .ingredients-restock-form, .ingredient-workspace-overlay-root .destroy-expired-form {
+  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .ingredients-restock-form {
     flex: 1 1 auto;
     min-height: 0;
     width: 100%;
@@ -686,7 +678,7 @@
     overflow: hidden;
   }
 
-  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .ingredients-restock-scroll, .ingredient-workspace-overlay-root .destroy-expired-scroll {
+  :is(.home-dashboard-overlay-root, .ingredient-workspace-overlay-root) .ingredients-restock-scroll {
     flex: 1 1 auto;
     min-height: 0;
     width: 100%;
@@ -695,19 +687,6 @@
     overflow-y: auto;
     padding-right: 0;
     -webkit-overflow-scrolling: touch;
-  }
-
-  .ingredient-workspace-overlay-root .destroy-expired-form {
-    overflow-x: hidden;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .ingredient-workspace-overlay-root .destroy-expired-scroll {
-    flex: 0 0 auto;
-    min-height: auto;
-    overflow: visible;
-    padding-bottom: 12px;
   }
 
   .ingredient-workspace-overlay-root .destroy-expired-footer-summary {

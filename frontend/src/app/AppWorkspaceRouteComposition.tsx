@@ -22,6 +22,7 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
   const {
     navigation, recipes, foods, ingredients, inventoryItems, mealLogs, foodPlanItems, members,
     foodPlanDetail, foodPlanDetailQuery, recipesQuery, foodsQuery, mealLogsQuery, mealLogsFetching,
+    ingredientsQuery, inventoryQuery, inventoryStatesQuery, shoppingQuery,
     mealRecordResultState, cookRecipeMutation, recordMealMutation, completeFoodPlanItemMutation,
     updateFoodPlanItemMutation, deleteFoodPlanItemMutation, createFoodPlanItemMutation, createShoppingMutation,
     updateFoodMutation, updateRecipeMutation, createFoodMutation, toggleFavoriteMutation, createRecipeMutation,
@@ -377,11 +378,24 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
 
         ingredients: (
             <AppIngredientWorkspaceRoute
+              isPhoneViewport={isPhoneViewport}
               ingredients={ingredients}
               foods={foods}
               foodsReadError={Boolean(foodsQuery?.isError && foodsQuery?.data === undefined)}
               onRetryFoodsRead={() => {
                 void foodsQuery?.refetch();
+              }}
+              ingredientsReadError={Boolean(ingredientsQuery?.isError && ingredientsQuery?.data === undefined)}
+              inventoryReadError={Boolean(
+                (inventoryQuery?.isError && inventoryQuery?.data === undefined) ||
+                (inventoryStatesQuery?.isError && inventoryStatesQuery?.data === undefined),
+              )}
+              shoppingReadError={Boolean(shoppingQuery?.isError && shoppingQuery?.data === undefined)}
+              onRetryWorkspaceRead={() => {
+                if (ingredientsQuery?.isError) void ingredientsQuery.refetch();
+                if (inventoryQuery?.isError) void inventoryQuery.refetch();
+                if (inventoryStatesQuery?.isError) void inventoryStatesQuery.refetch();
+                if (shoppingQuery?.isError) void shoppingQuery.refetch();
               }}
               inventoryItems={inventoryItems}
               inventoryStates={inventoryStates}

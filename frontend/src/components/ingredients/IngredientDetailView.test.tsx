@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IngredientSummaryViewModel } from './workspaceModel';
 import { IngredientDetailView } from './IngredientDetailView';
 
@@ -111,5 +111,135 @@ describe('IngredientDetailView', () => {
     expect(container.querySelector('.ingredient-detail-alert-pill.tone-danger')).not.toBeNull();
     expect(expiredBatchCard).not.toBeNull();
     expect(container.querySelector('.badge-tone-expired')).not.toBeNull();
+  });
+
+  it('triggers expiry handling from alert banner and expired batch card, and switches presence availability', async () => {
+    const onHandleAlert = vi.fn();
+    const onUpdatePresenceAvailability = vi.fn(async () => undefined);
+    const presenceSummary: IngredientSummaryViewModel = {
+      ingredient: {
+        id: 'ingredient-salt',
+        family_id: 'family-1',
+        name: '生抽',
+        category: '调味料',
+        default_unit: '瓶',
+        unit_conversions: [],
+        quantity_tracking_mode: 'not_track_quantity',
+        default_storage: '常温',
+        default_expiry_mode: 'none',
+        default_expiry_days: null,
+        default_low_stock_threshold: null,
+        notes: '',
+        image: null,
+        created_at: '2026-03-01T00:00:00Z',
+        updated_at: '2026-03-01T00:00:00Z',
+        row_version: 2,
+      },
+      inventoryItems: [{
+        id: 'inventory-expired-salt',
+        family_id: 'family-1',
+        ingredient_id: 'ingredient-salt',
+        ingredient_name: '生抽',
+        quantity: 1,
+        remaining_quantity: 1,
+        unit: '瓶',
+        status: 'fresh',
+        purchase_date: '2020-01-01',
+        expiry_date: '2020-01-04',
+        storage_location: '常温',
+        notes: '',
+        low_stock_threshold: 0,
+        created_at: '2020-01-01T00:00:00Z',
+        updated_at: '2020-01-01T00:00:00Z',
+        row_version: 1,
+      }],
+      availableInventoryItems: [],
+      inventoryState: {
+        id: 'state-1',
+        family_id: 'family-1',
+        ingredient_id: 'ingredient-salt',
+        availability_level: 'sufficient',
+        inventory_status: 'fresh',
+        purchase_date: '2026-03-01',
+        expiry_date: null,
+        storage_location: '常温',
+        notes: '',
+        last_confirmed_at: null,
+        last_confirmed_by: null,
+        last_confirmation_source: null,
+        expiry_alert_snoozed_until: null,
+        expiry_reviewed_at: null,
+        expiry_reviewed_by: null,
+        created_at: '2026-03-01T00:00:00Z',
+        updated_at: '2026-03-01T00:00:00Z',
+        row_version: 1,
+      },
+      alerts: [{
+        id: 'alert-expired-salt',
+        ingredientId: 'ingredient-salt',
+        ingredientName: '生抽',
+        title: '生抽需要处理',
+        detail: '1 批已过期',
+        tone: 'danger',
+        kind: 'expiry',
+        severity: 'expired',
+        storageLocation: '常温',
+      }],
+      quantitySummaries: [],
+      hasMultipleUnits: false,
+      primaryStorage: '常温',
+      storageLocations: ['常温'],
+      recipeReferences: [],
+      latestPurchaseDate: '2026-03-01',
+      latestUpdatedAt: '2026-03-01T00:00:00Z',
+      confirmationStatus: 'never_confirmed',
+      confirmationLabel: '从未确认',
+      confirmationTone: 'neutral',
+      lastConfirmedAt: null,
+    };
+
+    await act(async () => {
+      root.render(
+        <IngredientDetailView
+          activePanelBackLabel="返回食材库"
+          detailStorageLabel="常温"
+          detailMetricItems={[]}
+          selectedIngredient={presenceSummary}
+          recipes={[]}
+          inMobileDrawer
+          goBackToWorkspace={() => undefined}
+          openInventoryOverlay={() => undefined}
+          openConsumeOverlay={() => undefined}
+          openShoppingOverlay={() => undefined}
+          openEditView={() => undefined}
+          onHandleAlert={onHandleAlert}
+          onUpdatePresenceAvailability={onUpdatePresenceAvailability}
+          renderIcon={() => null}
+          formatExpiryRuleLabel={() => '不设到期'}
+          formatLowStockRuleLabel={() => '仅记有无'}
+        />
+      );
+    });
+
+    expect(container.querySelector('.ingredient-detail-back')).toBeNull();
+    const bannerBtn = container.querySelector<HTMLButtonElement>('.ingredient-detail-alert-action');
+    const batchBtn = container.querySelector<HTMLButtonElement>('.inventory-card-handle-expiry-btn');
+    expect(bannerBtn).not.toBeNull();
+    expect(batchBtn).not.toBeNull();
+
+    await act(async () => {
+      bannerBtn!.click();
+      batchBtn!.click();
+    });
+    expect(onHandleAlert).toHaveBeenCalledTimes(2);
+    expect(onHandleAlert).toHaveBeenCalledWith('ingredient-salt');
+
+    const lowChip = Array.from(container.querySelectorAll<HTMLButtonElement>('.ingredient-detail-presence-switcher [role="radio"]'))
+      .find((el) => el.textContent?.includes('少量'));
+    expect(lowChip).toBeDefined();
+    await act(async () => {
+      lowChip!.click();
+    });
+    expect(onUpdatePresenceAvailability).toHaveBeenCalledWith('low');
   });
 });

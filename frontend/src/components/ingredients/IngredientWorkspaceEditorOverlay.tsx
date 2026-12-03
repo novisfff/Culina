@@ -3,7 +3,6 @@ import { WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { IngredientEditorView } from './IngredientEditorView';
 import { IngredientWorkspaceIcon, type IngredientWorkspaceIconName } from './IngredientWorkspaceIcon';
 import { IngredientStorageIcon } from './IngredientStorageOverviewCard';
-import { ScrollableChipRail } from './ScrollableChipRail';
 import { useIngredientEditorState } from './useIngredientEditorState';
 
 type EditorProps = ComponentProps<typeof IngredientEditorView>;
@@ -86,7 +85,6 @@ export function IngredientWorkspaceEditorOverlay(props: IngredientWorkspaceEdito
           isUpdatingIngredient={props.isUpdatingIngredient}
           renderIcon={renderIcon}
           renderStorageIcon={(storage) => <IngredientStorageIcon storage={storage} />}
-          ScrollableChipRail={ScrollableChipRail}
         />
       </WorkspaceModal>
     </WorkspaceOverlayFrame>
