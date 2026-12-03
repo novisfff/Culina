@@ -276,4 +276,35 @@ describe('MealCompositionEditor', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(current));
     expect(screen.queryByText(/冲突/)).not.toBeInTheDocument();
   });
+
+  it('does not implicitly submit the form when pressing Enter in the add-food search box', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(async () => mealLog());
+    const onSaved = vi.fn();
+
+    render(
+      <MealCompositionEditor
+        formId="composition-test-form"
+        meal={mealLog()}
+        availableFoods={[
+          food('food-1', '番茄炒蛋'),
+          food('food-2', '青菜'),
+          food('food-rice', '米饭'),
+        ]}
+        onSubmit={onSubmit}
+        onSaved={onSaved}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const search = screen.getByRole('searchbox', { name: '搜索并添加食物' });
+    await user.type(search, '米{Enter}');
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole('listbox', { name: '搜索并添加食物结果' })).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox', { name: '搜索并添加食物结果' })).not.toBeInTheDocument();
+  });
 });

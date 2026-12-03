@@ -146,6 +146,17 @@ describe('MealPhotoLightbox', () => {
     expect(document.querySelector('.meal-photo-lightbox-counter')?.textContent).toContain('2 / 2');
     expect(document.querySelector('.meal-photo-lightbox-scale-text')?.textContent).toBe('100%');
 
+    // Double-clicking nav or toolbar controls must not bubble to viewport zoom.
+    act(() => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="下一张照片"]')?.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true }),
+      );
+      document.querySelector<HTMLElement>('.meal-photo-lightbox-toolbar')?.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true }),
+      );
+    });
+    expect(document.querySelector('.meal-photo-lightbox-scale-text')?.textContent).toBe('100%');
+
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     });

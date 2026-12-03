@@ -190,7 +190,7 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
                 .then((outcome) => {
                   if (outcome === false) {
                     setCompactRating(previous);
-                  } else {
+                  } else if (outcome === true) {
                     lastCommittedRatingRef.current = value;
                   }
                 })

@@ -96,11 +96,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
             recordResult={mealRecordResultState.result}
             isRevertingRecord={mealRecordResultState.isReverting}
+            isRatingRecord={mealRecordResultState.isRating}
             recordRevertError={mealRecordResultState.revertError}
             recordRateError={mealRecordResultState.rateError}
             onRevertRecord={() => void mealRecordResultState.revert()}
             onViewRecord={() => mealRecordResultState.viewMeal()}
-            onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+            onRateRecord={(rating) => mealRecordResultState.rate(rating)}
             onDismissRecord={() => mealRecordResultState.dismiss()}
             onNavigate={navigation.navigate}
             onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
@@ -272,11 +273,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
                   recordResult={mealRecordResultState.result}
                   isRevertingRecord={mealRecordResultState.isReverting}
+                  isRatingRecord={mealRecordResultState.isRating}
                   recordRevertError={mealRecordResultState.revertError}
                   recordRateError={mealRecordResultState.rateError}
                   onRevertRecord={() => void mealRecordResultState.revert()}
                   onViewRecord={() => mealRecordResultState.viewMeal()}
-                  onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+                  onRateRecord={(rating) => mealRecordResultState.rate(rating)}
                   onDismissRecord={() => mealRecordResultState.dismiss()}
                   completeFoodPlanItem={(itemId, payload) =>
                     completeFoodPlanItemMutation.mutateAsync({ itemId, payload })
@@ -390,11 +392,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
               recordResult={mealRecordResultState.result}
               isRevertingRecord={mealRecordResultState.isReverting}
+              isRatingRecord={mealRecordResultState.isRating}
               recordRevertError={mealRecordResultState.revertError}
               recordRateError={mealRecordResultState.rateError}
               onRevertRecord={() => void mealRecordResultState.revert()}
               onViewRecord={() => mealRecordResultState.viewMeal()}
-              onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+              onRateRecord={(rating) => mealRecordResultState.rate(rating)}
               onDismissRecord={() => mealRecordResultState.dismiss()}
               isRecordingMeal={recordMealMutation.isPending}
               openShoppingIntake={openShoppingIntake}

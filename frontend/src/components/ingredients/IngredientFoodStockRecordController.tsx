@@ -15,11 +15,12 @@ type IngredientFoodStockRecordControllerProps = {
   state: ReturnType<typeof useIngredientFoodStockState>;
   recordResult?: MealRecordResult | null;
   isRevertingRecord?: boolean;
+  isRatingRecord?: boolean;
   recordRevertError?: string | null;
   recordRateError?: string | null;
   onRevertRecord?: () => void | Promise<void>;
   onViewRecord?: () => void;
-  onRateRecord?: (rating: number | null | undefined) => void | Promise<void>;
+  onRateRecord?: (rating: number | null | undefined) => void | boolean | Promise<void | boolean>;
   onDismissRecord?: () => void;
   isRecordingMeal?: boolean;
   submitCompactFoodRecord: () => void | Promise<void>;
@@ -49,6 +50,7 @@ export function IngredientFoodStockRecordController(props: IngredientFoodStockRe
       <MealRecordResultBar
         result={props.recordResult ?? null}
         isReverting={props.isRevertingRecord}
+        isRating={props.isRatingRecord}
         revertError={props.recordRevertError}
         rateError={props.recordRateError}
         onRevert={props.onRevertRecord}

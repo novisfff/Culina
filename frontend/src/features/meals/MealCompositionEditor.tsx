@@ -349,6 +349,17 @@ export function MealCompositionEditor(props: MealCompositionEditorProps) {
           setSearchOpen(true);
         }}
         onSearchFocus={() => setSearchOpen(true)}
+        onSearchKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            return;
+          }
+          if (event.key === 'Escape' && searchOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            setSearchOpen(false);
+          }
+        }}
         onSearchClear={() => {
           setSearchQuery('');
           setSearchOpen(false);

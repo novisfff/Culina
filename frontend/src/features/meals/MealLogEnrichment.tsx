@@ -282,6 +282,7 @@ export function MealPhotoLightbox(props: {
             className="meal-photo-lightbox-nav is-prev"
             aria-label="上一张照片"
             onMouseDown={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation();
               goPrev();
@@ -292,7 +293,11 @@ export function MealPhotoLightbox(props: {
         ) : null}
 
         {imgFailed ? (
-          <div className="meal-photo-lightbox-error" onClick={e => e.stopPropagation()}>
+          <div
+            className="meal-photo-lightbox-error"
+            onDoubleClick={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
+          >
             <MediaPlaceholder state="error" label="照片加载失败" />
           </div>
         ) : (
@@ -314,6 +319,7 @@ export function MealPhotoLightbox(props: {
             className="meal-photo-lightbox-nav is-next"
             aria-label="下一张照片"
             onMouseDown={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
             onClick={e => {
               e.stopPropagation();
               goNext();
@@ -323,7 +329,12 @@ export function MealPhotoLightbox(props: {
           </button>
         ) : null}
 
-        <div className="meal-photo-lightbox-toolbar" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+        <div
+          className="meal-photo-lightbox-toolbar"
+          onMouseDown={e => e.stopPropagation()}
+          onDoubleClick={e => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
+        >
           <button type="button" onClick={zoomOut} disabled={imgFailed || scale <= 1} title="缩小" aria-label="缩小">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M5 12h14"/></svg>
           </button>
