@@ -118,6 +118,11 @@
   border: 1px solid var(--danger-line);
   color: var(--danger);
   font-size: var(--text-sm);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
 .family-memories-form-actions {
@@ -233,11 +238,16 @@
   outline-offset: 2px;
 }
 
+.ai-mobile-history-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 .ai-mobile-memory-trigger {
   width: 100%;
   min-height: var(--tap-min);
   padding: var(--space-3) var(--space-4);
-  margin-bottom: var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-soft);
   background: var(--surface-warm);

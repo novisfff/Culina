@@ -28,6 +28,7 @@ import {
   FAMILY_MEMORY_CATEGORY_LABELS,
   FAMILY_MEMORY_CATEGORY_OPTIONS,
   FAMILY_MEMORY_FILTER_OPTIONS,
+  FAMILY_MEMORY_SCOPE_DESCRIPTIONS,
   FAMILY_MEMORY_SCOPE_LABELS,
   FAMILY_MEMORY_SCOPE_OPTIONS,
   FAMILY_MEMORY_SOURCE_LABELS,
@@ -57,6 +58,7 @@ export function FamilyMemoriesModal(props: {
   const [editorMode, setEditorMode] = useState<EditorMode>({ kind: 'closed' });
   const [form, setForm] = useState<FamilyMemoryFormState>(() => createEmptyFamilyMemoryForm('member'));
   const [formError, setFormError] = useState<string | null>(null);
+  const [hasVersionConflict, setHasVersionConflict] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<FamilyMemory | null>(null);
 
   const memoriesQuery = useFamilyMemoriesQuery({
@@ -77,12 +79,14 @@ export function FamilyMemoriesModal(props: {
 
   const openCreateForm = () => {
     setFormError(null);
+    setHasVersionConflict(false);
     setForm(createEmptyFamilyMemoryForm(filterScope === 'family' ? 'family' : 'member'));
     setEditorMode({ kind: 'create' });
   };
 
   const openEditForm = (memory: FamilyMemory) => {
     setFormError(null);
+    setHasVersionConflict(false);
     setForm(memoryToFormState(memory));
     setEditorMode({ kind: 'edit', memory });
   };
@@ -90,7 +94,23 @@ export function FamilyMemoriesModal(props: {
   const closeEditor = () => {
     if (isMutating) return;
     setFormError(null);
+    setHasVersionConflict(false);
     setEditorMode({ kind: 'closed' });
+  };
+
+  const handleReloadAfterConflict = async () => {
+    if (editorMode.kind !== 'edit') return;
+    const result = await memoriesQuery.refetch();
+    const latest = result.data?.items.find((item) => item.id === editorMode.memory.id);
+    setHasVersionConflict(false);
+    if (!latest) {
+      setEditorMode({ kind: 'closed' });
+      setFormError('这条记忆已被删除，列表已刷新。');
+      return;
+    }
+    setEditorMode({ kind: 'edit', memory: latest });
+    setForm(memoryToFormState(latest));
+    setFormError(null);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -102,6 +122,7 @@ export function FamilyMemoriesModal(props: {
       return;
     }
     setFormError(null);
+    setHasVersionConflict(false);
     try {
       if (editorMode.kind === 'create') {
         await createMutation.mutateAsync(buildCreateFamilyMemoryPayload(form));
@@ -113,6 +134,9 @@ export function FamilyMemoriesModal(props: {
       }
       setEditorMode({ kind: 'closed' });
     } catch (error) {
+      if (isApiError(error) && error.status === 409) {
+        setHasVersionConflict(true);
+      }
       setFormError(errorMessageFromUnknown(error, '保存失败，请稍后重试。'));
     }
   };
@@ -168,7 +192,7 @@ export function FamilyMemoriesModal(props: {
               : '仅在明确保存后生效，随时可修改或删除'
           }
           footerActions={
-            <ActionButton tone="secondary" onClick={props.onClose} disabled={isMutating}>
+            <ActionButton type="button" tone="secondary" onClick={props.onClose} disabled={isMutating}>
               关闭
             </ActionButton>
           }
@@ -197,7 +221,7 @@ export function FamilyMemoriesModal(props: {
                   <span>显示已过期</span>
                 </label>
                 {editorMode.kind === 'closed' ? (
-                  <ActionButton tone="primary" size="compact" onClick={openCreateForm}>
+                  <ActionButton type="button" tone="primary" size="compact" onClick={openCreateForm}>
                     新增一条记忆
                   </ActionButton>
                 ) : null}
@@ -208,7 +232,7 @@ export function FamilyMemoriesModal(props: {
               <form className="family-memories-form" onSubmit={(event) => void handleSubmit(event)}>
                 <div className="family-memories-form-head">
                   <h3>{editorMode.kind === 'create' ? '新增一条记忆' : '编辑记忆'}</h3>
-                  <ActionButton tone="tertiary" size="compact" onClick={closeEditor} disabled={isMutating}>
+                  <ActionButton type="button" tone="tertiary" size="compact" onClick={closeEditor} disabled={isMutating}>
                     收起
                   </ActionButton>
                 </div>
@@ -222,6 +246,7 @@ export function FamilyMemoriesModal(props: {
                     options={scopeOptions}
                     onChange={(nextScope) => setForm((current) => ({ ...current, scope: nextScope }))}
                   />
+                  <p className="family-memories-field-hint">{FAMILY_MEMORY_SCOPE_DESCRIPTIONS[form.scope]}</p>
                   {editingMemory && editingMemory.scope === 'family' && !editingMemory.can_convert_to_member ? (
                     <p className="family-memories-field-hint">仅创建者或家庭主理人可以将家庭共享记忆转为仅自己可见。</p>
                   ) : null}
@@ -266,11 +291,24 @@ export function FamilyMemoriesModal(props: {
                 </div>
 
                 {formError ? (
-                  <p className="family-memories-form-error" role="alert">{formError}</p>
+                  <div className="family-memories-form-error" role="alert">
+                    <span>{formError}</span>
+                    {hasVersionConflict && editorMode.kind === 'edit' ? (
+                      <ActionButton
+                        type="button"
+                        tone="tertiary"
+                        size="compact"
+                        disabled={isMutating || memoriesQuery.isFetching}
+                        onClick={() => void handleReloadAfterConflict()}
+                      >
+                        重新载入最新内容
+                      </ActionButton>
+                    ) : null}
+                  </div>
                 ) : null}
 
                 <div className="family-memories-form-actions">
-                  <ActionButton tone="secondary" onClick={closeEditor} disabled={isMutating}>
+                  <ActionButton type="button" tone="secondary" onClick={closeEditor} disabled={isMutating}>
                     取消
                   </ActionButton>
                   <ActionButton
@@ -296,7 +334,7 @@ export function FamilyMemoriesModal(props: {
             {memoriesQuery.isError && memoriesQuery.data ? (
               <div className="family-memories-refresh-note" role="status">
                 <span>记忆列表刷新失败，当前显示的是上次加载的结果。</span>
-                <ActionButton tone="tertiary" size="compact" onClick={() => void memoriesQuery.refetch()}>
+                <ActionButton type="button" tone="tertiary" size="compact" onClick={() => void memoriesQuery.refetch()}>
                   重试
                 </ActionButton>
               </div>
@@ -354,6 +392,7 @@ export function FamilyMemoriesModal(props: {
                         <div className="family-memories-item-actions">
                           {memory.can_edit ? (
                             <ActionButton
+                              type="button"
                               tone="tertiary"
                               size="compact"
                               disabled={isMutating}
@@ -364,6 +403,7 @@ export function FamilyMemoriesModal(props: {
                           ) : null}
                           {memory.can_delete ? (
                             <ActionButton
+                              type="button"
                               tone="tertiary"
                               size="compact"
                               disabled={isMutating}

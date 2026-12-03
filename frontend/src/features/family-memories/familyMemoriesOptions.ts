@@ -5,14 +5,17 @@ export const FAMILY_MEMORY_SCOPE_OPTIONS: readonly OptionChip<FamilyMemoryScope>
   {
     value: 'member',
     label: '仅我可见',
-    description: '只在我自己的私密会话中生效，不会出现在公开家庭会话或家庭活动中',
   },
   {
     value: 'family',
     label: '共享给全家',
-    description: '全家人在私密和公开家庭会话中都能受益，适合厨具条件和共用习惯',
   },
 ];
+
+export const FAMILY_MEMORY_SCOPE_DESCRIPTIONS: Record<FamilyMemoryScope, string> = {
+  member: '仅我可见：只在我自己的私密会话中生效，不会出现在公开家庭会话或家庭活动中。',
+  family: '共享给全家：全家人在私密和公开家庭会话中均可参考，适合厨具条件与共用习惯。',
+};
 
 export const FAMILY_MEMORY_CATEGORY_OPTIONS: readonly OptionChip<FamilyMemoryCategory>[] = [
   { value: 'appliance', label: '厨具条件' },

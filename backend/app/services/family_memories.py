@@ -182,9 +182,14 @@ def derive_memory_normalized_key(category: str, content: str, explicit_key: str 
     if explicit_key is not None and str(explicit_key).strip():
         candidate = str(explicit_key).strip().lower()
         candidate = re.sub(r"\s+", "_", candidate)
-        if not candidate.startswith(f"{clean_category}:"):
-            candidate = f"{clean_category}:{candidate}"
-        return candidate[:120]
+        for known_category in FAMILY_MEMORY_CATEGORIES:
+            known_prefix = f"{known_category}:"
+            if candidate.startswith(known_prefix):
+                candidate = candidate[len(known_prefix):].lstrip(":")
+                break
+        if not candidate:
+            return derive_memory_normalized_key(clean_category, content, explicit_key=None)
+        return f"{clean_category}:{candidate}"[:120]
     cleaned = _SLUG_CLEAN_RE.sub("_", str(content or "").strip().lower()).strip("_")
     digest = hashlib.sha256(f"{clean_category}\0{content.strip().lower()}".encode("utf-8")).hexdigest()[:10]
     prefix = f"{clean_category}:"

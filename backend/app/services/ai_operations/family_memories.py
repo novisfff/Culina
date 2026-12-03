@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import MembershipStatus, UserRole
+from app.core.enums import AIConversationVisibility, MembershipStatus, UserRole
 from app.models.domain import AIConversation, FamilyMemory, Membership
 from app.services.ai_auto_execution.policy_types import DraftExecutionReceipt
 from app.services.ai_contracts.drafts import validate_draft_envelope
@@ -59,21 +59,23 @@ def normalize_family_memory_draft(
         if hard_reason is not None:
             raise ValueError(hard_reason)
         parsed_expires = parse_memory_expires_at(expires_raw) if expires_raw else None
-        normalized_key = derive_memory_normalized_key(
-            category,
-            content,
-            explicit_key=validated.get("normalizedKey"),
-        )
-        return {
+        result: dict[str, Any] = {
             "draftType": "family_memory",
             "schemaVersion": "family_memory.v1",
             "action": "create",
             "scope": scope,
             "category": category,
             "content": content,
-            "normalizedKey": normalized_key,
-            **({"expiresAt": parsed_expires.isoformat()} if parsed_expires is not None else {}),
         }
+        if validated.get("normalizedKey"):
+            result["normalizedKey"] = derive_memory_normalized_key(
+                category,
+                content,
+                explicit_key=validated.get("normalizedKey"),
+            )
+        if parsed_expires is not None:
+            result["expiresAt"] = parsed_expires.isoformat()
+        return result
 
     target_id = str(validated.get("targetId") or "").strip()
     if not target_id:
@@ -87,8 +89,10 @@ def normalize_family_memory_draft(
     )
     if target is None or (target.scope == "member" and target.subject_user_id != user_id):
         raise ValueError("未找到可操作的记忆条目。")
-    # During proposal in a public family conversation, do NOT expose private memories.
-    if phase == "proposal" and audience.scope == "family" and target.scope == "member":
+    # Fail-closed in BOTH proposal and approval phases: a public family
+    # conversation MUST NEVER read, modify, or echo a member's private memory
+    # (even if the conversation visibility was later changed from private to family).
+    if audience.scope == "family" and target.scope == "member":
         raise ValueError("公开家庭会话中不能操作成员私有记忆。")
 
     expected_rv = validated.get("expectedRowVersion")
@@ -150,6 +154,7 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
     actor_role = membership.role if membership is not None else UserRole.MEMBER
     is_owner = actor_role == UserRole.OWNER
 
+    conv: AIConversation | None = None
     source_visibility: str | None = None
     if context.conversation_id:
         conv = context.db.scalar(
@@ -163,6 +168,18 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
                 conv.visibility.value if hasattr(conv.visibility, "value") else str(conv.visibility)
             )
 
+    if action in ("update", "delete") and conv is not None and conv.visibility == AIConversationVisibility.FAMILY:
+        target_id = str(payload.get("targetId") or "").strip()
+        if target_id:
+            target_row = context.db.scalar(
+                select(FamilyMemory).where(
+                    FamilyMemory.family_id == context.family_id,
+                    FamilyMemory.id == target_id,
+                )
+            )
+            if target_row is not None and target_row.scope == "member":
+                raise ValueError("公开家庭会话中不能操作成员私有记忆。")
+
     try:
         if action == "create":
             memory = HouseholdMemoryService.create_memory(
@@ -175,7 +192,7 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
                 normalized_key=payload.get("normalizedKey"),
                 expires_at=payload.get("expiresAt"),
                 source_type="explicit_user",
-                source_conversation_id=context.conversation_id or None,
+                source_conversation_id=conv.id if conv is not None else None,
                 source_visibility=source_visibility,
                 enforce_hard_constraint_guard=True,
             )

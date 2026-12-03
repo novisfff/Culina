@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateAfterFamilyMemoriesChanged } from '../../api/cacheInvalidation';
-import { api } from '../../api/client';
+import { api, isApiError } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
 import type { CreateFamilyMemoryPayload, UpdateFamilyMemoryPayload } from '../../api/types';
 
@@ -22,6 +22,12 @@ export function useFamilyMemoriesQuery(options: {
 export function useFamilyMemoryMutations() {
   const queryClient = useQueryClient();
 
+  const invalidateOnVersionConflict = (error: unknown) => {
+    if (isApiError(error) && error.status === 409) {
+      void invalidateAfterFamilyMemoriesChanged(queryClient);
+    }
+  };
+
   const createMutation = useMutation({
     mutationFn: (payload: CreateFamilyMemoryPayload) => api.createFamilyMemory(payload),
     onSuccess: () => invalidateAfterFamilyMemoriesChanged(queryClient),
@@ -31,12 +37,14 @@ export function useFamilyMemoryMutations() {
     mutationFn: (input: { memoryId: string; payload: UpdateFamilyMemoryPayload }) =>
       api.updateFamilyMemory(input.memoryId, input.payload),
     onSuccess: () => invalidateAfterFamilyMemoriesChanged(queryClient),
+    onError: invalidateOnVersionConflict,
   });
 
   const deleteMutation = useMutation({
     mutationFn: (input: { memoryId: string; expectedRowVersion?: number }) =>
       api.deleteFamilyMemory(input.memoryId, input.expectedRowVersion),
     onSuccess: () => invalidateAfterFamilyMemoriesChanged(queryClient),
+    onError: invalidateOnVersionConflict,
   });
 
   return {

@@ -533,3 +533,152 @@ class PRH301FamilyMemoriesTestCase(AIAgentInfraTestCase):
             assert retained is not None
             self.assertEqual(retained.status, "active")
             self.assertIsNone(retained.source_conversation_id)
+
+    def test_private_memory_draft_blocked_if_conversation_later_becomes_public(self) -> None:
+        # 1. Member A creates a private memory
+        r_priv = self.client.post(
+            "/api/family/memories",
+            json={"scope": "member", "category": "preference", "content": "旧私密偏好"},
+        )
+        self.assertEqual(r_priv.status_code, 201, r_priv.text)
+        mem = r_priv.json()
+
+        # 2. In a PRIVATE conversation owned by Member A, AI proposes an update draft for that private memory
+        provider = _ScriptedSingleTurn(
+            [
+                _tool_turn(("call_inj_priv", "skill.inject", {"skills": ["family_memory"]})),
+                _tool_turn(
+                    (
+                        "call_draft_upd",
+                        "family_memory.create_draft",
+                        {
+                            "draft": {
+                                "draftType": "family_memory",
+                                "schemaVersion": "family_memory.v1",
+                                "action": "update",
+                                "targetId": mem["id"],
+                                "expectedRowVersion": mem["row_version"],
+                                "scope": "member",
+                                "category": "preference",
+                                "content": "草案内容",
+                            }
+                        },
+                    ),
+                    text_prefix="请确认是否更新这条个人记忆。",
+                ),
+            ]
+        )
+        with patch_ai_workspace_provider(provider):
+            chat_resp = self.client.post("/api/ai/chat", json={"message": "帮我改下那条个人记忆"})
+            self.assertEqual(chat_resp.status_code, 200, chat_resp.text)
+            chat_data = chat_resp.json()
+        conv_id = chat_data["conversation_id"]
+        approval = [p for p in chat_data["message"]["parts"] if p.get("type") == "approval_request"][0]["approval"]
+
+        # 3. Member A updates the private memory with newer sensitive text, THEN makes the chat public
+        secret_updated = "高度私密新内容-绝不可出现在公开会话"
+        r_upd = self.client.patch(
+            f"/api/family/memories/{mem['id']}",
+            json={"content": secret_updated, "expected_row_version": mem["row_version"]},
+        )
+        self.assertEqual(r_upd.status_code, 200, r_upd.text)
+
+        with self.SessionLocal() as db:
+            conv = db.get(AIConversation, conv_id)
+            assert conv is not None
+            conv.visibility = AIConversationVisibility.FAMILY
+            db.commit()
+
+        # 4. Member B attempts to approve the stale private-memory draft in the now-public chat
+        #    (omitting `content` so schema validation succeeds and normalization would otherwise
+        #    hydrate the latest private `target.content` from DB)
+        member_b, mem_b_ship = self.create_family_member(user_id="user-member-b-leak-check")
+        self.authenticate_as(member_b.id, mem_b_ship.id)
+        draft_val = dict(approval["initial_values"]["draft"])
+        draft_val.pop("content", None)
+        res_b = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": approval["draft_version"],
+                "values": {"draft": draft_val},
+            },
+        )
+        self.assertIn(res_b.status_code, (400, 403, 409), res_b.text)
+        self.assertIn("公开家庭会话中不能操作成员私有记忆", res_b.text)
+        self.assertNotIn(secret_updated, res_b.text)
+        # Ensure public conversation persisted messages & approvals never echo the updated private memory
+        msgs_b = self.client.get(f"/api/ai/conversations/{conv_id}/messages")
+        self.assertEqual(msgs_b.status_code, 200, msgs_b.text)
+        self.assertNotIn(secret_updated, msgs_b.text)
+
+    def test_create_draft_edited_category_and_content_derives_clean_normalized_key(self) -> None:
+        # Existing memory with the initial proposed content
+        r_existing = self.client.post(
+            "/api/family/memories",
+            json={"scope": "family", "category": "appliance", "content": "家里没有烤箱"},
+        )
+        self.assertEqual(r_existing.status_code, 201, r_existing.text)
+        existing_id = r_existing.json()["id"]
+
+        provider = _ScriptedSingleTurn(
+            [
+                _tool_turn(("call_inj_key", "skill.inject", {"skills": ["family_memory"]})),
+                _tool_turn(
+                    (
+                        "call_draft_key",
+                        "family_memory.create_draft",
+                        {
+                            "draft": {
+                                "draftType": "family_memory",
+                                "schemaVersion": "family_memory.v1",
+                                "action": "create",
+                                "scope": "family",
+                                "category": "appliance",
+                                "content": "家里没有烤箱",
+                            }
+                        },
+                    ),
+                    text_prefix="请确认是否记住。",
+                ),
+            ]
+        )
+        with patch_ai_workspace_provider(provider):
+            chat_resp = self.client.post("/api/ai/chat", json={"message": "记住家里没有烤箱"})
+            self.assertEqual(chat_resp.status_code, 200, chat_resp.text)
+            chat_data = chat_resp.json()
+        conv_id = chat_data["conversation_id"]
+        approval = [p for p in chat_data["message"]["parts"] if p.get("type") == "approval_request"][0]["approval"]
+        draft_val = dict(approval["initial_values"]["draft"])
+        # Proposal must not bake an auto-derived normalizedKey when none was explicitly passed
+        self.assertNotIn("normalizedKey", draft_val)
+
+        # User changes category and content on the approval card before approving
+        draft_val["category"] = "routine"
+        draft_val["content"] = "工作日晚上做饭不超过 30 分钟"
+        decision_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": approval["draft_version"],
+                "values": {"draft": draft_val},
+            },
+        )
+        self.assertEqual(decision_resp.status_code, 200, decision_resp.text)
+
+        with self.SessionLocal() as db:
+            existing_row = db.get(FamilyMemory, existing_id)
+            assert existing_row is not None
+            # Original memory MUST remain active (not superseded by edited draft)
+            self.assertEqual(existing_row.status, "active")
+
+            created_row = db.scalar(
+                select(FamilyMemory).where(
+                    FamilyMemory.family_id == self.family.id,
+                    FamilyMemory.content == "工作日晚上做饭不超过 30 分钟",
+                )
+            )
+            assert created_row is not None
+            self.assertTrue(created_row.normalized_key.startswith("routine:"))
+            self.assertFalse(created_row.normalized_key.startswith("routine:appliance:"))
+            self.assertNotEqual(created_row.normalized_key, existing_row.normalized_key)

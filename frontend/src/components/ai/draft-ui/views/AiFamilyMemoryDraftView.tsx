@@ -4,6 +4,7 @@ import { todayKey } from '../../../../lib/date';
 import {
   FAMILY_MEMORY_CATEGORY_LABELS,
   FAMILY_MEMORY_CATEGORY_OPTIONS,
+  FAMILY_MEMORY_SCOPE_DESCRIPTIONS,
   FAMILY_MEMORY_SCOPE_LABELS,
   FAMILY_MEMORY_SCOPE_OPTIONS,
 } from '../../../../features/family-memories/familyMemoriesOptions';
@@ -123,9 +124,7 @@ export function AiFamilyMemoryDraftView(props: {
           onChange={(nextScope) => updateDraft({ scope: nextScope })}
         />
         <p className="ai-memory-draft-scope-note">
-          {scope === 'family'
-            ? '共享给全家：全家人所有会话均可参考这条信息。'
-            : '仅我可见：只在你自己的私密会话中生效，公开家庭会话绝不会读取。'}
+          {FAMILY_MEMORY_SCOPE_DESCRIPTIONS[scope]}
         </p>
         <OptionChipGroup
           ariaLabel="选择记忆分类"
