@@ -159,6 +159,40 @@ def _is_sqlite_static_pool(bind: object) -> bool:
     )
 
 
+def _verify_live_ws_auth_sync(
+    session_factory: Callable[[], Session],
+    *,
+    auth_session_id: str | None,
+    user_id: str,
+    family_id: str,
+) -> tuple[int, str] | None:
+    """Re-check auth session, active membership, and must_change_password in a short DB session.
+
+    Returns ``None`` when the caller is still authorized, or ``(ws_close_code, user_message)``
+    when the session/member has been revoked, disabled, removed, or flagged for forced password change.
+    """
+    with session_factory() as check_db:
+        if auth_session_id is not None:
+            if (
+                get_active_auth_session(
+                    check_db,
+                    session_id=auth_session_id,
+                    user_id=user_id,
+                )
+                is None
+            ):
+                return 4401, "登录已失效，请重新登录"
+        live_user = get_user_by_id(check_db, user_id)
+        live_membership = get_active_membership(check_db, user_id)
+        if live_user is None or live_membership is None:
+            return 4401, "账号或家庭成员身份已失效，请重新登录"
+        if getattr(live_user, "must_change_password", False):
+            return 4403, "请先修改密码后再继续使用"
+        if live_membership.family_id != family_id:
+            return 4403, "家庭权限已变更，请重新连接"
+    return None
+
+
 def _session_factory_for_db(db: Session) -> tuple[Callable[[], Session], bool]:
     get_bind = getattr(db, "get_bind", None)
     if not callable(get_bind):
@@ -396,16 +430,20 @@ async def stream_cooking_assistant_voice(
 )
 def create_cooking_realtime_session(
     request: CookingRealtimeSessionRequest,
+    http_request: Request,
     service: AIAudioService = Depends(get_ai_audio_service),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CookingRealtimeSessionResponse:
     _validate_cooking_subject(request.subject)
-    auth_session_id: str | None = None
-    if credentials is not None:
+    auth_session_id: str | None = getattr(http_request.state, "auth_session_id", None)
+    if auth_session_id is None and credentials is not None:
         try:
             auth_session_id = decode_access_token(credentials.credentials).session_id
-        except AccessTokenInvalid:
-            auth_session_id = None
+        except AccessTokenInvalid as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"code": "access_token_invalid", "message": "登录已失效，请重新登录"},
+            ) from exc
     session = service.create_cooking_session(
         ServiceCookingRealtimeSessionRequest(
             family_id=service.family_id,
@@ -454,6 +492,9 @@ async def cooking_realtime_session_ws(
     if user is None or membership is None:
         await websocket.close(code=4401)
         return
+    if getattr(user, "must_change_password", False):
+        await websocket.close(code=4403)
+        return
     if membership.family_id != claims.family_id:
         await websocket.close(code=4403)
         return
@@ -489,6 +530,22 @@ async def cooking_realtime_session_ws(
         # Release the handshake DB connection back to the pool so an idle or
         # long-lived WebSocket never pins a pooled SQLAlchemy connection.
         db.close()
+
+    async def _verify_live_ws_auth() -> tuple[int, str] | None:
+        if is_sqlite_static_pool:
+            return _verify_live_ws_auth_sync(
+                ws_session_factory,
+                auth_session_id=claims.auth_session_id,
+                user_id=user_id,
+                family_id=family_id,
+            )
+        return await asyncio.to_thread(
+            _verify_live_ws_auth_sync,
+            ws_session_factory,
+            auth_session_id=claims.auth_session_id,
+            user_id=user_id,
+            family_id=family_id,
+        )
 
     def _resolve_realtime_provider_sync():
         with ws_session_factory() as stt_db:
@@ -588,6 +645,7 @@ async def cooking_realtime_session_ws(
         await send_json(_with_turn_id({"type": "user_transcript_done", "text": text}, turn_id=turn_id, expose_turn_id=expose_turn_id))
         await send_json(_with_turn_id({"type": "status", "status": "thinking"}, turn_id=turn_id, expose_turn_id=expose_turn_id))
         speaking_sent = False
+        last_auth_check_at = time.monotonic()
         try:
             async for voice_event in stream_cooking_assistant_voice_events(
                 db,
@@ -604,9 +662,38 @@ async def cooking_realtime_session_ws(
             ):
                 if active_turn_id != turn_id:
                     break
+                now_mono = time.monotonic()
+                if now_mono - last_auth_check_at >= 0.5:
+                    last_auth_check_at = now_mono
+                    mid_turn_auth_failure = await _verify_live_ws_auth()
+                    if mid_turn_auth_failure is not None:
+                        close_code, error_message = mid_turn_auth_failure
+                        active_turn_id = ""
+                        if not socket_closed:
+                            await send_json({"type": "error", "message": error_message})
+                            socket_closed = True
+                            try:
+                                await websocket.close(code=close_code)
+                            except Exception:
+                                pass
+                        break
                 event_type = str(voice_event.get("type") or "")
                 if event_type in {"progress", "message_delta", "message_part", "response"}:
                     continue
+                # Always re-verify right before emitting user-visible assistant speech/actions.
+                pre_emit_failure = await _verify_live_ws_auth()
+                if pre_emit_failure is not None:
+                    close_code, error_message = pre_emit_failure
+                    active_turn_id = ""
+                    if not socket_closed:
+                        await send_json({"type": "error", "message": error_message})
+                        socket_closed = True
+                        try:
+                            await websocket.close(code=close_code)
+                        except Exception:
+                            pass
+                    break
+                last_auth_check_at = time.monotonic()
                 if not speaking_sent and event_type in {
                     "assistant_transcript_delta",
                     "assistant_audio_start",
@@ -710,6 +797,15 @@ async def cooking_realtime_session_ws(
                 await cancel_current_turn(reason="client_cancel")
                 await send_json({"type": "turn_cancelled", "turn_id": str(event.get("turn_id") or "")})
             elif event_type in {"audio_chunk_done", "user_transcript_done"}:
+                auth_failure = await _verify_live_ws_auth()
+                if auth_failure is not None:
+                    close_code, error_message = auth_failure
+                    disconnect_reason = "auth_revoked"
+                    await teardown_session(reason="auth_revoked", notify_client=True)
+                    await send_json({"type": "error", "message": error_message})
+                    socket_closed = True
+                    await websocket.close(code=close_code)
+                    return
                 if utcnow() >= session.expires_at:
                     disconnect_reason = "session_expired"
                     await teardown_session(reason="session_expired", notify_client=True)

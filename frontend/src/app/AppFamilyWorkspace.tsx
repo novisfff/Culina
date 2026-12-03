@@ -40,9 +40,14 @@ export type AppFamilyWorkspaceProps = {
   isCreatingMember: FamilySettingsProps['isCreatingMember'];
   isUpdatingProfile: FamilySettingsProps['isUpdatingProfile'];
   isUpdatingMember: FamilySettingsProps['isUpdatingMember'];
+  isMutatingMemberLifecycle?: FamilySettingsProps['isMutatingMemberLifecycle'];
   isUpdatingPassword: FamilySettingsProps['isUpdatingPassword'];
   isUpdatingFamily: FamilySettingsProps['isUpdatingFamily'];
   familyFormError: FamilySettingsProps['familyFormError'];
+  profileFormError?: FamilySettingsProps['profileFormError'];
+  memberEditFormError?: FamilySettingsProps['memberEditFormError'];
+  memberLifecycleError?: FamilySettingsProps['memberLifecycleError'];
+  resetPasswordResult?: FamilySettingsProps['resetPasswordResult'];
   profileImageControls: FamilySettingsProps['profileImageControls'];
   familyImageControls: FamilySettingsProps['familyImageControls'];
   resolveAssetUrl: FamilySettingsProps['resolveAssetUrl'];
@@ -57,6 +62,11 @@ export type AppFamilyWorkspaceProps = {
   onInviteSubmit: FamilySettingsProps['onInviteSubmit'];
   onProfileSubmit: FamilySettingsProps['onProfileSubmit'];
   onMemberEditSubmit: FamilySettingsProps['onMemberEditSubmit'];
+  onDisableMember?: FamilySettingsProps['onDisableMember'];
+  onEnableMember?: FamilySettingsProps['onEnableMember'];
+  onRemoveMember?: FamilySettingsProps['onRemoveMember'];
+  onTransferOwnership?: FamilySettingsProps['onTransferOwnership'];
+  onResetMemberPassword?: FamilySettingsProps['onResetMemberPassword'];
   onPasswordSubmit: FamilySettingsProps['onPasswordSubmit'];
   onFamilySubmit: FamilySettingsProps['onFamilySubmit'];
   onLogout?: FamilySettingsProps['onLogout'];
@@ -152,9 +162,14 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
         isCreatingMember={props.isCreatingMember}
         isUpdatingProfile={props.isUpdatingProfile}
         isUpdatingMember={props.isUpdatingMember}
+        isMutatingMemberLifecycle={props.isMutatingMemberLifecycle}
         isUpdatingPassword={props.isUpdatingPassword}
         isUpdatingFamily={props.isUpdatingFamily}
         familyFormError={props.familyFormError}
+        profileFormError={props.profileFormError}
+        memberEditFormError={props.memberEditFormError}
+        memberLifecycleError={props.memberLifecycleError}
+        resetPasswordResult={props.resetPasswordResult}
         profileImageControls={props.profileImageControls}
         familyImageControls={props.familyImageControls}
         resolveAssetUrl={props.resolveAssetUrl}
@@ -169,6 +184,11 @@ export function AppFamilyWorkspace(props: AppFamilyWorkspaceProps) {
         onInviteSubmit={props.onInviteSubmit}
         onProfileSubmit={props.onProfileSubmit}
         onMemberEditSubmit={props.onMemberEditSubmit}
+        onDisableMember={props.onDisableMember}
+        onEnableMember={props.onEnableMember}
+        onRemoveMember={props.onRemoveMember}
+        onTransferOwnership={props.onTransferOwnership}
+        onResetMemberPassword={props.onResetMemberPassword}
         onPasswordSubmit={props.onPasswordSubmit}
         onFamilySubmit={props.onFamilySubmit}
         onLogout={props.onLogout}

@@ -220,6 +220,8 @@ describe('cacheInvalidation', () => {
       ['ai-image-jobs'],
       ['family'],
       ['auth', 'me'],
+      ['food-recommendations'],
+      ['recipe-discovery'],
       ['activity-logs'],
     ]);
   });

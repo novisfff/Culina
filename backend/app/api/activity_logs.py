@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, time
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import get_current_auth
 from app.core.enums import ActivityAction
@@ -53,6 +53,12 @@ def list_activity_logs(
             query
         )
     )
-    memberships = list(db.scalars(select(Membership).where(Membership.family_id == membership.family_id)))
+    memberships = list(
+        db.scalars(
+            select(Membership)
+            .options(selectinload(Membership.user))
+            .where(Membership.family_id == membership.family_id)
+        )
+    )
     actor_map = {item.user_id: item.user.display_name for item in memberships}
     return [serialize_activity(item, actor_map.get(item.actor_id)) for item in logs]

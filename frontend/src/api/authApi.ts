@@ -35,7 +35,16 @@ export const authApi = {
     clearAuthenticatedSession();
     publishAuthCookieTransition(null);
   }),
-  updateMe: (payload: { display_name: string; email?: string | null; phone?: string | null; avatar_seed?: string | null; avatar_media_id?: string | null; pending_image_job_id?: string | null }) =>
+  updateMe: (payload: {
+    display_name: string;
+    email?: string | null;
+    phone?: string | null;
+    avatar_seed?: string | null;
+    avatar_media_id?: string | null;
+    pending_image_job_id?: string | null;
+    food_preferences?: string[];
+    food_avoidances?: string[];
+  }) =>
     request<LoginResponse['user']>('/api/auth/me', {
       method: 'PATCH',
       body: JSON.stringify(payload),

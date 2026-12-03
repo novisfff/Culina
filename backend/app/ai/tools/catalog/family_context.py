@@ -10,6 +10,7 @@ from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
 from app.core.enums import MembershipStatus
 from app.models.domain import Family, Membership
+from app.services.dietary_avoidances import collect_effective_family_dietary_context
 
 
 FAMILY_READ_CONTEXT_INPUT = {
@@ -66,12 +67,16 @@ def execute_family_read_context(
             .order_by(Membership.created_at.asc())
         )
     )
+    effective_preferences, effective_avoidances = collect_effective_family_dietary_context(
+        context.db,
+        family_id=context.family_id,
+    )
     return {
         "familyId": family.id,
         "name": family.name,
         "location": family.location,
-        "preferences": list(family.food_preferences or []),
-        "avoidances": list(family.food_avoidances or []),
+        "preferences": list(effective_preferences),
+        "avoidances": list(effective_avoidances),
         "members": [
             {
                 "id": member.id,

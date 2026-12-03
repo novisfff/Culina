@@ -26,6 +26,11 @@ from app.schemas.foods import (
     UpdateFoodRequest,
 )
 from app.services.clock import now_for_family, today_for_family
+from app.services.dietary_avoidances import (
+    collect_effective_family_avoidances,
+    food_matches_avoidances,
+    load_ingredients_for_avoidance_check,
+)
 from app.services.food_inventory import (
     FoodStockSummary,
     load_food_stock_summaries,
@@ -397,6 +402,27 @@ def recommend_foods(
         foods=foods,
         today=target_date,
     )
+    effective_avoidances = collect_effective_family_avoidances(db, family_id=membership.family_id)
+    avoidance_ingredient_ids = [
+        food.linked_ingredient_id
+        for food in foods
+        if food.linked_ingredient_id
+    ] + [
+        item.ingredient_id
+        for food in foods
+        if food.recipe is not None
+        for item in food.recipe.ingredient_items
+        if item.ingredient_id
+    ]
+    avoidance_ingredient_lookup = (
+        load_ingredients_for_avoidance_check(
+            db,
+            family_id=membership.family_id,
+            ingredient_ids=avoidance_ingredient_ids,
+        )
+        if effective_avoidances
+        else {}
+    )
     eligible_foods = [
         food
         for food in foods
@@ -405,6 +431,11 @@ def recommend_foods(
             distinct_meal_counts.get(food.id, 0),
             target_date=target_date,
             stock_summary=stock_summaries.get(food.id),
+        )
+        and not food_matches_avoidances(
+            food,
+            effective_avoidances,
+            ingredient_lookup=avoidance_ingredient_lookup,
         )
     ]
     recipes = [food.recipe for food in eligible_foods if food.recipe is not None]

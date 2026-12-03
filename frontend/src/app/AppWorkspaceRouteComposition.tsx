@@ -51,11 +51,13 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
     user, membership, family, familyQuery, familyQueryError, currentUser, familyHeroImageUrl, familyStatCards,
     currentUserRecentLogs, familyOwnerMember, familyActivityQuery, familyActivityPhase, isOwner,
     editingMember, familyOverlayMode, inviteForm, profileForm, memberEditForm, passwordForm, familyForm,
-    isCreatingMember, isUpdatingProfile, isUpdatingMember, isUpdatingPassword, isUpdatingFamily, familyFormError,
+    isCreatingMember, isUpdatingProfile, isUpdatingMember, isMutatingMemberLifecycle, isUpdatingPassword, isUpdatingFamily,
+    familyFormError, profileFormError, memberEditFormError, memberLifecycleError, resetPasswordResult,
     profileImageControls, familyImageControls, sidebarFamilyName, sidebarMotto, sidebarLocation,
     sidebarMemberLabel, sidebarActivityLabel, resolveDashboardAssetUrl, setFamilyOverlayMode,
     setInviteForm, setProfileForm, setMemberEditForm, setPasswordForm, setFamilyForm, openMemberEdit,
-    submitInvite, submitProfile, submitMemberEdit, submitPassword, submitFamily,
+    submitInvite, submitProfile, submitMemberEdit, disableMember, enableMember, removeMember, transferOwnership, resetMemberPassword,
+    submitPassword, submitFamily,
     openGlobalSearch, globalSearchOpen, setGlobalSearchOpen, handleGlobalSearchSelect, showNotice,
   } = context;
   return (
@@ -550,9 +552,14 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             isCreatingMember={isCreatingMember}
             isUpdatingProfile={isUpdatingProfile}
             isUpdatingMember={isUpdatingMember}
+            isMutatingMemberLifecycle={isMutatingMemberLifecycle}
             isUpdatingPassword={isUpdatingPassword}
             isUpdatingFamily={isUpdatingFamily}
             familyFormError={familyFormError}
+            profileFormError={profileFormError}
+            memberEditFormError={memberEditFormError}
+            memberLifecycleError={memberLifecycleError}
+            resetPasswordResult={resetPasswordResult}
             profileImageControls={profileImageControls}
             familyImageControls={familyImageControls}
             resolveAssetUrl={resolveDashboardAssetUrl}
@@ -567,6 +574,11 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onInviteSubmit={submitInvite}
             onProfileSubmit={submitProfile}
             onMemberEditSubmit={submitMemberEdit}
+            onDisableMember={disableMember}
+            onEnableMember={enableMember}
+            onRemoveMember={removeMember}
+            onTransferOwnership={transferOwnership}
+            onResetMemberPassword={resetMemberPassword}
             onPasswordSubmit={submitPassword}
             onFamilySubmit={submitFamily}
             onLogout={handleLogout}

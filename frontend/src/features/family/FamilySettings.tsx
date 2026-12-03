@@ -1,5 +1,11 @@
 import type { FormEventHandler, ReactNode } from 'react';
-import type { FamilyDetail, Member, MembershipSummary, UserSummary } from '../../api/types/shell';
+import type {
+  FamilyDetail,
+  Member,
+  MembershipSummary,
+  ResetMemberPasswordResponse,
+  UserSummary,
+} from '../../api/types/shell';
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
 import { DashboardIcon, ShellIcon, type DashboardIconName } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
@@ -67,9 +73,14 @@ export type FamilySettingsProps = {
   isCreatingMember: boolean;
   isUpdatingProfile: boolean;
   isUpdatingMember: boolean;
+  isMutatingMemberLifecycle?: boolean;
   isUpdatingPassword: boolean;
   isUpdatingFamily: boolean;
   familyFormError?: string | null;
+  profileFormError?: string | null;
+  memberEditFormError?: string | null;
+  memberLifecycleError?: string | null;
+  resetPasswordResult?: ResetMemberPasswordResponse | null;
   profileImageControls: ImageComposerControls;
   familyImageControls: ImageComposerControls;
   resolveAssetUrl: (url?: string) => string | undefined;
@@ -84,6 +95,11 @@ export type FamilySettingsProps = {
   onInviteSubmit: FormEventHandler<HTMLFormElement>;
   onProfileSubmit: FormEventHandler<HTMLFormElement>;
   onMemberEditSubmit: FormEventHandler<HTMLFormElement>;
+  onDisableMember?: (memberId: string) => Promise<void> | void;
+  onEnableMember?: (memberId: string) => Promise<void> | void;
+  onRemoveMember?: (memberId: string) => Promise<void> | void;
+  onTransferOwnership?: (memberId: string) => Promise<void> | void;
+  onResetMemberPassword?: (memberId: string, newPassword?: string) => Promise<boolean | void> | boolean | void;
   onPasswordSubmit: FormEventHandler<HTMLFormElement>;
   onFamilySubmit: FormEventHandler<HTMLFormElement>;
   onLogout?: () => void;
@@ -396,6 +412,9 @@ export function FamilySettings(props: FamilySettingsProps) {
                       <StatusBadge tone={member.role === 'Owner' ? 'plan' : 'neutral'} className={member.role === 'Owner' ? 'family-role-owner' : 'family-role-member'}>
                         {member.role === 'Owner' ? '主理人' : '成员'}
                       </StatusBadge>
+                      {member.status === 'disabled' ? (
+                        <StatusBadge tone="warning">已停用</StatusBadge>
+                      ) : null}
                     </div>
                     <p>{member.username}</p>
                     <span>
@@ -405,6 +424,12 @@ export function FamilySettings(props: FamilySettingsProps) {
                           : `今天记录 ${props.currentUserRecentLogs} 次`
                         : member.email ?? member.phone ?? '还没有填写联系方式'}
                     </span>
+                    {(member.food_avoidances?.length ?? 0) > 0 ? (
+                      <span className="family-member-dietary-meta">
+                        忌口：{member.food_avoidances!.slice(0, 3).join('、')}
+                        {member.food_avoidances!.length > 3 ? ` 等 ${member.food_avoidances!.length} 项` : ''}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
                 <div className="family-member-actions">
@@ -534,6 +559,7 @@ export function FamilySettings(props: FamilySettingsProps) {
           currentUser={props.currentUser}
           roleLabel={props.membership?.role === 'Owner' ? '家庭主理人' : '成员'}
           isSubmitting={props.isUpdatingProfile}
+          validationError={props.profileFormError}
           imageControls={props.profileImageControls}
           resolveAssetUrl={props.resolveAssetUrl}
           onChange={props.onProfileFormChange}
@@ -545,10 +571,20 @@ export function FamilySettings(props: FamilySettingsProps) {
       {props.overlayMode === 'member' && props.isOwner && props.editingMember && (
         <MemberEditModal
           member={props.editingMember}
+          currentUserId={props.currentUser?.id ?? null}
           form={props.memberEditForm}
           isSubmitting={props.isUpdatingMember}
+          validationError={props.memberEditFormError}
+          isLifecycleBusy={props.isMutatingMemberLifecycle}
+          lifecycleError={props.memberLifecycleError}
+          resetPasswordResult={props.resetPasswordResult}
           onChange={props.onMemberEditFormChange}
           onSubmit={props.onMemberEditSubmit}
+          onDisableMember={props.onDisableMember}
+          onEnableMember={props.onEnableMember}
+          onRemoveMember={props.onRemoveMember}
+          onTransferOwnership={props.onTransferOwnership}
+          onResetMemberPassword={props.onResetMemberPassword}
           onClose={closeOverlay}
         />
       )}

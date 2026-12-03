@@ -11,6 +11,11 @@ from app.ai.tools.registry import ToolRegistry
 from app.core.utils import create_id
 from app.models.domain import Ingredient
 from app.services.clock import today_for_family
+from app.services.dietary_avoidances import (
+    collect_effective_family_avoidances,
+    ingredient_matches_avoidances,
+    match_avoidance_terms,
+)
 from app.services.ingredient_inventory_state import state_is_usable
 from app.services.inventory_usage import (
     inventory_remaining_in_default,
@@ -120,6 +125,25 @@ def execute_propose_meal_idea(context: ToolContext, payload: dict[str, Any]) -> 
     ingredients_by_id = {ingredient.id: ingredient for ingredient in ingredients}
     if set(ingredients_by_id) != set(ingredient_ids):
         raise ValueError("ingredient_not_found")
+    title = str(payload.get("title") or "").strip()
+    effective_avoidances = collect_effective_family_avoidances(
+        context.db,
+        family_id=context.family_id,
+    )
+    if effective_avoidances:
+        if match_avoidance_terms([title], effective_avoidances, respect_negation=False):
+            raise ValueError("dietary_avoidance_conflict")
+        if match_avoidance_terms(
+            [payload.get("preparationSummary"), payload.get("reason")],
+            effective_avoidances,
+            respect_negation=True,
+        ):
+            raise ValueError("dietary_avoidance_conflict")
+        if any(
+            ingredient_matches_avoidances(ingredient, effective_avoidances)
+            for ingredient in ingredients
+        ):
+            raise ValueError("dietary_avoidance_conflict")
     _require_empty_library_searches(context)
     today = today_for_family(context.family_id)
     inventory_by_ingredient = load_available_inventory_by_ingredient(
@@ -164,7 +188,6 @@ def execute_propose_meal_idea(context: ToolContext, payload: dict[str, Any]) -> 
         )
     if not any(summary["available"] for summary in summaries):
         raise ValueError("inventory_not_available")
-    title = str(payload.get("title") or "").strip()
     return {
         "card": {
             "id": create_id("meal_idea_proposal"),

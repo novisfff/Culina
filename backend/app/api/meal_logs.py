@@ -399,6 +399,7 @@ def update_meal_log(
                     participant_user_ids=payload.participant_user_ids,
                     prelocked_foods=locked.foods_by_id,
                     allow_archived=True,
+                    preserved_participant_user_ids=meal_log.participant_user_ids,
                 )
             except MealLogReferenceError as exc:
                 _raise_meal_log_reference_error(exc)

@@ -7,7 +7,13 @@ import {
   invalidateAfterMemberChanged,
   invalidateAfterProfileChanged,
 } from '../../api/cacheInvalidation';
-import type { FamilyDetail, Member, UserSummary } from '../../api/types/shell';
+import type {
+  FamilyDetail,
+  Member,
+  MembershipSummary,
+  ResetMemberPasswordResponse,
+  UserSummary,
+} from '../../api/types/shell';
 import { getMediaIds, getPendingImageJobId, type AiRenderPayload } from '../../lib/aiImages';
 import { emptyImages } from '../../lib/ui';
 import { useImageComposer } from '../../hooks/useImageComposer';
@@ -31,11 +37,13 @@ function createInviteForm(): InviteFormState {
   };
 }
 
-function createProfileForm(user?: UserSummary | null): ProfileFormState {
+function createProfileForm(user?: UserSummary | null, membership?: MembershipSummary | null): ProfileFormState {
   return {
     displayName: user?.display_name ?? '',
     email: user?.email ?? '',
     phone: user?.phone ?? '',
+    foodPreferences: (membership?.food_preferences ?? []).join('\n'),
+    foodAvoidances: (membership?.food_avoidances ?? []).join('\n'),
     avatarPrompt: '',
     avatarImages: user?.avatar_image ? { generatedAsset: user.avatar_image } : emptyImages(),
   };
@@ -47,6 +55,8 @@ function createMemberEditForm(member?: Member | null): MemberEditFormState {
     displayName: member?.display_name ?? '',
     email: member?.email ?? '',
     phone: member?.phone ?? '',
+    foodPreferences: (member?.food_preferences ?? []).join('\n'),
+    foodAvoidances: (member?.food_avoidances ?? []).join('\n'),
   };
 }
 
@@ -87,6 +97,11 @@ function validateFamilyFoodContext(values: string[]): string | null {
   return null;
 }
 
+function sameNormalizedFoodContext(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => item === right[index]);
+}
+
 function buildProfileImagePayload(form: ProfileFormState, role: string): AiRenderPayload {
   return {
     entity_type: 'user',
@@ -114,6 +129,7 @@ function buildFamilyImagePayload(form: FamilyFormState): AiRenderPayload {
 
 export function useFamilySettingsState(input: {
   user?: UserSummary | null;
+  membership?: MembershipSummary | null;
   family?: FamilyDetail | null;
   membershipRole?: string;
   isOwner: boolean;
@@ -122,11 +138,23 @@ export function useFamilySettingsState(input: {
   const queryClient = useQueryClient();
   const [overlayMode, setOverlayMode] = useState<FamilyOverlayMode>(null);
   const [inviteForm, setInviteForm] = useState<InviteFormState>(createInviteForm);
-  const [profileForm, setProfileForm] = useState<ProfileFormState>(() => createProfileForm(input.user));
+  const [profileForm, setProfileForm] = useState<ProfileFormState>(() => createProfileForm(input.user, input.membership));
   const [memberEditForm, setMemberEditForm] = useState<MemberEditFormState>(() => createMemberEditForm());
   const [passwordForm, setPasswordForm] = useState<PasswordFormState>(createPasswordForm);
   const [familyForm, setFamilyForm] = useState<FamilyFormState>(() => createFamilyForm(input.family));
   const [familyFormError, setFamilyFormError] = useState<string | null>(null);
+  const [profileFormError, setProfileFormError] = useState<string | null>(null);
+  const [memberEditFormError, setMemberEditFormError] = useState<string | null>(null);
+  const [memberLifecycleError, setMemberLifecycleError] = useState<string | null>(null);
+  const [resetPasswordResult, setResetPasswordResult] = useState<ResetMemberPasswordResponse | null>(null);
+  const [profileDietaryBaseline, setProfileDietaryBaseline] = useState<{ preferences: string[]; avoidances: string[] }>(() => ({
+    preferences: tokenizeFamilyFoodContext((input.membership?.food_preferences ?? []).join('\n')),
+    avoidances: tokenizeFamilyFoodContext((input.membership?.food_avoidances ?? []).join('\n')),
+  }));
+  const [memberDietaryBaseline, setMemberDietaryBaseline] = useState<{ preferences: string[]; avoidances: string[] }>({
+    preferences: [],
+    avoidances: [],
+  });
   const [isProfileAvatarPromptOpen, setIsProfileAvatarPromptOpen] = useState(false);
   const [isFamilyImagePromptOpen, setIsFamilyImagePromptOpen] = useState(false);
   const profileImagePayload = buildProfileImagePayload(profileForm, input.membershipRole ?? 'Member');
@@ -145,43 +173,71 @@ export function useFamilySettingsState(input: {
 
   const createMemberMutation = useMutation({
     mutationFn: api.createMember,
-    onSuccess: () => {
-      invalidateAfterMemberChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
   });
   const updateProfileMutation = useMutation({
     mutationFn: api.updateMe,
-    onSuccess: () => {
-      invalidateAfterProfileChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterProfileChanged(queryClient),
   });
   const updateMemberMutation = useMutation({
     mutationFn: ({ memberId, payload }: { memberId: string; payload: Parameters<typeof api.updateMember>[1] }) =>
       api.updateMember(memberId, payload),
-    onSuccess: () => {
-      invalidateAfterProfileChanged(queryClient);
+    onSuccess: () => invalidateAfterProfileChanged(queryClient),
+  });
+  const disableMemberMutation = useMutation({
+    mutationFn: (memberId: string) => api.disableMember(memberId),
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
+  });
+  const enableMemberMutation = useMutation({
+    mutationFn: (memberId: string) => api.enableMember(memberId),
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
+  });
+  const removeMemberMutation = useMutation({
+    mutationFn: (memberId: string) => api.removeMember(memberId),
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
+  });
+  const transferOwnershipMutation = useMutation({
+    mutationFn: (memberId: string) => api.transferOwnership(memberId),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateAfterMemberChanged(queryClient),
+        invalidateAfterFamilyChanged(queryClient),
+      ]);
     },
+  });
+  const resetMemberPasswordMutation = useMutation({
+    mutationFn: ({ memberId, newPassword }: { memberId: string; newPassword?: string }) =>
+      api.resetMemberPassword(memberId, newPassword ? { new_password: newPassword } : {}),
+    onSuccess: () => invalidateAfterMemberChanged(queryClient),
   });
   const updatePasswordMutation = useMutation({
     mutationFn: api.updatePassword,
   });
   const updateFamilyMutation = useMutation({
     mutationFn: api.updateFamily,
-    onSuccess: () => {
-      invalidateAfterFamilyChanged(queryClient);
-    },
+    onSuccess: () => invalidateAfterFamilyChanged(queryClient),
   });
 
+  const membershipPreferencesKey = (input.membership?.food_preferences ?? []).join('\n');
+  const membershipAvoidancesKey = (input.membership?.food_avoidances ?? []).join('\n');
+
   useEffect(() => {
-    if (!input.user) return;
-    setProfileForm(createProfileForm(input.user));
+    if (!input.user || overlayMode === 'profile') return;
+    setProfileForm(createProfileForm(input.user, input.membership));
+    setProfileDietaryBaseline({
+      preferences: tokenizeFamilyFoodContext(membershipPreferencesKey),
+      avoidances: tokenizeFamilyFoodContext(membershipAvoidancesKey),
+    });
   }, [
+    overlayMode,
     input.user?.id,
     input.user?.display_name,
     input.user?.email,
     input.user?.phone,
     input.user?.avatar_seed,
     input.user?.avatar_image?.id,
+    membershipPreferencesKey,
+    membershipAvoidancesKey,
   ]);
 
   useEffect(() => {
@@ -207,11 +263,41 @@ export function useFamilySettingsState(input: {
 
   function openMemberEdit(member: Member) {
     setMemberEditForm(createMemberEditForm(member));
+    setMemberDietaryBaseline({
+      preferences: tokenizeFamilyFoodContext((member.food_preferences ?? []).join('\n')),
+      avoidances: tokenizeFamilyFoodContext((member.food_avoidances ?? []).join('\n')),
+    });
+    setMemberEditFormError(null);
+    setMemberLifecycleError(null);
+    setResetPasswordResult(null);
     setOverlayMode('member');
   }
 
+  function setControlledOverlayMode(mode: FamilyOverlayMode) {
+    if (mode === 'profile' && input.user) {
+      setProfileForm(createProfileForm(input.user, input.membership));
+      setProfileDietaryBaseline({
+        preferences: tokenizeFamilyFoodContext((input.membership?.food_preferences ?? []).join('\n')),
+        avoidances: tokenizeFamilyFoodContext((input.membership?.food_avoidances ?? []).join('\n')),
+      });
+    }
+    if (mode === null) {
+      setProfileFormError(null);
+      setMemberEditFormError(null);
+      setMemberLifecycleError(null);
+      setResetPasswordResult(null);
+    }
+    setOverlayMode(mode);
+  }
+
   function closeOverlay() {
-    setOverlayMode(null);
+    setControlledOverlayMode(null);
+  }
+
+  function formatApiError(reason: unknown, fallback: string): string {
+    if (isApiError(reason) && reason.detail) return reason.detail;
+    if (reason instanceof Error && reason.message) return reason.message;
+    return fallback;
   }
 
   async function submitInvite(event: FormEvent<HTMLFormElement>) {
@@ -228,13 +314,25 @@ export function useFamilySettingsState(input: {
       resetInviteForm();
       closeOverlay();
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '创建成员账号失败', message: reason instanceof Error ? reason.message : '创建成员账号失败' });
+      input.showNotice({ tone: 'danger', title: '创建成员账号失败', message: formatApiError(reason, '创建成员账号失败') });
     }
   }
 
   async function submitProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!profileForm.displayName.trim()) return;
+    const nextPreferences = tokenizeFamilyFoodContext(profileForm.foodPreferences ?? '');
+    const nextAvoidances = tokenizeFamilyFoodContext(profileForm.foodAvoidances ?? '');
+    const preferencesChanged = !sameNormalizedFoodContext(nextPreferences, profileDietaryBaseline.preferences);
+    const avoidancesChanged = !sameNormalizedFoodContext(nextAvoidances, profileDietaryBaseline.avoidances);
+    const validationError =
+      (preferencesChanged ? validateFamilyFoodContext(nextPreferences) : null)
+      ?? (avoidancesChanged ? validateFamilyFoodContext(nextAvoidances) : null);
+    if (validationError) {
+      setProfileFormError(validationError);
+      return;
+    }
+    setProfileFormError(null);
     try {
       await updateProfileMutation.mutateAsync({
         display_name: profileForm.displayName.trim(),
@@ -243,16 +341,30 @@ export function useFamilySettingsState(input: {
         avatar_seed: profileForm.displayName.trim(),
         avatar_media_id: getMediaIds(profileForm.avatarImages)[0] ?? null,
         pending_image_job_id: getPendingImageJobId(profileForm.avatarImages),
+        ...(preferencesChanged ? { food_preferences: nextPreferences } : {}),
+        ...(avoidancesChanged ? { food_avoidances: nextAvoidances } : {}),
       });
       closeOverlay();
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '保存个人信息失败', message: reason instanceof Error ? reason.message : '保存个人信息失败' });
+      input.showNotice({ tone: 'danger', title: '保存个人信息失败', message: formatApiError(reason, '保存个人信息失败') });
     }
   }
 
   async function submitMemberEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!input.isOwner || !memberEditForm.memberId || !memberEditForm.displayName.trim()) return;
+    const nextPreferences = tokenizeFamilyFoodContext(memberEditForm.foodPreferences ?? '');
+    const nextAvoidances = tokenizeFamilyFoodContext(memberEditForm.foodAvoidances ?? '');
+    const preferencesChanged = !sameNormalizedFoodContext(nextPreferences, memberDietaryBaseline.preferences);
+    const avoidancesChanged = !sameNormalizedFoodContext(nextAvoidances, memberDietaryBaseline.avoidances);
+    const validationError =
+      (preferencesChanged ? validateFamilyFoodContext(nextPreferences) : null)
+      ?? (avoidancesChanged ? validateFamilyFoodContext(nextAvoidances) : null);
+    if (validationError) {
+      setMemberEditFormError(validationError);
+      return;
+    }
+    setMemberEditFormError(null);
     try {
       await updateMemberMutation.mutateAsync({
         memberId: memberEditForm.memberId,
@@ -260,11 +372,89 @@ export function useFamilySettingsState(input: {
           display_name: memberEditForm.displayName.trim(),
           email: memberEditForm.email.trim() || null,
           phone: memberEditForm.phone.trim() || null,
+          ...(preferencesChanged ? { food_preferences: nextPreferences } : {}),
+          ...(avoidancesChanged ? { food_avoidances: nextAvoidances } : {}),
         },
       });
       closeOverlay();
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '保存成员信息失败', message: reason instanceof Error ? reason.message : '保存成员信息失败' });
+      input.showNotice({ tone: 'danger', title: '保存成员信息失败', message: formatApiError(reason, '保存成员信息失败') });
+    }
+  }
+
+  async function disableMember(memberId: string) {
+    if (!input.isOwner) return;
+    setMemberLifecycleError(null);
+    try {
+      await disableMemberMutation.mutateAsync(memberId);
+      input.showNotice({ tone: 'success', title: '成员账号已停用', message: '已立即吊销该成员的登录会话。' });
+    } catch (reason) {
+      const message = formatApiError(reason, '停用成员账号失败');
+      setMemberLifecycleError(message);
+      input.showNotice({ tone: 'danger', title: '停用成员账号失败', message });
+    }
+  }
+
+  async function enableMember(memberId: string) {
+    if (!input.isOwner) return;
+    setMemberLifecycleError(null);
+    try {
+      await enableMemberMutation.mutateAsync(memberId);
+      input.showNotice({ tone: 'success', title: '成员账号已启用', message: '该成员现在可以重新登录。' });
+    } catch (reason) {
+      const message = formatApiError(reason, '启用成员账号失败');
+      setMemberLifecycleError(message);
+      input.showNotice({ tone: 'danger', title: '启用成员账号失败', message });
+    }
+  }
+
+  async function removeMember(memberId: string) {
+    if (!input.isOwner) return;
+    setMemberLifecycleError(null);
+    try {
+      await removeMemberMutation.mutateAsync(memberId);
+      closeOverlay();
+      input.showNotice({ tone: 'success', title: '已移除成员', message: '该成员已移出家庭并吊销会话。' });
+    } catch (reason) {
+      const message = formatApiError(reason, '移除成员失败');
+      setMemberLifecycleError(message);
+      input.showNotice({ tone: 'danger', title: '移除成员失败', message });
+    }
+  }
+
+  async function transferOwnership(memberId: string) {
+    if (!input.isOwner) return;
+    setMemberLifecycleError(null);
+    try {
+      await transferOwnershipMutation.mutateAsync(memberId);
+      closeOverlay();
+      input.showNotice({ tone: 'success', title: '主理人已转交', message: '家庭主理人身份已成功转交。' });
+    } catch (reason) {
+      const message = formatApiError(reason, '转交主理人失败');
+      setMemberLifecycleError(message);
+      input.showNotice({ tone: 'danger', title: '转交主理人失败', message });
+    }
+  }
+
+  async function resetMemberPassword(memberId: string, newPassword?: string): Promise<boolean> {
+    if (!input.isOwner) return false;
+    setMemberLifecycleError(null);
+    try {
+      const result = await resetMemberPasswordMutation.mutateAsync({ memberId, newPassword });
+      setResetPasswordResult(result);
+      input.showNotice({
+        tone: 'success',
+        title: '密码已重置',
+        message: result.temporary_password
+          ? '请复制下方一次性临时密码并告知成员。'
+          : '已使用自定义临时密码完成重置，该成员现有会话已吊销。',
+      });
+      return true;
+    } catch (reason) {
+      const message = formatApiError(reason, '重置成员密码失败');
+      setMemberLifecycleError(message);
+      input.showNotice({ tone: 'danger', title: '重置成员密码失败', message });
+      return false;
     }
   }
 
@@ -281,7 +471,7 @@ export function useFamilySettingsState(input: {
         new_password: passwordForm.newPassword,
       });
     } catch (reason) {
-      input.showNotice({ tone: 'danger', title: '修改密码失败', message: reason instanceof Error ? reason.message : '修改密码失败' });
+      input.showNotice({ tone: 'danger', title: '修改密码失败', message: formatApiError(reason, '修改密码失败') });
     }
   }
 
@@ -313,7 +503,7 @@ export function useFamilySettingsState(input: {
         title: '保存家庭信息失败',
         message: isApiError(reason) && reason.status === 403
           ? '只有主理人可以编辑家庭饮食偏好。'
-          : reason instanceof Error ? reason.message : '保存家庭信息失败',
+          : formatApiError(reason, '保存家庭信息失败'),
       });
     }
   }
@@ -323,20 +513,41 @@ export function useFamilySettingsState(input: {
     setFamilyForm(form);
   }
 
+  function updateProfileForm(form: ProfileFormState) {
+    setProfileFormError(null);
+    setProfileForm(form);
+  }
+
+  function updateMemberEditForm(form: MemberEditFormState) {
+    setMemberEditFormError(null);
+    setMemberEditForm(form);
+  }
+
+  const isMutatingMemberLifecycle =
+    disableMemberMutation.isPending
+    || enableMemberMutation.isPending
+    || removeMemberMutation.isPending
+    || transferOwnershipMutation.isPending
+    || resetMemberPasswordMutation.isPending;
+
   return {
     overlayMode,
-    setOverlayMode,
+    setOverlayMode: setControlledOverlayMode,
     inviteForm,
     setInviteForm,
     profileForm,
-    setProfileForm,
+    setProfileForm: updateProfileForm,
     memberEditForm,
-    setMemberEditForm,
+    setMemberEditForm: updateMemberEditForm,
     passwordForm,
     setPasswordForm,
     familyForm,
     setFamilyForm: updateFamilyForm,
     familyFormError,
+    profileFormError,
+    memberEditFormError,
+    memberLifecycleError,
+    resetPasswordResult,
     isProfileAvatarPromptOpen,
     setIsProfileAvatarPromptOpen,
     isFamilyImagePromptOpen,
@@ -348,11 +559,17 @@ export function useFamilySettingsState(input: {
     submitInvite,
     submitProfile,
     submitMemberEdit,
+    disableMember,
+    enableMember,
+    removeMember,
+    transferOwnership,
+    resetMemberPassword,
     submitPassword,
     submitFamily,
     isCreatingMember: createMemberMutation.isPending,
     isUpdatingProfile: updateProfileMutation.isPending,
     isUpdatingMember: updateMemberMutation.isPending,
+    isMutatingMemberLifecycle,
     isUpdatingPassword: updatePasswordMutation.isPending,
     isUpdatingFamily: updateFamilyMutation.isPending,
     profileImageControls: {

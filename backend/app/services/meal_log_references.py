@@ -44,18 +44,49 @@ def active_family_participant_statement(family_id: str, user_ids: Sequence[str])
     )
 
 
+def family_participant_statement(family_id: str, user_ids: Sequence[str]) -> Select[tuple[str]]:
+    """Return user IDs that held an active/former Membership row (ACTIVE, DISABLED, REMOVED) in the family."""
+    return (
+        select(Membership.user_id)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.family_id == family_id,
+            Membership.user_id.in_(list(user_ids)),
+            Membership.status.in_(
+                (MembershipStatus.ACTIVE, MembershipStatus.DISABLED, MembershipStatus.REMOVED)
+            ),
+            User.is_active.is_(True),
+        )
+    )
+
+
 def normalize_and_validate_participant_user_ids(
     db: Session,
     *,
     family_id: str,
     actor_user_id: str,
     participant_user_ids: Sequence[str],
+    preserved_participant_user_ids: Sequence[str] = (),
 ) -> tuple[str, ...]:
     normalized = tuple(sorted({str(value).strip() for value in participant_user_ids if str(value).strip()}))
     if not normalized:
         normalized = (actor_user_id,)
-    active_ids = set(db.scalars(active_family_participant_statement(family_id, normalized)))
-    if active_ids != set(normalized):
+    preserved_set = {
+        str(value).strip()
+        for value in preserved_participant_user_ids
+        if str(value).strip()
+    }
+    requested_set = set(normalized)
+    preserved_requested = sorted(requested_set & preserved_set)
+    newly_added_requested = sorted(requested_set - preserved_set)
+
+    valid_ids: set[str] = set()
+    if preserved_requested:
+        valid_ids.update(db.scalars(family_participant_statement(family_id, preserved_requested)))
+    if newly_added_requested:
+        valid_ids.update(db.scalars(active_family_participant_statement(family_id, newly_added_requested)))
+
+    if valid_ids != requested_set:
         raise MealLogReferenceError("meal_log_participant_not_found", "参与成员不存在或不属于当前家庭")
     return normalized
 
@@ -69,6 +100,7 @@ def lock_and_validate_meal_log_references(
     participant_user_ids: Sequence[str],
     prelocked_foods: Mapping[str, Food] | None = None,
     allow_archived: bool = False,
+    preserved_participant_user_ids: Sequence[str] = (),
 ) -> ValidatedMealLogReferences:
     raw_food_ids = list(food_ids)
     if not raw_food_ids:
@@ -117,6 +149,7 @@ def lock_and_validate_meal_log_references(
         family_id=family_id,
         actor_user_id=actor_user_id,
         participant_user_ids=participant_user_ids,
+        preserved_participant_user_ids=preserved_participant_user_ids,
     )
     return ValidatedMealLogReferences(
         foods_by_id=foods_by_id,

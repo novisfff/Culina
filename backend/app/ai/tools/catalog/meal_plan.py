@@ -15,6 +15,13 @@ from app.core.enums import IngredientQuantityTrackingMode
 from app.core.utils import create_id
 from app.models.domain import Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, Recipe
 from app.services.clock import today_for_family
+from app.services.dietary_avoidances import (
+    collect_effective_family_avoidances,
+    food_matches_avoidances,
+    load_ingredients_for_avoidance_check,
+    match_avoidance_terms,
+    recipe_matches_avoidances,
+)
 from app.services.ingredient_inventory_state import state_is_physically_present, state_is_usable
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_food_plan_item
@@ -342,7 +349,9 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
     ]
     foods = list(
         context.db.scalars(
-            select(Food).where(
+            select(Food)
+            .options(selectinload(Food.recipe).selectinload(Recipe.ingredient_items))
+            .where(
                 Food.family_id == context.family_id,
                 Food.archived_at.is_(None),
                 Food.id.in_(food_ids),
@@ -352,7 +361,10 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
     recipes = list(
         context.db.scalars(
             select(Recipe)
-            .options(selectinload(Recipe.foods))
+            .options(
+                selectinload(Recipe.foods),
+                selectinload(Recipe.ingredient_items),
+            )
             .where(
                 Recipe.family_id == context.family_id,
                 Recipe.archived_at.is_(None),
@@ -360,6 +372,29 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
             )
         )
     ) if recipe_ids else []
+    effective_avoidances = collect_effective_family_avoidances(
+        context.db,
+        family_id=context.family_id,
+    )
+    ingredient_lookup: dict[str, Ingredient] = {}
+    if effective_avoidances:
+        ingredient_ids_for_check: list[str | None] = [
+            food.linked_ingredient_id for food in foods
+        ]
+        for food in foods:
+            if food.recipe is not None:
+                ingredient_ids_for_check.extend(
+                    item.ingredient_id for item in (food.recipe.ingredient_items or ())
+                )
+        for recipe in recipes:
+            ingredient_ids_for_check.extend(
+                item.ingredient_id for item in (recipe.ingredient_items or ())
+            )
+        ingredient_lookup = load_ingredients_for_avoidance_check(
+            context.db,
+            family_id=context.family_id,
+            ingredient_ids=ingredient_ids_for_check,
+        )
     foods_by_id = {item.id: item for item in foods}
     recipes_by_id = {item.id: item for item in recipes}
     media_map = entity_media_map(
@@ -370,6 +405,7 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
     )
     recommendations: list[dict[str, Any]] = []
     seen_entities: set[tuple[str, str]] = set()
+    avoidance_rejected = False
     for raw in raw_recommendations[:3]:
         if not isinstance(raw, dict):
             continue
@@ -386,6 +422,22 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
         entity_id = food.id if food is not None else recipe.id if recipe is not None else ""
         if not entity_type or not entity_id or (entity_type, entity_id) in seen_entities:
             continue
+        evidence_items = _recommendation_evidence(raw.get("evidence"))
+        if effective_avoidances:
+            reason_text = str(raw.get("reason") or "")
+            evidence_texts = [
+                text
+                for item in evidence_items
+                for text in (item.get("label"), item.get("detail"))
+                if text
+            ]
+            if (
+                (food is not None and food_matches_avoidances(food, effective_avoidances, ingredient_lookup=ingredient_lookup))
+                or (recipe is not None and recipe_matches_avoidances(recipe, effective_avoidances, ingredient_lookup=ingredient_lookup))
+                or match_avoidance_terms([reason_text, *evidence_texts], effective_avoidances, respect_negation=True)
+            ):
+                avoidance_rejected = True
+                continue
         seen_entities.add((entity_type, entity_id))
         recipe_difficulty = None
         if recipe is not None:
@@ -404,10 +456,12 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
                 "servings": recipe.servings if recipe is not None else None,
                 "difficulty": recipe_difficulty,
                 "reason": str(raw.get("reason") or "结合当前家庭数据推荐。"),
-                "evidence": _recommendation_evidence(raw.get("evidence")),
+                "evidence": evidence_items,
             }
         )
     if not recommendations:
+        if avoidance_rejected:
+            raise ValueError("dietary_avoidance_conflict")
         raise ValueError("即时推荐必须引用当前家庭真实存在的 foodId 或 recipeId")
     target_date = str(payload.get("targetDate") or "") or today_for_family(context.family_id).isoformat()
     meal_type = str(payload.get("mealType") or "") or None

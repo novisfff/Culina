@@ -25,6 +25,8 @@ type WorkspaceOverlayShellProps = {
   titleId?: string;
   /** When true, close button and mobile drag-to-dismiss are disabled. */
   busy?: boolean;
+  /** When true, hides the header close button and disables drag-to-dismiss (for mandatory gates). */
+  hideCloseButton?: boolean;
 };
 
 function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
@@ -97,7 +99,7 @@ function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
   }
 
   function handleDragStart(event: ReactPointerEvent<HTMLDivElement>) {
-    if (busy) {
+    if (busy || props.hideCloseButton) {
       return;
     }
     const panel = panelRef.current;
@@ -147,36 +149,40 @@ function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
       className={[shellClassName, 'workspace-overlay-panel', sheetClassName, sizeClassName, props.className].filter(Boolean).join(' ')}
       onClick={(event) => event.stopPropagation()}
     >
-      <div
-        className="workspace-overlay-drag-zone"
-        aria-hidden="true"
-        onPointerDown={handleDragStart}
-      >
-        <span className="workspace-overlay-drag-handle" />
-      </div>
+      {!props.hideCloseButton ? (
+        <div
+          className="workspace-overlay-drag-zone"
+          aria-hidden="true"
+          onPointerDown={handleDragStart}
+        >
+          <span className="workspace-overlay-drag-handle" />
+        </div>
+      ) : null}
       <div className="workspace-overlay-head">
         <div className="workspace-overlay-titleblock">
           {props.eyebrow && <p className="eyebrow">{props.eyebrow}</p>}
           <h3 id={titleId}>{props.title}</h3>
           {props.description && <p className="subtle">{props.description}</p>}
         </div>
-        <ActionButton
-          tone="secondary"
-          size="compact"
-          type="button"
-          className="workspace-overlay-close"
-          aria-label={props.closeAriaLabel ?? (typeof props.closeLabel === 'string' ? props.closeLabel : '关闭弹窗')}
-          disabled={busy}
-          onClick={handleCloseClick}
-        >
-          <span className="workspace-overlay-close-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" focusable="false">
-              <path d="M6.5 6.5 17.5 17.5" />
-              <path d="M17.5 6.5 6.5 17.5" />
-            </svg>
-          </span>
-          <span className="workspace-overlay-close-label">{props.closeLabel ?? '关闭'}</span>
-        </ActionButton>
+        {!props.hideCloseButton ? (
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            type="button"
+            className="workspace-overlay-close"
+            aria-label={props.closeAriaLabel ?? (typeof props.closeLabel === 'string' ? props.closeLabel : '关闭弹窗')}
+            disabled={busy}
+            onClick={handleCloseClick}
+          >
+            <span className="workspace-overlay-close-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false">
+                <path d="M6.5 6.5 17.5 17.5" />
+                <path d="M17.5 6.5 6.5 17.5" />
+              </svg>
+            </span>
+            <span className="workspace-overlay-close-label">{props.closeLabel ?? '关闭'}</span>
+          </ActionButton>
+        ) : null}
       </div>
       <div className="workspace-overlay-body">{props.children}</div>
       {hasFooter ? (
