@@ -174,4 +174,10 @@ describe('mealLogsApi transport', () => {
     expect(page).toEqual({ items: sample, total: 120, hasMore: true });
     expect(readPaginationMeta(page.items)).toEqual({ total: 120, hasMore: true });
   });
+
+  it('fetches a single authoritative meal log by id', async () => {
+    mockRequest.mockResolvedValueOnce({ id: 'meal-55' });
+    await mealLogsApi.getMealLog('meal-55');
+    expect(mockRequest).toHaveBeenCalledWith('/api/meal-logs/meal-55');
+  });
 });

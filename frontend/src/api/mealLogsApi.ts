@@ -52,6 +52,7 @@ export const mealLogsApi = {
     const page = await mealLogsApi.getMealLogsPage(params);
     return page.items;
   },
+  getMealLog: (mealLogId: string) => request<MealLog>(`/api/meal-logs/${mealLogId}`),
   getMealCandidates: (date: string, mealType: MealType) => {
     const search = new URLSearchParams({
       date,

@@ -191,6 +191,8 @@ def collect_recipe_ratings(
     *,
     meal_logs: Sequence[MealLog] | None = None,
     foods: Sequence[Food] | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> list[float]:
     """Collect unified ratings for a Recipe from linked MealLogFood entries + deduplicated cook logs."""
     ratings: list[float] = []
@@ -199,6 +201,10 @@ def collect_recipe_ratings(
         linked_food_ids = {food.id for food in foods if food.recipe_id == recipe.id}
         if linked_food_ids:
             for log in meal_logs:
+                if date_from is not None and log.date < date_from:
+                    continue
+                if date_to is not None and log.date > date_to:
+                    continue
                 for entry in log.food_entries:
                     if entry.food_id in linked_food_ids and entry.rating is not None:
                         ratings.append(float(entry.rating))
@@ -208,6 +214,10 @@ def collect_recipe_ratings(
         return ratings
     for cook_log in recipe.cook_logs:
         if getattr(cook_log, "status", "applied") == "reverted":
+            continue
+        if date_from is not None and cook_log.cook_date < date_from:
+            continue
+        if date_to is not None and cook_log.cook_date > date_to:
             continue
         if cook_log.rating is None:
             continue

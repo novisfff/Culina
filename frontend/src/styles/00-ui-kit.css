@@ -2921,7 +2921,7 @@
 }
 
 .paged-list-load-more {
-  min-height: 38px;
+  min-height: var(--control-height);
   border: 1px solid var(--line-soft);
   border-radius: 999px;
   padding: 0 16px;
@@ -2934,4 +2934,29 @@
 .paged-list-load-more:hover {
   border-color: rgba(210, 107, 51, 0.28);
   background: #fff8f2;
+}
+
+.paged-list-load-more:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.paged-list-error {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2) 10px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .paged-list-load-more {
+    min-height: var(--control-height-touch);
+  }
 }

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import { attachPaginationMeta, attachShoppingPaginationMeta } from '../api/request';
 import type { ActivityHighlightsResponse, ActivityLog, FoodPlanItem, MealLog, ShoppingListItem } from '../api/types';
 import {
@@ -507,5 +507,186 @@ describe('useAppWorkspaceQueries', () => {
       'shop-done-3',
     ]);
     expect(harness.current().hasMoreDoneShopping).toBe(false);
+  });
+
+  it('retains fresh pagination headers on deep-equal and partial-update refetches for meals and shopping', async () => {
+    const mealInitial = attachPaginationMeta(
+      [{ id: 'meal-1', notes: '原备注' } as MealLog],
+      { total: 1, hasMore: false },
+    );
+    vi.mocked(api.getMealLogs).mockResolvedValueOnce(mealInitial);
+    const shopInitial = attachShoppingPaginationMeta(
+      [{ id: 'shop-1', done: true, title: '牛奶' } as ShoppingListItem],
+      { total: 1, hasMore: false, doneTotal: 1, doneHasMore: false },
+    );
+
+    const harness = renderWorkspaceQueries({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: { baseView: 'history', discoverSection: 'all', task: null },
+    });
+    await flushQueries();
+    expect(harness.current().hasMoreMealLogs).toBe(false);
+    expect(harness.current().mealLogsTotalCount).toBe(1);
+
+    // 1. Deep-equal body with changed headers (e.g. older record added on page 2).
+    const mealHeaderOnlyChange = attachPaginationMeta(
+      [{ id: 'meal-1', notes: '原备注' } as MealLog],
+      { total: 55, hasMore: true },
+    );
+    vi.mocked(api.getMealLogs).mockResolvedValueOnce(mealHeaderOnlyChange);
+    await act(async () => {
+      await harness.current().mealLogsQuery.refetch();
+    });
+    await flushQueries();
+    expect(harness.current().hasMoreMealLogs).toBe(true);
+    expect(harness.current().mealLogsTotalCount).toBe(55);
+
+    // 2. Partial row content change must not strip WeakMap metadata via structuralSharing.
+    const mealPartialChange = attachPaginationMeta(
+      [{ id: 'meal-1', notes: '已修改备注' } as MealLog],
+      { total: 56, hasMore: true },
+    );
+    vi.mocked(api.getMealLogs).mockResolvedValueOnce(mealPartialChange);
+    await act(async () => {
+      await harness.current().mealLogsQuery.refetch();
+    });
+    await flushQueries();
+    expect(harness.current().mealLogs[0]?.notes).toBe('已修改备注');
+    expect(harness.current().hasMoreMealLogs).toBe(true);
+    expect(harness.current().mealLogsTotalCount).toBe(56);
+    harness.unmount();
+
+    // 3. Same check for shoppingQuery (header-only + partial-change refetch).
+    vi.mocked(api.getShoppingList).mockResolvedValueOnce(shopInitial);
+    const shopHarness = renderWorkspaceQueries(navigationForPrimary('ingredients'));
+    await flushQueries();
+    expect(shopHarness.current().hasMoreDoneShopping).toBe(false);
+
+    vi.mocked(api.getShoppingList).mockResolvedValueOnce(
+      attachShoppingPaginationMeta(
+        [{ id: 'shop-1', done: true, title: '牛奶' } as ShoppingListItem],
+        { total: 60, hasMore: true, doneTotal: 60, doneHasMore: true },
+      ),
+    );
+    await act(async () => {
+      await shopHarness.current().shoppingQuery.refetch();
+    });
+    await flushQueries();
+    expect(shopHarness.current().hasMoreDoneShopping).toBe(true);
+    expect(shopHarness.current().doneShoppingTotalCount).toBe(60);
+
+    vi.mocked(api.getShoppingList).mockResolvedValueOnce(
+      attachShoppingPaginationMeta(
+        [{ id: 'shop-1', done: true, title: '全脂牛奶' } as ShoppingListItem],
+        { total: 61, hasMore: true, doneTotal: 61, doneHasMore: true },
+      ),
+    );
+    await act(async () => {
+      await shopHarness.current().shoppingQuery.refetch();
+    });
+    await flushQueries();
+    expect(shopHarness.current().shoppingItems[0]?.title).toBe('全脂牛奶');
+    expect(shopHarness.current().hasMoreDoneShopping).toBe(true);
+    expect(shopHarness.current().doneShoppingTotalCount).toBe(61);
+  });
+
+  it('guards concurrent load-more calls and drops stale page responses after page-1 refetch', async () => {
+    vi.mocked(api.getMealLogs).mockResolvedValueOnce(
+      attachPaginationMeta([{ id: 'meal-1' } as MealLog], { total: 4, hasMore: true }),
+    );
+    let resolvePendingPage!: (value: { items: MealLog[]; total: number; hasMore: boolean }) => void;
+    const getMealLogsPage = vi.spyOn(api, 'getMealLogsPage').mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolvePendingPage = resolve;
+      }),
+    );
+
+    const harness = renderWorkspaceQueries({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: { baseView: 'history', discoverSection: 'all', task: null },
+    });
+    await flushQueries();
+
+    // Concurrent double-click only dispatches one network request.
+    let firstLoad!: Promise<void>;
+    let secondLoad!: Promise<void>;
+    act(() => {
+      firstLoad = harness.current().loadMoreMealLogs();
+      secondLoad = harness.current().loadMoreMealLogs();
+    });
+    expect(getMealLogsPage).toHaveBeenCalledTimes(1);
+
+    // Page-1 refetch bumps generation before page 2 resolves.
+    vi.mocked(api.getMealLogs).mockResolvedValueOnce(
+      attachPaginationMeta([{ id: 'meal-fresh' } as MealLog], { total: 1, hasMore: false }),
+    );
+    await act(async () => {
+      await harness.current().mealLogsQuery.refetch();
+    });
+    await flushQueries();
+
+    // Late page-2 resolution must be ignored.
+    await act(async () => {
+      resolvePendingPage({
+        items: [{ id: 'meal-stale-page2' } as MealLog],
+        total: 4,
+        hasMore: false,
+      });
+      await Promise.all([firstLoad, secondLoad]);
+    });
+    expect(harness.current().mealLogs.map((item) => item.id)).toEqual(['meal-fresh']);
+    expect(harness.current().hasMoreMealLogs).toBe(false);
+  });
+
+  it('fetches older meal-detail fallback via api.getMealLog and treats 404 as null', async () => {
+    vi.mocked(api.getMealLogs).mockResolvedValue(
+      attachPaginationMeta([{ id: 'meal-1' } as MealLog], { total: 60, hasMore: true }),
+    );
+    const getMealLog = vi.spyOn(api, 'getMealLog').mockResolvedValueOnce({
+      id: 'meal-55',
+      notes: '第 55 顿饭',
+    } as MealLog);
+
+    const harness = renderWorkspaceQueries({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: {
+        baseView: 'history',
+        discoverSection: 'all',
+        task: { kind: 'meal-detail', mealLogId: 'meal-55', returnTo: 'history' },
+      },
+    });
+    await flushQueries();
+
+    expect(getMealLog).toHaveBeenCalledWith('meal-55');
+    expect(harness.current().needsMealLogDetailFallback).toBe(true);
+    expect(harness.current().mealLogDetail).toMatchObject({ id: 'meal-55', notes: '第 55 顿饭' });
+    harness.unmount();
+
+    // 404 resolves cleanly to null without putting detail query into load-error state.
+    getMealLog.mockRejectedValueOnce(
+      new ApiError({
+        status: 404,
+        detail: 'Meal log not found',
+        path: '/api/meal-logs/meal-gone',
+        payload: { detail: 'Meal log not found' },
+      }),
+    );
+    const missingHarness = renderWorkspaceQueries({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: {
+        baseView: 'history',
+        discoverSection: 'all',
+        task: { kind: 'meal-detail', mealLogId: 'meal-gone', returnTo: 'history' },
+      },
+    });
+    await flushQueries();
+
+    expect(missingHarness.current().mealLogDetailQuery.isSuccess).toBe(true);
+    expect(missingHarness.current().mealLogDetailQuery.isError).toBe(false);
+    expect(missingHarness.current().mealLogDetail).toBeNull();
   });
 });

@@ -55,7 +55,7 @@ def list_shopping_items(
     response: Response,
     list_status: Literal["open", "done", "all"] = Query(default="all", alias="status"),
     done_limit: int = Query(default=50, ge=0, le=200),
-    done_offset: int = Query(default=0, ge=0),
+    done_offset: int = Query(default=0, ge=0, le=100_000),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> list[dict]:
@@ -86,7 +86,7 @@ def list_shopping_items(
         )
 
     done_items: list[ShoppingListItem] = []
-    if list_status in {"done", "all"} and done_limit > 0:
+    if list_status in {"done", "all"} and done_limit > 0 and done_offset < done_total:
         done_items = list(
             db.scalars(
                 select(ShoppingListItem)
@@ -112,8 +112,7 @@ def list_shopping_items(
         has_more = done_has_more
     else:
         items = [*open_items, *done_items]
-        if done_offset == 0:
-            items.sort(key=lambda item: (_sort_timestamp_utc(item.updated_at), item.id), reverse=True)
+        items.sort(key=lambda item: (_sort_timestamp_utc(item.updated_at), item.id), reverse=True)
         done_has_more = (done_offset + len(done_items)) < done_total
         total_count = len(open_items) + done_total
         has_more = done_has_more

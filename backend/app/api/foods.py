@@ -533,6 +533,33 @@ def recommend_foods(
         foods=foods,
         today=target_date,
     )
+    # Preserve lifetime >=2-meal eligibility for minimal foods not already eligible via other signals.
+    lifetime_count_candidates = [
+        food.id
+        for food in foods
+        if distinct_meal_counts.get(food.id, 0) < 2
+        and not is_food_recommendation_eligible(
+            food,
+            distinct_meal_counts.get(food.id, 0),
+            target_date=target_date,
+            stock_summary=stock_summaries.get(food.id),
+        )
+    ]
+    if lifetime_count_candidates:
+        for food_id, lifetime_meals in db.execute(
+            select(MealLogFood.food_id, func.count(func.distinct(MealLog.id)))
+            .join(MealLog, MealLog.id == MealLogFood.meal_log_id)
+            .where(
+                MealLog.family_id == membership.family_id,
+                MealLogFood.food_id.in_(lifetime_count_candidates),
+            )
+            .group_by(MealLogFood.food_id)
+            .having(func.count(func.distinct(MealLog.id)) >= 2)
+        ).all():
+            distinct_meal_counts[food_id] = max(
+                distinct_meal_counts.get(food_id, 0),
+                int(lifetime_meals or 0),
+            )
     effective_avoidances = collect_effective_family_avoidances(db, family_id=membership.family_id)
     avoidance_ingredient_ids = [
         food.linked_ingredient_id

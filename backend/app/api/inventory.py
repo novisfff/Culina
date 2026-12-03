@@ -209,7 +209,7 @@ def list_inventory(
     q: str = Query(default="", max_length=100),
     include_exhausted: bool = Query(default=False),
     limit: int | None = Query(default=None, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=100_000),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> list[dict]:
@@ -231,6 +231,15 @@ def list_inventory(
             )
             or 0
         )
+        if offset >= total:
+            _set_inventory_pagination_headers(
+                response,
+                total=total,
+                offset=offset,
+                page_size=0,
+                limit=limit,
+            )
+            return []
         statement = (
             select(InventoryItem)
             .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
@@ -253,30 +262,31 @@ def list_inventory(
         )
         return [serialize_inventory_item(item) for item in page_items]
 
-    items = list(
-        db.scalars(
-            select(InventoryItem)
-            .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
-            .outerjoin(Food, Food.id == InventoryItem.food_id)
-            .where(*filters)
-            .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
-            .order_by(InventoryItem.updated_at.desc(), InventoryItem.id.desc())
+    target_rows = db.execute(
+        select(
+            InventoryItem.target_type,
+            InventoryItem.ingredient_id,
+            InventoryItem.food_id,
         )
-    )
-    visible_items = _filter_visible_inventory_items(items, family_id=family_id)
-    if not visible_items:
+        .distinct()
+        .select_from(InventoryItem)
+        .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
+        .outerjoin(Food, Food.id == InventoryItem.food_id)
+        .where(*filters)
+    ).all()
+    if not target_rows:
         _set_inventory_pagination_headers(response, total=0, offset=offset, page_size=0, limit=limit)
         return []
 
     visible_ingredient_ids = {
-        item.ingredient_id
-        for item in visible_items
-        if item.target_type == InventoryTargetType.INGREDIENT.value and item.ingredient_id
+        ingredient_id
+        for target_type, ingredient_id, _food_id in target_rows
+        if target_type == InventoryTargetType.INGREDIENT.value and ingredient_id
     }
     visible_food_ids = {
-        item.food_id
-        for item in visible_items
-        if item.target_type == InventoryTargetType.FOOD.value and item.food_id
+        food_id
+        for target_type, _ingredient_id, food_id in target_rows
+        if target_type == InventoryTargetType.FOOD.value and food_id
     }
     allowed_entity_ids_by_scope = {
         scope: ids
@@ -301,6 +311,7 @@ def list_inventory(
             limit=search_limit,
             offset=0,
             allowed_entity_ids_by_scope=allowed_entity_ids_by_scope,
+            max_recall_limit=None,
         )
     else:
         search_result = hybrid_search(
@@ -326,26 +337,64 @@ def list_inventory(
         _set_inventory_pagination_headers(response, total=0, offset=offset, page_size=0, limit=limit)
         return []
 
-    matched_items = [
-        item
-        for item in visible_items
-        if (
-            "food" if item.target_type == InventoryTargetType.FOOD.value else "ingredient",
-            item.food_id if item.target_type == InventoryTargetType.FOOD.value else (item.ingredient_id or ""),
+    candidate_rows = db.execute(
+        select(
+            InventoryItem.id,
+            InventoryItem.target_type,
+            InventoryItem.ingredient_id,
+            InventoryItem.food_id,
         )
-        in rank_by_target
-    ]
-    matched_items.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
-    matched_items.sort(
-        key=lambda item: rank_by_target[
-            (
-                "food" if item.target_type == InventoryTargetType.FOOD.value else "ingredient",
-                item.food_id if item.target_type == InventoryTargetType.FOOD.value else (item.ingredient_id or ""),
+        .select_from(InventoryItem)
+        .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
+        .outerjoin(Food, Food.id == InventoryItem.food_id)
+        .where(*filters)
+        .order_by(InventoryItem.updated_at.desc(), InventoryItem.id.desc())
+    ).all()
+    ranked_ids = [
+        (rank, item_id)
+        for item_id, target_type, ingredient_id, food_id in candidate_rows
+        if (
+            rank := rank_by_target.get(
+                (
+                    "food" if target_type == InventoryTargetType.FOOD.value else "ingredient",
+                    food_id if target_type == InventoryTargetType.FOOD.value else (ingredient_id or ""),
+                )
             )
-        ]
-    )
-    total = len(matched_items)
-    paged_items = matched_items[offset : offset + limit] if limit is not None else matched_items[offset:]
+        )
+        is not None
+    ]
+    # Stable sort preserves the SQL (updated_at DESC, id DESC) tie-breaker within equal search rank.
+    ranked_ids.sort(key=lambda entry: entry[0])
+    total = len(ranked_ids)
+    page_entries = ranked_ids[offset : offset + limit] if limit is not None else ranked_ids[offset:]
+    if not page_entries:
+        _set_inventory_pagination_headers(
+            response,
+            total=total,
+            offset=offset,
+            page_size=0,
+            limit=limit,
+        )
+        return []
+
+    page_ids = [item_id for _, item_id in page_entries]
+    loaded_by_id = {
+        item.id: item
+        for item in _filter_visible_inventory_items(
+            list(
+                db.scalars(
+                    select(InventoryItem)
+                    .where(
+                        InventoryItem.family_id == family_id,
+                        InventoryItem.id.in_(page_ids),
+                    )
+                    .options(selectinload(InventoryItem.ingredient), selectinload(InventoryItem.food))
+                )
+            ),
+            family_id=family_id,
+        )
+    }
+    paged_items = [loaded_by_id[item_id] for item_id in page_ids if item_id in loaded_by_id]
     _set_inventory_pagination_headers(
         response,
         total=total,

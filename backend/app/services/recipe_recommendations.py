@@ -110,9 +110,12 @@ def recipe_recommendation_usage_maps(
                     event_dates_by_recipe_id[recipe_id] = []
                 event_dates_by_recipe_id[recipe_id].append(log.date)
                 recorded_meals.add((recipe_id, log.id))
+    window_start = today - timedelta(days=RECIPE_DISCOVERY_WINDOW_DAYS)
     for recipe in recipes:
         for cook_log in recipe.cook_logs:
             if getattr(cook_log, "status", "applied") == "reverted":
+                continue
+            if cook_log.cook_date < window_start or cook_log.cook_date > today:
                 continue
             meal_key = (recipe.id, cook_log.meal_log_id) if cook_log.meal_log_id else None
             if meal_key is not None and meal_key in recorded_meals:
@@ -123,7 +126,6 @@ def recipe_recommendation_usage_maps(
             if meal_key is not None:
                 recorded_meals.add(meal_key)
 
-    window_start = today - timedelta(days=90)
     counts = {
         recipe_id: sum(1 for event_date in event_dates if window_start <= event_date <= today)
         for recipe_id, event_dates in event_dates_by_recipe_id.items()
@@ -178,8 +180,16 @@ def recipe_rating_bonus(
     *,
     meal_logs: Sequence[MealLog] | None = None,
     foods: Sequence[Food] | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> float:
-    ratings = collect_recipe_ratings(recipe, meal_logs=meal_logs, foods=foods)
+    ratings = collect_recipe_ratings(
+        recipe,
+        meal_logs=meal_logs,
+        foods=foods,
+        date_from=date_from,
+        date_to=date_to,
+    )
     if not ratings:
         return 0
     return (sum(ratings) / len(ratings)) * 8
@@ -289,7 +299,13 @@ def build_recipe_discovery(
     )
 
     rating_bonus_by_recipe_id = {
-        recipe.id: recipe_rating_bonus(recipe, meal_logs=meal_logs, foods=foods)
+        recipe.id: recipe_rating_bonus(
+            recipe,
+            meal_logs=meal_logs,
+            foods=foods,
+            date_from=window_start,
+            date_to=today,
+        )
         for recipe in recipes
     }
 

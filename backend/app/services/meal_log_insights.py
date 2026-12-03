@@ -8,7 +8,12 @@ from typing import Iterable
 from sqlalchemy.orm import Session
 
 from app.core.enums import FoodType
-from app.repos.meal_log_insights import MealFoodOccurrence, list_meal_food_occurrences
+from app.repos.meal_log_insights import (
+    ActiveFoodInsightSummary,
+    MealFoodOccurrence,
+    list_active_food_insight_summaries,
+    list_meal_food_occurrences,
+)
 from app.repos.media import get_food_media_map
 from app.schemas.meal_log_insights import (
     MealInsightEvidenceOut,
@@ -63,13 +68,18 @@ class _FoodAggregate:
     food_type: str
     meals: list[_MealLevelFact]
     food_archived: bool = False
+    summary: ActiveFoodInsightSummary | None = None
 
     @property
     def meal_count(self) -> int:
+        if self.summary is not None:
+            return self.summary.total_meal_count
         return len(self.meals)
 
     @property
     def last_eaten_on(self) -> date:
+        if self.summary is not None:
+            return self.summary.last_eaten_on
         return max(meal.meal_date for meal in self.meals)
 
     @property
@@ -78,10 +88,19 @@ class _FoodAggregate:
 
     @property
     def rating_count(self) -> int:
+        if self.summary is not None:
+            return self.summary.rating_count
         return len(self.rated_meals)
 
     @property
     def average_rating(self) -> Decimal | None:
+        if self.summary is not None:
+            if self.summary.rating_count <= 0:
+                return None
+            return (self.summary.rating_sum / Decimal(self.summary.rating_count)).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP,
+            )
         rated = self.rated_meals
         if not rated:
             return None
@@ -90,6 +109,8 @@ class _FoodAggregate:
 
     @property
     def latest_rating(self) -> Decimal | None:
+        if self.summary is not None:
+            return self.summary.latest_rating
         rated = self.rated_meals
         if not rated:
             return None
@@ -100,6 +121,8 @@ class _FoodAggregate:
         return latest.rating
 
     def recent_meal_count(self, today: date, window_days: int) -> int:
+        if self.summary is not None and window_days == RECENT_WINDOW_DAYS:
+            return self.summary.recent_meal_count
         start = today - timedelta(days=window_days)
         return sum(1 for meal in self.meals if start <= meal.meal_date <= today)
 
@@ -178,10 +201,9 @@ def _build_evidence(
 
 
 def _frequent_candidates(aggregates: list[_FoodAggregate], today: date) -> list[_FoodAggregate]:
-    start = today - timedelta(days=RECENT_WINDOW_DAYS)
     eligible: list[tuple[_FoodAggregate, int]] = []
     for item in aggregates:
-        recent_count = sum(1 for meal in item.meals if start <= meal.meal_date <= today)
+        recent_count = item.recent_meal_count(today, RECENT_WINDOW_DAYS)
         if recent_count >= FREQUENT_MIN_MEALS:
             eligible.append((item, recent_count))
     eligible.sort(
@@ -253,7 +275,6 @@ def _repeated_choice_candidates(
     *,
     repurchase_food_ids: set[str],
 ) -> list[_FoodAggregate]:
-    start = today - timedelta(days=RECENT_WINDOW_DAYS)
     eligible: list[tuple[_FoodAggregate, int]] = []
     for item in aggregates:
         if item.food_id in repurchase_food_ids:
@@ -263,7 +284,7 @@ def _repeated_choice_candidates(
         # Exclude any food that satisfies repurchase thresholds (even if not selected)
         if _satisfies_repurchase(item, today):
             continue
-        recent_count = sum(1 for meal in item.meals if start <= meal.meal_date <= today)
+        recent_count = item.recent_meal_count(today, RECENT_WINDOW_DAYS)
         if recent_count >= REPEATED_CHOICE_MIN_MEALS:
             eligible.append((item, recent_count))
     eligible.sort(
@@ -311,18 +332,27 @@ def build_meal_log_insights(
     family_id: str,
     today: date,
 ) -> list[MealInsightOut]:
-    occurrences = list_meal_food_occurrences(
+    summaries = list_active_food_insight_summaries(
         db,
         family_id=family_id,
-        active_since=today - timedelta(days=MISSED_MAX_DAYS),
-        history_since=today - timedelta(days=INSIGHT_HISTORY_LOOKBACK_DAYS),
-        date_to=today,
-        exclude_archived=True,
+        today=today,
+        active_window_days=MISSED_MAX_DAYS,
+        recent_window_days=RECENT_WINDOW_DAYS,
     )
-    if not occurrences:
+    if not summaries:
         return []
 
-    aggregates = _aggregate_occurrences(occurrences)
+    aggregates = [
+        _FoodAggregate(
+            food_id=item.food_id,
+            food_name=item.food_name,
+            food_type=_normalize_food_type(item.food_type),
+            meals=[],
+            food_archived=False,
+            summary=item,
+        )
+        for item in summaries
+    ]
     frequent = _frequent_candidates(aggregates, today)
     missed = _missed_candidates(aggregates, today)
     repurchase = _repurchase_candidates(aggregates, today)

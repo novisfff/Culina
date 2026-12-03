@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryKeys';
-import { readPaginationMeta, type PaginationMeta } from '../api/request';
+import { isApiError, readPaginationMeta, type PaginationMeta } from '../api/request';
 import type { MealLog } from '../api/types';
 
 const MEAL_LOGS_PAGE_SIZE = 50;
@@ -16,6 +16,7 @@ export function useEatQueries(args: {
   needsMealInsights: boolean;
   detailFoodId?: string | null;
   detailRecipeId?: string | null;
+  detailMealLogId?: string | null;
 }) {
   const recipesQuery = useQuery({ queryKey: queryKeys.recipes, queryFn: () => api.getRecipes(), enabled: args.isAuthenticated && args.needsRecipes });
   const recipeDiscoveryQuery = useQuery({ queryKey: queryKeys.recipeDiscovery, queryFn: () => api.getRecipeDiscovery(8), enabled: args.isAuthenticated && args.needsInsights });
@@ -48,7 +49,12 @@ export function useEatQueries(args: {
     queryFn: () => api.getRecipes({ include_archived: true }),
     enabled: needsArchivedRecipeFallback,
   });
-  const mealLogsQuery = useQuery({ queryKey: queryKeys.mealLogs, queryFn: () => api.getMealLogs(), enabled: args.isAuthenticated && args.needsMealLogs });
+  const mealLogsQuery = useQuery({
+    queryKey: queryKeys.mealLogs,
+    queryFn: () => api.getMealLogs(),
+    enabled: args.isAuthenticated && args.needsMealLogs,
+    structuralSharing: false,
+  });
   const mealInsightsQuery = useQuery({ queryKey: queryKeys.mealInsights, queryFn: () => api.getMealInsights(), enabled: args.isAuthenticated && args.needsMealInsights });
 
   const [extraMealLogs, setExtraMealLogs] = useState<MealLog[]>([]);
@@ -67,7 +73,7 @@ export function useEatQueries(args: {
     setNextMealLogsOffset(null);
     setIsLoadingMoreMealLogs(false);
     setLoadMoreMealLogsError(null);
-  }, [args.isAuthenticated, mealLogsQuery.dataUpdatedAt]);
+  }, [args.isAuthenticated, mealLogsQuery.data, mealLogsQuery.dataUpdatedAt]);
 
   const baseMealLogs = mealLogsQuery.data ?? [];
   const baseMealLogsMeta = readPaginationMeta(mealLogsQuery.data);
@@ -78,6 +84,27 @@ export function useEatQueries(args: {
     const seen = new Set(baseMealLogs.map((item) => item.id));
     return [...baseMealLogs, ...extraMealLogs.filter((item) => !seen.has(item.id))];
   }, [baseMealLogs, extraMealLogs]);
+
+  const needsMealLogDetailFallback = Boolean(
+    args.isAuthenticated
+    && args.detailMealLogId
+    && !mealLogs.some((item) => item.id === args.detailMealLogId)
+    && (!args.needsMealLogs || mealLogsQuery.isSuccess || mealLogsQuery.isError)
+  );
+  const mealLogDetailQuery = useQuery({
+    queryKey: queryKeys.mealLogDetail(args.detailMealLogId ?? ''),
+    queryFn: async () => {
+      try {
+        return await api.getMealLog(args.detailMealLogId!);
+      } catch (reason) {
+        if (isApiError(reason) && reason.status === 404) {
+          return null;
+        }
+        throw reason;
+      }
+    },
+    enabled: needsMealLogDetailFallback,
+  });
 
   const mealLogsTotalCount = Math.max(
     mealLogs.length,
@@ -143,6 +170,9 @@ export function useEatQueries(args: {
     needsArchivedRecipeFallback,
     mealLogsQuery,
     mealLogs,
+    needsMealLogDetailFallback,
+    mealLogDetailQuery,
+    mealLogDetail: mealLogDetailQuery.data ?? null,
     mealLogsTotalCount,
     hasMoreMealLogs,
     isLoadingMoreMealLogs,

@@ -34,6 +34,7 @@ import {
   formatMealTime,
   getMealIconName,
   getMealTone,
+  getParticipantMembers,
   selectInitialMeal,
   type MealLogMealFilter,
 } from './MealLogWorkspaceModel';
@@ -87,6 +88,7 @@ export function MealLogWorkspace(props: Props) {
   const initialMealId = selectInitialMeal(props.recentMeals)?.id ?? null;
   const [selectedMealId, setSelectedMealId] = useState<string | null>(initialMealId);
   const [modalMode, setModalMode] = useState<MealLogModalMode>(null);
+  const [pinnedModalMeal, setPinnedModalMeal] = useState<MealLog | null>(null);
   const [activePreviewPhotoId, setActivePreviewPhotoId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mealFilter, setMealFilter] = useState<MealLogMealFilter>('all');
@@ -113,8 +115,19 @@ export function MealLogWorkspace(props: Props) {
       }),
     [props.recentMeals, props.members, selectedMealId, searchQuery, mealFilter],
   );
+  const activeModalMeal = useMemo(() => {
+    if (!modalMode) return null;
+    if (pinnedModalMeal) {
+      return props.recentMeals.find((meal) => meal.id === pinnedModalMeal.id) ?? pinnedModalMeal;
+    }
+    return viewModel.selectedMeal;
+  }, [modalMode, pinnedModalMeal, props.recentMeals, viewModel.selectedMeal]);
+  const activeModalParticipantMembers = useMemo(
+    () => (activeModalMeal ? getParticipantMembers(activeModalMeal, props.members) : []),
+    [activeModalMeal, props.members],
+  );
   const activePreviewPhoto =
-    viewModel.selectedMeal?.photos.find((photo) => photo.id === activePreviewPhotoId) ?? null;
+    activeModalMeal?.photos.find((photo) => photo.id === activePreviewPhotoId) ?? null;
   const mealEnrichmentFormId = 'meal-log-enrichment-overlay-form';
   const mealCompositionFormId = 'meal-composition-editor-overlay-form';
   const hasAnyMeals = props.recentMeals.length > 0;
@@ -142,7 +155,22 @@ export function MealLogWorkspace(props: Props) {
 
   function openMealRecord(meal: MealLog) {
     setSelectedMealId(meal.id);
+    setPinnedModalMeal(meal);
     setModalMode('detail');
+  }
+
+  function closeMealModal() {
+    setModalMode(null);
+    setPinnedModalMeal(null);
+    setActivePreviewPhotoId(null);
+  }
+
+  async function handleModalUpdateMealLog(mealLogId: string, payload: UpdateMealLogPayload) {
+    const updated = await props.updateMealLog(mealLogId, payload);
+    if (updated && typeof updated === 'object' && 'id' in updated) {
+      setPinnedModalMeal(updated as MealLog);
+    }
+    return updated;
   }
 
   function resetFilters() {
@@ -152,7 +180,7 @@ export function MealLogWorkspace(props: Props) {
 
   function closeCompositionIfAllowed() {
     if (!isCompositionBusy) {
-      setModalMode(null);
+      closeMealModal();
     }
   }
 
@@ -310,7 +338,7 @@ export function MealLogWorkspace(props: Props) {
                         foodsById,
                         membersById,
                       });
-                      const isRowActive = modalMode !== null && viewModel.selectedMeal?.id === meal.id;
+                      const isRowActive = modalMode !== null && (activeModalMeal?.id ?? viewModel.selectedMeal?.id) === meal.id;
                       const showInlineRating =
                         props.recordResult?.mealLogId === meal.id && props.recordResult.canRate;
                       // Always rate the result-linked meal (prefer full mealLog on result for row_version).
@@ -404,8 +432,12 @@ export function MealLogWorkspace(props: Props) {
           ) : (
             <StateBlock
               status="empty"
-              title="没有符合条件的记录"
-              description="换一个搜索词，或清空筛选查看全部记录。"
+              title={props.hasMoreMeals ? '当前已加载的记录中没有符合条件的条目' : '没有符合条件的记录'}
+              description={
+                props.hasMoreMeals
+                  ? '还有更多历史记录尚未加载，可点击下方按钮继续加载，或清空筛选查看全部已加载记录。'
+                  : '换一个搜索词，或清空筛选查看全部记录。'
+              }
               className="meal-log-empty-panel"
               actionLabel={hasFilters ? '清空筛选' : undefined}
               onAction={hasFilters ? resetFilters : undefined}
@@ -414,28 +446,34 @@ export function MealLogWorkspace(props: Props) {
           {!props.mealLogsError && hasAnyMeals && (props.hasMoreMeals || props.isLoadingMoreMeals || props.loadMoreMealsError) ? (
             <div className="paged-list-status">
               {props.loadMoreMealsError ? (
-                <div className="dashboard-inline-feedback" role="alert">
+                <div className="paged-list-error" role="alert">
                   <span>{props.loadMoreMealsError}</span>
                   {props.onLoadMoreMeals ? (
                     <button
                       className="paged-list-load-more"
                       type="button"
+                      disabled={props.isLoadingMoreMeals}
                       onClick={() => void props.onLoadMoreMeals?.()}
                     >
-                      重试加载更多
+                      {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : '重试加载更多'}
                     </button>
                   ) : null}
                 </div>
-              ) : props.isLoadingMoreMeals ? (
-                <span role="status">正在加载更多历史餐食…</span>
-              ) : props.hasMoreMeals && props.onLoadMoreMeals ? (
-                <button
-                  className="paged-list-load-more"
-                  type="button"
-                  onClick={() => void props.onLoadMoreMeals?.()}
-                >
-                  加载更多历史餐食
-                </button>
+              ) : (props.hasMoreMeals || props.isLoadingMoreMeals) && props.onLoadMoreMeals ? (
+                <>
+                  <button
+                    className="paged-list-load-more"
+                    type="button"
+                    disabled={props.isLoadingMoreMeals}
+                    aria-busy={props.isLoadingMoreMeals ? true : undefined}
+                    onClick={() => void props.onLoadMoreMeals?.()}
+                  >
+                    {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : '加载更多历史餐食'}
+                  </button>
+                  <span className="sr-only" role="status" aria-live="polite">
+                    {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : ''}
+                  </span>
+                </>
               ) : null}
             </div>
           ) : null}
@@ -506,7 +544,7 @@ export function MealLogWorkspace(props: Props) {
 
   const mobileTimeline = (
     <MealLogMobileView
-      selectedMeal={viewModel.selectedMeal}
+      selectedMeal={activeModalMeal ?? viewModel.selectedMeal}
       isDetailOpen={modalMode !== null}
       groupedMeals={viewModel.groupedMeals}
       totalMealCount={displayTotalMealCount}
@@ -561,14 +599,14 @@ export function MealLogWorkspace(props: Props) {
         {props.isPhoneViewport ? mobileTimeline : desktopTimeline}
       </MealHistorySurface>
 
-      {modalMode === 'detail' && viewModel.selectedMeal ? (
-        <WorkspaceOverlayFrame onClose={() => setModalMode(null)}>
+      {modalMode === 'detail' && activeModalMeal ? (
+        <WorkspaceOverlayFrame onClose={closeMealModal}>
           <WorkspaceModal
             title="这餐详情"
             description="查看这次用餐的内容与记录"
             eyebrow="餐食记录"
             className="meal-log-modal meal-log-preview-modal"
-            onClose={() => setModalMode(null)}
+            onClose={closeMealModal}
             footerActions={
               <FormActions
                 className="meal-log-preview-modal-actions"
@@ -588,9 +626,9 @@ export function MealLogWorkspace(props: Props) {
             }
           >
             <MealDetailPreview
-              meal={viewModel.selectedMeal}
+              meal={activeModalMeal}
               foods={props.foods ?? []}
-              participantMembers={viewModel.selectedParticipantMembers}
+              participantMembers={activeModalParticipantMembers}
               members={props.members}
               onOpenPhoto={setActivePreviewPhotoId}
             />
@@ -598,20 +636,21 @@ export function MealLogWorkspace(props: Props) {
         </WorkspaceOverlayFrame>
       ) : null}
 
-      {modalMode === 'enrich' ? (
+      {modalMode === 'enrich' && activeModalMeal ? (
         <MealEnrichmentModal
           open
-          meal={viewModel.selectedMeal}
+          meal={activeModalMeal}
           members={props.members}
           availableFoods={props.foods}
           isUpdating={props.isUpdatingMeal}
-          updateMealLog={props.updateMealLog}
-          onClose={() => setModalMode(null)}
+          updateMealLog={handleModalUpdateMealLog}
+          onMealChanged={setPinnedModalMeal}
+          onClose={closeMealModal}
           formId={mealEnrichmentFormId}
         />
       ) : null}
 
-      {modalMode === 'composition' && viewModel.selectedMeal && props.updateMealComposition ? (
+      {modalMode === 'composition' && activeModalMeal && props.updateMealComposition ? (
         <WorkspaceOverlayFrame
           closeOnBackdrop={!isCompositionBusy}
           busy={isCompositionBusy}
@@ -637,28 +676,43 @@ export function MealLogWorkspace(props: Props) {
           >
             <MealCompositionEditor
               formId={mealCompositionFormId}
-              meal={viewModel.selectedMeal}
+              meal={activeModalMeal}
               availableFoods={props.foods ?? []}
               busy={props.isUpdatingMeal}
               onFooterStateChange={setCompositionFooter}
-              onSubmit={(payload) => props.updateMealComposition!(viewModel.selectedMeal!.id, payload)}
+              onSubmit={async (payload) => {
+                const saved = await props.updateMealComposition!(activeModalMeal.id, payload);
+                setPinnedModalMeal(saved);
+                return saved;
+              }}
               onRefetchMeal={
                 props.refetchMealLog
-                  ? () => props.refetchMealLog!(viewModel.selectedMeal!.id)
+                  ? async () => {
+                      const refreshed = await props.refetchMealLog!(activeModalMeal.id);
+                      if (refreshed) {
+                        setPinnedModalMeal(refreshed);
+                      } else {
+                        closeMealModal();
+                      }
+                      return refreshed;
+                    }
                   : undefined
               }
-              onSaved={() => setModalMode('detail')}
+              onSaved={(saved) => {
+                setPinnedModalMeal(saved);
+                setModalMode('detail');
+              }}
               onClose={closeCompositionIfAllowed}
             />
           </WorkspaceModal>
         </WorkspaceOverlayFrame>
       ) : null}
 
-      {activePreviewPhoto && viewModel.selectedMeal && (
+      {activePreviewPhoto && activeModalMeal && (
         <MealPhotoLightbox
           photo={activePreviewPhoto}
-          photos={viewModel.selectedMeal.photos}
-          title={buildMealTitle(viewModel.selectedMeal)}
+          photos={activeModalMeal.photos}
+          title={buildMealTitle(activeModalMeal)}
           onSelectPhoto={(nextPhoto) => setActivePreviewPhotoId(nextPhoto.id)}
           onClose={() => setActivePreviewPhotoId(null)}
         />

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi import Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, update
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -40,6 +40,7 @@ from app.models.domain import (
     MealLogRecordOperation,
     Membership,
     Recipe,
+    RecipeCookLog,
     RecipeIngredient,
     RecipeStep,
     ShoppingListItem,
@@ -823,9 +824,16 @@ def test_recommendations_discovery_insights_and_record_ops_push_sql_windows(
 
     assert rec_resp.status_code == 200
     assert not any("FROM recipe_steps" in sql for sql, _ in rec_queries)
+    rec_inv_queries = [
+        sql
+        for sql, _ in rec_queries
+        if "FROM inventory_items" in sql and "ingredient_id" in sql.split("WHERE", 1)[-1]
+    ]
+    assert rec_inv_queries
+    assert all("coalesce(" in sql.lower() for sql in rec_inv_queries)
     meal_log_rec_queries = [sql for sql, _ in rec_queries if "FROM meal_logs" in sql or "JOIN meal_logs" in sql]
     assert meal_log_rec_queries
-    assert all("meal_logs.date" in sql for sql in meal_log_rec_queries)
+    assert any("meal_logs.date" in sql for sql in meal_log_rec_queries)
     rec_items = rec_resp.json()["items"]
     tomato_rec = next(item for item in rec_items if item["food"]["id"] == ids["food_self_id"])
     # Ancient 1.0 ratings (> 400 days old) must not pollute 90-day +55 high rating bonus (vs -20 penalty).
@@ -844,7 +852,7 @@ def test_recommendations_discovery_insights_and_record_ops_push_sql_windows(
     assert all("meal_logs.date >=" in sql for sql in disc_meal_queries)
     disc_inv_queries = [sql for sql, _ in disc_queries if "FROM inventory_items" in sql]
     assert disc_inv_queries
-    assert any("coalesce(" in sql.lower() for sql in disc_inv_queries)
+    assert all("coalesce(" in sql.lower() for sql in disc_inv_queries)
 
     # 3. GET /api/meal-logs/insights: excludes archived foods & ancient >365d rows in SQL.
     with scaling_harness.SessionLocal() as db:
@@ -954,7 +962,7 @@ def test_search_deducts_dropped_stale_hits_and_bounds_offset_and_recall_window(
 
     monkeypatch.setattr(hybrid_module, "search_keyword_documents", spy_keyword_recall)
     with scaling_harness.SessionLocal() as db:
-        hybrid_search(
+        deep_response = hybrid_search(
             db,
             family_id=scaling_harness.family_id,
             user_id=scaling_harness.user_id,
@@ -964,3 +972,662 @@ def test_search_deducts_dropped_stale_hits_and_bounds_offset_and_recall_window(
             offset=500,
         )
     assert captured_limits == [400]
+    # Deep offset past the capped recall window must return empty instead of repeating offset=200.
+    assert deep_response.items == []
+
+
+def test_meal_log_detail_cross_family_isolation_static_subpaths_and_offset_bounds(
+    scaling_harness: ScalingHarness,
+) -> None:
+    other_family_id = "family-m2-06-other"
+    other_user_id = "user-m2-06-other"
+    with scaling_harness.SessionLocal() as db:
+        db.add_all(
+            [
+                Family(id=other_family_id, name="隔壁家庭", motto="", location=""),
+                User(
+                    id=other_user_id,
+                    username="m206other",
+                    display_name="隔壁成员",
+                    avatar_seed="other",
+                    is_active=True,
+                ),
+                Membership(
+                    id="membership-m2-06-other",
+                    family_id=other_family_id,
+                    user_id=other_user_id,
+                    role=UserRole.OWNER,
+                    status=MembershipStatus.ACTIVE,
+                ),
+            ]
+        )
+        # 55 own-family meals (so index 54 is outside default page 1) + 5 other-family meals.
+        for idx in range(55):
+            stamp = scaling_harness.now_utc - timedelta(hours=idx)
+            db.add(
+                MealLog(
+                    id=f"meal-own-{idx:03d}",
+                    family_id=scaling_harness.family_id,
+                    date=stamp.date(),
+                    meal_type=MealType.DINNER,
+                    participant_user_ids=[scaling_harness.user_id],
+                    notes=f"自家记录 {idx}",
+                    mood="",
+                    created_at=stamp,
+                    updated_at=stamp,
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                )
+            )
+        for idx in range(5):
+            stamp = scaling_harness.now_utc - timedelta(hours=idx)
+            db.add(
+                MealLog(
+                    id=f"meal-other-{idx:03d}",
+                    family_id=other_family_id,
+                    date=stamp.date(),
+                    meal_type=MealType.DINNER,
+                    participant_user_ids=[other_user_id],
+                    notes=f"他家记录 {idx}",
+                    mood="",
+                    created_at=stamp,
+                    updated_at=stamp,
+                    created_by=other_user_id,
+                    updated_by=other_user_id,
+                )
+            )
+        db.add(
+            ShoppingListItem(
+                id="shop-other-done-1",
+                family_id=other_family_id,
+                title="隔壁已买",
+                quantity=Decimal("1"),
+                unit="份",
+                reason="",
+                done=True,
+                created_at=scaling_harness.now_utc,
+                updated_at=scaling_harness.now_utc,
+                created_by=other_user_id,
+                updated_by=other_user_id,
+            )
+        )
+        db.commit()
+
+    # Cross-family isolation in list headers.
+    page1 = scaling_harness.client.get("/api/meal-logs")
+    assert page1.status_code == 200
+    assert len(page1.json()) == 50
+    assert page1.headers["x-total-count"] == "55"
+    assert page1.headers["x-has-more"] == "true"
+    assert all(item["id"] != "meal-own-054" for item in page1.json())
+
+    # Authoritative single-meal endpoint loads 55th meal cleanly & isolates cross-family rows.
+    older_detail = scaling_harness.client.get("/api/meal-logs/meal-own-054")
+    assert older_detail.status_code == 200
+    assert older_detail.json()["id"] == "meal-own-054"
+    assert older_detail.json()["notes"] == "自家记录 54"
+
+    cross_family = scaling_harness.client.get("/api/meal-logs/meal-other-000")
+    assert cross_family.status_code == 404
+
+    missing = scaling_harness.client.get("/api/meal-logs/meal-does-not-exist")
+    assert missing.status_code == 404
+
+    # Static subpaths must never be shadowed by GET /api/meal-logs/{meal_log_id}.
+    assert scaling_harness.client.get("/api/meal-logs/insights").status_code == 200
+    assert (
+        scaling_harness.client.get(
+            f"/api/meal-logs/candidates?date={scaling_harness.today.isoformat()}&meal_type=dinner"
+        ).status_code
+        == 200
+    )
+    assert scaling_harness.client.get("/api/meal-logs/record-operations?active=true").status_code == 200
+
+    # Cross-family shopping header isolation.
+    shop_resp = scaling_harness.client.get("/api/shopping-list")
+    assert shop_resp.status_code == 200
+    assert shop_resp.headers["x-total-count"] == "0"
+    assert shop_resp.headers["x-done-total"] == "0"
+
+    # Oversized offsets are rejected by validation (no SQLite OverflowError); past-end offsets short-circuit.
+    huge = 9_223_372_036_854_775_808
+    assert scaling_harness.client.get(f"/api/meal-logs?offset={huge}").status_code == 422
+    assert scaling_harness.client.get(f"/api/inventory?offset={huge}").status_code == 422
+    assert scaling_harness.client.get(f"/api/shopping-list?done_offset={huge}").status_code == 422
+
+    past_end = scaling_harness.client.get("/api/meal-logs?limit=50&offset=500")
+    assert past_end.status_code == 200
+    assert past_end.json() == []
+    assert past_end.headers["x-total-count"] == "55"
+    assert past_end.headers["x-has-more"] == "false"
+
+
+def test_inventory_decimal_precision_and_search_pagination_bounds(
+    scaling_harness: ScalingHarness,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = _seed_base_ingredient_and_foods(scaling_harness)
+    from app.api import inventory as inventory_api
+
+    with scaling_harness.SessionLocal() as db:
+        untracked_ing = Ingredient(
+            id="ing-untracked",
+            family_id=scaling_harness.family_id,
+            name="食盐",
+            category="调味",
+            default_unit="克",
+            unit_conversions=[],
+            quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+            default_storage="常温",
+            default_expiry_mode=IngredientExpiryMode.DAYS,
+            default_expiry_days=365,
+            default_low_stock_threshold=Decimal("0"),
+            notes="",
+            created_by=scaling_harness.user_id,
+            updated_by=scaling_harness.user_id,
+        )
+        db.add(untracked_ing)
+        db.flush()
+
+        # IEEE-754 float drift traps on SQLite: 0.80 - 0.70 - 0.10 and 0.90 - 0.30 - 0.60 == 0.00!
+        db.add_all(
+            [
+                InventoryItem(
+                    id="inv-float-zero-a",
+                    family_id=scaling_harness.family_id,
+                    target_type=InventoryTargetType.INGREDIENT.value,
+                    ingredient_id=ids["ingredient_id"],
+                    quantity=Decimal("0.80"),
+                    consumed_quantity=Decimal("0.70"),
+                    disposed_quantity=Decimal("0.10"),
+                    unit="斤",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=scaling_harness.today,
+                    storage_location="冷藏",
+                    notes="",
+                    low_stock_threshold=Decimal("0"),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                InventoryItem(
+                    id="inv-float-zero-b",
+                    family_id=scaling_harness.family_id,
+                    target_type=InventoryTargetType.INGREDIENT.value,
+                    ingredient_id=ids["ingredient_id"],
+                    quantity=Decimal("0.90"),
+                    consumed_quantity=Decimal("0.30"),
+                    disposed_quantity=Decimal("0.60"),
+                    unit="斤",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=scaling_harness.today,
+                    storage_location="冷藏",
+                    notes="",
+                    low_stock_threshold=Decimal("0"),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                InventoryItem(
+                    id="inv-untracked-hidden",
+                    family_id=scaling_harness.family_id,
+                    target_type=InventoryTargetType.INGREDIENT.value,
+                    ingredient_id=untracked_ing.id,
+                    quantity=Decimal("5.00"),
+                    consumed_quantity=Decimal("0.00"),
+                    disposed_quantity=Decimal("0.00"),
+                    unit="克",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=scaling_harness.today,
+                    storage_location="常温",
+                    notes="",
+                    low_stock_threshold=Decimal("0"),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                InventoryItem(
+                    id="inv-real-1",
+                    family_id=scaling_harness.family_id,
+                    target_type=InventoryTargetType.INGREDIENT.value,
+                    ingredient_id=ids["ingredient_id"],
+                    quantity=Decimal("2.00"),
+                    consumed_quantity=Decimal("0.00"),
+                    disposed_quantity=Decimal("0.00"),
+                    unit="斤",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=scaling_harness.today,
+                    storage_location="冷藏",
+                    notes="",
+                    low_stock_threshold=Decimal("0"),
+                    updated_at=scaling_harness.now_utc,
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                InventoryItem(
+                    id="inv-real-2",
+                    family_id=scaling_harness.family_id,
+                    target_type=InventoryTargetType.INGREDIENT.value,
+                    ingredient_id=ids["ingredient_id"],
+                    quantity=Decimal("1.50"),
+                    consumed_quantity=Decimal("0.00"),
+                    disposed_quantity=Decimal("0.00"),
+                    unit="斤",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=scaling_harness.today,
+                    storage_location="冷藏",
+                    notes="",
+                    low_stock_threshold=Decimal("0"),
+                    updated_at=scaling_harness.now_utc - timedelta(minutes=5),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                InventoryItem(
+                    id="inv-real-3",
+                    family_id=scaling_harness.family_id,
+                    target_type=InventoryTargetType.INGREDIENT.value,
+                    ingredient_id=ids["ingredient_id"],
+                    quantity=Decimal("0.80"),
+                    consumed_quantity=Decimal("0.70"),
+                    disposed_quantity=Decimal("0.09"),
+                    unit="斤",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=scaling_harness.today,
+                    storage_location="冷藏",
+                    notes="",
+                    low_stock_threshold=Decimal("0"),
+                    updated_at=scaling_harness.now_utc - timedelta(minutes=10),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+            ]
+        )
+        db.commit()
+
+    resp = scaling_harness.client.get("/api/inventory")
+    assert resp.status_code == 200
+    assert [item["id"] for item in resp.json()] == ["inv-real-1", "inv-real-2", "inv-real-3"]
+    assert resp.headers["x-total-count"] == "3"
+    assert resp.headers["x-has-more"] == "false"
+
+    # Search branch paginates accurately without losing batches.
+    fake_hits = HybridSearchResponse(
+        items=[
+            HybridSearchResult(
+                entity_type="ingredient",
+                entity_id=ids["ingredient_id"],
+                score=1.0,
+                keyword_score=1.0,
+                semantic_score=0.0,
+                business_score=0.0,
+                match_reason=["名称命中"],
+            )
+        ],
+        total=1,
+        query="番茄",
+        search_mode="keyword_only",
+        degraded=False,
+        degradation_code=None,
+    )
+    monkeypatch.setattr(inventory_api, "hybrid_search", lambda *args, **kwargs: fake_hits)
+    search_p1 = scaling_harness.client.get("/api/inventory?q=番茄&limit=2&offset=0")
+    assert search_p1.status_code == 200
+    assert [item["id"] for item in search_p1.json()] == ["inv-real-1", "inv-real-2"]
+    assert search_p1.headers["x-total-count"] == "3"
+    assert search_p1.headers["x-has-more"] == "true"
+
+    search_p2 = scaling_harness.client.get("/api/inventory?q=番茄&limit=2&offset=2")
+    assert search_p2.status_code == 200
+    assert [item["id"] for item in search_p2.json()] == ["inv-real-3"]
+    assert search_p2.headers["x-total-count"] == "3"
+    assert search_p2.headers["x-has-more"] == "false"
+
+
+def test_lifetime_eligibility_recipe_cook_log_window_and_insights_missed_evidence(
+    scaling_harness: ScalingHarness,
+) -> None:
+    ids = _seed_base_ingredient_and_foods(scaling_harness)
+    with scaling_harness.SessionLocal() as db:
+        # Quick-recorded minimal food (not favorite, no source, no stock, no recipe):
+        # eaten once 95 days ago and once yesterday -> lifetime distinct meals = 2 -> eligible!
+        minimal_food = Food(
+            id="food-minimal-repeat",
+            family_id=scaling_harness.family_id,
+            name="街角葱油拌面",
+            type=FoodType.TAKEOUT,
+            category="面食",
+            flavor_tags=[],
+            suitable_meal_types=[],
+            source_name="",
+            purchase_source="",
+            scene="",
+            notes="",
+            routine_note="",
+            default_unit="份",
+            default_storage="",
+            favorite=False,
+            recipe_id=None,
+            created_by=scaling_harness.user_id,
+            updated_by=scaling_harness.user_id,
+        )
+        # Food eaten 60 days ago AND 400 days ago -> qualifies for `missed` (lifetime >= 2, last 30..180d ago)!
+        missed_food = Food(
+            id="food-missed-lifetime",
+            family_id=scaling_harness.family_id,
+            name="老火靓汤",
+            type=FoodType.SELF_MADE,
+            category="汤类",
+            flavor_tags=[],
+            suitable_meal_types=["dinner"],
+            source_name="",
+            purchase_source="",
+            scene="",
+            notes="",
+            routine_note="",
+            default_unit="份",
+            default_storage="",
+            favorite=False,
+            recipe_id=None,
+            created_by=scaling_harness.user_id,
+            updated_by=scaling_harness.user_id,
+        )
+        db.add_all([minimal_food, missed_food])
+        db.flush()
+
+        for meal_id, food_id, days_ago in [
+            ("meal-min-old", minimal_food.id, 95),
+            ("meal-min-recent", minimal_food.id, 1),
+            ("meal-missed-60", missed_food.id, 60),
+            ("meal-missed-400", missed_food.id, 400),
+        ]:
+            meal_date = scaling_harness.today - timedelta(days=days_ago)
+            stamp = scaling_harness.now_utc - timedelta(days=days_ago)
+            db.add(
+                MealLog(
+                    id=meal_id,
+                    family_id=scaling_harness.family_id,
+                    date=meal_date,
+                    meal_type=MealType.DINNER,
+                    participant_user_ids=[scaling_harness.user_id],
+                    notes="",
+                    mood="",
+                    created_at=stamp,
+                    updated_at=stamp,
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                )
+            )
+            db.add(
+                MealLogFood(
+                    id=f"mlf-{meal_id}",
+                    meal_log_id=meal_id,
+                    food_id=food_id,
+                    servings=Decimal("1"),
+                    note="",
+                    rating=None,
+                    created_at=stamp,
+                )
+            )
+
+        # Ancient >90d RecipeCookLog with 1 rating vs recent 5 rating -> discovery must use 90d window only.
+        db.add_all(
+            [
+                RecipeCookLog(
+                    id="cook-ancient-bad",
+                    family_id=scaling_harness.family_id,
+                    recipe_id=ids["recipe_id"],
+                    cook_date=scaling_harness.today - timedelta(days=200),
+                    meal_type=MealType.DINNER,
+                    servings=Decimal("2"),
+                    rating=1,
+                    result_note="很久前失败",
+                    adjustments="",
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                RecipeCookLog(
+                    id="cook-recent-good",
+                    family_id=scaling_harness.family_id,
+                    recipe_id=ids["recipe_id"],
+                    cook_date=scaling_harness.today - timedelta(days=3),
+                    meal_type=MealType.DINNER,
+                    servings=Decimal("2"),
+                    rating=5,
+                    result_note="最近很棒",
+                    adjustments="",
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+            ]
+        )
+        db.commit()
+
+    rec_resp = scaling_harness.client.get("/api/foods/recommendations?limit=20")
+    assert rec_resp.status_code == 200
+    rec_ids = {item["food"]["id"] for item in rec_resp.json()["items"]}
+    assert "food-minimal-repeat" in rec_ids
+
+    # Discovery should rate the recipe strictly from the 90d window (recent 5 -> high rating bonus,
+    # ancient >90d 1-star cook log excluded rather than dragging avg down to 3.0).
+    from app.services.recipe_recommendations import recipe_rating_bonus
+
+    window_start = scaling_harness.today - timedelta(days=90)
+    with scaling_harness.SessionLocal() as db:
+        from sqlalchemy import select as sa_select
+        from sqlalchemy.orm import selectinload
+
+        rec_obj = db.scalar(
+            sa_select(Recipe)
+            .where(Recipe.id == ids["recipe_id"])
+            .options(selectinload(Recipe.cook_logs))
+        )
+        assert rec_obj is not None
+        windowed_bonus = recipe_rating_bonus(
+            rec_obj,
+            meal_logs=[],
+            foods=[],
+            date_from=window_start,
+            date_to=scaling_harness.today,
+        )
+        unwindowed_bonus = recipe_rating_bonus(
+            rec_obj,
+            meal_logs=[],
+            foods=[],
+        )
+        assert windowed_bonus == 40.0
+        assert unwindowed_bonus < windowed_bonus
+
+    disc_resp = scaling_harness.client.get("/api/recipes/discovery?limit=10")
+    assert disc_resp.status_code == 200
+    assert ids["recipe_id"] in disc_resp.json()["recommended"]["recipe_ids"]
+
+    # Insights must retain lifetime evidence for foods active in the last 180d (60d + 400d -> `missed`).
+    insights_resp = scaling_harness.client.get("/api/meal-logs/insights")
+    assert insights_resp.status_code == 200
+    missed_hits = [
+        item
+        for item in insights_resp.json()
+        if item["food"]["id"] == "food-missed-lifetime" and item["kind"] == "missed"
+    ]
+    assert len(missed_hits) == 1
+    assert missed_hits[0]["evidence"]["window_days"] == 60
+
+
+def test_active_record_ops_backfill_past_stale_versions_and_exact_boundaries(
+    scaling_harness: ScalingHarness,
+) -> None:
+    with scaling_harness.SessionLocal() as db:
+        meal = MealLog(
+            id="meal-op-target",
+            family_id=scaling_harness.family_id,
+            date=scaling_harness.today,
+            meal_type=MealType.DINNER,
+            participant_user_ids=[scaling_harness.user_id],
+            notes="",
+            mood="",
+            row_version=5,
+            created_at=scaling_harness.now_utc,
+            updated_at=scaling_harness.now_utc,
+            created_by=scaling_harness.user_id,
+            updated_by=scaling_harness.user_id,
+        )
+        db.add(meal)
+        db.flush()
+        db.execute(update(MealLog).where(MealLog.id == meal.id).values(row_version=5))
+        db.flush()
+
+        # 50 newest ops with stale meal_log.row_version=1, followed by 1 valid op at row_version=5
+        # with exact boundary revertible_until == now_utc, plus 1 expired at now_utc - 1s.
+        ops: list[MealLogRecordOperation] = []
+        for idx in range(50):
+            ops.append(
+                MealLogRecordOperation(
+                    id=f"mrop-stale-{idx:02d}",
+                    family_id=scaling_harness.family_id,
+                    client_request_id=f"req-stale-{idx:02d}",
+                    request_hash=f"hash-stale-{idx:02d}",
+                    status=MealLogRecordStatus.APPLIED,
+                    target_kind=MealLogRecordTargetKind.NEW,
+                    meal_log_id=meal.id,
+                    result_json={"meal_log": {"row_version": 1}},
+                    created_by=scaling_harness.user_id,
+                    applied_at=scaling_harness.now_utc - timedelta(seconds=idx),
+                    revertible_until=scaling_harness.now_utc + timedelta(minutes=10),
+                )
+            )
+        ops.append(
+            MealLogRecordOperation(
+                id="mrop-valid-51st-exact-boundary",
+                family_id=scaling_harness.family_id,
+                client_request_id="req-valid-51",
+                request_hash="hash-valid-51",
+                status=MealLogRecordStatus.APPLIED,
+                target_kind=MealLogRecordTargetKind.NEW,
+                meal_log_id=meal.id,
+                result_json={"meal_log": {"row_version": 5}},
+                created_by=scaling_harness.user_id,
+                applied_at=scaling_harness.now_utc - timedelta(minutes=5),
+                revertible_until=scaling_harness.now_utc,
+            )
+        )
+        ops.append(
+            MealLogRecordOperation(
+                id="mrop-expired-1s-ago",
+                family_id=scaling_harness.family_id,
+                client_request_id="req-expired-1s",
+                request_hash="hash-expired-1s",
+                status=MealLogRecordStatus.APPLIED,
+                target_kind=MealLogRecordTargetKind.NEW,
+                meal_log_id=meal.id,
+                result_json={"meal_log": {"row_version": 5}},
+                created_by=scaling_harness.user_id,
+                applied_at=scaling_harness.now_utc - timedelta(minutes=6),
+                revertible_until=scaling_harness.now_utc - timedelta(seconds=1),
+            )
+        )
+        db.add_all(ops)
+        db.commit()
+
+    # API backfills past the 50 stale-version ops and still returns the 51st valid op at exact equality.
+    resp = scaling_harness.client.get("/api/meal-logs/record-operations?active=true")
+    assert resp.status_code == 200
+    assert [op["id"] for op in resp.json()] == ["mrop-valid-51st-exact-boundary"]
+
+    # Non-UTC (+08:00) equivalent timestamp produces identical SQL boundary filtering.
+    shanghai_now = scaling_harness.now_utc.astimezone(timezone(timedelta(hours=8)))
+    with scaling_harness.SessionLocal() as db:
+        page1 = list_active_record_operations_for_actor(
+            db,
+            family_id=scaling_harness.family_id,
+            actor_user_id=scaling_harness.user_id,
+            now=shanghai_now,
+            limit=50,
+            offset=0,
+        )
+        page2 = list_active_record_operations_for_actor(
+            db,
+            family_id=scaling_harness.family_id,
+            actor_user_id=scaling_harness.user_id,
+            now=shanghai_now,
+            limit=50,
+            offset=50,
+        )
+    assert len(page1) == 50
+    assert [op.id for op in page2] == ["mrop-valid-51st-exact-boundary"]
+
+
+def test_shopping_list_all_status_keeps_consistent_order_with_nonzero_done_offset(
+    scaling_harness: ScalingHarness,
+) -> None:
+    with scaling_harness.SessionLocal() as db:
+        # Interleaved updated_at timestamps: done-newest (t0) > open-mid (t-1) > done-older (t-2) > open-oldest (t-3).
+        db.add_all(
+            [
+                ShoppingListItem(
+                    id="shop-done-newest",
+                    family_id=scaling_harness.family_id,
+                    title="已买最新",
+                    quantity=Decimal("1"),
+                    unit="份",
+                    reason="",
+                    done=True,
+                    created_at=scaling_harness.now_utc,
+                    updated_at=scaling_harness.now_utc,
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                ShoppingListItem(
+                    id="shop-open-mid",
+                    family_id=scaling_harness.family_id,
+                    title="待买中间",
+                    quantity=Decimal("1"),
+                    unit="份",
+                    reason="",
+                    done=False,
+                    created_at=scaling_harness.now_utc - timedelta(minutes=1),
+                    updated_at=scaling_harness.now_utc - timedelta(minutes=1),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                ShoppingListItem(
+                    id="shop-done-older",
+                    family_id=scaling_harness.family_id,
+                    title="已买较早",
+                    quantity=Decimal("1"),
+                    unit="份",
+                    reason="",
+                    done=True,
+                    created_at=scaling_harness.now_utc - timedelta(minutes=2),
+                    updated_at=scaling_harness.now_utc - timedelta(minutes=2),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+                ShoppingListItem(
+                    id="shop-open-oldest",
+                    family_id=scaling_harness.family_id,
+                    title="待买最早",
+                    quantity=Decimal("1"),
+                    unit="份",
+                    reason="",
+                    done=False,
+                    created_at=scaling_harness.now_utc - timedelta(minutes=3),
+                    updated_at=scaling_harness.now_utc - timedelta(minutes=3),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                ),
+            ]
+        )
+        db.commit()
+
+    p0 = scaling_harness.client.get("/api/shopping-list?status=all&done_limit=1&done_offset=0")
+    assert p0.status_code == 200
+    assert [item["id"] for item in p0.json()] == [
+        "shop-done-newest",
+        "shop-open-mid",
+        "shop-open-oldest",
+    ]
+
+    p1 = scaling_harness.client.get("/api/shopping-list?status=all&done_limit=1&done_offset=1")
+    assert p1.status_code == 200
+    assert [item["id"] for item in p1.json()] == [
+        "shop-open-mid",
+        "shop-done-older",
+        "shop-open-oldest",
+    ]

@@ -11,7 +11,12 @@ export function useIngredientQueries(args: { isAuthenticated: boolean; enabled: 
   const ingredientsQuery = useQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients(), enabled: args.isAuthenticated && args.enabled });
   const inventoryQuery = useQuery({ queryKey: queryKeys.inventory, queryFn: () => api.getInventory(), enabled: args.isAuthenticated && args.needsInventory });
   const inventoryStatesQuery = useQuery({ queryKey: queryKeys.inventoryStates, queryFn: () => api.listInventoryStates(), enabled: args.isAuthenticated && args.needsInventory });
-  const shoppingQuery = useQuery({ queryKey: queryKeys.shoppingList, queryFn: () => api.getShoppingList(), enabled: args.isAuthenticated && args.needsShopping });
+  const shoppingQuery = useQuery({
+    queryKey: queryKeys.shoppingList,
+    queryFn: () => api.getShoppingList(),
+    enabled: args.isAuthenticated && args.needsShopping,
+    structuralSharing: false,
+  });
   const inventoryOperationsQuery = useQuery({ queryKey: queryKeys.inventoryOperationList(20), queryFn: () => api.listInventoryOperations({ limit: 20 }), enabled: args.isAuthenticated && args.includeOperations });
 
   const [extraDoneShoppingItems, setExtraDoneShoppingItems] = useState<ShoppingListItem[]>([]);
@@ -30,7 +35,7 @@ export function useIngredientQueries(args: { isAuthenticated: boolean; enabled: 
     setNextDoneShoppingOffset(null);
     setIsLoadingMoreDoneShopping(false);
     setLoadMoreDoneShoppingError(null);
-  }, [args.isAuthenticated, shoppingQuery.dataUpdatedAt]);
+  }, [args.isAuthenticated, shoppingQuery.data, shoppingQuery.dataUpdatedAt]);
 
   const baseShoppingItems = shoppingQuery.data ?? [];
   const baseShoppingMeta = readShoppingPaginationMeta(shoppingQuery.data);

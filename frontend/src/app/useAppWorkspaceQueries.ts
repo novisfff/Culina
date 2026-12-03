@@ -29,6 +29,7 @@ export function useAppWorkspaceQueries(args: { navigationState: AppNavigationSta
     eatTask?.kind === 'recipe' || eatTask?.kind === 'recipe-target'
       ? eatTask.recipeId
       : null;
+  const detailMealLogId = eatTask?.kind === 'meal-detail' ? eatTask.mealLogId : null;
   const eat = useEatQueries({
     isAuthenticated: args.isAuthenticated,
     needsRecipes: scope.needsRecipes,
@@ -38,6 +39,7 @@ export function useAppWorkspaceQueries(args: { navigationState: AppNavigationSta
     needsMealInsights: primary === 'eat' && args.navigationState.eat.baseView === 'history',
     detailFoodId,
     detailRecipeId,
+    detailMealLogId,
   });
   const activeFoods = eat.foodsQuery.data ?? [];
   const activeRecipes = eat.recipesQuery.data ?? [];

@@ -387,6 +387,10 @@ class HybridSearchDiagnostics:
         }
 
 
+MAX_SEARCH_OFFSET = 200
+MAX_SEARCH_RECALL_LIMIT = 400
+
+
 def hybrid_search(
     db: Session,
     *,
@@ -397,6 +401,7 @@ def hybrid_search(
     limit: int,
     offset: int,
     allowed_entity_ids_by_scope: dict[str, set[str]] | None = None,
+    max_recall_limit: int | None = MAX_SEARCH_RECALL_LIMIT,
     embedding_client: EmbeddingClient | None = None,
     vector_store: VectorStore | None = None,
     rerank_client: RerankClient | None = None,
@@ -410,11 +415,16 @@ def hybrid_search(
     recall_query = profile.normalized_text
 
     settings = get_settings()
-    effective_offset = max(0, min(offset, 200))
+    normalized_offset = max(0, offset)
     effective_limit = max(1, limit)
-    requested_window = effective_offset + effective_limit
-    keyword_limit = min(400, max(80, requested_window * 4))
-    semantic_limit = min(400, max(80, requested_window * 4))
+    capped_window = min(normalized_offset, MAX_SEARCH_OFFSET) + effective_limit
+    raw_recall_limit = max(80, capped_window * 4)
+    if max_recall_limit is not None:
+        keyword_limit = min(max_recall_limit, raw_recall_limit)
+        semantic_limit = min(max_recall_limit, raw_recall_limit)
+    else:
+        keyword_limit = raw_recall_limit
+        semantic_limit = raw_recall_limit
     platform_hybrid_enabled = bool(settings.search_hybrid_enabled)
     family_runtime = FamilySearchRuntime(
         family_managed=True,
@@ -640,7 +650,7 @@ def hybrid_search(
             },
         },
     )
-    paged = merged[effective_offset : effective_offset + effective_limit]
+    paged = merged[normalized_offset : normalized_offset + effective_limit]
     return HybridSearchResponse(
         items=paged,
         total=len(merged),

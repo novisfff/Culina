@@ -1351,35 +1351,49 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
                 </div>
               ) : (
                 <EmptyState
-                  title="没有找到匹配的已购买记录"
-                  description="当前搜索没有找到已购买记录，试试清空搜索后再查看。"
+                  title={
+                    props.hasMoreDoneShopping
+                      ? `当前已加载的 ${props.completedShoppingCards.length} 条已购买记录中没有匹配项`
+                      : '没有找到匹配的已购买记录'
+                  }
+                  description={
+                    props.hasMoreDoneShopping
+                      ? '还有更多历史已购买记录尚未加载，可点击下方按钮继续加载，或清空搜索后再查看。'
+                      : '当前搜索没有找到已购买记录，试试清空搜索后再查看。'
+                  }
                 />
               )}
               {(props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping || props.loadMoreDoneShoppingError) ? (
                 <div className="paged-list-status">
                   {props.loadMoreDoneShoppingError ? (
-                    <div className="dashboard-inline-feedback" role="alert">
+                    <div className="paged-list-error" role="alert">
                       <span>{props.loadMoreDoneShoppingError}</span>
                       {props.onLoadMoreDoneShopping ? (
                         <button
                           className="paged-list-load-more"
                           type="button"
+                          disabled={props.isLoadingMoreDoneShopping}
                           onClick={() => void props.onLoadMoreDoneShopping?.()}
                         >
-                          重试加载更多
+                          {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : '重试加载更多'}
                         </button>
                       ) : null}
                     </div>
-                  ) : props.isLoadingMoreDoneShopping ? (
-                    <span role="status">正在加载更多已完成采购…</span>
-                  ) : props.hasMoreDoneShopping && props.onLoadMoreDoneShopping ? (
-                    <button
-                      className="paged-list-load-more"
-                      type="button"
-                      onClick={() => void props.onLoadMoreDoneShopping?.()}
-                    >
-                      加载更多已完成采购
-                    </button>
+                  ) : (props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping) && props.onLoadMoreDoneShopping ? (
+                    <>
+                      <button
+                        className="paged-list-load-more"
+                        type="button"
+                        disabled={props.isLoadingMoreDoneShopping}
+                        aria-busy={props.isLoadingMoreDoneShopping ? true : undefined}
+                        onClick={() => void props.onLoadMoreDoneShopping?.()}
+                      >
+                        {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : '加载更多已完成采购'}
+                      </button>
+                      <span className="sr-only" role="status" aria-live="polite">
+                        {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : ''}
+                      </span>
+                    </>
                   ) : null}
                 </div>
               ) : null}

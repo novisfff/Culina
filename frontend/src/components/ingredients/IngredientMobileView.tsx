@@ -1025,28 +1025,34 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                 {(props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping || props.loadMoreDoneShoppingError) ? (
                   <div className="paged-list-status">
                     {props.loadMoreDoneShoppingError ? (
-                      <div className="dashboard-inline-feedback" role="alert">
+                      <div className="paged-list-error" role="alert">
                         <span>{props.loadMoreDoneShoppingError}</span>
                         {props.onLoadMoreDoneShopping ? (
                           <button
                             className="paged-list-load-more"
                             type="button"
+                            disabled={props.isLoadingMoreDoneShopping}
                             onClick={() => void props.onLoadMoreDoneShopping?.()}
                           >
-                            重试加载更多
+                            {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : '重试加载更多'}
                           </button>
                         ) : null}
                       </div>
-                    ) : props.isLoadingMoreDoneShopping ? (
-                      <span role="status">正在加载更多已完成采购…</span>
-                    ) : props.hasMoreDoneShopping && props.onLoadMoreDoneShopping ? (
-                      <button
-                        className="paged-list-load-more"
-                        type="button"
-                        onClick={() => void props.onLoadMoreDoneShopping?.()}
-                      >
-                        加载更多已完成采购
-                      </button>
+                    ) : (props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping) && props.onLoadMoreDoneShopping ? (
+                      <>
+                        <button
+                          className="paged-list-load-more"
+                          type="button"
+                          disabled={props.isLoadingMoreDoneShopping}
+                          aria-busy={props.isLoadingMoreDoneShopping ? true : undefined}
+                          onClick={() => void props.onLoadMoreDoneShopping?.()}
+                        >
+                          {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : '加载更多已完成采购'}
+                        </button>
+                        <span className="sr-only" role="status" aria-live="polite">
+                          {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : ''}
+                        </span>
+                      </>
                     ) : null}
                   </div>
                 ) : null}
