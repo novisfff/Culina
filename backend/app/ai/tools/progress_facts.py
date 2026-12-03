@@ -1,0 +1,109 @@
+"""Deterministic verifiable progress descriptions derived directly from actual tool outputs (Spec §6.4)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _list_len(container: Any, *keys: str) -> int | None:
+    if not isinstance(container, dict):
+        return None
+    for key in keys:
+        value = container.get(key)
+        if isinstance(value, list):
+            return len(value)
+    return None
+
+
+def verifiable_tool_progress_message(
+    *,
+    tool_name: str,
+    display_name: str,
+    side_effect: str,
+    status: str,
+    output: Any = None,
+) -> str:
+    """Build a concrete, tool-output-verified progress string for visible timeline activities."""
+    if tool_name == "human.request_input" and status != "failed":
+        return "等待用户补充信息"
+    if status == "failed":
+        return f"「{display_name}」调用失败"
+    if status != "completed" or not isinstance(output, dict) or output.get("error"):
+        if side_effect == "draft":
+            return f"生成「{display_name}」"
+        return f"调用「{display_name}」"
+
+    if tool_name == "kitchen.read_planning_snapshot":
+        inv = output.get("inventory") if isinstance(output.get("inventory"), dict) else {}
+        shopping = output.get("shopping") if isinstance(output.get("shopping"), dict) else {}
+        avail = _list_len(inv, "availableItems", "items")
+        expiring = _list_len(inv, "expiringSoon", "expiringItems")
+        open_shop = _list_len(shopping, "openItems", "items")
+        facts: list[str] = []
+        if avail is not None:
+            facts.append(f"可用库存 {avail} 项")
+        if expiring is not None:
+            facts.append(f"临期 {expiring} 项")
+        if open_shop is not None:
+            facts.append(f"待买 {open_shop} 项")
+        if facts:
+            return f"已读取家庭规划快照（{'、'.join(facts)}）"
+
+    if tool_name == "inventory.read_available_items":
+        count = _list_len(output, "items", "availableItems")
+        if count is not None:
+            return f"已读取可用库存 {count} 项"
+
+    if tool_name == "inventory.read_expiring_items":
+        count = _list_len(output, "items", "expiringItems")
+        if count is not None:
+            return f"已读取临期库存 {count} 项"
+
+    if tool_name == "recipe.batch_preview_cook":
+        results = output.get("results")
+        if isinstance(results, list):
+            shortage_recipes = sum(
+                1
+                for item in results
+                if isinstance(item, dict)
+                and isinstance(item.get("shortages"), list)
+                and len(item["shortages"]) > 0
+            )
+            return f"已核对 {len(results)} 道菜谱，{shortage_recipes} 道存在缺料"
+
+    if tool_name in {"ingredient.batch_resolve", "food.batch_resolve"}:
+        results = output.get("results")
+        if isinstance(results, list):
+            matched = sum(
+                1
+                for item in results
+                if isinstance(item, dict)
+                and (bool(item.get("matched")) or bool(item.get("exactMatch")) or bool(item.get("candidates")))
+            )
+            return f"已解析 {len(results)} 个名称（匹配 {matched} 项）"
+
+    if tool_name == "meal_plan.read_existing":
+        count = _list_len(output, "items", "plans", "mealPlans")
+        if count is not None:
+            return f"已读取现有餐食计划 {count} 条"
+
+    if tool_name == "shopping_list.read_open":
+        count = _list_len(output, "items", "openItems")
+        if count is not None:
+            return f"已读取当前待买清单 {count} 项"
+
+    if tool_name == "workspace.read_tape_entry":
+        seq = output.get("tapeSeq")
+        if isinstance(seq, int):
+            return f"已回读执行记录 #{seq}"
+
+    if tool_name == "plan.update":
+        plan = output.get("plan") if isinstance(output.get("plan"), dict) else {}
+        completed = plan.get("completedCount")
+        total = plan.get("totalCount")
+        if isinstance(completed, int) and isinstance(total, int) and total > 0:
+            return f"已更新任务进度（已完成 {completed}/{total} 步）"
+
+    if side_effect == "draft":
+        return f"生成「{display_name}」"
+    return f"调用「{display_name}」"

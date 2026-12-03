@@ -5,12 +5,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.domain import AIMessage, AITaskDraft
+from app.ai.workflows.conversation_summary import validated_conversation_summary
+from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
 from app.services.ai_operations.status import (
     DRAFT_PENDING_CONFIRMATION,
+    DRAFT_PENDING_RETRY,
     draft_status_values,
     normalize_draft_status,
 )
+
+DEFAULT_RECENT_VERBATIM_WINDOW = 16
 
 
 def _message_attachment_summaries(message: AIMessage) -> list[dict[str, Any]]:
@@ -41,36 +45,69 @@ def build_planner_conversation(
     conversation_id: str,
     quick_task: str | None = None,
     pending_user_message: str | None = None,
-    limit: int = 12,
+    recent_window: int = DEFAULT_RECENT_VERBATIM_WINDOW,
+    compacted_through_position: int | None = None,
 ) -> list[dict[str, Any]]:
+    """Load the active verbatim window after the compacted summary boundary plus all pending drafts/approvals."""
+    if compacted_through_position is None:
+        conversation = db.scalar(
+            select(AIConversation).where(
+                AIConversation.id == conversation_id,
+                AIConversation.family_id == family_id,
+            )
+        )
+        summary = validated_conversation_summary(conversation)
+        cutoff_position = int(summary["lastCompactedTimelinePosition"]) if summary else 0
+    else:
+        cutoff_position = max(0, int(compacted_through_position))
+
+    window_size = max(1, int(recent_window))
+    query = select(AIMessage).where(
+        AIMessage.family_id == family_id,
+        AIMessage.conversation_id == conversation_id,
+    )
+    if cutoff_position > 0:
+        query = query.where(AIMessage.timeline_position > cutoff_position)
+
+    # Load uncompacted tail bounded by `recent_window` (replaces legacy hard `limit=12`).
     recent = list(
         db.scalars(
-            select(AIMessage)
-            .where(
-                AIMessage.family_id == family_id,
-                AIMessage.conversation_id == conversation_id,
-            )
-            # The canonical conversation sequence is the only ordering fact.
-            # Zero-position rows are invalid for the active protocol and are
-            # kept deterministic by id only until they are removed.
-            .order_by(
+            query.order_by(
                 AIMessage.timeline_position.desc(),
                 AIMessage.id.desc(),
-            )
-            .limit(limit)
+            ).limit(window_size)
         )
+    )
+    pending_draft_statuses = (
+        *draft_status_values(DRAFT_PENDING_CONFIRMATION),
+        *draft_status_values(DRAFT_PENDING_RETRY),
     )
     pending_drafts = list(
         db.scalars(
             select(AITaskDraft).where(
                 AITaskDraft.family_id == family_id,
                 AITaskDraft.conversation_id == conversation_id,
-                AITaskDraft.status.in_(draft_status_values(DRAFT_PENDING_CONFIRMATION)),
+                AITaskDraft.status.in_(pending_draft_statuses),
             )
         )
     )
+    pending_approval_msg_ids = {
+        str(mid)
+        for mid in db.scalars(
+            select(AIApprovalRequest.message_id).where(
+                AIApprovalRequest.family_id == family_id,
+                AIApprovalRequest.conversation_id == conversation_id,
+                AIApprovalRequest.message_id.is_not(None),
+                AIApprovalRequest.status == "pending",
+            )
+        )
+        if mid
+    }
     message_ids = {message.id for message in recent}
-    required_message_ids = {draft.message_id for draft in pending_drafts if draft.message_id and draft.message_id not in message_ids}
+    required_message_ids = (
+        {draft.message_id for draft in pending_drafts if draft.message_id}
+        | pending_approval_msg_ids
+    ) - message_ids
     if required_message_ids:
         recent.extend(
             db.scalars(
@@ -94,19 +131,21 @@ def build_planner_conversation(
     drafts_by_message: dict[str, list[AITaskDraft]] = {}
     for draft in drafts:
         if draft.message_id:
-            if draft.message_id not in drafts_by_message:
-                drafts_by_message[draft.message_id] = []
-            drafts_by_message[draft.message_id].append(draft)
-    timeline: list[dict[str, Any]] = []
-    for message in sorted(
+            drafts_by_message.setdefault(draft.message_id, []).append(draft)
+
+    ordered_messages = sorted(
         recent,
         key=lambda item: (
             (int(item.timeline_position) if int(item.timeline_position or 0) > 0 else 0),
             item.id,
         ),
-    ):
+    )
+    latest_message = ordered_messages[-1] if ordered_messages else None
+
+    timeline: list[dict[str, Any]] = []
+    for message in ordered_messages:
         metadata = dict(message.message_metadata or {})
-        if quick_task and message.role == "user" and message is recent[0]:
+        if quick_task and message.role == "user" and message is latest_message:
             metadata["quickTask"] = quick_task
         persisted_artifacts = [artifact for artifact in metadata.get("artifacts") or [] if isinstance(artifact, dict)]
         timeline.append(

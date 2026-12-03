@@ -452,6 +452,27 @@ class WorkspaceOrchestratorAgent:
                     with gateway_lock:
                         reserved_parallel_reads = 0
 
+                def _on_steer_consumed(_step_idx: int, consumed_steers: list[dict]) -> None:
+                    if not consumed_steers:
+                        return
+                    count = len(consumed_steers)
+                    msg = (
+                        "已接收运行中补充指令，正在调整当前方案"
+                        if count == 1
+                        else f"已接收 {count} 条运行中补充指令，正在调整当前方案"
+                    )
+                    context.emit_progress(
+                        "steer",
+                        "run.steer_consumed",
+                        msg,
+                        status="completed",
+                    )
+                    if context.db.in_transaction():
+                        if context.db.new or context.db.dirty or context.db.deleted:
+                            context.db.commit()
+                        elif not static_sqlite:
+                            context.db.rollback()
+
                 def _short_tx_dispatch_guard() -> None:
                     if is_run_cancellation_signaled(context.run_id):
                         raise AIExecutionCancelled("AI run was cancelled")
@@ -534,6 +555,7 @@ class WorkspaceOrchestratorAgent:
                     usage_attribution=usage_attr,
                     on_after_tx_c=_on_after_tx_c,
                     on_parallel_chunk_done=_record_parallel_results,
+                    on_steer_consumed=_on_steer_consumed,
                 )
                 loop_result: AgentLoopResult = loop_engine.run()
                 if loop_result.status == "cancelled":

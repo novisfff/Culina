@@ -6,6 +6,7 @@ from typing import Any
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
+from app.core.utils import utcnow
 
 
 def skill_inject_request_schema(
@@ -119,6 +120,99 @@ def skill_inject_placeholder(context: ToolContext, payload: dict[str, Any]) -> d
     return {"injectedSkills": [], "alreadyInjected": [], "availableTools": []}
 
 
+PLAN_PROGRESS_STEP_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["id", "label", "status"],
+    "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "label": {"type": "string", "minLength": 1, "maxLength": 160},
+        "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "skipped"]},
+        "detail": {"type": ["string", "null"], "maxLength": 240},
+    },
+}
+PLAN_UPDATE_REQUEST_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["steps"],
+    "properties": {
+        "title": {"type": ["string", "null"], "maxLength": 120},
+        "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": PLAN_PROGRESS_STEP_SCHEMA,
+        },
+    },
+}
+PLAN_UPDATE_RESULT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["partId", "plan"],
+    "properties": {
+        "partId": {"type": "string"},
+        "plan": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["title", "steps", "completedCount", "totalCount", "updatedAt"],
+            "properties": {
+                "title": {"type": "string"},
+                "steps": {"type": "array", "items": PLAN_PROGRESS_STEP_SCHEMA},
+                "completedCount": {"type": "integer"},
+                "totalCount": {"type": "integer"},
+                "updatedAt": {"type": "string"},
+            },
+        },
+    },
+}
+
+
+def plan_update(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    raw_steps = payload.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        raise ValueError("plan.update 需要至少 1 个步骤")
+    normalized_steps: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, raw in enumerate(raw_steps[:12], start=1):
+        if not isinstance(raw, dict):
+            continue
+        step_id = str(raw.get("id") or f"step-{index}").strip()[:64]
+        if not step_id or step_id in seen_ids:
+            step_id = f"step-{index}"
+        seen_ids.add(step_id)
+        label = str(raw.get("label") or "").strip()[:160]
+        if not label:
+            raise ValueError(f"计划步骤 {step_id} 缺少 label")
+        status = str(raw.get("status") or "pending").strip()
+        if status not in {"pending", "in_progress", "completed", "skipped"}:
+            status = "pending"
+        detail_raw = raw.get("detail")
+        detail = str(detail_raw).strip()[:240] if detail_raw is not None and str(detail_raw).strip() else None
+        normalized_steps.append(
+            {
+                "id": step_id,
+                "label": label,
+                "status": status,
+                "detail": detail,
+            }
+        )
+    if not normalized_steps:
+        raise ValueError("plan.update 需要至少 1 个有效步骤")
+    completed_count = sum(1 for item in normalized_steps if item["status"] == "completed")
+    title = str(payload.get("title") or "").strip()[:120]
+    plan_payload = {
+        "title": title,
+        "steps": normalized_steps,
+        "completedCount": completed_count,
+        "totalCount": len(normalized_steps),
+        "updatedAt": utcnow().isoformat(),
+    }
+    return {
+        "partId": f"plan:{context.run_id}" if context.run_id else "plan:active",
+        "plan": plan_payload,
+    }
+
+
 def register_intent_tools(registry: ToolRegistry) -> None:
     register_tool(
         registry,
@@ -147,4 +241,18 @@ def register_intent_tools(registry: ToolRegistry) -> None:
         handler=human_request_input,
         input_schema=HUMAN_INPUT_REQUEST_SCHEMA,
         output_schema=HUMAN_INPUT_RESULT_SCHEMA,
+    )
+    register_tool(
+        registry,
+        name="plan.update",
+        display_name="更新任务进度清单",
+        description=(
+            "用于 4 步以上的复杂多阶段任务，向用户呈现并原位更新结构化进度清单。"
+            "每一步必须对应可核实的进展状态，不用于简单单步查询。"
+        ),
+        side_effect="control",
+        concurrency_mode="serial_stateful",
+        handler=plan_update,
+        input_schema=PLAN_UPDATE_REQUEST_SCHEMA,
+        output_schema=PLAN_UPDATE_RESULT_SCHEMA,
     )

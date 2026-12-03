@@ -52,6 +52,8 @@ from app.schemas.ai import (
     AIRunLLMExchangeDTO,
     AIRunLLMExchangeResponse,
     AIRunCancellationResponse,
+    AIRunSteerRequest,
+    AIRunSteerResponse,
     AIStatusResponse,
     AIRunEventDTO,
     AIRunTraceResponse,
@@ -278,7 +280,9 @@ def update_ai_conversation_visibility(
     active = find_active_conversation_run(db, family_id=membership.family_id, conversation_id=conversation.id)
     if active is not None and active.status in {"pending", "running", "cancelling"}:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="会话正在生成回复，请先等待完成或取消当前任务")
-    conversation.visibility = payload.visibility
+    if conversation.visibility != payload.visibility:
+        conversation.visibility = payload.visibility
+        conversation.compacted_summary_json = None
     commit_session(db)
     set_ai_client_aware_headers(response)
     return project_ai_conversation(
@@ -1166,6 +1170,50 @@ def cancel_ai_run(
         else status.HTTP_200_OK
     )
     return result
+
+
+@router.post("/api/ai/runs/{run_id}/steer", response_model=AIRunSteerResponse)
+def steer_ai_run(
+    run_id: str,
+    payload: AIRunSteerRequest,
+    response: Response,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict:
+    user, membership = auth
+    try:
+        result = AIApplicationService(db).enqueue_run_steer(
+            family_id=membership.family_id,
+            user_id=user.id,
+            run_id=run_id,
+            content=payload.content,
+            client_message_id=payload.client_message_id,
+        )
+        if result.get("outcome") != "run_not_steerable":
+            commit_session(db)
+        else:
+            db.rollback()
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AIConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if result.get("outcome") == "run_not_steerable":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "run_not_steerable",
+                "run_status": str(result.get("run_status") or ""),
+                "recovery_hint": "refresh",
+            },
+        )
+    response.status_code = int(result.get("http_status") or status.HTTP_202_ACCEPTED)
+    return {
+        "outcome": result["outcome"],
+        "steer": result["steer"],
+        "run": result["run"],
+    }
 
 
 @router.get("/api/ai/runs/{run_id}/cancellation", response_model=AIRunCancellationResponse)

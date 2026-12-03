@@ -6,6 +6,7 @@ from typing import Any
 from app.ai.errors import AIExecutionCancelled, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext, ToolResult, ToolSideEffect, timed_call
+from app.ai.tools.progress_facts import verifiable_tool_progress_message
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.validation import validate_json_value
 from app.core.utils import create_id, utcnow
@@ -192,7 +193,13 @@ class ToolExecutor:
         self.results.append(result)
         self._emit_tool_progress(
             definition.name,
-            self._tool_message(definition.display_name, definition.side_effect, result.status),
+            verifiable_tool_progress_message(
+                tool_name=definition.name,
+                display_name=definition.display_name,
+                side_effect=definition.side_effect,
+                status=result.status,
+                output=result.output,
+            ),
             result.status,
             event_id=progress_event_id,
         )

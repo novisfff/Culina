@@ -68,6 +68,7 @@ from app.services.ai_operations.run_cancellation import (
     record_run_cancellation_request,
     serialize_run_cancellation_result,
 )
+from app.services.ai_operations.run_steer import enqueue_run_steer as enqueue_run_steer_message
 from app.ai.draft_contracts import DraftContractCapabilities
 from app.services.ai_client_projection import project_ai_approval, require_viewer_contract
 from app.services.model_usage.types import UsageAttribution
@@ -555,6 +556,24 @@ class AIApplicationService:
                 user_id=user_id,
                 run_id=run_id,
             )
+        )
+
+    def enqueue_run_steer(
+        self,
+        *,
+        family_id: str,
+        user_id: str,
+        run_id: str,
+        content: str,
+        client_message_id: str,
+    ) -> dict[str, Any]:
+        return enqueue_run_steer_message(
+            self.db,
+            family_id=family_id,
+            user_id=user_id,
+            run_id=run_id,
+            content=content,
+            client_message_id=client_message_id,
         )
 
     def retry_run(

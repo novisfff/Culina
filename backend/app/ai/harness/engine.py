@@ -40,10 +40,12 @@ from app.ai.harness.dispatcher import (
 from app.ai.harness.tape import (
     TapeEntrySnapshot,
     append_tape_entry,
+    compute_offload_watermark,
     find_existing_side_effect_receipt,
     find_unmatched_assistant_tool_calls,
     load_run_tape_snapshots,
     project_tape_to_messages,
+    summarize_tool_result,
 )
 from app.ai.runtime.family_transport import closing_provider_stream
 from app.ai.runtime.messages import offload_historical_image_blocks
@@ -70,6 +72,7 @@ from app.models.domain import AIAgentRun, AIRunExecutionLease
 from app.services.ai_contracts.status import is_draft_pending
 from app.services.ai_operations.execution_lease import ExecutionFence, ExecutionLease, ExecutionLeaseLost
 from app.services.ai_operations.run_cancellation import cancellation_wins
+from app.services.ai_operations.run_steer import has_queued_steers, list_queued_steers_for_update
 from app.services.model_usage.errors import ModelUsageError
 from app.services.model_usage.types import UsageAttribution
 
@@ -145,6 +148,7 @@ class AgentLoopEngine:
         on_after_tx_b: Callable[[int, list[dict[str, Any]]], None] | None = None,
         on_after_tx_c: Callable[[int, list[ToolDispatchResult]], None] | None = None,
         on_parallel_chunk_done: Callable[[list[ToolDispatchResult]], None] | None = None,
+        on_steer_consumed: Callable[[int, list[dict[str, Any]]], None] | None = None,
     ) -> None:
         if lease.family_id != family_id or lease.run_id != run_id:
             raise ValueError(
@@ -178,6 +182,7 @@ class AgentLoopEngine:
         self.on_after_tx_b = on_after_tx_b
         self.on_after_tx_c = on_after_tx_c
         self.on_parallel_chunk_done = on_parallel_chunk_done
+        self.on_steer_consumed = on_steer_consumed
 
     def run(self) -> AgentLoopResult:
         is_responses = self.provider.capabilities.protocol == "openai_responses"
@@ -226,6 +231,10 @@ class AgentLoopEngine:
             has_tape_entries: bool = tx_a["has_tape_entries"]
             used_call_ids: set[str] = tx_a["used_call_ids"]
             next_synthetic_seq: int = tx_a["next_synthetic_seq"]
+            consumed_steers: list[dict[str, Any]] = tx_a.get("consumed_steers") or []
+
+            if consumed_steers and self.on_steer_consumed is not None:
+                self.on_steer_consumed(step_index, consumed_steers)
 
             if self.on_after_tx_a is not None:
                 self.on_after_tx_a(step_index)
@@ -383,7 +392,7 @@ class AgentLoopEngine:
             persisted_calls = [] if finalization_rejected else resolved_calls
 
             # --- Transaction B: PersistAssistant (MUST commit BEFORE tool dispatch!) ---
-            tx_b_cancelled, execution_state = self._tx_b_persist_assistant(
+            tx_b_cancelled, execution_state, pending_steer_after_turn = self._tx_b_persist_assistant(
                 step_index=step_index,
                 turn_result=turn_result,
                 resolved_calls=persisted_calls,
@@ -414,6 +423,8 @@ class AgentLoopEngine:
                     no_progress_interventions=int(execution_state.get("noProgressInterventions") or 0),
                 )
             if not resolved_calls:
+                if pending_steer_after_turn and step_index < self.hard_step_limit:
+                    continue
                 final_text = "".join(text_parts).strip() or turn_result.text.strip() or None
                 return AgentLoopResult(
                     status="completed",
@@ -658,7 +669,11 @@ class AgentLoopEngine:
                     if last_entry.entry_type == "assistant_turn":
                         raw_calls = last_entry.content_json.get("toolCalls")
                         last_text = str(last_entry.content_json.get("text") or "").strip()
-                        if (not isinstance(raw_calls, list) or not raw_calls) and last_text:
+                        if (
+                            (not isinstance(raw_calls, list) or not raw_calls)
+                            and last_text
+                            and not has_queued_steers(db, family_id=self.family_id, run_id=self.run_id)
+                        ):
                             # Combine all persisted assistant_turn text segments for full parity.
                             all_text = "".join(
                                 str(e.content_json.get("text") or "")
@@ -741,6 +756,41 @@ class AgentLoopEngine:
                 execution_state.pop("pendingApproval", None)
                 execution_state.pop("pendingHumanInput", None)
                 run.execution_state = execution_state
+
+                # Atomically claim any queued mid-run steer instructions into Tape (Spec §4.1 & §6.4).
+                consumed_steers: list[dict[str, Any]] = []
+                queued_steers = list_queued_steers_for_update(
+                    db,
+                    family_id=self.family_id,
+                    run_id=self.run_id,
+                )
+                for steer in queued_steers:
+                    steer_entry = append_tape_entry(
+                        db,
+                        family_id=self.family_id,
+                        run_id=self.run_id,
+                        conversation_id=self.conversation_id,
+                        step_index=next_step,
+                        entry_type="steer_input",
+                        role="user",
+                        content_json={
+                            "steerId": steer.id,
+                            "clientMessageId": steer.client_message_id,
+                            "userId": steer.user_id,
+                            "text": f"[运行中补充指令] {steer.content}",
+                        },
+                    )
+                    steer.status = "consumed"
+                    steer.consumed_at_step = next_step
+                    steer.consumed_tape_seq = int(steer_entry.seq)
+                    consumed_steers.append(
+                        {
+                            "id": steer.id,
+                            "content": steer.content,
+                            "tapeSeq": int(steer_entry.seq),
+                        }
+                    )
+
                 db.execute(
                     update(AIRunExecutionLease)
                     .where(
@@ -752,7 +802,19 @@ class AgentLoopEngine:
                     .values(provider_started=True)
                 )
                 tape_snapshots = load_run_tape_snapshots(db, family_id=self.family_id, run_id=self.run_id)
-                tape_messages = project_tape_to_messages(tape_snapshots)
+                prev_offload_step = int(execution_state.get("offloadedThroughStep") or 0)
+                next_offload_step = compute_offload_watermark(
+                    tape_snapshots,
+                    current_step_index=next_step,
+                    previous_offload_through_step=prev_offload_step,
+                )
+                if next_offload_step != prev_offload_step:
+                    execution_state["offloadedThroughStep"] = next_offload_step
+                    run.execution_state = execution_state
+                tape_messages = project_tape_to_messages(
+                    tape_snapshots,
+                    offload_through_step=next_offload_step,
+                )
                 has_tape_entries = bool(tape_snapshots)
                 used_call_ids = {
                     str(entry.tool_call_id)
@@ -775,6 +837,7 @@ class AgentLoopEngine:
                     "has_tape_entries": has_tape_entries,
                     "used_call_ids": used_call_ids,
                     "next_synthetic_seq": next_synthetic_seq,
+                    "consumed_steers": consumed_steers,
                 }
             finally:
                 fence.remove()
@@ -808,7 +871,7 @@ class AgentLoopEngine:
         next_synthetic_seq: int,
         execution_state: dict[str, Any],
         terminal_error_code: str | None = None,
-    ) -> tuple[bool, dict[str, Any]]:
+    ) -> tuple[bool, dict[str, Any], bool]:
         with self.session_factory() as db:
             fence = ExecutionFence(db, self.lease)
             fence.install()
@@ -837,7 +900,7 @@ class AgentLoopEngine:
                         .values(provider_started=False)
                     )
                     db.commit()
-                    return True, fresh_state
+                    return True, fresh_state, False
                 append_tape_entry(
                     db,
                     family_id=self.family_id,
@@ -869,8 +932,13 @@ class AgentLoopEngine:
                 if terminal_error_code:
                     fresh_state["terminalErrorCode"] = terminal_error_code
                 run.execution_state = fresh_state
+                pending_steer = (
+                    not resolved_calls
+                    and not terminal_error_code
+                    and has_queued_steers(db, family_id=self.family_id, run_id=self.run_id)
+                )
                 db.commit()
-                return False, fresh_state
+                return False, fresh_state, pending_steer
             finally:
                 fence.remove()
 
@@ -1129,6 +1197,11 @@ class AgentLoopEngine:
                 updated_state = dict(run.execution_state or {}) if run is not None else dict(execution_state)
                 for result in ordered_results:
                     entry_type = "skill_injection" if result.name == "skill.inject" else "tool_result"
+                    summary_text = (
+                        summarize_tool_result(result.name, result.output)
+                        if result.is_offloadable
+                        else None
+                    )
                     append_tape_entry(
                         db,
                         family_id=self.family_id,
@@ -1146,8 +1219,16 @@ class AgentLoopEngine:
                             "errorCode": result.error_code,
                             "durationMs": result.duration_ms,
                         },
+                        summary_text=summary_text,
                         is_offloadable=result.is_offloadable,
                     )
+                    if (
+                        result.name == "plan.update"
+                        and result.status == "completed"
+                        and isinstance(result.output, dict)
+                        and isinstance(result.output.get("plan"), dict)
+                    ):
+                        updated_state["planState"] = dict(result.output["plan"])
                     if result.status in synthetic_statuses:
                         continue
                     executed_count += 1

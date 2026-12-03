@@ -388,6 +388,25 @@ class ContextAssembler:
                 compacted_history = compacted_history[:-1]
 
         messages: list[dict[str, Any]] = []
+        summary = context.conversation_summary if isinstance(context.conversation_summary, dict) else None
+        summary_text = str(summary.get("summaryText") or "").strip() if summary else ""
+        if summary_text:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "<conversation_summary>\n"
+                        f"{summary_text}\n"
+                        "</conversation_summary>"
+                    ),
+                }
+            )
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "已了解此前对话要点，我会结合最新家庭上下文继续协助。",
+                }
+            )
         for entry in compacted_history:
             role = "assistant" if entry.get("role") == "assistant" else "user"
             rendered = _format_history_entry_content(entry, include_artifacts=include_artifacts)

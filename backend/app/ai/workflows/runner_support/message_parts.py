@@ -157,6 +157,14 @@ def human_input_request_message_part(*, part_id: str, request: dict[str, Any]) -
     }
 
 
+def plan_progress_message_part(*, run_id: str, plan: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": f"plan:{run_id}",
+        "type": "plan_progress",
+        "plan": dict(plan),
+    }
+
+
 def text_message_part(*, part_id: str, text: str) -> dict[str, Any]:
     return {"id": part_id, "type": "text", "text": text}
 

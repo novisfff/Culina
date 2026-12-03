@@ -609,7 +609,7 @@ def test_prompt_cache_key_stable_across_turns_and_tool_prefix_strategy_compariso
 
     comparison = compare_tool_prefix_strategies()
     assert comparison["defaultStrategy"] == "per_skill_lazy_canonical"
-    assert comparison["baseOnly"]["toolCount"] == 3
+    assert comparison["baseOnly"]["toolCount"] == 5
     assert comparison["baseOnly"]["schemaChars"] < comparison["allStatic"]["schemaChars"]
     assert comparison["coldStartSavingsPct"] > 80.0
     assert comparison["singleSkillAvgSavingsPct"] > 40.0

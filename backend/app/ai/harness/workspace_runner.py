@@ -39,6 +39,7 @@ from app.ai.harness.workspace_state import (
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.skills import SkillResult, build_workspace_skill_registry
+from app.ai.workflows.conversation_summary import maybe_compact_conversation_history
 from app.ai.workflows.conversations import require_conversation
 from app.ai.workflows.orchestrator.profiles import (
     ORCHESTRATOR_PROFILE_REGISTRY,
@@ -497,6 +498,8 @@ class WorkspaceHarnessRunner:
 
                     patch = self._run_transactional_node(_run_finalize, state)  # type: ignore[arg-type]
                     state = {**state, **patch}
+                    if patch.get("status") == COMPLETED and state.get("quick_task") != "cooking_assistant":
+                        self._maybe_compact_conversation_after_finalize(state)  # type: ignore[arg-type]
                     yield ("updates", {"finalize": patch})
                     return
 
@@ -1973,6 +1976,33 @@ class WorkspaceHarnessRunner:
 
     def _finalize(self, state: WorkspaceRunState) -> dict[str, Any]:
         return self.run_finalizer.finalize(state)
+
+    def _maybe_compact_conversation_after_finalize(self, state: WorkspaceRunState) -> None:
+        family_id = str(state.get("family_id") or "")
+        conversation_id = str(state.get("conversation_id") or "")
+        if not family_id or not conversation_id:
+            return
+        try:
+            compacted = maybe_compact_conversation_history(
+                self.db,
+                family_id=family_id,
+                conversation_id=conversation_id,
+                provider_factory=getattr(self.service, "provider_factory", None),
+                allow_primary_fallback=False,
+            )
+            if compacted is not None:
+                self.db.commit()
+            elif self.db.in_transaction():
+                self.db.rollback()
+        except Exception:
+            if self.db.in_transaction():
+                self.db.rollback()
+            logger.warning(
+                "Cross-turn conversation summary compaction skipped after finalize conversation_id=%s family_id=%s",
+                conversation_id,
+                family_id,
+                exc_info=True,
+            )
 
     def _route_after_orchestrator(self, state: WorkspaceRunState) -> str:
         if state.get("status") == RUNNING:

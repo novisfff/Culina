@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
+from app.ai.workflows.conversation_summary import validated_conversation_summary
 from app.ai.workflows.runner_support.attachments import provider_images_for_attachments
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.utils import create_id
@@ -33,6 +34,7 @@ class OrchestratorExecutionContext:
     stream_writer: Any
     tool_executor: ToolExecutor
     timeline: list[dict[str, Any]]
+    conversation_summary: dict[str, Any] | None
     current_run_artifacts: list[dict[str, Any]]
     current_message_attachments: list[dict[str, Any]]
     current_message_images: list[Any]
@@ -72,6 +74,7 @@ class OrchestratorContextBuilder:
     ) -> OrchestratorExecutionContext:
         runner = self.runner
         conversation = runner.db.get(AIConversation, state["conversation_id"])
+        conversation_summary = validated_conversation_summary(conversation)
         conversation_context = dict(conversation.context or {}) if conversation is not None else {}
         task_state = conversation_context.get("taskState") if isinstance(conversation_context.get("taskState"), dict) else {}
         stream_writer = runner._persistent_progress_writer(runner._optional_stream_writer(), state)
@@ -97,6 +100,11 @@ class OrchestratorContextBuilder:
             family_id=state["family_id"],
             conversation_id=state["conversation_id"],
             quick_task=state.get("quick_task"),
+            compacted_through_position=(
+                int(conversation_summary["lastCompactedTimelinePosition"])
+                if conversation_summary is not None
+                else 0
+            ),
         )
         current_run_artifacts = list(state.get("run_artifacts") or [])
         last_human_input_result = self._last_human_input_result(
@@ -119,6 +127,7 @@ class OrchestratorContextBuilder:
             stream_writer=stream_writer,
             tool_executor=tool_executor,
             timeline=timeline,
+            conversation_summary=conversation_summary,
             current_run_artifacts=current_run_artifacts,
             current_message_attachments=current_message_attachments,
             current_message_images=current_message_images,

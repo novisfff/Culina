@@ -1,0 +1,553 @@
+"""PR-H2-01 tests: migration p8d9e0f1a2b3, verifiable progress, plan.update, and mid-run steering queue."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from typing import Any
+
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.exc import IntegrityError
+
+from app.ai.harness.engine import AgentLoopEngine
+from app.ai.runtime.single_turn import (
+    ModelStreamEvent,
+    SingleTurnModelProvider,
+    SingleTurnRequest,
+    SingleTurnResult,
+    SingleTurnToolCall,
+)
+from app.ai.tools.progress_facts import verifiable_tool_progress_message
+from app.ai.tools.registry import build_workspace_tool_registry
+from app.core.enums import AiMode, AIConversationVisibility, MembershipStatus, UserRole
+from app.models.domain import (
+    AIAgentRun,
+    AIConversation,
+    AIMessage,
+    AIRunEvent,
+    AIRunSteerMessage,
+    AIRunTapeEntry,
+    Family,
+    Membership,
+    User,
+)
+from app.services.ai_operations.conversation_cleanup import purge_ai_conversation_user_data
+from app.services.ai_operations.execution_lease import claim_execution, release_execution
+from app.services.ai_operations.observability_retention import prune_expired_ai_observability
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run, enqueue_run_steer
+
+from ._support import AIAgentInfraTestCase, patch_ai_workspace_provider
+
+
+class _ScriptedSingleTurn(SingleTurnModelProvider):
+    def __init__(self, turns: list[list[ModelStreamEvent]]) -> None:
+        super().__init__(model_name="h2-01-steer-model")
+        self._turns = turns
+        self.calls: list[SingleTurnRequest] = []
+
+    def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
+        idx = len(self.calls)
+        self.calls.append(request)
+        if idx >= len(self._turns):
+            yield ModelStreamEvent(kind="text_delta", text="已按调整完成。")
+            yield ModelStreamEvent(
+                kind="turn_completed",
+                result=SingleTurnResult(text="已按调整完成。", reported_model=self.model_name),
+            )
+            return
+        yield from self._turns[idx]
+
+
+def _tool_turn(*calls: tuple[str, str, dict[str, Any]]) -> list[ModelStreamEvent]:
+    return [
+        ModelStreamEvent(
+            kind="turn_completed",
+            result=SingleTurnResult(
+                text="",
+                tool_calls=[
+                    SingleTurnToolCall(id=cid, name=name, model_name=name.replace(".", "__"), args=args)
+                    for cid, name, args in calls
+                ],
+                reported_model="h2-01-steer-model",
+            ),
+        )
+    ]
+
+
+def _text_turn(text: str) -> list[ModelStreamEvent]:
+    return [
+        ModelStreamEvent(kind="text_delta", text=text),
+        ModelStreamEvent(
+            kind="turn_completed",
+            result=SingleTurnResult(text=text, reported_model="h2-01-steer-model"),
+        ),
+    ]
+
+
+class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
+    def test_migration_p8d9e0f1a2b3_roundtrip_constraints_cleanup_and_retention(self) -> None:
+        migration_path = (
+            Path(__file__).resolve().parents[2]
+            / "alembic/versions/p8d9e0f1a2b3_add_conversation_summary_and_steer_messages.py"
+        )
+        spec = spec_from_file_location("h2_01_migration", migration_path)
+        assert spec is not None and spec.loader is not None
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        engine = create_engine("sqlite://")
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("CREATE TABLE families (id VARCHAR(64) PRIMARY KEY)"))
+                conn.execute(text("CREATE TABLE users (id VARCHAR(64) PRIMARY KEY)"))
+                conn.execute(text("CREATE TABLE ai_conversations (id VARCHAR(64) PRIMARY KEY)"))
+                conn.execute(text("CREATE TABLE ai_agent_runs (id VARCHAR(64) PRIMARY KEY)"))
+                conn.execute(text("CREATE TABLE ai_messages (id VARCHAR(64) PRIMARY KEY)"))
+                conn.execute(text("INSERT INTO families (id) VALUES ('f1')"))
+                conn.execute(text("INSERT INTO users (id) VALUES ('u1')"))
+                conn.execute(text("INSERT INTO ai_conversations (id) VALUES ('c1')"))
+                conn.execute(text("INSERT INTO ai_agent_runs (id) VALUES ('r1')"))
+                conn.execute(text("INSERT INTO ai_messages (id) VALUES ('m1')"))
+
+                module.op = Operations(MigrationContext.configure(conn))
+                module.upgrade()
+
+                insp = inspect(conn)
+                conv_cols = {c["name"] for c in insp.get_columns("ai_conversations")}
+                self.assertIn("compacted_summary_json", conv_cols)
+                steer_cols = {c["name"] for c in insp.get_columns("ai_run_steer_messages")}
+                self.assertEqual(
+                    steer_cols,
+                    {
+                        "id",
+                        "family_id",
+                        "run_id",
+                        "conversation_id",
+                        "user_id",
+                        "client_message_id",
+                        "content",
+                        "status",
+                        "consumed_at_step",
+                        "consumed_tape_seq",
+                        "timeline_message_id",
+                        "created_at",
+                    },
+                )
+                steer_indexes = {idx["name"] for idx in insp.get_indexes("ai_run_steer_messages")}
+                self.assertIn("ix_ai_run_steer_messages_run_status_created", steer_indexes)
+
+                now_iso = datetime.now(UTC).isoformat()
+                conn.execute(
+                    text(
+                        "INSERT INTO ai_run_steer_messages "
+                        "(id, family_id, run_id, conversation_id, user_id, client_message_id, content, status, created_at) "
+                        "VALUES ('s1', 'f1', 'r1', 'c1', 'u1', 'cm-1', '周三改两人份', 'queued', :ts)"
+                    ),
+                    {"ts": now_iso},
+                )
+                with self.assertRaises(IntegrityError):
+                    with conn.begin_nested():
+                        conn.execute(
+                            text(
+                                "INSERT INTO ai_run_steer_messages "
+                                "(id, family_id, run_id, conversation_id, user_id, client_message_id, content, status, created_at) "
+                                "VALUES ('s2', 'f1', 'r1', 'c1', 'u1', 'cm-1', '重复提交', 'queued', :ts)"
+                            ),
+                            {"ts": now_iso},
+                        )
+
+                module.downgrade()
+                insp_down = inspect(conn)
+                self.assertNotIn("ai_run_steer_messages", insp_down.get_table_names())
+                self.assertNotIn(
+                    "compacted_summary_json",
+                    {c["name"] for c in insp_down.get_columns("ai_conversations")},
+                )
+
+                module.upgrade()
+                self.assertIn("ai_run_steer_messages", inspect(conn).get_table_names())
+        finally:
+            engine.dispose()
+
+        # Verify cleanup & retention prune terminal steers while preserving active-run steers.
+        with self.SessionLocal() as db:
+            conv = AIConversation(
+                id="conv-steer-ret",
+                family_id=self.family.id,
+                owner_user_id=self.user.id,
+                visibility=AIConversationVisibility.PRIVATE,
+                mode=AiMode.RECOMMENDATION,
+                prompt="retention",
+                response="",
+                compacted_summary_json={"summaryText": "x", "audienceVisibility": "private", "lastCompactedTimelinePosition": 1},
+                created_by=self.user.id,
+            )
+            done_run = AIAgentRun(
+                id="run-steer-done",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_orchestrator",
+                feature_key="ai_workspace_chat",
+                intent="meal_plan",
+                status="completed",
+                model="m",
+                created_by=self.user.id,
+            )
+            live_run = AIAgentRun(
+                id="run-steer-live",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_orchestrator",
+                feature_key="ai_workspace_chat",
+                intent="meal_plan",
+                status="running",
+                model="m",
+                created_by=self.user.id,
+            )
+            old_ts = datetime.now(UTC) - timedelta(days=45)
+            s_done = AIRunSteerMessage(
+                id="steer-old-done",
+                family_id=self.family.id,
+                run_id=done_run.id,
+                conversation_id=conv.id,
+                user_id=self.user.id,
+                client_message_id="cm-ret-1",
+                content="expired done",
+                status="consumed",
+                created_at=old_ts,
+            )
+            s_live = AIRunSteerMessage(
+                id="steer-old-live",
+                family_id=self.family.id,
+                run_id=live_run.id,
+                conversation_id=conv.id,
+                user_id=self.user.id,
+                client_message_id="cm-ret-2",
+                content="active run keep",
+                status="queued",
+                created_at=old_ts,
+            )
+            db.add_all([conv, done_run, live_run, s_done, s_live])
+            db.commit()
+
+            pruned = prune_expired_ai_observability(db, tape_retention_days=14, trace_retention_days=0)
+            self.assertEqual(pruned["steer_messages"], 1)
+            self.assertIsNone(db.get(AIRunSteerMessage, "steer-old-done"))
+            self.assertIsNotNone(db.get(AIRunSteerMessage, "steer-old-live"))
+
+            purge_ai_conversation_user_data(db, family_id=self.family.id, conversation_id=conv.id)
+            db.commit()
+            self.assertIsNone(db.get(AIRunSteerMessage, "steer-old-live"))
+
+    def test_plan_update_replaces_single_part_in_place_and_emits_verifiable_progress(self) -> None:
+        self.assertEqual(
+            verifiable_tool_progress_message(
+                tool_name="kitchen.read_planning_snapshot",
+                display_name="家庭规划快照",
+                side_effect="read",
+                status="completed",
+                output={
+                    "inventory": {"availableItems": [{"id": "1"}, {"id": "2"}], "expiringSoon": [{"id": "1"}]},
+                    "shopping": {"openItems": [{"id": "s1"}]},
+                },
+            ),
+            "已读取家庭规划快照（可用库存 2 项、临期 1 项、待买 1 项）",
+        )
+        self.assertEqual(
+            verifiable_tool_progress_message(
+                tool_name="recipe.batch_preview_cook",
+                display_name="批量试算菜谱",
+                side_effect="read",
+                status="completed",
+                output={"results": [{"recipeId": "r1", "shortages": [{"name": "葱"}]}, {"recipeId": "r2", "shortages": []}]},
+            ),
+            "已核对 2 道菜谱，1 道存在缺料",
+        )
+
+        provider = _ScriptedSingleTurn(
+            [
+                _tool_turn(
+                    (
+                        "call_plan_1",
+                        "plan.update",
+                        {
+                            "title": "五天晚餐规划",
+                            "steps": [
+                                {"id": "s1", "label": "查看家庭库存与临期", "status": "in_progress"},
+                                {"id": "s2", "label": "编排周一至周五晚餐", "status": "pending"},
+                            ],
+                        },
+                    ),
+                ),
+                _tool_turn(
+                    ("call_snap_1", "kitchen.read_planning_snapshot", {}),
+                ),
+                _tool_turn(
+                    (
+                        "call_plan_2",
+                        "plan.update",
+                        {
+                            "title": "五天晚餐规划",
+                            "steps": [
+                                {"id": "s1", "label": "查看家庭库存与临期", "status": "completed"},
+                                {"id": "s2", "label": "编排周一至周五晚餐", "status": "completed", "detail": "已完成 5 顿建议"},
+                            ],
+                        },
+                    ),
+                ),
+                _text_turn("已按家庭库存整理好五天晚餐思路。"),
+            ]
+        )
+
+        with patch_ai_workspace_provider(provider):
+            resp = self.client.post("/api/ai/chat", json={"message": "帮我规划五天晚餐思路"})
+            self.assertEqual(resp.status_code, 200, resp.text)
+            data = resp.json()
+
+        run_id = data["run"]["id"]
+        parts = data["message"]["parts"]
+        plan_parts = [p for p in parts if p.get("type") == "plan_progress"]
+        # Updated in-place: exactly ONE plan_progress part with id = f"plan:{run_id}"!
+        self.assertEqual(len(plan_parts), 1)
+        self.assertEqual(plan_parts[0]["id"], f"plan:{run_id}")
+        self.assertEqual(plan_parts[0]["plan"]["completedCount"], 2)
+        self.assertEqual(plan_parts[0]["plan"]["totalCount"], 2)
+
+        # Verifiable tool progress messages recorded in events
+        event_messages = [e["user_message"] for e in data["events"]]
+        self.assertTrue(any("已读取家庭规划快照" in m for m in event_messages), event_messages)
+        self.assertTrue(any("已更新任务进度（已完成 2/2 步）" in m for m in event_messages), event_messages)
+
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            assert run is not None
+            self.assertEqual((run.execution_state or {}).get("planState", {}).get("completedCount"), 2)
+
+    def test_steer_api_permissions_idempotency_conflict_and_engine_mid_run_and_late_consumption(self) -> None:
+        with self.SessionLocal() as db:
+            conv = AIConversation(
+                id="conv-steer-api",
+                family_id=self.family.id,
+                owner_user_id=self.user.id,
+                visibility=AIConversationVisibility.PRIVATE,
+                mode=AiMode.RECOMMENDATION,
+                prompt="排五天晚餐",
+                response="",
+                created_by=self.user.id,
+            )
+            running_run = AIAgentRun(
+                id="run-steer-api",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_orchestrator",
+                feature_key="ai_workspace_chat",
+                intent="meal_plan",
+                status="running",
+                model="h2-01-steer-model",
+                execution_state={},
+                created_by=self.user.id,
+            )
+            done_run = AIAgentRun(
+                id="run-steer-done-api",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_orchestrator",
+                feature_key="ai_workspace_chat",
+                intent="meal_plan",
+                status="completed",
+                model="h2-01-steer-model",
+                execution_state={},
+                created_by=self.user.id,
+            )
+            # Other member in same family cannot steer PRIVATE conversation
+            other_member_user = User(
+                id="user-steer-other",
+                username="steer_other",
+                display_name="家庭成员乙",
+                avatar_seed="",
+                is_active=True,
+            )
+            other_membership = Membership(
+                id="mem-steer-other",
+                family_id=self.family.id,
+                user_id=other_member_user.id,
+                role=UserRole.MEMBER,
+                status=MembershipStatus.ACTIVE,
+            )
+            db.add_all([conv, running_run, done_run, other_member_user, other_membership])
+            db.commit()
+
+        # 1. Queue steer on running run -> 202 Accepted
+        r1 = self.client.post(
+            "/api/ai/runs/run-steer-api/steer",
+            json={"content": "把周三改成两人份", "clientMessageId": "steer-cm-1"},
+        )
+        self.assertEqual(r1.status_code, 202, r1.text)
+        d1 = r1.json()
+        self.assertEqual(d1["outcome"], "queued")
+        self.assertEqual(d1["steer"]["status"], "queued")
+        self.assertIsNotNone(d1["steer"]["timeline_message_id"])
+
+        # 2. Idempotent replay -> 200 OK already_queued
+        r2 = self.client.post(
+            "/api/ai/runs/run-steer-api/steer",
+            json={"content": "把周三改成两人份", "client_message_id": "steer-cm-1"},
+        )
+        self.assertEqual(r2.status_code, 200, r2.text)
+        self.assertEqual(r2.json()["outcome"], "already_queued")
+        self.assertEqual(r2.json()["steer"]["id"], d1["steer"]["id"])
+
+        # 3. Reusing same client_message_id on another run -> 409 Conflict
+        r_dup = self.client.post(
+            "/api/ai/runs/run-steer-done-api/steer",
+            json={"content": "冲突测试", "client_message_id": "steer-cm-1"},
+        )
+        self.assertEqual(r_dup.status_code, 409)
+
+        # 4. Steering a completed run -> 409 run_not_steerable
+        r_done = self.client.post(
+            "/api/ai/runs/run-steer-done-api/steer",
+            json={"content": "太晚了", "client_message_id": "steer-cm-done"},
+        )
+        self.assertEqual(r_done.status_code, 409)
+        self.assertEqual(r_done.json()["detail"]["code"], "run_not_steerable")
+
+        # 5. Another member cannot steer a PRIVATE conversation -> 404
+        with self.SessionLocal() as db:
+            with self.assertRaises(LookupError):
+                enqueue_run_steer(
+                    db,
+                    family_id=self.family.id,
+                    user_id="user-steer-other",
+                    run_id="run-steer-api",
+                    content="越权改口",
+                    client_message_id="steer-cm-unauth",
+                )
+
+        # 6. End-to-end AgentLoopEngine consumption:
+        #    - Steer #1 (`steer-cm-1`) already queued -> consumed at step 1 Tx A!
+        #    - Steer #2 arrives DURING step 2's final (no-tool) model turn -> Tx B sees pending steer and loops step 3!
+        with self.SessionLocal() as db:
+            lease = claim_execution(db, family_id=self.family.id, run_id="run-steer-api")
+            db.commit()
+
+        inv_def = build_workspace_tool_registry().get("inventory.read_available_items")
+        injected_late_steer = {"done": False}
+        consumed_events: list[tuple[int, list[dict[str, Any]]]] = []
+
+        class _LateSteerProvider(_ScriptedSingleTurn):
+            def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
+                idx = len(self.calls)
+                if idx == 1 and not injected_late_steer["done"]:
+                    injected_late_steer["done"] = True
+                    # Simulate a user posting a late steer WHILE the model is producing its final text turn!
+                    with self_outer.SessionLocal() as sdb:
+                        res = enqueue_run_steer(
+                            sdb,
+                            family_id=self_outer.family.id,
+                            user_id=self_outer.user.id,
+                            run_id="run-steer-api",
+                            content="周五也别放辣椒",
+                            client_message_id="steer-cm-late",
+                        )
+                        assert res["outcome"] == "queued"
+                        sdb.commit()
+                yield from super().stream_turn(request)
+
+        self_outer = self
+        provider = _LateSteerProvider(
+            [
+                _tool_turn(("call_st_1", "inventory.read_available_items", {})),
+                _text_turn("初步安排好了周三两人份方案。"),
+                _text_turn("已补充调整：周三两人份，且周五不放辣椒。"),
+            ]
+        )
+        engine = AgentLoopEngine(
+            session_factory=self.SessionLocal,
+            provider=provider,
+            lease=lease,
+            family_id=self.family.id,
+            run_id="run-steer-api",
+            conversation_id="conv-steer-api",
+            system_prompt_builder=lambda _s: "sys",
+            user_input_builder=lambda _s: "排五天晚餐",
+            tools_provider=lambda _s: [inv_def],
+            tool_handler=lambda _name, _args, _pid=None, _cid=None: {"items": []},
+            on_steer_consumed=lambda step, items: consumed_events.append((step, items)),
+        )
+        try:
+            result = engine.run()
+        finally:
+            with self.SessionLocal() as db:
+                release_execution(db, lease)
+                db.commit()
+
+        self.assertEqual(result.status, "completed")
+        # 3 provider turns: step 1 consumed steer-cm-1, step 2 finished text while steer-cm-late arrived -> step 3 consumed steer-cm-late!
+        self.assertEqual(len(provider.calls), 3)
+        self.assertEqual([step for step, _ in consumed_events], [1, 3])
+        self.assertTrue(
+            any("把周三改成两人份" in str(m.get("content") or "") for m in provider.calls[0].messages)
+        )
+        self.assertTrue(
+            any("周五也别放辣椒" in str(m.get("content") or "") for m in provider.calls[2].messages)
+        )
+
+        # Replay of consumed steer returns 200 already_consumed
+        r_after = self.client.post(
+            "/api/ai/runs/run-steer-api/steer",
+            json={"content": "把周三改成两人份", "client_message_id": "steer-cm-1"},
+        )
+        self.assertEqual(r_after.status_code, 200, r_after.text)
+        self.assertEqual(r_after.json()["outcome"], "already_consumed")
+
+        with self.SessionLocal() as db:
+            steers = list(
+                db.scalars(
+                    select(AIRunSteerMessage)
+                    .where(AIRunSteerMessage.run_id == "run-steer-api")
+                    .order_by(AIRunSteerMessage.created_at.asc())
+                )
+            )
+            self.assertEqual([(s.client_message_id, s.status, s.consumed_at_step) for s in steers], [
+                ("steer-cm-1", "consumed", 1),
+                ("steer-cm-late", "consumed", 3),
+            ])
+            self.assertTrue(all(s.consumed_tape_seq is not None for s in steers))
+            tape_steers = list(
+                db.scalars(
+                    select(AIRunTapeEntry).where(
+                        AIRunTapeEntry.run_id == "run-steer-api",
+                        AIRunTapeEntry.entry_type == "steer_input",
+                    )
+                )
+            )
+            self.assertEqual(len(tape_steers), 2)
+
+            # Drop unconsumed steers on terminal transition
+            extra = AIRunSteerMessage(
+                id="steer-leftover",
+                family_id=self.family.id,
+                run_id="run-steer-api",
+                conversation_id="conv-steer-api",
+                user_id=self.user.id,
+                client_message_id="steer-cm-drop",
+                content="未消费的遗留",
+                status="queued",
+            )
+            db.add(extra)
+            db.commit()
+            dropped_count = drop_unconsumed_steers_for_run(
+                db,
+                family_id=self.family.id,
+                run_id="run-steer-api",
+            )
+            db.commit()
+            self.assertEqual(dropped_count, 1)
+            refreshed_extra = db.get(AIRunSteerMessage, "steer-leftover")
+            assert refreshed_extra is not None
+            self.assertEqual(refreshed_extra.status, "dropped")

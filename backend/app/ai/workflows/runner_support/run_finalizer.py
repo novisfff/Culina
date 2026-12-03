@@ -24,6 +24,7 @@ from app.services.ai_operations.run_cancellation import (
     finalize_run_cancellation,
     lock_run_for_transition,
 )
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 
 if TYPE_CHECKING:
     from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
@@ -123,6 +124,12 @@ class RunFinalizer:
             if not conversation.response:
                 conversation.response = terminal_text
                 conversation.summary = terminal_text[:255]
+        if self._is_terminal_run_status(status):
+            drop_unconsumed_steers_for_run(
+                runner.db,
+                family_id=state["family_id"],
+                run_id=state["run_id"],
+            )
         runner.db.flush()
         logger.info(
             "AI graph finalized run_id=%s conversation_id=%s family_id=%s status=%s run_status=%s conversation_status=%s message_id=%s finalize_ms=%s",

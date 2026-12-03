@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from sqlalchemy import select
@@ -7,7 +8,7 @@ from sqlalchemy import select
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
-from app.models.domain import AIApprovalRequest, AITaskDraft
+from app.models.domain import AIApprovalRequest, AIRunTapeEntry, AITaskDraft
 from app.services.ai_operations.status import normalize_draft_status
 
 
@@ -109,6 +110,83 @@ def _serialize_approval_artifact(approval: AIApprovalRequest) -> dict[str, Any]:
     }
 
 
+WORKSPACE_READ_TAPE_ENTRY_INPUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["seq"],
+    "properties": {
+        "seq": {"type": "integer", "minimum": 1},
+        "maxChars": {"type": ["integer", "null"], "minimum": 200, "maximum": 32000},
+    },
+}
+WORKSPACE_READ_TAPE_ENTRY_OUTPUT = {
+    "type": "object",
+    "additionalProperties": True,
+    "required": ["tapeSeq", "stepIndex", "tool", "truncated", "totalChars"],
+    "properties": {
+        "tapeSeq": {"type": "integer"},
+        "stepIndex": {"type": "integer"},
+        "tool": {"type": ["string", "null"]},
+        "summary": {"type": ["string", "null"]},
+        "output": {},
+        "outputExcerpt": {"type": ["string", "null"]},
+        "truncated": {"type": "boolean"},
+        "totalChars": {"type": "integer"},
+    },
+}
+
+
+def workspace_read_tape_entry(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    raw_seq = payload.get("seq")
+    if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or raw_seq < 1:
+        raise ValueError("tape seq 必须是大于 0 的整数")
+    raw_max_chars = payload.get("maxChars")
+    max_chars = 16000
+    if raw_max_chars is not None:
+        if isinstance(raw_max_chars, bool) or not isinstance(raw_max_chars, int):
+            raise ValueError("maxChars 必须是整数")
+        max_chars = max(200, min(32000, raw_max_chars))
+    if not context.run_id:
+        raise ValueError("当前上下文缺少运行任务 ID，无法回读执行记录")
+
+    entry = context.db.scalar(
+        select(AIRunTapeEntry).where(
+            AIRunTapeEntry.family_id == context.family_id,
+            AIRunTapeEntry.run_id == context.run_id,
+            AIRunTapeEntry.seq == raw_seq,
+        )
+    )
+    if entry is None:
+        raise ValueError(f"当前运行任务中不存在序号为 {raw_seq} 的执行记录")
+    if entry.entry_type != "tool_result":
+        raise ValueError("仅允许回读只读工具结果记录")
+
+    content = entry.content_json if isinstance(entry.content_json, dict) else {}
+    output = content.get("output")
+    serialized = json.dumps(output, ensure_ascii=False, default=str)
+    total_chars = len(serialized)
+    if total_chars > max_chars:
+        return {
+            "tapeSeq": int(entry.seq),
+            "stepIndex": int(entry.step_index),
+            "tool": entry.tool_name,
+            "summary": entry.summary_text,
+            "output": None,
+            "outputExcerpt": serialized[:max_chars],
+            "truncated": True,
+            "totalChars": total_chars,
+        }
+    return {
+        "tapeSeq": int(entry.seq),
+        "stepIndex": int(entry.step_index),
+        "tool": entry.tool_name,
+        "summary": entry.summary_text,
+        "output": output,
+        "truncated": False,
+        "totalChars": total_chars,
+    }
+
+
 def register_workspace_tools(registry: ToolRegistry) -> None:
     register_tool(
         registry,
@@ -124,4 +202,18 @@ def register_workspace_tools(registry: ToolRegistry) -> None:
         output_schema=WORKSPACE_READ_ARTIFACT_OUTPUT,
         requires_followup=True,
         followup_hint="读取历史 artifact 后必须说明可复用内容、请求补充信息，或继续生成/调整草稿。",
+    )
+    register_tool(
+        registry,
+        name="workspace.read_tape_entry",
+        display_name="回读已卸载的工具结果",
+        description=(
+            "按 tapeSeq 回读当前运行任务中因大体积已被卸载折叠的原始只读工具输出。"
+            "仅当上下文中出现 `_offloaded: true` 指针且需要查阅完整原始明细时调用。"
+        ),
+        side_effect="read",
+        concurrency_mode="parallel_safe",
+        handler=workspace_read_tape_entry,
+        input_schema=WORKSPACE_READ_TAPE_ENTRY_INPUT,
+        output_schema=WORKSPACE_READ_TAPE_ENTRY_OUTPUT,
     )
