@@ -722,54 +722,6 @@
     height: 24px;
   }
 
-  .recipe-card {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .recipe-cover {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .recipe-search-row,
-  .recipe-cook-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .recipe-detail-metric-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .recipe-detail-metric-row span {
-    min-height: 64px;
-  }
-
-  .recipe-cook-page {
-    height: auto;
-    min-height: calc(100vh - 90px);
-    padding-bottom: 92px;
-    overflow: visible;
-  }
-
-  .recipe-cook-step-stage {
-    position: static;
-    min-height: 0;
-    padding: 18px;
-  }
-
-  .recipe-cook-step-overview {
-    max-height: 260px;
-  }
-
-  .recipe-cook-status-row {
-    grid-template-columns: 30px minmax(0, 1fr) auto;
-  }
-
-  .recipe-work-grid {
-    grid-template-columns: 1fr;
-  }
-
   .ingredient-detail-hero,
   .ingredients-create-layout {
     grid-template-columns: 1fr;
