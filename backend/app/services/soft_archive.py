@@ -226,14 +226,19 @@ def archive_ingredient(
         raise SoftArchiveConflictError("already_archived", f"食材“{ingredient.name}”已归档")
 
     # Lock in canonical order: Ingredient -> IngredientInventoryState -> InventoryItem -> ShoppingListItem
-    state = db.scalar(
-        select(IngredientInventoryState)
-        .where(
-            IngredientInventoryState.family_id == family_id,
-            IngredientInventoryState.ingredient_id == ingredient.id,
+    # Skip IngredientInventoryState locking for TRACK_QUANTITY ingredients to avoid an empty-range gap lock on MySQL.
+    state = (
+        None
+        if tracks_quantity(ingredient)
+        else db.scalar(
+            select(IngredientInventoryState)
+            .where(
+                IngredientInventoryState.family_id == family_id,
+                IngredientInventoryState.ingredient_id == ingredient.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        .with_for_update()
-        .execution_options(populate_existing=True)
     )
     batch_id_stmt = select(InventoryItem.id).where(
         InventoryItem.family_id == family_id,

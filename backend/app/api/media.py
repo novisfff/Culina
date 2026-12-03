@@ -38,6 +38,7 @@ from app.services.access_tickets import (
     MediaVariantName,
     decode_media_access_ticket,
 )
+from app.services.ai_image_enqueue import ArchivedImageTargetError
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.serializers import serialize_media
 from app.models.domain import AIImageGenerationJob, Family, Food, FoodScene, Ingredient, MealLog, Membership, Recipe, User
@@ -189,6 +190,11 @@ def render_ai_image(
             target_entity_id=payload.target_entity_id,
             replace_anchor_media_id=payload.replace_anchor_media_id,
         )
+    except ArchivedImageTargetError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
     except FamilyModelSettingsError as exc:
         # Image rendering is available to members, but configuration is owned
         # by the household. Keep the stable reason code so the client can show

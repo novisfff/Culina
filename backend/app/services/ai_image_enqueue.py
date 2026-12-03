@@ -9,6 +9,14 @@ from app.services.ai_contracts.image_requests import ImageGenerationRequest, req
 from app.services.family_model_settings.resolver import FamilyModelConfigurationResolver
 
 
+class ArchivedImageTargetError(ValueError):
+    """Raised when an AI image render targets an archived entity."""
+
+    def __init__(self, *, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def _ensure_target_not_archived(
     db: Session,
     *,
@@ -34,7 +42,10 @@ def _ensure_target_not_archived(
         )
     )
     if archived_at is not None:
-        raise ValueError(f"目标{label}已归档，请先恢复后再生成配图")
+        raise ArchivedImageTargetError(
+            code=f"{target_entity_type}_archived",
+            message=f"目标{label}已归档，请先恢复后再生成配图",
+        )
 
 
 def enqueue_image_generation(

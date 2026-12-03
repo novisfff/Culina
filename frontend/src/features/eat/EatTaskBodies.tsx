@@ -58,6 +58,8 @@ export function buildEatTaskBodies(args: {
   isArchivingFood?: boolean;
   isUpdatingRecipe?: boolean;
   isArchivingRecipe?: boolean;
+  isRecipesFallbackLoading?: boolean;
+  isRecipesFallbackError?: boolean;
   isUpdatingMeal?: boolean;
   cookRecipe: (recipeId: string, payload: CookRecipeRequest) => Promise<CookRecipeResponse>;
   previewCookRecipe: (recipeId: string, payload: CookRecipePreviewRequest) => Promise<CookRecipePreviewResponse>;
@@ -129,6 +131,8 @@ export function buildEatTaskBodies(args: {
           isSavingFood={args.isSavingFood}
           isArchivingFood={args.isArchivingFood}
           isArchivingRecipe={args.isArchivingRecipe}
+          isRecipesFallbackLoading={args.isRecipesFallbackLoading}
+          isRecipesFallbackError={args.isRecipesFallbackError}
           isUpdatingPlan={args.isUpdatingPlan}
           updateFood={args.updateFood}
           archiveFood={args.archiveFood}

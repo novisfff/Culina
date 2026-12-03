@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction
 from app.core.utils import create_id, utcnow
-from app.models.domain import Ingredient, MediaAsset
+from app.models.domain import AIImageGenerationJob, Ingredient, MediaAsset
 from app.schemas.ingredients import (
     CreateIngredientRequest,
     IngredientPayloadRequest,
@@ -50,6 +50,7 @@ def _attach_ingredient_image_job(
     family_id: str,
     job_id: str,
     ingredient_id: str,
+    locked_ingredient: Ingredient | None = None,
 ) -> None:
     # Local import breaks the services -> ai.images -> ai -> ai_operations -> services cycle.
     from app.ai.images.jobs import attach_image_generation_job_to_entity
@@ -61,6 +62,7 @@ def _attach_ingredient_image_job(
             job_id=job_id,
             entity_type="ingredient",
             entity_id=ingredient_id,
+            locked_target=locked_ingredient,
         )
     except ValueError as exc:
         raise IngredientMediaJobNotFoundError(str(exc)) from exc
@@ -110,6 +112,17 @@ def create_ingredient(
 
     Never commits; caller owns the surrounding transaction boundary.
     """
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Ingredient/MediaAsset locks
+        # to preserve the global AIImageGenerationJob -> Ingredient -> MediaAsset order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     unit_conversions = validate_unit_conversions(
         payload.default_unit,
         [item.model_dump() for item in payload.unit_conversions],
@@ -140,11 +153,13 @@ def create_ingredient(
         entity_id=ingredient.id,
     )
     if payload.pending_image_job_id:
+        db.flush()
         _attach_ingredient_image_job(
             db,
             family_id=family_id,
             job_id=payload.pending_image_job_id,
             ingredient_id=ingredient.id,
+            locked_ingredient=ingredient,
         )
 
     log_activity(
@@ -182,6 +197,17 @@ def update_ingredient(
 
     Never commits; caller owns the surrounding transaction boundary.
     """
+    if payload.pending_image_job_id:
+        # Acquire AIImageGenerationJob lock before Ingredient FOR UPDATE to preserve
+        # the global AIImageGenerationJob -> Ingredient -> MediaAsset lock order.
+        db.scalar(
+            select(AIImageGenerationJob.id)
+            .where(
+                AIImageGenerationJob.family_id == family_id,
+                AIImageGenerationJob.id == payload.pending_image_job_id,
+            )
+            .with_for_update()
+        )
     try:
         ingredient = lock_inventory_targets(
             db,
@@ -261,6 +287,7 @@ def update_ingredient(
             family_id=family_id,
             job_id=payload.pending_image_job_id,
             ingredient_id=ingredient.id,
+            locked_ingredient=ingredient,
         )
         media_changed = True
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from sqlalchemy.orm import Session
 
@@ -89,7 +89,16 @@ def update_meal_composition(
 
     for item in request_items:
         food_id = str(getattr(item, "food_id")).strip()
-        servings = Decimal(str(getattr(item, "servings"))).quantize(Decimal("0.01"))
+        try:
+            servings = Decimal(str(getattr(item, "servings"))).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP,
+            )
+        except InvalidOperation as exc:
+            raise MealCompositionValidationError(
+                "invalid_meal_log_servings",
+                "份量格式不正确",
+            ) from exc
         if not servings.is_finite() or servings <= 0:
             raise MealCompositionValidationError(
                 "invalid_meal_log_servings",

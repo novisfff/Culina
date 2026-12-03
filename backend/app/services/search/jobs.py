@@ -1246,6 +1246,37 @@ def _process_search_profile_point_deletion_job(
     )
 
 
+def _cancel_deletion_and_repair_restored_entity(
+    db: Session,
+    *,
+    job: SearchIndexJob,
+    now: datetime,
+) -> None:
+    """Cancel an obsolete deletion job for a restored entity and trigger durable re-indexing."""
+    job.status = "cancelled"
+    job.vector_status = "skipped"
+    job.error = None
+    job.error_code = None
+    job.locked_at = None
+    job.completed_at = now
+    job.updated_at = now
+    _invalidate_profile_documents_for_restore(
+        db,
+        family_id=job.family_id,
+        entity_type=job.entity_type,
+        entity_id=job.entity_id,
+        now=now,
+    )
+    enqueue_search_index_job(
+        db,
+        family_id=job.family_id,
+        user_id=job.user_id,
+        entity_type=job.entity_type,
+        entity_id=job.entity_id,
+        target_name=job.target_name,
+    )
+
+
 def _prepare_search_document_deletion(
     job_id: str,
     *,
@@ -1262,13 +1293,7 @@ def _prepare_search_document_deletion(
         ):
             return None
         if _search_entity_exists_for_deletion(db, job=job):
-            _mark_job_failure_in_session(
-                job,
-                error="删除索引任务对应的业务对象仍然存在",
-                error_code="search_delete_target_present",
-                increment_provider_attempt=True,
-                now=utcnow(),
-            )
+            _cancel_deletion_and_repair_restored_entity(db, job=job, now=utcnow())
             db.commit()
             return None
         document = db.scalar(
@@ -1311,26 +1336,7 @@ def _mark_search_document_deletion_failure(
             return
         now = utcnow()
         if _search_entity_exists_for_deletion(db, job=job):
-            job.status = "cancelled"
-            job.vector_status = "skipped"
-            job.locked_at = None
-            job.completed_at = now
-            job.updated_at = now
-            _invalidate_profile_documents_for_restore(
-                db,
-                family_id=job.family_id,
-                entity_type=job.entity_type,
-                entity_id=job.entity_id,
-                now=now,
-            )
-            enqueue_search_index_job(
-                db,
-                family_id=job.family_id,
-                user_id=job.user_id,
-                entity_type=job.entity_type,
-                entity_id=job.entity_id,
-                target_name=job.target_name,
-            )
+            _cancel_deletion_and_repair_restored_entity(db, job=job, now=now)
             db.commit()
             return
         _mark_job_failure_in_session(
@@ -1398,21 +1404,15 @@ def _complete_search_document_deletion(
         if document is None:
             now = utcnow()
             if _search_entity_exists_for_deletion(db, job=job):
-                job.status = "cancelled"
-                job.vector_status = "skipped"
-                job.locked_at = None
-                job.completed_at = now
-                job.updated_at = now
-                enqueue_search_index_job(
-                    db,
-                    family_id=snapshot.family_id,
-                    user_id=job.user_id,
-                    entity_type=snapshot.entity_type,
-                    entity_id=snapshot.entity_id,
-                    target_name=job.target_name,
-                )
+                _cancel_deletion_and_repair_restored_entity(db, job=job, now=now)
             else:
                 _finish_job_in_session(job, vector_status="skipped", now=now)
+            db.commit()
+            return
+        if _search_entity_exists_for_deletion(db, job=job):
+            # Entity was restored while external point deletion was in flight;
+            # repair immediately instead of requeueing or deleting its SearchDocument.
+            _cancel_deletion_and_repair_restored_entity(db, job=job, now=utcnow())
             db.commit()
             return
         current_profile_collections = _search_document_profile_collections(
@@ -1432,31 +1432,6 @@ def _complete_search_document_deletion(
             job.locked_at = None
             job.completed_at = None
             job.updated_at = utcnow()
-            db.commit()
-            return
-        if _search_entity_exists_for_deletion(db, job=job):
-            # Entity was restored while external point deletion was in flight.
-            now = utcnow()
-            job.status = "cancelled"
-            job.vector_status = "skipped"
-            job.locked_at = None
-            job.completed_at = now
-            job.updated_at = now
-            _invalidate_profile_documents_for_restore(
-                db,
-                family_id=snapshot.family_id,
-                entity_type=snapshot.entity_type,
-                entity_id=snapshot.entity_id,
-                now=now,
-            )
-            enqueue_search_index_job(
-                db,
-                family_id=snapshot.family_id,
-                user_id=job.user_id,
-                entity_type=snapshot.entity_type,
-                entity_id=snapshot.entity_id,
-                target_name=job.target_name,
-            )
             db.commit()
             return
         delete_search_document(
@@ -2437,13 +2412,18 @@ def _mark_unexpected_search_index_job_failure(
             db.commit()
             return
         if job.vector_status == SEARCH_DOCUMENT_DELETE_PENDING:
+            now = utcnow()
+            if _search_entity_exists_for_deletion(db, job=job):
+                _cancel_deletion_and_repair_restored_entity(db, job=job, now=now)
+                db.commit()
+                return
             _mark_job_failure_in_session(
                 job,
                 error="搜索索引后台任务异常退出",
                 error_code="search_index_worker_failed",
                 increment_provider_attempt=True,
                 vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
-                now=utcnow(),
+                now=now,
             )
             db.commit()
             return

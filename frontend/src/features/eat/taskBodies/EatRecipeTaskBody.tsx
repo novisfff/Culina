@@ -307,7 +307,7 @@ export function EatRecipeTaskBody(props: {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (props.mode !== 'edit') {
+    if (props.mode !== 'edit' || selectedCard?.recipe.archived_at) {
       if (seededKey !== null) setSeededKey(null);
       return;
     }
@@ -330,7 +330,7 @@ export function EatRecipeTaskBody(props: {
     );
   }
 
-  if (props.mode === 'edit') {
+  if (props.mode === 'edit' && !selectedCard.recipe.archived_at) {
     return (
       <EatRecipeEditTaskBody
         foodId={props.foodId}

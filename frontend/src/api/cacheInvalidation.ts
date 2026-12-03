@@ -170,6 +170,7 @@ export async function invalidateAfterRecipeArchived(queryClient: QueryClient) {
     queryKeys.recipeStats,
     queryKeys.foods,
     queryKeys.foodRecommendations,
+    queryKeys.mealInsights,
     queryKeys.searchRoot,
     queryKeys.activityLogs,
   ]);

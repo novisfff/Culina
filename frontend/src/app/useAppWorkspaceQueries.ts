@@ -41,11 +41,11 @@ export function useAppWorkspaceQueries(args: { navigationState: AppNavigationSta
   });
   const activeFoods = eat.foodsQuery.data ?? [];
   const activeRecipes = eat.recipesQuery.data ?? [];
-  const eatTaskFoods = eat.needsArchivedFoodFallback && eat.foodsWithArchivedQuery.data
-    ? eat.foodsWithArchivedQuery.data
+  const eatTaskFoods = eat.needsArchivedFoodFallback
+    ? (eat.foodsWithArchivedQuery.data ?? [])
     : activeFoods;
-  const eatTaskRecipes = eat.needsArchivedRecipeFallback && eat.recipesWithArchivedQuery.data
-    ? eat.recipesWithArchivedQuery.data
+  const eatTaskRecipes = eat.needsArchivedRecipeFallback
+    ? (eat.recipesWithArchivedQuery.data ?? [])
     : activeRecipes;
   const eatTaskFoodsQuery = eat.needsArchivedFoodFallback ? eat.foodsWithArchivedQuery : eat.foodsQuery;
   const eatTaskRecipesQuery = eat.needsArchivedRecipeFallback ? eat.recipesWithArchivedQuery : eat.recipesQuery;

@@ -33,7 +33,12 @@ from app.repos.meal_log_record_operations import (
     MealRecordIdempotencyError,
     claim_record_operation,
 )
-from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
+from app.repos.media import (
+    build_media_map,
+    get_food_media_map,
+    get_meal_log_food_media_map,
+    get_media_assets_for_entities,
+)
 from app.schemas.meal_recording import (
     RecordMealEntryIn,
     RecordMealRequest,
@@ -263,7 +268,8 @@ def _serialize_meal_log_payload(db: Session, *, family_id: str, meal_log_id: str
             entity_ids=[meal_log.id],
         )
     )
-    return serialize_meal_log(meal_log, media_map)
+    food_media_map = get_meal_log_food_media_map(db, family_id=family_id, meal_logs=[meal_log])
+    return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
 
 
 def _request_existing_food_ids(request: RecordMealRequest) -> list[str]:

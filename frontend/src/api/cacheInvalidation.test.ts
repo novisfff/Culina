@@ -594,6 +594,7 @@ describe('cacheInvalidation', () => {
       queryKeys.recipeStats,
       queryKeys.foods,
       queryKeys.foodRecommendations,
+      queryKeys.mealInsights,
       queryKeys.searchRoot,
       queryKeys.activityLogs,
     ]);

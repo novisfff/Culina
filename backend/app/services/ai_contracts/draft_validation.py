@@ -875,17 +875,26 @@ def _normalize_meal_log_operation_draft(
         food_ids = [item.food_id for item in request.food_entries]
         if len(food_ids) != len(set(food_ids)):
             raise ValueError("同一食物不能重复加入一餐")
-        foods_by_id = _load_by_id(db, Food, family_id=family_id, ids=food_ids, label="食物")
+        foods_by_id = _load_by_id(
+            db,
+            Food,
+            family_id=family_id,
+            ids=food_ids,
+            label="食物",
+            allow_archived=True,
+        )
         entries_by_id = {entry.id: entry for entry in meal_log.food_entries}
         normalized_foods: list[dict[str, Any]] = []
         for item in request.food_entries:
+            food = foods_by_id[item.food_id]
             if item.id is not None:
                 existing = entries_by_id.get(item.id)
                 if existing is None:
                     raise ValueError("餐食组成草稿引用了不属于该记录的食物项")
                 if existing.food_id != item.food_id:
                     raise ValueError("已有餐食条目不能更换食物")
-            food = foods_by_id[item.food_id]
+            elif food.archived_at is not None:
+                raise ValueError(f"食物“{food.name}”已归档，请先恢复后再加入餐食记录")
             normalized_foods.append(
                 {
                     "entryId": item.id,
@@ -1337,7 +1346,17 @@ def normalize_food_profile_draft_for_tools(
         if linked_ingredient_id is not None:
             if food["type"] == FoodType.SELF_MADE.value:
                 raise ValueError("家常菜由菜谱自动同步，不支持关联单一食材")
-            _load_by_id(db, Ingredient, family_id=family_id, ids=[linked_ingredient_id], label="关联食材")
+            _load_by_id(
+                db,
+                Ingredient,
+                family_id=family_id,
+                ids=[linked_ingredient_id],
+                label="关联食材",
+                allow_archived=bool(
+                    existing_food is not None
+                    and linked_ingredient_id == existing_food.linked_ingredient_id
+                ),
+            )
         food["linked_ingredient_id"] = linked_ingredient_id
     effective_default_unit = (
         str(food["default_unit"] or "")

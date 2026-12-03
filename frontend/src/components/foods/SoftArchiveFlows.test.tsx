@@ -8,6 +8,7 @@ import { IngredientDetailView } from '../ingredients/IngredientDetailView';
 import { buildIngredientSummaries } from '../ingredients/workspaceModel';
 import { RecipeDetailView } from '../recipes/RecipeDetailView';
 import { buildRecipeCards } from '../recipes/workspaceModel';
+import { EatRecipeTaskBody } from '../../features/eat/taskBodies/EatRecipeTaskBody';
 
 function makeFood(overrides: Partial<Food> = {}): Food {
   return {
@@ -286,6 +287,33 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
     fireEvent.click(screen.getByRole('button', { name: '恢复做法' }));
     await waitFor(() => {
       expect(onRestore).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('forces read-only restore view in EatRecipeTaskBody even when opened in edit mode for an archived recipe', async () => {
+    const archivedRecipe = makeRecipe({ archived_at: '2026-07-02T08:00:00Z' });
+    const restoreRecipe = vi.fn().mockResolvedValue(undefined);
+    render(
+      <EatRecipeTaskBody
+        foodId="food-1"
+        recipeId={archivedRecipe.id}
+        mode="edit"
+        recipes={[archivedRecipe]}
+        foods={[makeFood({ type: 'selfMade', recipe_id: archivedRecipe.id, archived_at: '2026-07-02T08:00:00Z' })]}
+        ingredients={[]}
+        inventoryItems={[]}
+        mealLogs={[]}
+        updateRecipe={vi.fn()}
+        restoreRecipe={restoreRecipe}
+        onClose={vi.fn()}
+        onCook={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '保存做法' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '恢复做法' }));
+    await waitFor(() => {
+      expect(restoreRecipe).toHaveBeenCalledWith(archivedRecipe.id, archivedRecipe.row_version);
     });
   });
 });

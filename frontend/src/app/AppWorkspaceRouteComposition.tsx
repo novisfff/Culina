@@ -193,6 +193,8 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                 isArchivingFood: Boolean(archiveFoodMutation?.isPending || restoreFoodMutation?.isPending),
                 isUpdatingRecipe: updateRecipeMutation.isPending,
                 isArchivingRecipe: Boolean(archiveRecipeMutation?.isPending || restoreRecipeMutation?.isPending),
+                isRecipesFallbackLoading: Boolean(eatTaskRecipesQuery?.isLoading),
+                isRecipesFallbackError: Boolean(eatTaskRecipesQuery?.isError),
                 isUpdatingMeal: updateMealMutation.isPending,
                 },
                 actions: {

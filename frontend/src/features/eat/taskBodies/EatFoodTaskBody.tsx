@@ -79,6 +79,8 @@ export function EatFoodTaskBody(props: {
   isSavingFood?: boolean;
   isArchivingFood?: boolean;
   isArchivingRecipe?: boolean;
+  isRecipesFallbackLoading?: boolean;
+  isRecipesFallbackError?: boolean;
   isUpdatingPlan?: boolean;
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<unknown>;
   archiveFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
@@ -332,6 +334,20 @@ export function EatFoodTaskBody(props: {
                 : undefined)
         }
         isArchiving={Boolean(props.isArchivingFood || props.isArchivingRecipe)}
+        isRestoreLoading={Boolean(
+          props.food.archived_at
+          && props.food.recipe_id
+          && !recipe
+          && props.isRecipesFallbackLoading
+        )}
+        restoreUnavailableMessage={
+          props.food.archived_at
+          && props.food.recipe_id
+          && !recipe
+          && props.isRecipesFallbackError
+            ? '关联做法加载失败，请关闭后重试查看已归档内容。'
+            : null
+        }
         onEditRecipe={props.onEditRecipe}
         onOpenPlanDialog={() => {
           setPlanError(null);

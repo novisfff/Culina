@@ -12,7 +12,7 @@ from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import ActivityAction, MealType
 from app.core.utils import utcnow
 from app.models.domain import Food, MealLog, MealLogFood
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_meal_log_food_media_map, get_media_assets_for_entities
 from app.schemas.meal_logs import CreateMealLogRequest, MealLogFoodRatingIn, UpdateMealCompositionRequest
 from app.schemas.meal_recording import RecordMealRequest
 from app.services.activity import log_activity
@@ -267,7 +267,8 @@ def _serialize_meal_log(db: Session, *, family_id: str, meal_log_id: str) -> dic
             entity_ids=[refreshed.id],
         )
     )
-    return serialize_meal_log(refreshed, media_map)
+    food_media_map = get_meal_log_food_media_map(db, family_id=family_id, meal_logs=[refreshed])
+    return serialize_meal_log(refreshed, media_map, food_media_map=food_media_map)
 
 
 def execute_meal_log_draft(

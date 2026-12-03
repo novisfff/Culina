@@ -331,10 +331,12 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
     ingredients = list(db.scalars(select(Ingredient).where(
         Ingredient.family_id == family_id,
         Ingredient.id.in_(ingredient_ids),
+        Ingredient.archived_at.is_(None),
     ))) if ingredient_ids else []
     foods = list(db.scalars(select(Food).where(
         Food.family_id == family_id,
         Food.id.in_(food_ids),
+        Food.archived_at.is_(None),
     ))) if food_ids else []
     return ShoppingServerTargets(
         ingredients={item.id: item for item in ingredients},

@@ -1007,3 +1007,260 @@ def test_r1_archive_write_revert_search_fence_and_precision_guards(
         )
         with pytest.raises(AIRevertTargetChanged):
             adapter.revert(fake_ctx)  # type: ignore[arg-type]
+
+
+def test_r2_search_handoff_media_render_409_and_archive_boundary_fixes(
+    archive_env: tuple[TestClient, sessionmaker[Session], dict[str, str]],
+) -> None:
+    """Regression suite covering PR #191 Round 2 audit fixes."""
+    from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
+    from app.services.search.jobs import (
+        SEARCH_DOCUMENT_DELETE_PENDING,
+        _mark_unexpected_search_index_job_failure,
+        _prepare_search_document_deletion,
+    )
+
+    client, SessionLocal, ids = archive_env
+
+    # 1. Create active ingredient + linked packaged food, then archive the ingredient.
+    ing = client.post(
+        "/api/ingredients",
+        json={
+            "name": "老抽酱油",
+            "category": "调味",
+            "default_unit": "瓶",
+            "default_storage": "常温",
+            "default_expiry_mode": "none",
+            "notes": "",
+            "media_ids": [],
+        },
+    ).json()
+    other_ing = client.post(
+        "/api/ingredients",
+        json={
+            "name": "陈醋",
+            "category": "调味",
+            "default_unit": "瓶",
+            "default_storage": "常温",
+            "default_expiry_mode": "none",
+            "notes": "",
+            "media_ids": [],
+        },
+    ).json()
+    linked_food = client.post(
+        "/api/foods",
+        json={
+            "name": "红烧酱汁",
+            "type": "readyMade",
+            "category": "调味成品",
+            "suitable_meal_types": ["dinner"],
+            "flavor_tags": [],
+            "scene_tags": [],
+            "linked_ingredient_id": ing["id"],
+            "media_ids": [],
+        },
+    ).json()
+    assert client.post(
+        f"/api/ingredients/{ing['id']}/archive",
+        json={"expected_row_version": ing["row_version"]},
+    ).status_code == 200
+    assert client.post(
+        f"/api/ingredients/{other_ing['id']}/archive",
+        json={"expected_row_version": other_ing["row_version"]},
+    ).status_code == 200
+
+    # Routine edit keeping unchanged historical linked_ingredient_id MUST succeed (200)
+    keep_link_resp = client.patch(
+        f"/api/foods/{linked_food['id']}",
+        json={
+            "expected_row_version": linked_food["row_version"],
+            "name": "红烧酱汁",
+            "type": "readyMade",
+            "category": "调味成品",
+            "suitable_meal_types": ["dinner"],
+            "flavor_tags": [],
+            "scene_tags": [],
+            "linked_ingredient_id": ing["id"],
+            "notes": "口味不错",
+            "media_ids": [],
+        },
+    )
+    assert keep_link_resp.status_code == 200, keep_link_resp.text
+
+    # Changing linked_ingredient_id to a DIFFERENT archived ingredient MUST be rejected (400)
+    change_link_resp = client.patch(
+        f"/api/foods/{linked_food['id']}",
+        json={
+            "expected_row_version": keep_link_resp.json()["row_version"],
+            "name": "红烧酱汁",
+            "type": "readyMade",
+            "category": "调味成品",
+            "suitable_meal_types": ["dinner"],
+            "flavor_tags": [],
+            "scene_tags": [],
+            "linked_ingredient_id": other_ing["id"],
+            "media_ids": [],
+        },
+    )
+    assert change_link_resp.status_code == 400
+
+    # 2. POST /api/media/ai-render targeting an archived entity returns 409 Conflict (NOT 500)
+    render_resp = client.post(
+        "/api/media/ai-render",
+        json={
+            "entity_type": "ingredient",
+            "mode": "text",
+            "title": "老抽酱油",
+            "prompt": "一瓶老抽酱油特写",
+            "target_entity_type": "ingredient",
+            "target_entity_id": ing["id"],
+        },
+    )
+    assert render_resp.status_code == 409, render_resp.text
+    assert render_resp.json()["detail"]["code"] == "ingredient_archived"
+
+    # 3. Restore ingredient -> both _prepare_search_document_deletion and
+    # _mark_unexpected_search_index_job_failure cancel deletion jobs & enqueue repair
+    restored_ing = client.post(
+        f"/api/ingredients/{ing['id']}/restore",
+        json={"expected_row_version": ing["row_version"] + 1},
+    )
+    assert restored_ing.status_code == 200, restored_ing.text
+
+    with SessionLocal() as db:
+        now = utcnow()
+        prep_job = SearchIndexJob(
+            id="sjob-r2-prep",
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            status="running",
+            entity_type="ingredient",
+            entity_id=ing["id"],
+            target_name="老抽酱油",
+            vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
+            created_at=now,
+            updated_at=now,
+        )
+        fail_job = SearchIndexJob(
+            id="sjob-r2-unexpected",
+            family_id=ids["family_id"],
+            user_id=ids["user_id"],
+            status="running",
+            entity_type="ingredient",
+            entity_id=ing["id"],
+            target_name="老抽酱油",
+            vector_status=SEARCH_DOCUMENT_DELETE_PENDING,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add_all([prep_job, fail_job])
+        db.commit()
+
+    assert _prepare_search_document_deletion("sjob-r2-prep", session_factory=SessionLocal) is None
+    _mark_unexpected_search_index_job_failure("sjob-r2-unexpected", session_factory=SessionLocal)
+
+    with SessionLocal() as db:
+        j1 = db.get(SearchIndexJob, "sjob-r2-prep")
+        j2 = db.get(SearchIndexJob, "sjob-r2-unexpected")
+        assert j1 is not None and j1.status == "cancelled" and j1.vector_status == "skipped"
+        assert j2 is not None and j2.status == "cancelled" and j2.vector_status == "skipped"
+        queued_repairs = list(
+            db.scalars(
+                select(SearchIndexJob).where(
+                    SearchIndexJob.family_id == ids["family_id"],
+                    SearchIndexJob.entity_type == "ingredient",
+                    SearchIndexJob.entity_id == ing["id"],
+                    SearchIndexJob.status == "queued",
+                    SearchIndexJob.vector_status != SEARCH_DOCUMENT_DELETE_PENDING,
+                )
+            )
+        )
+        assert len(queued_repairs) >= 1
+
+    # 4. AI update_composition draft allows keeping existing historical archived food,
+    # while rejecting adding a brand-new archived food entry.
+    active_food = client.post(
+        "/api/foods",
+        json={
+            "name": "蛋炒饭",
+            "type": "takeout",
+            "category": "主食",
+            "suitable_meal_types": ["lunch"],
+            "flavor_tags": [],
+            "scene_tags": [],
+            "media_ids": [],
+        },
+    ).json()
+    archived_new_food = client.post(
+        "/api/foods",
+        json={
+            "name": "历史烤翅",
+            "type": "takeout",
+            "category": "小吃",
+            "suitable_meal_types": ["dinner"],
+            "flavor_tags": [],
+            "scene_tags": [],
+            "media_ids": [],
+        },
+    ).json()
+    meal = client.post(
+        "/api/meal-logs",
+        json={
+            "date": date.today().isoformat(),
+            "meal_type": "lunch",
+            "food_entries": [{"food_id": active_food["id"], "servings": 1}],
+        },
+    ).json()
+    assert client.post(
+        f"/api/foods/{active_food['id']}/archive",
+        json={"expected_row_version": active_food["row_version"]},
+    ).status_code == 200
+    assert client.post(
+        f"/api/foods/{archived_new_food['id']}/archive",
+        json={"expected_row_version": archived_new_food["row_version"]},
+    ).status_code == 200
+
+    with SessionLocal() as db:
+        ok_draft = normalize_meal_log_draft(
+            db,
+            family_id=ids["family_id"],
+            payload={
+                "action": "update_composition",
+                "targetId": meal["id"],
+                "expectedRowVersion": meal["row_version"],
+                "payload": {
+                    "foods": [
+                        {
+                            "entryId": meal["food_entries"][0]["id"],
+                            "foodId": active_food["id"],
+                            "servings": 1.5,
+                        }
+                    ],
+                },
+            },
+        )
+        assert ok_draft["payload"]["foods"][0]["servings"] == 1.5
+
+        with pytest.raises(ValueError, match="已归档"):
+            normalize_meal_log_draft(
+                db,
+                family_id=ids["family_id"],
+                payload={
+                    "action": "update_composition",
+                    "targetId": meal["id"],
+                    "expectedRowVersion": meal["row_version"],
+                    "payload": {
+                        "foods": [
+                            {
+                                "entryId": meal["food_entries"][0]["id"],
+                                "foodId": active_food["id"],
+                                "servings": 1,
+                            },
+                            {
+                                "foodId": archived_new_food["id"],
+                                "servings": 1,
+                            },
+                        ],
+                    },
+                },
+            )
