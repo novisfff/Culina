@@ -10633,7 +10633,7 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   font-size: var(--text-xs);
   font-weight: 700;
   cursor: pointer;
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .ai-composer-attachment .ai-composer-attachment-retry:hover:not(:disabled) {
