@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
 from typing import Any, Literal
@@ -29,6 +29,7 @@ from app.ai.runtime.prompt_cache import (
     prompt_cache_api_params,
 )
 from app.ai.runtime.tooling import (
+    build_model_tool_parameters,
     chat_tool_definition_to_model_tool,
     dedupe_responses_tool_calls,
     json_object,
@@ -764,7 +765,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         ]
         model_tools = [model_tool for _, model_tool in tool_pairs]
         strict_schemas_by_name = {
-            tool.name: tool.input_schema
+            tool.name: build_model_tool_parameters(tool)[1]
             for tool, model_tool in tool_pairs
             if isinstance(model_tool.get("function"), dict) and model_tool["function"].get("strict") is True
         }
@@ -886,10 +887,13 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             raise
 
         if strict_schemas_by_name and result.tool_calls:
-            for call in result.tool_calls:
-                schema = strict_schemas_by_name.get(call.name)
-                if schema is not None and isinstance(call.args, dict):
-                    call.args = strip_strict_mode_nulls(call.args, schema)
+            cleaned_calls = [
+                replace(call, args=strip_strict_mode_nulls(call.args, schema))
+                if (schema := strict_schemas_by_name.get(call.name)) is not None and isinstance(call.args, dict)
+                else call
+                for call in result.tool_calls
+            ]
+            result = replace(result, tool_calls=cleaned_calls)
 
         self._record_usage(
             usage_attribution=request.usage_attribution,
@@ -1354,7 +1358,7 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             for tool in request.tools
         ]
         strict_schemas_by_name = {
-            tool.name: tool.input_schema
+            tool.name: build_model_tool_parameters(tool)[1]
             for tool, model_tool in tool_pairs
             if model_tool.get("strict") is True
         }

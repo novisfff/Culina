@@ -77,6 +77,86 @@ def validate_current_attachment_ids(
     return normalized
 
 
+_DRAFT_MEDIA_ENTITY_TYPES: dict[str, str] = {
+    "recipe": "recipe",
+    "food_profile": "food",
+    "ingredient_profile": "ingredient",
+}
+
+
+def validate_draft_media_attachments(
+    db: Session,
+    *,
+    family_id: str,
+    draft_type: str,
+    payload: dict[str, Any],
+    current_attachments: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Validate and normalize all `media_ids` across top-level, nested `payload`, and batch `operations`.
+
+    Enforces `current_message_only` policy while allowing already-bound media on the target
+    entity when `action == "update"` targets a concrete (non-`$ref:`) entity ID.
+    """
+    entity_type = _DRAFT_MEDIA_ENTITY_TYPES.get(draft_type)
+    if entity_type is None or not isinstance(payload, dict):
+        return payload
+
+    def _existing_target_id(container: Mapping[str, Any]) -> str | None:
+        if str(container.get("action") or "").strip() != "update":
+            return None
+        raw_target = str(container.get("targetId") or container.get("target_id") or "").strip()
+        if not raw_target or raw_target.startswith("$ref:"):
+            return None
+        return raw_target
+
+    top_target_id = _existing_target_id(payload)
+    if payload.get("media_ids"):
+        payload["media_ids"] = validate_current_attachment_ids(
+            db,
+            family_id=family_id,
+            requested_media_ids=payload.get("media_ids") or [],
+            current_attachments=current_attachments,
+            existing_entity_type=entity_type if top_target_id else None,
+            existing_entity_id=top_target_id,
+        )
+    nested_payload = payload.get("payload")
+    if isinstance(nested_payload, dict) and nested_payload.get("media_ids"):
+        nested_payload["media_ids"] = validate_current_attachment_ids(
+            db,
+            family_id=family_id,
+            requested_media_ids=nested_payload.get("media_ids") or [],
+            current_attachments=current_attachments,
+            existing_entity_type=entity_type if top_target_id else None,
+            existing_entity_id=top_target_id,
+        )
+    operations = payload.get("operations")
+    if isinstance(operations, list):
+        for op_entry in operations:
+            if not isinstance(op_entry, dict):
+                continue
+            op_target_id = _existing_target_id(op_entry)
+            if op_entry.get("media_ids"):
+                op_entry["media_ids"] = validate_current_attachment_ids(
+                    db,
+                    family_id=family_id,
+                    requested_media_ids=op_entry.get("media_ids") or [],
+                    current_attachments=current_attachments,
+                    existing_entity_type=entity_type if op_target_id else None,
+                    existing_entity_id=op_target_id,
+                )
+            op_payload = op_entry.get("payload")
+            if isinstance(op_payload, dict) and op_payload.get("media_ids"):
+                op_payload["media_ids"] = validate_current_attachment_ids(
+                    db,
+                    family_id=family_id,
+                    requested_media_ids=op_payload.get("media_ids") or [],
+                    current_attachments=current_attachments,
+                    existing_entity_type=entity_type if op_target_id else None,
+                    existing_entity_id=op_target_id,
+                )
+    return payload
+
+
 def normalize_chat_attachments(attachments: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     seen_media_ids: set[str] = set()

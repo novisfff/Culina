@@ -1068,8 +1068,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 run_id="run-m2-check",
             )
             fam = execute_family_read_context(ctx, {})
-            self.assertEqual(fam["preferences"], ["清淡", "少油"])
-            self.assertEqual(fam["avoidances"], ["花生"])
+            # Aligned with M2-05b SSOT (`collect_effective_family_dietary_context`):
+            # `preferences`/`avoidances` & `effectivePreferences`/`effectiveAvoidances` merge Family + ACTIVE Memberships.
+            self.assertEqual(fam["preferences"], ["清淡", "少油", "海鲜"])
+            self.assertEqual(fam["avoidances"], ["花生", "香菜"])
             self.assertEqual(fam["effectivePreferences"], ["清淡", "少油", "海鲜"])
             self.assertEqual(fam["effectiveAvoidances"], ["花生", "香菜"])
             self.assertEqual(len(fam["members"]), 1)
@@ -1157,7 +1159,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                         "kitchen.read_planning_snapshot",
                         parent_span_id=round_span.span_id,
                         round_index=1,
-                        payload={"toolCallId": "call_snap_1", "inputKeys": ["expiringDays"]},
+                        payload={
+                            "toolCallId": "call_snap_1",
+                            "inputKeys": ["expiringDays", "secret prompt leaked as key"],
+                        },
                     )
                     tracer.record_event(
                         "tool_call",
@@ -1168,12 +1173,56 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                         error_code="unknown_entity_id",
                         error_message="食物不存在",
                     )
+                    bad_span = tracer.start_span(
+                        "tool_call",
+                        "food.search",
+                        parent_span_id=round_span.span_id,
+                        round_index=1,
+                    )
+                    bad_span.finish(
+                        status="failed",
+                        error_code="free form sensitive exception text leaked",
+                        exception_type="ValueError",
+                    )
+
+            from app.models.domain import AIRunLLMExchange
+
+            exchange = AIRunLLMExchange(
+                id=create_id("llm_ex"),
+                family_id=self.family.id,
+                run_id=run_id,
+                conversation_id=conv_id,
+                trace_id=tracer.trace_id,
+                span_id=round_span.span_id,
+                provider_round=1,
+                attempt_index=1,
+                mode="responses_stream",
+                model="gpt-5-mini",
+                request_messages=[{"role": "user", "content": "极其隐私的家庭内容"}],
+                request_tools=[],
+                request_options={"provider": "openai"},
+                response_message={"finish_reason": "stop"},
+                response_text="极其隐私的回复正文",
+                input_tokens=1200,
+                output_tokens=240,
+                total_tokens=1440,
+                cached_tokens=900,
+                token_usage={"inputTokens": 1200, "outputTokens": 240, "cachedTokens": 900},
+                status="completed",
+                started_at=utcnow(),
+                ended_at=utcnow(),
+                duration_ms=420,
+            )
+            db.add(exchange)
+            db.commit()
+            exporter.export_exchange(exchange)
 
         by_op = {rec["attributes"]["gen_ai.operation.name"]: rec for rec in exported}
         self.assertIn("invoke_agent", by_op)
         self.assertIn("chat", by_op)
         self.assertIn("execute_tool", by_op)
         chat_attrs = by_op["chat"]["attributes"]
+        self.assertEqual(by_op["chat"]["kind"], "CLIENT")
         self.assertEqual(chat_attrs["gen_ai.request.model"], "gpt-5-mini")
         self.assertEqual(chat_attrs["gen_ai.usage.input_tokens"], 1200)
         self.assertEqual(chat_attrs["gen_ai.usage.output_tokens"], 240)
@@ -1181,6 +1230,17 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
         serialized_dump = str(exported)
         self.assertNotIn("这是敏感隐私用户输入", serialized_dump)
         self.assertNotIn("敏感回复正文", serialized_dump)
+        self.assertNotIn("极其隐私的家庭内容", serialized_dump)
+        self.assertNotIn("极其隐私的回复正文", serialized_dump)
+        self.assertNotIn("secret prompt leaked as key", serialized_dump)
+        self.assertNotIn("free form sensitive exception text leaked", serialized_dump)
+
+        failed_free_text = next(
+            rec for rec in exported if rec["attributes"].get("gen_ai.tool.name") == "food.search"
+        )
+        self.assertEqual(failed_free_text["attributes"]["error.type"], "ValueError")
+        self.assertNotIn("culina.error.code", failed_free_text["attributes"])
+        self.assertNotIn("description", failed_free_text["status"])
 
         failed_tool = next(
             rec for rec in exported if rec["attributes"].get("gen_ai.tool.name") == "food.read_by_id"
@@ -1245,3 +1305,336 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
         self.authenticate_as("user-otel-outsider", "membership-otel-outsider")
         not_found_resp = self.client.get(f"/api/ai/runs/{run_id}/trace/otel")
         self.assertEqual(not_found_resp.status_code, 404)
+
+    # ------------------------------------------------------------------
+    # Round 1 Audit Regression Tests
+    # ------------------------------------------------------------------
+
+    def test_r1_strict_compiler_edge_cases_and_food_tag_max_length(self) -> None:
+        from app.services.ai_contracts.drafts.base import (
+            strip_strict_mode_nulls,
+            try_compile_strict_json_schema,
+        )
+
+        # 1. Dict-valued additionalProperties fails closed without TypeError.
+        subschema_open = {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "additionalProperties": {"type": "string"},
+        }
+        self.assertIsNone(try_compile_strict_json_schema(subschema_open))
+
+        # 2. Omitted additionalProperties (open object) fails closed instead of silently closing.
+        omitted_ap = {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+        }
+        self.assertIsNone(try_compile_strict_json_schema(omitted_ap))
+
+        # 3. strip_strict_mode_nulls strips strict-mode padding nulls inside arrays of anyOf objects
+        # while preserving explicitly nullable fields.
+        union_schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["items"],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "anyOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["kind"],
+                                "properties": {
+                                    "kind": {"type": "string", "enum": ["create"]},
+                                    "title": {"type": "string"},
+                                    "note": {"type": ["string", "null"]},
+                                },
+                            },
+                            {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["kind", "targetId"],
+                                "properties": {
+                                    "kind": {"type": "string", "enum": ["delete"]},
+                                    "targetId": {"type": "string"},
+                                },
+                            },
+                        ]
+                    },
+                }
+            },
+        }
+        cleaned = strip_strict_mode_nulls(
+            {"items": [{"kind": "create", "title": None, "note": None}]},
+            union_schema,
+        )
+        self.assertEqual(cleaned, {"items": [{"kind": "create", "note": None}]})
+
+        # 4. FoodProfileDraftModel restores 40-char per-tag limit on flavor_tags / scene_tags.
+        with self.assertRaises(ValueError):
+            validate_draft_envelope(
+                "food_profile",
+                {
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile.v1",
+                    "name": "椒盐排骨",
+                    "type": "selfMade",
+                    "category": "热菜",
+                    "flavor_tags": ["超" * 41],
+                },
+            )
+
+    def test_r1_dag_attr_mismatch_replay_order_stale_deps_and_attachment_guard(self) -> None:
+        from app.ai.tools.catalog.changeset import changeset_update_item
+        from app.ai.workflows.runner_support.attachments import InvalidCurrentAttachmentError
+        from app.models.domain import MediaAsset
+
+        plan_date = (date.today() + timedelta(days=3)).isoformat()
+
+        # 1. `$ref:r.recipe_id` on `meal_plan.foodId` is rejected at DAG validation time.
+        conv_bad, run_bad = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            base_ing = Ingredient(
+                id=create_id("ing"),
+                family_id=self.family.id,
+                name="基础鸡腿肉",
+                category="肉类",
+                default_unit="g",
+                default_storage="冷藏",
+                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(base_ing)
+            db.flush()
+            base_ing_id = base_ing.id
+            base_ing_name = base_ing.name
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_bad,
+                run_id=run_bad,
+                message_id=None,
+                draft_type="recipe",
+                payload={
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe.v1",
+                    "title": "香菇滑鸡",
+                    "servings": 2,
+                    "prep_minutes": 20,
+                    "difficulty": "easy",
+                    "ingredient_items": [
+                        {"ingredient_id": base_ing_id, "ingredient_name": base_ing_name, "quantity": 100, "unit": "g", "note": ""}
+                    ],
+                    "steps": [
+                        {"title": "步骤一", "text": "洗净切块", "icon": "bowl", "summary": "切块", "estimated_minutes": 5, "tip": "", "key_points": ["洗净"]},
+                        {"title": "步骤二", "text": "大火翻炒", "icon": "pan", "summary": "翻炒", "estimated_minutes": 10, "tip": "", "key_points": ["大火"]},
+                        {"title": "步骤三", "text": "装盘出锅", "icon": "plate", "summary": "出锅", "estimated_minutes": 5, "tip": "", "key_points": ["装盘"]},
+                    ],
+                    "tips": "",
+                    "scene_tags": ["晚餐"],
+                },
+                temp_ref_key="rec_bad_attr",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_bad,
+                run_id=run_bad,
+                message_id=None,
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan.v1",
+                    "items": [
+                        {"date": plan_date, "mealType": "dinner", "title": "香菇滑鸡", "foodId": "$ref:rec_bad_attr.recipe_id"}
+                    ],
+                },
+            )
+            with self.assertRaisesRegex(ValueError, "incompatible_ref_type"):
+                StagingChangesetService.submit_changeset_for_approval(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id=conv_bad,
+                    run_id=run_bad,
+                )
+
+        # 2. Reverse-staged DAG idempotent replay keeps exact topological execution order & representative IDs,
+        # and `changeset.update_item` enforces attachment ownership + clears stale payload-derived deps!
+        conv_rev, run_rev = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            real_ing = Ingredient(
+                id=create_id("ing"),
+                family_id=self.family.id,
+                name="现成生抽",
+                category="调味",
+                default_unit="ml",
+                default_storage="常温",
+                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(real_ing)
+            from app.core.enums import MediaSource
+
+            other_media = MediaAsset(
+                id=create_id("media"),
+                family_id=self.family.id,
+                entity_type="recipe",
+                entity_id="some-other-recipe",
+                url="/media/test/other-recipe.jpg",
+                file_path="test/other-recipe.jpg",
+                source=MediaSource.UPLOAD,
+                size_bytes=1234,
+                name="other.jpg",
+                alt="other",
+                created_by=self.user.id,
+            )
+            db.add(other_media)
+            db.flush()
+
+            # Stage consumer FIRST (seq=1), producer SECOND (seq=2)
+            r_shop = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_rev,
+                run_id=run_rev,
+                message_id=None,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "items": [{"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}],
+                },
+            )
+            r_ing = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_rev,
+                run_id=run_rev,
+                message_id=None,
+                draft_type="ingredient_profile",
+                payload={
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "黑松露酱",
+                        "category": "调味",
+                        "default_unit": "瓶",
+                        "default_storage": "冷藏",
+                        "default_expiry_mode": "none",
+                    },
+                },
+                temp_ref_key="ing_truffle",
+            )
+            # `changeset.update_item` MUST block cross-entity stale media_id!
+            tool_ctx = ToolContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_rev,
+                run_id=run_rev,
+                current_message_attachments=[],
+            )
+            with self.assertRaises(InvalidCurrentAttachmentError):
+                changeset_update_item(
+                    tool_ctx,
+                    {
+                        "itemDraftId": r_ing["itemDraftId"],
+                        "payload": {
+                            "draftType": "ingredient_profile",
+                            "schemaVersion": "ingredient_profile.v1",
+                            "action": "create",
+                            "payload": {
+                                "name": "黑松露酱",
+                                "category": "调味",
+                                "default_unit": "瓶",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "none",
+                                "media_ids": [other_media.id],
+                            },
+                        },
+                    },
+                )
+
+            # Replacing `$ref:ing_truffle` with real ingredient_id clears stale payload-derived dep!
+            updated_shop = changeset_update_item(
+                tool_ctx,
+                {
+                    "itemDraftId": r_shop["itemDraftId"],
+                    "payload": {
+                        "draftType": "shopping_list",
+                        "schemaVersion": "shopping_list.v1",
+                        "items": [{"title": real_ing.name, "ingredient_id": real_ing.id, "quantity": 1, "unit": "ml"}],
+                    },
+                },
+            )
+            self.assertEqual(updated_shop["dependsOnRefs"], [])
+
+            # Restore `$ref:ing_truffle` so we test reverse-staged topological replay!
+            restored_shop = changeset_update_item(
+                tool_ctx,
+                {
+                    "itemDraftId": r_shop["itemDraftId"],
+                    "payload": {
+                        "draftType": "shopping_list",
+                        "schemaVersion": "shopping_list.v1",
+                        "items": [{"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}],
+                    },
+                },
+            )
+            self.assertEqual(restored_shop["dependsOnRefs"], ["ing_truffle"])
+
+            cs_rev, app_rev, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_rev,
+                run_id=run_rev,
+            )
+            db.commit()
+            app_rev_id = app_rev.id
+            cs_rev_ver = int(cs_rev.version)
+            init_rev = app_rev.initial_values
+
+        first_resp = self.client.post(
+            f"/api/ai/conversations/{conv_rev}/approvals/{app_rev_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_rev_ver,
+                "values": init_rev,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(first_resp.status_code, 200, first_resp.text)
+        first_body = first_resp.json()
+        # Producer (ingredient_profile, seq=2) ran FIRST before consumer (shopping_list, seq=1)!
+        self.assertEqual(first_body["draft"]["draft_type"], "ingredient_profile")
+
+        replay_resp = self.client.post(
+            f"/api/ai/conversations/{conv_rev}/approvals/{app_rev_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_rev_ver,
+                "values": init_rev,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(replay_resp.status_code, 200, replay_resp.text)
+        replay_body = replay_resp.json()
+        self.assertEqual(replay_body["draft"]["id"], first_body["draft"]["id"])
+        self.assertEqual(replay_body["operation"]["id"], first_body["operation"]["id"])
+        self.assertEqual(
+            [op["id"] for op in replay_body["operations"]],
+            [op["id"] for op in first_body["operations"]],
+        )

@@ -49,6 +49,7 @@ class DraftPostExecuteContext:
     user_id: str
     message_id: str
     business_entity: dict[str, Any]
+    persist_message_result: bool = True
 
 
 NormalizeDraft = Callable[[DraftNormalizeContext], dict[str, Any]]

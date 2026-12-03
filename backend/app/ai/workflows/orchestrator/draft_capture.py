@@ -50,7 +50,7 @@ def should_stage_in_changeset(
         return True
     if state.active_changeset_id is not None:
         return True
-    if isinstance(draft_payload, dict) and has_payload_refs(draft_payload) and state.active_changeset_id is not None:
+    if isinstance(draft_payload, dict) and has_payload_refs(draft_payload):
         return True
     return draft_type in {"meal_plan", "shopping_list"} and {"meal_plan", "shopping_list"} <= set(
         state.active_skill_keys

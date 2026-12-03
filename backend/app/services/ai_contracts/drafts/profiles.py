@@ -5,7 +5,7 @@ AST boundary: MUST NEVER import `app.ai.*`.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -15,6 +15,8 @@ from app.services.ai_contracts.drafts.planning import (
     MealTypeLiteral,
     QuantityTrackingModeLiteral,
 )
+
+FoodTagStr = Annotated[str, Field(max_length=40)]
 
 
 class IngredientUnitConversionDraftModel(DraftContractModel):
@@ -91,8 +93,8 @@ class FoodProfileFieldsDraftModel(DraftContractModel):
         description="selfMade/takeout/diningOut/readyMade/instant/packaged。",
     )
     category: str = Field(default="", min_length=1, max_length=80)
-    flavor_tags: list[str] = Field(default_factory=list, max_length=20)
-    scene_tags: list[str] = Field(default_factory=list, max_length=20)
+    flavor_tags: list[FoodTagStr] = Field(default_factory=list, max_length=20)
+    scene_tags: list[FoodTagStr] = Field(default_factory=list, max_length=20)
     suitable_meal_types: list[MealTypeLiteral] = Field(default_factory=list, max_length=4)
     source_name: str = Field(default="", max_length=80)
     purchase_source: str = Field(default="", max_length=80)

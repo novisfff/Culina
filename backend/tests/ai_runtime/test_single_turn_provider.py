@@ -1179,6 +1179,82 @@ def test_strict_tools_gates_per_tool_schema_compatibility_and_cache_key_matches_
     assert "strict" not in sent_tools["changeset_update_item"]
 
 
+def test_openai_chat_strict_tool_call_strips_optional_nulls_without_frozen_error() -> None:
+    compilable_optional_tool = ToolDefinition(
+        name="skill.inject",
+        display_name="注入技能",
+        description="按需注入技能",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "skills": {"type": "array", "items": {"type": "string"}},
+                "reason": {"type": "string"},
+                "note": {"type": ["string", "null"]},
+            },
+            "required": ["skills"],
+            "additionalProperties": False,
+        },
+        output_schema={"type": "object"},
+        permission="ai:control",
+        side_effect="control",
+        handler=lambda _ctx, _args: {"ok": True},
+    )
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call-strict-1",
+                                                "function": {
+                                                    "name": "skill_inject",
+                                                    "arguments": '{"skills":["meal_plan"],"reason":null,"note":null}',
+                                                },
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                ),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload([{"choices": [{"delta": {"content": "done"}}]}]),
+            ),
+        ]
+    )
+    received_calls: list[tuple[str, dict[str, object]]] = []
+
+    def _handle(name: str, args: dict[str, object]) -> dict[str, object]:
+        received_calls.append((name, dict(args)))
+        return {"ok": True}
+
+    provider = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o", options={"max_output_tokens": 256, "strict_tools": True}),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    result = provider.generate_with_tools(
+        system="sys",
+        user="hi",
+        tools=lambda: [compilable_optional_tool],
+        tool_handler=_handle,
+    )
+    assert result.text == "done"
+    assert received_calls == [("skill.inject", {"skills": ["meal_plan"], "note": None})]
+
+
 def test_execution_lease_lost_propagates_and_dispatch_guard_covers_retries_and_complete_turn() -> None:
     from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 

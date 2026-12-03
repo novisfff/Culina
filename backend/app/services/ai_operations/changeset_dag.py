@@ -329,6 +329,77 @@ def _dag_conflict(
     return record
 
 
+_PRODUCER_ATTR_ENTITY_KIND: dict[tuple[str, str], str] = {
+    ("ingredient_profile", "id"): "ingredient",
+    ("ingredient_profile", "ingredient_id"): "ingredient",
+    ("food_profile", "id"): "food",
+    ("food_profile", "food_id"): "food",
+    ("recipe", "id"): "recipe",
+    ("recipe", "recipe_id"): "recipe",
+    ("recipe", "food_id"): "food",
+}
+
+
+def validate_ref_occurrence_against_producer(
+    occ: PayloadRefOccurrence,
+    *,
+    producer_draft_type: str,
+    producer_payload: Mapping[str, Any] | None = None,
+) -> tuple[str, str] | None:
+    """Validate that a `$ref:<key>[.<attr>]` token is compatible with its producer draft and field.
+
+    Returns `(error_code, message)` on mismatch, or `None` when valid.
+    """
+    if occ.allowed_producer_types is None or producer_draft_type not in occ.allowed_producer_types:
+        return (
+            "incompatible_ref_type",
+            f"字段 {occ.path} 不能引用类型为 {producer_draft_type} 的前置草稿「{occ.ref_key}」。",
+        )
+    expected_kind = occ.target_kind_hint
+    producer_ops = (
+        producer_payload.get("operations")
+        if isinstance(producer_payload, Mapping) and isinstance(producer_payload.get("operations"), list)
+        else None
+    )
+    if occ.ref_attr is None:
+        if producer_draft_type == "ingredient_profile" and producer_ops is not None and len(producer_ops) > 1:
+            return (
+                "incompatible_ref_type",
+                f"前置草稿「{occ.ref_key}」批量产出了 {len(producer_ops)} 项食材，字段 {occ.path} 请使用 $ref:{occ.ref_key}.0 等索引引用。",
+            )
+        return None
+    if occ.ref_attr.isdigit():
+        idx = int(occ.ref_attr)
+        if producer_draft_type != "ingredient_profile" or (producer_payload is not None and producer_ops is None):
+            return (
+                "incompatible_ref_type",
+                f"前置草稿「{occ.ref_key}」（{producer_draft_type}）不支持批量数字索引引用「{occ.token}」。",
+            )
+        if producer_ops is not None and idx >= len(producer_ops):
+            return (
+                "incompatible_ref_type",
+                f"引用索引「{occ.token}」超出前置草稿「{occ.ref_key}」的批量项数（共 {len(producer_ops)} 项）。",
+            )
+        if expected_kind and expected_kind != "ingredient":
+            return (
+                "incompatible_ref_type",
+                f"字段 {occ.path} 期望 {expected_kind} 类型引用，不能使用食材索引「{occ.token}」。",
+            )
+        return None
+    emitted_kind = _PRODUCER_ATTR_ENTITY_KIND.get((producer_draft_type, occ.ref_attr))
+    if emitted_kind is None:
+        return (
+            "incompatible_ref_type",
+            f"类型为 {producer_draft_type} 的前置草稿「{occ.ref_key}」不支持属性后缀「.{occ.ref_attr}」（{occ.token}）。",
+        )
+    if expected_kind and emitted_kind != expected_kind:
+        return (
+            "incompatible_ref_type",
+            f"字段 {occ.path} 期望 {expected_kind} ID，但「{occ.token}」产出的是 {emitted_kind} ID。",
+        )
+    return None
+
+
 def validate_and_sort_changeset_dag(
     drafts: Sequence[AITaskDraft],
     *,
@@ -418,7 +489,12 @@ def validate_and_sort_changeset_dag(
                 referenced_keys_ordered.append(k)
 
         try:
-            declared_deps = normalize_depends_on_refs(draft.depends_on_refs or [])
+            raw_explicit = (
+                draft.ai_metadata.get("explicit_depends_on_refs")
+                if isinstance(draft.ai_metadata, dict) and "explicit_depends_on_refs" in draft.ai_metadata
+                else (draft.depends_on_refs or [])
+            )
+            declared_deps = normalize_depends_on_refs(raw_explicit)
         except ValueError as exc:
             conflicts.append(
                 _dag_conflict(
@@ -490,15 +566,19 @@ def validate_and_sort_changeset_dag(
                     )
                 )
                 continue
-            if producer.draft_type not in occ.allowed_producer_types:
+            attr_mismatch = validate_ref_occurrence_against_producer(
+                occ,
+                producer_draft_type=producer.draft_type,
+                producer_payload=_payload_for(producer),
+            )
+            if attr_mismatch is not None:
+                err_code, err_msg = attr_mismatch
                 conflicts.append(
                     _dag_conflict(
                         draft,
-                        code="incompatible_ref_type",
-                        message=(
-                            f"字段 {occ.path} 不能引用类型为 {producer.draft_type} 的前置草稿「{occ.ref_key}」。"
-                        ),
-                        recovery_hint="请核对前置草稿类型，或取消勾选此项。",
+                        code=err_code,
+                        message=err_msg,
+                        recovery_hint="请核对前置草稿类型及引用属性后缀，或取消勾选此项。",
                         target_id=occ.ref_key,
                     )
                 )

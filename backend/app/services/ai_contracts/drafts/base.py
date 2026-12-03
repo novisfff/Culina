@@ -265,7 +265,7 @@ def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
         if not isinstance(raw_props, dict):
             # Open dict (`{"type": "object"}`) cannot be represented losslessly in Strict Mode.
             return None
-        if schema.get("additionalProperties") not in {False, None}:
+        if schema.get("additionalProperties") is not False:
             return None
         raw_required = set(schema.get("required") or []) if isinstance(schema.get("required"), list) else set()
         strict_props: dict[str, Any] = {}
@@ -303,35 +303,157 @@ def to_strict_json_schema(schema: Any) -> dict[str, Any]:
     return compiled
 
 
-def _schema_allows_null(schema: Any) -> bool:
+def _resolve_schema_ref(schema: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        for prefix in ("#/$defs/", "#/definitions/"):
+            if ref.startswith(prefix):
+                target = defs.get(ref[len(prefix) :])
+                if isinstance(target, dict):
+                    return target
+    return schema
+
+
+def _schema_allows_null(schema: Any, defs: dict[str, Any] | None = None) -> bool:
     if not isinstance(schema, dict):
         return False
+    if defs:
+        schema = _resolve_schema_ref(schema, defs)
     schema_type = schema.get("type")
     if schema_type == "null":
         return True
     if isinstance(schema_type, list) and "null" in schema_type:
         return True
     any_of = schema.get("anyOf")
-    if isinstance(any_of, list) and any(_schema_allows_null(b) for b in any_of):
+    if isinstance(any_of, list) and any(_schema_allows_null(b, defs) for b in any_of):
         return True
     return False
 
 
-def strip_strict_mode_nulls(value: Any, schema: Any) -> Any:
+def _merge_all_of_object_schema(branches: list[Any], defs: dict[str, Any]) -> dict[str, Any]:
+    merged_props: dict[str, Any] = {}
+    merged_required: list[str] = []
+    for raw_branch in branches:
+        if not isinstance(raw_branch, dict):
+            continue
+        branch = _resolve_schema_ref(raw_branch, defs)
+        props = branch.get("properties")
+        if isinstance(props, dict):
+            merged_props.update(props)
+        req = branch.get("required")
+        if isinstance(req, list):
+            for key in req:
+                if key not in merged_required:
+                    merged_required.append(key)
+    return {"type": "object", "properties": merged_props, "required": merged_required}
+
+
+def _select_any_of_branch(
+    value: Any,
+    branches: list[Any],
+    defs: dict[str, Any],
+) -> dict[str, Any] | None:
+    resolved_branches = [
+        _resolve_schema_ref(b, defs)
+        for b in branches
+        if isinstance(b, dict)
+    ]
+    if isinstance(value, list):
+        for branch in resolved_branches:
+            st = branch.get("type")
+            if st == "array" or (isinstance(st, list) and "array" in st) or "items" in branch:
+                return branch
+        return None
+    if not isinstance(value, dict):
+        return None
+
+    best_branch: dict[str, Any] | None = None
+    best_score: tuple[int, int, int, int] | None = None
+    value_keys = set(value.keys())
+    for branch in resolved_branches:
+        if branch.get("type") == "null":
+            continue
+        if isinstance(branch.get("allOf"), list):
+            branch = _merge_all_of_object_schema(branch["allOf"], defs)
+        props = branch.get("properties")
+        if not isinstance(props, dict):
+            continue
+        prop_keys = set(props.keys())
+        extra_keys = len(value_keys - prop_keys) if branch.get("additionalProperties") is False else 0
+        enum_matches = 0
+        enum_mismatches = 0
+        req_present = 0
+        for req_key in branch.get("required") or []:
+            if req_key in value and value[req_key] is not None:
+                req_present += 1
+        for key, prop_schema in props.items():
+            if key not in value or not isinstance(prop_schema, dict):
+                continue
+            resolved_prop = _resolve_schema_ref(prop_schema, defs)
+            val = value[key]
+            if val is None:
+                continue
+            if "const" in resolved_prop:
+                if val == resolved_prop["const"]:
+                    enum_matches += 1
+                else:
+                    enum_mismatches += 1
+            elif isinstance(resolved_prop.get("enum"), list):
+                if val in resolved_prop["enum"]:
+                    enum_matches += 1
+                else:
+                    enum_mismatches += 1
+        overlap = len(value_keys & prop_keys)
+        score = (-enum_mismatches, -extra_keys, enum_matches * 4 + req_present * 2 + overlap, -len(prop_keys))
+        if best_score is None or score > best_score:
+            best_score = score
+            best_branch = branch
+    return best_branch
+
+
+def strip_strict_mode_nulls(
+    value: Any,
+    schema: Any,
+    *,
+    _defs: dict[str, Any] | None = None,
+) -> Any:
     """Strip `None` entries emitted by OpenAI Strict Mode for optional non-nullable schema fields.
 
     - Required fields receiving `None` are preserved untouched (so validators still reject them).
-    - Explicitly nullable fields (`type: [..., "null"]`) preserve `None` untouched.
+    - Explicitly nullable fields (`type: [..., "null"]` or `anyOf` containing `null`) preserve `None`.
     - Optional non-nullable fields receiving `None` are omitted so downstream validators and
       normalizers see the exact same shape as non-strict tool calls.
+    - Handles nested objects, arrays, `$ref`/`$defs`, `allOf`, and `anyOf` object/array unions.
     """
     if not isinstance(schema, dict):
         return value
+    defs = _defs
+    if defs is None:
+        raw_defs = schema.get("$defs") or schema.get("definitions")
+        defs = raw_defs if isinstance(raw_defs, dict) else {}
+    else:
+        local_defs = schema.get("$defs") or schema.get("definitions")
+        if isinstance(local_defs, dict) and local_defs:
+            defs = {**defs, **local_defs}
+
+    resolved = _resolve_schema_ref(schema, defs)
+    if value is None:
+        return None
+
+    if isinstance(resolved.get("anyOf"), list):
+        matched = _select_any_of_branch(value, resolved["anyOf"], defs)
+        if matched is not None:
+            return strip_strict_mode_nulls(value, matched, _defs=defs)
+
+    if isinstance(resolved.get("allOf"), list) and isinstance(value, dict):
+        merged = _merge_all_of_object_schema(resolved["allOf"], defs)
+        return strip_strict_mode_nulls(value, merged, _defs=defs)
+
     if isinstance(value, dict):
-        props = schema.get("properties")
+        props = resolved.get("properties")
         if not isinstance(props, dict):
             return value
-        required = set(schema.get("required") or []) if isinstance(schema.get("required"), list) else set()
+        required = set(resolved.get("required") or []) if isinstance(resolved.get("required"), list) else set()
         cleaned: dict[str, Any] = {}
         for key, item_val in value.items():
             prop_schema = props.get(key)
@@ -339,14 +461,18 @@ def strip_strict_mode_nulls(value: Any, schema: Any) -> Any:
                 item_val is None
                 and prop_schema is not None
                 and key not in required
-                and not _schema_allows_null(prop_schema)
+                and not _schema_allows_null(prop_schema, defs)
             ):
                 continue
-            cleaned[key] = strip_strict_mode_nulls(item_val, prop_schema) if prop_schema is not None else item_val
+            cleaned[key] = (
+                strip_strict_mode_nulls(item_val, prop_schema, _defs=defs)
+                if prop_schema is not None
+                else item_val
+            )
         return cleaned
     if isinstance(value, list):
-        item_schema = schema.get("items")
+        item_schema = resolved.get("items")
         if isinstance(item_schema, dict):
-            return [strip_strict_mode_nulls(item, item_schema) for item in value]
+            return [strip_strict_mode_nulls(item, item_schema, _defs=defs) for item in value]
         return value
     return value

@@ -903,4 +903,160 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     };
     expect(validateChangesetBundleForSubmit(invalidSelection, () => '')).toContain('#ing_miso');
   });
+
+  it('renders and validates flat recipe.v1 & deferred inventory_intake $ref items through ApprovalPanel, and clears stale deps on payload edit', async () => {
+    const { updateBundleItemPayload } = await import('./changesetApprovalModel');
+
+    const bundleWithRecipeAndIntake: AiChangesetBundle = {
+      schemaVersion: 'changeset_bundle.v1',
+      changesetId: 'cs-dag-r1',
+      changesetVersion: 1,
+      bundleKind: 'generic_ref_dag',
+      summary: '新增食材并入库 + 新建菜谱 + 加入计划',
+      items: [
+        {
+          draftId: 'draft-ing-r1',
+          draftVersion: 1,
+          seq: 1,
+          draftType: 'ingredient_profile',
+          previewSummary: '创建食材 · 白味噌',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'ing_miso',
+          dependsOnRefs: [],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'ingredient_profile',
+            schemaVersion: 'ingredient_profile.v1',
+            action: 'create',
+            payload: {
+              name: '白味噌',
+              category: '调味',
+              default_unit: 'g',
+              default_storage: '冷藏',
+              default_expiry_mode: 'none',
+            },
+          },
+        },
+        {
+          draftId: 'draft-recipe-r1',
+          draftVersion: 1,
+          seq: 2,
+          draftType: 'recipe',
+          previewSummary: '创建菜谱 · 味噌豆腐汤',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'recipe_miso',
+          dependsOnRefs: ['ing_miso'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'recipe',
+            schemaVersion: 'recipe.v1',
+            title: '味噌豆腐汤',
+            servings: 2,
+            prep_minutes: 15,
+            difficulty: 'easy',
+            ingredient_items: [
+              { ingredient_id: '$ref:ing_miso', ingredient_name: '白味噌', quantity: 30, unit: 'g', note: '' },
+            ],
+            steps: [
+              { title: '融化味噌', text: '小火化开白味噌', icon: 'bowl', summary: '融化味噌', estimated_minutes: 5, tip: '', key_points: ['小火'] },
+            ],
+            tips: '不要大火久煮',
+            scene_tags: ['汤羹'],
+          },
+        },
+        {
+          draftId: 'draft-intake-r1',
+          draftVersion: 1,
+          seq: 3,
+          draftType: 'inventory_intake',
+          previewSummary: '入库 1 项',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['ing_miso'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'inventory_intake',
+            schemaVersion: 'inventory_intake.v1',
+            sourceType: 'manual_text',
+            intakeDate: '2026-07-20',
+            items: [
+              {
+                sourceKind: 'direct',
+                action: 'stock_only',
+                rawName: '白味噌',
+                targetKind: 'exact_ingredient',
+                targetId: '$ref:ing_miso',
+                targetName: '白味噌',
+                enteredQuantity: 200,
+                enteredUnit: 'g',
+                expectedIngredientRowVersion: null,
+                storageLocation: '冷藏',
+              },
+            ],
+            ignoredItems: [],
+          },
+        },
+      ],
+    };
+
+    const approval = makeChangesetApproval({
+      id: 'app-dag-r1',
+      changeset_id: 'cs-dag-r1',
+      changeset_version: 1,
+      approval_type: 'changeset.generic_ref_dag',
+      initial_values: { changeset: bundleWithRecipeAndIntake },
+    });
+    const onDecision = vi.fn(async () => undefined);
+
+    const el = mount(
+      <ApprovalPanel
+        approval={approval}
+        foods={[]}
+        ingredients={[]}
+        onDecision={onDecision}
+      />,
+    );
+
+    // Flat recipe.v1 renders its real title, ingredients, and steps instead of blank fallback
+    expect(el.textContent).toContain('菜谱名味噌豆腐汤');
+    expect(el.textContent).toContain('食材1 种');
+    expect(el.textContent).toContain('步骤1 步');
+    expect(el.textContent).toContain('小火化开白味噌');
+
+    // Clicking the real approve button passes both flat recipe.v1 & $ref inventory_intake validation!
+    const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('确认执行'));
+    expect(approveBtn).toBeTruthy();
+    await act(async () => {
+      approveBtn!.click();
+    });
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    expect((onDecision.mock.calls[0] as unknown[])[1]).toBe('approved');
+
+    // Editing payload to replace `$ref:ing_miso` with a concrete ID clears stale payload-derived dependsOnRefs
+    const edited = updateBundleItemPayload(bundleWithRecipeAndIntake, 'draft-intake-r1', {
+      ...bundleWithRecipeAndIntake.items[2].payload,
+      items: [
+        {
+          ...(bundleWithRecipeAndIntake.items[2].payload.items as Record<string, unknown>[])[0],
+          targetId: 'ing-real-123',
+          expectedIngredientRowVersion: 2,
+        },
+      ],
+    });
+    expect(edited.items[2].dependsOnRefs).toEqual([]);
+    const afterUncheckProducer = toggleBundleItemSelectionWithDependencies(edited, 'draft-ing-r1', false);
+    // Recipe still depends on ing_miso so it unchecks, but edited intake no longer depends on ing_miso!
+    expect(afterUncheckProducer.items.map((item) => [item.draftId, item.selected])).toEqual([
+      ['draft-ing-r1', false],
+      ['draft-recipe-r1', false],
+      ['draft-intake-r1', true],
+    ]);
+  });
 });

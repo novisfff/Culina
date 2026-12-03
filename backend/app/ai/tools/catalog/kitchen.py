@@ -342,9 +342,18 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
                 "mealType": _enum_text(log.meal_type),
                 "foods": [
                     {
-                        "foodId": entry.food_id,
+                        "foodId": (
+                            scoped_food.id
+                            if scoped_food is not None and scoped_food.archived_at is None
+                            else None
+                        ),
                         "foodName": scoped_food.name if scoped_food is not None else "",
                         "rating": float(entry.rating) if entry.rating is not None else None,
+                        **(
+                            {"foodArchived": True}
+                            if scoped_food is not None and scoped_food.archived_at is not None
+                            else {}
+                        ),
                     }
                     for entry in log.food_entries
                     for scoped_food in (_same_family_food(entry.food, context.family_id),)

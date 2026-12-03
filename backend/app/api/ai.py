@@ -87,7 +87,7 @@ from app.ai.workflows.conversation_access import (
 )
 from app.ai.workflows.conversations import find_active_conversation_run
 from app.ai.workflows.orchestrator.profiles import ORCHESTRATOR_PROFILE_REGISTRY, OrchestratorProfile, profile_with_skill_route_hints
-from app.ai.observability.otel import OTEL_GENAI_SCHEMA_URL, serialize_otel_genai_spans
+from app.ai.observability.otel import OTEL_GENAI_SCHEMA_URL, serialize_otel_genai_trace
 from app.ai.observability.serializers import serialize_ai_run_llm_exchange, serialize_ai_run_trace_span
 from app.services.ai_client_projection import (
     project_ai_chat_response,
@@ -1128,18 +1128,26 @@ def get_ai_run_trace_otel(
             .order_by(AIRunTraceSpan.started_at.asc(), AIRunTraceSpan.id.asc())
         )
     )
+    exchanges = list(
+        db.scalars(
+            select(AIRunLLMExchange)
+            .where(AIRunLLMExchange.run_id == run_id, AIRunLLMExchange.family_id == membership.family_id)
+            .order_by(AIRunLLMExchange.started_at.asc(), AIRunLLMExchange.id.asc())
+        )
+    )
     settings = get_settings()
     service_name = str(getattr(settings, "ai_otel_service_name", "culina-ai") or "culina-ai").strip()
     capture_content = bool(getattr(settings, "ai_otel_capture_content", False))
-    trace_id = spans[0].trace_id if spans else ""
+    trace_id = spans[0].trace_id if spans else (exchanges[0].trace_id if exchanges else "")
     return {
         "runId": run.id,
         "traceId": trace_id,
         "status": run.status,
         "schemaUrl": OTEL_GENAI_SCHEMA_URL,
         "serviceName": service_name,
-        "spans": serialize_otel_genai_spans(
+        "spans": serialize_otel_genai_trace(
             spans,
+            exchanges=exchanges,
             service_name=service_name,
             capture_content=capture_content,
         ),

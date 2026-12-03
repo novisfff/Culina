@@ -30,6 +30,35 @@ def changeset_update_item(ctx: ToolContext, payload: dict[str, Any]) -> dict[str
     )
     if item_payload is None and selected is None and not has_temp_ref and depends_on_refs is None:
         raise ValueError("changeset.update_item 至少需要提供 payload、selected、tempRefKey 或 dependsOnRefs。")
+    if item_payload is not None:
+        import copy
+        from app.ai.workflows.runner_support.attachments import validate_draft_media_attachments
+
+        active_cs = StagingChangesetService.find_active_staging_changeset(
+            ctx.db,
+            family_id=ctx.family_id,
+            run_id=ctx.run_id,
+        )
+        if active_cs is None:
+            raise LookupError("当前运行没有活跃的暂存变更篮。")
+        staged_drafts = StagingChangesetService.load_changeset_drafts(
+            ctx.db,
+            family_id=ctx.family_id,
+            changeset_id=active_cs.id,
+        )
+        target_draft = StagingChangesetService._resolve_staged_target(
+            staged_drafts,
+            item_draft_id=item_draft_id,
+            seq=seq,
+            draft_type=draft_type,
+        )
+        item_payload = validate_draft_media_attachments(
+            ctx.db,
+            family_id=ctx.family_id,
+            draft_type=target_draft.draft_type,
+            payload=copy.deepcopy(item_payload),
+            current_attachments=ctx.current_message_attachments,
+        )
     return StagingChangesetService.update_staged_item(
         ctx.db,
         family_id=ctx.family_id,

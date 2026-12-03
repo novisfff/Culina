@@ -1654,6 +1654,11 @@ fieldset.ai-inventory-intake-conversion {
   min-width: 0;
 }
 
+.ai-changeset-item-refs .ui-status-badge {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .ai-changeset-item-diagnostics {
   display: grid;
   gap: var(--space-2);

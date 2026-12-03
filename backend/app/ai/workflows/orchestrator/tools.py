@@ -272,11 +272,16 @@ class OrchestratorToolGateway:
             else 0
         )
         raw_draft_for_staging = (
-            prepared_payload.payload.get("draft")
-            if execution_definition.side_effect == "draft" and isinstance(prepared_payload.payload.get("draft"), dict)
+            (
+                prepared_payload.payload.get("draft")
+                if isinstance(prepared_payload.payload.get("draft"), dict)
+                else prepared_payload.payload
+            )
+            if execution_definition.side_effect == "draft" and isinstance(prepared_payload.payload, dict)
             else None
         )
         deferred_ref_staging = False
+        deferred_candidate_draft_type: str | None = None
         if (
             raw_draft_for_staging is not None
             and not prepared_payload.continuation
@@ -287,70 +292,66 @@ class OrchestratorToolGateway:
             from app.services.ai_operations.changeset_dag import has_payload_refs
 
             if has_payload_refs(raw_draft_for_staging):
-                candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
-                    name,
-                    raw_draft_for_staging,
-                    self.state.active_skill_keys,
+                try:
+                    candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                        name,
+                        raw_draft_for_staging,
+                        self.state.active_skill_keys,
+                    )
+                except ValueError:
+                    candidate_draft_type = ""
+                tool_allows_type = (
+                    not execution_definition.draft_types
+                    or candidate_draft_type in execution_definition.draft_types
                 )
-                deferred_ref_staging = should_stage_in_changeset(
-                    state=self.state,
-                    draft_type=candidate_draft_type,
-                    stage_in_changeset=prepared_payload.stage_in_changeset,
-                    temp_ref_key=prepared_payload.temp_ref_key,
-                    depends_on_refs=prepared_payload.depends_on_refs,
-                    draft_payload=raw_draft_for_staging,
+                skill_allows_type = candidate_draft_type in self.injection_manager.allowed_draft_types(
+                    self.state.active_skill_keys
                 )
+                if candidate_draft_type and tool_allows_type and skill_allows_type:
+                    deferred_ref_staging = should_stage_in_changeset(
+                        state=self.state,
+                        draft_type=candidate_draft_type,
+                        stage_in_changeset=prepared_payload.stage_in_changeset,
+                        temp_ref_key=prepared_payload.temp_ref_key,
+                        depends_on_refs=prepared_payload.depends_on_refs,
+                        draft_payload=raw_draft_for_staging,
+                    )
+                    if deferred_ref_staging:
+                        deferred_candidate_draft_type = candidate_draft_type
         try:
             self._advance_text_segment()
-            if deferred_ref_staging and raw_draft_for_staging is not None:
+            if deferred_ref_staging and raw_draft_for_staging is not None and deferred_candidate_draft_type:
                 import copy
-                from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
+                from app.ai.workflows.runner_support.attachments import validate_draft_media_attachments
                 from app.services.ai_contracts.drafts import validate_draft_envelope
 
-                allowed_side_effects = self.state.current_scoped_executor.allowed_side_effects
-                if allowed_side_effects is not None and "draft" not in allowed_side_effects:
-                    raise PermissionError(f"当前 Skill 不允许调用 draft 类型工具 {name}")
-                candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
-                    name,
-                    raw_draft_for_staging,
-                    self.state.active_skill_keys,
-                )
-                validate_draft_envelope(candidate_draft_type, raw_draft_for_staging)
-                staged_copy = copy.deepcopy(raw_draft_for_staging)
-                if candidate_draft_type in {"recipe", "food_profile", "ingredient_profile"}:
-                    if candidate_draft_type == "ingredient_profile" and isinstance(staged_copy.get("operations"), list):
-                        for op_entry in staged_copy["operations"]:
-                            if isinstance(op_entry, dict) and isinstance(op_entry.get("payload"), dict) and op_entry["payload"].get("media_ids"):
-                                op_entry["payload"]["media_ids"] = validate_current_attachment_ids(
-                                    self.context.db,
-                                    family_id=self.context.family_id,
-                                    requested_media_ids=op_entry["payload"].get("media_ids") or [],
-                                    current_attachments=self.context.current_message_attachments,
-                                )
-                    else:
-                        target_block = (
-                            staged_copy.get("payload")
-                            if isinstance(staged_copy.get("payload"), dict) and staged_copy.get("action") in {"create", "update"}
-                            else staged_copy
-                        )
-                        if isinstance(target_block, dict) and target_block.get("media_ids"):
-                            target_block["media_ids"] = validate_current_attachment_ids(
-                                self.context.db,
-                                family_id=self.context.family_id,
-                                requested_media_ids=target_block.get("media_ids") or [],
-                                current_attachments=self.context.current_message_attachments,
-                            )
-                output = {"draft": staged_copy, "itemCount": 1}
-                self.state.current_scoped_executor.results.append(
-                    ToolResult(
-                        name=name,
-                        input=dict(prepared_payload.payload),
-                        permission=execution_definition.permission,
-                        side_effect="draft",
-                        output=output,
-                        status="completed",
-                        duration_ms=0,
+                expected_draft_type = deferred_candidate_draft_type
+
+                def _deferred_ref_draft_handler(tool_ctx: Any, tool_args: dict[str, Any]) -> dict[str, Any]:
+                    inner = (
+                        tool_args.get("draft")
+                        if isinstance(tool_args.get("draft"), dict)
+                        else tool_args
                     )
+                    if not isinstance(inner, dict):
+                        raise ValueError("草稿载荷格式不正确")
+                    validate_draft_envelope(expected_draft_type, inner)
+                    staged_copy = copy.deepcopy(inner)
+                    validate_draft_media_attachments(
+                        tool_ctx.db,
+                        family_id=tool_ctx.family_id,
+                        draft_type=expected_draft_type,
+                        payload=staged_copy,
+                        current_attachments=tool_ctx.current_message_attachments,
+                    )
+                    return {"draft": staged_copy, "itemCount": 1}
+
+                output = self.state.current_scoped_executor.call(
+                    name,
+                    prepared_payload.payload,
+                    progress_event_id=progress_event_id,
+                    handler_override=_deferred_ref_draft_handler,
+                    skip_output_validation=True,
                 )
             else:
                 output = self.state.current_scoped_executor.call(

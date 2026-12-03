@@ -3,7 +3,7 @@
 - **分支**：`feature/pr-h2-03-pydantic-ssot-dag-changeset-and-otel`（基于 `origin/main @ c5d70cc6`）
 - **规格基线**：`docs/superpowers/specs/2026-12-02-culina-agent-harness-v2-design.md`（§6.5, §7.2, §8.1–§8.2, §9.1, §10.2, §11）
 - **定位**：Wave 2 收官 PR，完成 Agent Harness V2 全部 4 个剩余高杠杆收口：
-  1. **Pillar 1 — Pydantic v2 Draft Schema SSOT + OpenAI Strict Mode 编译器**：以 `backend/app/services/ai_contracts/drafts/` 作为全部 9 种草稿的唯一结构契约源，删除 `backend/app/ai/tools/schemas.py` 与 `recipe.py` / `recipe_drafts.py` 的手写 JSON Schema 副本，并在 `runtime/tooling.py` 提供严格模式递归编译（`to_strict_json_schema`），确保所有 9 个 draft tool 在 `strict=True` 下 `is_strict_tool_schema_compatible == True` 且 `draftSchemaChars <= 25408`。
+  1. **Pillar 1 — Pydantic v2 Draft Schema SSOT + 无损 Fail-Closed OpenAI Strict Mode 编译器**：以 `backend/app/services/ai_contracts/drafts/` 作为全部 9 种草稿的唯一结构契约源，删除 `backend/app/ai/tools/schemas.py` 与 `recipe.py` / `recipe_drafts.py` 的手写 JSON Schema 副本，并在 `runtime/tooling.py` 提供无损 Strict Mode 编译器（`try_compile_strict_json_schema` + `strip_strict_mode_nulls`）：对所有封闭结构工具（28 个读/控制工具及封闭 Pydantic 模型）输出 `strict=True` 并在响应侧还原补位 `null`；对含开放字典/多态字段（如 `before`/`payload`/`continuation.state`）的草稿工具严格 fail-closed 回退 `strict=False`（绝不把开放对象截断成 `{}`），并保持 `draftSchemaChars <= 25408`。
   2. **Pillar 2 — Generic `$ref` DAG Changesets（`bundle_kind = "generic_ref_dag"`）与前端联动**：基于已落地的 `AITaskDraft.temp_ref_key` / `depends_on_refs` 与 `AIRunChangeset.bundle_kind`（Alembic `q9e0f1a2b3c4`，**无需新增 migration**），支持跨 `ingredient_profile -> recipe -> meal_plan / shopping_list`、`food_profile -> meal_plan / shopping_list / inventory_intake` 等任意有向无环图组合变更集在单张审批单内一次原子提交，Kahn 拓扑排序 + 环/缺失/未勾选依赖拦截（409）+ 统一外层 Savepoint 失败整包回滚；前端 `AiChangesetBundleDraftView` 展示 `产出 #key` / `依赖 #key` 标签并实现依赖级联勾选/取消勾选。
   3. **Pillar 3 — M2 统一库存、归档隔离与成员忌口/偏好上下文收口**：将 `PR-M2-05A`（`o8d9e0f1a2b3`）落地的 `Membership.food_avoidances` / `food_preferences` 接入 `family.read_context` 与 `kitchen.read_planning_snapshot`（保留 100% 向后兼容字段，同时暴露每个活跃成员的偏好/忌口与去重后的家庭有效集合 `effectivePreferences` / `effectiveAvoidances`），并确保库存快照/待买/计划视图严格隔离已归档实体（`archived_at.is_(None)`）。
   4. **Pillar 4 — 可选 OpenTelemetry GenAI Semantic Conventions 导出器与 Owner 只读端点**：遵循 OTel GenAI 语义规范（`gen_ai.operation.name`、`gen_ai.usage.*`、`gen_ai.tool.*`、`error.type` 等），支持可选实时导出（默认关闭、严格 fail-open、默认不泄露私密正文）以及 Owner 专属只读查询端点 `GET /api/ai/runs/{run_id}/trace/otel`。
@@ -42,12 +42,13 @@
 | `backend/app/ai/tools/schemas.py` | 重构瘦身 | 删除全部手写 9 份 draft schema dict 副本（约 ~750 行），改为从 `app.services.ai_contracts.drafts` 调用 `export_draft_json_schema(...)` 导出，保持所有历史符号名称和结构契约 100% 兼容 |
 | `backend/app/ai/kitchen/recipe_drafts.py` | 瘦身收敛 | `RECIPE_DRAFT_JSON_SCHEMA` 直接由 `export_draft_json_schema(RecipeBaseDraftModel)` 派生，消除副本 |
 | `backend/app/ai/tools/catalog/recipe.py` | 瘦身收敛 | `RECIPE_CREATE_DRAFT_SCHEMA` / `RECIPE_TOOL_DRAFT_SCHEMA` 直接由 Pydantic SSOT 导出 |
-| `backend/app/ai/runtime/tooling.py` | 更新 | 当 `strict=True` 时先经 `to_strict_json_schema(parameters)` 编译再检查 `is_strict_tool_schema_compatible(parameters)`，使全部 9 个 draft tool 在 Strict Mode 下 `strict=True` 真正生效；同时向 `ALLOWED_DAG_BUNDLE_DRAFT_TYPES` 暴露模型侧 `stageInChangeset`、`tempRefKey`、`dependsOnRefs` |
+| `backend/app/ai/runtime/tooling.py` | 更新 | 当 `strict=True` 时先经无损 `try_compile_strict_json_schema(parameters)` 编译再检查 `is_strict_tool_schema_compatible(compiled)`：封闭结构的读/控制工具与封闭草稿模型自动启用 `strict=True`，含开放对象的多态草稿工具 fail-closed 回退 `strict=False`；同时向 `ALLOWED_DAG_BUNDLE_DRAFT_TYPES` 暴露模型侧 `stageInChangeset`、`tempRefKey`、`dependsOnRefs` |
 
-**Strict Mode 编译器关键细节（`to_strict_json_schema`）**：
-- 递归剥离 OpenAI Strict 不支持的关键字（`minLength`, `maxLength`, `pattern`, `format`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`, `patternProperties`, `propertyNames`, `dependentRequired`, `unevaluatedProperties`, `oneOf`, `not`, `default`, `title`）。
-- 任何 `type: "object"` 且缺少 `properties`（如开放字典 `before`/`source`/`payload`）统一收敛为 `{"type": "object", "additionalProperties": False, "properties": {}, "required": []}`（或在保留 nullable 时 `{"type": ["object", "null"], ...}`？注意 OpenAI Strict 要求 object 节点 `additionalProperties: False` 且 `required == sorted(properties.keys())`，对非原必填属性自动追加 `"null"` 到 `type` 列表，且保留对 `is_strict_tool_schema_compatible(...) == True` 的递归满足！）。
-- 注意：运行时校验仍由非 strict 的 `definition.input_schema` + `validate_draft_envelope` + 领域 normalizer 执行，Strict Mode 编译仅用于传给 OpenAI 兼容模型的 `function.parameters`！
+**Strict Mode 编译器关键细节（`try_compile_strict_json_schema` + `strip_strict_mode_nulls`）**：
+- 递归剥离 OpenAI Strict 不支持的关键字（`minLength`, `maxLength`, `pattern`, `format`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`, `patternProperties`, `propertyNames`, `dependentRequired`, `unevaluatedProperties`, `default`, `title`）。
+- 严格 fail-closed：任何开放对象（缺少 `properties` 或 `additionalProperties is not False`）、无 `items` 的数组或 `oneOf`/`not` 返回 `None`，避免静默截断 `before`/`payload`/`continuation.state`。
+- 对通过编译的封闭对象，将非必填属性补全为可空类型并将全部属性列入 `required`，返回调用结果后再通过 `strip_strict_mode_nulls` 还原非显式可空的可选字段（支持嵌套对象、数组、`$ref`/`$defs`、`allOf`、`anyOf`）。
+- 运行时校验仍由原始 `definition.input_schema` + `validate_draft_envelope` + 领域 normalizer 执行。
 
 ---
 

@@ -157,6 +157,7 @@ class AIRunTracer:
         self._explicit_buffered = buffered
         self._otel_exporter = otel_exporter
         self._otel_enabled_at_init = bool(getattr(settings, "ai_otel_enabled", False))
+        self._otel_lock = Lock()
         self._flush_lock = Lock()
         self._buffer_lock = Lock()
         self._ready_buffered_spans: list[AIRunTraceSpan] = []
@@ -299,15 +300,18 @@ class AIRunTracer:
             return len(batch)
 
     def _emit_otel_span(self, span: AIRunTraceSpan) -> None:
-        exporter = self._otel_exporter
-        if exporter is None:
-            if not self._otel_enabled_at_init and not bool(getattr(get_settings(), "ai_otel_enabled", False)):
-                return
-            from app.ai.observability.otel import OtelGenAIExporter
-
-            exporter = OtelGenAIExporter()
-            self._otel_exporter = exporter
         try:
+            exporter = self._otel_exporter
+            if exporter is None:
+                if not self._otel_enabled_at_init and not bool(getattr(get_settings(), "ai_otel_enabled", False)):
+                    return
+                with self._otel_lock:
+                    exporter = self._otel_exporter
+                    if exporter is None:
+                        from app.ai.observability.otel import OtelGenAIExporter
+
+                        exporter = OtelGenAIExporter()
+                        self._otel_exporter = exporter
             exporter.export_span(span)
         except Exception:
             logger.warning(

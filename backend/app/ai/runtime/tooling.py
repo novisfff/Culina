@@ -131,11 +131,8 @@ def is_strict_tool_schema_compatible(schema: Any) -> bool:
     return True
 
 
-def chat_tool_definition_to_model_tool(
-    definition: ToolDefinition,
-    *,
-    strict: bool = False,
-) -> dict[str, Any]:
+def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[str, Any]]:
+    """Build the uncompiled model-facing tool description and JSON Schema parameters."""
     description = f"{definition.display_name}: {definition.description} original_name={definition.name} side_effect={definition.side_effect}"
     parameters = definition.input_schema
     if definition.side_effect == "draft":
@@ -181,6 +178,15 @@ def chat_tool_definition_to_model_tool(
             "properties": model_properties,
             "required": ["draft"],
         }
+    return description, parameters
+
+
+def chat_tool_definition_to_model_tool(
+    definition: ToolDefinition,
+    *,
+    strict: bool = False,
+) -> dict[str, Any]:
+    description, parameters = build_model_tool_parameters(definition)
     effective_strict = False
     if strict:
         compiled = try_compile_strict_json_schema(parameters)
