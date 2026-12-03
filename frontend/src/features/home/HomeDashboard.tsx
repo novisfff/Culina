@@ -112,11 +112,12 @@ export type HomeDashboardProps = {
   /** Shared ordinary-record result bar contract from App. */
   recordResult?: MealRecordResult | null;
   isRevertingRecord?: boolean;
+  isRatingRecord?: boolean;
   recordRevertError?: string | null;
   recordRateError?: string | null;
   onRevertRecord?: () => void | Promise<void>;
   onViewRecord?: () => void;
-  onRateRecord?: (rating: number | null | undefined) => void | Promise<void>;
+  onRateRecord?: (rating: number | null | undefined) => void | boolean | Promise<void | boolean>;
   onDismissRecord?: () => void;
   onNavigate: (target: AppNavigationTarget) => void;
   onOpenGlobalSearch: () => void;
@@ -182,6 +183,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
     onRecordSuccess,
     recordResult = null,
     isRevertingRecord = false,
+    isRatingRecord = false,
     recordRevertError = null,
     recordRateError = null,
     onRevertRecord,
@@ -556,6 +558,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
       <MealRecordResultBar
         result={recordResult ?? null}
         isReverting={isRevertingRecord}
+        isRating={isRatingRecord}
         revertError={recordRevertError}
         rateError={recordRateError}
         onRevert={onRevertRecord}

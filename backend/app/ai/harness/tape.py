@@ -33,6 +33,129 @@ TAPE_ENTRY_TYPES = frozenset(
 
 TAPE_ROLES = frozenset({"user", "assistant", "tool", "system_note"})
 
+OFFLOAD_TOKEN_THRESHOLD = 500
+OFFLOAD_RECENT_STEP_WINDOW = 4
+OFFLOAD_WATERMARK_BATCH = 4
+OFFLOAD_FORCE_TOKEN_WATERMARK = 2500
+
+_SUMMARY_LIST_LABELS: tuple[tuple[str, str], ...] = (
+    ("availableHighlights", "可用库存"),
+    ("availableItems", "可用库存"),
+    ("expiringItems", "临期项"),
+    ("expiringSoon", "临期项"),
+    ("lowStockItems", "低库存"),
+    ("lowStock", "低库存"),
+    ("openShoppingItems", "待买项"),
+    ("recentMeals", "近期餐食"),
+    ("upcomingPlans", "近期计划"),
+    ("items", "条目"),
+    ("recipes", "菜谱"),
+    ("foods", "食物"),
+    ("ingredients", "食材"),
+    ("plans", "餐食计划"),
+    ("mealPlans", "餐食计划"),
+    ("shortages", "缺料"),
+    ("matches", "匹配项"),
+    ("candidates", "候选项"),
+    ("results", "结果"),
+    ("entries", "记录"),
+)
+
+_SUMMARY_NESTED_COUNT_LABELS: tuple[tuple[str, str], ...] = (
+    ("availableCount", "可用库存"),
+    ("expiringCount", "临期项"),
+    ("lowStockCount", "低库存"),
+    ("pendingCount", "待买项"),
+)
+
+
+def summarize_tool_result(tool_name: str | None, output: Any) -> str:
+    """Build a deterministic zero-LLM summary (<=500 chars) for Tier-1 tape offloading."""
+    label = str(tool_name or "tool").strip() or "tool"
+    if not isinstance(output, dict):
+        text = str(output or "").strip()
+        return (f"{label}: {text}" if text else f"{label} 执行完成")[:500]
+    direct_summary = str(output.get("summary") or "").strip()
+    if direct_summary:
+        return direct_summary[:500]
+    parts: list[str] = []
+    card = output.get("card")
+    if isinstance(card, dict):
+        card_title = str(card.get("title") or "").strip()
+        if card_title:
+            parts.append(card_title)
+    seen_labels: set[str] = set()
+    for key, cn_label in _SUMMARY_LIST_LABELS:
+        val = output.get(key)
+        if isinstance(val, list) and cn_label not in seen_labels:
+            parts.append(f"{cn_label} {len(val)} 条")
+            seen_labels.add(cn_label)
+    for nested_key in ("inventory", "pendingShopping", "shopping", "mealPlans", "meals", "snapshot"):
+        nested = output.get(nested_key)
+        if not isinstance(nested, dict):
+            continue
+        for count_key, cn_label in _SUMMARY_NESTED_COUNT_LABELS:
+            cval = nested.get(count_key)
+            if isinstance(cval, int) and not isinstance(cval, bool) and cn_label not in seen_labels:
+                parts.append(f"{cn_label} {cval} 条")
+                seen_labels.add(cn_label)
+        for key, cn_label in _SUMMARY_LIST_LABELS:
+            val = nested.get(key)
+            if isinstance(val, list) and cn_label not in seen_labels:
+                parts.append(f"{cn_label} {len(val)} 条")
+                seen_labels.add(cn_label)
+    if not parts:
+        for count_key in ("totalCount", "total", "count", "itemCount"):
+            if isinstance(output.get(count_key), int):
+                parts.append(f"共 {output[count_key]} 条")
+                break
+    if not parts:
+        visible_keys = [str(k) for k in output.keys() if not str(k).startswith("_")][:6]
+        if visible_keys:
+            parts.append(f"包含字段: {', '.join(visible_keys)}")
+        else:
+            parts.append("执行完成")
+    return f"{label}（{'，'.join(parts[:6])}）"[:500]
+
+
+def compute_offload_watermark(
+    entries: Sequence[AIRunTapeEntry | TapeEntrySnapshot],
+    *,
+    current_step_index: int,
+    previous_offload_through_step: int = 0,
+    recent_step_window: int = OFFLOAD_RECENT_STEP_WINDOW,
+    batch_size: int = OFFLOAD_WATERMARK_BATCH,
+    token_threshold: int = OFFLOAD_TOKEN_THRESHOLD,
+    force_token_watermark: int = OFFLOAD_FORCE_TOKEN_WATERMARK,
+) -> int:
+    """Compute a monotonic batch-quantized offload watermark (Spec §5.3).
+
+    Keeps the most recent `recent_step_window` steps verbatim, and advances the
+    offload boundary only in batches of `batch_size` steps (or immediately when
+    eligible older read outputs exceed `force_token_watermark`) so KV prefix
+    caches remain byte-stable across consecutive steps.
+    """
+    prev = max(0, int(previous_offload_through_step or 0))
+    candidate_cutoff = max(0, int(current_step_index) - max(1, int(recent_step_window)))
+    if candidate_cutoff <= prev:
+        return prev
+    eligible_tokens = sum(
+        int(entry.token_estimate or 0)
+        for entry in entries
+        if entry.entry_type == "tool_result"
+        and bool(entry.is_offloadable)
+        and prev < int(entry.step_index) <= candidate_cutoff
+        and int(entry.token_estimate or 0) > int(token_threshold)
+    )
+    if eligible_tokens <= 0:
+        return prev
+    if (
+        candidate_cutoff >= prev + max(1, int(batch_size))
+        or eligible_tokens >= max(1, int(force_token_watermark))
+    ):
+        return candidate_cutoff
+    return prev
+
 
 @dataclass(frozen=True, slots=True)
 class TapeEntrySnapshot:
@@ -365,17 +488,28 @@ def find_unmatched_assistant_tool_calls(
     return int(latest_assistant.step_index), pending
 
 
-def project_tape_to_messages(entries: Sequence[AIRunTapeEntry | TapeEntrySnapshot]) -> list[dict[str, Any]]:
+def project_tape_to_messages(
+    entries: Sequence[AIRunTapeEntry | TapeEntrySnapshot],
+    *,
+    offload_through_step: int = 0,
+    offload_token_threshold: int = OFFLOAD_TOKEN_THRESHOLD,
+) -> list[dict[str, Any]]:
     """Project persisted Tape entries into canonical multi-turn messages for `SingleTurnModelProvider`.
 
     Defers any user-side entries (`steer_input`, `approval_outcome`, `human_input_outcome`,
     `system_note`) that arrive while an `assistant_turn` still has unmatched `tool_call_id`s
     so the projected transcript never inserts a `role=user` message between an assistant
     tool_calls message and its corresponding `role=tool` results.
+
+    When `offload_through_step > 0`, older large offloadable `tool_result` entries
+    (`step_index <= offload_through_step` and `token_estimate > offload_token_threshold`)
+    are folded into compact pointer digests referencing `workspace.read_tape_entry(seq=...)`.
     """
     messages: list[dict[str, Any]] = []
     pending_tool_call_ids: set[str] = set()
     deferred_user_messages: list[dict[str, Any]] = []
+    resolved_offload_step = max(0, int(offload_through_step or 0))
+    resolved_token_threshold = max(0, int(offload_token_threshold or 0))
 
     def _flush_deferred() -> None:
         if deferred_user_messages:
@@ -423,12 +557,33 @@ def project_tape_to_messages(entries: Sequence[AIRunTapeEntry | TapeEntrySnapsho
             output = content.get("output")
             model_name = str(content.get("modelName") or entry.tool_name or "")
             tool_call_id = str(entry.tool_call_id or "")
+            should_offload = (
+                entry.entry_type == "tool_result"
+                and resolved_offload_step > 0
+                and int(entry.step_index) <= resolved_offload_step
+                and bool(entry.is_offloadable)
+                and int(entry.token_estimate or 0) > resolved_token_threshold
+            )
+            if should_offload:
+                summary = (str(entry.summary_text or "").strip()) or summarize_tool_result(
+                    entry.tool_name or model_name,
+                    output,
+                )
+                projected_output: Any = {
+                    "_offloaded": True,
+                    "tapeSeq": int(entry.seq),
+                    "tool": str(entry.tool_name or model_name),
+                    "summary": summary,
+                    "hint": f"如需完整原数据可调用 workspace.read_tape_entry(seq={int(entry.seq)})",
+                }
+            else:
+                projected_output = output
             messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": tool_call_id,
                     "name": model_name,
-                    "content": json.dumps(output, ensure_ascii=False, default=str),
+                    "content": json.dumps(projected_output, ensure_ascii=False, default=str),
                 }
             )
             if tool_call_id:

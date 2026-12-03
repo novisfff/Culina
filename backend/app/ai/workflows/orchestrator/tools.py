@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from app.ai.errors import ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.skills.base import SkillContext
 from app.ai.tools.base import ToolDefinition, ToolResult
+from app.ai.tools.progress_facts import verifiable_tool_progress_message
 from app.ai.workflows.orchestrator.context_assembler import visible_tools
 from app.ai.workflows.orchestrator.draft_capture import (
     capture_draft_output,
@@ -23,6 +25,7 @@ from app.ai.workflows.orchestrator.skill_injection import (
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.ai.workflows.orchestrator.tool_budget import evaluate_tool_budget
 from app.ai.workflows.orchestrator.tool_outputs import capture_tool_contract_metadata
+from app.ai.workflows.runner_support.message_parts import plan_progress_message_part
 from app.ai.workflows.runner_support.run_summary import (
     record_continuation_started,
     record_continuation_rejected,
@@ -431,6 +434,29 @@ class OrchestratorToolGateway:
                 self.state.result_card_outputs.append(card)
             elif definition is not None and definition.terminal_output:
                 raise ValueError(f"Orchestrator returned undeclared card type: {card_type}")
+        if name == "plan.update" and isinstance(output, dict) and isinstance(output.get("plan"), dict):
+            self.state.plan_state = dict(output["plan"])
+            if self.context.stream_writer is not None:
+                part_data: dict[str, Any] = {
+                    "message_id": self.state.message_id,
+                    "conversation_id": self.context.conversation_id,
+                    "run_id": self.context.run_id,
+                    "part": plan_progress_message_part(
+                        run_id=self.context.run_id,
+                        plan=self.state.plan_state,
+                    ),
+                }
+                if self.context.run_id and tool_call_id:
+                    digest = hashlib.sha256(
+                        f"{self.context.run_id}\0{tool_call_id}".encode("utf-8")
+                    ).hexdigest()[:40]
+                    part_data["event_id"] = f"plan-update:{digest}"
+                self.context.stream_writer(
+                    {
+                        "event": "message_part",
+                        "data": part_data,
+                    }
+                )
         if name == "human.request_input":
             raise_human_input_request(state=self.state, output=output)
         if side_effect != "draft":
@@ -589,7 +615,13 @@ class OrchestratorToolGateway:
             display_name = definition.display_name if definition is not None else name
             scoped._emit_tool_progress(
                 name,
-                scoped._tool_message(display_name, "read", status),
+                verifiable_tool_progress_message(
+                    tool_name=name,
+                    display_name=display_name,
+                    side_effect="read",
+                    status=status,
+                    output=output,
+                ),
                 status,
                 event_id=progress_event_id,
             )

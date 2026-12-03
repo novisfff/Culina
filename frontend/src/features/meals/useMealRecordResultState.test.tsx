@@ -607,4 +607,59 @@ describe('useMealRecordResultState', () => {
     expect(result.current.result?.canRevert).toBe(false);
     expect(result.current.result?.revertBlockedReason).toBe('changed');
   });
+
+  it('guards concurrent rating submissions and preserves food covers after rating', async () => {
+    let resolveRate = (_meal: MealLog) => {};
+    const rateMeal = vi.fn(
+      () =>
+        new Promise<MealLog>((resolve) => {
+          resolveRate = resolve;
+        }),
+    );
+    const { result } = renderHook(() =>
+      useMealRecordResultState({
+        activeOperations: [],
+        foods: [food('food-1', '番茄炒蛋', 'cover-1')],
+        revertOperation: vi.fn(async () => ({
+          status: 'reverted' as const,
+          meal_log: null,
+          removed_food_ids: [],
+          replayed: false,
+        })),
+        rateMeal,
+      }),
+    );
+
+    act(() => {
+      result.current.publishRecordResult(recordResponse());
+    });
+    expect(result.current.result?.foods[0]?.cover?.id).toBe('cover-1');
+
+    let first: Promise<boolean> | undefined;
+    act(() => {
+      first = result.current.rate(4);
+    });
+    let secondResult: boolean | undefined;
+    await act(async () => {
+      secondResult = await result.current.rate(5);
+    });
+    expect(secondResult).toBe(false);
+    expect(rateMeal).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveRate(
+        mealLog({
+          row_version: 4,
+          food_entries: [
+            { id: 'entry-1', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: 4 },
+          ],
+        }),
+      );
+      await first;
+    });
+
+    expect(result.current.isRating).toBe(false);
+    expect(result.current.result?.rowVersion).toBe(4);
+    expect(result.current.result?.foods[0]?.cover?.id).toBe('cover-1');
+  });
 });

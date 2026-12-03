@@ -207,7 +207,10 @@ class TraceBufferingAndPruningTestCase(AIAgentInfraTestCase):
             db.commit()
 
             deleted = prune_expired_ai_observability(db, trace_retention_days=7, tape_retention_days=7)
-            self.assertEqual(deleted, {"trace_spans": 1, "llm_exchanges": 1, "tape_entries": 1})
+            self.assertEqual(
+            deleted,
+            {"trace_spans": 1, "llm_exchanges": 1, "tape_entries": 1, "steer_messages": 0},
+        )
             self.assertIsNone(db.get(AIRunTraceSpan, "span-old"))
             self.assertIsNotNone(db.get(AIRunTraceSpan, "span-fresh"))
             self.assertIsNone(db.get(AIRunLLMExchange, "ex-old"))
@@ -292,7 +295,10 @@ class TraceBufferingAndPruningTestCase(AIAgentInfraTestCase):
             db.commit()
 
             deleted = prune_expired_ai_observability(db, trace_retention_days=0, tape_retention_days=0)
-            self.assertEqual(deleted, {"trace_spans": 0, "llm_exchanges": 0, "tape_entries": 0})
+            self.assertEqual(
+            deleted,
+            {"trace_spans": 0, "llm_exchanges": 0, "tape_entries": 0, "steer_messages": 0},
+        )
             self.assertIsNotNone(db.get(AIRunTapeEntry, entry.id))
 
             # Conversation purge must delete AIRunTapeEntry rows and reset run execution_state/next_tape_seq

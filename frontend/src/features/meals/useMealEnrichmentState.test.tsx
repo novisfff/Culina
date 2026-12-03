@@ -200,4 +200,49 @@ describe('useMealEnrichmentState 409 recovery', () => {
       }),
     );
   });
+
+  it('stores non-409 save errors without throwing and blocks concurrent double saves', async () => {
+    let resolveFirst = () => {};
+    const updateMealLog = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error('服务器暂时不可用'));
+
+    const { result } = renderHook(() =>
+      useMealEnrichmentState({
+        meal: mealLog(),
+        isUpdating: false,
+        updateMealLog,
+      }),
+    );
+
+    let firstPromise: Promise<void> | undefined;
+    act(() => {
+      firstPromise = result.current.save(false);
+    });
+    await act(async () => {
+      await result.current.save(false);
+    });
+    expect(updateMealLog).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirst();
+      await firstPromise;
+    });
+
+    await act(async () => {
+      await result.current.save(false);
+    });
+    expect(result.current.saveError).toBe('服务器暂时不可用');
+
+    act(() => {
+      result.current.setNotes('调整备注后重试');
+    });
+    expect(result.current.saveError).toBeNull();
+  });
 });

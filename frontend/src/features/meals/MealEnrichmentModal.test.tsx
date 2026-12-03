@@ -148,8 +148,9 @@ describe('MealEnrichmentModal', () => {
 
     expect(view.textContent).toContain('评价这顿晚餐');
     expect(view.textContent).toContain('计划中的食物 · 尚未记录');
-    expect(view.textContent).toContain('添加其他实际吃的食物');
+    expect(view.textContent).not.toContain('添加其他实际吃的食物');
     expect(view.textContent).toContain('稍后再说');
+    expect(view.querySelector('textarea[aria-label="备注"]')).not.toBeNull();
 
     await act(async () => {
       view.querySelector<HTMLButtonElement>('button[aria-label="记录已吃：米饭"]')?.click();
@@ -366,6 +367,38 @@ describe('MealEnrichmentModal', () => {
     act(() => view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.click());
     act(() => view.querySelector<HTMLButtonElement>('button.ui-form-actions-secondary')?.click());
 
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('shows non-409 save failures inline as an alert without closing the modal', async () => {
+    const onClose = vi.fn();
+    const updateMealLog = vi.fn(async () => {
+      throw new Error('网络异常，保存失败');
+    });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <MealEnrichmentModal
+          open
+          meal={meal}
+          members={members}
+          isUpdating={false}
+          updateMealLog={updateMealLog}
+          onClose={onClose}
+          formId="test-meal-enrichment-error-form"
+        />,
+      );
+    });
+
+    await act(async () => {
+      const form = container?.querySelector<HTMLFormElement>('#test-meal-enrichment-error-form');
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('网络异常，保存失败');
     expect(onClose).not.toHaveBeenCalled();
   });
 });

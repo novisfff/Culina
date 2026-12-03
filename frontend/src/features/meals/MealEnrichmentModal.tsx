@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import type { Food, FoodPlanItem, MealLog, Member, RecordMealResponse, RevertMealRecordResponse, UpdateMealLogPayload } from '../../api/types/meal';
 import { FormActions, OperationLoadingOverlay, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
+import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MealEnrichmentForm } from './MealLogEnrichment';
 import type { MealComposerFoodType } from './MealComposerModel';
 
@@ -27,13 +29,24 @@ export type MealEnrichmentModalProps = {
 };
 
 export function MealEnrichmentModal(props: MealEnrichmentModalProps) {
+  const [formBusy, setFormBusy] = useState({ saving: false, uploadingPhotos: false });
+
+  useEffect(() => {
+    if (!props.open || !props.meal) {
+      setFormBusy({ saving: false, uploadingPhotos: false });
+    }
+  }, [props.open, props.meal?.id]);
+
   if (!props.open || !props.meal) {
     return null;
   }
 
   const formId = props.formId ?? 'meal-log-enrichment-overlay-form';
+  const isSaving = props.isUpdating || formBusy.saving;
+  const isUploadingPhotos = formBusy.uploadingPhotos;
+  const isBusy = isSaving || isUploadingPhotos;
   const closeIfAllowed = () => {
-    if (!props.isUpdating) {
+    if (!isBusy) {
       props.onClose();
     }
   };
@@ -41,34 +54,39 @@ export function MealEnrichmentModal(props: MealEnrichmentModalProps) {
   return (
     <WorkspaceOverlayFrame
       rootClassName={props.overlayRootClassName}
-      closeOnBackdrop={!props.isUpdating}
-      busy={props.isUpdating}
+      closeOnBackdrop={!isBusy}
+      busy={isBusy}
       onClose={closeIfAllowed}
     >
       <WorkspaceModal
-        title={props.title ?? `评价这顿${props.meal.meal_type === 'breakfast' ? '早餐' : props.meal.meal_type === 'lunch' ? '午餐' : props.meal.meal_type === 'dinner' ? '晚餐' : '加餐'}`}
+        size="large"
+        title={props.title ?? `评价这顿${MEAL_TYPE_LABELS[props.meal.meal_type]}`}
         description={props.description ?? '评分针对整餐；每项食物的评分会作为家人共享的感受记录。'}
         className="meal-log-modal meal-log-enrich-modal"
         closeAriaLabel="关闭"
         onClose={closeIfAllowed}
-        busy={props.isUpdating}
+        busy={isBusy}
         footerInfo={<span>餐食已经记录；关闭此处不会撤销这顿饭。</span>}
         footerActions={
           <FormActions
             primaryLabel={props.primaryLabel ?? '保存'}
             primaryType="submit"
             primaryForm={formId}
-            isSubmitting={props.isUpdating}
+            isSubmitting={isBusy}
+            submittingLabel={isUploadingPhotos && !isSaving ? '上传照片中…' : '正在保存…'}
             secondaryLabel="稍后再说"
             onSecondary={closeIfAllowed}
           />
         }
       >
         <div
-          className={['ui-operation-loading-host', props.isUpdating ? 'is-busy' : ''].filter(Boolean).join(' ')}
-          aria-busy={props.isUpdating}
+          className={['ui-operation-loading-host', isBusy ? 'is-busy' : ''].filter(Boolean).join(' ')}
+          aria-busy={isBusy}
         >
-          <OperationLoadingOverlay active={props.isUpdating} title="正在保存餐食记录" />
+          <OperationLoadingOverlay
+            active={isBusy}
+            title={isUploadingPhotos && !isSaving ? '正在上传照片' : '正在保存餐食记录'}
+          />
           <MealEnrichmentForm
             formId={formId}
             meal={props.meal}
@@ -78,6 +96,7 @@ export function MealEnrichmentModal(props: MealEnrichmentModalProps) {
             requireMeaningfulInput={props.requireMeaningfulInput}
             onInvalidSave={props.onInvalidSave}
             onSaved={props.onClose}
+            onBusyStateChange={setFormBusy}
             pendingPlanItems={props.pendingPlanItems}
             availableFoods={props.availableFoods}
             onRecordPlanItem={props.onRecordPlanItem}

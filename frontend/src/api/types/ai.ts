@@ -79,7 +79,7 @@ export interface AiChatAttachment {
 }
 
 export type AiMessageRole = 'user' | 'assistant' | 'system';
-export type AiMessagePartType = 'text' | 'image' | 'result_card' | 'draft' | 'approval_request' | 'human_input_request' | 'error_recovery' | 'run_activity';
+export type AiMessagePartType = 'text' | 'image' | 'result_card' | 'draft' | 'approval_request' | 'human_input_request' | 'error_recovery' | 'run_activity' | 'plan_progress';
 export type AiResultCardType =
   | 'today_recommendation'
   | 'recipe_draft'
@@ -461,6 +461,21 @@ export interface AiMessageImagePartData {
   alt: string;
 }
 
+export interface AiPlanProgressStep {
+  id: string;
+  label: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'skipped';
+  detail?: string | null;
+}
+
+export interface AiPlanProgress {
+  title: string;
+  steps: AiPlanProgressStep[];
+  completedCount: number;
+  totalCount: number;
+  updatedAt?: string | null;
+}
+
 export interface AiMessagePart {
   id: string;
   type: AiMessagePartType;
@@ -474,6 +489,7 @@ export interface AiMessagePart {
   request?: AiHumanInputRequest | null;
   response?: AiHumanInputResponse | null;
   activity?: AiRunEvent | null;
+  plan?: AiPlanProgress | null;
 }
 
 export interface AiMessage {

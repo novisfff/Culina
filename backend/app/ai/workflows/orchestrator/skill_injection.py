@@ -10,8 +10,8 @@ from app.ai.tools.base import ToolDefinition
 from app.ai.workflows.orchestrator.profiles import OrchestratorBudgetConfig, OrchestratorCapabilityPolicy
 
 
-DEFAULT_ORCHESTRATOR_BASE_TOOL_NAMES = {"skill.inject", "human.request_input"}
-ALLOWED_BASE_READ_TOOL_NAMES = frozenset({"kitchen.read_planning_snapshot"})
+DEFAULT_ORCHESTRATOR_BASE_TOOL_NAMES = {"skill.inject", "human.request_input", "plan.update"}
+ALLOWED_BASE_READ_TOOL_NAMES = frozenset({"kitchen.read_planning_snapshot", "workspace.read_tape_entry"})
 
 
 @dataclass(slots=True)

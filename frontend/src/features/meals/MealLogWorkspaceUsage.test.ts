@@ -110,9 +110,13 @@ const member: Member = {
 };
 
 function renderHistory(args: {
+  isPhoneViewport?: boolean;
   meals?: MealLog[];
   foods?: Food[];
   members?: Member[];
+  isLoadingMeals?: boolean;
+  mealLogsError?: boolean;
+  onRetryMealLogs?: () => void;
   onRecordMeal?: () => void;
   updateMealLog?: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;
   updateMealComposition?: (
@@ -126,10 +130,14 @@ function renderHistory(args: {
   const updateMealLog = args.updateMealLog ?? vi.fn(async () => undefined);
   const view = render(
     createElement(MealLogWorkspace, {
+      isPhoneViewport: args.isPhoneViewport ?? false,
       foodPlanItems: [],
       members: args.members ?? [member],
       recentMeals: args.meals ?? [mealLog()],
       foods: args.foods ?? [food('food-1', '番茄炒蛋', { images: [media('food-cover', { alt: '番茄炒蛋' })] })],
+      isLoadingMeals: args.isLoadingMeals,
+      mealLogsError: args.mealLogsError,
+      onRetryMealLogs: args.onRetryMealLogs,
       isUpdatingMeal: false,
       updateMealLog,
       updateMealComposition: args.updateMealComposition,
@@ -144,13 +152,13 @@ function renderHistory(args: {
 }
 
 describe('MealLogWorkspace overlay reuse', () => {
-  it('keeps the mobile record header in the established stacked layout', () => {
+  it('keeps the mobile record header compact with a touch-sized primary CTA', () => {
     const styles = readFileSync(resolve(__dirname, '../../styles/meal-responsive.css'), 'utf8');
     expect(styles).toMatch(
-      /\.mobile-log-hero \{[^}]*display: grid;[^}]*gap: var\(--space-3\);[^}]*padding: var\(--space-7\) var\(--space-7\) var\(--space-3\);/s,
+      /\.mobile-log-hero \{[^}]*display: flex;[^}]*align-items: center;[^}]*justify-content: space-between;/s,
     );
     expect(styles).toMatch(
-      /\.mobile-log-primary-cta \{[^}]*width: 100%;[^}]*min-height: var\(--control-height-touch\);[^}]*border-radius: var\(--radius-pill\);/s,
+      /\.mobile-log-primary-cta \{[^}]*min-height: var\(--control-height-touch\);[^}]*border-radius: var\(--radius-pill\);/s,
     );
     expect(styles).toContain('.mobile-log-top-actions .mobile-log-home-button');
   });
@@ -301,11 +309,43 @@ describe('MealLogWorkspace photo-first timeline', () => {
     expect(screen.getAllByText(/1 人|妈妈/).length).toBeGreaterThan(0);
   });
 
-  it('uses independent desktop and mobile structures with memory slot', () => {
-    renderHistory();
+  it('renders a single active viewport tree with memory slot for desktop or mobile', () => {
+    const desktopView = renderHistory({ isPhoneViewport: false });
     expect(document.querySelector('.meal-log-desktop-view')).not.toBeNull();
+    expect(document.querySelector('.mobile-log-page')).toBeNull();
+    expect(document.querySelectorAll('[data-memory-slot="true"]')).toHaveLength(1);
+    desktopView.unmount();
+
+    renderHistory({ isPhoneViewport: true });
+    expect(document.querySelector('.meal-log-desktop-view')).toBeNull();
     expect(document.querySelector('.mobile-log-page')).not.toBeNull();
-    expect(document.querySelectorAll('[data-memory-slot="true"]').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('[data-memory-slot="true"]')).toHaveLength(1);
+  });
+
+  it('distinguishes load error, first-time empty, and filtered empty states', async () => {
+    const user = userEvent.setup();
+    const onRetryMealLogs = vi.fn();
+    const errorView = renderHistory({
+      meals: [],
+      mealLogsError: true,
+      onRetryMealLogs,
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('暂时无法加载用餐记录');
+    await user.click(screen.getByRole('button', { name: '重新加载' }));
+    expect(onRetryMealLogs).toHaveBeenCalledTimes(1);
+    errorView.unmount();
+
+    const emptyView = renderHistory({ meals: [] });
+    expect(screen.getByText('还没有用餐记录')).toBeVisible();
+    emptyView.unmount();
+
+    renderHistory({ meals: [mealLog()] });
+    const search = screen.getByRole('searchbox', { name: '搜索食物或备注' });
+    await user.type(search, '不存在的菜');
+    expect(screen.getByText('没有符合条件的记录')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '清空筛选' }));
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('button', { name: /番茄炒蛋/ })).toBeVisible();
   });
 
   it('opens 这餐详情 and offers optional 编辑这顿', async () => {
@@ -521,17 +561,78 @@ describe('MealLogWorkspace photo-first timeline', () => {
         { id: 'entry-3', food_id: 'food-3', food_name: '青菜', servings: 1, note: '', rating: null },
       ],
     });
+    const foods = [
+      food('food-1', '番茄炒蛋', { images: [media('cover-1')] }),
+      food('food-2', '米饭'),
+      food('food-3', '青菜', { images: [media('cover-3')] }),
+    ];
+
+    const desktopView = renderHistory({ isPhoneViewport: false, meals: [mealWithoutPhotos], foods });
+    expect(document.querySelectorAll('[data-meal-cover-mode="mosaic"][data-meal-cover-count="3"]')).toHaveLength(1);
+    desktopView.unmount();
+
+    renderHistory({ isPhoneViewport: true, meals: [mealWithoutPhotos], foods });
+    expect(document.querySelectorAll('[data-meal-cover-mode="mosaic"][data-meal-cover-count="3"]')).toHaveLength(1);
+  });
+
+  it('passes availableFoods into enrichment modal and mounts composition actions in modal footer', async () => {
+    const user = userEvent.setup();
     renderHistory({
-      meals: [mealWithoutPhotos],
+      meals: [mealLog()],
+      foods: [food('food-1', '番茄炒蛋', { images: [media('food-cover', { alt: '番茄炒蛋成品' })] })],
+      updateMealComposition: vi.fn(async () => mealLog()),
+    });
+
+    await user.click(screen.getByRole('button', { name: /番茄炒蛋/ }));
+    await user.click(screen.getByRole('button', { name: '编辑这顿' }));
+    expect(screen.getByRole('img', { name: '番茄炒蛋成品' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: '稍后再说' }));
+    await user.click(screen.getByRole('button', { name: /番茄炒蛋/ }));
+    await user.click(screen.getByRole('button', { name: '调整组合' }));
+    const footerSave = document.querySelector<HTMLButtonElement>('.workspace-overlay-footer button.ui-form-actions-primary');
+    expect(footerSave).not.toBeNull();
+    expect(footerSave?.getAttribute('form')).toBe('meal-composition-editor-overlay-form');
+  });
+
+  it('keeps rows unhighlighted until opened and lets sidebar meal breakdown toggle filters', async () => {
+    const user = userEvent.setup();
+    renderHistory({
+      meals: [
+        mealLog({
+          id: 'meal-dinner',
+          meal_type: 'dinner',
+          notes: '少放盐更好吃',
+          food_entries: [
+            { id: 'e-d', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: 4.5 },
+          ],
+        }),
+        mealLog({
+          id: 'meal-breakfast',
+          meal_type: 'breakfast',
+          food_entries: [
+            { id: 'e-b', food_id: 'food-2', food_name: '盒装牛奶', servings: 1, note: '', rating: null },
+          ],
+        }),
+      ],
       foods: [
-        food('food-1', '番茄炒蛋', { images: [media('cover-1')] }),
-        food('food-2', '米饭'),
-        food('food-3', '青菜', { images: [media('cover-3')] }),
+        food('food-1', '番茄炒蛋'),
+        food('food-2', '盒装牛奶'),
       ],
     });
 
-    const mosaics = document.querySelectorAll('[data-meal-cover-mode="mosaic"][data-meal-cover-count="3"]');
-    expect(mosaics.length).toBeGreaterThanOrEqual(2);
+    // No row should carry a misleading active border before opening detail modal.
+    expect(document.querySelectorAll('.meal-log-record-row.active')).toHaveLength(0);
+    expect(screen.getByText('少放盐更好吃')).toBeVisible();
+
+    const aside = screen.getByLabelText('按餐次筛选');
+    await user.click(within(aside).getByRole('button', { name: /早餐/ }));
+    expect(screen.getByRole('button', { name: /盒装牛奶/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /番茄炒蛋/ })).not.toBeInTheDocument();
+
+    // Clicking the active breakdown chip again clears the meal filter.
+    await user.click(within(aside).getByRole('button', { name: /早餐/ }));
+    expect(screen.getByRole('button', { name: /番茄炒蛋/ })).toBeVisible();
   });
 
   it('wires foods prop through App history mount for cover fallback', () => {

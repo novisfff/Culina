@@ -990,6 +990,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
           resultBar: {
             result: props.recordResult ?? null,
             isReverting: props.isRevertingRecord,
+            isRating: props.isRatingRecord,
             revertError: props.recordRevertError,
             rateError: props.recordRateError,
             onRevert: props.onRevertRecord,

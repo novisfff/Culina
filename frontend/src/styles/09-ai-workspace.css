@@ -10311,3 +10311,105 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
     width: 100%;
   }
 }
+
+.ai-plan-progress {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+}
+
+.ai-plan-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ai-plan-progress-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.ai-plan-progress-count {
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ai-plan-progress-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-plan-progress-step {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.ai-plan-progress-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.ai-plan-progress-step.is-completed .ai-plan-progress-dot {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.ai-plan-progress-step.is-in_progress {
+  color: var(--text);
+}
+
+.ai-plan-progress-step.is-in_progress .ai-plan-progress-dot {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ai-plan-progress-step.is-skipped .ai-plan-progress-step-label {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.ai-plan-progress-step-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-plan-progress-step-label {
+  word-break: break-word;
+}
+
+.ai-plan-progress-step-detail {
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  word-break: break-word;
+}

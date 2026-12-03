@@ -38,6 +38,7 @@ from app.services.ai_operations.run_cancellation import (
     finalize_run_cancellation,
     lock_run_for_transition,
 )
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 
 logger = logging.getLogger("app.ai.harness.workspace_runner")
 
@@ -157,6 +158,11 @@ class RuntimeFailurePersister:
                 text=text,
             )
             self._mark_run_failed(run, error=str(error), text=text)
+            drop_unconsumed_steers_for_run(
+                self.db,
+                family_id=family_id,
+                run_id=run_id,
+            )
             self._mark_conversation_failed(conversation_id=conversation_id, text=text)
             self.db.commit()
             return False
@@ -215,6 +221,11 @@ class RuntimeFailurePersister:
             allow_after_terminal=True,
         )
         if next_status in TERMINAL_RUN_STATUSES:
+            drop_unconsumed_steers_for_run(
+                self.db,
+                family_id=run.family_id,
+                run_id=run_id,
+            )
             self.timeline.terminal(
                 family_id=run.family_id,
                 conversation_id=conversation_id,

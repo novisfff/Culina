@@ -4,6 +4,7 @@ import {
   buildMealInsightPresentation,
   buildMealLogWorkspaceViewModel,
   filterMealLogs,
+  formatDateGroupLabel,
   getMealMediaCount,
   getMealParticipantCount,
   getMealRatingValue,
@@ -149,6 +150,15 @@ describe('MealLogWorkspaceModel', () => {
     const older = makeMealLog('old', { date: '2026-07-11', created_at: '2026-07-11T10:00:00Z' });
     const newer = makeMealLog('new', { date: '2026-07-12', created_at: '2026-07-12T10:00:00Z' });
     expect(selectInitialMeal([older, newer])?.id).toBe('new');
+  });
+
+  it('formats today, yesterday, and spaced weekday labels in date groups', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-07-16T10:00:00+08:00'));
+
+    expect(formatDateGroupLabel('2026-07-16')).toMatch(/^今天 · 7月16日 周/);
+    expect(formatDateGroupLabel('2026-07-15')).toMatch(/^昨天 · 7月15日 周/);
+    expect(formatDateGroupLabel('2026-07-14')).toMatch(/^7月14日 周/);
   });
 
   it('falls back to the newest meal when no selection is provided', () => {

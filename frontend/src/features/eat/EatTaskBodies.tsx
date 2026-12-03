@@ -161,6 +161,7 @@ export function buildEatTaskBodies(args: {
           inventoryItems={args.inventoryItems}
           inventoryStates={args.inventoryStates}
           mealLogs={args.mealLogs}
+          members={args.members}
           isUpdatingRecipe={args.isUpdatingRecipe}
           isArchivingRecipe={args.isArchivingRecipe}
           isRevertingCookLog={args.isRevertingCookLog}
@@ -259,6 +260,7 @@ export function buildEatTaskBodies(args: {
         <EatMealTaskBody
           mealLog={resolved.mealLog}
           foodPlanItems={args.foodPlanItems}
+          foods={args.foods}
           members={args.members}
           isUpdatingMeal={args.isUpdatingMeal}
           updateMealLog={args.updateMealLog}

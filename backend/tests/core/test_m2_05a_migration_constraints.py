@@ -636,7 +636,7 @@ def test_mysql_alembic_m2_05a_upgrade_dedup_constraints_and_downgrade() -> None:
         _drop_all_tables()
         fake_settings = SimpleNamespace(database_url=url)
         with patch("app.core.config.get_settings", return_value=fake_settings):
-            command.upgrade(alembic_cfg, "n7c8d9e0f1a2")
+            command.upgrade(alembic_cfg, "p8d9e0f1a2b3")
 
             with engine.begin() as conn:
                 _seed_dirty_pre_m2_05a_rows(conn, mysql_mode=True)
@@ -735,7 +735,7 @@ def test_mysql_alembic_m2_05a_upgrade_dedup_constraints_and_downgrade() -> None:
 
                 # Fail-closed downgrade check with ARCHIVE/DELETE activity logs
             with pytest.raises(RuntimeError, match="activity_logs contains delete/archive"):
-                command.downgrade(alembic_cfg, "n7c8d9e0f1a2")
+                command.downgrade(alembic_cfg, "p8d9e0f1a2b3")
 
             with engine.begin() as conn:
                 conn.execute(sa.text("DELETE FROM activity_logs WHERE id IN ('act-arch-1', 'act-del-1')"))
@@ -745,13 +745,13 @@ def test_mysql_alembic_m2_05a_upgrade_dedup_constraints_and_downgrade() -> None:
                 )
 
             with pytest.raises(RuntimeError, match="foods has archived rows"):
-                command.downgrade(alembic_cfg, "n7c8d9e0f1a2")
+                command.downgrade(alembic_cfg, "p8d9e0f1a2b3")
 
             with engine.begin() as conn:
                 conn.execute(sa.text("UPDATE foods SET archived_at = NULL WHERE id = 'food-m205a'"))
 
             # Clean downgrade & re-upgrade to head
-            command.downgrade(alembic_cfg, "n7c8d9e0f1a2")
+            command.downgrade(alembic_cfg, "p8d9e0f1a2b3")
             command.upgrade(alembic_cfg, "head")
     finally:
         _drop_all_tables()

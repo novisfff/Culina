@@ -2321,6 +2321,13 @@
   opacity: 0.58;
 }
 
+.ui-option-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
 .ui-option-chip small {
   color: inherit;
   font-size: 0.78em;

@@ -1,7 +1,7 @@
 """Add M2-05 DB constraints, composite indexes, soft-archive columns, and member columns (PR-M2-05A).
 
 Revision ID: o8d9e0f1a2b3
-Revises: n7c8d9e0f1a2
+Revises: p8d9e0f1a2b3
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 
 revision = "o8d9e0f1a2b3"
-down_revision = "n7c8d9e0f1a2"
+down_revision = "p8d9e0f1a2b3"
 branch_labels = None
 depends_on = None
 

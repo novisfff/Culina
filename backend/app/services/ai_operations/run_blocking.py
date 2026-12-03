@@ -11,6 +11,7 @@ from app.core.utils import utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIMessage
 from app.services.ai_timeline import AITimelineService
 from app.services.ai_operations.execution_lease import inherited_execution_fence
+from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ def mark_run_auto_execution_blocked(
     run.error_code = AUTO_EXECUTION_BLOCKED_ERROR_CODE
     run.error = AUTO_EXECUTION_BLOCKED_MESSAGE
     run.output_summary = AUTO_EXECUTION_BLOCKED_MESSAGE
+    drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)
 
     message = _locked_run_message(db, run=run)
     if message is None:

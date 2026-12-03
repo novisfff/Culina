@@ -1002,6 +1002,7 @@ class AIConversation(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     response: Mapped[str] = mapped_column(Text, nullable=False)
     context: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    compacted_summary_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     title: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     summary: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False, index=True)
@@ -1133,6 +1134,35 @@ class AIRunTapeEntry(Base):
     summary_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
     token_estimate: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     is_offloadable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa.false(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql"),
+        default=utcnow,
+        nullable=False,
+    )
+
+
+class AIRunSteerMessage(Base):
+    __tablename__ = "ai_run_steer_messages"
+    __table_args__ = (
+        UniqueConstraint("family_id", "client_message_id", name="uq_ai_run_steer_messages_family_client_msg"),
+        Index("ix_ai_run_steer_messages_run_status_created", "run_id", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("steer"))
+    family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False)
+    run_id: Mapped[str] = mapped_column(ForeignKey("ai_agent_runs.id", ondelete="CASCADE"), nullable=False)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    client_message_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="queued", server_default="queued", nullable=False)
+    consumed_at_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    consumed_tape_seq: Mapped[int | None] = mapped_column(sa.BigInteger(), nullable=True)
+    timeline_message_id: Mapped[str | None] = mapped_column(
+        ForeignKey("ai_messages.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql"),
         default=utcnow,

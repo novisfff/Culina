@@ -24,6 +24,7 @@ from app.ai.workflows.runner_support.message_parts import (
     text_message_part,
 )
 from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.workflows.conversation_summary import validated_conversation_summary
 from app.ai.workflows.timeline import build_planner_conversation
 from app.core.utils import utcnow
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
@@ -270,6 +271,8 @@ class ApprovalFollowupStreamer:
             if isinstance(decision_result.get("approval"), dict)
             else {}
         )
+        conversation = self.db.get(AIConversation, state["conversation_id"])
+        summary = validated_conversation_summary(conversation)
         payload = {
             "currentMessage": state.get("message") or "",
             "terminalStatus": terminal_status,
@@ -282,9 +285,14 @@ class ApprovalFollowupStreamer:
                 family_id=state["family_id"],
                 conversation_id=state["conversation_id"],
                 quick_task=state.get("quick_task"),
+                compacted_through_position=(
+                    int(summary["lastCompactedTimelinePosition"]) if summary is not None else 0
+                ),
             ),
             "subject": state.get("subject") or {},
         }
+        if summary is not None and summary.get("summaryText"):
+            payload["conversationSummary"] = summary["summaryText"]
         provider_kwargs: dict[str, Any] = {
             "system": self._system_prompt(),
             "user": json.dumps(payload, ensure_ascii=False, default=str),

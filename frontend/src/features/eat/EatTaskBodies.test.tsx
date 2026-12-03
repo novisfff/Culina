@@ -779,12 +779,12 @@ describe('EatMealCreateTaskBody', () => {
     // Full composer, not the empty-state dead end.
     expect(screen.queryByText('暂无可记录的家常菜')).toBeNull();
     expect(screen.getByRole('heading', { name: '记一餐' })).toBeVisible();
-    const searchbox = screen.getByRole('searchbox', { name: '搜索食物' });
-    expect(searchbox).toBeVisible();
+    const combobox = screen.getByRole('combobox', { name: '搜索食物' });
+    expect(combobox).toBeVisible();
 
     // Set query in one shot (avoids flake from character-by-character typing under suite load).
     const user = userEvent.setup();
-    fireEvent.change(searchbox, { target: { value: '酸汤牛肉' } });
+    fireEvent.change(combobox, { target: { value: '酸汤牛肉' } });
     await user.click(await screen.findByRole('option', { name: '按“酸汤牛肉”记下' }));
     await user.click(screen.getByRole('button', { name: '家里做' }));
     expect(screen.getByText('酸汤牛肉')).toBeVisible();
@@ -804,6 +804,38 @@ describe('EatMealCreateTaskBody', () => {
     );
     expect(onRecordSuccess).toHaveBeenCalledWith(response);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('calls onClose when cancelling history free meal-create and shows neutral loading status', async () => {
+    let resolveCandidates = (_value: never[]) => {};
+    vi.spyOn(api, 'getMealCandidates').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCandidates = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    renderWithQuery(
+      <EatMealCreateTaskBody
+        food={null}
+        planItem={null}
+        date="2026-07-15"
+        mealType="dinner"
+        recipes={[]}
+        recordMeal={vi.fn()}
+        completeFoodPlanItem={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    expect(await screen.findByRole('status')).toHaveTextContent('正在查找可加入的餐食…');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    resolveCandidates([]);
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('prefills matching planned foods and submits their completion references', async () => {
@@ -1339,5 +1371,105 @@ describe('EatRecipeTaskBody mode edit', () => {
       expect(screen.getByRole('button', { name: '记录这餐' })).not.toBeDisabled();
     });
     expect(candidateSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('wraps EatRecipeTaskBody in WorkspaceModal on <1024px viewports, aggregates family scene tags, and confirms discarding dirty edits', async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const recipe = makeRecipe({ scene_tags: ['快手菜'] });
+      const otherRecipe = makeRecipe({ id: 'recipe-other', title: '清蒸鱼', scene_tags: ['宴客菜'] });
+      const food = makeFood({ scene_tags: ['工作日晚餐'] });
+      const onClose = vi.fn();
+
+      renderWithQuery(
+        <EatRecipeTaskBody
+          foodId={food.id}
+          recipeId={recipe.id}
+          mode="edit"
+          recipes={[recipe, otherRecipe]}
+          foods={[food]}
+          ingredients={[]}
+          inventoryItems={[]}
+          mealLogs={[]}
+          updateRecipe={vi.fn(async () => undefined)}
+          onClose={onClose}
+          onCook={vi.fn()}
+          onEdit={vi.fn()}
+        />,
+      );
+
+      expect(document.querySelector('.eat-recipe-overlay-modal.workspace-modal')).not.toBeNull();
+      expect(screen.getByTestId('eat-recipe-task-body')).toHaveAttribute('data-mode', 'edit');
+
+      const titleInput = screen.getByDisplayValue(recipe.title) as HTMLInputElement;
+      fireEvent.change(titleInput, { target: { value: '番茄滑蛋升级版' } });
+
+      // Clicking close on modal triggers dirty discard confirmation
+      const closeButton = document.querySelector<HTMLButtonElement>('.workspace-overlay-close');
+      expect(closeButton).not.toBeNull();
+      await userEvent.click(closeButton!);
+      expect(screen.getByText('放弃未保存的做法修改？')).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('surfaces real FoodWorkspaceNotice feedback in EatCookTaskBody when cook submission fails', async () => {
+    vi.spyOn(api, 'getMealCandidates').mockResolvedValueOnce([]);
+    const recipe = makeRecipe();
+    const food = makeFood();
+    const cookRecipe = vi.fn(async () => {
+      throw new Error('库存扣减冲突，请重试');
+    });
+
+    renderWithQuery(
+      <EatCookTaskBody
+        food={food}
+        recipe={recipe}
+        launchContext={{
+          date: '2026-07-12',
+          mealType: 'dinner',
+          servings: 1,
+          source: { kind: 'direct' },
+        }}
+        recipes={[recipe]}
+        foods={[food]}
+        ingredients={[]}
+        inventoryItems={[]}
+        mealLogs={[]}
+        cookRecipe={cookRecipe}
+        previewCookRecipe={vi.fn(async () => ({ preview_items: [], shortages: [] }) as never)}
+        createShoppingItem={vi.fn(async () => ({}) as never)}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    const finishButtons = await screen.findAllByRole('button', { name: '完成本步并结束烹饪' });
+    await userEvent.click(finishButtons[0]!);
+    const submitButton = await screen.findByRole('button', { name: '确认完成' });
+    await waitFor(() => {
+      expect(submitButton).not.toBeDisabled();
+    });
+    await userEvent.click(submitButton);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/库存扣减冲突，请重试/);
+    expect(screen.getByRole('button', { name: '关闭提示' })).toBeInTheDocument();
   });
 });

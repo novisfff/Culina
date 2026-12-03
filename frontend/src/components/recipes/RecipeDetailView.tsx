@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ActionButton, Badge, ConfirmDialog, WorkspaceSubpageShell } from '../ui-kit';
+import type { Member } from '../../api/types/food';
+import { ActionButton, Badge, ConfirmDialog, StatusBadge, WorkspaceSubpageShell } from '../ui-kit';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { formatDate, formatDateTime, MEAL_TYPE_LABELS } from '../../lib/ui';
 import { isApiError } from '../../api/request';
@@ -8,6 +9,22 @@ import { SHOW_RECIPE_PLAN_MANAGEMENT } from './RecipeWorkspaceOptions';
 import { getRecipeStepSummary, getRecipeStepTitle, resolveIngredientImageUrl } from './RecipeWorkspaceModel';
 import { DIFFICULTY_LABELS, type RecipeCardViewModel } from './workspaceModel';
 
+function resolveAvailabilityTone(availability: RecipeCardViewModel['availability']) {
+  if (availability === 'ready') return 'success' as const;
+  if (availability === 'partial') return 'warning' as const;
+  return 'danger' as const;
+}
+
+function resolveCreatorLabel(createdBy: string | null | undefined, members?: Member[]) {
+  const normalized = createdBy?.trim();
+  if (!normalized) return '家庭成员';
+  const matched = members?.find((member) => member.id === normalized);
+  if (matched) {
+    return matched.display_name?.trim() || matched.username?.trim() || '家庭成员';
+  }
+  return /^[0-9a-f-]{16,}$/i.test(normalized) || normalized.startsWith('user-') ? '家庭成员' : normalized;
+}
+
 type RecipeDetailViewProps = {
   selectedCard: RecipeCardViewModel;
   selectedReadyCount: number;
@@ -15,6 +32,7 @@ type RecipeDetailViewProps = {
   selectedShortageCount: number;
   selectedRecentCookLog: RecipeCardViewModel['recipe']['cook_logs'][number] | null;
   selectedRecipePlanItems: Array<{ id: string }>;
+  members?: Member[];
   isCreatingShopping?: boolean;
   isDeletingRecipe?: boolean;
   isArchivingRecipe?: boolean;
@@ -70,6 +88,7 @@ export function RecipeDetailView({
   selectedShortageCount,
   selectedRecentCookLog,
   selectedRecipePlanItems,
+  members,
   isCreatingShopping,
   isDeletingRecipe,
   isArchivingRecipe,
@@ -203,9 +222,9 @@ export function RecipeDetailView({
                 <RecipeUiIcon name="chevronLeft" />
                 {backLabel}
               </button>
-              <Badge className={`recipe-availability-badge tone-${selectedCard.availability}`}>
+              <StatusBadge tone={isArchived ? 'neutral' : resolveAvailabilityTone(selectedCard.availability)}>
                 {isArchived ? '已归档' : selectedCard.availabilityLabel}
-              </Badge>
+              </StatusBadge>
             </div>
           )}
 
@@ -317,7 +336,7 @@ export function RecipeDetailView({
           </section>
 
           <div className="recipe-detail-content-grid">
-            <main className="recipe-detail-main-column">
+            <div className="recipe-detail-main-column">
               <section className="recipe-detail-section">
                 <div className="recipe-detail-section-head">
                   <span><RecipeUiIcon name="basket" /></span>
@@ -345,9 +364,9 @@ export function RecipeDetailView({
                         </div>
                         <span>{item.item.quantity} {item.item.unit}</span>
                         <span>{item.item.note || '还没有备注'}</span>
-                        <Badge className={item.ready ? 'recipe-stock-badge ready' : 'recipe-stock-badge missing'}>
+                        <StatusBadge tone={item.ready ? 'success' : 'warning'} size="compact">
                           {item.ready ? '已备齐' : `缺少 ${item.missingQuantity} ${item.unit}`}
-                        </Badge>
+                        </StatusBadge>
                       </article>
                     ))}
                   </div>
@@ -470,7 +489,7 @@ export function RecipeDetailView({
                   </article>
                 </div>
               </section>
-            </main>
+            </div>
 
             <aside className="recipe-detail-side-column">
               <section className="recipe-detail-side-card">
@@ -496,6 +515,9 @@ export function RecipeDetailView({
                     {selectedCard.shortages.slice(0, 3).map((item) => (
                       <span key={`${item.ingredientName}-${item.unit}`}>· {item.ingredientName} {item.missingQuantity} {item.unit}</span>
                     ))}
+                    {selectedCard.shortages.length > 3 ? (
+                      <span className="recipe-detail-shortage-more">等 {selectedCard.shortages.length} 项缺料</span>
+                    ) : null}
                   </div>
                 ) : (
                   <p className="subtle">主要用料已经备齐。</p>
@@ -532,7 +554,7 @@ export function RecipeDetailView({
                 <dl className="recipe-detail-info-list">
                   <div><dt>最近更新</dt><dd>{formatDateTime(selectedCard.recipe.updated_at)}</dd></div>
                   <div><dt>创建时间</dt><dd>{formatDateTime(selectedCard.recipe.created_at)}</dd></div>
-                  <div><dt>创建者</dt><dd>{selectedCard.recipe.created_by || '家庭成员'}</dd></div>
+                  <div><dt>创建者</dt><dd>{resolveCreatorLabel(selectedCard.recipe.created_by, members)}</dd></div>
                   <div><dt>来源或备注</dt><dd>{selectedCard.linkedFood ? selectedCard.linkedFood.name : '家庭自制菜谱'}</dd></div>
                 </dl>
                 {showDeleteAction && (

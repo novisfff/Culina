@@ -11,6 +11,7 @@ import { useAppEatTaskBodyArgs } from './useAppEatTaskBodyArgs';
 import { useAppEatTaskResolutionArgs } from './useAppEatTaskResolutionArgs';
 import { HomeInventoryFeedback } from '../features/home/HomeInventoryFeedback';
 import type { HomeInventoryReadState } from '../features/home/homeInventoryReadState';
+import { mealTypeFromBusinessInstant } from '../features/meals/MealComposerModel';
 
 export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, homeInventoryReadState, onRetryHomeInventory }: {
   context: any;
@@ -97,11 +98,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
             onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
             recordResult={mealRecordResultState.result}
             isRevertingRecord={mealRecordResultState.isReverting}
+            isRatingRecord={mealRecordResultState.isRating}
             recordRevertError={mealRecordResultState.revertError}
             recordRateError={mealRecordResultState.rateError}
             onRevertRecord={() => void mealRecordResultState.revert()}
             onViewRecord={() => mealRecordResultState.viewMeal()}
-            onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+            onRateRecord={(rating) => mealRecordResultState.rate(rating)}
             onDismissRecord={() => mealRecordResultState.dismiss()}
             onNavigate={navigation.navigate}
             onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
@@ -295,11 +297,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                   onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
                   recordResult={mealRecordResultState.result}
                   isRevertingRecord={mealRecordResultState.isReverting}
+                  isRatingRecord={mealRecordResultState.isRating}
                   recordRevertError={mealRecordResultState.revertError}
                   recordRateError={mealRecordResultState.rateError}
                   onRevertRecord={() => void mealRecordResultState.revert()}
                   onViewRecord={() => mealRecordResultState.viewMeal()}
-                  onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+                  onRateRecord={(rating) => mealRecordResultState.rate(rating)}
                   onDismissRecord={() => mealRecordResultState.dismiss()}
                   completeFoodPlanItem={(itemId, payload) =>
                     completeFoodPlanItemMutation.mutateAsync({ itemId, payload })
@@ -336,10 +339,16 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               }
               historyContent={
                 <AppMealLogWorkspaceRoute
+                  isPhoneViewport={isPhoneViewport}
                   foodPlanItems={foodPlanItems}
                   members={members}
                   recentMeals={recentMeals}
                   foods={foods}
+                  isLoadingMeals={Boolean(mealLogsQuery?.isLoading)}
+                  mealLogsError={Boolean(mealLogsQuery?.isError && mealLogsQuery?.data === undefined)}
+                  onRetryMealLogs={() => {
+                    void mealLogsQuery?.refetch();
+                  }}
                   mealInsights={mealInsights}
                   mealInsightsStatus={
                     mealInsightsQuery.isError
@@ -365,20 +374,26 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
                       view: 'meal-create',
                       source: { kind: 'direct' },
                       date: businessDateKey(new Date(), 'Asia/Shanghai'),
-                      mealType: 'dinner',
+                      mealType: mealTypeFromBusinessInstant(),
                     })
                   }
                   recordResult={mealRecordResultState.result}
                   isRevertingRecord={mealRecordResultState.isReverting}
+                  isRatingRecord={mealRecordResultState.isRating}
                   recordRevertError={mealRecordResultState.revertError}
                   recordRateError={mealRecordResultState.rateError}
                   onRevertRecord={() => void mealRecordResultState.revert()}
                   onViewRecord={() => mealRecordResultState.viewMeal()}
-                  onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+                  onRateRecord={(rating) => mealRecordResultState.rate(rating)}
                   onDismissRecord={() => mealRecordResultState.dismiss()}
                   updateMealComposition={(mealLogId, payload) =>
                     updateMealCompositionMutation.mutateAsync({ mealLogId, payload })
                   }
+                  refetchMealLog={async (mealLogId) => {
+                    const refreshed = await mealLogsQuery?.refetch();
+                    const list = Array.isArray(refreshed?.data) ? refreshed.data : [];
+                    return list.find((item: { id: string }) => item.id === mealLogId) ?? null;
+                  }}
                 />
               }
             />
@@ -401,11 +416,12 @@ export function AppWorkspaceRouteComposition({ context, inventoryRevertPending, 
               onRecordSuccess={(response) => mealRecordResultState.publishRecordResult(response)}
               recordResult={mealRecordResultState.result}
               isRevertingRecord={mealRecordResultState.isReverting}
+              isRatingRecord={mealRecordResultState.isRating}
               recordRevertError={mealRecordResultState.revertError}
               recordRateError={mealRecordResultState.rateError}
               onRevertRecord={() => void mealRecordResultState.revert()}
               onViewRecord={() => mealRecordResultState.viewMeal()}
-              onRateRecord={(rating) => void mealRecordResultState.rate(rating)}
+              onRateRecord={(rating) => mealRecordResultState.rate(rating)}
               onDismissRecord={() => mealRecordResultState.dismiss()}
               isRecordingMeal={recordMealMutation.isPending}
               openShoppingIntake={openShoppingIntake}

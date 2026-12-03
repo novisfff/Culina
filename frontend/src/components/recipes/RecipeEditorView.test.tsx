@@ -71,6 +71,10 @@ async function renderEditor(options: {
   selectIngredientRow?: ReturnType<typeof vi.fn>;
   ingredientRows?: RecipeDraftIngredient[];
   ingredients?: Ingredient[];
+  recipeDraftError?: string | null;
+  showAiDraftAction?: boolean;
+  isEditing?: boolean;
+  selectedRecipeId?: string | null;
 } = {}) {
   const selectIngredientRow = options.selectIngredientRow ?? vi.fn();
   container = document.createElement('div');
@@ -84,9 +88,9 @@ async function renderEditor(options: {
     root?.render(
       <QueryClientProvider client={queryClient}>
         <RecipeEditorView
-          isEditing={false}
+          isEditing={options.isEditing ?? false}
           isRecipeAiApplied={false}
-          selectedRecipeId={null}
+          selectedRecipeId={options.selectedRecipeId ?? null}
           form={recipeForm()}
           setForm={vi.fn()}
           ingredientRows={options.ingredientRows ?? [{ id: 'row-1', ingredient_id: '', ingredient_name: '', quantity: '', unit: '个', note: '' }]}
@@ -102,10 +106,11 @@ async function renderEditor(options: {
           editorStepCount={0}
           editorCompletionItems={[]}
           editorCompletionPercent={0}
-          recipeDraftError={null}
+          recipeDraftError={options.recipeDraftError ?? null}
           isRecipeDraftBusy={false}
           recipeImageState={{ isGenerating: false, errorMessage: null }}
           recipeDraftButtonLabel="生成草稿"
+          showAiDraftAction={options.showAiDraftAction}
           submitDisabled={false}
           onBack={vi.fn()}
           onSubmit={vi.fn()}
@@ -266,5 +271,22 @@ describe('RecipeEditorView ingredient picker', () => {
       expect(getIngredients).toHaveBeenCalledWith({ q: '', limit: 20, offset: 20 });
       expect(container?.textContent).toContain('下一页食材');
     });
+  });
+
+  it('always displays save errors even when showAiDraftAction is false and enforces editor semantics', async () => {
+    await renderEditor({
+      showAiDraftAction: false,
+      recipeDraftError: '保存做法失败，请检查食材单位',
+      isEditing: true,
+      selectedRecipeId: 'recipe-1',
+    });
+
+    const alert = container?.querySelector('.recipe-editor-error-banner[role="alert"]');
+    expect(alert?.textContent).toContain('保存做法失败，请检查食材单位');
+    expect(container?.querySelector('main')).toBeNull();
+    expect(container?.querySelector('.recipe-editor-drag-handle')).toBeNull();
+    expect(container?.querySelector('.recipe-editor-row-index')?.textContent).toBe('1');
+    expect(container?.querySelector<HTMLTextAreaElement>('.recipe-editor-tips-field textarea')?.maxLength).toBe(200);
+    expect(container?.querySelectorAll('.recipe-editor-submit-stack .ghost-button')).toHaveLength(1);
   });
 });
