@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
+import { queryKeys } from '../api/queryKeys';
 import type { AiRenderResponse, SearchIndexJobResponse } from '../api/types';
-import { imageJobNotification, useAiImageJobMonitor } from './useAiImageJobMonitor';
+import { hasActiveBackgroundJobs, imageJobNotification, useAiImageJobMonitor } from './useAiImageJobMonitor';
 
 function budgetBlockedSearchIndexJob(): SearchIndexJobResponse {
   return {
@@ -187,5 +188,114 @@ describe('useAiImageJobMonitor', () => {
 
     unmount();
     client.clear();
+  });
+
+  it('does not poll when jobs are empty, terminal, or budget_blocked', async () => {
+    vi.useFakeTimers();
+    try {
+      const imageSpy = vi.spyOn(api, 'getActiveAiRenderJobs').mockResolvedValue([nonRetryableFailedImageJob()]);
+      const searchSpy = vi.spyOn(api, 'getActiveSearchIndexJobs').mockResolvedValue([
+        budgetBlockedSearchIndexJob(),
+        cancelledSearchIndexJob(),
+      ]);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+
+      const { unmount } = renderHook(() => useAiImageJobMonitor(true), { wrapper });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(imageSpy).toHaveBeenCalledTimes(1);
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(imageSpy).toHaveBeenCalledTimes(1);
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+
+      unmount();
+      client.clear();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('polls every 3s while queued/running and stops automatically once jobs reach terminal status', async () => {
+    vi.useFakeTimers();
+    try {
+      const runningImageJob: AiRenderResponse = {
+        ...nonRetryableFailedImageJob(),
+        job_id: 'image-job-active-1',
+        status: 'running',
+        completed_at: null,
+      };
+      const doneImageJob: AiRenderResponse = {
+        ...runningImageJob,
+        status: 'succeeded',
+        completed_at: '2026-07-30T00:02:00Z',
+      };
+      const imageSpy = vi.spyOn(api, 'getActiveAiRenderJobs')
+        .mockResolvedValueOnce([runningImageJob])
+        .mockResolvedValue([doneImageJob]);
+      const searchSpy = vi.spyOn(api, 'getActiveSearchIndexJobs').mockResolvedValue([]);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+
+      const { unmount } = renderHook(() => useAiImageJobMonitor(true), { wrapper });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(imageSpy).toHaveBeenCalledTimes(1);
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3100);
+      });
+      // Poll #2 observes succeeded and triggers invalidateAfterAiImageJobChanged (1 follow-up fetch).
+      const callsAfterSettled = imageSpy.mock.calls.length;
+      expect(callsAfterSettled).toBeGreaterThanOrEqual(2);
+
+      // Now terminal: advancing another 10s must not trigger further image or search polls.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(imageSpy).toHaveBeenCalledTimes(callsAfterSettled);
+      expect(searchSpy).toHaveBeenCalledTimes(1);
+
+      // Invalidating aiImageJobs wakes a fetch and resumes polling when a queued job appears.
+      imageSpy.mockResolvedValueOnce([{ ...runningImageJob, job_id: 'image-job-active-2', status: 'queued' }]);
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: queryKeys.aiImageJobs });
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(imageSpy).toHaveBeenCalledTimes(callsAfterSettled + 1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3100);
+      });
+      expect(imageSpy.mock.calls.length).toBeGreaterThanOrEqual(callsAfterSettled + 2);
+
+      unmount();
+      client.clear();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('classifies only queued and running jobs as active for polling', () => {
+    expect(hasActiveBackgroundJobs(undefined)).toBe(false);
+    expect(hasActiveBackgroundJobs([])).toBe(false);
+    expect(hasActiveBackgroundJobs([{ status: 'succeeded' }, { status: 'failed' }, { status: 'budget_blocked' }, { status: 'cancelled' }])).toBe(false);
+    expect(hasActiveBackgroundJobs([{ status: 'succeeded' }, { status: 'queued' }])).toBe(true);
+    expect(hasActiveBackgroundJobs([{ status: 'running' }])).toBe(true);
   });
 });

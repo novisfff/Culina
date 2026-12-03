@@ -585,11 +585,9 @@ describe('appNavigationModel', () => {
         'needsIngredients',
         'needsInventory',
         'needsShopping',
-        'needsRecipes',
         'needsFoodPlan',
         'needsFoods',
         'needsFoodRecommendations',
-        'needsMealLogs',
       ],
     },
     {

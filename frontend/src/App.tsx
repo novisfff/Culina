@@ -83,6 +83,25 @@ function App() {
   const [bootedSessionKey, setBootedSessionKey] = useState<string | null>(null);
   const hasBooted = sessionBootKey !== null && bootedSessionKey === sessionBootKey;
   const [homeMealEnrichmentRequest, setHomeMealEnrichmentRequest] = useState<HomeMealEnrichmentOpenRequest | null>(null);
+  const [homeDashboardOverlayNeeds, setHomeDashboardOverlayNeeds] = useState({
+    needsRecipes: false,
+    needsMealLogs: false,
+  });
+  const [homePlanOverlayNeedsRecipes, setHomePlanOverlayNeedsRecipes] = useState(false);
+  const handleHomeOverlayDataNeedsChange = useCallback(
+    (next: { needsRecipes: boolean; needsMealLogs: boolean }) => {
+      setHomeDashboardOverlayNeeds((current) =>
+        current.needsRecipes === next.needsRecipes && current.needsMealLogs === next.needsMealLogs
+          ? current
+          : next,
+      );
+    },
+    [],
+  );
+  const homeEnrichmentFallbackMealLogId =
+    navigation.state.primaryTab === 'home' && homeMealEnrichmentRequest && !homeMealEnrichmentRequest.mealLog
+      ? (homeMealEnrichmentRequest.mealLogId ?? null)
+      : null;
   const [cookResumePromptOpen, setCookResumePromptOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
   const aiImageJobMonitor = useAiImageJobMonitor(workspaceQueriesAuthenticated, { onNotice: showNotice });
@@ -97,6 +116,11 @@ function App() {
     isAuthenticated: workspaceQueriesAuthenticated,
     isOwner: membership?.role === 'Owner',
     foodPlanWeekRange,
+    homeOverlayNeeds: {
+      needsRecipes: homeDashboardOverlayNeeds.needsRecipes || homePlanOverlayNeedsRecipes,
+      needsMealLogs: homeDashboardOverlayNeeds.needsMealLogs,
+      detailMealLogId: homeEnrichmentFallbackMealLogId,
+    },
   });
   const {
     inventoryOperationsQuery,
@@ -121,6 +145,9 @@ function App() {
     foods,
     foodRecommendations,
     mealLogs,
+    mealLogDetailQuery,
+    mealLogDetail,
+    resetMealLogDetail,
     family,
   } = workspaceQueries;
   const appNotifications = useAppNotifications({
@@ -589,10 +616,58 @@ function App() {
     publishRecordResult: undefined,
   });
 
+  useEffect(() => {
+    setHomePlanOverlayNeedsRecipes(Boolean(homePlanDetailItemId || isHomePlanAddDialogOpen));
+  }, [homePlanDetailItemId, isHomePlanAddDialogOpen]);
+
+  useEffect(() => {
+    if (navigation.state.primaryTab !== 'home' && homeMealEnrichmentRequest) {
+      setHomeMealEnrichmentRequest(null);
+    }
+  }, [homeMealEnrichmentRequest, navigation.state.primaryTab]);
+
+  useEffect(() => {
+    if (!homeEnrichmentFallbackMealLogId || mealLogDetailQuery.isFetching) {
+      return;
+    }
+    if (mealLogDetailQuery.isError) {
+      showNotice({
+        tone: 'danger',
+        title: '加载用餐记录失败',
+        message: messageFromApiError(mealLogDetailQuery.error, '暂时无法打开这餐记录，请稍后重试。'),
+      });
+      resetMealLogDetail(homeEnrichmentFallbackMealLogId);
+      setHomeMealEnrichmentRequest(null);
+      return;
+    }
+    if (mealLogDetailQuery.isSuccess && mealLogDetail === null) {
+      showNotice({
+        tone: 'warning',
+        title: '这餐记录已不存在',
+        message: '该用餐记录可能已被家庭成员删除。',
+      });
+      resetMealLogDetail(homeEnrichmentFallbackMealLogId);
+      setHomeMealEnrichmentRequest(null);
+    }
+  }, [
+    homeEnrichmentFallbackMealLogId,
+    mealLogDetail,
+    mealLogDetailQuery.error,
+    mealLogDetailQuery.isError,
+    mealLogDetailQuery.isFetching,
+    mealLogDetailQuery.isSuccess,
+    resetMealLogDetail,
+    showNotice,
+  ]);
+
   const homeMealEnrichmentMeal =
-    homeMealEnrichmentRequest?.mealLog ??
-    mealLogs.find((meal) => meal.id === homeMealEnrichmentRequest?.mealLogId) ??
-    null;
+    navigation.state.primaryTab !== 'home'
+      ? null
+      : (homeMealEnrichmentRequest?.mealLog
+        ?? mealLogs.find((meal) => meal.id === homeMealEnrichmentRequest?.mealLogId)
+        ?? (homeEnrichmentFallbackMealLogId && mealLogDetail?.id === homeEnrichmentFallbackMealLogId
+          ? mealLogDetail
+          : null));
   async function saveHomeMealEnrichment(meal: MealLog, payload: UpdateMealLogPayload) {
     // Plan complete already creates the meal via completeFoodPlanItem; enrichment only patches it.
     await updateMealMutation.mutateAsync({ mealLogId: meal.id, payload });
@@ -867,6 +942,7 @@ function App() {
               retryHomeFoodPlan,
               openReconciliation,
               foodPlanWeekNavigation,
+              onOverlayDataNeedsChange: handleHomeOverlayDataNeedsChange,
             }}
             eat={{
               foodPlanWeekRange,

@@ -79,6 +79,8 @@ export function useHomeQuickRecordState(args: {
 
   // Recipe cook confirmation uses FoodQuickMealDialog.
   const [quickMealDialog, setQuickMealDialog] = useState<FoodQuickMealDialogState | null>(null);
+  const [quickMealServingsTouched, setQuickMealServingsTouched] = useState(false);
+  const [quickMealServingsResolved, setQuickMealServingsResolved] = useState(false);
   // Non-Recipe recommendation / direct Food uses compact prefilled MealQuickRecordView.
   const [quickRecord, setQuickRecord] = useState<HomeQuickRecordState | null>(null);
 
@@ -94,14 +96,17 @@ export function useHomeQuickRecordState(args: {
     options?: { date?: string; preferFallbackMealType?: boolean },
   ) {
     const recipeId = food.recipe_id ?? undefined;
-    const recipeServings =
+    const matchedRecipe =
       recipeId != null
-        ? recipes.find((recipe) => recipe.id === recipeId)?.servings
+        ? recipes.find((recipe) => recipe.id === recipeId)
         : undefined;
+    const recipeServings = matchedRecipe?.servings;
     const mealType =
       options?.preferFallbackMealType && fallbackMealType
         ? fallbackMealType
         : getHomeQuickDefaultMealType(food, fallbackMealType);
+    setQuickMealServingsTouched(false);
+    setQuickMealServingsResolved(Boolean(matchedRecipe));
     setQuickMealDialog({
       action: 'cook',
       date: options?.date ?? mealBusinessDate,
@@ -150,12 +155,39 @@ export function useHomeQuickRecordState(args: {
   function updateQuickMealDialog(
     patch: Partial<Pick<FoodQuickMealDialogState, 'date' | 'mealType' | 'servings'>>,
   ) {
+    if (patch.servings !== undefined) {
+      setQuickMealServingsTouched(true);
+    }
     setQuickMealDialog((current) => (current ? { ...current, ...patch } : current));
   }
 
   function closeQuickMealDialog() {
     setQuickMealDialog(null);
+    setQuickMealServingsTouched(false);
+    setQuickMealServingsResolved(false);
   }
+
+  useEffect(() => {
+    if (!quickMealDialog?.recipeId || quickMealServingsTouched || quickMealServingsResolved) {
+      return;
+    }
+    const matchedRecipe = recipes.find((recipe) => recipe.id === quickMealDialog.recipeId);
+    if (!matchedRecipe) return;
+    setQuickMealServingsResolved(true);
+    if (matchedRecipe.servings > 0 && matchedRecipe.servings !== quickMealDialog.servings) {
+      setQuickMealDialog((current) =>
+        current && current.recipeId === matchedRecipe.id
+          ? { ...current, servings: matchedRecipe.servings }
+          : current,
+      );
+    }
+  }, [
+    quickMealDialog?.recipeId,
+    quickMealDialog?.servings,
+    quickMealServingsResolved,
+    quickMealServingsTouched,
+    recipes,
+  ]);
 
   function closeQuickRecord() {
     setQuickRecord((current) => (current?.busy ? current : null));
@@ -221,6 +253,8 @@ export function useHomeQuickRecordState(args: {
         ? current.servings
         : recipes.find((recipe) => recipe.id === current.food.recipe_id)?.servings || 1;
     setQuickMealDialog(null);
+    setQuickMealServingsTouched(false);
+    setQuickMealServingsResolved(false);
     onStartRecommendedRecipe({
       foodId: current.food.id,
       recipeId: current.food.recipe_id,

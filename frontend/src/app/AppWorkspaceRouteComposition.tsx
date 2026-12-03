@@ -81,6 +81,7 @@ export type AppWorkspaceHomePort = {
   retryHomeFoodPlan: () => void;
   openReconciliation: (args?: { scope?: 'suggested' | 'refrigerated' | 'frozen' | 'room_temperature' | 'all' }) => void;
   foodPlanWeekNavigation: AppFoodPlanWeekNavigationPort;
+  onOverlayDataNeedsChange?: (needs: { needsRecipes: boolean; needsMealLogs: boolean }) => void;
 };
 
 export type AppWorkspaceEatPort = {
@@ -218,6 +219,7 @@ function HomeRouteComposer({
       onFoodPlanPreviousWeek={home.foodPlanWeekNavigation.previousWeek}
       onFoodPlanCurrentWeek={home.foodPlanWeekNavigation.currentWeek}
       onFoodPlanNextWeek={home.foodPlanWeekNavigation.nextWeek}
+      onOverlayDataNeedsChange={home.onOverlayDataNeedsChange}
     />
   );
 }
