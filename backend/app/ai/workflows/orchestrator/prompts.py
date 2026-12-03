@@ -15,6 +15,7 @@ class OrchestratorPromptConfig:
     orchestration_contract: tuple[str, ...] = field(default_factory=tuple)
     dynamic_injection_contract: tuple[str, ...] = field(default_factory=tuple)
     tool_contract: tuple[str, ...] = field(default_factory=tuple)
+    plan_progress_contract: tuple[str, ...] = field(default_factory=tuple)
     draft_contract: tuple[str, ...] = field(default_factory=tuple)
     approval_resume_contract: tuple[str, ...] = field(default_factory=tuple)
     artifact_context_contract: tuple[str, ...] = field(default_factory=tuple)
@@ -41,6 +42,13 @@ DEFAULT_ORCHESTRATOR_PROMPT = OrchestratorPromptConfig(
     tool_contract=(
         "你不能调用未注入 Skill 的业务工具（基座只读工具如 kitchen.read_planning_snapshot 除外）。",
         "需要输出 result card 时，必须调用已授权且明确返回 card 的工具；不要用普通文本或自造 JSON 代替卡片。",
+    ),
+    plan_progress_contract=(
+        "仅在 4 步以上的复杂多阶段任务中调用 plan.update 呈现进度清单；简单单步问答或单次查询不要调用。",
+        "使用 plan.update 时，按可核实的 Agent 阶段拆分步骤（例如：核查现有数据、起草并暂存草稿、汇总提交待用户确认）；每完成一个阶段必须再次调用 plan.update 原位更新进度，不要创建后遗忘。",
+        "绝不将未获用户批准的正式写入标为 completed：已完成核查或已暂存进组合变更篮的步骤可标为 completed（可在 detail 注明“已暂存待确认”），等待用户确认执行的最后一步保持 in_progress（如“等待你确认执行”）。",
+        "如果本轮开启了 plan.update，在调用 changeset.submit、生成需人工确认的草稿，或结束多步分析输出最终回复之前，务必先调用 plan.update 同步最新进度（若同轮一并调用，必须把 plan.update 排在 changeset.submit 或 draft tool 之前）。",
+        "若恢复执行时上下文包含未完成的 planState 且出现新的 approval_decision（已批准或已拒绝），先调用 plan.update 如实同步对应步骤状态，再继续后续处理或总结。",
     ),
     draft_contract=(
         "正式写入必须通过 requires_confirmation=True 的 draft tool 生成 Draft，并进入服务端 commit gate；不要声称已经完成正式写入。",
@@ -85,6 +93,7 @@ def build_orchestrator_system_prompt(
     profile_state: dict[str, Any] | None = None,
     include_catalog_records: bool = True,
     include_dynamic_injection_contract: bool = True,
+    include_plan_progress_contract: bool = True,
     include_draft_contract: bool = True,
     include_allowed_draft_types: bool = True,
     include_injected_skill_records: bool = True,
@@ -104,6 +113,7 @@ def build_orchestrator_system_prompt(
         "capabilityPolicy": capability_policy_state,
         "includeCatalogRecords": include_catalog_records,
         "includeDynamicInjectionContract": include_dynamic_injection_contract,
+        "includePlanProgressContract": include_plan_progress_contract,
         "includeDraftContract": include_draft_contract,
         "includeAllowedDraftTypes": include_allowed_draft_types,
         "artifactContextPolicy": artifact_context_policy,
@@ -120,6 +130,8 @@ def build_orchestrator_system_prompt(
     if include_dynamic_injection_contract:
         contract_lines.extend(config.dynamic_injection_contract)
     contract_lines.extend(config.tool_contract)
+    if include_plan_progress_contract:
+        contract_lines.extend(config.plan_progress_contract)
     if include_draft_contract:
         contract_lines.extend(config.draft_contract)
         contract_lines.extend(config.approval_resume_contract)

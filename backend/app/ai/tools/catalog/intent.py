@@ -126,9 +126,22 @@ PLAN_PROGRESS_STEP_SCHEMA = {
     "required": ["id", "label", "status"],
     "properties": {
         "id": {"type": "string", "minLength": 1, "maxLength": 64},
-        "label": {"type": "string", "minLength": 1, "maxLength": 160},
-        "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "skipped"]},
-        "detail": {"type": ["string", "null"], "maxLength": 240},
+        "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "步骤标题。涉及写入任务时按核查、起草暂存、提交待确认等可核实阶段命名，不要把未获批准的正式入库写成已完成结果。",
+        },
+        "status": {
+            "type": "string",
+            "enum": ["pending", "in_progress", "completed", "skipped"],
+            "description": "步骤状态：仅已核查或已起草暂存的阶段标为 completed；等待用户确认执行的写入步骤保持 in_progress，未获批准前不得标为 completed。",
+        },
+        "detail": {
+            "type": ["string", "null"],
+            "maxLength": 240,
+            "description": "可选：简洁补充事实进展（如“已核查完毕”“已暂存待确认”“等待你确认执行”）。",
+        },
     },
 }
 PLAN_UPDATE_REQUEST_SCHEMA = {
@@ -250,8 +263,10 @@ def register_intent_tools(registry: ToolRegistry) -> None:
         name="plan.update",
         display_name="更新任务进度清单",
         description=(
-            "用于 4 步以上的复杂多阶段任务，向用户呈现并原位更新结构化进度清单。"
-            "每一步必须对应可核实的进展状态，不用于简单单步查询。"
+            "用于 4 步以上的复杂多阶段任务，向用户呈现并原位更新结构化进度清单（不用于简单单步查询）。"
+            "一旦开启清单，每完成一个阶段（如完成库内核查、起草并暂存草稿）都必须再次调用本工具原位推进状态，不要停留在初始状态；"
+            "在调用 changeset.submit、发起需确认的单条草稿或输出最终回复前，务必先调用本工具同步已完成的准备/暂存步骤。"
+            "未获用户批准的正式写入步骤不得标为 completed，可将提交/确认步骤保持为 in_progress 并注明等待用户确认。"
         ),
         side_effect="control",
         concurrency_mode="serial_stateful",

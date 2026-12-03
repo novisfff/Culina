@@ -88,6 +88,25 @@ SOFT_STEP_FINALIZATION_NOTE = (
     "若仍需补充关键条件，请直接向用户说明。"
 )
 
+DEFAULT_PLAN_STALE_REMINDER_WINDOW = 2
+
+
+def _unfinished_plan_counts(plan_state: Any) -> tuple[int, int] | None:
+    if not isinstance(plan_state, dict):
+        return None
+    raw_steps = plan_state.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        return None
+    steps = [step for step in raw_steps if isinstance(step, dict)]
+    if not steps:
+        return None
+    total = len(steps)
+    completed = sum(1 for step in steps if step.get("status") == "completed")
+    terminal = sum(1 for step in steps if step.get("status") in {"completed", "skipped"})
+    if terminal >= total:
+        return None
+    return completed, total
+
 
 @dataclass(slots=True)
 class AgentLoopResult:
@@ -137,6 +156,7 @@ class AgentLoopEngine:
         soft_step_limit: int = 24,
         hard_step_limit: int = 40,
         no_progress_window: int = 6,
+        plan_stale_reminder_window: int = DEFAULT_PLAN_STALE_REMINDER_WINDOW,
         temperature: float | None = 0.0,
         strict_tools: bool = False,
         trace_recorder: Any | None = None,
@@ -172,6 +192,7 @@ class AgentLoopEngine:
         self.soft_step_limit = max(1, int(soft_step_limit))
         self.hard_step_limit = max(self.soft_step_limit, int(hard_step_limit))
         self.no_progress_window = max(2, int(no_progress_window))
+        self.plan_stale_reminder_window = max(1, int(plan_stale_reminder_window))
         self.temperature = temperature
         self.strict_tools = strict_tools
         self.trace_recorder = trace_recorder
@@ -1196,6 +1217,8 @@ class AgentLoopEngine:
         step_made_progress = False
         invoked_non_preread = False
         executed_count = 0
+        plan_updated_this_step = False
+        plan_reminder_emitted_this_step = False
         synthetic_statuses = {"waiting_approval", "waiting_input", "budget_stopped", "skipped_due_to_interrupt"}
 
         with self.session_factory() as db:
@@ -1248,6 +1271,9 @@ class AgentLoopEngine:
                         and isinstance(result.output.get("plan"), dict)
                     ):
                         updated_state["planState"] = dict(result.output["plan"])
+                        plan_updated_this_step = True
+                    if isinstance(result.output, dict) and bool(result.output.get("planReminder")):
+                        plan_reminder_emitted_this_step = True
                     if result.status in synthetic_statuses:
                         continue
                     executed_count += 1
@@ -1267,6 +1293,13 @@ class AgentLoopEngine:
                 total_tool_calls = int(updated_state.get("totalToolCalls") or 0) + executed_count
                 updated_state["totalToolCalls"] = total_tool_calls
 
+                plan_counts = _unfinished_plan_counts(updated_state.get("planState"))
+                if plan_counts is None:
+                    updated_state.pop("planStaleSteps", None)
+                elif plan_updated_this_step or plan_reminder_emitted_this_step:
+                    updated_state["planStaleSteps"] = 0
+
+                no_progress_triggered = False
                 if interrupt_exc is None and executed_count > 0:
                     streak = 0 if step_made_progress else int(updated_state.get("noProgressStreak") or 0) + 1
                     if streak >= self.no_progress_window:
@@ -1288,8 +1321,44 @@ class AgentLoopEngine:
                         updated_state["noProgressInterventions"] = (
                             int(updated_state.get("noProgressInterventions") or 0) + 1
                         )
+                        no_progress_triggered = True
                     else:
                         updated_state["noProgressStreak"] = streak
+
+                    if (
+                        plan_counts is not None
+                        and not plan_updated_this_step
+                        and not plan_reminder_emitted_this_step
+                        and step_made_progress
+                        and not no_progress_triggered
+                    ):
+                        plan_stale_steps = int(updated_state.get("planStaleSteps") or 0) + 1
+                        if plan_stale_steps >= self.plan_stale_reminder_window:
+                            completed_count, total_count = plan_counts
+                            append_tape_entry(
+                                db,
+                                family_id=self.family_id,
+                                run_id=self.run_id,
+                                conversation_id=self.conversation_id,
+                                step_index=step_index,
+                                entry_type="system_note",
+                                role="system_note",
+                                content_json={
+                                    "code": "plan_progress_reminder",
+                                    "text": (
+                                        f"当前任务进度清单（已完成 {completed_count}/{total_count} 步）已连续多步未更新。"
+                                        "请调用 plan.update 原位同步已完成的核查、起草或暂存阶段；"
+                                        "在调用 changeset.submit、发起需确认草稿或输出最终回复前务必先更新进度"
+                                        "（未获用户批准的正式写入不要标为 completed，确认环节保持 in_progress）。"
+                                    ),
+                                    "completedCount": completed_count,
+                                    "totalCount": total_count,
+                                    "staleSteps": plan_stale_steps,
+                                },
+                            )
+                            updated_state["planStaleSteps"] = 0
+                        else:
+                            updated_state["planStaleSteps"] = plan_stale_steps
 
                 if isinstance(interrupt_exc, ApprovalRequired):
                     updated_state["pendingApproval"] = True
