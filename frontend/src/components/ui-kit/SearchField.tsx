@@ -13,6 +13,10 @@ export type SearchFieldProps = {
   inputId?: string;
   inputClassName?: string;
   inputRef?: Ref<HTMLInputElement>;
+  inputRole?: 'searchbox' | 'combobox';
+  ariaExpanded?: boolean;
+  ariaControls?: string;
+  ariaAutocomplete?: 'none' | 'inline' | 'list' | 'both';
   autoFocus?: boolean;
   leadingIcon?: ReactNode;
   leadingIconClassName?: string;
@@ -47,6 +51,10 @@ export function SearchField({
   inputId,
   inputClassName,
   inputRef,
+  inputRole = 'searchbox',
+  ariaExpanded,
+  ariaControls,
+  ariaAutocomplete,
   autoFocus = false,
   leadingIcon,
   leadingIconClassName,
@@ -63,8 +71,11 @@ export function SearchField({
         ref={inputRef}
         className={['text-input', inputClassName].filter(Boolean).join(' ')}
         type="search"
-        role="searchbox"
+        role={inputRole}
         aria-label={ariaLabel}
+        aria-expanded={inputRole === 'combobox' ? Boolean(ariaExpanded) : undefined}
+        aria-controls={inputRole === 'combobox' ? ariaControls : undefined}
+        aria-autocomplete={inputRole === 'combobox' ? ariaAutocomplete ?? 'list' : undefined}
         placeholder={placeholder}
         value={value}
         disabled={disabled}

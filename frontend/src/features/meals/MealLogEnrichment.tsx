@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Food, FoodPlanItem, MealLog, MediaAsset, Member, RecordMealResponse, RevertMealRecordResponse, UpdateMealLogPayload } from '../../api/types/meal';
 import { Avatar, StarRatingInput } from '../../components/ui-kit';
 import { useOverlayFocusLifecycle } from '../../components/ui-kit/useOverlayFocusLifecycle';
-import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
+import { MediaPlaceholder, MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { buildMediaSizes, buildMediaSrcSet, resolveAssetUrl, resolveMediaUrl } from '../../lib/assets';
 import { formatDate, MEAL_TYPE_LABELS } from '../../lib/ui';
 import { buildMealTitle, type MealSource } from './MealLogEnrichmentModel';
@@ -74,7 +74,16 @@ function MealDishThumbnail(props: { food?: Food; name: string }) {
   );
 }
 
-export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onClose: () => void }) {
+export function MealPhotoLightbox(props: {
+  photo: MediaAsset;
+  photos?: MediaAsset[];
+  title: string;
+  onSelectPhoto?: (photo: MediaAsset) => void;
+  onClose: () => void;
+}) {
+  const photos = props.photos && props.photos.length > 0 ? props.photos : [props.photo];
+  const activeIndex = Math.max(0, photos.findIndex((item) => item.id === props.photo.id));
+  const hasMultiple = photos.length > 1 && Boolean(props.onSelectPhoto);
   const photoUrl = resolveAssetUrl(props.photo.url) ?? props.photo.url;
   const downloadName = props.photo.name || `${props.title || '餐食照片'}.jpg`;
 
@@ -84,6 +93,7 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
   const [rotation, setRotation] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [imgFailed, setImgFailed] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const lightboxRef = useRef<HTMLDivElement>(null);
@@ -94,6 +104,42 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
     onClose: props.onClose,
     initialFocusRef: closeButtonRef,
   });
+
+  useEffect(() => {
+    setScale(1);
+    setTranslateX(0);
+    setTranslateY(0);
+    setRotation(0);
+    setIsDragging(false);
+    setImgFailed(false);
+  }, [props.photo.id, photoUrl]);
+
+  const goPrev = () => {
+    if (!hasMultiple) return;
+    const prevPhoto = photos[(activeIndex - 1 + photos.length) % photos.length];
+    if (prevPhoto) props.onSelectPhoto?.(prevPhoto);
+  };
+
+  const goNext = () => {
+    if (!hasMultiple) return;
+    const nextPhoto = photos[(activeIndex + 1) % photos.length];
+    if (nextPhoto) props.onSelectPhoto?.(nextPhoto);
+  };
+
+  useEffect(() => {
+    if (!hasMultiple) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        goPrev();
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        goNext();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [hasMultiple, activeIndex, photos, props.onSelectPhoto]);
 
   const zoomIn = () => setScale(prev => Math.min(prev + 0.25, 4));
   const zoomOut = () => {
@@ -116,7 +162,7 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
 
   const handleMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
-    if (scale <= 1) return;
+    if (scale <= 1 || imgFailed) return;
     setIsDragging(true);
     setDragStart({ x: e.clientX - translateX, y: e.clientY - translateY });
   };
@@ -132,6 +178,7 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
   };
 
   const handleDoubleClick = () => {
+    if (imgFailed) return;
     if (scale > 1) {
       reset();
     } else {
@@ -141,7 +188,7 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length === 1) {
-      if (scale <= 1) return;
+      if (scale <= 1 || imgFailed) return;
       setIsDragging(true);
       const touch = e.touches[0];
       setDragStart({ x: touch.clientX - translateX, y: touch.clientY - translateY });
@@ -170,6 +217,7 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
     if (!viewport) return;
 
     const handleWheel = (e: WheelEvent) => {
+      if (imgFailed) return;
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.15 : -0.15;
       setScale(prev => {
@@ -186,29 +234,36 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
     return () => {
       viewport.removeEventListener('wheel', handleWheel);
     };
-  }, []);
+  }, [imgFailed]);
 
   return createPortal(
     <div ref={lightboxRef} className="meal-photo-lightbox" role="dialog" aria-modal="true" aria-label="查看餐食照片" tabIndex={-1}>
       <button className="meal-photo-lightbox-backdrop" type="button" tabIndex={-1} aria-label="关闭大图" onClick={props.onClose} />
-      
+
       <div className="meal-photo-lightbox-head">
         <div className="meal-photo-lightbox-info">
           <strong>{props.photo.alt || props.title || '餐食照片'}</strong>
-          {props.photo.name && <span>{props.photo.name}</span>}
+          {hasMultiple ? (
+            <span className="meal-photo-lightbox-counter">
+              {activeIndex + 1} / {photos.length}
+              {props.photo.name ? ` · ${props.photo.name}` : ''}
+            </span>
+          ) : (
+            props.photo.name && <span>{props.photo.name}</span>
+          )}
         </div>
         <div className="meal-photo-lightbox-actions">
           <a className="meal-photo-lightbox-download" href={photoUrl} download={downloadName} target="_blank" rel="noreferrer">
             下载原图
           </a>
           <button ref={closeButtonRef} className="meal-photo-lightbox-close" type="button" onClick={props.onClose}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
             <span>关闭</span>
           </button>
         </div>
       </div>
 
-      <div 
+      <div
         className={`meal-photo-lightbox-viewport ${isDragging ? 'grabbing' : ''}`}
         ref={viewportRef}
         onMouseDown={handleMouseDown}
@@ -221,30 +276,78 @@ export function MealPhotoLightbox(props: { photo: MediaAsset; title: string; onC
         onDoubleClick={handleDoubleClick}
         onClick={handleViewportClick}
       >
-        <img 
-          src={photoUrl} 
-          alt={props.photo.alt || props.title} 
-          draggable={false}
-          style={{
-            transform: `translate(${translateX}px, ${translateY}px) scale(${scale}) rotate(${rotation}deg)`,
-          }}
-          onClick={e => e.stopPropagation()}
-        />
+        {hasMultiple ? (
+          <button
+            type="button"
+            className="meal-photo-lightbox-nav is-prev"
+            aria-label="上一张照片"
+            onMouseDown={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
+            onClick={e => {
+              e.stopPropagation();
+              goPrev();
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+        ) : null}
 
-        <div className="meal-photo-lightbox-toolbar" onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-          <button type="button" onClick={zoomOut} disabled={scale <= 1} title="缩小">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14"/></svg>
+        {imgFailed ? (
+          <div
+            className="meal-photo-lightbox-error"
+            onDoubleClick={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
+          >
+            <MediaPlaceholder state="error" label="照片加载失败" />
+          </div>
+        ) : (
+          <img
+            src={photoUrl}
+            alt={props.photo.alt || props.title}
+            draggable={false}
+            style={{
+              transform: `translate(${translateX}px, ${translateY}px) scale(${scale}) rotate(${rotation}deg)`,
+            }}
+            onError={() => setImgFailed(true)}
+            onClick={e => e.stopPropagation()}
+          />
+        )}
+
+        {hasMultiple ? (
+          <button
+            type="button"
+            className="meal-photo-lightbox-nav is-next"
+            aria-label="下一张照片"
+            onMouseDown={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}
+            onClick={e => {
+              e.stopPropagation();
+              goNext();
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+        ) : null}
+
+        <div
+          className="meal-photo-lightbox-toolbar"
+          onMouseDown={e => e.stopPropagation()}
+          onDoubleClick={e => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
+        >
+          <button type="button" onClick={zoomOut} disabled={imgFailed || scale <= 1} title="缩小" aria-label="缩小">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M5 12h14"/></svg>
           </button>
           <span className="meal-photo-lightbox-scale-text">{Math.round(scale * 100)}%</span>
-          <button type="button" onClick={zoomIn} disabled={scale >= 4} title="放大">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M12 5v14M5 12h14"/></svg>
+          <button type="button" onClick={zoomIn} disabled={imgFailed || scale >= 4} title="放大" aria-label="放大">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           </button>
           <span className="meal-photo-lightbox-divider" />
-          <button type="button" onClick={rotateClockwise} title="顺时针旋转90°">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21.5 2v6h-6M21.34 8a10 10 0 10-.5 6"/></svg>
+          <button type="button" onClick={rotateClockwise} disabled={imgFailed} title="顺时针旋转90°" aria-label="顺时针旋转90°">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M21.5 2v6h-6M21.34 8a10 10 0 10-.5 6"/></svg>
           </button>
-          <button type="button" onClick={reset} disabled={scale === 1 && rotation === 0 && translateX === 0 && translateY === 0} title="重置">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8M3 3v5h5"/></svg>
+          <button type="button" onClick={reset} disabled={imgFailed || (scale === 1 && rotation === 0 && translateX === 0 && translateY === 0)} title="重置" aria-label="重置">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8M3 3v5h5"/></svg>
           </button>
         </div>
       </div>
@@ -262,6 +365,7 @@ export function MealEnrichmentForm(props: {
   requireMeaningfulInput?: boolean;
   onInvalidSave?: () => void;
   onSaved?: () => void;
+  onBusyStateChange?: (state: { saving: boolean; uploadingPhotos: boolean }) => void;
   pendingPlanItems?: FoodPlanItem[];
   availableFoods?: Food[];
   onRecordPlanItem?: (item: FoodPlanItem) => Promise<RecordMealResponse>;
@@ -278,6 +382,14 @@ export function MealEnrichmentForm(props: {
     onInvalidSave: props.onInvalidSave,
     onSaved: props.onSaved,
   });
+  const onBusyStateChange = props.onBusyStateChange;
+
+  useEffect(() => {
+    onBusyStateChange?.({
+      saving: enrichmentState.isSaving,
+      uploadingPhotos: enrichmentState.isUploadingPhotos,
+    });
+  }, [onBusyStateChange, enrichmentState.isSaving, enrichmentState.isUploadingPhotos]);
   const [foodQuery, setFoodQuery] = useState('');
   const [showFoodAdder, setShowFoodAdder] = useState(false);
   const [recordingKey, setRecordingKey] = useState<string | null>(null);
@@ -392,7 +504,10 @@ export function MealEnrichmentForm(props: {
         <small><MealEnrichmentIcon name="calendar" />{formatDate(props.meal.date)} {formatMealTime(props.meal)}</small>
       </div>
       {enrichmentState.staleMessage ? (
-        <p className="meal-enrichment-stale-message">{enrichmentState.staleMessage}</p>
+        <p className="meal-enrichment-stale-message" role="alert">{enrichmentState.staleMessage}</p>
+      ) : null}
+      {enrichmentState.saveError ? (
+        <p className="meal-enrichment-save-error" role="alert">{enrichmentState.saveError}</p>
       ) : null}
 
       <div className="meal-enrichment-layout">
@@ -465,9 +580,7 @@ export function MealEnrichmentForm(props: {
                   </button>
                 )}
               </div>
-            ) : (
-              <span className="meal-enrichment-add-food is-disabled">＋ 添加其他实际吃的食物</span>
-            )}
+            ) : null}
             {foodActionError ? <p className="meal-enrichment-food-action-error" role="alert">{foodActionError}</p> : null}
           </section>
 
@@ -495,17 +608,18 @@ export function MealEnrichmentForm(props: {
               <span>3</span>
               <strong>备注</strong>
             </div>
-            <label className="meal-enrichment-notes">
+            <div className="meal-enrichment-notes">
               <textarea
                 className="text-input"
+                aria-label="备注"
                 rows={4}
                 maxLength={300}
                 value={enrichmentState.notes}
                 placeholder="口味、分量、家人反馈、下次想怎么调整…"
                 onChange={(event) => enrichmentState.setNotes(event.target.value)}
               />
-              <small>{enrichmentState.notes.length}/300</small>
-            </label>
+              <small aria-hidden="true">{enrichmentState.notes.length}/300</small>
+            </div>
           </section>
 
         </div>
@@ -520,9 +634,20 @@ export function MealEnrichmentForm(props: {
             {enrichmentState.photos.map((photo) => (
               <div className="meal-enrichment-photo-thumb" key={photo.id}>
                 <button className="meal-photo-open-button" type="button" onClick={() => enrichmentState.setActivePhoto(photo)} aria-label="查看大图">
-                  <MediaWithPlaceholder src={resolveAssetUrl(photo.url) ?? photo.url} alt={photo.alt || title} />
+                  <MediaWithPlaceholder
+                    src={resolveMediaUrl(photo, 'card')}
+                    srcSet={buildMediaSrcSet(photo)}
+                    sizes={buildMediaSizes('card')}
+                    alt={photo.alt || title}
+                  />
                 </button>
-                <button className="meal-photo-remove-button" type="button" onClick={() => enrichmentState.removePhoto(photo.id)} aria-label="移除照片">
+                <button
+                  className="meal-photo-remove-button"
+                  type="button"
+                  disabled={enrichmentState.isBusy}
+                  onClick={() => enrichmentState.removePhoto(photo.id)}
+                  aria-label="移除照片"
+                >
                   <MealEnrichmentIcon name="close" />
                 </button>
               </div>
@@ -543,11 +668,21 @@ export function MealEnrichmentForm(props: {
               <small>{enrichmentState.photoState.isGenerating ? '上传中…' : enrichmentState.hasPhotoCapacity ? '最多 6 张' : '已满 6 张'}</small>
             </label>
           </div>
-          {enrichmentState.photoState.errorMessage && <p className="meal-enrichment-photo-error">{enrichmentState.photoState.errorMessage}</p>}
+          {enrichmentState.photoState.errorMessage && (
+            <p className="meal-enrichment-photo-error" role="alert">{enrichmentState.photoState.errorMessage}</p>
+          )}
         </aside>
       </div>
 
-      {enrichmentState.activePhoto && <MealPhotoLightbox photo={enrichmentState.activePhoto} title={title} onClose={() => enrichmentState.setActivePhoto(null)} />}
+      {enrichmentState.activePhoto && (
+        <MealPhotoLightbox
+          photo={enrichmentState.activePhoto}
+          photos={enrichmentState.photos}
+          title={title}
+          onSelectPhoto={enrichmentState.setActivePhoto}
+          onClose={() => enrichmentState.setActivePhoto(null)}
+        />
+      )}
     </form>
   );
 }

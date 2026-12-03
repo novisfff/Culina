@@ -175,9 +175,11 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
   const [dismissedOperationIds, setDismissedOperationIds] = useState<string[]>([]);
   const [blockedOperations, setBlockedOperations] = useState<Record<string, MealRecordRevertBlockedReason>>({});
   const [isReverting, setIsReverting] = useState(false);
+  const [isRating, setIsRating] = useState(false);
   const [revertError, setRevertError] = useState<string | null>(null);
   const [rateError, setRateError] = useState<string | null>(null);
   const immediateOperationIdRef = useRef<string | null>(null);
+  const isRatingRef = useRef(false);
 
   const restored = useMemo(() => {
     const eligible = args.activeOperations.filter(
@@ -283,15 +285,18 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
   }, [args, result]);
 
   const rate = useCallback(
-    async (rating: number | null | undefined) => {
+    async (rating: number | null | undefined): Promise<boolean> => {
+      if (isRatingRef.current) {
+        return false;
+      }
       if (rating == null || Number.isNaN(rating)) {
         // Leaving rating blank creates no state.
-        return;
+        return false;
       }
       if (!result?.canRate || !result.mealLog || result.rowVersion == null) {
-        return;
+        return false;
       }
-      if (!args.rateMeal) return;
+      if (!args.rateMeal) return false;
 
       const mealLog = result.mealLog;
       // Rate only this-operation entries when scoped; never overwrite whole-meal entries.
@@ -300,9 +305,11 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
           ? mealLog.food_entries.filter((entry) => result.effectEntryIds!.includes(entry.id))
           : mealLog.food_entries;
       if (rateableEntries.length === 0) {
-        return;
+        return false;
       }
 
+      isRatingRef.current = true;
+      setIsRating(true);
       setRateError(null);
       try {
         const updated = await args.rateMeal(mealLog.id, {
@@ -319,26 +326,44 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
             [result.operationId]: 'changed',
           }));
         }
-        setImmediate((current) =>
-          current && current.operationId === result.operationId
-            ? {
-                ...current,
-                mealLog: updated,
-                rowVersion: updated.row_version,
-                canRevert:
-                  current.rowVersion != null && updated.row_version !== current.rowVersion
-                    ? false
-                    : current.canRevert,
-                revertBlockedReason:
-                  current.rowVersion != null && updated.row_version !== current.rowVersion
-                    ? 'changed'
-                    : current.revertBlockedReason,
-                foods: foodsFromMealLog(updated, current.effectEntryIds),
-              }
-            : current,
-        );
+        setImmediate((current) => {
+          if (!current || current.operationId !== result.operationId) return current;
+          const previousCoversByFoodId = new Map(
+            current.foods
+              .filter((item) => item.cover)
+              .map((item) => [item.food_id, item.cover ?? null]),
+          );
+          const refreshedFoods = foodsFromMealLog(
+            updated,
+            current.effectEntryIds,
+            [],
+            args.foods ?? [],
+          ).map((item) => ({
+            ...item,
+            cover: item.cover ?? previousCoversByFoodId.get(item.food_id) ?? null,
+          }));
+          return {
+            ...current,
+            mealLog: updated,
+            rowVersion: updated.row_version,
+            canRevert:
+              current.rowVersion != null && updated.row_version !== current.rowVersion
+                ? false
+                : current.canRevert,
+            revertBlockedReason:
+              current.rowVersion != null && updated.row_version !== current.rowVersion
+                ? 'changed'
+                : current.revertBlockedReason,
+            foods: refreshedFoods,
+          };
+        });
+        return true;
       } catch (reason) {
         setRateError(messageFromReason(reason, '评分失败，请重试'));
+        return false;
+      } finally {
+        isRatingRef.current = false;
+        setIsRating(false);
       }
     },
     [args, result],
@@ -347,6 +372,7 @@ export function useMealRecordResultState(args: UseMealRecordResultStateArgs) {
   return {
     result,
     isReverting,
+    isRating,
     revertError,
     rateError,
     publishRecordResult,

@@ -39,6 +39,8 @@ export function useMealComposerData(args: UseMealComposerDataArgs) {
     foods: (foodQuery.data ?? []) as Food[],
     foodSearchQuery: debouncedQuery,
     isSearchingFoods: foodSearchEnabled && foodQuery.isFetching,
+    foodSearchError: foodSearchEnabled ? foodQuery.error : null,
+    refetchFoodSearch: foodQuery.refetch,
     foodQuery,
     candidates: candidates.candidates,
     isLoadingCandidates: candidates.isLoading,

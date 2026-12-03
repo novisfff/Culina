@@ -155,4 +155,16 @@ describe('MealQuickRecordView', () => {
     expect(document.querySelector('.meal-quick-record-form')).not.toBeNull();
     expect(document.querySelector('.meal-quick-record-actions')).not.toBeNull();
   });
+
+  it('portals into document.body, exposes role="option" date items, and renders neutral statusMessage', () => {
+    const { container } = renderQuick({
+      statusMessage: '正在查找可加入的餐食…',
+    });
+
+    expect(container.querySelector('.meal-quick-record-modal')).toBeNull();
+    expect(document.body.querySelector('.meal-quick-record-modal')).not.toBeNull();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(screen.getByRole('status')).toHaveTextContent('正在查找可加入的餐食…');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });

@@ -22,6 +22,8 @@ export type MealFoodComboboxProps = {
   results: Food[];
   selectedFoods: MealComposerFood[];
   isSearching?: boolean;
+  searchError?: string | null;
+  onRetrySearch?: () => void;
   disabled?: boolean;
   className?: string;
   onQueryChange: (query: string) => void;
@@ -157,6 +159,9 @@ export function MealFoodCombobox(props: MealFoodComboboxProps) {
     }
   }
 
+  const isMenuVisible =
+    menuOpen && (trimmedQuery.length > 0 || availableResults.length > 0 || Boolean(props.searchError));
+
   return (
     <div
       className={['meal-composer-food-combobox', props.className].filter(Boolean).join(' ')}
@@ -169,6 +174,10 @@ export function MealFoodCombobox(props: MealFoodComboboxProps) {
         loading={props.isSearching}
         disabled={props.disabled}
         className="meal-composer-food-search"
+        inputRole="combobox"
+        ariaExpanded={isMenuVisible}
+        ariaControls={isMenuVisible ? listboxId : undefined}
+        ariaAutocomplete="list"
         onChange={(value) => {
           props.onQueryChange(value);
           setPendingName(null);
@@ -182,13 +191,29 @@ export function MealFoodCombobox(props: MealFoodComboboxProps) {
         onKeyDown={handleKeyDown}
       />
 
-      {menuOpen && (trimmedQuery.length > 0 || availableResults.length > 0) ? (
+      {isMenuVisible ? (
         <div
           id={listboxId}
           className="ui-combobox-menu meal-composer-food-menu"
           role="listbox"
           aria-label="食物搜索结果"
         >
+          {props.searchError ? (
+            <div className="meal-composer-food-menu-error" role="alert">
+              <span>{props.searchError}</span>
+              {props.onRetrySearch ? (
+                <button
+                  type="button"
+                  className="meal-composer-food-retry"
+                  disabled={props.disabled}
+                  onClick={() => props.onRetrySearch?.()}
+                >
+                  重试
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
           {props.isSearching && availableResults.length === 0 ? (
             <div className="meal-composer-food-menu-status" role="status">
               正在查找…

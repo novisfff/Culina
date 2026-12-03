@@ -9,6 +9,8 @@ export type MealMemoryStripProps = {
   insights: MealInsight[];
   status: MealMemoryStripStatus;
   onRetry: () => void;
+  variant?: 'strip' | 'rail';
+  heading?: string;
   className?: string;
 };
 
@@ -19,11 +21,25 @@ export type MealMemoryStripProps = {
  */
 export function MealMemoryStrip(props: MealMemoryStripProps) {
   const { insights, status, onRetry } = props;
-  const rootClass = ['meal-memory-strip', props.className].filter(Boolean).join(' ');
+  const variant = props.variant ?? 'strip';
+  const rootClass = [
+    'meal-memory-strip',
+    variant === 'rail' ? 'is-rail' : 'is-strip',
+    props.className,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const headingNode = props.heading ? (
+    <div className="meal-memory-strip-head">
+      <h3>{props.heading}</h3>
+      {status === 'success' && insights.length > 0 ? <small>{insights.length} 条回顾</small> : null}
+    </div>
+  ) : null;
 
   if (status === 'loading') {
     return (
       <section className={rootClass} aria-label="家庭记忆加载中" data-memory-status="loading">
+        {headingNode}
         <div className="meal-memory-strip-row" aria-hidden="true">
           {[0, 1, 2].map((index) => (
             <div key={index} className="meal-memory-card meal-memory-card-skeleton">
@@ -42,6 +58,7 @@ export function MealMemoryStrip(props: MealMemoryStripProps) {
   if (status === 'error') {
     return (
       <section className={rootClass} aria-label="家庭记忆" data-memory-status="error">
+        {headingNode}
         <div className="meal-memory-error">
           <span>家庭记忆加载失败</span>
           <button
@@ -60,9 +77,12 @@ export function MealMemoryStrip(props: MealMemoryStripProps) {
     return null;
   }
 
+  const rowClass = insights.length === 1 ? 'meal-memory-strip-row is-single' : 'meal-memory-strip-row';
+
   return (
     <section className={rootClass} aria-label="家庭记忆" data-memory-status="success">
-      <div className="meal-memory-strip-row">
+      {headingNode}
+      <div className={rowClass} data-count={insights.length}>
         {insights.map((item) => {
           const presentation = buildMealInsightPresentation(item);
           const cover = item.food.cover ?? null;

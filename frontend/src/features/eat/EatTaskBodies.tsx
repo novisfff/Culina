@@ -245,6 +245,7 @@ export function buildEatTaskBodies(args: {
         <EatMealTaskBody
           mealLog={resolved.mealLog}
           foodPlanItems={args.foodPlanItems}
+          foods={args.foods}
           members={args.members}
           isUpdatingMeal={args.isUpdatingMeal}
           updateMealLog={args.updateMealLog}

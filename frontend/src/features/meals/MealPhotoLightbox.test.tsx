@@ -106,4 +106,67 @@ describe('MealPhotoLightbox', () => {
     act(() => document.querySelector<HTMLButtonElement>('.meal-photo-lightbox-close')?.click());
     expect(document.activeElement).toBe(opener);
   });
+
+  it('supports multi-photo button and keyboard navigation, resets zoom, and falls back on broken image', async () => {
+    const secondPhoto: MediaAsset = {
+      id: 'photo-2',
+      name: '加餐.jpg',
+      url: '/media/snack.jpg',
+      source: 'upload',
+      alt: '水果盘',
+      created_at: '2026-07-15T10:05:00Z',
+    };
+    const photos = [photo, secondPhoto];
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    function Harness() {
+      const [active, setActive] = useState<MediaAsset>(photo);
+      return (
+        <MealPhotoLightbox
+          photo={active}
+          photos={photos}
+          title="家庭晚餐"
+          onSelectPhoto={setActive}
+          onClose={vi.fn()}
+        />
+      );
+    }
+
+    act(() => root?.render(<Harness />));
+    expect(document.querySelector('.meal-photo-lightbox-counter')?.textContent).toContain('1 / 2');
+
+    const zoomInButton = document.querySelector<HTMLButtonElement>('button[aria-label="放大"]');
+    act(() => zoomInButton?.click());
+    expect(document.querySelector('.meal-photo-lightbox-scale-text')?.textContent).toBe('125%');
+
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="下一张照片"]')?.click());
+    expect(document.querySelector('.meal-photo-lightbox-counter')?.textContent).toContain('2 / 2');
+    expect(document.querySelector('.meal-photo-lightbox-scale-text')?.textContent).toBe('100%');
+
+    // Double-clicking nav or toolbar controls must not bubble to viewport zoom.
+    act(() => {
+      document.querySelector<HTMLButtonElement>('button[aria-label="下一张照片"]')?.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true }),
+      );
+      document.querySelector<HTMLElement>('.meal-photo-lightbox-toolbar')?.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true }),
+      );
+    });
+    expect(document.querySelector('.meal-photo-lightbox-scale-text')?.textContent).toBe('100%');
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(document.querySelector('.meal-photo-lightbox-counter')?.textContent).toContain('1 / 2');
+
+    const img = document.querySelector<HTMLImageElement>('.meal-photo-lightbox-viewport img');
+    expect(img).not.toBeNull();
+    act(() => {
+      img?.dispatchEvent(new Event('error'));
+    });
+    expect(document.querySelector('.meal-photo-lightbox-error')?.textContent).toContain('照片加载失败');
+  });
 });

@@ -878,6 +878,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         }}
         recordResult={props.recordResult}
         isRevertingRecord={props.isRevertingRecord}
+        isRatingRecord={props.isRatingRecord}
         recordRevertError={props.recordRevertError}
         recordRateError={props.recordRateError}
         onRevertRecord={props.onRevertRecord}

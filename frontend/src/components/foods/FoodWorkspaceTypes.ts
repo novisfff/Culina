@@ -56,11 +56,12 @@ export type FoodWorkspaceProps = {
   onRecordSuccess?: (response: RecordMealResponse) => void;
   recordResult?: MealRecordResult | null;
   isRevertingRecord?: boolean;
+  isRatingRecord?: boolean;
   recordRevertError?: string | null;
   recordRateError?: string | null;
   onRevertRecord?: () => void | Promise<void>;
   onViewRecord?: () => void;
-  onRateRecord?: (rating: number | null | undefined) => void | Promise<void>;
+  onRateRecord?: (rating: number | null | undefined) => void | boolean | Promise<void | boolean>;
   onDismissRecord?: () => void;
   completeFoodPlanItem: (itemId: string, payload: CompleteFoodPlanItemPayload) => Promise<MealLog>;
   updateMealLog: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;

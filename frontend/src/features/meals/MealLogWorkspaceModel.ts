@@ -48,9 +48,16 @@ export function formatMealTime(meal: MealLog) {
   return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
 }
 
+function formatMealDateText(dateKey: string) {
+  return formatDate(dateKey).replace(/日(?=周)/, '日 ');
+}
+
 export function formatDateGroupLabel(dateKey: string) {
-  if (dateKey === todayKey()) return `今天 · ${formatDate(dateKey)}`;
-  return formatDate(dateKey);
+  const formatted = formatMealDateText(dateKey);
+  const today = todayKey();
+  if (dateKey === today) return `今天 · ${formatted}`;
+  if (dateKey === addDateKeyDays(today, -1)) return `昨天 · ${formatted}`;
+  return formatted;
 }
 
 export function groupMealsByDate(meals: MealLog[]) {
@@ -127,10 +134,20 @@ export function buildMealLogWorkspaceViewModel(args: {
     searchQuery: args.searchQuery,
     mealFilter: args.mealFilter,
   });
+  const mealTypeCounts: Record<MealLog['meal_type'], number> = {
+    breakfast: 0,
+    lunch: 0,
+    dinner: 0,
+    snack: 0,
+  };
+  for (const meal of args.recentMeals) {
+    mealTypeCounts[meal.meal_type] += 1;
+  }
 
   return {
     todayMeals,
     weekRecordCount,
+    mealTypeCounts,
     selectedMeal,
     selectedParticipantMembers,
     selectedRatingValue: selectedMeal ? getMealRatingValue(selectedMeal) : null,
