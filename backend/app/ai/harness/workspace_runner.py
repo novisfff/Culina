@@ -1228,15 +1228,12 @@ class WorkspaceHarnessRunner:
         approval = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
         draft = serialized.get("draft") if isinstance(serialized.get("draft"), dict) else {}
         operation = serialized.get("operation") if isinstance(serialized.get("operation"), dict) else None
-        is_changeset_approval = bool(
-            approval.get("changeset_id") or approval.get("changesetId") or isinstance(serialized.get("changeset"), dict)
-        )
         next_status = COMPLETED
         if approval.get("status") == PENDING:
             next_status = WAITING_APPROVAL
         elif operation is not None and not is_operation_completed(operation.get("status")):
             next_status = FAILED
-        elif (decision == "rejected" and not is_changeset_approval) or self._approval_requires_orchestrator_resume(serialized):
+        elif decision == "rejected" or self._approval_requires_orchestrator_resume(serialized):
             next_status = RUNNING
         run_id = str(approval.get("run_id") or "")
         if run_id:

@@ -1820,7 +1820,7 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         )
         self.assertEqual(bad_resp.status_code, 409, bad_resp.text)
 
-        # Non-streaming rejection completes the run cleanly!
+        # Non-streaming rejection records fast decision & waits for stream continuation (`running`).
         reject_resp = self.client.post(
             f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
             json={
@@ -1835,8 +1835,10 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         self.assertEqual(reject_resp.status_code, 200, reject_resp.text)
         with self.SessionLocal() as db:
             run = db.get(AIAgentRun, run_id)
-            assert run is not None
-            self.assertEqual(run.status, "completed")
+            cs = db.get(AIRunChangeset, approval["changeset_id"])
+            assert run is not None and cs is not None
+            self.assertEqual(run.status, "running")
+            self.assertEqual(cs.status, "rejected")
 
     def test_stage_shopping_update_without_expected_row_version_auto_binds_and_submit_defers_on_steer(self) -> None:
         """Regression for R2 P2: proposal phase auto-binds row_version & changeset.submit defers on queued steer."""
