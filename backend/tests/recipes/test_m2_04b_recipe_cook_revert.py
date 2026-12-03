@@ -1041,6 +1041,188 @@ def test_mysql_alembic_m2_04b_upgrade_and_downgrade() -> None:
         engine.dispose()
 
 
+def _seed_mysql_concurrency_data(db: Session, today: date) -> None:
+    fam = Family(id="fam-mysql-04b", name="MySQL测试家庭")
+    owner = User(id="user-mysql-owner", username="mysql_owner", display_name="户主", avatar_seed="o")
+    db.add_all(
+        [
+            fam,
+            owner,
+            Membership(
+                id="mem-mysql-owner",
+                family_id=fam.id,
+                user_id=owner.id,
+                role=UserRole.OWNER,
+                status=MembershipStatus.ACTIVE,
+            ),
+        ]
+    )
+    ing = Ingredient(
+        id="ing-mysql-egg",
+        family_id=fam.id,
+        name="鸡蛋",
+        category="蛋奶",
+        default_unit="个",
+        default_storage="冷藏",
+        quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        default_expiry_mode=IngredientExpiryMode.MANUAL_DATE,
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    batch = InventoryItem(
+        id="inv-mysql-egg-1",
+        family_id=fam.id,
+        target_type="ingredient",
+        ingredient_id=ing.id,
+        quantity=Decimal("20"),
+        consumed_quantity=Decimal("0"),
+        disposed_quantity=Decimal("0"),
+        unit="个",
+        status=InventoryStatus.FRESH,
+        purchase_date=today,
+        expiry_date=today + timedelta(days=10),
+        storage_location="冷藏",
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    recipe = Recipe(
+        id="rec-mysql-1",
+        family_id=fam.id,
+        title="煎蛋",
+        servings=1,
+        prep_minutes=5,
+        difficulty=Difficulty.EASY,
+        tips="",
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    recipe.ingredient_items.append(
+        RecipeIngredient(
+            id="ri-mysql-1",
+            recipe_id=recipe.id,
+            ingredient_id=ing.id,
+            ingredient_name="鸡蛋",
+            quantity=Decimal("2"),
+            unit="个",
+        )
+    )
+    recipe_replay = Recipe(
+        id="rec-mysql-replay",
+        family_id=fam.id,
+        title="双蛋煎饼",
+        servings=1,
+        prep_minutes=5,
+        difficulty=Difficulty.EASY,
+        tips="",
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    ing_limited = Ingredient(
+        id="ing-mysql-limited",
+        family_id=fam.id,
+        name="限定牛排",
+        category="肉类",
+        default_unit="份",
+        default_storage="冷藏",
+        quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        default_expiry_mode=IngredientExpiryMode.MANUAL_DATE,
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    batch_limited = InventoryItem(
+        id="inv-mysql-limited-1",
+        family_id=fam.id,
+        target_type="ingredient",
+        ingredient_id=ing_limited.id,
+        quantity=Decimal("1"),
+        consumed_quantity=Decimal("0"),
+        disposed_quantity=Decimal("0"),
+        unit="份",
+        status=InventoryStatus.FRESH,
+        purchase_date=today,
+        expiry_date=today + timedelta(days=5),
+        storage_location="冷藏",
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    recipe_replay.ingredient_items.append(
+        RecipeIngredient(
+            id="ri-mysql-limited",
+            recipe_id=recipe_replay.id,
+            ingredient_id=ing_limited.id,
+            ingredient_name="限定牛排",
+            quantity=Decimal("1"),
+            unit="份",
+        )
+    )
+    food_plan = Food(
+        id="food-mysql-plan",
+        family_id=fam.id,
+        name="煎蛋",
+        type=FoodType.SELF_MADE,
+        recipe_id=recipe.id,
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    plan_item = FoodPlanItem(
+        id="plan-mysql-1",
+        family_id=fam.id,
+        user_id=owner.id,
+        food_id=food_plan.id,
+        plan_date=today,
+        meal_type=MealType.BREAKFAST,
+        status="planned",
+        created_by=owner.id,
+        updated_by=owner.id,
+    )
+    db.add_all([ing, batch, recipe, ing_limited, batch_limited, recipe_replay, food_plan, plan_item])
+    db.commit()
+
+
+def test_mysql_concurrency_seed_and_commands_smoke_sqlite() -> None:
+    """Validate MySQL concurrency test fixture & command constructors locally on SQLite."""
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    SessionFactory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    today = date.today()
+    try:
+        with SessionFactory() as db:
+            _seed_mysql_concurrency_data(db, today)
+        with SessionFactory() as db:
+            res = complete_recipe_cook(
+                db,
+                RecipeCookCompletionCommand(
+                    family_id="fam-mysql-04b",
+                    actor_user_id="user-mysql-owner",
+                    recipe_id="rec-mysql-1",
+                    servings=Decimal("1"),
+                    cook_date=today,
+                    meal_type=MealType.BREAKFAST,
+                    participant_user_ids=("user-mysql-owner",),
+                    notes="",
+                    food_plan_item_id="plan-mysql-1",
+                    expected_food_plan_item_row_version=1,
+                    completion_request_id="sqlite-smoke-1",
+                    allow_partial_inventory_deduction=False,
+                ),
+            )
+            db.commit()
+            assert res.cook_log_id is not None
+        with SessionFactory() as db:
+            rev = revert_recipe_cook_log(
+                db,
+                family_id="fam-mysql-04b",
+                actor_user_id="user-mysql-owner",
+                user_role=UserRole.OWNER,
+                cook_log_id=res.cook_log_id,
+                now=utcnow(),
+            )
+            db.commit()
+            assert rev.restored_food_plan_item_id == "plan-mysql-1"
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.mysql
 def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_single_pool_plan_revert() -> None:
     """Verify MySQL 8.4 REPEATABLE READ invariants:
@@ -1057,137 +1239,7 @@ def test_mysql_concurrent_cook_and_revert_no_deadlock_and_stale_replay_and_singl
     try:
         SessionFactory = sessionmaker(bind=pool_engine, autoflush=False, autocommit=False)
         with SessionFactory() as db:
-            fam = Family(id="fam-mysql-04b", name="MySQL测试家庭")
-            owner = User(id="user-mysql-owner", username="mysql_owner", display_name="户主", avatar_seed="o")
-            db.add_all(
-                [
-                    fam,
-                    owner,
-                    Membership(
-                        id="mem-mysql-owner",
-                        family_id=fam.id,
-                        user_id=owner.id,
-                        role=UserRole.OWNER,
-                        status=MembershipStatus.ACTIVE,
-                    ),
-                ]
-            )
-            ing = Ingredient(
-                id="ing-mysql-egg",
-                family_id=fam.id,
-                name="鸡蛋",
-                category="蛋奶",
-                default_unit="个",
-                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
-                expiry_mode=IngredientExpiryMode.MANUAL_DATE,
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            batch = InventoryItem(
-                id="inv-mysql-egg-1",
-                family_id=fam.id,
-                ingredient_id=ing.id,
-                quantity=Decimal("20"),
-                consumed_quantity=Decimal("0"),
-                disposed_quantity=Decimal("0"),
-                unit="个",
-                status=InventoryStatus.FRESH,
-                purchase_date=today,
-                expiry_date=today + timedelta(days=10),
-                storage_location="冷藏",
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            recipe = Recipe(
-                id="rec-mysql-1",
-                family_id=fam.id,
-                title="煎蛋",
-                servings=1,
-                prep_minutes=5,
-                difficulty=Difficulty.EASY,
-                tips="",
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            recipe.ingredient_items.append(
-                RecipeIngredient(
-                    id="ri-mysql-1",
-                    recipe_id=recipe.id,
-                    ingredient_id=ing.id,
-                    ingredient_name="鸡蛋",
-                    quantity=Decimal("2"),
-                    unit="个",
-                )
-            )
-            recipe_replay = Recipe(
-                id="rec-mysql-replay",
-                family_id=fam.id,
-                title="双蛋煎饼",
-                servings=1,
-                prep_minutes=5,
-                difficulty=Difficulty.EASY,
-                tips="",
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            ing_limited = Ingredient(
-                id="ing-mysql-limited",
-                family_id=fam.id,
-                name="限定牛排",
-                category="肉类",
-                default_unit="份",
-                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
-                expiry_mode=IngredientExpiryMode.MANUAL_DATE,
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            batch_limited = InventoryItem(
-                id="inv-mysql-limited-1",
-                family_id=fam.id,
-                ingredient_id=ing_limited.id,
-                quantity=Decimal("1"),
-                consumed_quantity=Decimal("0"),
-                disposed_quantity=Decimal("0"),
-                unit="份",
-                status=InventoryStatus.FRESH,
-                purchase_date=today,
-                expiry_date=today + timedelta(days=5),
-                storage_location="冷藏",
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            recipe_replay.ingredient_items.append(
-                RecipeIngredient(
-                    id="ri-mysql-limited",
-                    recipe_id=recipe_replay.id,
-                    ingredient_id=ing_limited.id,
-                    ingredient_name="限定牛排",
-                    quantity=Decimal("1"),
-                    unit="份",
-                )
-            )
-            food_plan = Food(
-                id="food-mysql-plan",
-                family_id=fam.id,
-                name="煎蛋",
-                type=FoodType.SELF_MADE,
-                recipe_id=recipe.id,
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            plan_item = FoodPlanItem(
-                id="plan-mysql-1",
-                family_id=fam.id,
-                user_id=owner.id,
-                food_id=food_plan.id,
-                plan_date=today,
-                meal_type=MealType.BREAKFAST,
-                status="planned",
-                created_by=owner.id,
-                updated_by=owner.id,
-            )
-            db.add_all([ing, batch, recipe, ing_limited, batch_limited, recipe_replay, food_plan, plan_item])
-            db.commit()
+            _seed_mysql_concurrency_data(db, today)
 
         # 1) Create cook #1 (with plan) and then concurrently revert cook #1 while cooking #2 on same recipe.
         with SessionFactory() as db:
