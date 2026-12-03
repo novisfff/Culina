@@ -1,4 +1,9 @@
-import { request } from './request';
+import {
+  attachPaginationMeta,
+  parsePaginationHeaders,
+  request,
+  requestWithHeaders,
+} from './request';
 import type {
   CompleteFoodPlanItemPayload,
   MealInsight,
@@ -13,8 +18,41 @@ import type {
   UpdateMealLogPayload,
 } from './types';
 
+export type MealLogsQueryParams = {
+  date_from?: string;
+  date_to?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type MealLogsPage = {
+  items: MealLog[];
+  total: number;
+  hasMore: boolean;
+};
+
+function buildMealLogsPath(params: MealLogsQueryParams = {}): string {
+  const search = new URLSearchParams();
+  if (params.date_from) search.set('date_from', params.date_from);
+  if (params.date_to) search.set('date_to', params.date_to);
+  if (params.limit !== undefined) search.set('limit', String(params.limit));
+  if (params.offset !== undefined) search.set('offset', String(params.offset));
+  const suffix = search.size > 0 ? `?${search.toString()}` : '';
+  return `/api/meal-logs${suffix}`;
+}
+
 export const mealLogsApi = {
-  getMealLogs: () => request<MealLog[]>('/api/meal-logs'),
+  getMealLogsPage: async (params: MealLogsQueryParams = {}): Promise<MealLogsPage> => {
+    const { data, headers } = await requestWithHeaders<MealLog[]>(buildMealLogsPath(params));
+    const meta = parsePaginationHeaders(headers, data.length);
+    attachPaginationMeta(data, meta);
+    return { items: data, ...meta };
+  },
+  getMealLogs: async (params: MealLogsQueryParams = {}): Promise<MealLog[]> => {
+    const page = await mealLogsApi.getMealLogsPage(params);
+    return page.items;
+  },
+  getMealLog: (mealLogId: string) => request<MealLog>(`/api/meal-logs/${mealLogId}`),
   getMealCandidates: (date: string, mealType: MealType) => {
     const search = new URLSearchParams({
       date,

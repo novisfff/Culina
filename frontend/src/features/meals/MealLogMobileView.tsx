@@ -129,6 +129,10 @@ type Props = {
   isLoadingMeals?: boolean;
   mealLogsError?: boolean;
   onRetryMealLogs?: () => void;
+  hasMoreMeals?: boolean;
+  isLoadingMoreMeals?: boolean;
+  loadMoreMealsError?: string | null;
+  onLoadMoreMeals?: () => void | Promise<void>;
   onResetFilters?: () => void;
   searchQuery: string;
   mealFilter: MealLogMealFilter;
@@ -356,13 +360,48 @@ export function MealLogMobileView(props: Props) {
         ) : (
           <StateBlock
             status="empty"
-            title="没有符合条件的记录"
-            description="换一个搜索词，或清空筛选查看全部记录。"
+            title={props.hasMoreMeals ? '当前已加载的记录中没有符合条件的条目' : '没有符合条件的记录'}
+            description={
+              props.hasMoreMeals
+                ? '还有更多历史记录尚未加载，可点击下方按钮继续加载，或清空筛选查看全部已加载记录。'
+                : '换一个搜索词，或清空筛选查看全部记录。'
+            }
             className="mobile-log-empty"
             actionLabel={hasFilters && props.onResetFilters ? '清空筛选' : undefined}
             onAction={hasFilters ? props.onResetFilters : undefined}
           />
         )}
+        {!props.mealLogsError && props.hasAnyMeals && (props.hasMoreMeals || props.isLoadingMoreMeals || props.loadMoreMealsError) ? (
+          <div className="paged-list-status">
+            {props.loadMoreMealsError ? (
+              <p className="paged-list-error" role="alert">
+                {props.loadMoreMealsError}
+              </p>
+            ) : null}
+            {props.onLoadMoreMeals ? (
+              <button
+                className="paged-list-load-more"
+                type="button"
+                aria-disabled={props.isLoadingMoreMeals ? true : undefined}
+                aria-busy={props.isLoadingMoreMeals ? true : undefined}
+                onClick={() => {
+                  if (!props.isLoadingMoreMeals) {
+                    void props.onLoadMoreMeals?.();
+                  }
+                }}
+              >
+                {props.isLoadingMoreMeals
+                  ? '正在加载更多历史餐食…'
+                  : props.loadMoreMealsError
+                    ? '重试加载更多'
+                    : '加载更多历史餐食'}
+              </button>
+            ) : null}
+            <span className="sr-only" role="status" aria-live="polite">
+              {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : ''}
+            </span>
+          </div>
+        ) : null}
       </section>
     </main>
   );

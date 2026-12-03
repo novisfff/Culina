@@ -619,5 +619,55 @@ describe('resolveEatTask', () => {
         }),
       ),
     ).toMatchObject({ kind: 'loading', label: '正在加载这餐记录' });
+
+    // Older (>50th) meal outside page 1 resolves via authoritative single-meal detail fallback.
+    const olderMeal = makeMealLog({ id: 'meal-55', date: '2026-05-01' });
+    expect(
+      resolveEatTask(
+        baseInput({
+          task: { kind: 'meal-detail', mealLogId: 'meal-55', returnTo: 'history' },
+          mealLogs: [meal],
+          mealLogsStatus: 'success',
+          mealLogDetail: null,
+          mealLogDetailStatus: 'pending',
+        }),
+      ),
+    ).toMatchObject({ kind: 'loading', label: '正在加载这餐记录' });
+
+    expect(
+      resolveEatTask(
+        baseInput({
+          task: { kind: 'meal-detail', mealLogId: 'meal-55', returnTo: 'history' },
+          mealLogs: [meal],
+          mealLogsStatus: 'success',
+          mealLogDetail: olderMeal,
+          mealLogDetailStatus: 'success',
+        }),
+      ),
+    ).toEqual({ kind: 'meal', mealLog: olderMeal });
+
+    expect(
+      resolveEatTask(
+        baseInput({
+          task: { kind: 'meal-detail', mealLogId: 'meal-55', returnTo: 'history' },
+          mealLogs: [meal],
+          mealLogsStatus: 'success',
+          mealLogDetail: null,
+          mealLogDetailStatus: 'error',
+        }),
+      ),
+    ).toMatchObject({ kind: 'load-error', label: '这餐记录加载失败', retryable: true });
+
+    expect(
+      resolveEatTask(
+        baseInput({
+          task: { kind: 'meal-detail', mealLogId: 'meal-55', returnTo: 'history' },
+          mealLogs: [meal],
+          mealLogsStatus: 'success',
+          mealLogDetail: null,
+          mealLogDetailStatus: 'success',
+        }),
+      ),
+    ).toEqual({ kind: 'meal-not-found', mealLogId: 'meal-55' });
   });
 });

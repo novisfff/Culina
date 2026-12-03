@@ -385,52 +385,65 @@ def list_active_record_operations(
     user_role: UserRole | str,
     now: datetime,
 ) -> list[MealLogRecordOperationSummaryOut]:
-    operations = list_active_record_operations_for_actor(
-        db,
-        family_id=family_id,
-        actor_user_id=actor_user_id,
-        now=now,
-    )
-    meal_log_ids = sorted({operation.meal_log_id for operation in operations if operation.meal_log_id})
-    current_meal_versions: dict[str, int] = {}
-    if meal_log_ids:
-        for row_id, row_version in db.execute(
-            select(MealLog.id, MealLog.row_version).where(
-                MealLog.family_id == family_id,
-                MealLog.id.in_(meal_log_ids),
-            )
-        ):
-            current_meal_versions[str(row_id)] = int(row_version)
-
+    max_summaries = 50
+    batch_size = 50
+    offset = 0
     summaries: list[MealLogRecordOperationSummaryOut] = []
-    for operation in operations:
-        saved_result = operation.result_json if isinstance(operation.result_json, dict) else {}
-        saved_meal = saved_result.get("meal_log") if isinstance(saved_result.get("meal_log"), dict) else None
-        if saved_meal is not None:
-            saved_version = saved_meal.get("row_version")
-            current_version = current_meal_versions.get(operation.meal_log_id)
-            if current_version is None:
-                continue
-            if saved_version is not None and current_version != int(saved_version):
-                continue
-        foods, preview_media = _build_summary_foods(db, family_id=family_id, operation=operation)
-        summaries.append(
-            MealLogRecordOperationSummaryOut.model_validate(
-                {
-                    "id": operation.id,
-                    "meal_log_id": operation.meal_log_id,
-                    "foods": foods,
-                    "preview_media": preview_media,
-                    "revertible_until": _as_aware(operation.revertible_until),
-                    "can_revert": _compute_can_revert(
-                        operation,
-                        user_id=actor_user_id,
-                        user_role=user_role,
-                        now=now,
-                    ),
-                }
-            )
+    while len(summaries) < max_summaries:
+        operations = list_active_record_operations_for_actor(
+            db,
+            family_id=family_id,
+            actor_user_id=actor_user_id,
+            now=now,
+            limit=batch_size,
+            offset=offset,
         )
+        if not operations:
+            break
+        offset += len(operations)
+        meal_log_ids = sorted({operation.meal_log_id for operation in operations if operation.meal_log_id})
+        current_meal_versions: dict[str, int] = {}
+        if meal_log_ids:
+            for row_id, row_version in db.execute(
+                select(MealLog.id, MealLog.row_version).where(
+                    MealLog.family_id == family_id,
+                    MealLog.id.in_(meal_log_ids),
+                )
+            ):
+                current_meal_versions[str(row_id)] = int(row_version)
+
+        for operation in operations:
+            saved_result = operation.result_json if isinstance(operation.result_json, dict) else {}
+            saved_meal = saved_result.get("meal_log") if isinstance(saved_result.get("meal_log"), dict) else None
+            if saved_meal is not None:
+                saved_version = saved_meal.get("row_version")
+                current_version = current_meal_versions.get(operation.meal_log_id)
+                if current_version is None:
+                    continue
+                if saved_version is not None and current_version != int(saved_version):
+                    continue
+            foods, preview_media = _build_summary_foods(db, family_id=family_id, operation=operation)
+            summaries.append(
+                MealLogRecordOperationSummaryOut.model_validate(
+                    {
+                        "id": operation.id,
+                        "meal_log_id": operation.meal_log_id,
+                        "foods": foods,
+                        "preview_media": preview_media,
+                        "revertible_until": _as_aware(operation.revertible_until),
+                        "can_revert": _compute_can_revert(
+                            operation,
+                            user_id=actor_user_id,
+                            user_role=user_role,
+                            now=now,
+                        ),
+                    }
+                )
+            )
+            if len(summaries) >= max_summaries:
+                break
+        if len(operations) < batch_size:
+            break
     return summaries
 
 

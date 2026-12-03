@@ -35,6 +35,11 @@ export type IngredientWorkspaceProps = {
   inventoryStates?: IngredientInventoryState[];
   recipes: Recipe[];
   shoppingItems: ShoppingListItem[];
+  doneShoppingTotalCount?: number;
+  hasMoreDoneShopping?: boolean;
+  isLoadingMoreDoneShopping?: boolean;
+  loadMoreDoneShoppingError?: string | null;
+  onLoadMoreDoneShopping?: () => void | Promise<void>;
   recordMeal?: (payload: import('../../api/types').RecordMealPayload) => Promise<import('../../api/types').RecordMealResponse>;
   loadMealCandidates?: (date: string, mealType: MealType) => Promise<import('../../api/types').MealLogCandidate[]>;
   onRecordSuccess?: (response: import('../../api/types').RecordMealResponse) => void;

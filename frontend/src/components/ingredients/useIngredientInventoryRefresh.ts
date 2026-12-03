@@ -35,7 +35,11 @@ export function useIngredientInventoryRefresh(args: {
       queryClient.fetchQuery({ queryKey: queryKeys.inventoryStates, queryFn: () => api.listInventoryStates() }),
       queryClient.fetchQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients() }),
       queryClient.fetchQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() }),
-      queryClient.fetchQuery({ queryKey: queryKeys.shoppingList, queryFn: () => api.getShoppingList() }),
+      queryClient.fetchQuery({
+        queryKey: queryKeys.shoppingList,
+        queryFn: () => api.getShoppingList(),
+        structuralSharing: false,
+      }),
     ]);
     const groups = buildIngredientPriorityActionGroups({
       inventoryItems,

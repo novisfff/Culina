@@ -5,10 +5,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import IngredientQuantityTrackingMode
+from app.core.enums import IngredientQuantityTrackingMode, InventoryTargetType
 from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem, Recipe
 from app.services.ingredient_units import UnitConversionError, convert_quantity_from_default_unit, convert_quantity_to_default_unit
 
@@ -63,6 +63,23 @@ def remaining_quantity(item: InventoryItem) -> Decimal:
     return max(
         item.quantity - item.consumed_quantity - getattr(item, "disposed_quantity", Decimal("0")),
         Decimal("0"),
+    )
+
+
+def inventory_has_remaining_clause():
+    """SQL predicate matching InventoryItem batches with positive remaining stock.
+
+    Uses 2-decimal rounding to match InventoryItem's Numeric(10, 2) CheckConstraint
+    and avoid SQLite IEEE-754 float drift (e.g. 0.80 - 0.70 - 0.10).
+    """
+    return (
+        func.round(
+            InventoryItem.quantity
+            - func.coalesce(InventoryItem.consumed_quantity, 0)
+            - func.coalesce(InventoryItem.disposed_quantity, 0),
+            2,
+        )
+        > 0
     )
 
 
@@ -147,7 +164,10 @@ def load_available_inventory_by_ingredient(
 
     inventory_statement = select(InventoryItem).where(
         InventoryItem.family_id == family_id,
+        InventoryItem.target_type == InventoryTargetType.INGREDIENT.value,
         InventoryItem.ingredient_id.in_(tracked_ids),
+        inventory_has_remaining_clause(),
+        or_(InventoryItem.expiry_date.is_(None), InventoryItem.expiry_date >= today),
     )
     if owns_ingredient_load:
         inventory_statement = inventory_statement.options(selectinload(InventoryItem.ingredient))

@@ -1128,6 +1128,11 @@ type ShoppingPanelProps = {
   visiblePendingShoppingGroups: ShoppingCardGroupViewModel[];
   completedShoppingCards: ShoppingCardViewModel[];
   visibleCompletedShoppingCards: ShoppingCardViewModel[];
+  doneShoppingTotalCount?: number;
+  hasMoreDoneShopping?: boolean;
+  isLoadingMoreDoneShopping?: boolean;
+  loadMoreDoneShoppingError?: string | null;
+  onLoadMoreDoneShopping?: () => void | Promise<void>;
   activeShoppingOverview: ShoppingOverviewItem | null;
   showCompletedShopping: boolean;
   isUpdatingShopping?: boolean;
@@ -1292,7 +1297,7 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
         )}
       </section>
 
-      {props.completedShoppingCards.length > 0 && (
+      {(props.completedShoppingCards.length > 0 || (props.doneShoppingTotalCount ?? 0) > 0) && (
         <section className="ingredients-workbench-section shopping-history-shell">
           <div className="ingredients-purchase-section-head shopping-history-head">
             <div className="shopping-history-title-line">
@@ -1300,7 +1305,7 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
               <p className="subtle">方便回看已购买内容，需要时也能再次加入采购清单。</p>
             </div>
             <div className="shopping-history-head-actions">
-              <Badge>{props.completedShoppingCards.length} 项</Badge>
+              <Badge>{Math.max(props.completedShoppingCards.length, props.doneShoppingTotalCount ?? 0)} 项</Badge>
               <ActionButton
                 tone="tertiary"
                 size="compact"
@@ -1323,32 +1328,73 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
           </div>
 
           {props.showCompletedShopping ? (
-            props.visibleCompletedShoppingCards.length > 0 ? (
-              <div className="shopping-history-row-list">
-                {props.visibleCompletedShoppingCards.map((card) => (
-                  <props.ShoppingHistoryRow
-                    key={card.shoppingItem.id}
-                    card={card}
-                    onRestore={() => props.onRestoreShopping(card.shoppingItem)}
-                    onDetail={
-                      card.linkedSummary
-                        ? () => {
-                            if (card.linkedSummary) {
-                              props.onOpenDetailView(card.linkedSummary);
+            <>
+              {props.visibleCompletedShoppingCards.length > 0 ? (
+                <div className="shopping-history-row-list">
+                  {props.visibleCompletedShoppingCards.map((card) => (
+                    <props.ShoppingHistoryRow
+                      key={card.shoppingItem.id}
+                      card={card}
+                      onRestore={() => props.onRestoreShopping(card.shoppingItem)}
+                      onDetail={
+                        card.linkedSummary
+                          ? () => {
+                              if (card.linkedSummary) {
+                                props.onOpenDetailView(card.linkedSummary);
+                              }
                             }
-                          }
-                        : undefined
-                    }
-                    isBusy={props.isUpdatingShopping}
-                  />
-                ))}
-              </div>
-            ) : (
-              <EmptyState
-                title="没有找到匹配的已购买记录"
-                description="当前搜索没有找到已购买记录，试试清空搜索后再查看。"
-              />
-            )
+                          : undefined
+                      }
+                      isBusy={props.isUpdatingShopping}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <EmptyState
+                  title={
+                    props.hasMoreDoneShopping
+                      ? `当前已加载的 ${props.completedShoppingCards.length} 条已购买记录中没有匹配项`
+                      : '没有找到匹配的已购买记录'
+                  }
+                  description={
+                    props.hasMoreDoneShopping
+                      ? '还有更多历史已购买记录尚未加载，可点击下方按钮继续加载，或清空搜索后再查看。'
+                      : '当前搜索没有找到已购买记录，试试清空搜索后再查看。'
+                  }
+                />
+              )}
+              {(props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping || props.loadMoreDoneShoppingError) ? (
+                <div className="paged-list-status">
+                  {props.loadMoreDoneShoppingError ? (
+                    <p className="paged-list-error" role="alert">
+                      {props.loadMoreDoneShoppingError}
+                    </p>
+                  ) : null}
+                  {props.onLoadMoreDoneShopping ? (
+                    <button
+                      className="paged-list-load-more"
+                      type="button"
+                      aria-disabled={props.isLoadingMoreDoneShopping ? true : undefined}
+                      aria-busy={props.isLoadingMoreDoneShopping ? true : undefined}
+                      onClick={() => {
+                        if (!props.isLoadingMoreDoneShopping) {
+                          void props.onLoadMoreDoneShopping?.();
+                        }
+                      }}
+                    >
+                      {props.isLoadingMoreDoneShopping
+                        ? '正在加载更多已完成采购…'
+                        : props.loadMoreDoneShoppingError
+                          ? '重试加载更多'
+                          : '加载更多已完成采购'}
+                    </button>
+                  ) : null}
+                  <span className="sr-only" role="status" aria-live="polite">
+                    {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : ''}
+                  </span>
+                </div>
+              ) : null}
+            </>
           ) : null}
         </section>
       )}
