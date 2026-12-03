@@ -8,8 +8,10 @@ RECIPE_COOK_ACCEPTED_VERSIONS = frozenset({RECIPE_COOK_V2})
 RECIPE_COOK_GENERATED_VERSION = RECIPE_COOK_V2
 RECIPE_COOK_PROJECTION_VERSION = 1
 
+CHANGESET_BUNDLE_V1 = "changeset_bundle.v1"
+
 # Capability header may still advertise historical tokens for older clients.
-KNOWN_DRAFT_CONTRACTS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2})
+KNOWN_DRAFT_CONTRACTS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2, CHANGESET_BUNDLE_V1})
 
 AI_DRAFT_CONTRACTS_HEADER = "X-Culina-AI-Draft-Contracts"
 
@@ -35,6 +37,10 @@ class DraftContractCapabilities:
     @property
     def recipe_cook_versions(self) -> frozenset[str]:
         return frozenset(value for value in self.values if value in RECIPE_COOK_ACCEPTED_VERSIONS)
+
+    @property
+    def supports_changeset_bundle_v1(self) -> bool:
+        return CHANGESET_BUNDLE_V1 in self.values
 
 
 def parse_draft_contract_capabilities(raw: str | None) -> DraftContractCapabilities:

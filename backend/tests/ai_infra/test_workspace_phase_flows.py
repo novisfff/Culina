@@ -651,50 +651,49 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 self.assertTrue(refreshed_plan.meal_log_id)
 
         def test_ai_workspace_phase_a_runs_composite_meal_plan_and_shopping_skills(self) -> None:
-            response = self.client.post("/api/ai/chat", json={"message": "用快过期食材安排三天晚餐，顺便生成购物清单"})
+            headers = {"X-Culina-AI-Draft-Contracts": "recipe_cook_operation.v2,changeset_bundle.v1"}
+            response = self.client.post(
+                "/api/ai/chat",
+                json={"message": "用快过期食材安排三天晚餐，顺便生成购物清单"},
+                headers=headers,
+            )
             self.assertEqual(response.status_code, 200, response.text)
             data = response.json()
             self.assertEqual(data["run"]["agent_key"], "workspace_orchestrator")
             self.assertEqual(data["run"]["intent"], "multi_skill")
-            self.assertEqual([draft["draft_type"] for draft in data["included"]["drafts"]], ["meal_plan"])
-            self.assertEqual([approval["approval_type"] for approval in data["included"]["approvals"]], ["meal_plan.create"])
+            self.assertEqual([draft["draft_type"] for draft in data["included"]["drafts"]], ["meal_plan", "shopping_list"])
+            self.assertEqual(
+                [approval["approval_type"] for approval in data["included"]["approvals"]],
+                ["changeset.plan_and_shopping"],
+            )
             self.assertEqual(data["included"]["result_cards"], [])
             self.assertEqual(data["run"]["status"], "waiting_approval")
 
-            meal_plan_approval = data["included"]["approvals"][0]
+            changeset_approval = data["included"]["approvals"][0]
+            self.assertTrue(changeset_approval["changeset_id"])
             decision_response = self.client.post(
-                f"/api/ai/conversations/{data['conversation_id']}/approvals/{meal_plan_approval['id']}/decision",
+                f"/api/ai/conversations/{data['conversation_id']}/approvals/{changeset_approval['id']}/decision",
                 json={
                     "decision": "approved",
-                    "draft_version": meal_plan_approval["draft_version"],
-                    "values": meal_plan_approval["initial_values"],
+                    "draft_version": 1,
+                    "changeset_version": changeset_approval["changeset_version"],
+                    "values": changeset_approval["initial_values"],
                 },
+                headers=headers,
             )
             self.assertEqual(decision_response.status_code, 200, decision_response.text)
-            self.assertEqual(decision_response.json()["operation"]["business_entity_type"], "FoodPlanItem")
+            decision_body = decision_response.json()
+            self.assertEqual(
+                [op["business_entity_type"] for op in decision_body["operations"]],
+                ["FoodPlanItem", "ShoppingListItem"],
+            )
 
-            pending_response = self.client.get(f"/api/ai/conversations/{data['conversation_id']}/approvals/pending")
+            pending_response = self.client.get(
+                f"/api/ai/conversations/{data['conversation_id']}/approvals/pending",
+                headers=headers,
+            )
             self.assertEqual(pending_response.status_code, 200, pending_response.text)
             self.assertEqual(pending_response.json(), [])
-
-            with self.client.stream(
-                "POST",
-                f"/api/ai/conversations/{data['conversation_id']}/approvals/{meal_plan_approval['id']}/decision/stream",
-                json={
-                    "decision": "approved",
-                    "draft_version": meal_plan_approval["draft_version"],
-                    "values": meal_plan_approval["initial_values"],
-                },
-            ) as stream_response:
-                self.assertEqual(stream_response.status_code, 200)
-                stream_body = "".join(stream_response.iter_text())
-            self.assertIn("shopping_list.create", stream_body)
-
-            pending_after_stream_response = self.client.get(f"/api/ai/conversations/{data['conversation_id']}/approvals/pending")
-            self.assertEqual(pending_after_stream_response.status_code, 200, pending_after_stream_response.text)
-            pending = pending_after_stream_response.json()
-            self.assertEqual([approval["approval_type"] for approval in pending], ["shopping_list.create"])
-            shopping_approval = pending[0]
 
             with self.SessionLocal() as db:
                 run = db.get(AIAgentRun, data["run"]["id"])
@@ -704,6 +703,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 tool_names = [item["name"] for item in run.tool_calls]
                 self.assertIn("meal_plan.create_draft", tool_names)
                 self.assertIn("shopping.create_draft", tool_names)
+                self.assertIn("changeset.submit", tool_names)
                 assistant_messages = list(
                     db.scalars(
                         select(AIMessage)
@@ -718,71 +718,46 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                     for part in assistant_message.parts
                     if isinstance(part, dict) and part.get("type") == "approval_request"
                 ]
-                self.assertEqual(approval_types, ["meal_plan.create", "shopping_list.create"])
-                metadata_artifacts = [
-                    artifact
-                    for artifact in (assistant_message.message_metadata or {}).get("artifacts", [])
-                    if isinstance(artifact, dict)
-                ]
-                self.assertEqual(
-                    [artifact.get("id") for artifact in metadata_artifacts],
-                    [f"ai_operation_result:{meal_plan_approval['draft_id']}"],
-                )
-                self.assertEqual(metadata_artifacts[0].get("type"), "ai_operation_result")
-                self.assertEqual(metadata_artifacts[0].get("kind"), "operation_result")
+                self.assertEqual(approval_types, ["changeset.plan_and_shopping"])
                 card_types = [
                     part["card"]["type"]
                     for part in assistant_message.parts
                     if isinstance(part, dict) and part.get("type") == "result_card"
                 ]
                 self.assertEqual(card_types, ["operation_result"])
-                from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
-
-                response_after_second_skill = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))._chat_response(
-                    data["conversation_id"], data["run"]["id"]
-                )
-                self.assertEqual([draft["draft_type"] for draft in response_after_second_skill["included"]["drafts"]], ["meal_plan", "shopping_list"])
-                self.assertEqual(
-                    [approval["approval_type"] for approval in response_after_second_skill["included"]["approvals"]],
-                    ["meal_plan.create", "shopping_list.create"],
-                )
-                self.assertEqual(
-                    [card["type"] for card in response_after_second_skill["included"]["result_cards"]],
-                    ["operation_result"],
-                )
-
-            shopping_decision_response = self.client.post(
-                f"/api/ai/conversations/{data['conversation_id']}/approvals/{shopping_approval['id']}/decision",
-                json={
-                    "decision": "approved",
-                    "draft_version": shopping_approval["draft_version"],
-                    "values": shopping_approval["initial_values"],
-                },
-            )
-            self.assertEqual(shopping_decision_response.status_code, 200, shopping_decision_response.text)
-            self.assertEqual(shopping_decision_response.json()["operation"]["business_entity_type"], "ShoppingListItem")
 
             with self.SessionLocal() as db:
                 self.assertGreaterEqual(db.query(FoodPlanItem).count(), 3)
                 self.assertGreaterEqual(db.query(ShoppingListItem).count(), 1)
 
         def test_ai_workspace_composite_rejection_waits_for_agent_continuation(self) -> None:
-            response = self.client.post("/api/ai/chat", json={"message": "安排三天晚餐，顺便生成购物清单"})
+            headers = {"X-Culina-AI-Draft-Contracts": "recipe_cook_operation.v2,changeset_bundle.v1"}
+            response = self.client.post(
+                "/api/ai/chat",
+                json={"message": "安排三天晚餐，顺便生成购物清单"},
+                headers=headers,
+            )
             self.assertEqual(response.status_code, 200, response.text)
             data = response.json()
             approval = data["included"]["approvals"][0]
+            self.assertEqual(approval["approval_type"], "changeset.plan_and_shopping")
 
             decision_response = self.client.post(
                 f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
                 json={
                     "decision": "rejected",
-                    "draft_version": approval["draft_version"],
+                    "draft_version": 1,
+                    "changeset_version": approval["changeset_version"],
                     "values": {},
                 },
+                headers=headers,
             )
             self.assertEqual(decision_response.status_code, 200, decision_response.text)
             self.assertEqual(decision_response.json()["approval"]["status"], "rejected")
-            pending_response = self.client.get(f"/api/ai/conversations/{data['conversation_id']}/approvals/pending")
+            pending_response = self.client.get(
+                f"/api/ai/conversations/{data['conversation_id']}/approvals/pending",
+                headers=headers,
+            )
             self.assertEqual(pending_response.status_code, 200, pending_response.text)
             self.assertEqual(pending_response.json(), [])
 
@@ -791,7 +766,8 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 self.assertIsNotNone(run)
                 assert run is not None
                 self.assertEqual(run.status, "running")
-                self.assertNotIn("shopping.create_draft", [item["name"] for item in run.tool_calls])
+                self.assertEqual(db.query(FoodPlanItem).count(), 0)
+                self.assertEqual(db.query(ShoppingListItem).count(), 0)
 
         def test_ai_workspace_single_draft_approval_returns_to_agent_without_duplicate_draft(self) -> None:
             response = self.client.post("/api/ai/chat", json={"message": "安排三天晚餐"})
@@ -863,18 +839,19 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(part_types[-2:], ["approval_request", "text"])
 
         def test_ai_workspace_approval_decision_stream_resumes_downstream_skill(self) -> None:
-            response = self.client.post("/api/ai/chat", json={"message": "安排三天晚餐，顺便生成购物清单"})
+            response = self.client.post("/api/ai/chat", json={"message": "把棒约翰意面外卖安排为今天晚餐"})
             self.assertEqual(response.status_code, 200, response.text)
             data = response.json()
-            meal_plan_approval = data["included"]["approvals"][0]
+            food_approval = data["included"]["approvals"][0]
+            self.assertEqual(food_approval["approval_type"], "food_profile.create")
 
             with self.client.stream(
                 "POST",
-                f"/api/ai/conversations/{data['conversation_id']}/approvals/{meal_plan_approval['id']}/decision/stream",
+                f"/api/ai/conversations/{data['conversation_id']}/approvals/{food_approval['id']}/decision/stream",
                 json={
                     "decision": "approved",
-                    "draft_version": meal_plan_approval["draft_version"],
-                    "values": meal_plan_approval["initial_values"],
+                    "draft_version": food_approval["draft_version"],
+                    "values": food_approval["initial_values"],
                 },
             ) as stream_response:
                 self.assertEqual(stream_response.status_code, 200)
@@ -882,14 +859,14 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
 
             self.assertIn("event: progress", body)
             self.assertIn("event: response", body)
-            self.assertIn("shopping_list.create", body)
-            self.assertIn("生成「购物清单确认表单」", body)
-            self.assertLess(body.index("生成「购物清单确认表单」"), body.index("event: response"))
+            self.assertIn("meal_plan.create", body)
+            self.assertIn("生成「餐食计划确认表单」", body)
+            self.assertLess(body.index("生成「餐食计划确认表单」"), body.index("event: response"))
 
             pending_response = self.client.get(f"/api/ai/conversations/{data['conversation_id']}/approvals/pending")
             self.assertEqual(pending_response.status_code, 200, pending_response.text)
             pending = pending_response.json()
-            self.assertEqual([approval["approval_type"] for approval in pending], ["shopping_list.create"])
+            self.assertEqual([approval["approval_type"] for approval in pending], ["meal_plan.create"])
 
             with self.SessionLocal() as db:
                 run = db.get(AIAgentRun, data["run"]["id"])
@@ -897,8 +874,8 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 assert run is not None
                 self.assertEqual(run.status, "waiting_approval")
                 tool_names = [item["name"] for item in run.tool_calls]
+                self.assertIn("food_profile.create_draft", tool_names)
                 self.assertIn("meal_plan.create_draft", tool_names)
-                self.assertIn("shopping.create_draft", tool_names)
 
         def test_ai_workspace_waiting_approval_run_can_be_cancelled(self) -> None:
             response = self.client.post("/api/ai/chat", json={"message": "安排三天晚餐"})

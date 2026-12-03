@@ -1186,6 +1186,7 @@ class WorkspaceHarnessRunner:
         draft_version: int,
         values: dict[str, Any],
         comment: str | None = None,
+        changeset_version: int | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> dict[str, Any]:
         require_conversation(
@@ -1219,6 +1220,7 @@ class WorkspaceHarnessRunner:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             comment=comment,
         )
@@ -1262,8 +1264,10 @@ class WorkspaceHarnessRunner:
                         )
                     )
                     if not unmatched_calls:
-                        draft_type_str = str(draft.get("draft_type") or draft.get("draftType") or "")
-                        recorded_decision_str = str(approval.get("decision") or approval.get("status") or decision)
+                        from app.ai.workflows.runner_support.approval_resume_handler import (
+                            build_approval_outcome_tape_content,
+                        )
+
                         append_tape_entry(
                             self.db,
                             family_id=family_id,
@@ -1272,16 +1276,11 @@ class WorkspaceHarnessRunner:
                             step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
                             entry_type="approval_outcome",
                             role="user",
-                            content_json={
-                                "approvalId": str(approval.get("id") or approval_id),
-                                "decision": recorded_decision_str,
-                                "draftType": draft_type_str,
-                                "text": (
-                                    f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
-                                    if recorded_decision_str == "rejected"
-                                    else f"用户已确认并执行 {draft_type_str or '草稿'}。"
-                                ),
-                            },
+                            content_json=build_approval_outcome_tape_content(
+                                serialized,
+                                decision_override=str(approval.get("decision") or approval.get("status") or decision),
+                                approval_id_override=approval_id,
+                            ),
                         )
                 if next_status in {COMPLETED, FAILED}:
                     exec_state = dict(run.execution_state or {})
@@ -1449,6 +1448,7 @@ class WorkspaceHarnessRunner:
         draft_version: int,
         values: dict[str, Any],
         comment: str | None = None,
+        changeset_version: int | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         prepared = self.approval_resume_preparer.prepare(
@@ -1458,6 +1458,7 @@ class WorkspaceHarnessRunner:
             approval_id=approval_id,
             decision=decision,
             draft_version=draft_version,
+            changeset_version=changeset_version,
             values=values,
             comment=comment,
             stream=True,
@@ -1665,6 +1666,9 @@ class WorkspaceHarnessRunner:
     ) -> bool:
         if self._approval_has_continuation(decision_result):
             return True
+        approval_obj = decision_result.get("approval") if isinstance(decision_result.get("approval"), dict) else {}
+        if approval_obj.get("changeset_id") or approval_obj.get("changesetId") or isinstance(decision_result.get("changeset"), dict):
+            return False
         if run is None:
             approval = decision_result.get("approval") if isinstance(decision_result.get("approval"), dict) else {}
             run_id = str(approval.get("run_id") or "")

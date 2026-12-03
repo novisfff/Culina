@@ -10,9 +10,13 @@ import {
 import type {
   AiApprovalDecisionResponse,
   AiApprovalRequest,
+  AiChangesetCommitConflict,
+  AiChangesetCommitConflictItem,
+  AiChangesetRevertResponse,
   AiChatAttachment,
   AiChatResponse,
   AiRunEvent,
+  AiRunSteerResponse,
   AiConversation,
   AiConversationReplay,
   AiConversationSnapshot,
@@ -184,9 +188,65 @@ export function aiOperationRevertConflictFromError(error: unknown): AiOperationR
   };
 }
 
+function parseChangesetCommitConflictItem(value: unknown): AiChangesetCommitConflictItem | null {
+  if (!isRecord(value)) return null;
+  const draftId = typeof value.draftId === 'string' ? value.draftId : '';
+  const draftType = typeof value.draftType === 'string' ? value.draftType : '';
+  const code = typeof value.code === 'string' ? value.code : 'changeset_conflict';
+  const message = typeof value.message === 'string' ? value.message : '';
+  if (!draftId || !message) return null;
+  const currentValue = isRecord(value.currentValue)
+    ? {
+        id: typeof value.currentValue.id === 'string' ? value.currentValue.id : undefined,
+        label: typeof value.currentValue.label === 'string' ? value.currentValue.label : undefined,
+        summary: typeof value.currentValue.summary === 'string' ? value.currentValue.summary : undefined,
+        row_version: typeof value.currentValue.row_version === 'number' ? value.currentValue.row_version : undefined,
+        payload: isRecord(value.currentValue.payload) ? value.currentValue.payload : null,
+      }
+    : null;
+  return {
+    draftId,
+    draftType,
+    seq: typeof value.seq === 'number' ? value.seq : undefined,
+    code,
+    message,
+    targetId: typeof value.targetId === 'string' ? value.targetId : undefined,
+    operationId: typeof value.operationId === 'string' ? value.operationId : undefined,
+    expectedRowVersion: typeof value.expectedRowVersion === 'number' ? value.expectedRowVersion : undefined,
+    currentRowVersion: typeof value.currentRowVersion === 'number' ? value.currentRowVersion : undefined,
+    currentValue,
+    recoveryHint: typeof value.recoveryHint === 'string' ? value.recoveryHint : undefined,
+  };
+}
+
+export function aiChangesetCommitConflictFromError(error: unknown): AiChangesetCommitConflict | null {
+  if (!isApiError(error) || error.status !== 409 || !isRecord(error.payload)) {
+    return null;
+  }
+  const candidate = isRecord(error.payload.detail) ? error.payload.detail : error.payload;
+  if (candidate.code !== 'changeset_commit_conflict' || !Array.isArray(candidate.conflicts)) {
+    return null;
+  }
+  const conflicts = candidate.conflicts
+    .map(parseChangesetCommitConflictItem)
+    .filter((item): item is AiChangesetCommitConflictItem => item !== null);
+  const rawChangesetId = candidate.changesetId ?? candidate.changeset_id;
+  const rawChangesetVersion = candidate.changesetVersion ?? candidate.changeset_version;
+  return {
+    code: 'changeset_commit_conflict',
+    message: typeof candidate.message === 'string' && candidate.message.trim()
+      ? candidate.message
+      : '部分条目状态已变化，未写入任何数据。',
+    changesetId: typeof rawChangesetId === 'string' ? rawChangesetId : '',
+    changesetVersion: typeof rawChangesetVersion === 'number' ? rawChangesetVersion : 1,
+    conflicts,
+  };
+}
+
 export const AI_DRAFT_CONTRACT_CAPABILITIES = [
   'recipe_cook_operation.v1',
   'recipe_cook_operation.v2',
+  'changeset_bundle.v1',
 ] as const;
 
 export const AI_DRAFT_CONTRACTS_HEADER = 'X-Culina-AI-Draft-Contracts';
@@ -253,7 +313,8 @@ type AiChatStreamHandlers = {
 };
 type AiApprovalDecisionPayload = {
   decision: 'approved' | 'rejected';
-  draft_version: number;
+  draft_version?: number;
+  changeset_version?: number;
   values: Record<string, unknown>;
   comment?: string;
 };
@@ -272,7 +333,28 @@ async function streamAiResponse(url: string, payload: unknown, handlers: AiChatS
     body: JSON.stringify(payload),
     signal: handlers.signal,
   });
-  if (!response.ok || !response.body) {
+  if (!response.ok) {
+    let errorPayload: unknown = null;
+    try {
+      errorPayload = await response.json();
+    } catch {
+      errorPayload = null;
+    }
+    const detail = isRecord(errorPayload)
+      ? typeof errorPayload.detail === 'string'
+        ? errorPayload.detail
+        : isRecord(errorPayload.detail) && typeof errorPayload.detail.message === 'string'
+          ? errorPayload.detail.message
+          : response.statusText || '流式请求失败'
+      : response.statusText || '流式请求失败';
+    throw new ApiError({
+      status: response.status,
+      detail,
+      path: url,
+      payload: errorPayload,
+    });
+  }
+  if (!response.body) {
     throw new Error(response.statusText || '流式请求失败');
   }
   const reader = response.body.getReader();
@@ -324,9 +406,14 @@ async function streamAiResponse(url: string, payload: unknown, handlers: AiChatS
       handlers.onAssistantAudioTrace?.(data as AssistantAudioTraceEvent);
     } else if (event === 'error') {
       const errorPayload = data && typeof data === 'object' ? data as { detail?: unknown; status?: unknown } : {};
+      const detailMessage = typeof errorPayload.detail === 'string'
+        ? errorPayload.detail
+        : isRecord(errorPayload.detail) && typeof errorPayload.detail.message === 'string'
+          ? errorPayload.detail.message
+          : '流式请求失败';
       throw new ApiError({
         status: Number(errorPayload.status) || 500,
-        detail: typeof errorPayload.detail === 'string' ? errorPayload.detail : '流式请求失败',
+        detail: detailMessage,
         path: url,
         payload: data,
       });
@@ -364,6 +451,16 @@ export const aiApi = {
   revertAiOperation: (operationId: string, payload: { client_request_id: string }) =>
     aiRequest<AiOperationRevertResponse>(
       `/api/ai/operations/${encodeURIComponent(operationId)}/revert`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  revertAiChangeset: (changesetId: string, payload: { client_request_id: string }) =>
+    aiRequest<AiChangesetRevertResponse>(
+      `/api/ai/changesets/${encodeURIComponent(changesetId)}/revert`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  steerAiRun: (runId: string, payload: { content: string; client_message_id: string }) =>
+    aiRequest<AiRunSteerResponse>(
+      `/api/ai/runs/${encodeURIComponent(runId)}/steer`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
   getAiQualityMetrics: () => aiRequest<AiQualityMetrics>('/api/ai/quality-metrics?limit=50'),

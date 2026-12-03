@@ -38,6 +38,7 @@ class DraftExecuteContext:
     conversation_id: str = ""
     committed_at: datetime | None = None
     revertible_until: datetime | None = None
+    changeset_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

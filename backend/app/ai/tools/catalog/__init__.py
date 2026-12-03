@@ -1,3 +1,4 @@
+from app.ai.tools.catalog.changeset import register_changeset_tools
 from app.ai.tools.catalog.food import register_food_tools
 from app.ai.tools.catalog.family_context import register_family_context_tools
 from app.ai.tools.catalog.ingredient import register_ingredient_tools
@@ -15,6 +16,7 @@ from app.ai.tools.catalog.ui import register_ui_tools
 from app.ai.tools.catalog.workspace import register_workspace_tools
 
 __all__ = [
+    "register_changeset_tools",
     "register_food_tools",
     "register_family_context_tools",
     "register_ingredient_tools",

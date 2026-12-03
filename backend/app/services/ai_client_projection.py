@@ -4,6 +4,7 @@ import copy
 from typing import Any
 
 from app.services.ai_contracts.draft_contracts import (
+    CHANGESET_BUNDLE_V1,
     RECIPE_COOK_V1,
     RECIPE_COOK_V2,
     ClientContractUpgradeRequired,
@@ -11,15 +12,28 @@ from app.services.ai_contracts.draft_contracts import (
 )
 
 UPGRADE_TEXT = "当前应用版本不支持新的做菜确认，请刷新并更新后继续。原草稿仍会安全保留。"
+CHANGESET_UPGRADE_TEXT = "当前应用版本不支持组合方案单确认，请刷新并更新后继续。原方案单仍会安全保留。"
 PUBLIC_CONVERSATION_CONTEXT_KEYS = frozenset({"activeRunId"})
 
 _GATED_RECIPE_COOK_VERSIONS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2})
+_GATED_CONTRACT_VERSIONS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2, CHANGESET_BUNDLE_V1})
+
+
+def approval_contract_schema(approval: Any) -> str | None:
+    if isinstance(approval, dict):
+        return _schema_from_approval(approval)
+    if getattr(approval, "changeset_id", None):
+        return CHANGESET_BUNDLE_V1
+    schema = str(getattr(approval, "draft_schema_version", None) or "").strip()
+    return schema or None
 
 
 def require_viewer_contract(schema_version: str | None, capabilities: DraftContractCapabilities) -> None:
     schema = str(schema_version or "").strip()
     if not schema or schema == RECIPE_COOK_V1:
         return
+    if schema == CHANGESET_BUNDLE_V1 and not capabilities.supports_changeset_bundle_v1:
+        raise ClientContractUpgradeRequired(CHANGESET_UPGRADE_TEXT)
     if schema == RECIPE_COOK_V2 and RECIPE_COOK_V2 not in capabilities.recipe_cook_versions:
         raise ClientContractUpgradeRequired()
     if schema in _GATED_RECIPE_COOK_VERSIONS and schema not in capabilities.recipe_cook_versions:
@@ -56,12 +70,13 @@ def project_ai_conversation(payload: dict[str, Any], capabilities: DraftContract
     return projected
 
 
-def upgrade_message_part(part_id: str) -> dict[str, Any]:
+def upgrade_message_part(part_id: str, *, schema: str | None = None) -> dict[str, Any]:
+    text = CHANGESET_UPGRADE_TEXT if schema == CHANGESET_BUNDLE_V1 else UPGRADE_TEXT
     return {
         "id": part_id,
         "type": "error_recovery",
         "status": "blocked",
-        "text": UPGRADE_TEXT,
+        "text": text,
     }
 
 
@@ -74,14 +89,14 @@ def project_message_part(part: dict[str, Any], capabilities: DraftContractCapabi
         draft = projected.get("draft") if isinstance(projected.get("draft"), dict) else {}
         schema = _schema_from_draft(draft)
         if not viewer_supports_schema(schema, capabilities):
-            return upgrade_message_part(str(projected.get("id") or "draft-part"))
+            return upgrade_message_part(str(projected.get("id") or "draft-part"), schema=schema)
         projected["draft"] = project_ai_draft(draft, capabilities)
         return projected
     if part_type == "approval_request":
         approval = projected.get("approval") if isinstance(projected.get("approval"), dict) else {}
         schema = _schema_from_approval(approval)
         if not viewer_supports_schema(schema, capabilities):
-            return upgrade_message_part(str(projected.get("id") or "approval-part"))
+            return upgrade_message_part(str(projected.get("id") or "approval-part"), schema=schema)
         projected["approval"] = project_ai_approval(approval, capabilities)
         return projected
     if part_type == "result_card" and isinstance(projected.get("card"), dict):
@@ -90,6 +105,7 @@ def project_message_part(part: dict[str, Any], capabilities: DraftContractCapabi
             RECIPE_COOK_V2, capabilities
         ):
             return upgrade_message_part(str(projected.get("id") or "card-part"))
+        projected["card"] = _project_result_card_for_viewer(card, capabilities)
     return projected
 
 
@@ -180,7 +196,7 @@ def project_ai_chat_response(payload: dict[str, Any], capabilities: DraftContrac
     ]
     if "result_cards" in next_included and isinstance(next_included.get("result_cards"), list):
         next_included["result_cards"] = [
-            copy.deepcopy(card)
+            _project_result_card_for_viewer(copy.deepcopy(card), capabilities)
             for card in next_included["result_cards"]
             if isinstance(card, dict)
             and (
@@ -194,6 +210,11 @@ def project_ai_chat_response(payload: dict[str, Any], capabilities: DraftContrac
             project_ai_run_event(event, capabilities) if isinstance(event, dict) else event
             for event in projected["events"]
         ]
+    if isinstance(projected.get("timeline_events"), list):
+        projected["timeline_events"] = [
+            project_ai_timeline_event(event, capabilities) if isinstance(event, dict) else event
+            for event in projected["timeline_events"]
+        ]
     return projected
 
 
@@ -203,6 +224,8 @@ def project_ai_decision_response(payload: dict[str, Any], capabilities: DraftCon
         projected["approval"] = project_ai_approval(projected["approval"], capabilities)
     if isinstance(projected.get("draft"), dict):
         projected["draft"] = project_ai_draft(projected["draft"], capabilities)
+    if isinstance(projected.get("changeset"), dict) and not capabilities.supports_changeset_bundle_v1:
+        projected["changeset"] = None
     if isinstance(projected.get("message"), dict):
         projected["message"] = project_ai_message(projected["message"], capabilities)
     if isinstance(projected.get("business_entity"), dict):
@@ -295,6 +318,8 @@ def project_ai_sse_event(
 def _schema_from_draft(draft: dict[str, Any]) -> str | None:
     if not isinstance(draft, dict):
         return None
+    if str(draft.get("changeset_id") or draft.get("changesetId") or "").strip():
+        return CHANGESET_BUNDLE_V1
     schema = str(draft.get("schema_version") or draft.get("schemaVersion") or "").strip()
     if schema:
         return schema
@@ -306,6 +331,8 @@ def _schema_from_draft(draft: dict[str, Any]) -> str | None:
 def _schema_from_approval(approval: dict[str, Any]) -> str | None:
     if not isinstance(approval, dict):
         return None
+    if str(approval.get("changeset_id") or approval.get("changesetId") or "").strip():
+        return CHANGESET_BUNDLE_V1
     schema = str(approval.get("draft_schema_version") or approval.get("draftSchemaVersion") or "").strip()
     if schema:
         return schema
@@ -328,7 +355,7 @@ def _collect_contract_schemas(value: Any, *, limit: int | None = None) -> set[st
             for key, child in node.items():
                 if key in {"schemaVersion", "schema_version", "draft_schema_version", "draftSchemaVersion"}:
                     schema = str(child or "").strip()
-                    if schema in _GATED_RECIPE_COOK_VERSIONS:
+                    if schema in _GATED_CONTRACT_VERSIONS:
                         found.add(schema)
                         if limit is not None and len(found) >= limit:
                             return
@@ -342,6 +369,26 @@ def _collect_contract_schemas(value: Any, *, limit: int | None = None) -> set[st
 
     visit(value)
     return found
+
+
+def _project_result_card_for_viewer(
+    card: dict[str, Any],
+    capabilities: DraftContractCapabilities,
+) -> dict[str, Any]:
+    if capabilities.supports_changeset_bundle_v1:
+        return card
+    data = card.get("data")
+    if isinstance(data, dict) and (data.get("changeset_id") or data.get("changesetId")):
+        projected_card = copy.deepcopy(card)
+        projected_data = projected_card.get("data")
+        if isinstance(projected_data, dict):
+            # Legacy clients don't know about POST /api/ai/changesets/{id}/revert;
+            # never expose a clickable single-op revert button on a composite card.
+            if projected_data.get("revert_availability") == "available":
+                projected_data["revert_availability"] = "unsupported"
+                projected_data["revertible_until"] = None
+        return projected_card
+    return card
 
 
 def _strip_v2_commands(value: Any) -> Any:

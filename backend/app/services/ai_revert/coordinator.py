@@ -82,6 +82,8 @@ class AIRevertCoordinator:
         operation_id: str,
         client_request_id: str,
         now: datetime,
+        persist_message_result: bool = True,
+        allow_changeset_child: bool = False,
     ) -> AIRevertResponse:
         del actor_role  # The locked Membership row is the authorization authority.
         # Discover draft_id without locks first so row locks are always acquired
@@ -131,6 +133,12 @@ class AIRevertCoordinator:
         )
         if draft is None or operation.draft_id != draft.id:
             raise ai_revert_error("operation_not_revertible")
+        if draft.changeset_id is not None and not allow_changeset_child:
+            raise ai_revert_error(
+                "operation_not_revertible",
+                status_code=409,
+                message="组合方案单的子操作需通过组合方案撤销接口整包撤销",
+            )
 
         # A locking miss on MySQL takes a gap lock. Two concurrent misses can
         # then deadlock while claiming the same unique request ID. The unique
@@ -178,6 +186,7 @@ class AIRevertCoordinator:
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
+                persist_message_result=persist_message_result,
             )
             operation.revert_result_json = cls._blocked_result_json(error.code, response=response)
             db.flush()
@@ -213,6 +222,7 @@ class AIRevertCoordinator:
                     cache_scopes=_normalize_cache_scopes(result.cache_scopes),
                     now=now,
                     replayed=False,
+                    persist_message_result=persist_message_result,
                 )
                 operation.revert_result_json = {
                     "status": "reverted",
@@ -257,6 +267,7 @@ class AIRevertCoordinator:
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
+                persist_message_result=persist_message_result,
             )
             operation.revert_result_json = cls._blocked_result_json(
                 canonical.code,
@@ -507,6 +518,7 @@ class AIRevertCoordinator:
         now: datetime,
         replayed: bool,
         draft: AITaskDraft | None = None,
+        persist_message_result: bool = True,
     ) -> AIRevertResponse:
         locked_draft = draft if draft is not None else cls._require_draft(db, operation=operation)
         current_card = find_message_operation_result_card(
@@ -538,16 +550,17 @@ class AIRevertCoordinator:
                 else None
             ),
         )
-        result_part = upsert_message_operation_result(
-            db,
-            message_id=locked_draft.message_id,
-            projection=projection,
-            card=card,
-            artifacts=operation_result_artifacts(projection, card=card),
-            approval_id=operation.approval_request_id,
-        )
-        if not result_part:
-            raise ai_revert_error("operation_not_revertible")
+        if persist_message_result:
+            result_part = upsert_message_operation_result(
+                db,
+                message_id=locked_draft.message_id,
+                projection=projection,
+                card=card,
+                artifacts=operation_result_artifacts(projection, card=card),
+                approval_id=operation.approval_request_id,
+            )
+            if not result_part:
+                raise ai_revert_error("operation_not_revertible")
         return AIRevertResponse(
             projection=projection,
             result_card=card,
