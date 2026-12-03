@@ -430,10 +430,11 @@ describe('FoodWorkspace meal recording ownership', () => {
   });
 
   it('opens compact prefilled Food record without stock controls', async () => {
-    const { view, loadMealCandidates } = renderWorkspace();
-    expect(view.textContent).toContain('快速记录');
-    expect(view.textContent).toContain(baseFood.name);
-    const form = view.querySelector('#meal-quick-record-form');
+    const { loadMealCandidates } = renderWorkspace();
+    const modal = document.body.querySelector('.meal-quick-record-modal');
+    expect(modal?.textContent).toContain('快速记录');
+    expect(modal?.textContent).toContain(baseFood.name);
+    const form = document.body.querySelector('#meal-quick-record-form');
     expect(form).not.toBeNull();
     expect(form?.textContent).not.toMatch(/同步扣减库存|扣减数量/);
     // Compact composer is prefilled — no food re-search inside the form.
@@ -511,7 +512,7 @@ describe('FoodWorkspace meal recording ownership', () => {
       await Promise.resolve();
     });
 
-    const form = view.querySelector('#meal-quick-record-form') as HTMLFormElement | null;
+    const form = document.body.querySelector('#meal-quick-record-form') as HTMLFormElement | null;
     expect(form).not.toBeNull();
     await act(async () => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -550,15 +551,15 @@ describe('FoodWorkspace meal recording ownership', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    const form = view.querySelector('#meal-quick-record-form') as HTMLFormElement | null;
+    const form = document.body.querySelector('#meal-quick-record-form') as HTMLFormElement | null;
     expect(form).not.toBeNull();
     await act(async () => {
       form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
     expect(recordMeal).toHaveBeenCalledTimes(1);
-    expect(view.textContent).toContain('记录服务暂时不可用');
-    expect(view.querySelector('#meal-quick-record-form')).not.toBeNull();
+    expect(document.body.textContent).toContain('记录服务暂时不可用');
+    expect(document.body.querySelector('#meal-quick-record-form')).not.toBeNull();
   });
 });
 

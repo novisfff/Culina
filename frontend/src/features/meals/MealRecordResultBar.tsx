@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ActionButton } from '../../components/ui-kit';
 import { MealCover } from './MealCover';
 import type { MealRecordResult } from './useMealRecordResultState';
@@ -6,11 +6,12 @@ import type { MealRecordResult } from './useMealRecordResultState';
 export type MealRecordResultBarProps = {
   result: MealRecordResult | null;
   isReverting?: boolean;
+  isRating?: boolean;
   revertError?: string | null;
   rateError?: string | null;
   onRevert?: () => void | Promise<void>;
   onView?: () => void;
-  onRate?: (rating: number | null | undefined) => void | Promise<void>;
+  onRate?: (rating: number | null | undefined) => void | boolean | Promise<void | boolean>;
   /** Quiet dismiss (manual close or after revert window). */
   onDismiss?: () => void;
   /** Injectable clock for countdown tests. */
@@ -103,6 +104,8 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
   const result = props.result;
   const [nowMs, setNowMs] = useState(() => (props.now ?? new Date()).getTime());
   const [compactRating, setCompactRating] = useState<number | null>(null);
+  const [isSubmittingRating, setIsSubmittingRating] = useState(false);
+  const lastCommittedRatingRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (props.now) {
@@ -115,7 +118,15 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
 
   useEffect(() => {
     setCompactRating(null);
+    setIsSubmittingRating(false);
+    lastCommittedRatingRef.current = null;
   }, [result?.operationId]);
+
+  useEffect(() => {
+    if (props.rateError) {
+      setCompactRating(lastCommittedRatingRef.current);
+    }
+  }, [props.rateError]);
 
   const remainingMs = useMemo(() => {
     if (!result) return 0;
@@ -169,10 +180,26 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
         {showRating ? (
           <CompactStarRating
             value={compactRating}
-            disabled={props.isReverting}
+            disabled={props.isReverting || props.isRating || isSubmittingRating}
             onChange={(value) => {
+              if (props.isReverting || props.isRating || isSubmittingRating) return;
+              const previous = lastCommittedRatingRef.current;
               setCompactRating(value);
-              void props.onRate?.(value);
+              setIsSubmittingRating(true);
+              void Promise.resolve(props.onRate?.(value))
+                .then((outcome) => {
+                  if (outcome === false) {
+                    setCompactRating(previous);
+                  } else {
+                    lastCommittedRatingRef.current = value;
+                  }
+                })
+                .catch(() => {
+                  setCompactRating(previous);
+                })
+                .finally(() => {
+                  setIsSubmittingRating(false);
+                });
             }}
           />
         ) : null}
@@ -207,8 +234,8 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
           </ActionButton>
         ) : null}
       </div>
-      {props.revertError ? <p className="meal-record-result-error">{props.revertError}</p> : null}
-      {props.rateError ? <p className="meal-record-result-error">{props.rateError}</p> : null}
+      {props.revertError ? <p className="meal-record-result-error" role="alert">{props.revertError}</p> : null}
+      {props.rateError ? <p className="meal-record-result-error" role="alert">{props.rateError}</p> : null}
     </aside>
   );
 }

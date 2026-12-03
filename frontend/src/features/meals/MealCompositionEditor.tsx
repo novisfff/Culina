@@ -13,6 +13,7 @@ import {
 } from './MealCompositionModel';
 
 export type MealCompositionEditorProps = {
+  formId?: string;
   meal: MealLog;
   availableFoods?: Food[];
   busy?: boolean;
@@ -20,6 +21,7 @@ export type MealCompositionEditorProps = {
   /** Used after network timeout to verify whether the exact draft landed. */
   onRefetchMeal?: () => Promise<MealLog | null>;
   onSaved?: (meal: MealLog) => void;
+  onFooterStateChange?: (state: { busy: boolean; primaryLabel: string }) => void;
   onClose: () => void;
 };
 
@@ -40,7 +42,7 @@ function toPayload(entries: CompositionEntry[], expectedRowVersion: number): Upd
     food_entries: entries.map((entry) => ({
       id: entry.id.startsWith('client:') ? null : entry.id,
       food_id: entry.food_id.trim(),
-      servings: entry.servings,
+      servings: Number.isFinite(entry.servings) && entry.servings > 0 ? entry.servings : 1,
       note: entry.note.trim(),
     })),
   };
@@ -123,6 +125,11 @@ export function MealCompositionEditor(props: MealCompositionEditorProps) {
   const canRemove = draftEntries.length > 1;
   const isBusy = Boolean(props.busy || submitting);
   const primaryLabel = needsExplicitResubmit ? '确认并保存' : '保存这顿';
+  const onFooterStateChange = props.onFooterStateChange;
+
+  useEffect(() => {
+    onFooterStateChange?.({ busy: isBusy, primaryLabel });
+  }, [onFooterStateChange, isBusy, primaryLabel]);
 
   const conflictSummary = useMemo(
     () => conflicts.map((conflict) => `${conflict.entry_key}:${conflict.field}`).join('|'),
@@ -201,10 +208,6 @@ export function MealCompositionEditor(props: MealCompositionEditorProps) {
       setError('请至少添加一种食物');
       return;
     }
-    if (draftEntries.some((entry) => !Number.isFinite(entry.servings) || entry.servings <= 0)) {
-      setError('份量需要大于 0');
-      return;
-    }
 
     setSubmitting(true);
     setError(null);
@@ -269,8 +272,8 @@ export function MealCompositionEditor(props: MealCompositionEditorProps) {
     }
   }
 
-  return (
-    <section className="meal-composition-editor" aria-label="编辑这顿饭">
+  const content = (
+    <>
       <div className="meal-composition-editor-summary">
         <strong>这顿包含的食物</strong>
         <span>共 {draftEntries.length} 项</span>
@@ -371,18 +374,42 @@ export function MealCompositionEditor(props: MealCompositionEditorProps) {
         <p className="meal-composition-editor-hint">内容已更新，请再次确认保存</p>
       ) : null}
 
-      {error ? <p className="meal-composition-editor-error">{error}</p> : null}
+      {error ? <p className="meal-composition-editor-error" role="alert">{error}</p> : null}
 
-      <FormActions
-        className="meal-composition-editor-actions"
-        primaryLabel={primaryLabel}
-        isSubmitting={isBusy}
-        onPrimary={() => {
+      {!props.formId ? (
+        <FormActions
+          className="meal-composition-editor-actions"
+          primaryLabel={primaryLabel}
+          isSubmitting={isBusy}
+          onPrimary={() => {
+            void submit();
+          }}
+          secondaryLabel="取消"
+          onSecondary={props.onClose}
+        />
+      ) : null}
+    </>
+  );
+
+  if (props.formId) {
+    return (
+      <form
+        id={props.formId}
+        className="meal-composition-editor"
+        aria-label="编辑这顿饭"
+        onSubmit={(event) => {
+          event.preventDefault();
           void submit();
         }}
-        secondaryLabel="取消"
-        onSecondary={props.onClose}
-      />
+      >
+        {content}
+      </form>
+    );
+  }
+
+  return (
+    <section className="meal-composition-editor" aria-label="编辑这顿饭">
+      {content}
     </section>
   );
 }

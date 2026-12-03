@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import type { MealLogCandidate, MealType, MediaAsset, RecordMealTarget } from '../../api/types/meal';
 import {
   FormActions,
@@ -6,20 +7,9 @@ import {
 } from '../../components/ui-kit';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MealCandidateSelector } from './MealCandidateSelector';
-import {
-  getMealDateStripParts,
-  mealDateStripLabel,
-  type MealComposerFood,
-} from './MealComposerModel';
-
-const MEAL_OPTIONS: Array<{ value: MealType; label: string }> = [
-  { value: 'breakfast', label: MEAL_TYPE_LABELS.breakfast },
-  { value: 'lunch', label: MEAL_TYPE_LABELS.lunch },
-  { value: 'dinner', label: MEAL_TYPE_LABELS.dinner },
-  { value: 'snack', label: MEAL_TYPE_LABELS.snack },
-];
+import { MealDateStrip, MealTypeSegment } from './MealSlotPickers';
+import type { MealComposerFood } from './MealComposerModel';
 
 export type MealQuickRecordPrefilledFood = {
   food_id: string;
@@ -41,6 +31,7 @@ export type MealQuickRecordViewProps = {
   busy?: boolean;
   submitDisabled?: boolean;
   error?: string | null;
+  statusMessage?: string | null;
   /** When true, date/mealType controls are fixed (plan-sourced complete). */
   slotLocked?: boolean;
   overlayRootClassName?: string;
@@ -59,7 +50,6 @@ export function MealQuickRecordView(props: MealQuickRecordViewProps) {
   const busy = Boolean(props.busy);
   const submitDisabled = Boolean(props.submitDisabled);
   const slotLocked = Boolean(props.slotLocked);
-  const controlsDisabled = busy || slotLocked;
   const formId = 'meal-quick-record-form';
   const draftFoods: MealComposerFood[] = [
     {
@@ -78,7 +68,7 @@ export function MealQuickRecordView(props: MealQuickRecordViewProps) {
     }
   }
 
-  return (
+  return createPortal(
     <WorkspaceOverlayFrame
       rootClassName={props.overlayRootClassName ?? 'meal-quick-record-overlay-root'}
       onClose={closeIfAllowed}
@@ -133,72 +123,28 @@ export function MealQuickRecordView(props: MealQuickRecordViewProps) {
 
           <div className="meal-quick-record-field">
             <span>日期</span>
-            <div
+            <MealDateStrip
+              open={props.open}
+              date={props.date}
+              dateOptions={props.dateOptions}
+              disabled={busy}
+              locked={slotLocked}
               className="meal-quick-record-date-strip"
-              role="listbox"
-              aria-label="选择日期"
-              aria-disabled={slotLocked || undefined}
-            >
-              {props.dateOptions.map((dateKey) => {
-                const parts = getMealDateStripParts(dateKey);
-                const label = mealDateStripLabel(dateKey);
-                return (
-                  <button
-                    key={dateKey}
-                    type="button"
-                    className={
-                      props.date === dateKey
-                        ? 'meal-quick-record-date-option is-active'
-                        : 'meal-quick-record-date-option'
-                    }
-                    disabled={controlsDisabled}
-                    aria-selected={props.date === dateKey}
-                    onClick={() => {
-                      if (!controlsDisabled) {
-                        props.onDateChange(dateKey);
-                      }
-                    }}
-                  >
-                    <span>{label}</span>
-                    <strong>
-                      {parts.month}/{parts.day}
-                    </strong>
-                  </button>
-                );
-              })}
-            </div>
+              optionClassName="meal-quick-record-date-option"
+              onChange={props.onDateChange}
+            />
           </div>
 
           <div className="meal-quick-record-field">
             <span>餐次</span>
-            <div
+            <MealTypeSegment
+              mealType={props.mealType}
+              disabled={busy}
+              locked={slotLocked}
               className="meal-quick-record-segments"
-              role="radiogroup"
-              aria-label="选择餐次"
-              aria-disabled={slotLocked || undefined}
-            >
-              {MEAL_OPTIONS.map((meal) => (
-                <button
-                  key={meal.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={props.mealType === meal.value}
-                  className={
-                    props.mealType === meal.value
-                      ? 'meal-quick-record-segment is-active'
-                      : 'meal-quick-record-segment'
-                  }
-                  disabled={controlsDisabled}
-                  onClick={() => {
-                    if (!controlsDisabled) {
-                      props.onMealTypeChange(meal.value);
-                    }
-                  }}
-                >
-                  {meal.label}
-                </button>
-              ))}
-            </div>
+              segmentClassName="meal-quick-record-segment"
+              onChange={props.onMealTypeChange}
+            />
           </div>
 
           <MealCandidateSelector
@@ -213,6 +159,12 @@ export function MealQuickRecordView(props: MealQuickRecordViewProps) {
             onTargetChange={props.onTargetChange}
           />
 
+          {props.statusMessage && !props.error ? (
+            <p className="meal-quick-record-status" role="status">
+              {props.statusMessage}
+            </p>
+          ) : null}
+
           {props.error ? (
             <p className="meal-quick-record-error" role="alert">
               {props.error}
@@ -220,6 +172,7 @@ export function MealQuickRecordView(props: MealQuickRecordViewProps) {
           ) : null}
         </form>
       </WorkspaceModal>
-    </WorkspaceOverlayFrame>
+    </WorkspaceOverlayFrame>,
+    document.body,
   );
 }

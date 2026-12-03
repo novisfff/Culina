@@ -157,12 +157,18 @@ test('@p0 navigates family surfaces and records a meal that survives refresh', a
 
   const mealComposer = page.locator('.meal-composer-modal');
   await expect(mealComposer).toBeVisible();
+  await expect(mealComposer.getByRole('radio', { name: '早餐', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await mealComposer.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(mealComposer).toBeHidden();
+
+  await page.getByRole('button', { name: '记一餐', exact: true }).click();
+  await expect(mealComposer).toBeVisible();
   await expect(mealComposer.getByRole('heading', { name: '确认时间' })).toBeVisible();
   await expect(mealComposer.getByRole('heading', { name: '添加食物' })).toBeVisible();
   await expect(mealComposer).toHaveScreenshot('meal-composer.png', { timeout: 15_000 });
   await attachCheckpointScreenshot(page, testInfo, 'checkpoint-meal-composer');
 
-  const foodSearch = mealComposer.getByRole('searchbox', { name: '搜索食物' });
+  const foodSearch = mealComposer.getByRole('combobox', { name: '搜索食物' });
   await mealComposer.getByRole('radio', { name: '早餐', exact: true }).click();
   await foodSearch.fill('米饭');
   const searchResults = mealComposer.getByRole('listbox', { name: '食物搜索结果' });

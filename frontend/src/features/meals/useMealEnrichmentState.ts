@@ -44,6 +44,9 @@ export function useMealEnrichmentState(args: {
   const [baselineMeal, setBaselineMeal] = useState(args.meal);
   const [expectedRowVersion, setExpectedRowVersion] = useState(args.meal.row_version);
   const [staleMessage, setStaleMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
   const mealIdRef = useRef(args.meal.id);
   const photoUploader = useDirectImageUploader();
 
@@ -53,6 +56,7 @@ export function useMealEnrichmentState(args: {
       setEntryRatings((current) => mergeMealEntryRatingDraft({ meal: args.meal, current }));
       setExpectedRowVersion(args.meal.row_version);
       setStaleMessage(null);
+      setSaveError(null);
       return;
     }
     mealIdRef.current = args.meal.id;
@@ -64,18 +68,29 @@ export function useMealEnrichmentState(args: {
     setActivePhoto(null);
     setExpectedRowVersion(args.meal.row_version);
     setStaleMessage(null);
+    setSaveError(null);
     photoUploader.reset();
   }, [args.meal.id, args.meal.row_version]);
 
+  function updateNotes(nextNotes: string) {
+    setSaveError(null);
+    setNotes(nextNotes);
+  }
+
   function toggleParticipant(memberId: string, checked: boolean) {
+    setSaveError(null);
     setParticipants((current) => (checked ? [...current, memberId] : current.filter((item) => item !== memberId)));
   }
 
   function updateEntryRating(entryId: string, value: string) {
+    setSaveError(null);
     setEntryRatings((current) => ({ ...current, [entryId]: value }));
   }
 
   async function save(includePhotos: boolean) {
+    if (savingRef.current || args.isUpdating || photoUploader.state.isGenerating) {
+      return;
+    }
     const mediaIds = includePhotos ? photos.map((photo) => photo.id) : undefined;
     if (
       args.requireMeaningfulInput &&
@@ -100,9 +115,13 @@ export function useMealEnrichmentState(args: {
       ...(mediaIds ? { mediaIds } : {}),
     });
 
+    savingRef.current = true;
+    setIsSaving(true);
+    setSaveError(null);
     try {
       await args.updateMealLog(args.meal.id, payload);
       setStaleMessage(null);
+      setSaveError(null);
       args.onSaved?.();
     } catch (reason) {
       if (isApiError(reason) && reason.status === 409) {
@@ -120,12 +139,16 @@ export function useMealEnrichmentState(args: {
         args.onStale?.({ message, current });
         return;
       }
-      throw reason;
+      setSaveError(reason instanceof Error && reason.message.trim() ? reason.message : '保存失败，请稍后重试');
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
     }
   }
 
   async function uploadPhotos(files: FileList | null) {
     if (!files || files.length === 0) return;
+    setSaveError(null);
     const remainingCount = MAX_MEAL_PHOTOS - photos.length;
     if (remainingCount <= 0) {
       photoUploader.setError('最多只能添加 6 张照片');
@@ -143,12 +166,13 @@ export function useMealEnrichmentState(args: {
   }
 
   function removePhoto(photoId: string) {
+    setSaveError(null);
     setPhotos((current) => current.filter((photo) => photo.id !== photoId));
   }
 
   return {
     notes,
-    setNotes,
+    setNotes: updateNotes,
     entryRatings,
     participants,
     photos,
@@ -156,8 +180,11 @@ export function useMealEnrichmentState(args: {
     setActivePhoto,
     expectedRowVersion,
     staleMessage,
+    saveError,
+    isSaving,
+    isUploadingPhotos: photoUploader.state.isGenerating,
     photoState: photoUploader.state,
-    isBusy: args.isUpdating || photoUploader.state.isGenerating,
+    isBusy: args.isUpdating || isSaving || photoUploader.state.isGenerating,
     hasPhotoCapacity: photos.length < MAX_MEAL_PHOTOS,
     toggleParticipant,
     updateEntryRating,

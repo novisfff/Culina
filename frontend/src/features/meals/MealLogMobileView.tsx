@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Food, MealLog, MediaAsset, Member, UpdateMealLogPayload } from '../../api/types/meal';
+import { OptionChipGroup, SearchField, StateBlock } from '../../components/ui-kit';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MealCover, type MealCoverFood } from './MealCover';
 import { MealInlineRating } from './MealInlineRating';
@@ -108,6 +109,11 @@ export function MealTimelineFacts(props: {
 type Props = {
   selectedMeal: MealLog | null;
   groupedMeals: Array<{ date: string; meals: MealLog[] }>;
+  hasAnyMeals?: boolean;
+  isLoadingMeals?: boolean;
+  mealLogsError?: boolean;
+  onRetryMealLogs?: () => void;
+  onResetFilters?: () => void;
   searchQuery: string;
   mealFilter: MealLogMealFilter;
   foodsById: Map<string, Food>;
@@ -129,6 +135,17 @@ type Props = {
 };
 
 export function MealLogMobileView(props: Props) {
+  const hasFilters = Boolean(props.searchQuery.trim() || props.mealFilter !== 'all');
+  const filterOptions = MEAL_FILTERS.map((item) => ({
+    value: item.key,
+    label: item.key === 'all' ? '全部餐次' : item.label,
+    icon: (
+      <span className="meal-log-icon-slot">
+        <MealLogIcon name={getMealIconName(item.key)} />
+      </span>
+    ),
+  }));
+
   return (
     <main className="mobile-log-page" aria-label="用餐记录">
       <div className="mobile-log-topbar">
@@ -164,37 +181,43 @@ export function MealLogMobileView(props: Props) {
         {props.memoryStrip}
       </div>
 
-      <label className="mobile-log-search-field">
-        <span aria-hidden="true">
-          <MealLogIcon name="search" />
-        </span>
-        <input
-          value={props.searchQuery}
-          placeholder="搜索食物或备注"
-          onChange={(event) => props.onSearchChange(event.target.value)}
-        />
-      </label>
+      <SearchField
+        ariaLabel="搜索食物或备注"
+        placeholder="搜索食物或备注"
+        value={props.searchQuery}
+        onChange={props.onSearchChange}
+        className="mobile-log-search-field"
+        leadingIcon={<MealLogIcon name="search" />}
+      />
 
       <section className="mobile-log-filter-stack" aria-label="餐别筛选">
-        <div className="mobile-log-filter-row meal-filter">
-          {MEAL_FILTERS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={props.mealFilter === item.key ? 'active' : ''}
-              onClick={() => props.onMealFilterChange(item.key)}
-            >
-              <span className="meal-log-icon-slot">
-                <MealLogIcon name={getMealIconName(item.key)} />
-              </span>
-              {item.key === 'all' ? '全部餐次' : item.label}
-            </button>
-          ))}
-        </div>
+        <OptionChipGroup
+          ariaLabel="餐别筛选"
+          value={props.mealFilter}
+          options={filterOptions}
+          onChange={props.onMealFilterChange}
+          className="mobile-log-filter-row meal-filter"
+        />
       </section>
 
       <section id="mobile-log-timeline" className="mobile-log-timeline-list">
-        {props.groupedMeals.length > 0 ? (
+        {props.mealLogsError ? (
+          <StateBlock
+            status="error"
+            title="暂时无法加载用餐记录"
+            description="请检查网络后重试。"
+            className="mobile-log-empty"
+            actionLabel={props.onRetryMealLogs ? '重新加载' : undefined}
+            onAction={props.onRetryMealLogs}
+          />
+        ) : props.isLoadingMeals && !props.hasAnyMeals ? (
+          <StateBlock
+            status="loading"
+            title="正在加载用餐记录"
+            description="稍等片刻，马上呈现家里的用餐时间线。"
+            className="mobile-log-empty"
+          />
+        ) : props.groupedMeals.length > 0 ? (
           props.groupedMeals.map((group) => (
             <section key={group.date} className="mobile-log-day-group">
               <div className="mobile-log-day-title">
@@ -260,11 +283,24 @@ export function MealLogMobileView(props: Props) {
               </div>
             </section>
           ))
+        ) : !props.hasAnyMeals && !hasFilters ? (
+          <StateBlock
+            status="empty"
+            title="还没有用餐记录"
+            description="记下今天吃的第一顿饭，方便家人随时回看。"
+            className="mobile-log-empty"
+            actionLabel={props.onRecordMeal ? '记一餐' : undefined}
+            onAction={props.onRecordMeal}
+          />
         ) : (
-          <div className="mobile-log-empty">
-            <strong>没有符合条件的记录</strong>
-            <p>换一个搜索词，或记一餐。</p>
-          </div>
+          <StateBlock
+            status="empty"
+            title="没有符合条件的记录"
+            description="换一个搜索词，或清空筛选查看全部记录。"
+            className="mobile-log-empty"
+            actionLabel={hasFilters && props.onResetFilters ? '清空筛选' : undefined}
+            onAction={hasFilters ? props.onResetFilters : undefined}
+          />
         )}
       </section>
     </main>

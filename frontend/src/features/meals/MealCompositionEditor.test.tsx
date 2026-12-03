@@ -147,10 +147,11 @@ describe('MealCompositionEditor', () => {
     });
   });
 
-  it('keeps desktop rows simple and uses one compact row per food on mobile', () => {
+  it('keeps desktop rows simple and uses a two-row card layout on mobile', () => {
     const styles = readFileSync(resolve(__dirname, '../../styles/08-meal-log.css'), 'utf8');
     expect(styles).toMatch(/\.meal-composition-editor-row \{[\s\S]*?grid-template-columns:\s*minmax\(220px, 1fr\) minmax\(180px, 0\.9fr\) 44px/);
-    expect(styles).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.meal-composition-editor-row \{[\s\S]*?grid-template-columns:\s*36px minmax\(78px, 1fr\) minmax\(94px, 1fr\) 44px/);
+    expect(styles).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.meal-composition-editor-row \{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) var\(--tap-min\)/);
+    expect(styles).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.meal-composition-editor-note \.text-input \{[\s\S]*?min-height:\s*var\(--control-height-touch\)/);
   });
 
   it('on 409 merges conflicts, updates expected version, and requires explicit resubmit', async () => {

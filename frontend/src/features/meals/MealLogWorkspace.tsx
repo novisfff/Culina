@@ -3,7 +3,9 @@ import type { Food, FoodPlanItem, MealInsight, MealLog, Member, UpdateMealLogPay
 import {
   ActionButton,
   FormActions,
+  OptionChipGroup,
   PageHeader,
+  SearchField,
   StateBlock,
   WorkspaceModal,
   WorkspaceOverlayFrame,
@@ -38,10 +40,14 @@ import {
 import type { MealRecordResult } from './useMealRecordResultState';
 
 type Props = {
+  isPhoneViewport?: boolean;
   foodPlanItems: FoodPlanItem[];
   members: Member[];
   recentMeals: MealLog[];
   foods?: Food[];
+  isLoadingMeals?: boolean;
+  mealLogsError?: boolean;
+  onRetryMealLogs?: () => void;
   mealInsights?: MealInsight[];
   mealInsightsStatus?: MealMemoryStripStatus;
   onRetryMealInsights?: () => void;
@@ -56,11 +62,12 @@ type Props = {
   /** Shared Task 11 result; History only renders, does not own mutations. */
   recordResult?: MealRecordResult | null;
   isRevertingRecord?: boolean;
+  isRatingRecord?: boolean;
   recordRevertError?: string | null;
   recordRateError?: string | null;
   onRevertRecord?: () => void | Promise<void>;
   onViewRecord?: () => void;
-  onRateRecord?: (rating: number | null | undefined) => void | Promise<void>;
+  onRateRecord?: (rating: number | null | undefined) => void | boolean | Promise<void | boolean>;
   onDismissRecord?: () => void;
   updateMealComposition?: (
     mealLogId: string,
@@ -79,6 +86,7 @@ export function MealLogWorkspace(props: Props) {
   const [searchQuery, setSearchQuery] = useState('');
   const [mealFilter, setMealFilter] = useState<MealLogMealFilter>('all');
   const [inlineRateError, setInlineRateError] = useState<string | null>(null);
+  const [compositionFooter, setCompositionFooter] = useState({ busy: false, primaryLabel: '保存这顿' });
 
   const foodsById = useMemo(
     () => new Map((props.foods ?? []).map((food) => [food.id, food])),
@@ -103,6 +111,16 @@ export function MealLogWorkspace(props: Props) {
   const activePreviewPhoto =
     viewModel.selectedMeal?.photos.find((photo) => photo.id === activePreviewPhotoId) ?? null;
   const mealEnrichmentFormId = 'meal-log-enrichment-overlay-form';
+  const mealCompositionFormId = 'meal-composition-editor-overlay-form';
+  const hasAnyMeals = props.recentMeals.length > 0;
+  const hasFilters = Boolean(searchQuery.trim() || mealFilter !== 'all');
+  const isCompositionBusy = props.isUpdatingMeal || compositionFooter.busy;
+
+  useEffect(() => {
+    if (modalMode !== 'composition') {
+      setCompositionFooter({ busy: false, primaryLabel: '保存这顿' });
+    }
+  }, [modalMode]);
 
   useEffect(() => {
     if (!selectedMealId && viewModel.selectedMeal) {
@@ -121,11 +139,37 @@ export function MealLogWorkspace(props: Props) {
     setModalMode('detail');
   }
 
+  function resetFilters() {
+    setSearchQuery('');
+    setMealFilter('all');
+  }
+
+  function closeCompositionIfAllowed() {
+    if (!isCompositionBusy) {
+      setModalMode(null);
+    }
+  }
+
+  const desktopFilterOptions = useMemo(
+    () =>
+      MEAL_FILTERS.map((item) => ({
+        value: item.key,
+        label: item.label,
+        icon: (
+          <span className="meal-log-icon-slot">
+            <MealLogIcon name={getMealIconName(item.key)} />
+          </span>
+        ),
+      })),
+    [],
+  );
+
   const resultBar =
     props.recordResult != null ? (
       <MealRecordResultBar
         result={props.recordResult}
         isReverting={props.isRevertingRecord}
+        isRating={props.isRatingRecord}
         revertError={props.recordRevertError}
         rateError={props.recordRateError}
         onRevert={props.onRevertRecord}
@@ -173,31 +217,21 @@ export function MealLogWorkspace(props: Props) {
 
       <section className="card meal-log-record-panel">
         <div className="meal-log-filter-bar">
-          <label className="meal-log-search">
-            <span>
-              <MealLogIcon name="search" />
-            </span>
-            <input
-              value={searchQuery}
-              placeholder="搜索食物或备注"
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-          </label>
-          <div className="meal-log-meal-filter" aria-label="餐别筛选">
-            {MEAL_FILTERS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className={mealFilter === item.key ? 'active' : ''}
-                onClick={() => setMealFilter(item.key)}
-              >
-                <span className="meal-log-icon-slot">
-                  <MealLogIcon name={getMealIconName(item.key)} />
-                </span>
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <SearchField
+            ariaLabel="搜索食物或备注"
+            placeholder="搜索食物或备注"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            className="meal-log-search"
+            leadingIcon={<MealLogIcon name="search" />}
+          />
+          <OptionChipGroup
+            ariaLabel="餐别筛选"
+            value={mealFilter}
+            options={desktopFilterOptions}
+            onChange={setMealFilter}
+            className="meal-log-meal-filter"
+          />
         </div>
 
         <div className="meal-log-timeline-head">
@@ -210,7 +244,23 @@ export function MealLogWorkspace(props: Props) {
           </small>
         </div>
 
-        {viewModel.groupedMeals.length > 0 ? (
+        {props.mealLogsError ? (
+          <StateBlock
+            status="error"
+            title="暂时无法加载用餐记录"
+            description="请检查网络后重试。"
+            className="meal-log-empty-panel"
+            actionLabel={props.onRetryMealLogs ? '重新加载' : undefined}
+            onAction={props.onRetryMealLogs}
+          />
+        ) : props.isLoadingMeals && !hasAnyMeals ? (
+          <StateBlock
+            status="loading"
+            title="正在加载用餐记录"
+            description="稍等片刻，马上呈现家里的用餐时间线。"
+            className="meal-log-empty-panel"
+          />
+        ) : viewModel.groupedMeals.length > 0 ? (
           <div className="meal-log-record-timeline">
             {viewModel.groupedMeals.map((group) => (
               <section key={group.date} className="meal-log-day-group">
@@ -293,12 +343,23 @@ export function MealLogWorkspace(props: Props) {
               </section>
             ))}
           </div>
+        ) : !hasAnyMeals && !hasFilters ? (
+          <StateBlock
+            status="empty"
+            title="还没有用餐记录"
+            description="记下今天吃的第一顿饭，方便家人随时回看。"
+            className="meal-log-empty-panel"
+            actionLabel={props.onRecordMeal ? '记一餐' : undefined}
+            onAction={props.onRecordMeal}
+          />
         ) : (
           <StateBlock
             status="empty"
             title="没有符合条件的记录"
-            description="换一个搜索词，或记一餐。"
+            description="换一个搜索词，或清空筛选查看全部记录。"
             className="meal-log-empty-panel"
+            actionLabel={hasFilters ? '清空筛选' : undefined}
+            onAction={hasFilters ? resetFilters : undefined}
           />
         )}
       </section>
@@ -317,6 +378,11 @@ export function MealLogWorkspace(props: Props) {
     <MealLogMobileView
       selectedMeal={viewModel.selectedMeal}
       groupedMeals={viewModel.groupedMeals}
+      hasAnyMeals={hasAnyMeals}
+      isLoadingMeals={props.isLoadingMeals}
+      mealLogsError={props.mealLogsError}
+      onRetryMealLogs={props.onRetryMealLogs}
+      onResetFilters={resetFilters}
       searchQuery={searchQuery}
       mealFilter={mealFilter}
       foodsById={foodsById}
@@ -354,8 +420,7 @@ export function MealLogWorkspace(props: Props) {
   return (
     <>
       <MealHistorySurface mode="timeline" meal={viewModel.selectedMeal}>
-        {mobileTimeline}
-        {desktopTimeline}
+        {props.isPhoneViewport ? mobileTimeline : desktopTimeline}
       </MealHistorySurface>
 
       {modalMode === 'detail' && viewModel.selectedMeal ? (
@@ -400,6 +465,7 @@ export function MealLogWorkspace(props: Props) {
           open
           meal={viewModel.selectedMeal}
           members={props.members}
+          availableFoods={props.foods}
           isUpdating={props.isUpdatingMeal}
           updateMealLog={props.updateMealLog}
           onClose={() => setModalMode(null)}
@@ -408,17 +474,35 @@ export function MealLogWorkspace(props: Props) {
       ) : null}
 
       {modalMode === 'composition' && viewModel.selectedMeal && props.updateMealComposition ? (
-        <WorkspaceOverlayFrame onClose={() => setModalMode(null)}>
+        <WorkspaceOverlayFrame
+          closeOnBackdrop={!isCompositionBusy}
+          busy={isCompositionBusy}
+          onClose={closeCompositionIfAllowed}
+        >
           <WorkspaceModal
             title="调整组合"
             description="添加或移除这顿包含的食物"
             className="meal-log-modal meal-log-composition-modal"
-            onClose={() => setModalMode(null)}
+            busy={isCompositionBusy}
+            onClose={closeCompositionIfAllowed}
+            footerActions={
+              <FormActions
+                className="meal-composition-editor-actions"
+                primaryLabel={compositionFooter.primaryLabel}
+                primaryType="submit"
+                primaryForm={mealCompositionFormId}
+                isSubmitting={isCompositionBusy}
+                secondaryLabel="取消"
+                onSecondary={closeCompositionIfAllowed}
+              />
+            }
           >
             <MealCompositionEditor
+              formId={mealCompositionFormId}
               meal={viewModel.selectedMeal}
               availableFoods={props.foods ?? []}
               busy={props.isUpdatingMeal}
+              onFooterStateChange={setCompositionFooter}
               onSubmit={(payload) => props.updateMealComposition!(viewModel.selectedMeal!.id, payload)}
               onRefetchMeal={
                 props.refetchMealLog
@@ -426,7 +510,7 @@ export function MealLogWorkspace(props: Props) {
                   : undefined
               }
               onSaved={() => setModalMode('detail')}
-              onClose={() => setModalMode(null)}
+              onClose={closeCompositionIfAllowed}
             />
           </WorkspaceModal>
         </WorkspaceOverlayFrame>
@@ -435,7 +519,9 @@ export function MealLogWorkspace(props: Props) {
       {activePreviewPhoto && viewModel.selectedMeal && (
         <MealPhotoLightbox
           photo={activePreviewPhoto}
+          photos={viewModel.selectedMeal.photos}
           title={buildMealTitle(viewModel.selectedMeal)}
+          onSelectPhoto={(nextPhoto) => setActivePreviewPhotoId(nextPhoto.id)}
           onClose={() => setActivePreviewPhotoId(null)}
         />
       )}

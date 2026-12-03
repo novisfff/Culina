@@ -57,6 +57,7 @@ function resolveErrorMessage(reason: unknown, fallback: string) {
 export function EatMealTaskBody(props: {
   mealLog: MealLog;
   foodPlanItems: FoodPlanItem[];
+  foods?: Food[];
   members: Member[];
   isUpdatingMeal?: boolean;
   updateMealLog: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;
@@ -122,6 +123,7 @@ export function EatMealTaskBody(props: {
         open={isEnrichOpen}
         meal={props.mealLog}
         members={props.members}
+        availableFoods={props.foods}
         isUpdating={Boolean(props.isUpdatingMeal)}
         updateMealLog={props.updateMealLog}
         onClose={() => setIsEnrichOpen(false)}
@@ -282,20 +284,28 @@ function EatFreeMealComposerBody(props: {
       searchQuery={searchQuery}
       searchResults={data.foods}
       isSearchingFoods={data.isSearchingFoods}
+      foodSearchError={data.foodSearchError ? resolveErrorMessage(data.foodSearchError, '暂时无法搜索食物，请重试') : null}
+      onRetryFoodSearch={() => {
+        void data.refetchFoodSearch();
+      }}
       busy={state.busy || Boolean(props.isSubmitting)}
       submitDisabled={submitBlocked}
       candidateSelectionDisabled={candidatesBusy || candidateResolution.status === 'error'}
       error={
         state.error ??
-        (candidateResolution.status === 'error' ? candidateResolution.message : null) ??
-        (candidatesBusy ? '正在查找可加入的餐食…' : null)
+        (candidateResolution.status === 'error' ? candidateResolution.message : null)
+      }
+      statusMessage={
+        !state.error && candidateResolution.status === 'loading'
+          ? '正在查找可加入的餐食…'
+          : null
       }
       plannedFoodRefsByFoodId={plannedFoodRefsByFoodId}
       overlayRootClassName="eat-task-body-overlay-root"
       onClose={() => {
-        if (state.busy) return;
-        // Accidental close: keep draft + request id; stay on meal-create surface.
+        if (state.busy || props.isSubmitting) return;
         state.close();
+        props.onClose();
       }}
       onDateChange={state.setDate}
       onMealTypeChange={state.setMealType}
@@ -573,7 +583,15 @@ function EatPrefixedMealCreateBody(props: {
       target={target}
       busy={mutationBusy}
       submitDisabled={candidatesPending}
-      error={error}
+      error={
+        error ??
+        (candidateResolution.status === 'error' ? candidateResolution.message : null)
+      }
+      statusMessage={
+        !error && candidateResolution.status === 'loading'
+          ? '正在查找可加入的餐食…'
+          : null
+      }
       slotLocked={slotLocked}
       overlayRootClassName="eat-task-body-overlay-root"
       onClose={props.onClose}

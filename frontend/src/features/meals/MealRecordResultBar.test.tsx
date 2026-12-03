@@ -241,6 +241,17 @@ describe('MealRecordResultBar', () => {
     expect(onRate).not.toHaveBeenCalledWith(0);
   });
 
+  it('rolls back local compact rating when onRate fails', async () => {
+    const user = userEvent.setup();
+    const onRate = vi.fn(async () => false);
+    renderBar({ onRate });
+    const slider = screen.getByRole('slider', { name: '评分' });
+    slider.focus();
+    await user.keyboard('{End}');
+    expect(onRate).toHaveBeenCalledWith(5);
+    expect(slider).toHaveAttribute('aria-valuetext', '未评分');
+  });
+
   it('keeps result actions out of compact touch sizing', () => {
     renderBar({ onDismiss: vi.fn() });
 
