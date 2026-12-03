@@ -1267,17 +1267,104 @@ def test_inventory_decimal_precision_and_search_pagination_bounds(
         degradation_code=None,
     )
     monkeypatch.setattr(inventory_api, "hybrid_search", lambda *args, **kwargs: fake_hits)
-    search_p1 = scaling_harness.client.get("/api/inventory?q=番茄&limit=2&offset=0")
+    inv_search_queries, inv_search_listener = _capture_queries(scaling_harness.engine)
+    try:
+        search_p1 = scaling_harness.client.get("/api/inventory?q=番茄&limit=2&offset=0")
+    finally:
+        event.remove(scaling_harness.engine, "before_cursor_execute", inv_search_listener)
     assert search_p1.status_code == 200
     assert [item["id"] for item in search_p1.json()] == ["inv-real-1", "inv-real-2"]
     assert search_p1.headers["x-total-count"] == "3"
     assert search_p1.headers["x-has-more"] == "true"
+    # Candidate batch lookup must push matched ingredient IDs into SQL WHERE instead of scanning all batches.
+    assert any(
+        "FROM inventory_items" in sql and "ingredient_id IN" in sql.split("WHERE", 1)[-1]
+        for sql, _ in inv_search_queries
+    )
 
     search_p2 = scaling_harness.client.get("/api/inventory?q=番茄&limit=2&offset=2")
     assert search_p2.status_code == 200
     assert [item["id"] for item in search_p2.json()] == ["inv-real-3"]
     assert search_p2.headers["x-total-count"] == "3"
     assert search_p2.headers["x-has-more"] == "false"
+
+
+def test_inventory_real_hybrid_search_exceeds_400_stocked_matches_without_truncation(
+    scaling_harness: ScalingHarness,
+) -> None:
+    from app.models.domain import SearchDocument
+
+    stocked_count = 410
+    with scaling_harness.SessionLocal() as db:
+        ingredients: list[Ingredient] = []
+        items: list[InventoryItem] = []
+        docs: list[SearchDocument] = []
+        for idx in range(stocked_count):
+            ing_id = f"ing-bulk-{idx:03d}"
+            title = f"番茄批次食材{idx:03d}"
+            ingredients.append(
+                Ingredient(
+                    id=ing_id,
+                    family_id=scaling_harness.family_id,
+                    name=title,
+                    category="蔬菜",
+                    default_unit="个",
+                    unit_conversions=[],
+                    quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                    default_storage="冷藏",
+                    default_expiry_mode=IngredientExpiryMode.DAYS,
+                    default_expiry_days=7,
+                    default_low_stock_threshold=Decimal("1"),
+                    notes="",
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                )
+            )
+            items.append(
+                InventoryItem(
+                    id=f"inv-bulk-{idx:03d}",
+                    family_id=scaling_harness.family_id,
+                    target_type=InventoryTargetType.INGREDIENT.value,
+                    ingredient_id=ing_id,
+                    quantity=Decimal("2"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="个",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=scaling_harness.today,
+                    storage_location="冷藏",
+                    notes="",
+                    low_stock_threshold=Decimal("1"),
+                    updated_at=scaling_harness.now_utc - timedelta(seconds=idx),
+                    created_by=scaling_harness.user_id,
+                    updated_by=scaling_harness.user_id,
+                )
+            )
+            docs.append(
+                SearchDocument(
+                    id=f"sdoc-bulk-{idx:03d}",
+                    family_id=scaling_harness.family_id,
+                    entity_type="ingredient",
+                    entity_id=ing_id,
+                    title_text=title,
+                    keyword_text=title,
+                    detail_text="蔬菜",
+                    semantic_text=title,
+                    content_hash=f"hash-{idx:03d}",
+                    document_builder_version="v1",
+                )
+            )
+        db.add_all(ingredients)
+        db.flush()
+        db.add_all(items)
+        db.add_all(docs)
+        db.commit()
+
+    page_past_400 = scaling_harness.client.get("/api/inventory?q=番茄&limit=10&offset=400")
+    assert page_past_400.status_code == 200
+    assert len(page_past_400.json()) == 10
+    assert page_past_400.headers["x-total-count"] == str(stocked_count)
+    assert page_past_400.headers["x-has-more"] == "false"
 
 
 def test_lifetime_eligibility_recipe_cook_log_window_and_insights_missed_evidence(

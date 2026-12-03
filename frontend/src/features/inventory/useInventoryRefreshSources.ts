@@ -9,7 +9,11 @@ export function useInventoryRefreshSources() {
 
   const refreshSources = useCallback(async () => {
     const latest = await Promise.all([
-      queryClient.fetchQuery({ queryKey: queryKeys.shoppingList, queryFn: () => api.getShoppingList() }),
+      queryClient.fetchQuery({
+        queryKey: queryKeys.shoppingList,
+        queryFn: () => api.getShoppingList(),
+        structuralSharing: false,
+      }),
       queryClient.fetchQuery({ queryKey: queryKeys.ingredients, queryFn: () => api.getIngredients() }),
       queryClient.fetchQuery({ queryKey: queryKeys.foods, queryFn: () => api.getFoods() }),
       queryClient.fetchQuery({ queryKey: queryKeys.inventoryStates, queryFn: () => api.listInventoryStates() }),
@@ -40,7 +44,12 @@ export function useInventoryRefreshSources() {
     [queryClient],
   );
   const fetchShopping = useCallback(
-    () => queryClient.fetchQuery({ queryKey: queryKeys.shoppingList, queryFn: () => api.getShoppingList() }),
+    () =>
+      queryClient.fetchQuery({
+        queryKey: queryKeys.shoppingList,
+        queryFn: () => api.getShoppingList(),
+        structuralSharing: false,
+      }),
     [queryClient],
   );
   const invalidateShopping = useCallback(

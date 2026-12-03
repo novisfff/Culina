@@ -707,9 +707,15 @@ describe('MealLogWorkspace photo-first timeline', () => {
       ],
       row_version: 7,
     });
+    const onLoadMoreMeals = vi.fn();
     const updateMealComposition = vi.fn(async (_id: string, _payload: UpdateMealCompositionPayload) => ({
       ...page2Meal,
+      notes: '已保存整餐新备注',
+      food_entries: [
+        { id: 'entry-55', food_id: 'food-55', food_name: '老火靓汤', servings: 1, note: '已保存新备注', rating: null },
+      ],
       row_version: 8,
+      updated_at: '2026-07-16T12:00:00.000Z',
     }));
     const commonProps = {
       isPhoneViewport: false,
@@ -722,8 +728,8 @@ describe('MealLogWorkspace photo-first timeline', () => {
       onBackHome: vi.fn(),
       onBackToEat: vi.fn(),
       hasMoreMeals: true,
-      isLoadingMoreMeals: true,
-      onLoadMoreMeals: vi.fn(),
+      isLoadingMoreMeals: false,
+      onLoadMoreMeals,
     };
 
     const view = render(
@@ -733,10 +739,35 @@ describe('MealLogWorkspace photo-first timeline', () => {
       }),
     );
 
-    // While loading more, the button stays mounted and disabled instead of unmounting and losing focus.
-    const loadMoreBtn = screen.getByRole('button', { name: '正在加载更多历史餐食…' });
-    expect(loadMoreBtn).toBeDisabled();
+    // Focus stays on the exact same load-more button DOM node across idle -> loading -> error transitions.
+    const loadMoreBtn = screen.getByRole('button', { name: '加载更多历史餐食' });
+    loadMoreBtn.focus();
+    expect(document.activeElement).toBe(loadMoreBtn);
+
+    view.rerender(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        isLoadingMoreMeals: true,
+        recentMeals: [page1Meal, page2Meal],
+      }),
+    );
+    expect(document.activeElement).toBe(loadMoreBtn);
+    expect(loadMoreBtn).toHaveAttribute('aria-disabled', 'true');
     expect(loadMoreBtn).toHaveAttribute('aria-busy', 'true');
+    await user.click(loadMoreBtn);
+    expect(onLoadMoreMeals).not.toHaveBeenCalled();
+
+    view.rerender(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        isLoadingMoreMeals: false,
+        loadMoreMealsError: '网络波动',
+        recentMeals: [page1Meal, page2Meal],
+      }),
+    );
+    expect(document.activeElement).toBe(loadMoreBtn);
+    expect(loadMoreBtn).toHaveTextContent('重试加载更多');
+    expect(screen.getByRole('alert')).toHaveTextContent('网络波动');
 
     // Open older page-2 meal -> enter composition editor.
     await user.click(screen.getByRole('button', { name: /老火靓汤/ }));
@@ -759,6 +790,17 @@ describe('MealLogWorkspace photo-first timeline', () => {
       expect.objectContaining({ expected_row_version: 7 }),
     );
     expect(updateMealComposition).not.toHaveBeenCalledWith('meal-1', expect.anything());
+
+    // Even if recentMeals still carries stale row_version=7 for meal-55, pinned row_version=8 must win.
+    view.rerender(
+      createElement(MealLogWorkspace, {
+        ...commonProps,
+        recentMeals: [page1Meal, page2Meal],
+      }),
+    );
+    expect(screen.getByText('已保存整餐新备注')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '调整组合' }));
+    expect(screen.getByDisplayValue('已保存新备注')).toBeVisible();
     view.unmount();
 
     // Filtered empty state clarifies loaded scope when more history remains.

@@ -1025,35 +1025,32 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                 {(props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping || props.loadMoreDoneShoppingError) ? (
                   <div className="paged-list-status">
                     {props.loadMoreDoneShoppingError ? (
-                      <div className="paged-list-error" role="alert">
-                        <span>{props.loadMoreDoneShoppingError}</span>
-                        {props.onLoadMoreDoneShopping ? (
-                          <button
-                            className="paged-list-load-more"
-                            type="button"
-                            disabled={props.isLoadingMoreDoneShopping}
-                            onClick={() => void props.onLoadMoreDoneShopping?.()}
-                          >
-                            {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : '重试加载更多'}
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : (props.hasMoreDoneShopping || props.isLoadingMoreDoneShopping) && props.onLoadMoreDoneShopping ? (
-                      <>
-                        <button
-                          className="paged-list-load-more"
-                          type="button"
-                          disabled={props.isLoadingMoreDoneShopping}
-                          aria-busy={props.isLoadingMoreDoneShopping ? true : undefined}
-                          onClick={() => void props.onLoadMoreDoneShopping?.()}
-                        >
-                          {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : '加载更多已完成采购'}
-                        </button>
-                        <span className="sr-only" role="status" aria-live="polite">
-                          {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : ''}
-                        </span>
-                      </>
+                      <p className="paged-list-error" role="alert">
+                        {props.loadMoreDoneShoppingError}
+                      </p>
                     ) : null}
+                    {props.onLoadMoreDoneShopping ? (
+                      <button
+                        className="paged-list-load-more"
+                        type="button"
+                        aria-disabled={props.isLoadingMoreDoneShopping ? true : undefined}
+                        aria-busy={props.isLoadingMoreDoneShopping ? true : undefined}
+                        onClick={() => {
+                          if (!props.isLoadingMoreDoneShopping) {
+                            void props.onLoadMoreDoneShopping?.();
+                          }
+                        }}
+                      >
+                        {props.isLoadingMoreDoneShopping
+                          ? '正在加载更多已完成采购…'
+                          : props.loadMoreDoneShoppingError
+                            ? '重试加载更多'
+                            : '加载更多已完成采购'}
+                      </button>
+                    ) : null}
+                    <span className="sr-only" role="status" aria-live="polite">
+                      {props.isLoadingMoreDoneShopping ? '正在加载更多已完成采购…' : ''}
+                    </span>
                   </div>
                 ) : null}
               </div>

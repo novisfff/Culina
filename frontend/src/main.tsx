@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
+import { queryKeys } from './api/queryKeys';
 import { AppErrorBoundary } from './app/AppErrorBoundary';
 import { AuthProvider } from './auth/AuthContext';
 // Load foundation.css first so its canonical `@layer reset, tokens, primitives, ...`
@@ -45,6 +46,9 @@ async function bootstrap() {
       },
     },
   });
+  // Preserve WeakMap pagination header metadata attached to the exact fetched array instances.
+  queryClient.setQueryDefaults(queryKeys.mealLogs, { structuralSharing: false });
+  queryClient.setQueryDefaults(queryKeys.shoppingList, { structuralSharing: false });
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>

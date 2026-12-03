@@ -118,7 +118,20 @@ export function MealLogWorkspace(props: Props) {
   const activeModalMeal = useMemo(() => {
     if (!modalMode) return null;
     if (pinnedModalMeal) {
-      return props.recentMeals.find((meal) => meal.id === pinnedModalMeal.id) ?? pinnedModalMeal;
+      const liveMatch = props.recentMeals.find((meal) => meal.id === pinnedModalMeal.id);
+      if (liveMatch) {
+        if (
+          liveMatch.row_version > pinnedModalMeal.row_version
+          || (
+            liveMatch.row_version === pinnedModalMeal.row_version
+            && liveMatch.updated_at > pinnedModalMeal.updated_at
+          )
+        ) {
+          return liveMatch;
+        }
+        return pinnedModalMeal;
+      }
+      return pinnedModalMeal;
     }
     return viewModel.selectedMeal;
   }, [modalMode, pinnedModalMeal, props.recentMeals, viewModel.selectedMeal]);
@@ -446,35 +459,32 @@ export function MealLogWorkspace(props: Props) {
           {!props.mealLogsError && hasAnyMeals && (props.hasMoreMeals || props.isLoadingMoreMeals || props.loadMoreMealsError) ? (
             <div className="paged-list-status">
               {props.loadMoreMealsError ? (
-                <div className="paged-list-error" role="alert">
-                  <span>{props.loadMoreMealsError}</span>
-                  {props.onLoadMoreMeals ? (
-                    <button
-                      className="paged-list-load-more"
-                      type="button"
-                      disabled={props.isLoadingMoreMeals}
-                      onClick={() => void props.onLoadMoreMeals?.()}
-                    >
-                      {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : '重试加载更多'}
-                    </button>
-                  ) : null}
-                </div>
-              ) : (props.hasMoreMeals || props.isLoadingMoreMeals) && props.onLoadMoreMeals ? (
-                <>
-                  <button
-                    className="paged-list-load-more"
-                    type="button"
-                    disabled={props.isLoadingMoreMeals}
-                    aria-busy={props.isLoadingMoreMeals ? true : undefined}
-                    onClick={() => void props.onLoadMoreMeals?.()}
-                  >
-                    {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : '加载更多历史餐食'}
-                  </button>
-                  <span className="sr-only" role="status" aria-live="polite">
-                    {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : ''}
-                  </span>
-                </>
+                <p className="paged-list-error" role="alert">
+                  {props.loadMoreMealsError}
+                </p>
               ) : null}
+              {props.onLoadMoreMeals ? (
+                <button
+                  className="paged-list-load-more"
+                  type="button"
+                  aria-disabled={props.isLoadingMoreMeals ? true : undefined}
+                  aria-busy={props.isLoadingMoreMeals ? true : undefined}
+                  onClick={() => {
+                    if (!props.isLoadingMoreMeals) {
+                      void props.onLoadMoreMeals?.();
+                    }
+                  }}
+                >
+                  {props.isLoadingMoreMeals
+                    ? '正在加载更多历史餐食…'
+                    : props.loadMoreMealsError
+                      ? '重试加载更多'
+                      : '加载更多历史餐食'}
+                </button>
+              ) : null}
+              <span className="sr-only" role="status" aria-live="polite">
+                {props.isLoadingMoreMeals ? '正在加载更多历史餐食…' : ''}
+              </span>
             </div>
           ) : null}
         </section>

@@ -5,6 +5,7 @@ import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../api/client';
+import { queryKeys } from '../api/queryKeys';
 import { attachPaginationMeta, attachShoppingPaginationMeta } from '../api/request';
 import type { ActivityHighlightsResponse, ActivityLog, FoodPlanItem, MealLog, ShoppingListItem } from '../api/types';
 import {
@@ -589,6 +590,26 @@ describe('useAppWorkspaceQueries', () => {
     expect(shopHarness.current().shoppingItems[0]?.title).toBe('全脂牛奶');
     expect(shopHarness.current().hasMoreDoneShopping).toBe(true);
     expect(shopHarness.current().doneShoppingTotalCount).toBe(61);
+
+    // 4. Direct queryClient.fetchQuery with structuralSharing: false (as used by refresh hooks)
+    // must preserve WeakMap shopping pagination metadata too.
+    vi.mocked(api.getShoppingList).mockResolvedValueOnce(
+      attachShoppingPaginationMeta(
+        [{ id: 'shop-1', done: true, title: '有机全脂牛奶' } as ShoppingListItem],
+        { total: 75, hasMore: true, doneTotal: 75, doneHasMore: true },
+      ),
+    );
+    await act(async () => {
+      await shopHarness.client.fetchQuery({
+        queryKey: queryKeys.shoppingList,
+        queryFn: () => api.getShoppingList(),
+        structuralSharing: false,
+      });
+    });
+    await flushQueries();
+    expect(shopHarness.current().shoppingItems[0]?.title).toBe('有机全脂牛奶');
+    expect(shopHarness.current().hasMoreDoneShopping).toBe(true);
+    expect(shopHarness.current().doneShoppingTotalCount).toBe(75);
   });
 
   it('guards concurrent load-more calls and drops stale page responses after page-1 refetch', async () => {

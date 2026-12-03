@@ -337,6 +337,32 @@ def list_inventory(
         _set_inventory_pagination_headers(response, total=0, offset=offset, page_size=0, limit=limit)
         return []
 
+    matched_ingredient_ids = [
+        entity_id for scope, entity_id in rank_by_target if scope == "ingredient"
+    ]
+    matched_food_ids = [
+        entity_id for scope, entity_id in rank_by_target if scope == "food"
+    ]
+    candidate_filters = list(filters)
+    if len(matched_ingredient_ids) + len(matched_food_ids) <= 500:
+        target_clauses = []
+        if matched_ingredient_ids:
+            target_clauses.append(
+                and_(
+                    InventoryItem.target_type != InventoryTargetType.FOOD.value,
+                    InventoryItem.ingredient_id.in_(matched_ingredient_ids),
+                )
+            )
+        if matched_food_ids:
+            target_clauses.append(
+                and_(
+                    InventoryItem.target_type == InventoryTargetType.FOOD.value,
+                    InventoryItem.food_id.in_(matched_food_ids),
+                )
+            )
+        if target_clauses:
+            candidate_filters.append(or_(*target_clauses))
+
     candidate_rows = db.execute(
         select(
             InventoryItem.id,
@@ -347,7 +373,7 @@ def list_inventory(
         .select_from(InventoryItem)
         .outerjoin(Ingredient, Ingredient.id == InventoryItem.ingredient_id)
         .outerjoin(Food, Food.id == InventoryItem.food_id)
-        .where(*filters)
+        .where(*candidate_filters)
         .order_by(InventoryItem.updated_at.desc(), InventoryItem.id.desc())
     ).all()
     ranked_ids = [

@@ -12,7 +12,6 @@ from app.repos.meal_log_insights import (
     ActiveFoodInsightSummary,
     MealFoodOccurrence,
     list_active_food_insight_summaries,
-    list_meal_food_occurrences,
 )
 from app.repos.media import get_food_media_map
 from app.schemas.meal_log_insights import (
@@ -26,7 +25,6 @@ from app.services.serializers import serialize_media
 
 RECENT_WINDOW_DAYS = 30
 MISSED_MAX_DAYS = 180
-INSIGHT_HISTORY_LOOKBACK_DAYS = 365
 FREQUENT_MIN_MEALS = 3
 MISSED_MIN_MEALS = 2
 REPURCHASE_MIN_RATINGS = 2
