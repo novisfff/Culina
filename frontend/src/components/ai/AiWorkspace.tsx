@@ -200,6 +200,8 @@ export function AiWorkspace({
 }: AiWorkspaceProps) {
   const queryClient = useQueryClient();
   const [activeConversationKey, setActiveConversationKey] = useState<string | null>(conversations[0]?.id ?? null);
+  const activeConversationKeyRef = useRef<string | null>(activeConversationKey);
+  activeConversationKeyRef.current = activeConversationKey;
   const [isStartingNewConversation, setIsStartingNewConversation] = useState(false);
   const composerScopeKey = activeConversationKey ?? NEW_AI_CONVERSATION_SCOPE;
   const {
@@ -1573,6 +1575,7 @@ export function AiWorkspace({
     if (!activeSteerableRunId || isSteering) return;
     const text = (textOverride ?? draft).trim();
     if (!text) return;
+    const originConversationKey = activeConversationKeyRef.current;
     const clientMessageId = `steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setIsSteering(true);
     setSteerError('');
@@ -1581,17 +1584,26 @@ export function AiWorkspace({
         content: text,
         client_message_id: clientMessageId,
       });
-      setDraft('');
+      if (activeConversationKeyRef.current !== originConversationKey) {
+        return;
+      }
+      if (textOverride === undefined && draftRef.current.trim() === text) {
+        setDraft('');
+      }
       setSteerFeedback('补充指令已加入队列，将在下一步生效');
       if (steerFeedbackTimerRef.current !== null) {
         window.clearTimeout(steerFeedbackTimerRef.current);
       }
       steerFeedbackTimerRef.current = window.setTimeout(() => {
-        setSteerFeedback('');
+        if (activeConversationKeyRef.current === originConversationKey) {
+          setSteerFeedback('');
+        }
         steerFeedbackTimerRef.current = null;
       }, 4000);
     } catch (reason) {
-      setSteerError(reason instanceof Error && reason.message ? reason.message : '补充指令发送失败，请重试');
+      if (activeConversationKeyRef.current === originConversationKey) {
+        setSteerError(reason instanceof Error && reason.message ? reason.message : '补充指令发送失败，请重试');
+      }
     } finally {
       setIsSteering(false);
     }

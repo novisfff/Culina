@@ -590,6 +590,25 @@ class ApprovalResumeHandler:
         if conversation is not None:
             conversation.last_run_status = "running"
         approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
+        changeset_payload = serialized.get("changeset") if isinstance(serialized.get("changeset"), dict) else None
+        tape_content: dict[str, Any] = {
+            "approvalId": str(approval_payload.get("id") or ""),
+            "decision": "approved",
+            "draftType": decision_draft_type,
+        }
+        if changeset_payload is not None:
+            cs_items = changeset_payload.get("items") if isinstance(changeset_payload.get("items"), list) else []
+            child_types = [
+                str(item.get("draft_type") or item.get("draftType") or "")
+                for item in cs_items
+                if isinstance(item, dict) and str(item.get("draft_type") or item.get("draftType") or "")
+            ]
+            tape_content["changesetId"] = str(changeset_payload.get("id") or approval_payload.get("changeset_id") or "")
+            tape_content["draftTypes"] = child_types
+            types_label = "、".join(dict.fromkeys(child_types)) or decision_draft_type or "组合方案"
+            tape_content["text"] = f"用户已确认并执行组合方案单（{types_label}）。"
+        else:
+            tape_content["text"] = f"用户已确认并执行 {decision_draft_type or '草稿'}。"
         append_tape_entry(
             self.runner.db,
             family_id=state["family_id"],
@@ -598,12 +617,7 @@ class ApprovalResumeHandler:
             step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
             entry_type="approval_outcome",
             role="user",
-            content_json={
-                "approvalId": str(approval_payload.get("id") or ""),
-                "decision": "approved",
-                "draftType": decision_draft_type,
-                "text": f"用户已确认并执行 {decision_draft_type or '草稿'}。",
-            },
+            content_json=tape_content,
         )
         self.runner.db.flush()
         if not self.runner._commit_stream_checkpoint(state, run_status="running"):

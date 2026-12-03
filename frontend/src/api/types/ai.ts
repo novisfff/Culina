@@ -404,12 +404,9 @@ export interface AiChangesetRevertResponse {
 }
 
 export interface AiRunSteerResponse {
-  outcome: 'queued' | 'duplicate' | string;
-  run_id: string;
-  conversation_id: string;
-  client_message_id: string;
-  queue_size?: number;
-  message?: string;
+  outcome: 'queued' | 'already_queued' | 'already_consumed' | 'already_dropped';
+  steer: Record<string, unknown>;
+  run: AiRun;
 }
 
 export interface AiChangesetChildOperationSummary {

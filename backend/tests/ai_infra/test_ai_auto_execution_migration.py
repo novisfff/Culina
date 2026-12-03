@@ -282,6 +282,7 @@ def test_migrated_completed_operation_replays_and_resumes_as_approved(
     database.upgrade("6a7b8c9d0e1f")
     seed_legacy_ai_rows(database)
     database.upgrade("7c8d9e0f1a2b")
+    database.upgrade("head")
 
     payload = {
         "draftType": "food_profile",

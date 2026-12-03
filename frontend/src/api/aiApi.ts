@@ -230,13 +230,15 @@ export function aiChangesetCommitConflictFromError(error: unknown): AiChangesetC
   const conflicts = candidate.conflicts
     .map(parseChangesetCommitConflictItem)
     .filter((item): item is AiChangesetCommitConflictItem => item !== null);
+  const rawChangesetId = candidate.changesetId ?? candidate.changeset_id;
+  const rawChangesetVersion = candidate.changesetVersion ?? candidate.changeset_version;
   return {
     code: 'changeset_commit_conflict',
     message: typeof candidate.message === 'string' && candidate.message.trim()
       ? candidate.message
       : '部分条目状态已变化，未写入任何数据。',
-    changesetId: typeof candidate.changesetId === 'string' ? candidate.changesetId : '',
-    changesetVersion: typeof candidate.changesetVersion === 'number' ? candidate.changesetVersion : 1,
+    changesetId: typeof rawChangesetId === 'string' ? rawChangesetId : '',
+    changesetVersion: typeof rawChangesetVersion === 'number' ? rawChangesetVersion : 1,
     conflicts,
   };
 }

@@ -502,6 +502,18 @@ def finalize_run_cancellation(db: Session, *, run: AIAgentRun) -> None:
         for cs in active_changesets:
             cs.status = CANCELLED
             cs.updated_by = request.requested_by if request is not None else run.created_by
+        cs_approvals = list(
+            db.scalars(
+                select(AIApprovalRequest)
+                .where(
+                    AIApprovalRequest.family_id == run.family_id,
+                    AIApprovalRequest.changeset_id.in_(cs_ids),
+                    AIApprovalRequest.status == "pending",
+                )
+                .order_by(AIApprovalRequest.id.asc())
+                .with_for_update()
+            )
+        )
         cs_drafts = list(
             db.scalars(
                 select(AITaskDraft)
@@ -513,10 +525,32 @@ def finalize_run_cancellation(db: Session, *, run: AIAgentRun) -> None:
                 .with_for_update()
             )
         )
+        for cs_approval in cs_approvals:
+            cs_approval.status = CANCELLED
+            cs_approval.resolved_at = utcnow()
+            cs_approval.updated_by = request.requested_by if request is not None else run.created_by
         for cs_draft in cs_drafts:
             if is_draft_pending(cs_draft.status):
                 cs_draft.status = DRAFT_CANCELLED
                 cs_draft.updated_by = request.requested_by if request is not None else run.created_by
+        if cs_approvals:
+            from fastapi.encoders import jsonable_encoder
+            from app.services.ai_operations.messages import sync_message_approval_parts
+            from app.services.serializers import serialize_ai_approval_request
+
+            approvals_by_message: dict[str, list[dict[str, Any]]] = {}
+            for cs_approval in cs_approvals:
+                if cs_approval.message_id:
+                    approvals_by_message.setdefault(cs_approval.message_id, []).append(
+                        jsonable_encoder(serialize_ai_approval_request(cs_approval))
+                    )
+            for message_id, serialized_approvals in approvals_by_message.items():
+                sync_message_approval_parts(
+                    db,
+                    family_id=run.family_id,
+                    message_id=message_id,
+                    serialized_approvals=serialized_approvals,
+                )
 
     drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)
 

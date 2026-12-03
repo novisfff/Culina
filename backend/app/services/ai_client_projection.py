@@ -209,6 +209,11 @@ def project_ai_chat_response(payload: dict[str, Any], capabilities: DraftContrac
             project_ai_run_event(event, capabilities) if isinstance(event, dict) else event
             for event in projected["events"]
         ]
+    if isinstance(projected.get("timeline_events"), list):
+        projected["timeline_events"] = [
+            project_ai_timeline_event(event, capabilities) if isinstance(event, dict) else event
+            for event in projected["timeline_events"]
+        ]
     return projected
 
 
@@ -312,6 +317,8 @@ def project_ai_sse_event(
 def _schema_from_draft(draft: dict[str, Any]) -> str | None:
     if not isinstance(draft, dict):
         return None
+    if str(draft.get("changeset_id") or draft.get("changesetId") or "").strip():
+        return CHANGESET_BUNDLE_V1
     schema = str(draft.get("schema_version") or draft.get("schemaVersion") or "").strip()
     if schema:
         return schema

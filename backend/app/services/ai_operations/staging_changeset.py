@@ -111,6 +111,37 @@ def _diagnostic(
     return record
 
 
+def _meal_plan_current_value(plan_item: FoodPlanItem) -> dict[str, Any]:
+    serialized = serialize_food_plan_item(plan_item)
+    meal_label = _MEAL_TYPE_LABELS.get(str(serialized.get("meal_type") or ""), str(serialized.get("meal_type") or ""))
+    status_label = {
+        "planned": "计划中",
+        "cooked": "已完成",
+        "skipped": "已跳过",
+    }.get(str(serialized.get("status") or ""), str(serialized.get("status") or ""))
+    return {
+        "id": plan_item.id,
+        "label": str(serialized.get("food_name") or "当前计划"),
+        "summary": " · ".join(
+            [part for part in (str(serialized.get("plan_date") or ""), meal_label, status_label) if part]
+        ),
+        "row_version": int(plan_item.row_version),
+        "payload": serialized,
+    }
+
+
+def _shopping_item_current_value(item_row: ShoppingListItem) -> dict[str, Any]:
+    serialized = serialize_shopping_item(item_row)
+    status_label = "已完成" if serialized.get("done") else "待购买"
+    return {
+        "id": item_row.id,
+        "label": str(serialized.get("title") or "当前购物项"),
+        "summary": f"{serialized.get('quantity')} {serialized.get('unit')} · {status_label}",
+        "row_version": int(item_row.row_version),
+        "payload": serialized,
+    }
+
+
 def _parse_optional_row_version(mapping: dict[str, Any]) -> tuple[int | None, str | None]:
     try:
         raw = extract_supplied_row_version(mapping, "expectedRowVersion", "expected_row_version")
@@ -191,7 +222,7 @@ def _dry_run_meal_plan(
                         target_id=target_id,
                         operation_id=op_id,
                         current_row_version=int(plan_item.row_version),
-                        current_value=serialize_food_plan_item(plan_item),
+                        current_value=_meal_plan_current_value(plan_item),
                     )
                 )
                 continue
@@ -206,7 +237,7 @@ def _dry_run_meal_plan(
                         operation_id=op_id,
                         expected_row_version=expected_rv,
                         current_row_version=int(plan_item.row_version),
-                        current_value=serialize_food_plan_item(plan_item),
+                        current_value=_meal_plan_current_value(plan_item),
                     )
                 )
                 continue
@@ -220,7 +251,7 @@ def _dry_run_meal_plan(
                         target_id=target_id,
                         operation_id=op_id,
                         current_row_version=int(plan_item.row_version),
-                        current_value=serialize_food_plan_item(plan_item),
+                        current_value=_meal_plan_current_value(plan_item),
                     )
                 )
         return diagnostics
@@ -310,7 +341,7 @@ def _check_meal_plan_create_item(
                 target_id=duplicate.id,
                 operation_id=operation_id,
                 current_row_version=int(duplicate.row_version),
-                current_value=serialize_food_plan_item(duplicate),
+                current_value=_meal_plan_current_value(duplicate),
             )
         )
 
@@ -341,6 +372,20 @@ def _dry_run_shopping_list(
                     locked=locked,
                 )
                 continue
+            if action == "set_done":
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                if op_payload.get("done") is True:
+                    diagnostics.append(
+                        _diagnostic(
+                            severity="error",
+                            code="shopping_completion_requires_inventory_intake",
+                            message="完成采购并入库请改由统一入库草稿处理，不能通过购物清单草稿直接标记买到。",
+                            recovery_hint="请取消勾选此项，或改用统一入库流程更新采购状态和库存。",
+                            target_id=str(op.get("targetId") or op.get("target_id") or "").strip() or None,
+                            operation_id=op_id,
+                        )
+                    )
+                    continue
             target_id = str(op.get("targetId") or op.get("target_id") or "").strip()
             if not target_id:
                 diagnostics.append(
@@ -383,7 +428,7 @@ def _dry_run_shopping_list(
                         target_id=target_id,
                         operation_id=op_id,
                         current_row_version=int(item_row.row_version),
-                        current_value=serialize_shopping_item(item_row),
+                        current_value=_shopping_item_current_value(item_row),
                     )
                 )
                 continue
@@ -398,7 +443,7 @@ def _dry_run_shopping_list(
                         operation_id=op_id,
                         expected_row_version=expected_rv,
                         current_row_version=int(item_row.row_version),
-                        current_value=serialize_shopping_item(item_row),
+                        current_value=_shopping_item_current_value(item_row),
                     )
                 )
         return diagnostics
@@ -464,7 +509,7 @@ def _check_shopping_create_item(
                     target_id=existing.id,
                     operation_id=operation_id,
                     current_row_version=int(existing.row_version),
-                    current_value=serialize_shopping_item(existing),
+                    current_value=_shopping_item_current_value(existing),
                 )
             )
     elif food_id:
@@ -499,7 +544,7 @@ def _check_shopping_create_item(
                     target_id=existing.id,
                     operation_id=operation_id,
                     current_row_version=int(existing.row_version),
-                    current_value=serialize_shopping_item(existing),
+                    current_value=_shopping_item_current_value(existing),
                 )
             )
 
@@ -593,6 +638,7 @@ def build_changeset_bundle_values(
                 "selected": bool(draft.selected_for_commit),
                 "dryRunStatus": draft.dry_run_status or "valid",
                 "dryRunDiagnostics": list(draft.dry_run_diagnostics or []),
+                "diagnostics": list(draft.dry_run_diagnostics or []),
                 "payload": copy.deepcopy(draft.payload),
             }
         )
@@ -795,7 +841,7 @@ class StagingChangesetService:
             preview_summary=preview_summary,
             status=DRAFT_PENDING_CONFIRMATION,
             version=1,
-            execution_route="manual_approval",
+            execution_route="manual_confirmation",
             idempotency_key=f"cs-draft:{draft_id}",
             ai_metadata={
                 "toolName": tool_name,

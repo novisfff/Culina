@@ -54,9 +54,16 @@ function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem
   const draftType = asText(raw.draftType) || asText(raw.draft_type);
   if (!draftId || !draftType) return null;
   const payload = isRecord(raw.payload) ? raw.payload : {};
-  const diagnostics = Array.isArray(raw.diagnostics)
-    ? raw.diagnostics.map(normalizeDiagnostic).filter((item): item is AiChangesetDiagnostic => item !== null)
-    : [];
+  const rawDiagnostics = Array.isArray(raw.dryRunDiagnostics)
+    ? raw.dryRunDiagnostics
+    : Array.isArray(raw.dry_run_diagnostics)
+      ? raw.dry_run_diagnostics
+      : Array.isArray(raw.diagnostics)
+        ? raw.diagnostics
+        : [];
+  const diagnostics = rawDiagnostics
+    .map(normalizeDiagnostic)
+    .filter((item): item is AiChangesetDiagnostic => item !== null);
   return {
     draftId,
     draftVersion: typeof raw.draftVersion === 'number' ? raw.draftVersion : typeof raw.draft_version === 'number' ? raw.draft_version : 1,

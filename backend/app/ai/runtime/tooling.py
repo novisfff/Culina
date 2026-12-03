@@ -154,6 +154,15 @@ def chat_tool_definition_to_model_tool(
                 " Put optional intentEvidence only at arguments.intentEvidence, as a sibling of "
                 "arguments.draft; never nest it inside arguments.draft or arguments.draft.payload."
             )
+        if any(dt in {"meal_plan", "shopping_list"} for dt in (definition.draft_types or ())):
+            model_properties["stageInChangeset"] = {
+                "type": "boolean",
+                "description": "Set true to stage this draft into the active composite Changeset instead of requesting standalone approval.",
+            }
+            description += (
+                " Set arguments.stageInChangeset=true when assembling a multi-draft composite Changeset "
+                "before calling changeset.submit."
+            )
         description += " Use arguments.continuation only for a declared typed Skill handoff after user approval."
         parameters = {
             "type": "object",

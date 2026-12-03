@@ -408,8 +408,8 @@ function OperationResultCardContent({
   const shouldShowActionSummary = Boolean(actionSummary) && normalizedSummary !== normalizedTitle;
   const shouldShowEntityCount = entities.length > 0 || (typeof currentCard.data.entityCount === 'number' && currentCard.data.entityCount > 0);
   const destinationText = workspaceHint.trim();
-  const showRevert = viewModel.canRevert;
-  const keepAttemptedRevertControl = revert.hasAttempted && !showRevert;
+  const showRevert = viewModel.canRevert && !revert.isPermanentConflict;
+  const keepAttemptedRevertControl = (revert.hasAttempted || revert.isPermanentConflict) && !showRevert;
   const showRevertControl = showRevert || keepAttemptedRevertControl;
   const terminalRevertControl = keepAttemptedRevertControl;
   const guardedRevertControl = revert.isPending || terminalRevertControl;
@@ -418,7 +418,9 @@ function OperationResultCardContent({
     : keepAttemptedRevertControl
       ? projection.result_status === 'reverted' || projection.revert_availability === 'reverted' ? '已撤销' : '无法撤销'
       : '撤销';
-  const displayedStatus = showRevert && !isOnline ? '联网后可重试撤销' : viewModel.statusText;
+  const displayedStatus = revert.isPermanentConflict
+    ? (revert.announcement || '无法撤销')
+    : (showRevert && !isOnline ? '联网后可重试撤销' : viewModel.statusText);
   const executionExplanation = projection.execution_explanation
     ? localizeInventoryOperationText(projection.execution_explanation)
     : '';

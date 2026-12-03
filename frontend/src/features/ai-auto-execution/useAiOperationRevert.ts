@@ -174,6 +174,7 @@ export function useAiOperationRevertWithController(
     isPending: state?.phase === 'pending',
     isPaused: false,
     isError: state?.phase === 'temporary_error' || state?.phase === 'permanent_conflict',
+    isPermanentConflict: state?.phase === 'permanent_conflict',
     announcement: state?.announcement ?? '',
     resultCard: state?.resultCard ?? null,
     hasAttempted: Boolean(state),

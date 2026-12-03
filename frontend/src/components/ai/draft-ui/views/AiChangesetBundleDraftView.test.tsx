@@ -551,10 +551,20 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     });
     const steerSpy = vi.spyOn(api, 'steerAiRun').mockResolvedValue({
       outcome: 'queued',
-      run_id: 'run-live',
-      conversation_id: 'conv-steer-1',
-      client_message_id: 'steer-1',
-      queue_size: 1,
+      steer: {
+        id: 'steer-row-1',
+        run_id: 'run-live',
+        client_message_id: 'steer-1',
+        status: 'queued',
+      },
+      run: {
+        id: 'run-live',
+        agent_key: 'workspace_assistant',
+        intent: 'meal_planning',
+        status: 'running',
+        model: 'test-model',
+        created_at: '2026-12-03T08:00:00Z',
+      },
     });
     const cancelSpy = vi.spyOn(api, 'cancelAiRun').mockResolvedValue({
       outcome: 'cancelled',
@@ -632,6 +642,100 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     expect(cancelSpy).not.toHaveBeenCalled();
     expect(desktopTextarea.value).toBe('');
     expect(rendered.container.textContent).toContain('补充指令已加入队列，将在下一步生效');
+    rendered.unmount();
+  });
+
+  it('parses snake_case 409 conflict payloads and dryRunDiagnostics items cleanly', () => {
+    const snakeConflictErr = new ApiError({
+      status: 409,
+      detail: '冲突',
+      path: '/decision',
+      payload: {
+        detail: {
+          code: 'changeset_commit_conflict',
+          message: '条目已变更',
+          changeset_id: 'ai_changeset-snake-1',
+          changeset_version: 3,
+          conflicts: [
+            {
+              draftId: 'draft-shop-1',
+              draftType: 'shopping_list',
+              code: 'stale_row_version',
+              message: '版本已变化',
+              currentRowVersion: 5,
+            },
+          ],
+        },
+      },
+    });
+    const parsed = aiChangesetCommitConflictFromError(snakeConflictErr);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.changesetId).toBe('ai_changeset-snake-1');
+    expect(parsed?.changesetVersion).toBe(3);
+
+    const approvalWithDryRunDiag = makeChangesetApproval();
+    const rawItems = (
+      approvalWithDryRunDiag.initial_values.changeset as unknown as { items: Array<Record<string, unknown>> }
+    ).items;
+    delete rawItems[0].diagnostics;
+    rawItems[0].dryRunDiagnostics = [
+      { code: 'duplicate_meal_plan_slot', severity: 'warning', message: '该餐次已存在相同计划' },
+    ];
+    const el = mount(<ApprovalPanel approval={approvalWithDryRunDiag} onDecision={vi.fn()} />);
+    expect(el.textContent).toContain('该餐次已存在相同计划');
+  });
+
+  it('converges changeset revert button to disabled terminal state on permanent 409 revert error', async () => {
+    const initialCard: AiResultCard = {
+      id: 'operation-result:ai_changeset-perm-1',
+      type: 'operation_result',
+      title: '组合方案执行结果',
+      data: {
+        draft_id: 'draft-meal-1',
+        operation_id: 'op-meal-1',
+        changeset_id: 'ai_changeset-perm-1',
+        changesetId: 'ai_changeset-perm-1',
+        result_status: 'completed',
+        execution_mode: 'manual_approval',
+        operation_status: 'completed',
+        execution_explanation: '已执行组合方案。',
+        revert_availability: 'available',
+        revertible_until: '2099-01-01T00:00:00Z',
+        revert_blocked_code: null,
+        server_now: '2026-12-03T08:00:00Z',
+        entities: [{ id: 'plan-1', label: '番茄炒蛋', operation: 'create' }],
+        cache_scopes: ['meal_plan', 'ai_conversation'],
+      },
+    };
+    vi.spyOn(aiApi, 'revertAiChangeset').mockRejectedValue(
+      new ApiError({
+        status: 409,
+        detail: '已超过可撤销时间',
+        path: '/api/ai/changesets/ai_changeset-perm-1/revert',
+        payload: {
+          detail: {
+            code: 'revert_expired',
+            message: '该操作已超过 1 小时可撤销窗口',
+          },
+        },
+      }),
+    );
+
+    const rendered = await renderWithQuery(
+      <ResultCard card={initialCard} conversationId="conv-1" onResultCard={vi.fn()} />,
+    );
+    const revertBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    expect(revertBtn.textContent).toBe('撤销');
+
+    await act(async () => {
+      revertBtn.click();
+      await waitForAsync(30);
+    });
+
+    const updatedBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    expect(updatedBtn.textContent).toBe('无法撤销');
+    expect(updatedBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(rendered.container.textContent).toContain('该操作已超过 1 小时可撤销窗口');
     rendered.unmount();
   });
 });

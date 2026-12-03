@@ -63,9 +63,10 @@ class _ScriptedCompositeChangesetProvider(BaseChatProvider, SingleTurnModelProvi
 
     model_name = "scripted-h2-02-model"
 
-    def __init__(self, *, use_auto_package: bool = False, on_after_meal_plan_staged=None) -> None:
+    def __init__(self, *, use_auto_package: bool = False, on_after_meal_plan_staged=None, day_offset: int = 1) -> None:
         self.use_auto_package = use_auto_package
         self.on_after_meal_plan_staged = on_after_meal_plan_staged
+        self.day_offset = day_offset
         self.turn_count = 0
         self.seen_steer = False
         self.staged_meal_plan_draft_id: str | None = None
@@ -94,7 +95,7 @@ class _ScriptedCompositeChangesetProvider(BaseChatProvider, SingleTurnModelProvi
 
     def stream_turn(self, request: SingleTurnRequest):
         self.turn_count += 1
-        base_day = date.today() + timedelta(days=1)
+        base_day = date.today() + timedelta(days=self.day_offset)
 
         # Detect any mid-run steer injected into messages by AgentLoopEngine.
         for msg in request.messages:
@@ -846,3 +847,732 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         )
         self.assertEqual(revert_resp.status_code, 409)
         self.assertEqual(revert_resp.json()["detail"]["code"], "revert_expired")
+
+    def test_file_backed_session_commits_flushed_staging_changeset_and_submit(self) -> None:
+        """Regression for P0: non-StaticPool sessions must commit db.flush()-only tool mutations."""
+        import tempfile
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from sqlalchemy.orm import sessionmaker
+        from app.api.ai import router as ai_router
+        from app.core.deps import get_current_auth
+        from app.core.enums import FoodType, IngredientExpiryMode, MembershipStatus, UserRole
+        from app.db.base import Base
+        from app.db.session import get_db
+        from app.models.domain import Family, Food, Ingredient, Membership, User
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "h2_02_file.db"
+            engine = create_engine(
+                f"sqlite:///{db_path}",
+                connect_args={"check_same_thread": False},
+                future=True,
+            )
+            Base.metadata.create_all(engine)
+            SessionFactory = sessionmaker(
+                bind=engine,
+                autoflush=False,
+                autocommit=False,
+                expire_on_commit=False,
+                future=True,
+            )
+            try:
+                with SessionFactory() as seed_db:
+                    family = Family(id="fam-file-1", name="文件库家庭", motto="", location="")
+                    user = User(id="user-file-1", username="file-owner", display_name="文件库测试", avatar_seed="", is_active=True)
+                    membership = Membership(
+                        id="mem-file-1",
+                        family_id=family.id,
+                        user_id=user.id,
+                        role=UserRole.OWNER,
+                        status=MembershipStatus.ACTIVE,
+                    )
+                    tomato_ing = Ingredient(
+                        id="ingredient-tomato",
+                        family_id=family.id,
+                        name="番茄",
+                        category="蔬菜",
+                        default_unit="个",
+                        unit_conversions=[],
+                        default_storage="冷藏",
+                        default_expiry_mode=IngredientExpiryMode.NONE,
+                        notes="",
+                    )
+                    food_tomato = Food(
+                        id="food-tomato",
+                        family_id=family.id,
+                        name="番茄小炒",
+                        type=FoodType.SELF_MADE,
+                        category="家常菜",
+                        created_by=user.id,
+                        updated_by=user.id,
+                    )
+                    seed_db.add_all([family, user, membership, tomato_ing, food_tomato])
+                    seed_db.commit()
+
+                file_app = FastAPI()
+                file_app.include_router(ai_router)
+                def _override_db():
+                    with SessionFactory() as session:
+                        yield session
+                file_app.dependency_overrides[get_db] = _override_db
+                file_app.dependency_overrides[get_current_auth] = lambda: (user, membership)
+
+                provider = _ScriptedCompositeChangesetProvider(use_auto_package=False)
+                with patch_ai_workspace_provider(provider):
+                    with TestClient(file_app) as file_client:
+                        resp = file_client.post(
+                            "/api/ai/chat",
+                            json={
+                                "message": "帮我排五天晚餐并列待买清单",
+                                "client_run_id": "agent_run-h2-02-file-backed",
+                            },
+                            headers=CHANGESET_HEADERS,
+                        )
+                self.assertEqual(resp.status_code, 200, resp.text)
+                payload = resp.json()
+                self.assertEqual(len(payload["included"]["approvals"]), 1)
+
+                # Verify in a BRAND NEW session against the file DB that changeset, drafts & approval persisted!
+                with SessionFactory() as verify_db:
+                    cs_rows = list(verify_db.scalars(select(AIRunChangeset).where(AIRunChangeset.run_id == "agent_run-h2-02-file-backed")))
+                    draft_rows = list(verify_db.scalars(select(AITaskDraft).where(AITaskDraft.source_run_id == "agent_run-h2-02-file-backed")))
+                    ap_rows = list(verify_db.scalars(select(AIApprovalRequest).where(AIApprovalRequest.run_id == "agent_run-h2-02-file-backed")))
+                    self.assertEqual(len(cs_rows), 1)
+                    self.assertEqual(cs_rows[0].status, "pending_approval")
+                    self.assertEqual(len(draft_rows), 2)
+                    self.assertEqual(len(ap_rows), 1)
+                    self.assertEqual(ap_rows[0].changeset_id, cs_rows[0].id)
+            finally:
+                engine.dispose()
+
+    def test_non_streaming_changeset_approval_completes_run_and_allows_followup_chat(self) -> None:
+        """Regression for P1: non-streaming changeset approval must complete the run (not leave it running)."""
+        from app.models.domain import AIConversation, AIRunTapeEntry
+
+        provider = _ScriptedCompositeChangesetProvider(use_auto_package=False)
+        with patch_ai_workspace_provider(provider):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "message": "帮我排五天晚餐并列待买清单",
+                    "client_run_id": "agent_run-h2-02-nonstream-complete",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        conv_id = data["conversation_id"]
+        run_id = data["run"]["id"]
+        approval = data["included"]["approvals"][0]
+
+        commit_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": approval["changeset_version"],
+                "values": approval["initial_values"],
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(commit_resp.status_code, 200, commit_resp.text)
+
+        with self.SessionLocal() as db:
+            run = db.get(AIAgentRun, run_id)
+            conv = db.get(AIConversation, conv_id)
+            assert run is not None and conv is not None
+            self.assertEqual(run.status, "completed")
+            self.assertEqual(conv.last_run_status, "completed")
+            outcome_entries = list(
+                db.scalars(
+                    select(AIRunTapeEntry).where(
+                        AIRunTapeEntry.run_id == run_id,
+                        AIRunTapeEntry.entry_type == "approval_outcome",
+                    )
+                )
+            )
+            self.assertTrue(outcome_entries)
+            self.assertEqual(outcome_entries[-1].content_json.get("changesetId"), approval["changeset_id"])
+            self.assertIn("meal_plan", outcome_entries[-1].content_json.get("draftTypes", []))
+            self.assertIn("shopping_list", outcome_entries[-1].content_json.get("draftTypes", []))
+
+        # Follow-up chat in the SAME conversation must NOT be rejected with 409!
+        class _QuickReplyProvider(BaseChatProvider, SingleTurnModelProvider):
+            model_name = "quick-followup"
+            def __init__(self) -> None:
+                self.single_turn = self
+            @property
+            def capabilities(self) -> ModelCapabilities:
+                return ModelCapabilities(
+                    protocol="openai_chat",
+                    supports_vision=False,
+                    supports_prompt_cache=False,
+                    supports_temperature=True,
+                    supports_strict_tools=False,
+                    reasoning_mode="none",
+                    max_context_tokens=64000,
+                    max_output_tokens=1024,
+                )
+            def generate(self, *, system: str, user: str) -> ChatProviderResult:
+                return ChatProviderResult(text="好的，已经记住啦。", status="completed", model=self.model_name)
+            def stream_generate(self, *, system: str, user: str):
+                yield "好的，已经记住啦。"
+            def stream_turn(self, request: SingleTurnRequest):
+                del request
+                yield ModelStreamEvent(kind="text_delta", text_delta="好的，已经记住啦。")
+                yield ModelStreamEvent(
+                    kind="turn_completed",
+                    result=SingleTurnResult(text="好的，已经记住啦。", tool_calls=[], reported_model=self.model_name),
+                )
+
+        with patch_ai_workspace_provider(_QuickReplyProvider()):
+            followup_resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "conversation_id": conv_id,
+                    "message": "谢谢",
+                    "client_run_id": "agent_run-h2-02-followup-ok",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        self.assertEqual(followup_resp.status_code, 200, followup_resp.text)
+
+    def test_revoked_conversation_sharing_blocks_changeset_commit_and_revert(self) -> None:
+        """Regression for Codex P0: revoking conversation sharing blocks non-owner commit & revert."""
+        from app.core.deps import get_current_auth
+        from app.core.enums import AIConversationVisibility, MembershipStatus, UserRole
+        from app.models.domain import AIConversation, Membership, User
+
+        provider = _ScriptedCompositeChangesetProvider(use_auto_package=False)
+        with patch_ai_workspace_provider(provider):
+            resp = self.client.post(
+                "/api/ai/chat",
+                json={
+                    "message": "帮我排五天晚餐并列待买清单",
+                    "client_run_id": "agent_run-h2-02-auth-revoke",
+                },
+                headers=CHANGESET_HEADERS,
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        conv_id = data["conversation_id"]
+        approval = data["included"]["approvals"][0]
+        changeset_id = approval["changeset_id"]
+
+        # Add a second family member (not the conversation owner) and revoke sharing (PRIVATE).
+        with self.SessionLocal() as db:
+            other_user = User(
+                id="user-member-2",
+                username="member-2",
+                display_name="家庭成员B",
+                avatar_seed="",
+                is_active=True,
+            )
+            other_membership = Membership(
+                id="mem-member-2",
+                family_id=self.family.id,
+                user_id=other_user.id,
+                role=UserRole.OWNER,
+                status=MembershipStatus.ACTIVE,
+            )
+            db.add_all([other_user, other_membership])
+            conv = db.get(AIConversation, conv_id)
+            assert conv is not None
+            conv.visibility = AIConversationVisibility.PRIVATE
+            db.commit()
+
+        prev_auth = self.client.app.dependency_overrides[get_current_auth]
+        try:
+            # Non-owner cannot commit changeset in a PRIVATE conversation.
+            self.client.app.dependency_overrides[get_current_auth] = lambda: (other_user, other_membership)
+            blocked_commit = self.client.post(
+                f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
+                json={
+                    "decision": "approved",
+                    "draft_version": 1,
+                    "changeset_version": approval["changeset_version"],
+                    "values": approval["initial_values"],
+                },
+                headers=CHANGESET_HEADERS,
+            )
+            self.assertEqual(blocked_commit.status_code, 404, blocked_commit.text)
+
+            # Owner commits cleanly.
+            self.client.app.dependency_overrides[get_current_auth] = prev_auth
+            owner_commit = self.client.post(
+                f"/api/ai/conversations/{conv_id}/approvals/{approval['id']}/decision",
+                json={
+                    "decision": "approved",
+                    "draft_version": 1,
+                    "changeset_version": approval["changeset_version"],
+                    "values": approval["initial_values"],
+                },
+                headers=CHANGESET_HEADERS,
+            )
+            self.assertEqual(owner_commit.status_code, 200, owner_commit.text)
+
+            # Even as family OWNER, another member cannot revert a changeset inside a PRIVATE conversation!
+            self.client.app.dependency_overrides[get_current_auth] = lambda: (other_user, other_membership)
+            blocked_revert = self.client.post(
+                f"/api/ai/changesets/{changeset_id}/revert",
+                json={"clientRequestId": "rev-blocked-private-1"},
+            )
+            self.assertEqual(blocked_revert.status_code, 404, blocked_revert.text)
+        finally:
+            self.client.app.dependency_overrides[get_current_auth] = prev_auth
+
+    def test_stale_row_version_conflict_apply_latest_state_and_resubmit_succeeds(self) -> None:
+        """Regression for P1: 409 conflict carries canonical currentValue + allows apply-latest resubmit."""
+        with self.SessionLocal() as db:
+            target = ShoppingListItem(
+                id="shop-apply-latest-1",
+                family_id=self.family.id,
+                ingredient_id="ingredient-tomato",
+                title="番茄",
+                quantity=2,
+                unit="个",
+                done=False,
+                row_version=1,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(target)
+            db.commit()
+
+        class _UpdateShoppingProvider(BaseChatProvider, SingleTurnModelProvider):
+            model_name = "scripted-apply-latest"
+            def __init__(self) -> None:
+                self.turn = 0
+                self.single_turn = self
+            @property
+            def capabilities(self) -> ModelCapabilities:
+                return ModelCapabilities(
+                    protocol="openai_chat",
+                    supports_vision=False,
+                    supports_prompt_cache=False,
+                    supports_temperature=True,
+                    supports_strict_tools=False,
+                    reasoning_mode="none",
+                    max_context_tokens=128000,
+                    max_output_tokens=2048,
+                )
+            def generate(self, *, system: str, user: str) -> ChatProviderResult:
+                return ChatProviderResult(text="已处理。", status="completed", model=self.model_name)
+            def stream_generate(self, *, system: str, user: str):
+                yield "已处理。"
+            def stream_turn(self, request: SingleTurnRequest):
+                del request
+                self.turn += 1
+                base_day = date.today() + timedelta(days=2)
+                if self.turn == 1:
+                    tc_inject = SingleTurnToolCall(
+                        id="call_al_inject",
+                        name="skill.inject",
+                        model_name="skill__inject",
+                        args={"skills": ["meal_plan", "shopping_list"], "reason": "排晚餐并修改待买数量"},
+                    )
+                    yield ModelStreamEvent(
+                        kind="turn_completed",
+                        result=SingleTurnResult(text="", tool_calls=[tc_inject], reported_model=self.model_name),
+                    )
+                    return
+                if self.turn == 2:
+                    tc1 = SingleTurnToolCall(
+                        id="call_al_plan",
+                        name="meal_plan.create_draft",
+                        model_name="meal_plan__create_draft",
+                        args={
+                            "stageInChangeset": True,
+                            "draft": {
+                                "draftType": "meal_plan",
+                                "schemaVersion": "meal_plan.v1",
+                                "items": [
+                                    {
+                                        "date": base_day.isoformat(),
+                                        "mealType": "dinner",
+                                        "foodId": "food-tomato",
+                                        "title": "番茄小炒",
+                                    }
+                                ],
+                            },
+                        },
+                    )
+                    yield ModelStreamEvent(
+                        kind="turn_completed",
+                        result=SingleTurnResult(text="", tool_calls=[tc1], reported_model=self.model_name),
+                    )
+                    return
+                if self.turn == 3:
+                    tc2 = SingleTurnToolCall(
+                        id="call_al_shop",
+                        name="shopping.create_draft",
+                        model_name="shopping__create_draft",
+                        args={
+                            "stageInChangeset": True,
+                            "draft": {
+                                "draftType": "shopping_list",
+                                "schemaVersion": "shopping_list_operation.v1",
+                                "operations": [
+                                    {
+                                        "operationId": "op-shop-al-1",
+                                        "action": "update",
+                                        "targetId": "shop-apply-latest-1",
+                                        "expectedRowVersion": 1,
+                                        "payload": {
+                                            "title": "番茄",
+                                            "quantity": 6,
+                                            "unit": "个",
+                                        },
+                                    }
+                                ],
+                            },
+                        },
+                    )
+                    yield ModelStreamEvent(
+                        kind="turn_completed",
+                        result=SingleTurnResult(text="", tool_calls=[tc2], reported_model=self.model_name),
+                    )
+                    return
+                tc3 = SingleTurnToolCall(
+                    id="call_al_submit",
+                    name="changeset.submit",
+                    model_name="changeset__submit",
+                    args={"title": "计划并调整待买数量", "summary": "请确认"},
+                )
+                yield ModelStreamEvent(
+                    kind="turn_completed",
+                    result=SingleTurnResult(text="", tool_calls=[tc3], reported_model=self.model_name),
+                )
+
+        with patch_ai_workspace_provider(_UpdateShoppingProvider()):
+            chat_resp = self.client.post(
+                "/api/ai/chat",
+                json={"message": "安排晚餐并修改番茄待买数量", "client_run_id": "agent_run-h2-02-apply-latest"},
+                headers=CHANGESET_HEADERS,
+            )
+        self.assertEqual(chat_resp.status_code, 200, chat_resp.text)
+        data = chat_resp.json()
+        approval = data["included"]["approvals"][0]
+
+        # Simulate concurrent family edit bumping row_version 1 -> 2.
+        with self.SessionLocal() as db:
+            row = db.get(ShoppingListItem, "shop-apply-latest-1")
+            assert row is not None
+            row.quantity = 4
+            row.row_version = 2
+            db.commit()
+
+        # First commit fails with 409 + canonical currentValue + both camelCase & snake_case metadata!
+        conflict_resp = self.client.post(
+            f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": approval["changeset_version"],
+                "values": approval["initial_values"],
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(conflict_resp.status_code, 409, conflict_resp.text)
+        detail = conflict_resp.json()["detail"]
+        self.assertEqual(detail["code"], "changeset_commit_conflict")
+        self.assertEqual(detail["changesetId"], approval["changeset_id"])
+        self.assertEqual(detail["changeset_id"], approval["changeset_id"])
+        self.assertEqual(detail["changesetVersion"], approval["changeset_version"])
+        self.assertEqual(detail["changeset_version"], approval["changeset_version"])
+        conflict_item = detail["conflicts"][0]
+        self.assertEqual(conflict_item["code"], "stale_row_version")
+        self.assertEqual(conflict_item["currentRowVersion"], 2)
+        current_val = conflict_item["currentValue"]
+        self.assertEqual(current_val["id"], "shop-apply-latest-1")
+        self.assertEqual(current_val["row_version"], 2)
+        self.assertIn("label", current_val)
+        self.assertIn("summary", current_val)
+        self.assertIsInstance(current_val["payload"], dict)
+
+        # Apply latest state (like frontend「应用最新状态」button) while preserving user quantity=8!
+        import copy
+        patched_values = copy.deepcopy(approval["initial_values"])
+        for entry in patched_values["changeset"]["items"]:
+            if entry["draftType"] == "shopping_list":
+                entry["payload"]["operations"][0]["expectedRowVersion"] = current_val["row_version"]
+                entry["payload"]["operations"][0]["before"] = current_val["payload"]
+                entry["payload"]["operations"][0]["payload"]["quantity"] = 8
+
+        resubmit_resp = self.client.post(
+            f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": approval["changeset_version"],
+                "values": patched_values,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(resubmit_resp.status_code, 200, resubmit_resp.text)
+        with self.SessionLocal() as db:
+            self.assertEqual(db.query(FoodPlanItem).count(), 1)
+            updated_shop = db.get(ShoppingListItem, "shop-apply-latest-1")
+            assert updated_shop is not None
+            self.assertEqual(float(updated_shop.quantity), 8.0)
+
+    def test_changeset_update_item_rejects_shopping_set_done_true(self) -> None:
+        """Regression for Codex P1: shopping set_done(done=True) cannot bypass intake via changeset.update_item."""
+        from app.models.domain import AIConversation
+
+        with self.SessionLocal() as db:
+            shop_item = ShoppingListItem(
+                id="shop-set-done-1",
+                family_id=self.family.id,
+                title="牛奶",
+                quantity=1,
+                unit="盒",
+                done=False,
+                row_version=1,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            conv = AIConversation(
+                id="conv-set-done-1",
+                family_id=self.family.id,
+                owner_user_id=self.user.id,
+                mode="recommendation",
+                prompt="",
+                response="",
+                title="采购校验",
+                created_by=self.user.id,
+            )
+            run = AIAgentRun(
+                id="run-set-done-1",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_assistant",
+                feature_key="ai_chat",
+                intent="shopping_list",
+                status="running",
+                model="test",
+                created_by=self.user.id,
+            )
+            db.add_all([shop_item, conv, run])
+            db.flush()
+            staged = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                message_id=None,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "items": [{"title": "牛奶", "quantity": 1, "unit": "盒"}],
+                },
+            )
+            update_res = StagingChangesetService.update_staged_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                run_id=run.id,
+                item_draft_id=staged["itemDraftId"],
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-done-1",
+                            "action": "set_done",
+                            "targetId": "shop-set-done-1",
+                            "expectedRowVersion": 1,
+                            "payload": {"done": True},
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(update_res["dryRunStatus"], "error")
+            updated_draft = db.get(AITaskDraft, staged["itemDraftId"])
+            assert updated_draft is not None
+            self.assertEqual(updated_draft.dry_run_status, "error")
+            self.assertTrue(
+                any(d.get("code") == "shopping_completion_requires_inventory_intake" for d in update_res["diagnostics"])
+            )
+
+    def test_crash_recovery_on_staged_draft_does_not_raise_approval_required(self) -> None:
+        """Regression for Codex P1: recovering a staged draft must NOT trigger ApprovalRequired."""
+        from app.ai.harness.tape import find_existing_side_effect_receipt
+        from app.models.domain import AIConversation
+
+        with self.SessionLocal() as db:
+            conv = AIConversation(
+                id="conv-crash-stage-1",
+                family_id=self.family.id,
+                owner_user_id=self.user.id,
+                mode="recommendation",
+                prompt="",
+                response="",
+                title="崩溃恢复",
+                created_by=self.user.id,
+            )
+            run = AIAgentRun(
+                id="run-crash-stage-1",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                agent_key="workspace_assistant",
+                feature_key="ai_chat",
+                intent="meal_planning",
+                status="running",
+                model="test",
+                created_by=self.user.id,
+            )
+            db.add_all([conv, run])
+            db.flush()
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                message_id=None,
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan.v1",
+                    "items": [
+                        {
+                            "date": (date.today() + timedelta(days=1)).isoformat(),
+                            "mealType": "dinner",
+                            "foodId": "food-tomato",
+                            "title": "番茄小炒",
+                        }
+                    ],
+                },
+                source_tool_call_id="call_staged_crash_1",
+            )
+            db.commit()
+
+            receipt = find_existing_side_effect_receipt(
+                db,
+                family_id=self.family.id,
+                run_id=run.id,
+                tool_call_id="call_staged_crash_1",
+            )
+            assert receipt is not None
+            self.assertTrue(receipt.get("staged"))
+            self.assertEqual(receipt.get("recoveredFrom"), "ai_task_draft")
+            from app.services.ai_operations.status import is_draft_pending
+            should_trigger_approval = (
+                receipt.get("recoveredFrom") == "ai_task_draft"
+                and is_draft_pending(receipt.get("status"))
+                and not receipt.get("staged")
+            )
+            self.assertFalse(should_trigger_approval)
+
+    def test_changeset_revert_cross_changeset_request_id_reuse_rejected_and_replay_returns_result_card(self) -> None:
+        """Regression for Codex P1/P2: replay returns reverted result_card; cross-changeset ID reuse returns 409."""
+        # Create and commit changeset #1 (days +1..+5).
+        with patch_ai_workspace_provider(_ScriptedCompositeChangesetProvider(use_auto_package=False, day_offset=1)):
+            r1 = self.client.post(
+                "/api/ai/chat",
+                json={"message": "帮我排五天晚餐并列待买清单", "client_run_id": "agent_run-h2-02-rev-id-1"},
+                headers=CHANGESET_HEADERS,
+            )
+        d1 = r1.json()
+        ap1 = d1["included"]["approvals"][0]
+        c1 = self.client.post(
+            f"/api/ai/conversations/{d1['conversation_id']}/approvals/{ap1['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": ap1["changeset_version"],
+                "values": ap1["initial_values"],
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(c1.status_code, 200, c1.text)
+
+        # Create and commit changeset #2 on non-overlapping dates (days +10..+14).
+        with patch_ai_workspace_provider(_ScriptedCompositeChangesetProvider(use_auto_package=False, day_offset=10)):
+            r2 = self.client.post(
+                "/api/ai/chat",
+                json={"message": "帮我排五天晚餐并列待买清单", "client_run_id": "agent_run-h2-02-rev-id-2"},
+                headers=CHANGESET_HEADERS,
+            )
+        d2 = r2.json()
+        ap2 = d2["included"]["approvals"][0]
+        c2 = self.client.post(
+            f"/api/ai/conversations/{d2['conversation_id']}/approvals/{ap2['id']}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": ap2["changeset_version"],
+                "values": ap2["initial_values"],
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(c2.status_code, 200, c2.text)
+
+        shared_req_id = "shared-revert-id-global-1"
+        # Revert changeset #2 first (so shopping item merge rollback order is clean!).
+        rev2 = self.client.post(
+            f"/api/ai/changesets/{ap2['changeset_id']}/revert",
+            json={"clientRequestId": shared_req_id},
+        )
+        self.assertEqual(rev2.status_code, 200, rev2.text)
+        self.assertFalse(rev2.json()["replayed"])
+        self.assertIsNotNone(rev2.json()["result_card"])
+        self.assertEqual(rev2.json()["result_card"]["data"]["result_status"], "reverted")
+
+        # Same-changeset replay MUST return replayed=True AND non-null reverted result_card!
+        rev2_replay = self.client.post(
+            f"/api/ai/changesets/{ap2['changeset_id']}/revert",
+            json={"clientRequestId": shared_req_id},
+        )
+        self.assertEqual(rev2_replay.status_code, 200, rev2_replay.text)
+        self.assertTrue(rev2_replay.json()["replayed"])
+        self.assertIsNotNone(rev2_replay.json()["result_card"])
+        self.assertEqual(rev2_replay.json()["result_card"]["data"]["result_status"], "reverted")
+
+        # Reusing the SAME clientRequestId against changeset #1 MUST fail with 409 revert_request_id_reused!
+        rev1_reused = self.client.post(
+            f"/api/ai/changesets/{ap1['changeset_id']}/revert",
+            json={"clientRequestId": shared_req_id},
+        )
+        self.assertEqual(rev1_reused.status_code, 409, rev1_reused.text)
+        self.assertEqual(rev1_reused.json()["detail"]["code"], "revert_request_id_reused")
+
+    def test_legacy_client_projection_filters_changeset_timeline_events_and_staged_drafts(self) -> None:
+        """Regression for P2: legacy clients without changeset_bundle.v1 don't leak raw timeline_events or drafts."""
+        from app.services.ai_client_projection import project_ai_chat_response
+        from app.services.ai_contracts.draft_contracts import DraftContractCapabilities
+
+        legacy_caps = DraftContractCapabilities(values=frozenset())
+        raw_chat_payload = {
+            "conversation_id": "conv-1",
+            "message": {"id": "m-1", "parts": []},
+            "timeline_events": [
+                {
+                    "sequence": 1,
+                    "event_type": "message_part_upsert",
+                    "payload": {
+                        "part": {
+                            "id": "ap-part-1",
+                            "type": "approval_request",
+                            "approval": {"id": "ap-1", "changeset_id": "cs-1"},
+                        }
+                    },
+                }
+            ],
+            "included": {
+                "drafts": [{"id": "d-1", "changeset_id": "cs-1", "payload": {"secret": True}}],
+                "approvals": [{"id": "ap-1", "changeset_id": "cs-1"}],
+                "result_cards": [],
+            },
+            "events": [],
+        }
+        projected = project_ai_chat_response(raw_chat_payload, legacy_caps)
+        self.assertEqual(projected["included"]["drafts"], [])
+        self.assertEqual(projected["included"]["approvals"], [])
+        projected_part = projected["timeline_events"][0]["payload"]["part"]
+        self.assertEqual(projected_part["type"], "error_recovery")
+        self.assertIn("组合方案单", projected_part["text"])

@@ -10457,3 +10457,10 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+@media (max-width: 767px), (pointer: coarse) {
+  .ai-steer-submit-button {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+}

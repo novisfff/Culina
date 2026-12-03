@@ -23,6 +23,7 @@ import copy
 import hashlib
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -37,14 +38,18 @@ from app.core.utils import create_id, utcnow
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
-    AIConversation,
     AIMessage,
     AIOperation,
     AIRunChangeset,
     AITaskDraft,
     AIUserApproval,
+    Food,
+    FoodPlanItem,
+    Ingredient,
     Membership,
+    ShoppingListItem,
 )
+from app.repos.ai_operations import find_ai_operation_by_revert_request_id
 from app.services.ai_auto_execution.policy_types import (
     AICacheScope,
     AIOperationResultProjection,
@@ -52,6 +57,7 @@ from app.services.ai_auto_execution.policy_types import (
     DraftCommitResult,
     normalize_ai_cache_scopes,
 )
+from app.services.ai_contracts.access import require_ai_conversation_access
 from app.services.ai_contracts.draft_contracts import CHANGESET_BUNDLE_V1
 from app.services.ai_contracts.errors import AIConflictError, ChangesetCommitConflictError
 from app.services.ai_operations.commit_coordinator import (
@@ -59,7 +65,10 @@ from app.services.ai_operations.commit_coordinator import (
     derive_draft_payload_hash,
 )
 from app.services.ai_operations.common import is_database_lock_conflict
-from app.services.ai_operations.recovery import load_operation_current_value
+from app.services.ai_operations.recovery import (
+    extract_failed_operation_id,
+    load_operation_current_value,
+)
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.result_projection import (
     serialize_ai_operation_result_projection,
@@ -118,6 +127,311 @@ def _canonical_hash(value: Any) -> str:
 def _child_revert_request_id(bundle_client_request_id: str, operation_id: str) -> str:
     digest = hashlib.sha256(f"{bundle_client_request_id}\0{operation_id}".encode("utf-8")).hexdigest()[:40]
     return f"cs-rev:{digest}"
+
+
+def _operation_revert_request_id(
+    bundle_client_request_id: str,
+    *,
+    operation_id: str,
+    primary_operation_id: str,
+) -> str:
+    """Bind the primary child op to the raw client_request_id so DB UNIQUE prevents cross-changeset reuse."""
+    if operation_id == primary_operation_id:
+        return bundle_client_request_id
+    return _child_revert_request_id(bundle_client_request_id, operation_id)
+
+
+def _validate_changeset_item_approval_value(
+    draft_type: str,
+    original: Any,
+    submitted: Any,
+) -> None:
+    """Validate an edited changeset child payload while permitting OCC baseline sync.
+
+    In a composite Changeset, users may click「应用最新状态」after a 409 `stale_row_version`
+    conflict to update `expectedRowVersion` / `before` on an operation before resubmitting.
+    We keep `draftType`, `schemaVersion`, and the multiset of `(operationId, action, targetId)`
+    strictly immutable (and forbid dropping a previously-set `expectedRowVersion`), while
+    delegating the exact row-version check to Step 6's locked second Dry-Run + domain OCC.
+    """
+    if isinstance(original, dict) and isinstance(original.get("operations"), list):
+        if not isinstance(submitted, dict) or not isinstance(submitted.get("operations"), list):
+            raise ValueError("确认阶段不能修改草稿结构类型")
+        for key in ("draftType", "schemaVersion"):
+            if original.get(key) is not None and str(original.get(key) or "") != str(submitted.get(key) or ""):
+                raise ValueError("确认阶段不能修改草稿结构类型")
+
+        def op_identity(operation: Any) -> tuple[str, str, str]:
+            if not isinstance(operation, dict):
+                return ("", "", "")
+            if "target_id" in operation or "operation_id" in operation:
+                raise ValueError("确认阶段不能修改操作标识、类型或目标")
+            return (
+                str(operation.get("operationId") or ""),
+                str(operation.get("action") or ""),
+                str(operation.get("targetId") or ""),
+            )
+
+        orig_ops = original["operations"]
+        sub_ops = submitted["operations"]
+        allowed = Counter(op_identity(op) for op in orig_ops)
+        requested = Counter(op_identity(op) for op in sub_ops)
+        if any(not op_id or not action for op_id, action, _ in requested):
+            raise ValueError("操作草稿项格式不正确")
+        if any(count > allowed.get(key, 0) for key, count in requested.items()):
+            raise ValueError("确认阶段不能修改操作标识、类型或目标")
+
+        orig_requires_rv: set[tuple[str, str, str]] = set()
+        for op in orig_ops:
+            if not isinstance(op, dict):
+                continue
+            if op.get("expectedRowVersion") is not None or op.get("expected_row_version") is not None:
+                orig_requires_rv.add(op_identity(op))
+        for op in sub_ops:
+            if not isinstance(op, dict):
+                continue
+            key = op_identity(op)
+            if key in orig_requires_rv:
+                raw_rv = op.get("expectedRowVersion") if "expectedRowVersion" in op else op.get("expected_row_version")
+                if raw_rv is None or isinstance(raw_rv, bool) or not isinstance(raw_rv, int) or raw_rv < 1:
+                    raise ValueError("确认阶段不能移除或非法篡改版本基线")
+        return
+
+    draft_operation_registry.validate_approval_value(draft_type, original, submitted)
+
+
+def _lock_domain_ids_m1_order(
+    db: Session,
+    *,
+    family_id: str,
+    ingredient_ids: set[str],
+    food_ids: set[str],
+    shopping_item_ids: set[str],
+    food_plan_item_ids: set[str],
+) -> None:
+    """Pre-lock existing domain rows in strict M1 global order to prevent AB-BA deadlocks:
+    Ingredient (id ASC) -> Food (id ASC) -> ShoppingListItem (id ASC) -> FoodPlanItem (id ASC).
+
+    Missing IDs are tolerated so downstream Dry-Run / revert adapters emit structured conflicts.
+    """
+    if ingredient_ids:
+        list(
+            db.scalars(
+                select(Ingredient)
+                .with_hint(Ingredient, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    Ingredient.family_id == family_id,
+                    Ingredient.id.in_(sorted(ingredient_ids)),
+                )
+                .order_by(Ingredient.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    if food_ids:
+        list(
+            db.scalars(
+                select(Food)
+                .with_hint(Food, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    Food.family_id == family_id,
+                    Food.id.in_(sorted(food_ids)),
+                )
+                .order_by(Food.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    if shopping_item_ids:
+        list(
+            db.scalars(
+                select(ShoppingListItem)
+                .with_hint(ShoppingListItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.id.in_(sorted(shopping_item_ids)),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    if food_plan_item_ids:
+        list(
+            db.scalars(
+                select(FoodPlanItem)
+                .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    FoodPlanItem.family_id == family_id,
+                    FoodPlanItem.id.in_(sorted(food_plan_item_ids)),
+                )
+                .order_by(FoodPlanItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+
+
+def _prelock_changeset_domain_rows_m1_order(
+    db: Session,
+    *,
+    family_id: str,
+    selected_entries: list[tuple[AITaskDraft, dict[str, Any]]],
+) -> None:
+    ingredient_ids: set[str] = set()
+    food_ids: set[str] = set()
+    shopping_item_ids: set[str] = set()
+    food_plan_item_ids: set[str] = set()
+    shopping_create_titles: set[str] = set()
+
+    def _collect_item_refs(draft_type: str, record: dict[str, Any]) -> None:
+        ing_id = str(record.get("ingredientId") or record.get("ingredient_id") or "").strip()
+        if ing_id:
+            ingredient_ids.add(ing_id)
+        food_id = str(record.get("foodId") or record.get("food_id") or "").strip()
+        if food_id:
+            food_ids.add(food_id)
+        if draft_type == "shopping_list":
+            title = str(record.get("title") or record.get("display_label") or "").strip()
+            if title and not ing_id and not food_id:
+                shopping_create_titles.add(title)
+
+    for draft, payload in selected_entries:
+        if not isinstance(payload, dict):
+            continue
+        operations = payload.get("operations")
+        if isinstance(operations, list):
+            for op in operations:
+                if not isinstance(op, dict):
+                    continue
+                target_id = str(op.get("targetId") or op.get("target_id") or "").strip()
+                if target_id:
+                    if draft.draft_type == "meal_plan":
+                        food_plan_item_ids.add(target_id)
+                    elif draft.draft_type == "shopping_list":
+                        shopping_item_ids.add(target_id)
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                _collect_item_refs(draft.draft_type, op_payload)
+        items = payload.get("items")
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict):
+                    _collect_item_refs(draft.draft_type, item)
+
+    # Non-locking discovery of parent Ingredient/Food IDs and candidate pending ShoppingListItems.
+    if food_plan_item_ids:
+        for row in db.scalars(
+            select(FoodPlanItem).where(
+                FoodPlanItem.family_id == family_id,
+                FoodPlanItem.id.in_(sorted(food_plan_item_ids)),
+            )
+        ):
+            if row.food_id:
+                food_ids.add(row.food_id)
+    if shopping_item_ids:
+        for row in db.scalars(
+            select(ShoppingListItem).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.id.in_(sorted(shopping_item_ids)),
+            )
+        ):
+            if row.ingredient_id:
+                ingredient_ids.add(row.ingredient_id)
+            if row.food_id:
+                food_ids.add(row.food_id)
+    if ingredient_ids:
+        for sid in db.scalars(
+            select(ShoppingListItem.id).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.done.is_(False),
+                ShoppingListItem.ingredient_id.in_(sorted(ingredient_ids)),
+            )
+        ):
+            shopping_item_ids.add(sid)
+    if food_ids:
+        for sid in db.scalars(
+            select(ShoppingListItem.id).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.done.is_(False),
+                ShoppingListItem.food_id.in_(sorted(food_ids)),
+            )
+        ):
+            shopping_item_ids.add(sid)
+    if shopping_create_titles:
+        for sid in db.scalars(
+            select(ShoppingListItem.id).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.done.is_(False),
+                ShoppingListItem.ingredient_id.is_(None),
+                ShoppingListItem.food_id.is_(None),
+                ShoppingListItem.title.in_(sorted(shopping_create_titles)),
+            )
+        ):
+            shopping_item_ids.add(sid)
+
+    _lock_domain_ids_m1_order(
+        db,
+        family_id=family_id,
+        ingredient_ids=ingredient_ids,
+        food_ids=food_ids,
+        shopping_item_ids=shopping_item_ids,
+        food_plan_item_ids=food_plan_item_ids,
+    )
+
+
+def _prelock_revert_domain_rows_m1_order(
+    db: Session,
+    *,
+    family_id: str,
+    operations: list[AIOperation],
+) -> None:
+    ingredient_ids: set[str] = set()
+    food_ids: set[str] = set()
+    shopping_item_ids: set[str] = set()
+    food_plan_item_ids: set[str] = set()
+
+    for op in operations:
+        ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
+        items = ctx.get("items") if isinstance(ctx.get("items"), list) else []
+        for rec in items:
+            if not isinstance(rec, dict):
+                continue
+            sid = rec.get("shopping_item_id")
+            if isinstance(sid, str) and sid:
+                shopping_item_ids.add(sid)
+            pid = rec.get("food_plan_item_id")
+            if isinstance(pid, str) and pid:
+                food_plan_item_ids.add(pid)
+
+    if shopping_item_ids:
+        for row in db.scalars(
+            select(ShoppingListItem).where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.id.in_(sorted(shopping_item_ids)),
+            )
+        ):
+            if row.ingredient_id:
+                ingredient_ids.add(row.ingredient_id)
+            if row.food_id:
+                food_ids.add(row.food_id)
+    if food_plan_item_ids:
+        for row in db.scalars(
+            select(FoodPlanItem).where(
+                FoodPlanItem.family_id == family_id,
+                FoodPlanItem.id.in_(sorted(food_plan_item_ids)),
+            )
+        ):
+            if row.food_id:
+                food_ids.add(row.food_id)
+
+    _lock_domain_ids_m1_order(
+        db,
+        family_id=family_id,
+        ingredient_ids=ingredient_ids,
+        food_ids=food_ids,
+        shopping_item_ids=shopping_item_ids,
+        food_plan_item_ids=food_plan_item_ids,
+    )
 
 
 def _record_user_approval_once(
@@ -502,23 +816,21 @@ def apply_changeset_approval_decision(
         raise LookupError("组合确认请求不存在")
 
     # Step 2: Strict §3.6 global lock order:
-    # AIAgentRun -> AIConversation -> AIRunChangeset -> AIApprovalRequest -> AITaskDraft (id ASC)
+    # AIAgentRun -> AIConversation -> AIRunChangeset -> AIApprovalRequest -> AITaskDraft (id ASC) -> Membership
     run: AIAgentRun | None = (
         lock_run_for_transition(db, family_id=family_id, run_id=approval_ref.run_id)
         if approval_ref.run_id
         else None
     )
     try:
-        conversation = db.scalar(
-            select(AIConversation)
-            .where(
-                AIConversation.id == conversation_id,
-                AIConversation.family_id == family_id,
-            )
-            .with_for_update()
+        require_ai_conversation_access(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            capability="contribute",
+            for_update=True,
         )
-        if conversation is None:
-            raise LookupError("会话不存在")
         changeset = db.scalar(
             select(AIRunChangeset)
             .where(
@@ -554,6 +866,18 @@ def apply_changeset_approval_decision(
             include_cancelled=False,
             for_update=True,
         )
+        membership = db.scalar(
+            select(Membership)
+            .where(
+                Membership.family_id == family_id,
+                Membership.user_id == user_id,
+                Membership.status == MembershipStatus.ACTIVE,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if membership is None:
+            raise PermissionError("当前家庭成员状态不可提交确认")
     except OperationalError as exc:
         if is_database_lock_conflict(exc):
             raise AIConflictError("组合方案单正在处理，请稍后刷新或重试") from exc
@@ -656,6 +980,16 @@ def apply_changeset_approval_decision(
     if not selected_entries:
         raise ValueError("请至少勾选一项要执行的方案内容。")
 
+    # Step 5.5: Pre-lock ALL referenced domain rows in strict M1 global order
+    # (Ingredient -> Food -> ShoppingListItem -> FoodPlanItem, id ASC) BEFORE Step 6's
+    # locked second Dry-Run so concurrent writes cannot sneak in between Dry-Run and
+    # commit, and cross-table AB-BA deadlocks are prevented.
+    _prelock_changeset_domain_rows_m1_order(
+        db,
+        family_id=family_id,
+        selected_entries=selected_entries,
+    )
+
     # Step 6: Locked Second Dry-Run across ALL selected drafts BEFORE mutating state.
     resolved_user_id = resolve_user_id(conversation_id) or user_id
     validated_entries: list[tuple[AITaskDraft, dict[str, Any]]] = []
@@ -675,7 +1009,7 @@ def apply_changeset_approval_decision(
             )
             continue
         try:
-            draft_operation_registry.validate_approval_value(draft.draft_type, draft.payload, edited_payload)
+            _validate_changeset_item_approval_value(draft.draft_type, draft.payload, edited_payload)
         except (ValueError, AIConflictError) as exc:
             pre_conflicts.append(
                 {
@@ -906,16 +1240,40 @@ def _build_runtime_conflict_entry(
     operation: AIOperation | None,
 ) -> dict[str, Any]:
     target_id: str | None = None
+    operation_id: str | None = None
     expected_rv: int | None = None
     operations = payload.get("operations")
+    failed_op_id = (
+        extract_failed_operation_id(operation.error_message)
+        if operation is not None and isinstance(operation.error_message, str)
+        else None
+    )
     if isinstance(operations, list):
-        for op_spec in operations:
-            if isinstance(op_spec, dict) and (op_spec.get("targetId") or op_spec.get("target_id")):
-                target_id = str(op_spec.get("targetId") or op_spec.get("target_id"))
-                raw_rv = op_spec.get("expectedRowVersion") or op_spec.get("expected_row_version")
-                if isinstance(raw_rv, int) and not isinstance(raw_rv, bool):
-                    expected_rv = raw_rv
-                break
+        matched_spec: dict[str, Any] | None = None
+        if failed_op_id:
+            for op_spec in operations:
+                if isinstance(op_spec, dict) and str(op_spec.get("operationId") or "") == failed_op_id:
+                    matched_spec = op_spec
+                    break
+        if matched_spec is None:
+            for op_spec in operations:
+                if isinstance(op_spec, dict) and (op_spec.get("targetId") or op_spec.get("target_id")):
+                    matched_spec = op_spec
+                    break
+        if matched_spec is not None:
+            raw_op_id = str(matched_spec.get("operationId") or "").strip()
+            if raw_op_id:
+                operation_id = raw_op_id
+            raw_target = str(matched_spec.get("targetId") or matched_spec.get("target_id") or "").strip()
+            if raw_target:
+                target_id = raw_target
+            raw_rv = (
+                matched_spec.get("expectedRowVersion")
+                if "expectedRowVersion" in matched_spec
+                else matched_spec.get("expected_row_version")
+            )
+            if isinstance(raw_rv, int) and not isinstance(raw_rv, bool):
+                expected_rv = raw_rv
     current_value = (
         load_operation_current_value(
             db,
@@ -938,14 +1296,20 @@ def _build_runtime_conflict_entry(
         ),
         "recoveryHint": "请取消勾选冲突项，或应用最新状态后再确认提交。",
     }
+    if operation_id:
+        entry["operationId"] = operation_id
     if target_id:
         entry["targetId"] = target_id
     if expected_rv is not None:
         entry["expectedRowVersion"] = expected_rv
     if current_value is not None:
-        entry["currentValue"] = jsonable_encoder(current_value)
-        if isinstance(current_value.get("row_version"), int):
-            entry["currentRowVersion"] = current_value["row_version"]
+        encoded_current = jsonable_encoder(current_value)
+        entry["currentValue"] = encoded_current
+        raw_curr_rv = encoded_current.get("row_version") if isinstance(encoded_current, dict) else None
+        if not isinstance(raw_curr_rv, int) and isinstance(encoded_current, dict) and isinstance(encoded_current.get("payload"), dict):
+            raw_curr_rv = encoded_current["payload"].get("row_version")
+        if isinstance(raw_curr_rv, int) and not isinstance(raw_curr_rv, bool):
+            entry["currentRowVersion"] = raw_curr_rv
     return entry
 
 
@@ -971,19 +1335,20 @@ def revert_changeset(
         raise ai_revert_error("operation_not_revertible", status_code=404, message="未找到该组合方案单")
 
     # Step 2: Strict §3.6 global lock order:
-    # AIAgentRun -> AIConversation -> AIRunChangeset -> AITaskDraft (id ASC) -> AIOperation (id ASC) -> Membership
+    # AIAgentRun -> AIConversation -> AIRunChangeset -> AITaskDraft (id ASC) -> AIOperation (id ASC) -> Membership -> Domain
     if discovered.run_id:
         lock_run_for_transition(db, family_id=family_id, run_id=discovered.run_id)
-    conversation = db.scalar(
-        select(AIConversation)
-        .where(
-            AIConversation.id == discovered.conversation_id,
-            AIConversation.family_id == family_id,
+    try:
+        require_ai_conversation_access(
+            db,
+            family_id=family_id,
+            user_id=actor_user_id,
+            conversation_id=discovered.conversation_id,
+            capability="view",
+            for_update=True,
         )
-        .with_for_update()
-    )
-    if conversation is None:
-        raise ai_revert_error("operation_not_revertible", status_code=404, message="未找到对应会话")
+    except LookupError:
+        raise ai_revert_error("operation_not_revertible", status_code=404, message="未找到该组合方案单") from None
 
     changeset = db.scalar(
         select(AIRunChangeset)
@@ -1042,24 +1407,79 @@ def revert_changeset(
         if op.actor_user_id != actor_user_id and membership.role != UserRole.OWNER:
             raise ai_revert_error("revert_forbidden")
 
+    # Global uniqueness check: forbid reusing a client_request_id already claimed by another changeset or operation.
+    own_operation_ids = {op.id for op in operations}
+    request_owner = find_ai_operation_by_revert_request_id(
+        db,
+        client_request_id=client_request_id,
+    )
+    if request_owner is not None and request_owner.id not in own_operation_ids:
+        raise ai_revert_error("revert_request_id_reused")
+
+    primary_op_id = operations[0].id
+    now_utc = _as_utc(now)
+    draft_by_id = {d.id: d for d in drafts}
+
     # Idempotent replay if already reverted with the same client_request_id.
     if changeset.status == "reverted":
-        expected_ids = {_child_revert_request_id(client_request_id, op.id) for op in operations}
+        expected_ids = {
+            _operation_revert_request_id(
+                client_request_id,
+                operation_id=op.id,
+                primary_operation_id=primary_op_id,
+            )
+            for op in operations
+        }
         actual_ids = {str(op.revert_request_id or "") for op in operations}
         if actual_ids == expected_ids:
             merged_scopes: list[AICacheScope] = ["ai_conversation"]
+            replay_pairs: list[tuple[AITaskDraft, AIOperation, DraftCommitResult]] = []
             for op in operations:
-                stored = (op.revert_result_json or {}).get("cache_scopes") if isinstance(op.revert_result_json, dict) else []
-                for scope in normalize_ai_cache_scopes(stored):
+                replayed_revert = AIRevertCoordinator._replay_existing_result(
+                    operation=op,
+                    now=now_utc,
+                )
+                for scope in replayed_revert.cache_scopes:
                     if scope not in merged_scopes:
                         merged_scopes.append(scope)
+                draft = draft_by_id.get(op.draft_id or "")
+                if draft is not None:
+                    replay_pairs.append(
+                        (
+                            draft,
+                            op,
+                            DraftCommitResult(
+                                operation_id=op.id,
+                                receipt=DraftCommitCoordinator._receipt_from_operation(op),
+                                projection=replayed_revert.projection,
+                                result_part={},
+                                internal_artifacts=(),
+                                public_artifacts=(),
+                            ),
+                        )
+                    )
+            approval = (
+                db.get(AIApprovalRequest, changeset.approval_request_id)
+                if changeset.approval_request_id
+                else None
+            )
+            replayed_card: dict[str, Any] | None = None
+            if approval is not None and replay_pairs:
+                replay_pairs.sort(key=lambda pair: (pair[0].changeset_seq or 0, pair[0].id))
+                _, replayed_card = _build_combined_result_projection_and_card(
+                    changeset=changeset,
+                    approval=approval,
+                    committed_pairs=replay_pairs,
+                    server_now=now_utc,
+                    reverted=True,
+                )
             return {
                 "changeset_id": changeset.id,
                 "status": "reverted",
                 "reverted_operation_ids": [op.id for op in operations],
-                "result_card": None,
+                "result_card": replayed_card,
                 "cache_scopes": list(normalize_ai_cache_scopes(merged_scopes)),
-                "server_now": _as_utc(now),
+                "server_now": now_utc,
                 "replayed": True,
             }
         raise ai_revert_error("operation_not_revertible", status_code=409, message="该组合方案单已被撤销")
@@ -1068,7 +1488,6 @@ def revert_changeset(
         raise ai_revert_error("operation_not_revertible", status_code=409, message="该组合方案单当前不可撤销")
 
     # All-or-nothing pre-check before touching any business table.
-    now_utc = _as_utc(now)
     for op in operations:
         if not is_operation_completed(op.status) or op.revert_blocked_code:
             raise ai_revert_error("operation_not_revertible", status_code=409, message="组合方案单中包含不可撤销的子操作")
@@ -1077,7 +1496,15 @@ def revert_changeset(
         if op.revertible_until is None or now_utc > _as_utc(op.revertible_until):
             raise ai_revert_error("revert_expired")
 
-    draft_by_id = {d.id: d for d in drafts}
+    # Pre-lock ALL referenced domain rows in strict M1 global order
+    # (Ingredient -> Food -> ShoppingListItem -> FoodPlanItem, id ASC) BEFORE
+    # running child revert adapters in reverse sequence order to prevent AB-BA deadlocks.
+    _prelock_revert_domain_rows_m1_order(
+        db,
+        family_id=family_id,
+        operations=operations,
+    )
+
     ops_with_drafts = [
         (draft_by_id[op.draft_id], op)
         for op in operations
@@ -1092,7 +1519,11 @@ def revert_changeset(
 
     with db.begin_nested():
         for draft, op in ops_with_drafts:
-            child_req_id = _child_revert_request_id(client_request_id, op.id)
+            child_req_id = _operation_revert_request_id(
+                client_request_id,
+                operation_id=op.id,
+                primary_operation_id=primary_op_id,
+            )
             revert_res = AIRevertCoordinator.revert(
                 db,
                 family_id=family_id,

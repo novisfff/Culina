@@ -179,6 +179,7 @@ class AIRevertCoordinator:
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
+                persist_message_result=persist_message_result,
             )
             operation.revert_result_json = cls._blocked_result_json(error.code, response=response)
             db.flush()
@@ -259,6 +260,7 @@ class AIRevertCoordinator:
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
+                persist_message_result=persist_message_result,
             )
             operation.revert_result_json = cls._blocked_result_json(
                 canonical.code,

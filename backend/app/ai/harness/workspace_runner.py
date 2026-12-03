@@ -1264,8 +1264,35 @@ class WorkspaceHarnessRunner:
                         )
                     )
                     if not unmatched_calls:
+                        changeset_payload = serialized.get("changeset") if isinstance(serialized.get("changeset"), dict) else None
                         draft_type_str = str(draft.get("draft_type") or draft.get("draftType") or "")
                         recorded_decision_str = str(approval.get("decision") or approval.get("status") or decision)
+                        tape_content: dict[str, Any] = {
+                            "approvalId": str(approval.get("id") or approval_id),
+                            "decision": recorded_decision_str,
+                            "draftType": draft_type_str,
+                        }
+                        if changeset_payload is not None:
+                            cs_items = changeset_payload.get("items") if isinstance(changeset_payload.get("items"), list) else []
+                            child_types = [
+                                str(item.get("draft_type") or item.get("draftType") or "")
+                                for item in cs_items
+                                if isinstance(item, dict) and str(item.get("draft_type") or item.get("draftType") or "")
+                            ]
+                            tape_content["changesetId"] = str(changeset_payload.get("id") or approval.get("changeset_id") or "")
+                            tape_content["draftTypes"] = child_types
+                            types_label = "、".join(dict.fromkeys(child_types)) or draft_type_str or "组合方案"
+                            tape_content["text"] = (
+                                f"用户拒绝了组合方案单（{types_label}）确认请求。"
+                                if recorded_decision_str == "rejected"
+                                else f"用户已确认并执行组合方案单（{types_label}）。"
+                            )
+                        else:
+                            tape_content["text"] = (
+                                f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
+                                if recorded_decision_str == "rejected"
+                                else f"用户已确认并执行 {draft_type_str or '草稿'}。"
+                            )
                         append_tape_entry(
                             self.db,
                             family_id=family_id,
@@ -1274,16 +1301,7 @@ class WorkspaceHarnessRunner:
                             step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
                             entry_type="approval_outcome",
                             role="user",
-                            content_json={
-                                "approvalId": str(approval.get("id") or approval_id),
-                                "decision": recorded_decision_str,
-                                "draftType": draft_type_str,
-                                "text": (
-                                    f"用户拒绝了 {draft_type_str or '草稿'} 确认请求。"
-                                    if recorded_decision_str == "rejected"
-                                    else f"用户已确认并执行 {draft_type_str or '草稿'}。"
-                                ),
-                            },
+                            content_json=tape_content,
                         )
                 if next_status in {COMPLETED, FAILED}:
                     exec_state = dict(run.execution_state or {})
@@ -1669,6 +1687,9 @@ class WorkspaceHarnessRunner:
     ) -> bool:
         if self._approval_has_continuation(decision_result):
             return True
+        approval_obj = decision_result.get("approval") if isinstance(decision_result.get("approval"), dict) else {}
+        if approval_obj.get("changeset_id") or approval_obj.get("changesetId") or isinstance(decision_result.get("changeset"), dict):
+            return False
         if run is None:
             approval = decision_result.get("approval") if isinstance(decision_result.get("approval"), dict) else {}
             run_id = str(approval.get("run_id") or "")

@@ -1409,6 +1409,9 @@ def decide_ai_approval(
     except ChangesetCommitConflictError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.to_detail()) from exc
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except AIConflictError as exc:
@@ -1595,6 +1598,11 @@ def stream_ai_approval_decision(
                 db.rollback()
             yield encode("error", {"detail": exc.to_detail(), "status": 409})
             return
+        except PermissionError as exc:
+            if db.in_transaction():
+                db.rollback()
+            yield encode("error", {"detail": str(exc), "status": 403})
+            return
         except LookupError as exc:
             yield encode("error", {"detail": str(exc), "status": 404})
             return
@@ -1658,6 +1666,13 @@ def revert_ai_changeset(
         db.rollback()
         raise
     commit_session(db)
+    response_now = utcnow()
+    result["server_now"] = response_now
+    if isinstance(result.get("result_card"), dict):
+        result["result_card"] = hydrate_operation_result_server_now(
+            result["result_card"],
+            response_now,
+        )
     return result
 
 

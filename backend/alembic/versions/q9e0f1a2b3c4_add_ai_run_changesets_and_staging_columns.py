@@ -82,7 +82,12 @@ def upgrade() -> None:
             sa.ForeignKeyConstraint(["conversation_id"], ["ai_conversations.id"], ondelete="CASCADE"),
             sa.ForeignKeyConstraint(["run_id"], ["ai_agent_runs.id"], ondelete="CASCADE"),
             sa.ForeignKeyConstraint(["message_id"], ["ai_messages.id"], ondelete="SET NULL"),
-            sa.ForeignKeyConstraint(["approval_request_id"], ["ai_approval_requests.id"], ondelete="SET NULL"),
+            sa.ForeignKeyConstraint(
+                ["approval_request_id"],
+                ["ai_approval_requests.id"],
+                name="fk_ai_run_changesets_approval_request_id",
+                ondelete="SET NULL",
+            ),
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("idempotency_key", name="uq_ai_run_changesets_idempotency_key"),
         )

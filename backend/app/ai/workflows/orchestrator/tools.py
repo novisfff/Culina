@@ -463,8 +463,21 @@ class OrchestratorToolGateway:
         if name == "human.request_input":
             raise_human_input_request(state=self.state, output=output)
         if name in {"changeset.update_item", "changeset.remove_item"} and isinstance(output, dict):
-            if output.get("changesetId"):
-                self.state.active_changeset_id = str(output["changesetId"])
+            from app.services.ai_operations.staging_changeset import StagingChangesetService
+
+            remaining_count = output.get("remainingItemCount")
+            if remaining_count == 0:
+                self.state.active_changeset_id = None
+                self.state.active_changeset_summary = None
+            else:
+                if output.get("changesetId"):
+                    self.state.active_changeset_id = str(output["changesetId"])
+                if self.context.run_id:
+                    self.state.active_changeset_summary = StagingChangesetService.summarize_active_changeset(
+                        self.context.db,
+                        family_id=self.context.family_id,
+                        run_id=self.context.run_id,
+                    )
             return output
         if name == "changeset.submit" and isinstance(output, dict) and output.get("submitted") is True:
             self.state.changeset_submitted_this_call = True

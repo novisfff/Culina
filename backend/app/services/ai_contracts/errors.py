@@ -45,9 +45,12 @@ class ChangesetCommitConflictError(AIConflictError):
             "code": self.code,
             "message": self.message,
             "changeset_id": self.changeset_id,
+            "changesetId": self.changeset_id,
             "changeset_version": self.changeset_version,
+            "changesetVersion": self.changeset_version,
             "conflicts": list(self.conflicts),
             "recovery_hint": self.recovery_hint,
+            "recoveryHint": self.recovery_hint,
         }
 
 

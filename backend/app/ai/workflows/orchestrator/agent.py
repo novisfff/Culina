@@ -5,7 +5,7 @@ import inspect
 import threading
 from time import perf_counter
 
-from sqlalchemy import select
+from sqlalchemy import event as sa_event, select
 from sqlalchemy.orm import Session
 
 from app.ai.errors import (
@@ -316,6 +316,14 @@ class WorkspaceOrchestratorAgent:
                     progress_event_id: str | None = None,
                     tool_call_id: str | None = None,
                 ) -> dict:
+                    flushed_changes = False
+
+                    def _mark_flushed(session: Any, _flush_context: Any) -> None:
+                        nonlocal flushed_changes
+                        if session is context.db:
+                            flushed_changes = True
+
+                    sa_event.listen(context.db, "after_flush", _mark_flushed)
                     try:
                         output = gateway.call_tool(
                             name,
@@ -324,14 +332,14 @@ class WorkspaceOrchestratorAgent:
                             tool_call_id=tool_call_id,
                         )
                         if context.db.in_transaction():
-                            if context.db.new or context.db.dirty or context.db.deleted:
+                            if flushed_changes or context.db.new or context.db.dirty or context.db.deleted:
                                 context.db.commit()
                             elif not static_sqlite:
                                 context.db.rollback()
                         return output
                     except ApprovalRequired:
                         if context.db.in_transaction():
-                            if context.db.new or context.db.dirty or context.db.deleted:
+                            if flushed_changes or context.db.new or context.db.dirty or context.db.deleted:
                                 context.db.commit()
                             elif not static_sqlite:
                                 context.db.rollback()
@@ -340,6 +348,9 @@ class WorkspaceOrchestratorAgent:
                         if context.db.in_transaction():
                             context.db.rollback()
                         raise
+                    finally:
+                        if sa_event.contains(context.db, "after_flush", _mark_flushed):
+                            sa_event.remove(context.db, "after_flush", _mark_flushed)
 
                 def _parallel_read_handler(item: ToolDispatchItem) -> dict:
                     nonlocal reserved_parallel_reads
