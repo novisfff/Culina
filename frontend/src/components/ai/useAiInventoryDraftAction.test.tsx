@@ -51,8 +51,8 @@ describe('useAiInventoryDraftAction', () => {
 
     let localMessages = [original];
     let feedback = '';
-    const setLocalMessages: Dispatch<SetStateAction<AiMessage[]>> = (next) => {
-      localMessages = typeof next === 'function' ? next(localMessages) : next;
+    const onMessageUpdated = (message: AiMessage) => {
+      localMessages = localMessages.map((item) => (item.id === message.id ? message : item));
     };
     const setFeedback: Dispatch<SetStateAction<string>> = (next) => {
       feedback = typeof next === 'function' ? next(feedback) : next;
@@ -62,7 +62,7 @@ describe('useAiInventoryDraftAction', () => {
     );
 
     const { result, unmount } = renderHook(
-      () => useAiInventoryDraftAction({ setLocalMessages, setFeedback }),
+      () => useAiInventoryDraftAction({ onMessageUpdated, setFeedback }),
       { wrapper },
     );
 

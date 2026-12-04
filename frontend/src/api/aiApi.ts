@@ -8,8 +8,6 @@ import {
   request,
 } from './request';
 import type {
-  AiApprovalDecisionResponse,
-  AiApprovalRequest,
   AiChangesetCommitConflict,
   AiChangesetCommitConflictItem,
   AiChangesetRevertResponse,
@@ -297,16 +295,18 @@ export type AssistantAudioTraceEvent = {
   elapsed_ms?: number;
   [key: string]: unknown;
 };
-type AiChatStreamHandlers = {
+export type AiChatStreamHandlers = {
   signal?: AbortSignal;
-  // Ephemeral cooking-assistant streams do not persist a conversation
-  // timeline and intentionally use their own message callbacks.
-  acceptUnsequencedMessageEvents?: boolean;
   onTimelineEvent?: (event: AiTimelineEvent) => void;
+  onResponse?: (response: AiChatResponse) => void;
+};
+
+// Ephemeral cooking-assistant streams (persist_history: false) do not persist a
+// conversation timeline and use their own lightweight streaming callbacks.
+export type AiEphemeralStreamHandlers = AiChatStreamHandlers & {
   onProgress?: (event: AiRunEvent | { type: string; internal_code: string; user_message: string; status: AiRunEvent['status'] }) => void;
   onMessageDelta?: (event: { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string }) => void;
   onMessagePart?: (event: { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart }) => void;
-  onResponse?: (response: AiChatResponse) => void;
   onAssistantAudioStart?: (event: AssistantAudioStartEvent) => void;
   onAssistantAudioDelta?: (event: AssistantAudioDeltaEvent) => void;
   onAssistantAudioDone?: (event: AssistantAudioDoneEvent) => void;
@@ -514,7 +514,12 @@ async function readSseFrames(
   }
 }
 
-async function streamAiResponse(url: string, payload: unknown, handlers: AiChatStreamHandlers = {}): Promise<AiChatResponse> {
+async function streamAiResponse(
+  url: string,
+  payload: unknown,
+  handlers: AiEphemeralStreamHandlers = {},
+  options: { allowEphemeralEvents?: boolean } = {},
+): Promise<AiChatResponse> {
   // Rebuild capability headers on every stream connect/reconnect so capability never
   // freezes to a response-derived value from a prior connection.
   const headers = aiContractHeaders({ 'Content-Type': 'application/json' });
@@ -527,6 +532,7 @@ async function streamAiResponse(url: string, payload: unknown, handlers: AiChatS
   if (!response.ok) {
     await throwHttpStreamError(response, url, '流式请求失败');
   }
+  const allowEphemeral = Boolean(options.allowEphemeralEvents);
   let finalResponse: AiChatResponse | null = null;
   let lastTimelineConversationId: string | null = null;
   let lastTimelineRunId: string | null = null;
@@ -544,27 +550,29 @@ async function streamAiResponse(url: string, payload: unknown, handlers: AiChatS
       }
       handlers.onTimelineEvent?.(timelineEvent);
     }
-    if (frame.event === 'progress') {
-      handlers.onProgress?.(data as AiRunEvent);
-    } else if (frame.event === 'message_part' && handlers.acceptUnsequencedMessageEvents) {
-      handlers.onMessagePart?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart });
-    } else if (frame.event === 'message_delta' && handlers.acceptUnsequencedMessageEvents) {
-      handlers.onMessageDelta?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string });
-    } else if (frame.event === 'response') {
+    if (frame.event === 'response') {
       finalResponse = data as AiChatResponse;
       handlers.onResponse?.(finalResponse);
-    } else if (frame.event === 'assistant_audio_start') {
-      handlers.onAssistantAudioStart?.(data as AssistantAudioStartEvent);
-    } else if (frame.event === 'assistant_audio_delta') {
-      handlers.onAssistantAudioDelta?.(data as AssistantAudioDeltaEvent);
-    } else if (frame.event === 'assistant_audio_done') {
-      handlers.onAssistantAudioDone?.(data as AssistantAudioDoneEvent);
-    } else if (frame.event === 'assistant_audio_error') {
-      handlers.onAssistantAudioError?.(data as AssistantAudioErrorEvent);
-    } else if (frame.event === 'assistant_audio_trace') {
-      handlers.onAssistantAudioTrace?.(data as AssistantAudioTraceEvent);
     } else if (frame.event === 'error') {
       throwSseErrorFrame(url, data, '流式请求失败');
+    } else if (allowEphemeral) {
+      if (frame.event === 'progress') {
+        handlers.onProgress?.(data as AiRunEvent);
+      } else if (frame.event === 'message_part') {
+        handlers.onMessagePart?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart });
+      } else if (frame.event === 'message_delta') {
+        handlers.onMessageDelta?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string });
+      } else if (frame.event === 'assistant_audio_start') {
+        handlers.onAssistantAudioStart?.(data as AssistantAudioStartEvent);
+      } else if (frame.event === 'assistant_audio_delta') {
+        handlers.onAssistantAudioDelta?.(data as AssistantAudioDeltaEvent);
+      } else if (frame.event === 'assistant_audio_done') {
+        handlers.onAssistantAudioDone?.(data as AssistantAudioDoneEvent);
+      } else if (frame.event === 'assistant_audio_error') {
+        handlers.onAssistantAudioError?.(data as AssistantAudioErrorEvent);
+      } else if (frame.event === 'assistant_audio_trace') {
+        handlers.onAssistantAudioTrace?.(data as AssistantAudioTraceEvent);
+      }
     }
   }, '流式请求失败');
   if (!finalResponse) {
@@ -642,8 +650,12 @@ async function streamChatAi(payload: AiChatPayload, handlers: AiChatStreamHandle
   return streamAiResponse(`${API_BASE_URL}/api/ai/chat/stream`, payload, handlers);
 }
 
-async function streamCookingAssistantVoiceAi(payload: AiChatPayload, handlers: AiChatStreamHandlers = {}): Promise<AiChatResponse> {
-  return streamAiResponse(`${API_BASE_URL}/api/ai/audio/cooking/assistant/stream`, payload, handlers);
+async function streamCookingAssistantChatAi(payload: AiChatPayload, handlers: AiEphemeralStreamHandlers = {}): Promise<AiChatResponse> {
+  return streamAiResponse(`${API_BASE_URL}/api/ai/chat/stream`, payload, handlers, { allowEphemeralEvents: true });
+}
+
+async function streamCookingAssistantVoiceAi(payload: AiChatPayload, handlers: AiEphemeralStreamHandlers = {}): Promise<AiChatResponse> {
+  return streamAiResponse(`${API_BASE_URL}/api/ai/audio/cooking/assistant/stream`, payload, handlers, { allowEphemeralEvents: true });
 }
 
 export const aiApi = {
@@ -679,12 +691,8 @@ export const aiApi = {
       method: 'PATCH',
       body: JSON.stringify({ thinking_tier: thinkingTier }),
     }),
-  chatAi: (payload: AiChatPayload) =>
-    aiRequest<AiChatResponse>('/api/ai/chat', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
   streamChatAi,
+  streamCookingAssistantChatAi,
   streamCookingAssistantVoiceAi,
   cancelAiRun: (runId: string) =>
     aiRequest<AiRunCancellationResponse>(`/api/ai/runs/${runId}/cancel`, {
@@ -719,8 +727,6 @@ export const aiApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getAiRunEvents: (runId: string) =>
-    aiRequest<AiRunEvent[]>(`/api/ai/runs/${runId}/events`),
   getAiRunTrace: (runId: string) =>
     aiRequest<AiRunTraceResponse>(`/api/ai/runs/${runId}/trace`),
   getAiRunTraceTree: (runId: string) =>
@@ -732,28 +738,12 @@ export const aiApi = {
   },
   getAiRunLlmExchange: (runId: string, exchangeId: string) =>
     aiRequest<AiRunLLMExchange>(`/api/ai/runs/${runId}/llm-exchanges/${exchangeId}`),
-  getPendingAiApprovals: (conversationId: string) =>
-    aiRequest<AiApprovalRequest[]>(`/api/ai/conversations/${conversationId}/approvals/pending`),
-  decideAiApproval: (
-    conversationId: string,
-    approvalId: string,
-    payload: AiApprovalDecisionPayload
-  ) =>
-    aiRequest<AiApprovalDecisionResponse>(`/api/ai/conversations/${conversationId}/approvals/${approvalId}/decision`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
   streamAiApprovalDecision: (
     conversationId: string,
     approvalId: string,
     payload: AiApprovalDecisionPayload,
     handlers: AiChatStreamHandlers = {},
   ) => streamAiResponse(`${API_BASE_URL}/api/ai/conversations/${conversationId}/approvals/${approvalId}/decision/stream`, payload, handlers),
-  respondAiHumanInput: (conversationId: string, requestId: string, payload: AiHumanInputResponsePayload) =>
-    aiRequest<AiChatResponse>(`/api/ai/conversations/${conversationId}/human-input/${requestId}/response`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
   streamAiHumanInputResponse: (
     conversationId: string,
     requestId: string,

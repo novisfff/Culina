@@ -312,7 +312,7 @@ export function useCookingAssistantStream({
     };
     let acceptedCancellation = false;
     try {
-      const stream = voicePlaybackEnabled ? api.streamCookingAssistantVoiceAi : api.streamChatAi;
+      const stream = voicePlaybackEnabled ? api.streamCookingAssistantVoiceAi : api.streamCookingAssistantChatAi;
       const response = await stream({
         message,
         client_message_id: clientMessageId,
@@ -322,7 +322,6 @@ export function useCookingAssistantStream({
         persist_history: false,
       }, {
         signal: controller.signal,
-        acceptUnsequencedMessageEvents: true,
         onProgress: (event: AiRunEvent | { user_message?: string }) => handleProgressEvent(event, assistantMessageId),
         onMessageDelta: (event) => appendAssistantDelta(assistantMessageId, event.delta),
         onMessagePart: (event) => handleMessagePart(event.part, assistantMessageId),

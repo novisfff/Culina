@@ -172,8 +172,6 @@ async function invokeAiMethod(method: typeof CAPABILITY_METHODS[number]) {
       return aiApi.updateAiConversationVisibility('conversation-1', 'family');
     case 'updateAiConversationThinkingTier':
       return aiApi.updateAiConversationThinkingTier('conversation-1', 'deep');
-    case 'chatAi':
-      return aiApi.chatAi({ message: '你好' });
     case 'retryAiRun':
       return aiApi.retryAiRun('run-1');
     case 'getAiMessages':
@@ -191,18 +189,6 @@ async function invokeAiMethod(method: typeof CAPABILITY_METHODS[number]) {
         card_id: 'card-1',
         item_id: 'item-1',
         action: 'consume',
-      });
-    case 'getPendingAiApprovals':
-      return aiApi.getPendingAiApprovals('conversation-1');
-    case 'decideAiApproval':
-      return aiApi.decideAiApproval('conversation-1', 'approval-1', {
-        decision: 'approved',
-        draft_version: 1,
-        values: { draft: {} },
-      });
-    case 'respondAiHumanInput':
-      return aiApi.respondAiHumanInput('conversation-1', 'human-input-1', {
-        selected_option_ids: ['option-1'],
       });
     default: {
       const _exhaustive: never = method;
@@ -236,14 +222,10 @@ const CAPABILITY_METHODS = [
   'getAiConversations',
   'updateAiConversationVisibility',
   'updateAiConversationThinkingTier',
-  'chatAi',
   'retryAiRun',
   'getAiMessages',
   'recordAiRecommendationSelection',
   'createAiInventoryOperationDraft',
-  'getPendingAiApprovals',
-  'decideAiApproval',
-  'respondAiHumanInput',
 ] as const;
 
 const STREAM_METHODS = [
@@ -502,7 +484,7 @@ describe('aiApi', () => {
   });
 
   it.each(CAPABILITY_METHODS)('%s sends both recipe-cook capabilities', async (method) => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(method === 'chatAi' || method === 'retryAiRun' || method === 'respondAiHumanInput' ? emptyChatResponse : method === 'getAiConversations' ? [] : method === 'getAiMessages' ? [] : method === 'getPendingAiApprovals' ? [] : method === 'updateAiConversationVisibility' || method === 'updateAiConversationThinkingTier' ? {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(method === 'retryAiRun' ? emptyChatResponse : method === 'getAiConversations' ? [] : method === 'getAiMessages' ? [] : method === 'updateAiConversationVisibility' || method === 'updateAiConversationThinkingTier' ? {
       id: 'conversation-1',
       owner_user_id: 'user-1',
       owner_display_name: '小林',
@@ -751,23 +733,17 @@ describe('aiApi', () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response(streamFrom(`${sseBlock('message_part', messagePart)}${sseBlock('progress', progress)}${sseBlock('message_delta', delta)}${sseBlock('response', response)}`), { status: 200 }));
-    const progressSpy = vi.fn();
-    const partSpy = vi.fn();
     const timelineSpy = vi.fn();
-    const deltaSpy = vi.fn();
 
     await expect(
       aiApi.streamAiApprovalDecision(
         'conversation-1',
         'approval-1',
         { decision: 'approved', draft_version: 1, values: { draft: {} } },
-        { onProgress: progressSpy, onTimelineEvent: timelineSpy, onMessagePart: partSpy, onMessageDelta: deltaSpy },
+        { onTimelineEvent: timelineSpy },
       ),
     ).resolves.toEqual(response);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/api/ai/conversations/conversation-1/approvals/approval-1/decision/stream');
-    expect(partSpy).not.toHaveBeenCalled();
-    expect(deltaSpy).not.toHaveBeenCalled();
-    expect(progressSpy).toHaveBeenCalledWith(progress);
     expect(timelineSpy).not.toHaveBeenCalled();
   });
 
@@ -823,7 +799,6 @@ describe('aiApi', () => {
           onAssistantAudioDone: doneSpy,
           onAssistantAudioError: errorSpy,
           onAssistantAudioTrace: traceSpy,
-          acceptUnsequencedMessageEvents: true,
         },
       ),
     ).resolves.toEqual(response);
@@ -892,22 +867,18 @@ describe('aiApi', () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response(streamFrom(`${sseBlock('message_part', messagePart)}${sseBlock('progress', progress)}${sseBlock('message_delta', delta)}${sseBlock('response', response)}`), { status: 200 }));
-    const progressSpy = vi.fn();
-    const partSpy = vi.fn();
-    const deltaSpy = vi.fn();
+    const timelineSpy = vi.fn();
 
     await expect(
       aiApi.streamAiHumanInputResponse(
         'conversation-1',
         'human-input-1',
         { selected_option_ids: ['three-days'], text: '三天' },
-        { onProgress: progressSpy, onMessagePart: partSpy, onMessageDelta: deltaSpy },
+        { onTimelineEvent: timelineSpy },
       ),
     ).resolves.toEqual(response);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/api/ai/conversations/conversation-1/human-input/human-input-1/response/stream');
-    expect(partSpy).not.toHaveBeenCalled();
-    expect(progressSpy).toHaveBeenCalledWith(progress);
-    expect(deltaSpy).not.toHaveBeenCalled();
+    expect(timelineSpy).not.toHaveBeenCalled();
   });
 
   it('parses canonical timeline SSE ids and dispatches one timeline event', async () => {
@@ -929,14 +900,10 @@ describe('aiApi', () => {
       { status: 200 },
     ));
     const onTimelineEvent = vi.fn();
-    const onMessagePart = vi.fn();
-    const onMessageDelta = vi.fn();
 
-    await aiApi.streamChatAi({ message: '你好' }, { onTimelineEvent, onMessagePart, onMessageDelta });
+    await aiApi.streamChatAi({ message: '你好' }, { onTimelineEvent });
 
     expect(onTimelineEvent).toHaveBeenCalledWith(timelineEvent);
-    expect(onMessagePart).not.toHaveBeenCalled();
-    expect(onMessageDelta).not.toHaveBeenCalled();
   });
 
   it('reads snapshot and replay envelopes for canonical history recovery', async () => {

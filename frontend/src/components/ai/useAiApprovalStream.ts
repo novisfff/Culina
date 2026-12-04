@@ -5,7 +5,6 @@ import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
 import { isPendingConversationKey } from './AiConversationHistory';
 import { isSuccessfulOperationResultCard } from './aiWorkspaceHelpers';
 import {
-  buildStreamProgressEvent,
   clearActiveStreamRun,
   handleInaccessibleStreamError,
   removeRunController,
@@ -46,9 +45,6 @@ export function useAiApprovalStream(context: StreamMutationContext) {
       context.chatAbortByRunIdRef.current = { ...context.chatAbortByRunIdRef.current, [runId]: controller };
       context.setActiveStreamRunIdsByConversationKey((current) => ({ ...current, [conversationKey]: runId }));
       context.startThinking(runId);
-      if (payload.approval.message_id) {
-        context.streamMessageTargetRef.current = { ...context.streamMessageTargetRef.current, [runId]: payload.approval.message_id };
-      }
     }
 
     let settleResult: (() => void) | null = null;
@@ -101,20 +97,6 @@ export function useAiApprovalStream(context: StreamMutationContext) {
             if (context.isApprovalDecisionSettledPart(part as never, approvalId)) settle();
           }
         },
-        onProgress: (event) => {
-          const nextEvent = buildStreamProgressEvent(event, runId, 'approval-stream');
-          if (!context.streamMessageTargetRef.current[nextEvent.run_id]) {
-            context.ensureStreamingAssistantMessage(nextEvent.run_id, conversationKey);
-          }
-          context.updateThinkingForProgressEvent(nextEvent, runId);
-          context.upsertStreamProgressEvent(nextEvent);
-        },
-        onMessagePart: (event) => {
-          if (isSuccessfulApprovalResultPart(event.part, approvalId)) successfulOperationResultReceived = true;
-          context.applyStreamPart(event, conversationKey);
-          if (context.isApprovalDecisionSettledPart(event.part, approvalId)) settle();
-        },
-        onMessageDelta: (event) => context.applyStreamDelta(event, conversationKey),
         onResponse: (response) => {
           if (responseHasSuccessfulApprovalResult(response, approvalId)) successfulOperationResultReceived = true;
         },
@@ -133,9 +115,6 @@ export function useAiApprovalStream(context: StreamMutationContext) {
           return;
         }
         if (aiChangesetCommitConflictFromError(error) !== null) {
-          // A 409 changeset commit conflict rolled back atomically and leaves the
-          // approval & changeset pending/editable in place. Do not mark the assistant
-          // message failed or clobber user edits; surface the structured conflict to ApprovalPanel.
           context.stopThinking(runId);
           reject(error);
           return;
@@ -165,7 +144,11 @@ export function useAiApprovalStream(context: StreamMutationContext) {
           : handleInaccessibleStreamError(context, error, conversationKey);
         if (!inaccessibleConversation && !operationResultPersisted) {
           context.stopThinking(runId);
-          context.markStreamingAssistantStopped(runId ?? null, `AI 处理失败：${context.streamFailureMessage(error)}`);
+          context.markStreamingAssistantStopped(
+            conversationKey,
+            runId ?? null,
+            `AI 处理失败：${context.streamFailureMessage(error)}`,
+          );
         }
         void context.refreshAfterApprovalSettled();
         if (operationResultPersisted) settle();

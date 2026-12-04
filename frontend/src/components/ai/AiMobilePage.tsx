@@ -7,7 +7,6 @@ import type {
   AiMessage,
   AiProductLoopPrompt,
   AiResultCard,
-  AiRunEvent,
   AiThinkingTier,
   AiTodayRecommendationItem,
   UserSummary,
@@ -38,8 +37,6 @@ type Props = {
   currentUser: UserSummary | null;
   resourceOptionLoader: AiResourceOptionLoader;
   messages: AiMessage[];
-  runEventsById: Record<string, AiRunEvent[]>;
-  streamProgress: AiRunEvent[];
   thinkingRunIds: Set<string>;
   thinkingMessageIds: Set<string>;
   activeAssistantRunId: string | null;
@@ -231,7 +228,6 @@ export function AiMobilePage(props: Props) {
   const threadAutoScroll = useAiThreadAutoScroll({
     contentKey: aiThreadAutoScrollKey(
       props.messages,
-      props.streamProgress,
       new Set([...props.thinkingRunIds, ...props.thinkingMessageIds]),
     ),
     resetKey: props.activeConversationKey,
@@ -287,9 +283,6 @@ export function AiMobilePage(props: Props) {
                 message,
                 latestAssistantMessageId,
                 activeVisibleRunId: props.activeAssistantRunId,
-                activeStreamRunId: props.activeStreamRunId,
-                runEventsById: props.runEventsById,
-                streamProgress: props.streamProgress,
                 thinkingRunIds: props.thinkingRunIds,
                 thinkingMessageIds: props.thinkingMessageIds,
               });
@@ -299,7 +292,6 @@ export function AiMobilePage(props: Props) {
                   message={message}
                   user={props.currentUser}
                   resourceOptionLoader={props.resourceOptionLoader}
-                  runEvents={bubbleState.runEvents}
                   isThinking={bubbleState.isThinking}
                   isLatestAssistant={bubbleState.isLatestAssistant}
                   activeStreamRunId={props.activeStreamRunId}

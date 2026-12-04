@@ -206,7 +206,6 @@ describe('cacheInvalidation', () => {
 
     expect(invalidatedKeys(queryClient)).toEqual([
       ['ai-messages', 'conversation-1'],
-      ['ai-pending-approvals', 'conversation-1'],
       ['ai-conversations'],
       ['ai-quality-metrics'],
       ['ai-image-jobs'],
@@ -520,7 +519,6 @@ describe('cacheInvalidation', () => {
 
     expect(invalidatedKeys(queryClient)).toEqual([
       queryKeys.aiMessages('conversation-1'),
-      queryKeys.aiPendingApprovals('conversation-1'),
       queryKeys.aiConversations,
       queryKeys.aiQualityMetrics,
     ]);
@@ -546,7 +544,6 @@ describe('cacheInvalidation', () => {
     const keys = invalidatedKeys(queryClient);
     expect(containsKey(keys, businessKey)).toBe(true);
     expect(containsKey(keys, queryKeys.aiMessages('conversation-1'))).toBe(true);
-    expect(containsKey(keys, queryKeys.aiPendingApprovals('conversation-1'))).toBe(true);
     expect(containsKey(keys, queryKeys.aiConversations)).toBe(true);
     expect(containsKey(keys, queryKeys.aiQualityMetrics)).toBe(true);
   });

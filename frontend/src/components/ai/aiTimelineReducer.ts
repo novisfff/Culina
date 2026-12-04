@@ -99,6 +99,13 @@ function isActiveRunMessageStatus(status: string | null | undefined) {
   return ACTIVE_RUN_MESSAGE_STATUSES.has((status ?? '').toLowerCase());
 }
 
+function hasPendingInteractionPart(message: AiMessage) {
+  return message.parts.some((part) => (
+    (part.type === 'approval_request' && part.approval?.status === 'pending')
+    || (part.type === 'human_input_request' && (part.status ?? 'pending') === 'pending')
+  ));
+}
+
 function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelineApplyResult {
   const messageId = event.message_id ?? '';
   if (event.event_type === 'message.created') {
@@ -278,7 +285,16 @@ export function createAiTimelineState(
     activeRunId: messages.find((message) => ['pending', 'running', 'cancelling'].includes(message.status) && message.run_id)?.run_id ?? null,
     gap: null,
     integrityError: null,
-    terminalMessageIds: new Set(messages.filter((message) => ['completed', 'failed', 'cancelled'].includes(message.status) && message.role === 'assistant' && message.run_id).map((message) => message.id)),
+    terminalMessageIds: new Set(
+      messages
+        .filter((message) => (
+          ['completed', 'failed', 'cancelled'].includes(message.status)
+          && message.role === 'assistant'
+          && message.run_id
+          && !hasPendingInteractionPart(message)
+        ))
+        .map((message) => message.id),
+    ),
   };
 }
 

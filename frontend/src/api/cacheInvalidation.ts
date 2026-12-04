@@ -513,10 +513,7 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.activityHighlights,
   ];
   if (conversationId) {
-    keys.unshift(
-      queryKeys.aiMessages(conversationId),
-      queryKeys.aiPendingApprovals(conversationId),
-    );
+    keys.unshift(queryKeys.aiMessages(conversationId));
   }
   await invalidateMany(queryClient, keys);
 }
@@ -541,7 +538,6 @@ const aiOperationScopeInvalidators: Record<AiCacheScope, AiOperationScopeInvalid
   family_memories: (queryClient) => invalidateAfterFamilyMemoriesChanged(queryClient),
   ai_conversation: (queryClient, conversationId) => invalidateMany(queryClient, [
     queryKeys.aiMessages(conversationId),
-    queryKeys.aiPendingApprovals(conversationId),
     queryKeys.aiConversations,
     queryKeys.aiQualityMetrics,
   ]),
@@ -567,7 +563,6 @@ export async function invalidateAfterAiMessageSent(queryClient: QueryClient, con
     queryKeys.aiConversations,
     queryKeys.aiQualityMetrics,
     queryKeys.aiMessages(conversationId),
-    queryKeys.aiPendingApprovals(conversationId),
   ]);
 }
 
