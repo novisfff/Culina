@@ -1388,6 +1388,7 @@ def test_m2_03_r2_consume_blank_default_unit_patch_guards_ai_blank_storage_and_f
         assert shop.unit == "盒"
 
         # 6. Search document orders primary_storage_location first ("冷冻" newer than earlier-expiring "冷藏")
+        now_utc = datetime.now(UTC)
         db.add(
             InventoryItem(
                 id="inv-search-older-cold",
@@ -1401,8 +1402,8 @@ def test_m2_03_r2_consume_blank_default_unit_patch_guards_ai_blank_storage_and_f
                 expiry_date=date.today() + timedelta(days=2),
                 storage_location="冷藏",
                 status=InventoryStatus.FRESH,
-                purchase_date=date(2026, 12, 1),
-                created_at=datetime(2026, 12, 1, 8, 0, tzinfo=UTC),
+                purchase_date=date.today() - timedelta(days=2),
+                created_at=now_utc - timedelta(days=2),
                 created_by=ids["user_id"],
                 updated_by=ids["user_id"],
             )
@@ -1420,8 +1421,8 @@ def test_m2_03_r2_consume_blank_default_unit_patch_guards_ai_blank_storage_and_f
                 expiry_date=date.today() + timedelta(days=30),
                 storage_location="冷冻",
                 status=InventoryStatus.FROZEN,
-                purchase_date=date(2026, 12, 3),
-                created_at=datetime(2026, 12, 3, 20, 0, tzinfo=UTC),
+                purchase_date=date.today(),
+                created_at=now_utc + timedelta(minutes=5),
                 created_by=ids["user_id"],
                 updated_by=ids["user_id"],
             )
