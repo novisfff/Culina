@@ -200,13 +200,15 @@ export function RecipeShoppingDialog(props: RecipeShoppingDialogProps) {
                       <strong>{item.ingredient_name}</strong>
                       <span>
                         {formatShoppingQuantity(item.quantity)} {item.unit} · {buildShoppingRequirementLabel(requirement)} ·{' '}
-                        {availability?.ready
-                          ? '已备齐'
-                          : availability?.shortageType === 'presence'
-                            ? '需要补充'
-                            : availability
-                              ? `缺少 ${formatShoppingQuantity(availability.missingQuantity)} ${availability.unit}`
-                              : '还没有库存信息'}
+                        {props.card.availabilityKnown === false
+                          ? '待确认库存'
+                          : availability?.ready
+                            ? '已备齐'
+                            : availability?.shortageType === 'presence'
+                              ? '需要补充'
+                              : availability
+                                ? `缺少 ${formatShoppingQuantity(availability.missingQuantity)} ${availability.unit}`
+                                : '还没有库存信息'}
                       </span>
                     </div>
                     <button

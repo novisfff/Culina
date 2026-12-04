@@ -220,6 +220,7 @@ export function buildCookingAssistantSubject(args: CookingAssistantSubjectArgs) 
       ingredients: recipe.ingredient_items.map((item) => {
         const availability = args.activeCookCard.ingredientAvailability.find((entry) => entry.item.id === item.id);
         const checked = args.cookSession.checkedIngredientIds.includes(item.id);
+        const availabilityKnown = args.activeCookCard.availabilityKnown ?? true;
         return {
           id: item.id,
           ingredientId: item.ingredient_id ?? null,
@@ -228,13 +229,17 @@ export function buildCookingAssistantSubject(args: CookingAssistantSubjectArgs) 
           unit: item.unit,
           note: item.note,
           checked,
-          ready: availability?.ready ?? null,
-          missingQuantity: availability?.missingQuantity ?? null,
-          availabilityText: availability
-            ? availability.ready
-              ? '已备齐'
-              : `缺少 ${availability.missingQuantity} ${availability.unit}`
-            : '',
+          ready: availabilityKnown ? (availability?.ready ?? null) : null,
+          missingQuantity: availabilityKnown ? (availability?.missingQuantity ?? null) : null,
+          availabilityText: !availabilityKnown
+            ? '库存待确认'
+            : availability
+              ? availability.ready
+                ? '已备齐'
+                : availability.shortageType === 'presence'
+                  ? '需补充'
+                  : `缺少 ${availability.missingQuantity} ${availability.unit}`
+              : '',
         };
       }),
       shortages: (args.cookPreview?.shortages ?? args.activeCookCard.shortages).map((item) => {
