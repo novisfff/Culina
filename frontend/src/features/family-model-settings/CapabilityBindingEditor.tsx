@@ -83,15 +83,17 @@ function summarizePersistedReasoningProfile(profile: FamilyModelLlmReasoningProf
   }
   const labels: string[] = [];
   for (const effort of [profile.fast_effort, profile.standard_effort, profile.deep_effort]) {
+    if (!effort) continue;
     const label = formatEffortLabel(effort);
     if (!labels.length || labels[labels.length - 1] !== label) {
       labels.push(label);
     }
   }
+  const tierSummary = labels.length > 0 ? labels.join(' / ') : '默认';
   const suffix = profile.returns_reasoning_text
     ? '支持展示思考过程'
     : '未返回可读思考文本，仅显示思考状态';
-  return `已探测思考档位：${labels.join(' / ')}（${suffix}）。`;
+  return `已探测思考档位：${tierSummary}（${suffix}）。`;
 }
 
 function llmCardHeading(variantKey: 'primary' | 'fast' | 'fallback'): string {

@@ -1394,8 +1394,11 @@ export function AiWorkspace({
       await queryClient.cancelQueries({ queryKey: queryKeys.aiConversations });
     },
     onSuccess: (updated) => {
-      queryClient.setQueryData<AiConversation[]>(queryKeys.aiConversations, (items = []) =>
-        items.map((item) => (item.id === updated.id ? updated : item)));
+      queryClient.setQueryData<AiConversation[]>(queryKeys.aiConversations, (items = []) => (
+        items.some((item) => item.id === updated.id)
+          ? items.map((item) => (item.id === updated.id ? updated : item))
+          : [updated, ...items]
+      ));
       clearThinkingTierScope(updated.id);
     },
     onError: (error, variables) => {

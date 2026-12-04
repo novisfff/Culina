@@ -1743,3 +1743,52 @@ it('toggles supports_reasoning_effort, renders persisted reasoning profile summa
   await user.type(modelCombo, 'gpt-6-mini');
   expect(within(primaryCard).getByText(/尚未探测思考档位；请点击右侧“测试功能”自动识别并保存/)).toBeVisible();
 });
+
+it('omits unset fast_effort instead of displaying phantom 默认 in persisted reasoning profile summary', () => {
+  const baseDraft = createEmptyFamilyModelDraft();
+  const draftWithNoFast: FamilyModelSettingsDraft = {
+    ...baseDraft,
+    bindings: baseDraft.bindings.map((binding) => (
+      binding.capability === 'llm' && binding.variant_key === 'primary'
+        ? {
+          ...binding,
+          enabled: true,
+          provider_profile_id: profile.id,
+          requested_model: 'qwen-reasoning-nofast',
+          supports_reasoning_effort: true,
+          reasoning_profile: {
+            target_fingerprint: 'b'.repeat(64),
+            supported: true,
+            protocol_flavor: 'dashscope_hybrid',
+            fast_effort: null,
+            standard_effort: 'medium',
+            deep_effort: 'high',
+            supports_summary: false,
+            returns_reasoning_text: true,
+            probed_at: '2026-12-04T02:00:00Z',
+          },
+        }
+        : binding
+    )),
+  };
+  render(
+    <CapabilityBindingEditor
+      draft={draftWithNoFast}
+      profiles={[profile]}
+      busy={false}
+      onDraftChange={vi.fn()}
+      onDiscoverModels={vi.fn().mockResolvedValue({
+        status: 'reachable',
+        detail: null,
+        checked_at: '2026-12-04T02:00:00Z',
+        latency_ms: 10,
+        profile_version_number: 1,
+        models: ['qwen-reasoning-nofast'],
+      })}
+      onTestCapability={vi.fn()}
+    />,
+  );
+  const primaryCard = screen.getByRole('button', { name: '对话与图片理解 · 主用' }).closest('article') as HTMLElement;
+  expect(within(primaryCard).getByText(/已探测思考档位：medium \/ high（支持展示思考过程）/)).toBeVisible();
+  expect(within(primaryCard).queryByText(/默认 \/ medium/)).not.toBeInTheDocument();
+});
