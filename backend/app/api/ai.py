@@ -4,7 +4,7 @@ import asyncio
 import logging
 from time import monotonic
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
@@ -56,6 +56,7 @@ from app.schemas.ai import (
     AIRunLLMExchangeDTO,
     AIRunLLMExchangeResponse,
     AIRunCancellationResponse,
+    AIRunRetryRequest,
     AIRunSteerRequest,
     AIRunSteerResponse,
     AIStatusResponse,
@@ -1419,6 +1420,160 @@ def retry_ai_run(
         db,
         family_id=membership.family_id,
         payload=project_ai_chat_response(result, capabilities),
+    )
+
+
+@router.post("/api/ai/runs/{run_id}/retry/stream")
+def stream_retry_ai_run(
+    run_id: str,
+    payload: AIRunRetryRequest | None = Body(default=None),
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+    capabilities: DraftContractCapabilities = Depends(get_ai_draft_contract_capabilities),
+) -> StreamingResponse:
+    user, membership = auth
+    family_id = membership.family_id
+    user_id = user.id
+    service = AIApplicationService(db)
+    try:
+        mode, prepared = service.prepare_retry_run(
+            family_id=family_id,
+            user_id=user_id,
+            run_id=run_id,
+        )
+    except ClientContractUpgradeRequired as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.to_detail()) from exc
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AIConflictError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if mode == "draft_replay":
+        commit_session(db)
+    else:
+        # Release any FOR UPDATE row lock held during draft recovery inspection
+        # before entering the streaming chat lifecycle.
+        db.rollback()
+
+    def encode(event: str, data: dict) -> str:
+        encoded = jsonable_encoder(data)
+        event_id = None
+        if isinstance(encoded, dict):
+            nested = encoded.get("timeline_event") if isinstance(encoded.get("timeline_event"), dict) else None
+            event_id = encoded.get("event_id") or (nested or {}).get("event_id")
+        prefix = f"id: {event_id}\n" if isinstance(event_id, str) and event_id else ""
+        return f"{prefix}event: {event}\ndata: {json.dumps(encoded, ensure_ascii=False)}\n\n"
+
+    db_bind = db.get_bind()
+    client_run_id = payload.client_run_id if payload else None
+    thinking_tier = payload.thinking_tier if payload else None
+
+    def generate():
+        try:
+            if mode == "draft_replay":
+                projected_event, projected_data = project_ai_sse_event(
+                    "response",
+                    prepared,
+                    viewer_capabilities=capabilities,
+                )
+                yield encode(
+                    projected_event,
+                    rehydrate_media_access_ephemeral(db_bind, family_id=family_id, payload=projected_data),
+                )
+                return
+
+            stream_service = AIApplicationService(db)
+            for event, data in stream_service.stream_chat(
+                family_id=family_id,
+                user_id=user_id,
+                message=prepared["message"],
+                conversation_id=prepared["conversation_id"],
+                client_message_id=prepared["client_message_id"],
+                client_run_id=client_run_id,
+                quick_task=prepared["quick_task"],
+                subject=prepared["subject"],
+                thinking_tier=thinking_tier,
+                generation_contracts=capabilities.values,
+                emit_timeline_prelude=True,
+            ):
+                if event == "response" and db.in_transaction():
+                    commit_session(db)
+                projected_event, projected_data = project_ai_sse_event(
+                    event,
+                    data,
+                    viewer_capabilities=capabilities,
+                )
+                yield encode(
+                    projected_event,
+                    rehydrate_media_access_ephemeral(db_bind, family_id=family_id, payload=projected_data),
+                )
+        except ClientContractUpgradeRequired as exc:
+            db.rollback()
+            yield encode("error", {"detail": exc.to_detail(), "status": 409})
+            return
+        except AIConflictError as exc:
+            db.rollback()
+            logger.warning(
+                "AI stream retry request rejected status=409 family_id=%s user_id=%s source_run_id=%s client_run_id=%s error=%s",
+                family_id,
+                user_id,
+                run_id,
+                client_run_id,
+                exc,
+            )
+            yield encode("error", {"detail": str(exc), "status": 409})
+            return
+        except ValueError as exc:
+            db.rollback()
+            logger.warning(
+                "AI stream retry request rejected status=409 family_id=%s user_id=%s source_run_id=%s client_run_id=%s error=%s",
+                family_id,
+                user_id,
+                run_id,
+                client_run_id,
+                exc,
+            )
+            yield encode("error", {"detail": str(exc), "status": 409})
+            return
+        except LookupError as exc:
+            db.rollback()
+            logger.warning(
+                "AI stream retry request rejected status=404 family_id=%s user_id=%s source_run_id=%s client_run_id=%s error=%s",
+                family_id,
+                user_id,
+                run_id,
+                client_run_id,
+                exc,
+            )
+            yield encode("error", {"detail": str(exc), "status": 404})
+            return
+        except Exception:
+            db.rollback()
+            logger.exception(
+                "AI stream retry request failed family_id=%s user_id=%s source_run_id=%s client_run_id=%s",
+                family_id,
+                user_id,
+                run_id,
+                client_run_id,
+            )
+            yield encode("error", {"detail": "AI 服务暂时不可用，请稍后重试。", "status": 500})
+            return
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+            "Vary": AI_DRAFT_CONTRACTS_HEADER,
+        },
     )
 
 
