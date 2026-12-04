@@ -703,10 +703,15 @@
   }
 
   .home-compact-days.is-mobile-grid .home-compact-day-status {
-    min-height: 6px;
-    gap: 0;
-    font-size: 0;
-    line-height: 0;
+    min-height: 16px;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.1;
+  }
+
+  .home-compact-days.is-mobile-grid .home-compact-day-status > span {
+    white-space: nowrap;
   }
 
   .home-compact-day-toggle {

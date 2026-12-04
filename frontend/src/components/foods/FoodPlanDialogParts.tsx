@@ -58,7 +58,6 @@ export function FoodPlanSelectedHero(props: {
       <button className="recipe-plan-change-food" type="button" onClick={props.onClear} disabled={props.disabled}>
         修改
       </button>
-      <FoodUiIcon name="cloche" className="recipe-plan-selected-ornament" />
     </div>
   );
 }

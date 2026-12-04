@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
 import { DashboardIcon, ShellIcon } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
-import { Avatar, StatusBadge } from '../../components/ui-kit';
+import { Avatar, MobileWorkspaceTopbar, StatusBadge } from '../../components/ui-kit';
 import { formatDateTime } from '../../lib/ui';
 import { familyActivityIconName } from './FamilyActivityViewerModel';
 import type { FamilyOverlayMode, FamilyStatCard } from './FamilySettings';
@@ -35,20 +35,7 @@ export function FamilyMobileView(props: {
   const showModelUsageEntry = props.showModelUsageEntry ?? true;
   return (
     <section className="mobile-family-page" aria-label="家庭">
-      <div className="mobile-family-topbar">
-        <div className="mobile-family-brand">
-          <span className="mobile-family-logo">
-            <ShellIcon name="logo" />
-          </span>
-          <span>
-            <strong>Culina</strong>
-            <small>家庭厨房工作台</small>
-          </span>
-        </div>
-        <div className="mobile-family-top-actions">
-          {props.notificationCenter}
-        </div>
-      </div>
+      <MobileWorkspaceTopbar className="mobile-family-topbar" actions={props.notificationCenter} />
 
       <header className="mobile-family-hero">
         <div className="mobile-family-cover">
@@ -143,6 +130,7 @@ export function FamilyMobileView(props: {
                   ? '查看本周期费用与使用明细'
                   : '查看个人模型费用与使用明细'}
               </small>
+              <i className="mobile-family-entry-chevron" aria-hidden="true"><DashboardIcon name="chevron" /></i>
             </button>
           ) : null}
           {props.isOwner ? (
@@ -154,6 +142,7 @@ export function FamilyMobileView(props: {
               <span aria-hidden="true"><DashboardIcon name="ai-service" /></span>
               <strong>AI 服务</strong>
               <small>管理家庭的模型服务、密钥、功能与价格</small>
+              <i className="mobile-family-entry-chevron" aria-hidden="true"><DashboardIcon name="chevron" /></i>
             </button>
           ) : null}
         </section>
@@ -171,6 +160,7 @@ export function FamilyMobileView(props: {
           <span aria-hidden="true"><DashboardIcon name="list" /></span>
           <strong>管理厨具、习惯与临时约束</strong>
           <small>支持按条选择「仅我可见」或「共享给全家」</small>
+          <i className="mobile-family-entry-chevron" aria-hidden="true"><DashboardIcon name="chevron" /></i>
         </button>
       </section>
 
@@ -266,7 +256,7 @@ export function FamilyMobileView(props: {
             ))}
           </div>
         ) : props.activityPhase === 'error' ? (
-          <div className="mobile-family-empty">
+          <div className="mobile-family-empty" role="alert">
             <strong>家庭活动暂时加载失败</strong>
             <span>稍后重试即可继续查看协作动态。</span>
             {props.onActivityRetry && (
@@ -306,24 +296,11 @@ export function FamilyMobileView(props: {
         )}
       </section>
 
-      <section className="mobile-family-panel">
-        <div className="mobile-family-section-head">
-          <h2>{props.isOwner ? '协作邀请' : '协作权限'}</h2>
-        </div>
-        {props.isOwner ? (
-          <div className="mobile-family-action-list">
-            <button type="button" onClick={() => props.onOverlayChange('invite')}>
-              <span><DashboardIcon name="link" /></span>
-              <strong>邀请成员</strong>
-              <small>为家人创建账号并加入厨房协作</small>
-            </button>
-            <button type="button" onClick={() => props.onOverlayChange('family')}>
-              <span><DashboardIcon name="edit" /></span>
-              <strong>编辑家庭信息</strong>
-              <small>编辑家庭名称、位置、口号和头像</small>
-            </button>
+      {!props.isOwner ? (
+        <section className="mobile-family-panel">
+          <div className="mobile-family-section-head">
+            <h2>协作权限</h2>
           </div>
-        ) : (
           <div className="mobile-family-action-list">
             <button type="button" onClick={() => props.onNavigate({ workspace: 'ingredients' })}>
               <span><DashboardIcon name="check" /></span>
@@ -338,8 +315,8 @@ export function FamilyMobileView(props: {
               </article>
             )}
           </div>
-        )}
-      </section>
+        </section>
+      ) : null}
     </section>
   );
 }

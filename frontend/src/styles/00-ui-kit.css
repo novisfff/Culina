@@ -591,8 +591,11 @@
 
 .ui-date-range-picker-head > button,
 .ui-date-range-picker-month-head > button {
+  display: inline-grid;
+  place-items: center;
   width: var(--tap-min);
   height: var(--tap-min);
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1172,18 +1175,10 @@
   border-color: var(--accent);
 }
 
-.image-composer-actions .ghost-button.ai-action:hover:not(:disabled) svg {
-  transform: rotate(15deg) scale(1.15);
-}
-
 .image-composer-actions .ghost-button:not(.ai-action):hover:not(:disabled) {
   background: var(--bg);
   border-color: rgba(92, 67, 48, 0.28);
   color: var(--text);
-}
-
-.image-composer-actions .ghost-button:not(.ai-action):hover:not(:disabled) svg {
-  transform: scale(1.1);
 }
 
 .image-composer-actions .ghost-button:disabled,
@@ -3001,4 +2996,134 @@
   .paged-list-load-more {
     min-height: var(--control-height-touch);
   }
+}
+
+/* Shared MobileWorkspaceTopbar primitive */
+.ui-mobile-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--control-height-touch);
+  padding: var(--space-1) 0;
+}
+
+.ui-mobile-topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  color: var(--text);
+}
+
+.ui-mobile-topbar-brand-button {
+  min-height: var(--tap-min);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ui-mobile-topbar-logo {
+  width: 36px;
+  height: 36px;
+  font-size: 36px;
+  line-height: 1;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.ui-mobile-topbar-logo img,
+.ui-mobile-topbar-logo svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.ui-mobile-topbar-copy {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.ui-mobile-topbar-copy strong {
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.ui-mobile-topbar-copy small {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  line-height: 1.25;
+}
+
+.ui-mobile-topbar-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* Shared InlineBanner primitive */
+.ui-inline-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.ui-inline-banner-info {
+  border-color: var(--info-line);
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.ui-inline-banner-warning {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--text);
+}
+
+.ui-inline-banner-danger {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ui-inline-banner-success {
+  border-color: var(--success-line);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.ui-inline-banner-body {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.ui-inline-banner-action {
+  flex-shrink: 0;
+}
+
+.ui-date-range-picker-head > button svg,
+.ui-date-range-picker-month-head > button svg {
+  width: 18px;
+  height: 18px;
+  display: block;
 }

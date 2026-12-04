@@ -403,6 +403,9 @@ export function FamilySettings(props: FamilySettingsProps) {
                       : '查看个人模型费用与使用明细'}
                   </small>
                 </span>
+                <span className="family-model-usage-entry-chevron" aria-hidden="true">
+                  <DashboardIcon name="chevron" />
+                </span>
               </button>
             ) : null}
             {props.isOwner ? (
@@ -417,6 +420,9 @@ export function FamilySettings(props: FamilySettingsProps) {
                 <span className="family-model-usage-entry-copy">
                   <strong>AI 服务</strong>
                   <small>管理家庭的模型服务、密钥、功能与价格</small>
+                </span>
+                <span className="family-model-usage-entry-chevron" aria-hidden="true">
+                  <DashboardIcon name="chevron" />
                 </span>
               </button>
             ) : null}

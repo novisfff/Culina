@@ -83,7 +83,7 @@
     min-height: var(--control-height-touch);
     padding: 0 var(--space-5);
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-sm);
     background: var(--brand-button-bg);
     color: #ffffff;
     box-shadow: var(--brand-button-shadow);

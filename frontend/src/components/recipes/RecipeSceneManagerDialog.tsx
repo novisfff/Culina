@@ -1,8 +1,8 @@
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { resolveAssetUrl } from '../../lib/assets';
 import type { ImageGenerationUiState } from '../../hooks/useImageComposer';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton, FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
+import { ActionButton, ConfirmDialog, FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { RecipeUiIcon } from './RecipeWorkspaceCards';
 import type { ManagedRecipeScene, RecipeSceneCard, RecipeSceneFormMode } from './RecipeWorkspaceModel';
 
@@ -27,7 +27,10 @@ type RecipeSceneManagerDialogProps = {
 };
 
 export function RecipeSceneManagerDialog(props: RecipeSceneManagerDialogProps) {
+  const [pendingDeleteScene, setPendingDeleteScene] = useState<string | null>(null);
+
   return (
+    <>
     <WorkspaceOverlayFrame onClose={props.onClose}>
       <WorkspaceModal
         title="场景管理"
@@ -142,10 +145,18 @@ export function RecipeSceneManagerDialog(props: RecipeSceneManagerDialogProps) {
                     <span>{scene.description || `${scene.count} 个菜谱`}</span>
                   </div>
                   <div className="recipe-scene-row-actions">
-                    <button type="button" onClick={() => props.onOpenEditForm(scene)}>
+                    <ActionButton tone="secondary" size="compact" type="button" onClick={() => props.onOpenEditForm(scene)}>
                       编辑
-                    </button>
-                    <button type="button" onClick={() => props.onDeleteScene(scene.name)} disabled={props.isUpdatingScene}>删除</button>
+                    </ActionButton>
+                    <ActionButton
+                      tone="danger-soft"
+                      size="compact"
+                      type="button"
+                      onClick={() => setPendingDeleteScene(scene.name)}
+                      disabled={props.isUpdatingScene}
+                    >
+                      删除
+                    </ActionButton>
                   </div>
                 </article>
               ))
@@ -166,5 +177,21 @@ export function RecipeSceneManagerDialog(props: RecipeSceneManagerDialogProps) {
         </div>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>
+    <ConfirmDialog
+      open={Boolean(pendingDeleteScene)}
+      title={pendingDeleteScene ? `删除场景「${pendingDeleteScene}」？` : '删除场景？'}
+      description="删除后会隐藏该场景标签，已有菜谱内容不会被删除，可随时在下方恢复。"
+      confirmLabel="确认删除"
+      cancelLabel="保留"
+      tone="danger"
+      isSubmitting={Boolean(props.isUpdatingScene)}
+      onConfirm={() => {
+        if (!pendingDeleteScene) return;
+        props.onDeleteScene(pendingDeleteScene);
+        setPendingDeleteScene(null);
+      }}
+      onCancel={() => setPendingDeleteScene(null)}
+    />
+    </>
   );
 }

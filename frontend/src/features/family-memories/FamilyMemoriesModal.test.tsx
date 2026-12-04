@@ -175,6 +175,26 @@ describe('FamilyMemoriesModal', () => {
       expect(screen.getByDisplayValue('家里最新换了蒸烤一体机')).toBeInTheDocument();
     });
   });
+
+  it('omits the category pill when a memory has an unmapped category', async () => {
+    vi.mocked(api.getFamilyMemories).mockResolvedValue({
+      items: [
+        {
+          ...SHARED_MEMORY,
+          id: 'family_memory-unknown-cat',
+          category: 'unmapped_custom_category' as FamilyMemory['category'],
+          content: '周末偏爱少油清淡菜',
+        },
+      ],
+      total: 1,
+    });
+
+    renderWithQueryClient(<FamilyMemoriesModal open familyId="family-1" onClose={() => undefined} />);
+    expect(await screen.findByText('周末偏爱少油清淡菜')).toBeInTheDocument();
+    const badges = Array.from(document.querySelectorAll('.family-memories-item-meta > *'));
+    expect(badges.every((badge) => (badge.textContent ?? '').trim().length > 0)).toBe(true);
+    expect(badges).toHaveLength(1);
+  });
 });
 
 describe('AiFamilyMemoryDraftView', () => {

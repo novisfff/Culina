@@ -7,6 +7,7 @@ import type {
 } from '../../api/types/inventory';
 import {
   ActionButton,
+  DatePickerField,
   DropdownSelect,
   FormActions,
   MobileActionBar,
@@ -783,44 +784,45 @@ function ExactBatchEditor(props: {
                 {detailExpanded ? '收起详情' : '修改详情'}
               </ActionButton>
               {detailExpanded ? <div className="inventory-reconciliation-batch-fields">
-                <label className="inventory-maintenance-date-field">
+                <div className="inventory-maintenance-date-field">
                   <span>购买日期</span>
-                  <input
-                    type="date"
+                  <DatePickerField
+                    ariaLabel="购买日期"
                     value={update.purchaseDate}
                     disabled={props.busy}
-                    data-field-key={`${targetKey}:batch:${batch.inventory_item_id}:purchaseDate`}
-                    onChange={(event) => {
+                    triggerFieldKey={`${targetKey}:batch:${batch.inventory_item_id}:purchaseDate`}
+                    onChange={(purchaseDate) => {
                       ensureAdjustIntent(
                         updates.map((entry) =>
                           entry.inventoryItemId === batch.inventory_item_id
-                            ? { ...entry, purchaseDate: event.target.value }
+                            ? { ...entry, purchaseDate }
                             : entry,
                         ),
                         creates,
                       );
                     }}
                   />
-                </label>
-                <label className="inventory-maintenance-date-field">
+                </div>
+                <div className="inventory-maintenance-date-field">
                   <span>到期日</span>
-                  <input
-                    type="date"
+                  <DatePickerField
+                    ariaLabel="到期日"
+                    allowClear
                     value={update.expiryDate ?? ''}
                     disabled={props.busy}
-                    data-field-key={`${targetKey}:batch:${batch.inventory_item_id}:expiryDate`}
-                    onChange={(event) => {
+                    triggerFieldKey={`${targetKey}:batch:${batch.inventory_item_id}:expiryDate`}
+                    onChange={(expiryDate) => {
                       ensureAdjustIntent(
                         updates.map((entry) =>
                           entry.inventoryItemId === batch.inventory_item_id
-                            ? { ...entry, expiryDate: event.target.value || null }
+                            ? { ...entry, expiryDate: expiryDate || null }
                             : entry,
                         ),
                         creates,
                       );
                     }}
                   />
-                </label>
+                </div>
                 <label className="inventory-maintenance-date-field">
                   <span>存放位置</span>
                   <input
@@ -892,44 +894,45 @@ function ExactBatchEditor(props: {
             className="inventory-maintenance-quantity"
           />
           <div className="inventory-reconciliation-batch-fields">
-            <label className="inventory-maintenance-date-field">
+            <div className="inventory-maintenance-date-field">
               <span>购买日期</span>
-              <input
-                type="date"
+              <DatePickerField
+                ariaLabel="新增库存购买日期"
                 value={create.purchaseDate}
                 disabled={props.busy}
-                data-field-key={`${targetKey}:create:${create.clientLineId}:purchaseDate`}
-                onChange={(event) => {
+                triggerFieldKey={`${targetKey}:create:${create.clientLineId}:purchaseDate`}
+                onChange={(purchaseDate) => {
                   ensureAdjustIntent(
                     updates,
                     creates.map((entry) =>
                       entry.clientLineId === create.clientLineId
-                        ? { ...entry, purchaseDate: event.target.value }
+                        ? { ...entry, purchaseDate }
                         : entry,
                     ),
                   );
                 }}
               />
-            </label>
-            <label className="inventory-maintenance-date-field">
+            </div>
+            <div className="inventory-maintenance-date-field">
               <span>到期日</span>
-              <input
-                type="date"
+              <DatePickerField
+                ariaLabel="新增库存到期日"
+                allowClear
                 value={create.expiryDate ?? ''}
                 disabled={props.busy}
-                data-field-key={`${targetKey}:create:${create.clientLineId}:expiryDate`}
-                onChange={(event) => {
+                triggerFieldKey={`${targetKey}:create:${create.clientLineId}:expiryDate`}
+                onChange={(expiryDate) => {
                   ensureAdjustIntent(
                     updates,
                     creates.map((entry) =>
                       entry.clientLineId === create.clientLineId
-                        ? { ...entry, expiryDate: event.target.value || null }
+                        ? { ...entry, expiryDate: expiryDate || null }
                         : entry,
                     ),
                   );
                 }}
               />
-            </label>
+            </div>
             <label className="inventory-maintenance-date-field">
               <span>存放位置</span>
               <input
@@ -1066,19 +1069,20 @@ function PresenceGroupActions(props: {
               }}
             />
           </label>
-          <label className="inventory-maintenance-date-field">
+          <div className="inventory-maintenance-date-field">
             <span>到期日（可选）</span>
-            <input
-              type="date"
+            <DatePickerField
+              ariaLabel="到期日"
+              allowClear
               value={props.intent?.expiryDate ?? props.group.state.expiry_date ?? ''}
               disabled={props.busy}
-              data-field-key={`${targetKey}:expiryDate`}
-              onChange={(event) => {
+              triggerFieldKey={`${targetKey}:expiryDate`}
+              onChange={(expiryDate) => {
                 props.onSetIntent(
                   buildPresenceIntent({
                     group: props.group,
                     availabilityLevel: selectedLevel,
-                    expiryDate: event.target.value || null,
+                    expiryDate: expiryDate || null,
                     storageLocation: props.intent?.storageLocation,
                     purchaseDate: props.intent?.purchaseDate,
                     notes: props.intent?.notes,
@@ -1086,7 +1090,7 @@ function PresenceGroupActions(props: {
                 );
               }}
             />
-          </label>
+          </div>
         </div>
       ) : null}
       {props.group.pending_shopping_item_id ? (
@@ -1198,16 +1202,17 @@ function FoodGroupActions(props: {
               onChange={setStorageLocation}
             />
           </label>
-          <label className="inventory-maintenance-date-field">
+          <div className="inventory-maintenance-date-field">
             <span>到期日（可选）</span>
-            <input
-              type="date"
+            <DatePickerField
+              ariaLabel="成品到期日"
+              allowClear
               value={expiryDate}
               disabled={props.busy}
-              data-field-key={`${targetKey}:expiryDate`}
-              onChange={(event) => setExpiryDate(event.target.value)}
+              triggerFieldKey={`${targetKey}:expiryDate`}
+              onChange={setExpiryDate}
             />
-          </label>
+          </div>
         </div>
         {[qtyError, unitError, storageError]
           .filter((error): error is ReconciliationFieldError => error !== null)

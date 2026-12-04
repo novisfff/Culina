@@ -66,7 +66,7 @@ export function buildFamilyStatCards(input: {
         : (input.currentUserRecentLogs ?? '暂无'),
       unit: input.isOwner || input.currentUserRecentLogs !== null ? (input.isOwner ? '项' : '次') : '',
       detail: input.isOwner ? '等待家人确认' : '今日参与协作',
-      icon: input.isOwner ? 'mail' : 'edit',
+      icon: input.isOwner ? 'cart' : 'edit',
       tone: 'orange',
     },
     {

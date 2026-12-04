@@ -158,7 +158,7 @@ describe('MealLogWorkspace overlay reuse', () => {
       /\.mobile-log-hero \{[^}]*display: flex;[^}]*align-items: center;[^}]*justify-content: space-between;/s,
     );
     expect(styles).toMatch(
-      /\.mobile-log-primary-cta \{[^}]*min-height: var\(--control-height-touch\);[^}]*border-radius: var\(--radius-pill\);/s,
+      /\.mobile-log-primary-cta \{[^}]*min-height: var\(--control-height-touch\);[^}]*border-radius: var\(--radius-sm\);/s,
     );
     expect(styles).toContain('.mobile-log-top-actions .mobile-log-home-button');
   });

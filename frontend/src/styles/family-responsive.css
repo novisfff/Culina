@@ -137,15 +137,15 @@
     position: relative;
     isolation: isolate;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
-    gap: 18px;
+    grid-template-rows: auto auto;
+    gap: var(--space-4);
     overflow: hidden;
-    min-height: 392px;
-    padding: 24px 20px 20px;
-    border: 1px solid rgba(231, 213, 199, 0.82);
-    border-radius: 28px;
-    background: #fff9f2;
-    box-shadow: 0 18px 42px rgba(75, 52, 34, 0.085);
+    min-height: 212px;
+    padding: var(--space-5);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    box-shadow: var(--shadow-sm);
   }
 
   .mobile-family-cover {
@@ -246,13 +246,13 @@
 
   .mobile-family-actions {
     align-self: end;
-    gap: 10px;
-    padding: 10px;
-    border: 1px solid rgba(226, 205, 189, 0.66);
-    border-radius: 24px;
-    background: rgba(255, 252, 248, 0.78);
-    box-shadow: 0 16px 32px rgba(87, 57, 38, 0.08);
-    backdrop-filter: blur(14px);
+    gap: var(--space-3);
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
   }
 
   .mobile-family-actions > button,

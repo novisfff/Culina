@@ -6,6 +6,7 @@ import {
   ActionButton,
   Badge,
   ComboboxField,
+  DatePickerField,
   FormActions,
   ImageComposer,
   OptionChipGroup,
@@ -781,36 +782,36 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                       <option value="expiring">临期</option>
                     </select>
                   </label>
-                  <label>
+                  <div className="ingredients-editor-date-field">
                     <span>采购日</span>
-                    <input
-                      className="text-input"
-                      type="date"
+                    <DatePickerField
+                      ariaLabel="采购日"
+                      allowClear
                       value={presence.purchase_date || ''}
                       disabled={transitionBusy}
-                      onChange={(event) =>
+                      onChange={(purchaseDate) =>
                         props.onUpdatePresenceResolution?.({
-                          purchase_date: event.target.value || null,
+                          purchase_date: purchaseDate || null,
                           mark_inventory_confirmed: true,
                         })
                       }
                     />
-                  </label>
-                  <label>
+                  </div>
+                  <div className="ingredients-editor-date-field">
                     <span>到期日</span>
-                    <input
-                      className="text-input"
-                      type="date"
+                    <DatePickerField
+                      ariaLabel="到期日"
+                      allowClear
                       value={presence.expiry_date || ''}
                       disabled={transitionBusy}
-                      onChange={(event) =>
+                      onChange={(expiryDate) =>
                         props.onUpdatePresenceResolution?.({
-                          expiry_date: event.target.value || null,
+                          expiry_date: expiryDate || null,
                           mark_inventory_confirmed: true,
                         })
                       }
                     />
-                  </label>
+                  </div>
                 </div>
               ) : (
                 <div className="ingredients-create-rule-note">
@@ -887,20 +888,20 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                       <option value="expiring">临期</option>
                     </select>
                   </label>
-                  <label>
+                  <div className="ingredients-editor-date-field">
                     <span>采购日</span>
-                    <input
-                      className="text-input"
-                      type="date"
+                    <DatePickerField
+                      ariaLabel="采购日"
+                      allowClear
                       value={exact.purchase_date || ''}
                       disabled={transitionBusy}
-                      onChange={(event) =>
+                      onChange={(purchaseDate) =>
                         props.onUpdateExactResolution?.({
-                          purchase_date: event.target.value || null,
+                          purchase_date: purchaseDate || null,
                         })
                       }
                     />
-                  </label>
+                  </div>
                   <label>
                     <span>存放位置</span>
                     <input
@@ -914,20 +915,20 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                       }
                     />
                   </label>
-                  <label>
+                  <div className="ingredients-editor-date-field">
                     <span>到期日</span>
-                    <input
-                      className="text-input"
-                      type="date"
+                    <DatePickerField
+                      ariaLabel="到期日"
+                      allowClear
                       value={exact.expiry_date || ''}
                       disabled={transitionBusy}
-                      onChange={(event) =>
+                      onChange={(expiryDate) =>
                         props.onUpdateExactResolution?.({
-                          expiry_date: event.target.value || null,
+                          expiry_date: expiryDate || null,
                         })
                       }
                     />
-                  </label>
+                  </div>
                 </div>
               ) : (
                 <div className="ingredients-create-rule-note">

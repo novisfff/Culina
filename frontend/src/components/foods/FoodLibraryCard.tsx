@@ -57,10 +57,10 @@ export function buildFoodLibraryCardViewModel(
     normalizedType,
     defaultMealType: getDefaultMealType(food),
     status: getFoodStatus(food, usage, describeExpiry(food), recipes),
-    compactLabels: governanceIssueLabels.length > 0
+    compactLabels: (governanceIssueLabels.length > 0
       ? governanceIssueLabels
       : [...getFoodSceneTags(food), food.rating != null ? `${food.rating} 分` : null]
-          .filter((item): item is string => Boolean(item)),
+          .filter((item): item is string => Boolean(item))).slice(0, 2),
     primaryActionLabel: normalizedType === 'selfMade' && food.recipe_id
       ? '开始做'
       : getPrimaryFoodActionLabel(food),
@@ -155,7 +155,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
           ) : (
             <>
               <ActionButton
-                tone="secondary"
+                tone="soft"
                 size="compact"
                 className="food-card-primary-action"
                 type="button"

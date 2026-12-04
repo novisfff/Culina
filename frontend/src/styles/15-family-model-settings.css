@@ -20,8 +20,8 @@
   min-width: 0;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 256px minmax(0, 1fr);
-  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
   align-items: start;
 }
 
@@ -69,22 +69,6 @@
    Left Section Rail Navigation
    -------------------------------------------------------------------------- */
 
-.family-model-settings-section-rail {
-  position: sticky;
-  top: 0;
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-4);
-}
-
-.family-model-settings-rail-head {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-4) var(--space-4);
-  border-bottom: 1px dashed var(--line-soft);
-}
-
-.family-model-settings-rail-head span,
 .family-model-settings-page-head-tag,
 .family-model-settings-mobile-summary > p {
   margin: 0;
@@ -95,15 +79,26 @@
   line-height: 1.3;
 }
 
-.family-model-settings-rail-head strong {
-  color: var(--text);
-  font-size: var(--text-lg);
-  font-weight: 700;
-  line-height: 1.35;
+.family-model-settings-delete-checking {
+  padding: var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  color: var(--text-soft);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+}
+
+.family-model-settings-section-rail {
+  position: static;
+  display: block;
+  padding: var(--space-2);
 }
 
 .family-model-settings-rail-list {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
 }
 
@@ -111,17 +106,18 @@
 .family-model-settings-section-rail button {
   position: relative;
   min-width: 0;
-  min-height: 52px;
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  min-height: var(--control-height);
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background var(--motion-fast) ease,
@@ -2900,13 +2896,13 @@ input:checked + .family-model-settings-switch-track::after,
 
   .family-model-settings-section-rail {
     position: static;
-    grid-template-columns: 1fr;
-    gap: var(--space-3);
-    padding: var(--space-4);
+    padding: var(--space-2);
   }
 
   .family-model-settings-rail-list {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 
   .family-model-settings-rail-item-copy small {
@@ -3536,13 +3532,13 @@ input:checked + .family-model-settings-switch-track::after,
 
   .family-model-settings-section-rail {
     position: static;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
-    padding: var(--space-4);
+    padding: var(--space-2);
   }
 
   .family-model-settings-rail-list {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 
   .family-model-settings-rail-item-copy small {
@@ -3577,7 +3573,7 @@ input:checked + .family-model-settings-switch-track::after,
 
 @container family-model-settings-host (max-width: 680px) {
   .family-model-settings-rail-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
   }
 
   .family-model-settings-overview-primary {
