@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 
 CORS_EXPOSED_HEADERS = (
+    "ETag",
     "X-Total-Count",
     "X-Has-More",
     "X-Done-Total",

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { queryKeys } from '../../api/queryKeys';
 import { isApiError } from '../../api/request';
 import { invalidateAfterFoodPlanChanged, invalidateAfterFoodPlanCompleted, invalidateAfterFoodSceneChanged } from '../../api/cacheInvalidation';
 
@@ -12,12 +13,14 @@ export function useFoodPlanMutations() {
     }
   };
   const createFoodPlanItemMutation = useMutation({
+    mutationKey: queryKeys.foodPlanRoot,
     mutationFn: api.createFoodPlanItem,
     retry: false,
     onSuccess: refreshFoodPlan,
     onError: refreshOnConflict,
   });
   const updateFoodPlanItemMutation = useMutation({
+    mutationKey: queryKeys.foodPlanRoot,
     mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.updateFoodPlanItem>[1] }) =>
       api.updateFoodPlanItem(itemId, payload),
     retry: false,
@@ -25,6 +28,7 @@ export function useFoodPlanMutations() {
     onError: refreshOnConflict,
   });
   const deleteFoodPlanItemMutation = useMutation({
+    mutationKey: queryKeys.foodPlanRoot,
     mutationFn: ({ itemId, expectedRowVersion }: { itemId: string; expectedRowVersion: number }) =>
       api.deleteFoodPlanItem(itemId, expectedRowVersion),
     retry: false,
@@ -35,6 +39,7 @@ export function useFoodPlanMutations() {
   const updateFoodSceneMutation = useMutation({ mutationFn: ({ sceneId, payload }: { sceneId: string; payload: Parameters<typeof api.updateFoodScene>[1] }) => api.updateFoodScene(sceneId, payload), onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
   const deleteFoodSceneMutation = useMutation({ mutationFn: api.deleteFoodScene, onSuccess: async () => invalidateAfterFoodSceneChanged(queryClient) });
   const completeFoodPlanItemMutation = useMutation({
+    mutationKey: queryKeys.foodPlanRoot,
     mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.completeFoodPlanItem>[1] }) =>
       api.completeFoodPlanItem(itemId, payload),
     retry: false,

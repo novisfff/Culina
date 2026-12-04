@@ -6,8 +6,15 @@ from typing import Literal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
+from app.api.http_cache import (
+    apply_private_etag_headers,
+    build_not_modified_response,
+    build_weak_etag,
+    extract_if_none_match,
+    if_none_match_matches,
+)
 from app.core.deps import get_current_auth
 from app.db.session import get_db
 from app.db.transactions import commit_session
@@ -52,13 +59,14 @@ def _sort_timestamp_utc(value: datetime | None) -> datetime:
 
 @router.get("/api/shopping-list", response_model=list[ShoppingListItemOut])
 def list_shopping_items(
+    request: Request,
     response: Response,
     list_status: Literal["open", "done", "all"] = Query(default="all", alias="status"),
     done_limit: int = Query(default=50, ge=0, le=200),
     done_offset: int = Query(default=0, ge=0, le=100_000),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
-) -> list[dict]:
+) -> list[dict] | Response:
     _, membership = auth
     family_id = membership.family_id
 
@@ -117,11 +125,31 @@ def list_shopping_items(
         total_count = len(open_items) + done_total
         has_more = done_has_more
 
-    response.headers["X-Done-Total"] = str(done_total)
-    response.headers["X-Done-Has-More"] = "true" if done_has_more else "false"
-    response.headers["X-Total-Count"] = str(total_count)
-    response.headers["X-Has-More"] = "true" if has_more else "false"
-    return [serialize_shopping_item(item) for item in items]
+    pagination_headers = {
+        "X-Done-Total": str(done_total),
+        "X-Done-Has-More": "true" if done_has_more else "false",
+        "X-Total-Count": str(total_count),
+        "X-Has-More": "true" if has_more else "false",
+    }
+    serialized = [serialize_shopping_item(item) for item in items]
+    etag = build_weak_etag(
+        (
+            "shopping-list-v1",
+            family_id,
+            list_status,
+            done_limit,
+            done_offset,
+            pagination_headers,
+            serialized,
+        )
+    )
+    if if_none_match_matches(extract_if_none_match(request.headers), etag):
+        return build_not_modified_response(etag=etag, extra_headers=pagination_headers)
+
+    for header_name, header_value in pagination_headers.items():
+        response.headers[header_name] = header_value
+    apply_private_etag_headers(response, etag=etag)
+    return serialized
 
 
 @router.post("/api/shopping-list", response_model=ShoppingListItemOut, status_code=status.HTTP_201_CREATED)

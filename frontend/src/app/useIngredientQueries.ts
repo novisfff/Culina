@@ -1,12 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
 import { useFamilyIdScope } from '../auth/AuthContext';
 import { readShoppingPaginationMeta, type ShoppingPaginationMeta } from '../api/request';
 import type { ShoppingListItem } from '../api/types';
+import {
+  COLLABORATIVE_REFRESH_INTERVAL_MS,
+  useIsCollaborativeRefreshPaused,
+} from './collaborativeRefreshState';
 
 const DONE_SHOPPING_PAGE_SIZE = 50;
+
+export function buildShoppingBasePageFingerprint(args: {
+  isAuthenticated: boolean;
+  familyScope: string | null;
+  items: readonly ShoppingListItem[] | undefined;
+  meta: ShoppingPaginationMeta | undefined;
+}): string {
+  if (!args.isAuthenticated) {
+    return `signed-out:${args.familyScope ?? ''}`;
+  }
+  if (!args.items) {
+    return `empty:${args.familyScope ?? ''}`;
+  }
+  const metaPart = args.meta
+    ? `${args.meta.total}|${args.meta.hasMore ? 1 : 0}|${args.meta.doneTotal}|${args.meta.doneHasMore ? 1 : 0}`
+    : 'nometa';
+  const itemsPart = args.items
+    .map(
+      (item) =>
+        `${item.id}:${item.row_version ?? ''}:${item.done ? 1 : 0}:${item.updated_at ?? ''}:${item.title}:${item.quantity ?? ''}:${item.unit ?? ''}:${item.display_label ?? ''}:${item.reason ?? ''}`,
+    )
+    .join('\u001e');
+  return `ready:${args.familyScope ?? ''}|${metaPart}|${itemsPart}`;
+}
 
 export function useIngredientQueries(args: {
   isAuthenticated: boolean;
@@ -14,9 +42,28 @@ export function useIngredientQueries(args: {
   needsInventory: boolean;
   needsShopping: boolean;
   includeOperations: boolean;
+  collaborativeRefresh?: boolean;
   familyId?: string | null;
 }) {
   const familyScope = useFamilyIdScope(args.familyId);
+  const isShoppingRefreshPaused = useIsCollaborativeRefreshPaused('shopping');
+  const isShoppingMutating = useIsMutating({ mutationKey: queryKeys.shoppingList }) > 0;
+  const [extraDoneShoppingItems, setExtraDoneShoppingItems] = useState<ShoppingListItem[]>([]);
+  const [extraDoneShoppingMeta, setExtraDoneShoppingMeta] = useState<ShoppingPaginationMeta | null>(null);
+  const [nextDoneShoppingOffset, setNextDoneShoppingOffset] = useState<number | null>(null);
+  const [isLoadingMoreDoneShopping, setIsLoadingMoreDoneShopping] = useState(false);
+  const [loadMoreDoneShoppingError, setLoadMoreDoneShoppingError] = useState<string | null>(null);
+  const shoppingGenerationRef = useRef(0);
+  const loadingMoreDoneRef = useRef(false);
+
+  const shouldPollShopping =
+    args.isAuthenticated
+    && args.needsShopping
+    && Boolean(args.collaborativeRefresh)
+    && !isShoppingRefreshPaused
+    && !isShoppingMutating
+    && !isLoadingMoreDoneShopping;
+
   const ingredientsQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.ingredients),
     queryFn: () => api.getIngredients(),
@@ -37,6 +84,9 @@ export function useIngredientQueries(args: {
     queryFn: () => api.getShoppingList(),
     enabled: args.isAuthenticated && args.needsShopping,
     structuralSharing: false,
+    refetchInterval: shouldPollShopping ? COLLABORATIVE_REFRESH_INTERVAL_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: shouldPollShopping,
   });
   const inventoryOperationsQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventoryOperationList(20)),
@@ -44,15 +94,24 @@ export function useIngredientQueries(args: {
     enabled: args.isAuthenticated && args.includeOperations,
   });
 
-  const [extraDoneShoppingItems, setExtraDoneShoppingItems] = useState<ShoppingListItem[]>([]);
-  const [extraDoneShoppingMeta, setExtraDoneShoppingMeta] = useState<ShoppingPaginationMeta | null>(null);
-  const [nextDoneShoppingOffset, setNextDoneShoppingOffset] = useState<number | null>(null);
-  const [isLoadingMoreDoneShopping, setIsLoadingMoreDoneShopping] = useState(false);
-  const [loadMoreDoneShoppingError, setLoadMoreDoneShoppingError] = useState<string | null>(null);
-  const shoppingGenerationRef = useRef(0);
-  const loadingMoreDoneRef = useRef(false);
+  const baseShoppingMeta = readShoppingPaginationMeta(shoppingQuery.data);
+  const basePageFingerprint = useMemo(
+    () =>
+      buildShoppingBasePageFingerprint({
+        isAuthenticated: args.isAuthenticated,
+        familyScope,
+        items: shoppingQuery.data,
+        meta: baseShoppingMeta,
+      }),
+    [args.isAuthenticated, baseShoppingMeta, familyScope, shoppingQuery.data],
+  );
+  const lastFingerprintRef = useRef(basePageFingerprint);
 
   useEffect(() => {
+    if (lastFingerprintRef.current === basePageFingerprint) {
+      return;
+    }
+    lastFingerprintRef.current = basePageFingerprint;
     shoppingGenerationRef.current += 1;
     loadingMoreDoneRef.current = false;
     setExtraDoneShoppingItems([]);
@@ -60,10 +119,9 @@ export function useIngredientQueries(args: {
     setNextDoneShoppingOffset(null);
     setIsLoadingMoreDoneShopping(false);
     setLoadMoreDoneShoppingError(null);
-  }, [args.isAuthenticated, shoppingQuery.data, shoppingQuery.dataUpdatedAt]);
+  }, [basePageFingerprint]);
 
   const baseShoppingItems = shoppingQuery.data ?? [];
-  const baseShoppingMeta = readShoppingPaginationMeta(shoppingQuery.data);
   const baseDoneCount = useMemo(
     () => baseShoppingItems.filter((item) => item.done).length,
     [baseShoppingItems],

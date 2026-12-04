@@ -6,6 +6,7 @@ import type {
   UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
 import type { CompleteFoodPlanItemPayload, MealLog } from '../../api/types/meal';
+import { usePauseCollaborativeRefresh } from '../../app/collaborativeRefreshState';
 import type { FoodPlanNavigationRequest } from '../../app/useAppGlobalSearchNavigation';
 import type { NoticeState } from '../../hooks/useNotice';
 import { addDateKeyDays, todayKey } from '../../lib/date';
@@ -82,6 +83,10 @@ export function useFoodPlanState(input: {
   const activePlanDetailItem = planDetailItemId
     ? input.foodPlanItems.find((item) => item.id === planDetailItemId) ?? null
     : null;
+  usePauseCollaborativeRefresh(
+    'foodPlan',
+    isPlanDialogOpen || (isPlanDetailEditing && Boolean(activePlanDetailItem)),
+  );
   const activePlanDetailFood = activePlanDetailItem
     ? input.foods.find((food) => food.id === activePlanDetailItem.food_id) ?? null
     : null;

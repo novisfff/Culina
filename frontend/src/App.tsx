@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AppShell } from './app/AppShell';
 import { type PrimaryTabKey } from './app/appNavigationModel';
+import { usePauseCollaborativeRefresh } from './app/collaborativeRefreshState';
 import { useAppGlobalSearchNavigation } from './app/useAppGlobalSearchNavigation';
 import { useAppHomeHandlers } from './app/useAppHomeHandlers';
 import { useAppFamilyViewModel } from './app/useAppFamilyViewModel';
@@ -337,6 +338,10 @@ function App() {
     foods,
     createShopping: (payload) => createShoppingMutation.mutateAsync(payload as never),
   });
+  usePauseCollaborativeRefresh(
+    'shopping',
+    workspaceQueriesAuthenticated && (shoppingIntakeState.open || homeShoppingState.open),
+  );
   const openHomeIngredientShoppingDialog = useCallback(
     (ingredientId: string) => homeShoppingState.openForIngredient(ingredientId, showNotice),
     [homeShoppingState, showNotice],
@@ -502,6 +507,12 @@ function App() {
     selectedDashboardPlanDay,
     selectedDashboardPlanDateLabel,
   } = homeViewModel;
+  usePauseCollaborativeRefresh(
+    'foodPlan',
+    workspaceQueriesAuthenticated
+      && navigation.state.primaryTab === 'home'
+      && ((isHomePlanDetailEditing && Boolean(homePlanDetailItem)) || isHomePlanAddDialogOpen),
+  );
 
   const familyActivityQuery = {
     data: activityLogsQuery.data,

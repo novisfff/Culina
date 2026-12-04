@@ -2,11 +2,18 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.api.http_cache import (
+    apply_private_etag_headers,
+    build_not_modified_response,
+    build_weak_etag,
+    extract_if_none_match,
+    if_none_match_matches,
+)
 from app.core.deps import get_current_auth
 from app.core.enums import ActivityAction
 from app.core.utils import create_id
@@ -315,16 +322,19 @@ def delete_food_scene(
 
 @router.get("/api/food-plan", response_model=list[FoodPlanItemOut])
 def list_food_plan(
+    request: Request,
+    response: Response,
     date_from: date = Query(...),
     date_to: date = Query(...),
     q: str = Query(default="", max_length=100),
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
-) -> list[dict]:
+) -> list[dict] | Response:
     user, membership = auth
     query = q.strip()
     matching_ids: list[str] | None = None
     rank_by_id: dict[str, int] = {}
+    serialized: list[dict]
     if query:
         search_result = hybrid_search(
             db,
@@ -338,23 +348,53 @@ def list_food_plan(
         matching_ids = [item.entity_id for item in search_result.items if item.entity_type == "meal_plan"]
         rank_by_id = {item_id: index for index, item_id in enumerate(matching_ids)}
         if not matching_ids:
-            return []
-    items = list(
-        db.scalars(
-            select(FoodPlanItem)
-            .where(
-                FoodPlanItem.family_id == membership.family_id,
-                FoodPlanItem.plan_date >= date_from,
-                FoodPlanItem.plan_date <= date_to,
-                *((FoodPlanItem.id.in_(matching_ids),) if matching_ids is not None else ()),
+            serialized = []
+        else:
+            items = list(
+                db.scalars(
+                    select(FoodPlanItem)
+                    .where(
+                        FoodPlanItem.family_id == membership.family_id,
+                        FoodPlanItem.plan_date >= date_from,
+                        FoodPlanItem.plan_date <= date_to,
+                        FoodPlanItem.id.in_(matching_ids),
+                    )
+                    .options(selectinload(FoodPlanItem.food).selectinload(Food.recipe))
+                    .order_by(FoodPlanItem.plan_date.asc(), FoodPlanItem.meal_type.asc(), FoodPlanItem.created_at.asc())
+                )
             )
-            .options(selectinload(FoodPlanItem.food).selectinload(Food.recipe))
-            .order_by(FoodPlanItem.plan_date.asc(), FoodPlanItem.meal_type.asc(), FoodPlanItem.created_at.asc())
+            items.sort(key=lambda item: rank_by_id.get(item.id, len(rank_by_id)))
+            serialized = [serialize_food_plan_item(item) for item in items]
+    else:
+        items = list(
+            db.scalars(
+                select(FoodPlanItem)
+                .where(
+                    FoodPlanItem.family_id == membership.family_id,
+                    FoodPlanItem.plan_date >= date_from,
+                    FoodPlanItem.plan_date <= date_to,
+                )
+                .options(selectinload(FoodPlanItem.food).selectinload(Food.recipe))
+                .order_by(FoodPlanItem.plan_date.asc(), FoodPlanItem.meal_type.asc(), FoodPlanItem.created_at.asc())
+            )
+        )
+        serialized = [serialize_food_plan_item(item) for item in items]
+
+    etag = build_weak_etag(
+        (
+            "food-plan-v1",
+            membership.family_id,
+            date_from.isoformat(),
+            date_to.isoformat(),
+            query,
+            serialized,
         )
     )
-    if matching_ids is not None:
-        items.sort(key=lambda item: rank_by_id.get(item.id, len(rank_by_id)))
-    return [serialize_food_plan_item(item) for item in items]
+    if if_none_match_matches(extract_if_none_match(request.headers), etag):
+        return build_not_modified_response(etag=etag)
+
+    apply_private_etag_headers(response, etag=etag)
+    return serialized
 
 
 @router.get("/api/food-plan/{item_id}", response_model=FoodPlanItemOut)
