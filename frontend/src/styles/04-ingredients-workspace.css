@@ -6498,12 +6498,12 @@
     padding-block: 6px;
   }
 
-  .ingredients-inventory-overview-strip,
-  .ingredients-inventory-grid {
+  .ingredients-inventory-overview-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .ingredients-inventory-grid {
+    grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
     justify-content: stretch;
   }
 
@@ -7853,13 +7853,13 @@
 .ingredients-workspace .inventory-ingredient-card-actions .ingredient-work-card-action-button {
   min-height: 40px;
   border-radius: 12px;
-  font-size: var(--text-meta);
+  font-size: var(--text-sm);
   font-weight: 700;
-  padding: 0 10px;
+  padding: 0 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 /* Primary Card Button Semantic Styling (Option A + A1) */
