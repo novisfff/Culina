@@ -2844,4 +2844,88 @@ describe('AiWorkspace pending approval restore', () => {
     expect(steerNotice?.textContent).toContain('「不要放香菜」');
     rendered.unmount();
   });
+
+  it('clears queued steer feedback on a brand-new pending conversation when steer run_activity arrives with server conversation id', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    let emitTimeline: ((event: AiTimelineEvent) => void) | undefined;
+    let streamedRunId = 'agent_run-new-steer';
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      streamedRunId = payload.client_run_id ?? streamedRunId;
+      emitTimeline = handlers?.onTimelineEvent;
+      const serverConversationId = 'conversation-created-by-server';
+      const assistant = assistantMessageForRun(serverConversationId, streamedRunId, 'message-new-steer');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: serverConversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      return new Promise<AiChatResponse>(() => undefined);
+    });
+    vi.spyOn(api, 'steerAiRun').mockResolvedValue({
+      outcome: 'queued',
+      steer: { id: 'steer-new-1', content: '偏清淡' },
+      run: {
+        id: streamedRunId,
+        agent_key: 'meal_plan_agent',
+        intent: 'meal_plan',
+        status: 'running',
+        model: 'rules',
+        created_at: '2026-12-04T00:00:00Z',
+      },
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '安排今晚晚餐');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    changeInput(textarea, '偏清淡');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-composer-steer-note')?.textContent).toContain('补充指令已加入队列');
+
+    await act(async () => {
+      emitTimeline?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'part-new-steer-consumed',
+            type: 'run_activity',
+            activity: {
+              id: 'evt-new-steer-consumed',
+              run_id: streamedRunId,
+              type: 'steer',
+              internal_code: 'run.steer_consumed',
+              user_message: '已接收 1 条补充说明，正在按最新要求继续',
+              status: 'completed',
+              created_at: '2026-12-04T00:00:02Z',
+              payload: { count: 1, steers: [{ content: '偏清淡' }] },
+            },
+          },
+        },
+        {
+          conversation_id: 'conversation-created-by-server',
+          run_id: streamedRunId,
+          message_id: 'message-new-steer',
+          part_id: 'part-new-steer-consumed',
+        },
+      ));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector('.ai-composer-steer-note')).toBeNull();
+    expect(rendered.container.querySelector('.ai-desktop-view .ai-steer-notice')?.textContent).toContain('「偏清淡」');
+    rendered.unmount();
+  });
 });

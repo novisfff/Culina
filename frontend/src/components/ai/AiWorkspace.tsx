@@ -233,7 +233,7 @@ export function AiWorkspace({
   const [steerError, setSteerError] = useState('');
   const steerFeedbackTimerRef = useRef<number | null>(null);
   useEffect(() => {
-    void loadAiMarkdown();
+    void loadAiMarkdown().catch(() => undefined);
   }, []);
   const clearSteerFeedback = useCallback(() => {
     if (steerFeedbackTimerRef.current !== null) {
@@ -260,11 +260,23 @@ export function AiWorkspace({
       if (part.type === 'result_card') {
         invalidateSettledOperationBusinessScopes(conversationId, part.card);
       }
+      const currentKey = activeConversationKeyRef.current;
+      const matchesActiveConversation = Boolean(
+        currentKey
+        && (
+          conversationId === currentKey
+          || (
+            isPendingConversationKey(currentKey)
+            && Boolean(event.run_id)
+            && getLocalPendingRunId(currentKey) === event.run_id
+          )
+        ),
+      );
       if (
         part.type === 'run_activity'
         && part.activity
         && (part.activity.type === 'steer' || part.activity.internal_code === 'run.steer_consumed')
-        && conversationId === activeConversationKeyRef.current
+        && matchesActiveConversation
       ) {
         clearSteerFeedback();
       }

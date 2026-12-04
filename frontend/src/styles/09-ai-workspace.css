@@ -1426,6 +1426,10 @@
   color: var(--danger);
 }
 
+.ai-process-summary-icon.is-interrupted {
+  color: var(--text-faint);
+}
+
 .ai-process-chevron {
   display: inline-flex;
   align-items: center;

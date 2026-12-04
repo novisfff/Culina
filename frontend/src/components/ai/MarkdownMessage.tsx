@@ -297,8 +297,8 @@ export function parseMarkdownBlocks(text: string, isStreaming = false): Markdown
       });
       continue;
     }
-    if (/^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]\s+/.test(line);
+    if (/^\s*[-*+]\s+\S/.test(line) || /^\s*\d+[.)]\s+\S/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+\S/.test(line);
       const items: Array<{ lineIndex: number; text: string }> = [];
       while (index < lines.length) {
         const item = ordered ? /^\s*\d+[.)]\s+(.+)$/.exec(lines[index]) : /^\s*[-*+]\s+(.+)$/.exec(lines[index]);
@@ -306,15 +306,17 @@ export function parseMarkdownBlocks(text: string, isStreaming = false): Markdown
         items.push({ lineIndex: index, text: item[1] });
         index += 1;
       }
-      blocks.push({
-        key: `${ordered ? 'ol' : 'ul'}-${startIndex}`,
-        kind: 'list',
-        startIndex,
-        ordered,
-        items,
-        raw: lines.slice(startIndex, index).join('\n'),
-      });
-      continue;
+      if (items.length > 0) {
+        blocks.push({
+          key: `${ordered ? 'ol' : 'ul'}-${startIndex}`,
+          kind: 'list',
+          startIndex,
+          ordered,
+          items,
+          raw: lines.slice(startIndex, index).join('\n'),
+        });
+        continue;
+      }
     }
     const paragraph: string[] = [line];
     index += 1;
@@ -322,7 +324,7 @@ export function parseMarkdownBlocks(text: string, isStreaming = false): Markdown
       index < lines.length
       && lines[index].trim()
       && !isTableStart(lines, index, isStreaming)
-      && !/^(#{1,6})\s|^```|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^>\s?/.test(lines[index])
+      && !/^(#{1,6})\s|^```|^\s*[-*+]\s+\S|^\s*\d+[.)]\s+\S|^>\s?/.test(lines[index])
     ) {
       paragraph.push(lines[index]);
       index += 1;
@@ -369,11 +371,12 @@ const MarkdownBlockView = memo(function MarkdownBlockView({
             <tbody>
               {block.rows.map((row, rowIndex) => {
                 const isLastRow = isStreamingTail && rowIndex === block.rows.length - 1;
+                const activeCellIndex = Math.min(row.length, block.headers.length) - 1;
                 return (
                   <tr key={`${block.key}-r-${rowIndex}`}>
                     {block.headers.map((_, cellIndex) => (
                       <td key={`${block.key}-r-${rowIndex}-c-${cellIndex}`} style={block.aligns[cellIndex] ? { textAlign: block.aligns[cellIndex] } : undefined}>
-                        {inlineMarkdown(row[cellIndex] ?? '', isLastRow && cellIndex === block.headers.length - 1)}
+                        {inlineMarkdown(row[cellIndex] ?? '', isLastRow && activeCellIndex >= 0 && cellIndex === activeCellIndex)}
                       </td>
                     ))}
                   </tr>

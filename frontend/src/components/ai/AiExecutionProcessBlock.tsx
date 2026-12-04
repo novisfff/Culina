@@ -162,10 +162,12 @@ function ProcessSummaryLeadIcon({
   hasActiveStep,
   hasFailedStep,
   hasWaitingStep,
+  hasInterruptedStep,
 }: {
   hasActiveStep: boolean;
   hasFailedStep: boolean;
   hasWaitingStep: boolean;
+  hasInterruptedStep: boolean;
 }) {
   if (hasActiveStep) {
     return <span className="ai-process-dot" aria-hidden="true" />;
@@ -184,6 +186,14 @@ function ProcessSummaryLeadIcon({
       <svg className="ai-process-summary-icon is-waiting" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
         <path d="M12 7.5v4.75l3 1.75" />
+      </svg>
+    );
+  }
+  if (hasInterruptedStep) {
+    return (
+      <svg className="ai-process-summary-icon is-interrupted" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <rect x="9" y="9" width="6" height="6" rx="1" />
       </svg>
     );
   }
@@ -234,10 +244,14 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   const activeSteps = steps.filter(isStepRunning);
   const failedSteps = activitySteps.filter((step) => step.event.status === 'failed');
   const waitingSteps = activitySteps.filter((step) => step.event.status === 'waiting');
+  const interruptedSteps = !isMessageRunning
+    ? activitySteps.filter((step) => step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status))
+    : [];
 
   const hasActiveStep = activeSteps.length > 0;
   const hasFailedStep = failedSteps.length > 0;
   const hasWaitingStep = waitingSteps.length > 0;
+  const hasInterruptedStep = interruptedSteps.length > 0;
   const hasAttentionStep = hasFailedStep || hasWaitingStep;
   const isLive = hasActiveStep || (isMessageRunning && !hasFollowingContent);
   const shouldAutoExpand = isLive || hasAttentionStep;
@@ -291,7 +305,17 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   } else if (hasFailedStep) {
     summaryTitle = failedSteps[failedSteps.length - 1].label;
   } else if (hasWaitingStep) {
-    summaryTitle = waitingSteps[waitingSteps.length - 1].label;
+    const nonSkillWaiting = waitingSteps.filter((step) => step.activityKind !== 'skill');
+    const preferredWaiting = nonSkillWaiting.length > 0 ? nonSkillWaiting : waitingSteps;
+    summaryTitle = preferredWaiting[preferredWaiting.length - 1].label;
+  } else if (hasInterruptedStep) {
+    if (completedActivityCount > 0) {
+      summaryTitle = `处理已中断 · 已完成 ${completedActivityCount}/${activitySteps.length} 步`;
+    } else {
+      summaryTitle = activitySteps.length === 1
+        ? `已中断：${activitySteps[0].event.user_message.trim() || '处理步骤'}`
+        : `处理已中断（共 ${activitySteps.length} 步）`;
+    }
   } else {
     const totalReasoningDurationMs = computeTotalReasoningDurationMs(steps);
     if (reasoningSteps.length > 0 && activitySteps.length > 0) {
@@ -313,7 +337,9 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
       ? ' is-failed'
       : hasWaitingStep
         ? ' is-waiting'
-        : ' is-settled';
+        : hasInterruptedStep
+          ? ' is-interrupted'
+          : ' is-settled';
 
   return (
     <section
@@ -335,6 +361,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
             hasActiveStep={hasActiveStep}
             hasFailedStep={hasFailedStep}
             hasWaitingStep={hasWaitingStep}
+            hasInterruptedStep={hasInterruptedStep}
           />
           <span className="ai-process-title" title={summaryTitle}>{summaryTitle}</span>
         </span>

@@ -173,4 +173,42 @@ describe('MarkdownMessage streaming stability', () => {
 
     await rendered.unmount();
   });
+
+  it('does not hang on empty single-space list markers during streaming', async () => {
+    const rendered = await mount(
+      <MarkdownMessage
+        text={'做法如下：\n1. \n   先切番茄\n- \n再打鸡蛋'}
+        isStreaming
+      />,
+    );
+
+    expect(rendered.container.textContent).toContain('做法如下：');
+    expect(rendered.container.textContent).toContain('先切番茄');
+    expect(rendered.container.textContent).toContain('再打鸡蛋');
+    await rendered.unmount();
+  });
+
+  it('stabilizes the active rightmost streamed cell in a partial multi-column table row', async () => {
+    const rendered = await mount(
+      <MarkdownMessage
+        text={'| 菜名 | 主料 | 用时 |\n| --- | --- | --- |\n| **番茄炒蛋'}
+        isStreaming
+      />,
+    );
+
+    const firstCell = rendered.container.querySelector('tbody tr td');
+    expect(firstCell?.querySelector('strong')?.textContent).toBe('番茄炒蛋');
+    expect(firstCell?.textContent).not.toContain('**');
+
+    await rendered.rerender(
+      <MarkdownMessage
+        text={'| 菜名 | 主料 | 用时 |\n| --- | --- | --- |\n| **番茄炒蛋** | 番茄和 `鸡蛋'}
+        isStreaming
+      />,
+    );
+    const cells = rendered.container.querySelectorAll('tbody tr td');
+    expect(cells[1]?.querySelector('code')?.textContent).toBe('鸡蛋');
+
+    await rendered.unmount();
+  });
 });

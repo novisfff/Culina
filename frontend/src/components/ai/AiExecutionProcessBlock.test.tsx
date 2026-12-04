@@ -197,6 +197,33 @@ describe('AiExecutionProcessBlock', () => {
     expect(toggle?.textContent).toContain('已生成「餐食计划确认表单」');
     await rendered.unmount();
   });
+
+  it('renders interrupted non-skill steps neutrally instead of a completed green checkmark', async () => {
+    const interruptedSteps: AiProcessStep[] = [
+      makeActivityStep({ id: 'evt-1', user_message: '调用「可用库存」', status: 'completed' }),
+      makeActivityStep({ id: 'evt-2', user_message: '调用「菜谱资料」', status: 'running' }),
+    ];
+    const rendered = await mount(
+      <AiExecutionProcessBlock steps={interruptedSteps} isMessageRunning={false} hasFollowingContent />,
+    );
+    expect(rendered.container.querySelector('.ai-process-block')?.className).toContain('is-interrupted');
+    expect(rendered.container.querySelector('.ai-process-summary-icon.is-completed')).toBeNull();
+    expect(rendered.container.querySelector('.ai-process-summary-icon.is-interrupted')).not.toBeNull();
+    expect(rendered.container.querySelector('.ai-process-toggle')?.textContent).toContain('处理已中断 · 已完成 1/2 步');
+    await rendered.unmount();
+  });
+
+  it('prefers non-skill waiting step labels over waiting skill steps in the summary', async () => {
+    const mixedWaiting: AiProcessStep[] = [
+      makeActivityStep({ id: 'evt-tool-wait', user_message: '等待用户补充信息', status: 'waiting' }),
+      makeActivityStep({ id: 'evt-skill-wait', type: 'skill', internal_code: 'shopping_list', user_message: '购物清单', status: 'waiting' }),
+    ];
+    const rendered = await mount(
+      <AiExecutionProcessBlock steps={mixedWaiting} isMessageRunning={false} hasFollowingContent />,
+    );
+    expect(rendered.container.querySelector('.ai-process-toggle')?.textContent).toContain('等你补充：等待用户补充信息');
+    await rendered.unmount();
+  });
 });
 
 describe('AiSteerNotice and AiCancelledRunNotice', () => {
