@@ -585,14 +585,13 @@ class AIApplicationService:
             client_message_id=client_message_id,
         )
 
-    def retry_run(
+    def prepare_retry_run(
         self,
         *,
         family_id: str,
         user_id: str,
         run_id: str,
-        generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
-    ) -> dict[str, Any]:
+    ) -> tuple[str, dict[str, Any]]:
         require_ai_run_access(
             self.db,
             family_id=family_id,
@@ -609,19 +608,39 @@ class AIApplicationService:
         if draft_resolution is not None:
             from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
-            return WorkspaceHarnessRunner(self)._chat_response(
-                draft_resolution.conversation_id,
-                draft_resolution.run_id,
+            return (
+                "draft_replay",
+                WorkspaceHarnessRunner(self)._chat_response(
+                    draft_resolution.conversation_id,
+                    draft_resolution.run_id,
+                ),
             )
         retry_request = build_retry_chat_request(self.db, family_id=family_id, run_id=run_id)
+        return ("chat", retry_request)
+
+    def retry_run(
+        self,
+        *,
+        family_id: str,
+        user_id: str,
+        run_id: str,
+        generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
+    ) -> dict[str, Any]:
+        mode, prepared = self.prepare_retry_run(
+            family_id=family_id,
+            user_id=user_id,
+            run_id=run_id,
+        )
+        if mode == "draft_replay":
+            return prepared
         return self.chat(
             family_id=family_id,
             user_id=user_id,
-            message=retry_request["message"],
-            conversation_id=retry_request["conversation_id"],
-            client_message_id=retry_request["client_message_id"],
-            quick_task=retry_request["quick_task"],
-            subject=retry_request["subject"],
+            message=prepared["message"],
+            conversation_id=prepared["conversation_id"],
+            client_message_id=prepared["client_message_id"],
+            quick_task=prepared["quick_task"],
+            subject=prepared["subject"],
             generation_contracts=frozenset(generation_contracts or ()),
         )
 

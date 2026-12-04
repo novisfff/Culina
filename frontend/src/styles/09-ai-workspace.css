@@ -1642,6 +1642,98 @@
   color: var(--text-faint);
 }
 
+.ai-message-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  width: 100%;
+  min-width: 0;
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface-warm);
+  color: var(--text-soft);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.ai-message-status-strip.tone-failed {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ai-message-status-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 600;
+}
+
+.ai-message-status-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.ai-message-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-normal) ease, border-color var(--motion-normal) ease, color var(--motion-normal) ease;
+}
+
+.ai-message-retry-btn:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.ai-message-retry-btn.tone-failed {
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+.ai-message-retry-btn.tone-failed:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--surface);
+  color: var(--danger);
+}
+
+.ai-message-retry-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ai-message-retry-btn:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.ai-message-retry-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
 .ai-recommendation-item strong {
   margin: 0;
   color: var(--text);
@@ -8863,6 +8955,11 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
     padding: var(--space-2) var(--space-3);
   }
 
+  .ai-message-retry-btn {
+    min-height: var(--tap-min);
+    padding: 0 var(--space-4);
+  }
+
   .ai-confirmation-grid,
   .ai-meal-plan-item-top {
     grid-template-columns: minmax(0, 1fr);
@@ -9309,7 +9406,8 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
 
   .ai-thinking-tier-trigger,
   .ai-reasoning-toggle,
-  .ai-process-toggle {
+  .ai-process-toggle,
+  .ai-message-retry-btn {
     min-height: var(--tap-min);
   }
 

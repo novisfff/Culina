@@ -2572,3 +2572,129 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 frozenset({"recipe_cook_operation.v1", "recipe_cook_operation.v2"}),
                 captured,
             )
+
+        def test_stream_retry_failed_and_cancelled_runs_emits_timeline_and_response(self) -> None:
+            from app.ai.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
+            from app.ai.tools.base import ToolContext
+
+            initial = self.client.post("/api/ai/chat", json={"message": "随便聊聊"})
+            self.assertEqual(initial.status_code, 200, initial.text)
+            data = initial.json()
+            with self.SessionLocal() as db:
+                run = db.get(AIAgentRun, data["run"]["id"])
+                assert run is not None
+                run.status = "failed"
+                run.error = "forced failure"
+                db.commit()
+
+            captured: list[frozenset[str]] = []
+            original_init = ToolContext.__init__
+
+            def spy_init(self, *args, **kwargs):
+                captured.append(frozenset(kwargs.get("generation_contracts") or ()))
+                return original_init(self, *args, **kwargs)
+
+            with patch.object(ToolContext, "__init__", spy_init):
+                with self.client.stream(
+                    "POST",
+                    f"/api/ai/runs/{data['run']['id']}/retry/stream",
+                    json={"client_run_id": "agent_run-stream-retry-1"},
+                    headers={AI_DRAFT_CONTRACTS_HEADER: "recipe_cook_operation.v1,recipe_cook_operation.v2"},
+                ) as response:
+                    self.assertEqual(response.status_code, 200)
+                    body = "".join(response.iter_text())
+                    vary = response.headers.get("Vary")
+                    cache_control = response.headers.get("Cache-Control")
+
+            self.assertIn("event: timeline", body)
+            self.assertIn("event: response", body)
+            self.assertIn('"agent_run-stream-retry-1"', body)
+            self.assertEqual(cache_control, "no-cache, no-transform")
+            self.assertIn(
+                AI_DRAFT_CONTRACTS_HEADER.lower(),
+                {field.strip().lower() for field in (vary or "").split(",")},
+            )
+            self.assertIn(
+                frozenset({"recipe_cook_operation.v1", "recipe_cook_operation.v2"}),
+                captured,
+            )
+
+            # Cancelled run is also retryable over SSE without request body
+            with self.SessionLocal() as db:
+                cancelled_run = db.get(AIAgentRun, "agent_run-stream-retry-1")
+                assert cancelled_run is not None
+                cancelled_run.status = "cancelled"
+                db.commit()
+
+            with self.client.stream(
+                "POST",
+                "/api/ai/runs/agent_run-stream-retry-1/retry/stream",
+            ) as cancel_retry_response:
+                self.assertEqual(cancel_retry_response.status_code, 200)
+                cancel_retry_body = "".join(cancel_retry_response.iter_text())
+            self.assertIn("event: timeline", cancel_retry_body)
+            self.assertIn("event: response", cancel_retry_body)
+
+        def test_stream_retry_rejects_non_retryable_status_with_409(self) -> None:
+            initial = self.client.post("/api/ai/chat", json={"message": "随便聊聊"})
+            self.assertEqual(initial.status_code, 200, initial.text)
+            run_id = initial.json()["run"]["id"]
+
+            response = self.client.post(f"/api/ai/runs/{run_id}/retry/stream")
+            self.assertEqual(response.status_code, 409, response.text)
+
+        def test_stream_retry_replays_persisted_draft_result_without_reinvoking_chat(self) -> None:
+            from app.ai.workflows.run_lifecycle import DraftRetryResolution
+
+            initial = self.client.post("/api/ai/chat", json={"message": "随便聊聊"})
+            self.assertEqual(initial.status_code, 200, initial.text)
+            data = initial.json()
+
+            resolution = DraftRetryResolution(
+                conversation_id=data["conversation_id"],
+                run_id=data["run"]["id"],
+                kind="persisted_result_replay",
+            )
+            with patch(
+                "app.ai.workspace_service.recover_or_replay_draft_run",
+                return_value=resolution,
+            ), patch(
+                "app.ai.workspace_service.AIApplicationService.stream_chat",
+                side_effect=AssertionError("draft replay must not re-run stream_chat"),
+            ):
+                with self.client.stream(
+                    "POST",
+                    f"/api/ai/runs/{data['run']['id']}/retry/stream",
+                ) as response:
+                    self.assertEqual(response.status_code, 200)
+                    body = "".join(response.iter_text())
+
+            self.assertIn("event: response", body)
+            self.assertIn(data["run"]["id"], body)
+
+        def test_stream_retry_surfaces_409_error_frame_when_conversation_has_active_run(self) -> None:
+            from app.ai.errors import AIConflictError
+
+            initial = self.client.post("/api/ai/chat", json={"message": "随便聊聊"})
+            self.assertEqual(initial.status_code, 200, initial.text)
+            data = initial.json()
+            with self.SessionLocal() as db:
+                run = db.get(AIAgentRun, data["run"]["id"])
+                assert run is not None
+                run.status = "failed"
+                db.commit()
+
+            with patch(
+                "app.ai.workspace_service.AIApplicationService.stream_chat",
+                side_effect=AIConflictError("当前会话已有进行中的任务"),
+            ):
+                with self.client.stream(
+                    "POST",
+                    f"/api/ai/runs/{data['run']['id']}/retry/stream",
+                ) as response:
+                    self.assertEqual(response.status_code, 200)
+                    body = "".join(response.iter_text())
+
+            self.assertIn("event: error", body)
+            self.assertIn('"status": 409', body)
+            self.assertIn("当前会话已有进行中的任务", body)

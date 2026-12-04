@@ -64,6 +64,7 @@ import { useAiInventoryDraftAction } from './useAiInventoryDraftAction';
 import { AiOperationRevertProvider } from '../../features/ai-auto-execution/useAiOperationRevert';
 import { FamilyMemoriesModal } from '../../features/family-memories/FamilyMemoriesModal';
 import { useAiConversationStreams } from './useAiConversationStreams';
+import { isPersistedRunStreamError } from './useAiChatStream';
 import { useAiThinkingState } from './useAiThinkingState';
 import { useAiRunCancellation } from '../../hooks/useAiRunCancellation';
 import { aiThreadAutoScrollKey, latestUserMessageScrollKey, useAiThreadAutoScroll } from './useAiThreadAutoScroll';
@@ -994,8 +995,10 @@ export function AiWorkspace({
   });
   const {
     startChat,
+    startRetryRun,
     startApproval,
     startHumanInput,
+    retryingRunIds,
     submittingApprovalIds,
     submittingHumanInputRequestIds,
     submittingHumanInputByRequestId,
@@ -1412,7 +1415,8 @@ export function AiWorkspace({
       const isExpectedAbort = isAiStreamAbortReason(reason);
       const isInaccessible = isApiError(reason) && reason.status === 404;
       const hasPersistedResult = hasSuccessfulOperationResultForRunRef.current(clientRunId);
-      if (isExpectedAbort || isInaccessible || hasPersistedResult) {
+      const hasPersistedServerRun = isPersistedRunStreamError(reason);
+      if (isExpectedAbort || isInaccessible || hasPersistedResult || hasPersistedServerRun) {
         attachmentState.discardHiddenAttachments(sendableAttachments, sendAttachmentScope);
       } else {
         attachmentState.restoreHiddenAttachments(sendableAttachments, sendAttachmentScope);
@@ -1422,6 +1426,37 @@ export function AiWorkspace({
         }
       }
       // Keep request failures out of the form event promise; message-level state already carries visible run feedback.
+    }
+  }
+  async function retryAssistantRun(runId: string) {
+    if (
+      !runId
+      || !activeConversationKey
+      || effectiveComposerPaused
+      || isAssistantBusy
+      || isLocalAssistantBusy
+      || retryingRunIds.has(runId)
+    ) {
+      return;
+    }
+    const originConversationKey = activeConversationKey;
+    const clientRunId = `agent_run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const sendThinkingTier = availableThinkingTiers.length > 1 ? activeThinkingTier : undefined;
+    setPlanFeedback('');
+    try {
+      await startRetryRun({
+        runId,
+        conversationKey: originConversationKey,
+        client_run_id: clientRunId,
+        thinking_tier: sendThinkingTier,
+      });
+    } catch (reason) {
+      const isExpectedAbort = isAiStreamAbortReason(reason);
+      const isInaccessible = isApiError(reason) && reason.status === 404;
+      const hasPersistedResult = hasSuccessfulOperationResultForRunRef.current(clientRunId);
+      if (!isExpectedAbort && !isInaccessible && !hasPersistedResult && activeConversationKeyRef.current === originConversationKey) {
+        setPlanFeedback(`重试失败：${streamFailureMessage(reason)}`, 'danger');
+      }
     }
   }
   async function submitRunSteer(textOverride?: string) {
@@ -1596,6 +1631,7 @@ export function AiWorkspace({
     openRecommendationPlan,
     createInventoryOperationDraft,
     submitComposerMessage,
+    retryAssistantRun,
     replaceOperationResultCard,
   });
   bubbleActionsRef.current = {
@@ -1604,6 +1640,7 @@ export function AiWorkspace({
     openRecommendationPlan,
     createInventoryOperationDraft,
     submitComposerMessage,
+    retryAssistantRun,
     replaceOperationResultCard,
   };
   const stableSubmitApprovalDecision = useCallback<AiApprovalDecisionSubmit>(
@@ -1639,6 +1676,9 @@ export function AiWorkspace({
   }, []);
   const stableReplaceOperationResultCard = useCallback((card: AiResultCard, messageId: string) => {
     bubbleActionsRef.current.replaceOperationResultCard(card, messageId);
+  }, []);
+  const stableOnRetryRun = useCallback((runId: string) => {
+    void bubbleActionsRef.current.retryAssistantRun(runId);
   }, []);
 
   return (
@@ -1755,6 +1795,9 @@ export function AiWorkspace({
           onPromptAction={stableOnPromptAction}
           onProductLoopPrompt={stableOnProductLoopPrompt}
           onCancelSending={cancelStreamingChat}
+          onRetryRun={stableOnRetryRun}
+          retryingRunIds={retryingRunIds}
+          isRetryDisabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
           onOpenRunDebug={setDebugRunId}
           onNavigate={onNavigate}
         />
@@ -1845,6 +1888,9 @@ export function AiWorkspace({
                         onPromptAction={stableOnPromptAction}
                         onProductLoopPrompt={stableOnProductLoopPrompt}
                         isPromptActionPending={isAssistantBusy || isLocalAssistantBusy}
+                        onRetryRun={stableOnRetryRun}
+                        isRetryingRun={Boolean(message.run_id && retryingRunIds.has(message.run_id))}
+                        isRetryDisabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
                         onOpenRunDebug={setDebugRunId}
                         onNavigate={onNavigate}
                         onResultCard={stableReplaceOperationResultCard}

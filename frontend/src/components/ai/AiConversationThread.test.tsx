@@ -1640,3 +1640,152 @@ describe('MessageBubble error recovery rendering', () => {
     rendered.unmount();
   });
 });
+
+describe('MessageBubble status strip and in-place retry', () => {
+  it('renders failed and cancelled status strips with retry action only on the latest persisted assistant message', async () => {
+    const onRetryRun = vi.fn();
+    const failedRendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'assistant-failed-1',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: 'AI 处理失败：服务超时',
+          content_type: 'parts',
+          parts: [{ id: 'txt-fail', type: 'text', text: 'AI 处理失败：服务超时' }],
+          run_id: 'run-failed-1',
+          status: 'failed',
+          metadata: {},
+          created_at: '2026-12-04T00:00:00Z',
+        }}
+        user={testUser}
+        isLatestAssistant
+        onApprovalDecision={() => undefined}
+        onRetryRun={onRetryRun}
+      />,
+    );
+    await flushAsync();
+
+    const strip = failedRendered.container.querySelector<HTMLElement>('.ai-message-status-strip');
+    expect(strip?.className).toContain('tone-failed');
+    expect(strip?.textContent).toContain('本次生成未完成');
+    const retryBtn = strip?.querySelector<HTMLButtonElement>('.ai-message-retry-btn') as HTMLButtonElement;
+    expect(retryBtn.textContent).toContain('重试');
+    expect(retryBtn.disabled).toBe(false);
+    await act(async () => {
+      retryBtn.click();
+    });
+    expect(onRetryRun).toHaveBeenCalledWith('run-failed-1');
+    failedRendered.unmount();
+
+    const cancelledRendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'assistant-cancelled-1',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '',
+          content_type: 'parts',
+          parts: [
+            {
+              id: 'cancel-part',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-cancel',
+                run_id: 'run-cancelled-1',
+                type: 'cancel',
+                internal_code: 'user_cancel',
+                user_message: '已取消这次任务',
+                status: 'cancelled',
+                created_at: '2026-12-04T00:00:00Z',
+              },
+            },
+          ],
+          run_id: 'run-cancelled-1',
+          status: 'cancelled',
+          metadata: {},
+          created_at: '2026-12-04T00:00:00Z',
+        }}
+        user={testUser}
+        isLatestAssistant
+        isRetryingRun
+        onApprovalDecision={() => undefined}
+        onRetryRun={onRetryRun}
+      />,
+    );
+    await flushAsync();
+    const cancelStrip = cancelledRendered.container.querySelector<HTMLElement>('.ai-message-status-strip');
+    expect(cancelStrip?.className).toContain('tone-cancelled');
+    expect(cancelStrip?.textContent).toContain('可以随时重试这次请求');
+    const cancelBtn = cancelStrip?.querySelector<HTMLButtonElement>('.ai-message-retry-btn') as HTMLButtonElement;
+    expect(cancelBtn.disabled).toBe(true);
+    expect(cancelBtn.getAttribute('aria-busy')).toBe('true');
+    expect(cancelBtn.textContent).toContain('正在重试…');
+    cancelledRendered.unmount();
+  });
+
+  it('hides status retry strip on non-latest, completed, or local-only failure messages', async () => {
+    const onRetryRun = vi.fn();
+    const rendered = await renderWithQuery(
+      <>
+        <MessageBubble
+          message={{
+            id: 'assistant-older-failed',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '旧失败消息',
+            content_type: 'parts',
+            parts: [{ id: 'p-1', type: 'text', text: '旧失败消息' }],
+            run_id: 'run-old',
+            status: 'failed',
+            metadata: {},
+            created_at: '2026-12-04T00:00:00Z',
+          }}
+          user={testUser}
+          isLatestAssistant={false}
+          onApprovalDecision={() => undefined}
+          onRetryRun={onRetryRun}
+        />
+        <MessageBubble
+          message={{
+            id: 'assistant-completed',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '已完成回复',
+            content_type: 'parts',
+            parts: [{ id: 'p-2', type: 'text', text: '已完成回复' }],
+            run_id: 'run-completed',
+            status: 'completed',
+            metadata: {},
+            created_at: '2026-12-04T00:00:01Z',
+          }}
+          user={testUser}
+          isLatestAssistant
+          onApprovalDecision={() => undefined}
+          onRetryRun={onRetryRun}
+        />
+        <MessageBubble
+          message={{
+            id: 'local-failure-agent_run-local-1',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '网络中断',
+            content_type: 'parts',
+            parts: [{ id: 'p-3', type: 'text', text: '网络中断' }],
+            run_id: 'agent_run-local-1',
+            status: 'failed',
+            metadata: { localOnlyFailure: true },
+            created_at: '2026-12-04T00:00:02Z',
+          }}
+          user={testUser}
+          isLatestAssistant
+          onApprovalDecision={() => undefined}
+          onRetryRun={onRetryRun}
+        />
+      </>,
+    );
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-message-status-strip')).toBeNull();
+    rendered.unmount();
+  });
+});
